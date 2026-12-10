@@ -1248,6 +1248,37 @@ function PlayerContent() {
             return;
           }
           const run = (fn: (doc: SonDocument) => void) => editDocument(fn);
+          const pattern = activePatternIndex;
+          const index = track.trackIndex;
+          const simple = ["double-speed", "half-speed", "force-legato"];
+          if (simple.includes(kind)) {
+            run((doc) => {
+              doc.trackFunction(pattern, index, kind);
+            });
+            return;
+          }
+          if (kind === "delete-short-notes") {
+            const answer = window.prompt(
+              "Delete notes shorter than (ticks, 192 = quarter note)",
+              "12",
+            );
+            const ticks = Number(answer);
+            if (answer === null || !Number.isFinite(ticks) || ticks < 1) return;
+            run((doc) => {
+              doc.trackFunction(pattern, index, kind, Math.round(ticks));
+            });
+            return;
+          }
+          if (kind === "overlap-correction") {
+            const del = window.confirm(
+              "Delete notes that start together with the previous note?\n" +
+                "OK = delete them, Cancel = keep them",
+            );
+            run((doc) => {
+              doc.trackFunction(pattern, index, kind, del ? 1 : 0);
+            });
+            return;
+          }
           if (kind === "dynamic") {
             const g = track.params.groove;
             const groove = g > 127 ? g - 256 : g;

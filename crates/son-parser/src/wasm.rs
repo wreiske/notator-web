@@ -300,6 +300,27 @@ impl SonDocument {
         Ok(crate::quantize::length_track(&mut self.image, slot, op, ticks * scale))
     }
 
+    /// Run a Functions-menu operation on a track (see [`crate::functions`]):
+    /// `double-speed`, `half-speed`, `delete-short-notes` (arg = minimum
+    /// length in ticks), `force-legato`, `overlap-correction` (arg 1 =
+    /// delete notes that start with the previous one). The old track goes to
+    /// the undo slot as in the program. Returns false when the track is empty.
+    #[wasm_bindgen(js_name = trackFunction)]
+    pub fn track_function(&mut self, pattern: u16, track: u16, name: &str, arg: u32) -> Result<bool, JsError> {
+        use crate::functions::*;
+        let slot = self.slot(pattern, track)?;
+        self.song = None;
+        let img = &mut self.image;
+        Ok(match name {
+            "double-speed" => change_speed(img, slot, true),
+            "half-speed" => change_speed(img, slot, false),
+            "delete-short-notes" => delete_short_notes(img, slot, arg),
+            "force-legato" => force_legato(img, slot),
+            "overlap-correction" => overlap_correction(img, slot, arg != 0),
+            _ => return Err(JsError::new(&format!("unknown track function {name}"))),
+        })
+    }
+
     /// Humanize: move each note at random by up to `ticks` / 2 either way.
     #[wasm_bindgen(js_name = humanizeTrack)]
     pub fn humanize_track(&mut self, pattern: u16, track: u16, ticks: u32, seed: u32) -> Result<bool, JsError> {

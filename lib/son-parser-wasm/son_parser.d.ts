@@ -190,6 +190,14 @@ export class SonDocument {
      */
     toBytes(): Uint8Array;
     /**
+     * Run a Functions-menu operation on a track (see [`crate::functions`]):
+     * `double-speed`, `half-speed`, `delete-short-notes` (arg = minimum
+     * length in ticks), `force-legato`, `overlap-correction` (arg 1 =
+     * delete notes that start with the previous one). The old track goes to
+     * the undo slot as in the program. Returns false when the track is empty.
+     */
+    trackFunction(pattern: number, track: number, name: string, arg: number): boolean;
+    /**
      * Replace arrangement entry `index`. Returns its new index.
      */
     updateArrangeEntry(index: number, entry: any): number;
@@ -262,6 +270,7 @@ export interface InitOutput {
     readonly sondocument_songData: (a: number) => [number, number, number];
     readonly sondocument_tempo: (a: number) => number;
     readonly sondocument_toBytes: (a: number) => [number, number];
+    readonly sondocument_trackFunction: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number];
     readonly sondocument_updateArrangeEntry: (a: number, b: number, c: any) => [number, number, number];
     readonly sondocument_updateEvent: (a: number, b: number, c: number, d: number, e: any) => [number, number, number];
     readonly sondocument_upgradeTo321: (a: number) => [number, number, number];

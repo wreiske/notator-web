@@ -108,6 +108,13 @@ export interface SonDocument extends PlaySource {
   ): boolean;
   /** Move each note at random by up to ticks / 2 either way. */
   humanizeTrack(pattern: number, track: number, ticks: number): boolean;
+  /** Run a Functions-menu operation; false when the track is empty. */
+  trackFunction(
+    pattern: number,
+    track: number,
+    name: string,
+    arg?: number,
+  ): boolean;
   /** Apply a user groove's DYNAMIC to velocities; notes changed, -1 if not a user groove. */
   dynamicTrack(pattern: number, track: number, groove: number): number;
   /** GROOVE: -1..-18 built-in, 1..16 user grooves, 0 = none. */
@@ -209,6 +216,8 @@ export async function openSonDocument(
       doc.quantizeTrack(pattern, track, index, mode),
     lengthTrack: (pattern, track, op, ticks) =>
       doc.lengthTrack(pattern, track, op, ticks),
+    trackFunction: (pattern, track, name, arg = 0) =>
+      doc.trackFunction(pattern, track, name, arg),
     humanizeTrack: (pattern, track, ticks) =>
       doc.humanizeTrack(
         pattern,

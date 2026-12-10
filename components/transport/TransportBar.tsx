@@ -79,7 +79,12 @@ export type TrackFunction =
   | "length-add"
   | "length-subtract"
   | "humanize"
-  | "dynamic";
+  | "dynamic"
+  | "double-speed"
+  | "half-speed"
+  | "delete-short-notes"
+  | "force-legato"
+  | "overlap-correction";
 
 const TRACK_FUNCTIONS: [string, TrackFunction][] = [
   ["Length Quantize…", "length-quantize"],
@@ -91,6 +96,15 @@ const TRACK_FUNCTIONS: [string, TrackFunction][] = [
   ["Subtract Length…", "length-subtract"],
   ["Humanize…", "humanize"],
   ["Groove Dynamic", "dynamic"],
+];
+
+/** Functions-menu operations on the selected track (Notator's own). */
+const EDIT_FUNCTIONS: [string, TrackFunction][] = [
+  ["Delete Short Notes…", "delete-short-notes"],
+  ["Double Speed", "double-speed"],
+  ["Half Speed", "half-speed"],
+  ["Overlap Correction…", "overlap-correction"],
+  ["Force Legato", "force-legato"],
 ];
 
 /** Format a position as BAR:BEAT:TICK with padding */
@@ -207,6 +221,12 @@ export function TransportBar({
             onClick: onRenamePattern,
             disabled: !onRenamePattern,
           },
+          { label: "", separator: true },
+          ...EDIT_FUNCTIONS.map(([label, kind]) => ({
+            label,
+            onClick: () => onTrackFunction?.(kind),
+            disabled: !onTrackFunction,
+          })),
           { label: "", separator: true },
           { label: "Copy Pattern", disabled: true },
           { label: "Clear Pattern", disabled: true },
