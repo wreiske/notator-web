@@ -494,7 +494,7 @@ export function ScoreView({
     });
   }, [tracks, signatures, totalTicks, ticksPerMeasure, options]);
 
-  // Vertical layout per track
+  // Vertical layout per track (adds extra top headroom if a measure has stacked text symbols)
   const trackLayouts = useMemo(() => {
     const out: {
       score: EngravedTrackScore;
@@ -506,16 +506,24 @@ export function ScoreView({
     for (const sc of engravedTracks) {
       const topY = cursorY;
       const isGrand = sc.resolvedMode === "grand";
+      let maxTextLines = 1;
+      for (const m of sc.measures) {
+        const texts = m.symbols.filter((s) => s.subtype === 60 && s.text);
+        if (texts.length > maxTextLines) {
+          maxTextLines = Math.min(12, texts.length);
+        }
+      }
+      const topPad = TOP_PAD + (maxTextLines - 1) * 12;
       const staffTopOffsets: Record<StaffId, number> = {
-        treble: topY + TOP_PAD,
+        treble: topY + topPad,
         bass: isGrand
-          ? topY + TOP_PAD + STAFF_HEIGHT + GRAND_GAP
-          : topY + TOP_PAD,
-        drums: topY + TOP_PAD,
+          ? topY + topPad + STAFF_HEIGHT + GRAND_GAP
+          : topY + topPad,
+        drums: topY + topPad,
       };
       const blockHeight = isGrand
-        ? TOP_PAD + STAFF_HEIGHT * 2 + GRAND_GAP + BOTTOM_PAD
-        : TOP_PAD + STAFF_HEIGHT + BOTTOM_PAD;
+        ? topPad + STAFF_HEIGHT * 2 + GRAND_GAP + BOTTOM_PAD
+        : topPad + STAFF_HEIGHT + BOTTOM_PAD;
       out.push({
         score: sc,
         topY,
@@ -656,7 +664,7 @@ export function ScoreView({
   return (
     <div
       ref={scrollRef}
-      className="relative w-full overflow-x-auto overflow-y-auto"
+      className={`relative w-full overflow-x-auto overflow-y-auto ${compact ? "" : "min-h-full"}`}
       style={{
         backgroundColor: pal.bg,
         maxHeight: compact ? "240px" : undefined,
@@ -1307,109 +1315,119 @@ export function ScoreView({
                       />
                     )}
 
-                    {/* Measure-anchored .SON Score Symbols (Chord, Text, Lyrics, Dynamics, Accent) */}
-                    {measure.symbols.map((sym) => {
-                      const sx = mx + sym.xInMeasure;
-                      const clickSym = (ev: MouseEvent) => {
-                        if (activeTool === "erase" && onDeleteSymbol) {
-                          ev.stopPropagation();
-                          onDeleteSymbol(sym.index, score.trackSlot);
-                        }
-                      };
+                    {/* Measure-anchored .SON Score Symbols (with collision-free vertical stacking for multi-line TEXT) */}
+                    {(() => {
+                      const textLaneEnds: number[] = [];
+                      return measure.symbols.map((sym) => {
+                        const sx = mx + sym.xInMeasure;
+                        const clickSym = (ev: MouseEvent) => {
+                          if (activeTool === "erase" && onDeleteSymbol) {
+                            ev.stopPropagation();
+                            onDeleteSymbol(sym.index, score.trackSlot);
+                          }
+                        };
 
-                      if (sym.subtype === 59 && sym.text) {
-                        // Chord symbol above staff
-                        return (
-                          <text
-                            key={`sym-${sym.index}`}
-                            x={sx}
-                            y={firstTopY - 22}
-                            fontSize="11"
-                            fontWeight="700"
-                            fontFamily="system-ui, sans-serif"
-                            fill={pal.chord}
-                            onClick={clickSym}
-                          >
-                            {sym.text}
-                          </text>
-                        );
-                      }
-                      if (sym.subtype === 60 && sym.text) {
-                        // Text annotation above staff
-                        return (
-                          <text
-                            key={`sym-${sym.index}`}
-                            x={sx}
-                            y={firstTopY - 12}
-                            fontSize="10"
-                            fontStyle="italic"
-                            fontFamily="Georgia, serif"
-                            fill={pal.symbol}
-                            onClick={clickSym}
-                          >
-                            {sym.text}
-                          </text>
-                        );
-                      }
-                      if (sym.subtype === 61 && sym.text) {
-                        // Lyrics below bottom staff
-                        return (
-                          <text
-                            key={`sym-${sym.index}`}
-                            x={sx}
-                            y={lastBottomY + 24}
-                            fontSize="10"
-                            fontFamily="Georgia, serif"
-                            fill={pal.lyric}
-                            onClick={clickSym}
-                          >
-                            {sym.text}
-                          </text>
-                        );
-                      }
-                      if (sym.subtype === 62) {
-                        // Dynamics (ppp..fff)
-                        const dyn =
-                          DYNAMICS_LABELS[sym.value % DYNAMICS_LABELS.length] ??
-                          "mf";
-                        return (
-                          <text
-                            key={`sym-${sym.index}`}
-                            x={sx}
-                            y={lastBottomY + 15}
-                            fontSize="12"
-                            fontWeight="700"
-                            fontStyle="italic"
-                            fontFamily="Georgia, serif"
-                            fill={pal.symbol}
-                            onClick={clickSym}
-                          >
-                            {dyn}
-                          </text>
-                        );
-                      }
-                      if (sym.subtype === 67) {
-                        // Accent / articulation
-                        const glyph =
-                          ACCENT_GLYPHS[sym.value % ACCENT_GLYPHS.length] ??
-                          ">";
-                        return (
-                          <text
-                            key={`sym-${sym.index}`}
-                            x={sx}
-                            y={firstTopY - 5}
-                            textAnchor="middle"
-                            fontSize="11"
-                            fontWeight="700"
-                            fill={pal.symbol}
-                            onClick={clickSym}
-                          >
-                            {glyph}
-                          </text>
-                        );
-                      }
-                      return null;
-                    })}
+                        if (sym.subtype === 59 && sym.text) {
+                          return (
+                            <text
+                              key={`sym-${sym.index}`}
+                              x={sx}
+                              y={firstTopY - 22}
+                              fontSize="11"
+                              fontWeight="700"
+                              fontFamily="system-ui, sans-serif"
+                              fill={pal.chord}
+                              onClick={clickSym}
+                            >
+                              {sym.text}
+                            </text>
+                          );
+                        }
+                        if (sym.subtype === 60 && sym.text) {
+                          const estW = sym.text.length * 5.6 + 8;
+                          let lane = textLaneEnds.findIndex(
+                            (endX) => endX < sx - 4,
+                          );
+                          if (lane < 0) {
+                            lane = textLaneEnds.length;
+                            textLaneEnds.push(sx + estW);
+                          } else {
+                            textLaneEnds[lane] = sx + estW;
+                          }
+                          const clampedLane = Math.min(11, lane);
+                          return (
+                            <text
+                              key={`sym-${sym.index}`}
+                              x={sx}
+                              y={firstTopY - 12 - clampedLane * 12}
+                              fontSize="10"
+                              fontStyle="italic"
+                              fontFamily="Georgia, serif"
+                              fill={pal.symbol}
+                              onClick={clickSym}
+                            >
+                              {sym.text}
+                            </text>
+                          );
+                        }
+                        if (sym.subtype === 61 && sym.text) {
+                          return (
+                            <text
+                              key={`sym-${sym.index}`}
+                              x={sx}
+                              y={lastBottomY + 24}
+                              fontSize="10"
+                              fontFamily="Georgia, serif"
+                              fill={pal.lyric}
+                              onClick={clickSym}
+                            >
+                              {sym.text}
+                            </text>
+                          );
+                        }
+                        if (sym.subtype === 62) {
+                          const dyn =
+                            DYNAMICS_LABELS[
+                              sym.value % DYNAMICS_LABELS.length
+                            ] ?? "mf";
+                          return (
+                            <text
+                              key={`sym-${sym.index}`}
+                              x={sx}
+                              y={lastBottomY + 15}
+                              fontSize="12"
+                              fontWeight="700"
+                              fontStyle="italic"
+                              fontFamily="Georgia, serif"
+                              fill={pal.symbol}
+                              onClick={clickSym}
+                            >
+                              {dyn}
+                            </text>
+                          );
+                        }
+                        if (sym.subtype === 67) {
+                          const glyph =
+                            ACCENT_GLYPHS[sym.value % ACCENT_GLYPHS.length] ??
+                            ">";
+                          return (
+                            <text
+                              key={`sym-${sym.index}`}
+                              x={sx}
+                              y={firstTopY - 5}
+                              textAnchor="middle"
+                              fontSize="11"
+                              fontWeight="700"
+                              fill={pal.symbol}
+                              onClick={clickSym}
+                            >
+                              {glyph}
+                            </text>
+                          );
+                        }
+                        return null;
+                      });
+                    })()}
                   </g>
                 );
               })}

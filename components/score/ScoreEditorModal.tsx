@@ -732,7 +732,17 @@ export function ScoreEditorModal({
           )}
 
           {/* Engraved Music Score Canvas */}
-          <div className="flex-1 overflow-auto">
+          <div
+            className="flex-1 overflow-auto"
+            style={{
+              backgroundColor:
+                theme === "atari"
+                  ? "#ffffff"
+                  : theme === "paper"
+                    ? "#fbf9f1"
+                    : "#070b26",
+            }}
+          >
             <ScoreView
               tracks={displayedTracks}
               signatures={signatures}

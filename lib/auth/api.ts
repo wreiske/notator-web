@@ -15,16 +15,30 @@ const TOKEN_KEY = "notator_token";
 // ─── Token Management ───
 
 export function getToken(): string | null {
-  if (typeof window === "undefined") return null;
-  return localStorage.getItem(TOKEN_KEY);
+  if (
+    typeof window === "undefined" ||
+    typeof window.localStorage?.getItem !== "function"
+  )
+    return null;
+  return window.localStorage.getItem(TOKEN_KEY);
 }
 
 export function setToken(token: string): void {
-  localStorage.setItem(TOKEN_KEY, token);
+  if (
+    typeof window === "undefined" ||
+    typeof window.localStorage?.setItem !== "function"
+  )
+    return;
+  window.localStorage.setItem(TOKEN_KEY, token);
 }
 
 export function removeToken(): void {
-  localStorage.removeItem(TOKEN_KEY);
+  if (
+    typeof window === "undefined" ||
+    typeof window.localStorage?.removeItem !== "function"
+  )
+    return;
+  window.localStorage.removeItem(TOKEN_KEY);
 }
 
 // ─── Fetch Wrapper ───

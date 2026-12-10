@@ -766,24 +766,20 @@ function PlayerContent() {
   }, []);
 
   const handleToggleArrangeMode = useCallback(() => {
-    setArrangeMode((prev) => {
-      const next = !prev;
-      if (docRef.current) {
-        docRef.current.setArrangeMode(next);
-        setDirty(true);
-      }
-      engineRef.current?.setArrangeMode(next);
-      return next;
-    });
-  }, []);
+    const next = !arrangeMode;
+    setArrangeMode(next);
+    if (docRef.current) {
+      docRef.current.setArrangeMode(next);
+      setDirty(true);
+    }
+    engineRef.current?.setArrangeMode(next);
+  }, [arrangeMode]);
 
   const handleToggleLoop = useCallback(() => {
-    setLoopEnabled((prev) => {
-      const next = !prev;
-      engineRef.current?.setLoop(next);
-      return next;
-    });
-  }, []);
+    const next = !loopEnabled;
+    setLoopEnabled(next);
+    engineRef.current?.setLoop(next);
+  }, [loopEnabled]);
 
   const persistTransport = useCallback(
     (patch: {
@@ -806,31 +802,25 @@ function PlayerContent() {
   );
 
   const handleToggleCycle = useCallback(() => {
-    setCycleEnabled((prev) => {
-      const next = !prev;
-      engineRef.current?.setCycle(next);
-      persistTransport({ cycle: next });
-      return next;
-    });
-  }, [persistTransport]);
+    const next = !cycleEnabled;
+    setCycleEnabled(next);
+    engineRef.current?.setCycle(next);
+    persistTransport({ cycle: next });
+  }, [cycleEnabled, persistTransport]);
 
   const handleToggleAutodrop = useCallback(() => {
-    setAutodropEnabled((prev) => {
-      const next = !prev;
-      engineRef.current?.setAutodropEnabled(next);
-      persistTransport({ autodrop: next });
-      return next;
-    });
-  }, [persistTransport]);
+    const next = !autodropEnabled;
+    setAutodropEnabled(next);
+    engineRef.current?.setAutodropEnabled(next);
+    persistTransport({ autodrop: next });
+  }, [autodropEnabled, persistTransport]);
 
   const handleToggleClick = useCallback(() => {
-    setClickEnabled((prev) => {
-      const next = !prev;
-      engineRef.current?.setClickEnabled(next);
-      persistTransport({ playClick: next });
-      return next;
-    });
-  }, [persistTransport]);
+    const next = !clickEnabled;
+    setClickEnabled(next);
+    engineRef.current?.setClickEnabled(next);
+    persistTransport({ playClick: next });
+  }, [clickEnabled, persistTransport]);
 
   const handleSetLeftLocator = useCallback(
     (tick: number) => {
@@ -856,24 +846,20 @@ function PlayerContent() {
   }, []);
 
   const handleToggleRecord = useCallback(() => {
-    setRecordArmed((prev) => {
-      const next = !prev;
-      engineRef.current?.setRecordArmed(next);
-      if (next) {
-        engineRef.current?.initSynth();
-      }
-      return next;
-    });
-  }, []);
+    const next = !recordArmed;
+    setRecordArmed(next);
+    engineRef.current?.setRecordArmed(next);
+    if (next) {
+      engineRef.current?.initSynth();
+    }
+  }, [recordArmed]);
 
   const handleTogglePunch = useCallback(() => {
-    setPunchActive((prev) => {
-      const next = !prev;
-      engineRef.current?.setPunchActive(next);
-      if (next) engineRef.current?.initSynth();
-      return next;
-    });
-  }, []);
+    const next = !punchActive;
+    setPunchActive(next);
+    engineRef.current?.setPunchActive(next);
+    if (next) engineRef.current?.initSynth();
+  }, [punchActive]);
 
   const handleDrop = useCallback(() => {
     const engine = engineRef.current;
@@ -2118,7 +2104,7 @@ function PlayerContent() {
       />
 
       {/* Mobile panel tabs */}
-      <div className="flex border-b border-notator-border bg-notator-surface sm:hidden">
+      <div className="flex border-b border-notator-border bg-notator-surface md:hidden">
         {(
           [
             { key: "arrange", label: "Arrange" },
@@ -2147,7 +2133,7 @@ function PlayerContent() {
       <div className="flex min-h-0 flex-1 overflow-hidden">
         {/* ─── COL 1: ARRANGE / PATTERN PANEL ─── */}
         <aside
-          className={`flex w-full flex-shrink-0 flex-col border-r border-notator-border-bright bg-notator-panel sm:flex sm:w-64 lg:w-72 ${
+          className={`flex w-full flex-shrink-0 flex-col border-r border-notator-border-bright bg-notator-panel md:flex md:w-52 xl:w-64 ${
             activePanel === "arrange" ? "flex" : "hidden"
           }`}
         >
@@ -2189,7 +2175,7 @@ function PlayerContent() {
 
         {/* ─── COL 2: 16-TRACK GRID ─── */}
         <main
-          className={`flex min-w-0 flex-1 flex-col overflow-hidden sm:flex ${
+          className={`flex min-w-0 flex-1 flex-col overflow-hidden md:flex ${
             activePanel === "tracks" ? "flex" : "hidden"
           }`}
         >
@@ -2268,7 +2254,7 @@ function PlayerContent() {
 
         {/* ─── COL 3: TRACK PARAMETERS ─── */}
         <aside
-          className={`flex w-full flex-shrink-0 flex-col border-l border-notator-border-bright bg-notator-panel sm:flex sm:w-52 ${
+          className={`flex w-full flex-shrink-0 flex-col border-l border-notator-border-bright bg-notator-panel md:flex md:w-44 xl:w-52 ${
             activePanel === "info" ? "flex" : "hidden"
           }`}
         >
@@ -2408,7 +2394,7 @@ function PlayerContent() {
 
         {/* ─── COL 4: TRANSPORT CONTROLS ─── */}
         <aside
-          className={`flex w-full flex-shrink-0 flex-col border-l border-notator-border-bright bg-notator-panel lg:flex lg:w-48 ${
+          className={`flex w-full flex-shrink-0 flex-col border-l border-notator-border-bright bg-notator-panel md:flex md:w-40 xl:w-48 ${
             activePanel === "transport" ? "flex" : "hidden"
           }`}
         >

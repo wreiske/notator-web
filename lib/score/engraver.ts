@@ -697,6 +697,7 @@ export function engraveTrack(
     const width = headerPad + minContentW + 14;
     const contentStartX = headerPad + 10;
     const contentW = Math.max(60, width - contentStartX - 14);
+    let maxMeasureWidth = width;
 
     const staves: Record<
       StaffId,
@@ -898,13 +899,35 @@ export function engraveTrack(
         }
       }
 
+      // Optical spacing pass: prevent dense 16th/32nd notes & accidentals from colliding
+      let rightMostX = contentStartX + contentW;
+      for (let i = 1; i < items.length; i++) {
+        const prev = items[i - 1];
+        const curr = items[i];
+        const currHasAcc =
+          curr.kind === "chord" &&
+          curr.notes.some((n) => n.accidental !== null);
+        const prevHasDot = prev.dotted;
+        const minGap = (currHasAcc ? 34 : 24) + (prevHasDot ? 6 : 0);
+        if (curr.x - prev.x < minGap) {
+          curr.x = prev.x + minGap;
+        }
+        if (curr.x + 18 > rightMostX) {
+          rightMostX = curr.x + 18;
+        }
+      }
+
       // Compute beat-aware slanted beam groups (supports compound 6/8, 9/8, 12/8!)
       const isCompound = sp.denominator === 8 && sp.numerator % 3 === 0;
       const beamSpanTicks = isCompound ? 288 : 192; // dotted quarter (3×8th) vs quarter (2×8th)
       const beams = computeBeamGroups(items, beamSpanTicks, staff);
       staves[staff] = { items, beams };
+      if (rightMostX + 12 > maxMeasureWidth) {
+        maxMeasureWidth = Math.ceil(rightMostX + 12);
+      }
     }
 
+    const finalWidth = maxMeasureWidth;
     measures.push({
       index: m,
       barNumber: sp.barNumber,
@@ -915,14 +938,14 @@ export function engraveTrack(
       showTimeSig: sp.showTimeSig,
       showKeySig,
       keyFifths,
-      width,
+      width: finalWidth,
       x: cursorX,
       staves,
       symbols: [],
       hasRepeatStart: false,
       hasRepeatEnd: false,
     });
-    cursorX += width;
+    cursorX += finalWidth;
   }
 
   // Map `.SON` score symbols onto engraved measures

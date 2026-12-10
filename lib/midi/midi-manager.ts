@@ -73,12 +73,16 @@ export class MidiManager {
   private listeners: Map<MidiEventType, Set<MidiEventCallback>> = new Map();
 
   constructor() {
-    // Restore persisted settings
-    if (typeof localStorage !== "undefined") {
-      this._selectedInputId = localStorage.getItem(LS_SELECTED_INPUT);
-      this._selectedOutputId = localStorage.getItem(LS_SELECTED_OUTPUT);
-      this._midiThruEnabled = localStorage.getItem(LS_MIDI_THRU) === "true";
-      this._sysexEnabled = localStorage.getItem(LS_SYSEX) === "true";
+    // Restore persisted settings (guard against Node 22+ SSR stub localStorage)
+    if (
+      typeof window !== "undefined" &&
+      typeof window.localStorage?.getItem === "function"
+    ) {
+      this._selectedInputId = window.localStorage.getItem(LS_SELECTED_INPUT);
+      this._selectedOutputId = window.localStorage.getItem(LS_SELECTED_OUTPUT);
+      this._midiThruEnabled =
+        window.localStorage.getItem(LS_MIDI_THRU) === "true";
+      this._sysexEnabled = window.localStorage.getItem(LS_SYSEX) === "true";
     }
   }
 
@@ -248,7 +252,11 @@ export class MidiManager {
   }
 
   private persistSelection(): void {
-    if (typeof localStorage === "undefined") return;
+    if (
+      typeof window === "undefined" ||
+      typeof window.localStorage?.setItem !== "function"
+    )
+      return;
     if (this._selectedInputId) {
       localStorage.setItem(LS_SELECTED_INPUT, this._selectedInputId);
     } else {
@@ -398,8 +406,11 @@ export class MidiManager {
 
   toggleMidiThru(): void {
     this._midiThruEnabled = !this._midiThruEnabled;
-    if (typeof localStorage !== "undefined") {
-      localStorage.setItem(LS_MIDI_THRU, String(this._midiThruEnabled));
+    if (
+      typeof window !== "undefined" &&
+      typeof window.localStorage?.setItem === "function"
+    ) {
+      window.localStorage.setItem(LS_MIDI_THRU, String(this._midiThruEnabled));
     }
     this.emit("deviceChange");
   }
@@ -416,8 +427,11 @@ export class MidiManager {
    */
   async toggleSysex(): Promise<void> {
     this._sysexEnabled = !this._sysexEnabled;
-    if (typeof localStorage !== "undefined") {
-      localStorage.setItem(LS_SYSEX, String(this._sysexEnabled));
+    if (
+      typeof window !== "undefined" &&
+      typeof window.localStorage?.setItem === "function"
+    ) {
+      window.localStorage.setItem(LS_SYSEX, String(this._sysexEnabled));
     }
 
     // Re-request access with updated sysex flag

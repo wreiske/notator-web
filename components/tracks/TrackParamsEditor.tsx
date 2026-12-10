@@ -366,7 +366,7 @@ export function TrackParamsEditor({
       )}
 
       {row(
-        `LOW (${midiNoteName(params.lowestNote ?? 0)})`,
+        `LOW (${params.lowestNote ? midiNoteName(params.lowestNote) : "---"})`,
         <Num
           id="param-lowest"
           value={params.lowestNote ?? 0}
@@ -378,7 +378,7 @@ export function TrackParamsEditor({
       )}
 
       {row(
-        `HIGH (${midiNoteName(params.highestNote ?? 127)})`,
+        `HIGH (${params.highestNote && params.highestNote < 127 ? midiNoteName(params.highestNote) : "---"})`,
         <Num
           id="param-highest"
           value={params.highestNote ?? 127}
