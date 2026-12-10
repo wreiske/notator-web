@@ -317,6 +317,14 @@ impl SonDocument {
         Ok(crate::quantize::dynamic_track(&mut self.image, slot, groove).map_or(-1, |n| n as i32))
     }
 
+    /// Bring the song to the form Notator SL 3.21 gives it on load (setup
+    /// block, header defaults, track header flags). Returns what changed.
+    #[wasm_bindgen(js_name = upgradeTo321)]
+    pub fn upgrade_to_321(&mut self) -> Result<JsValue, JsError> {
+        self.song = None;
+        to_js(&crate::upgrade::upgrade(&mut self.image))
+    }
+
     /// Create a score symbol (P_USER subtype 58-75) at view tick `tick`.
     /// `value` is the lead data2 (variant, chord root, size, curvature),
     /// `kind` the line kind (0-3, 3 = Repeat Ending) or Graphic Tempo

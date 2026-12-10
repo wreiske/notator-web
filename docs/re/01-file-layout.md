@@ -307,9 +307,10 @@ load_song(mode):
  9  UI: current edit track := slot 3, arrangement format check (C:0x1815e, C:0x182d8)
 ```
 
-`post_load_fixups` (`C:0x185f2`), in order. These are read from code; only
-(a), (c), (e)/(f) sizes and (i) header bytes have a matching corpus signature,
-the rest is INFERRED:
+`post_load_fixups` (`C:0x185f2`), in order. All steps are now CONFIRMED
+against Notator 3.21 itself: `crates/son-parser/src/upgrade.rs` implements
+them, and the result equals 3.21's own load-and-save of all 136 corpus songs
+it can load (see 5.1).
 
 | # | Action | Addr |
 |---|---|---|
@@ -320,10 +321,36 @@ the rest is INFERRED:
 | e | slot 7 size < 0x1EAA: grow to 0x1EAA with zeros (inserted before the end mark), version := 1 | C:0x18848-0x188ac |
 | f | slot 7 size < 0x39EE: grow to 0x39EE with zeros | C:0x188b2-0x1890e |
 | g | version < 3 → 3; `w[body+0x1288] < 6` → 0x13, `w[body+0x128E]` := 0x64 | C:0x18910-0x1892c |
-| h | fill unset sub-tables with defaults | C:0x23034, C:0x3ba88, C:0x3b9ea |
+| h | fill unset sub-tables with defaults: `C:0x23034` staff pages (headers body 0x1E10+8·p, 16 records of 16 bytes at 0x1E50+0x100·p; pages visited 7..0 and the first page already set **ends the routine**, so its final writes to page 0's records and page 1's header only happen when all 8 pages were empty); `C:0x3ba88` the 8 Adaptive Groove sets at body 0x283C (when set 0 byte 0x3B is 0); `C:0x3b9ea` bytes 0x27B0–0x2837 (when body 0x283B is 0) | C:0x23034, C:0x3ba88, C:0x3b9ea |
 | i | version < 0x1F → 0x1F; `body[0x1283]` := 3; header 0x3F6 := 1, 0x3F7 := 3; for each track block with `hdr[0x20] & 0x40 == 0`: `hdr[0x2B] &= 0x7F` | C:0x18944-0x189c4 |
 | j | `body[0x1310] == 0` → initialise that 0x800-byte table | C:0x189c6-0x18a06 |
 | k | per slot 0..0x64F: `convert_slot(n)`; if any converted, alert "Data has been converted to new format" | C:0x18a1a-0x18a42 |
+
+### 5.1 Checked against 3.21, and the other load-time writes
+
+Every corpus song was loaded and saved by unmodified Notator SL 3.21 in
+Hatari. Ignoring the save stamps (0x002, 0x326, 0x384, 0x3D8–0x3DF) and the
+two never-written bytes after a raw block's end mark, `upgrade::upgrade`
+reproduces all 136 resaves (4 more files are 1 KB fragments 3.21 cannot
+load). Besides `post_load_fixups`:
+
+* (d) creates the **same block for every song** (14 corpus songs, equal
+  apart from the 2 tail bytes): the library inserts that block, taken from a
+  3.21 save, before the sentinel, and still applies (i)'s header part
+  (0x3F6 := 1, 0x3F7 := 3). The (d) and (i) track-header loops reach every
+  block whose header byte 2 is 0x2C, including blocks too damaged to decode,
+  and slot 0 (empty slots point at it).
+* Header refresh `C:0x13fa4`: groove table defaults when byte 0x340 < 1
+  (0x330+i = i, 0x340+i = 99, 0x350+i = 0x30, 0x360+i = 100); word 0x40 = 0
+  → 50; word 0x5A & 0xF00 = 0 → 0x3315; long 0x3E8 top byte 0 → 0x3E4 =
+  0xC00, 0x3E8 = 0x01000104; then `C:0x2b274`: 0x3EA bit 3 clear → 0x3EA =
+  (0x3EA & 1) | ((0x3F7 << 1) & 6) | 8.
+* Score module start-up (FTN 0x18558): signed word 0x3C below 10 (the only
+  writer of the minimum, FTN 0x17f42) → 50.
+* Font path, setup body 0x2650 (`C:0x3b840` → `C:0x3b790` → `C:0x3ee9c`):
+  when it differs from the previously loaded song's, a non-empty path is cut
+  back to its last `\` in place (`A:\*.FNT` → `A:\`). Depends on the
+  previous song; a path that already ends in `\` is unaffected.
 
 `convert_slot(n)` (`C:0x18a5e`):
 

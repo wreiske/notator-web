@@ -896,6 +896,19 @@ function PlayerContent() {
     [activePatternIndex, refreshFromDocument],
   );
 
+  // Bring an older song to the form Notator SL 3.21 gives it on load
+  const handleUpgradeSon = useCallback(() => {
+    editDocument((doc) => {
+      const report = doc.upgradeTo321();
+      setError(
+        report.changed
+          ? null
+          : "This song is already in Notator SL 3.21 format",
+      );
+      if (report.changed) setDirty(true);
+    });
+  }, [editDocument]);
+
   // Copy track to clipboard
   const handleCopyTrack = useCallback(
     (trackIndex: number) => {
@@ -1211,6 +1224,7 @@ function PlayerContent() {
         onDemoLoad={handleDemoLoad}
         onExportMidi={handleExportMidi}
         onSaveSon={handleSaveSon}
+        onUpgradeSon={song ? handleUpgradeSon : undefined}
         midiThruEnabled={midi.midiThruEnabled}
         midiOutputName={
           midi.selectedOutputId

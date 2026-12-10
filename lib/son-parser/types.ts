@@ -371,6 +371,15 @@ export interface NotationSymbol {
   lengthTicks: number;
 }
 
+/** What `upgradeTo321` changed (steps as in docs/re/01-file-layout.md §5). */
+export interface UpgradeReport {
+  changed: boolean;
+  /** Setup block size before, 0 if the song had none. */
+  setupSizeBefore: number;
+  setupVersionBefore: number;
+  steps: string[];
+}
+
 /** Bar, beat and tick of a song position through the signature changes. */
 export function songPosition(
   signatures: SignatureChange[] | undefined,

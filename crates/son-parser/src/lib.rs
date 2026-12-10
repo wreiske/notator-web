@@ -19,6 +19,7 @@ pub mod quantize;
 pub mod score;
 pub mod song;
 pub mod types;
+pub mod upgrade;
 pub mod view;
 
 #[cfg(feature = "wasm")]

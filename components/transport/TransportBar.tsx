@@ -2,10 +2,7 @@
 
 import { useState, useMemo } from "react";
 import type { PlaybackState } from "@/lib/playback/engine";
-import {
-  songPosition,
-  type SignatureChange,
-} from "@/lib/son-parser/types";
+import { songPosition, type SignatureChange } from "@/lib/son-parser/types";
 import { MenuBar, type MenuDefinition } from "@/components/ui/MenuBar";
 import { AboutDialog } from "@/components/ui/AboutDialog";
 
@@ -34,6 +31,8 @@ interface TransportBarProps {
   onExportMidi?: () => void;
   /** Save the current song as a .SON file */
   onSaveSon?: () => void;
+  /** Bring the song to the form Notator SL 3.21 gives it on load */
+  onUpgradeSon?: () => void;
   /** MIDI state */
   midiThruEnabled?: boolean;
   midiOutputName?: string | null;
@@ -95,10 +94,7 @@ const TRACK_FUNCTIONS: [string, TrackFunction][] = [
 ];
 
 /** Format a position as BAR:BEAT:TICK with padding */
-function formatPosition(
-  tick: number,
-  signatures?: SignatureChange[],
-): string {
+function formatPosition(tick: number, signatures?: SignatureChange[]): string {
   const pos = songPosition(signatures, tick);
   const bar = String(pos.bar + 1).padStart(3, "0");
   const beat = String(pos.beat + 1);
@@ -125,6 +121,7 @@ export function TransportBar({
   onDemoLoad,
   onExportMidi,
   onSaveSon,
+  onUpgradeSon,
   midiThruEnabled,
   midiOutputName,
   onToggleMidiThru,
@@ -167,6 +164,11 @@ export function TransportBar({
             onClick: onSaveSon,
             disabled: !onSaveSon,
             suffix: "⌘S",
+          },
+          {
+            label: "Upgrade to 3.21 Format",
+            onClick: onUpgradeSon,
+            disabled: !onUpgradeSon,
           },
           { label: "", separator: true },
           {
@@ -294,6 +296,7 @@ export function TransportBar({
       onDemoLoad,
       onExportMidi,
       onSaveSon,
+      onUpgradeSon,
       loopEnabled,
       onToggleLoop,
       midiThruEnabled,

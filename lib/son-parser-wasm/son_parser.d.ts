@@ -198,6 +198,11 @@ export class SonDocument {
      * channel?}`. Returns the event's new index.
      */
     updateEvent(pattern: number, track: number, index: number, change: any): number;
+    /**
+     * Bring the song to the form Notator SL 3.21 gives it on load (setup
+     * block, header defaults, track header flags). Returns what changed.
+     */
+    upgradeTo321(): any;
 }
 
 /**
@@ -259,6 +264,7 @@ export interface InitOutput {
     readonly sondocument_toBytes: (a: number) => [number, number];
     readonly sondocument_updateArrangeEntry: (a: number, b: number, c: any) => [number, number, number];
     readonly sondocument_updateEvent: (a: number, b: number, c: number, d: number, e: any) => [number, number, number];
+    readonly sondocument_upgradeTo321: (a: number) => [number, number, number];
     readonly __wbindgen_malloc: (a: number, b: number) => number;
     readonly __wbindgen_realloc: (a: number, b: number, c: number, d: number) => number;
     readonly __wbindgen_exn_store: (a: number) => void;

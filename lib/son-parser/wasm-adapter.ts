@@ -20,6 +20,7 @@ import type {
   TempoChange,
   TrackParams,
   Transport,
+  UpgradeReport,
 } from "./types";
 
 type WasmModule = typeof import("@/lib/son-parser-wasm/son_parser");
@@ -169,6 +170,8 @@ export interface SonDocument extends PlaySource {
   deleteTrack(pattern: number, track: number): boolean;
   setTempo(bpm: number): void;
   tempo(): number;
+  /** Bring the song to the form Notator SL 3.21 gives it on load. */
+  upgradeTo321(): UpgradeReport;
   /** Release the WASM memory held by this document. */
   close(): void;
 }
@@ -279,6 +282,7 @@ export async function openSonDocument(
     deleteTrack: (pattern, track) => doc.deleteTrack(pattern, track),
     setTempo: (bpm) => doc.setTempo(bpm),
     tempo: () => doc.tempo(),
+    upgradeTo321: () => doc.upgradeTo321() as UpgradeReport,
     close: () => doc.free(),
   };
 }

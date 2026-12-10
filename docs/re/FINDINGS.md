@@ -274,5 +274,7 @@ of each new score symbol.
 - Older songs are upgraded on load, edited or not: EXAMPLE gets header
   0x3ea 01 -> 0f and 30 zero bytes inserted in the setup block (slot 7);
   DRUMMAP, N_TUPLET and POLYPHON grow the same way, SAVINGRC by 6,980
-  bytes. The library keeps a file's own layout and does not apply this
-  upgrade.
+  bytes. `upgrade::upgrade` (WASM `upgradeTo321`, File > Upgrade to 3.21
+  Format) applies this upgrade; it reproduces 3.21's load-and-save of all
+  136 corpus songs 3.21 can load (01-file-layout.md 5.1). Loading and
+  saving without it keeps a file's own layout.
