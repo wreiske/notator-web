@@ -12,7 +12,10 @@
 //! Each function is checked against 3.21 running in an emulator, as in
 //! [`crate::functions`].
 
-use super::{commit_track, compact as purge, mark_deleted, mark_name, resort, BEAT_LEN};
+use super::{
+    commit_track_unmarked, compact as purge, mark_deleted, mark_name, mark_name_occupied, resort,
+    snapshot_undo, BEAT_LEN,
+};
 use crate::image::*;
 
 /// Offset of the transform sets in the slot-7 body (`C:0x32c0a`).
@@ -61,7 +64,8 @@ pub enum SetMode {
     Transform,
     /// 1, "DELETE": delete them (a note with its note-off).
     Delete,
-    /// 2, "TransCOPY": copy them, then change the copies. Not supported here.
+    /// 2, "TransCOPY": save original matching events to scratch, transform in
+    /// place, and merge originals back into the track (`C:0x32e26`, `C:0x334a0`).
     Copy,
     /// Any other value; treated as Transform by the worker.
     Other(u8),
@@ -183,8 +187,7 @@ pub struct TransformSet {
     /// processed event.
     pub op_ramp: bool,
     /// Byte 2 bit 3: add a random value between `start` and `end`
-    /// ("RANDOM"). Not supported here: the program draws from its own
-    /// generator.
+    /// ("RANDOM", `C:0x33124`, XBIOS 17 `Random()`).
     pub op_random: bool,
     /// Byte 2 bit 4: look the value up in universal map
     /// [`map`](Self::map) ("MAP No").
@@ -387,15 +390,37 @@ pub fn delete_keep_events(img: &mut SonImage, slot: u16, current: usize) -> bool
 /// to the track, which is then named `*DeletEv` if it is a DELETE set,
 /// `*TransEv` otherwise. Return value as for [`delete_keep_events`].
 pub fn transform(img: &mut SonImage, slot: u16, current: usize) -> bool {
-    run_set(img, slot, current, false)
+    let mut state = DEFAULT_RANDOM_SEED;
+    transform_with_rng(img, slot, current, || tos_random_next(&mut state))
+}
+
+/// Like [`transform`], supplying the 24-bit PRNG for `op_random` (`RANDOM`).
+pub fn transform_with_rng<F: FnMut() -> u32>(
+    img: &mut SonImage,
+    slot: u16,
+    current: usize,
+    rng: F,
+) -> bool {
+    run_set_with_rng(img, slot, current, false, rng)
 }
 
 fn run_set(img: &mut SonImage, slot: u16, current: usize, delete: bool) -> bool {
+    let mut state = DEFAULT_RANDOM_SEED;
+    run_set_with_rng(img, slot, current, delete, || tos_random_next(&mut state))
+}
+
+fn run_set_with_rng<F: FnMut() -> u32>(
+    img: &mut SonImage,
+    slot: u16,
+    current: usize,
+    delete: bool,
+    rng: F,
+) -> bool {
     let Some(idx) = open_set(img, current, delete) else {
         return false;
     };
     let set = transform_set(img, idx).expect("slot 7 checked by open_set");
-    if !apply_transform_set(img, slot, &set) {
+    if !apply_transform_set_with_rng(img, slot, &set, rng) {
         return false;
     }
     let mark = if set.mode == SetMode::Delete {
@@ -403,8 +428,109 @@ fn run_set(img: &mut SonImage, slot: u16, current: usize, delete: bool) -> bool 
     } else {
         b"*TransEv"
     };
-    mark_name(img, slot, mark);
+    mark_name_occupied(img, slot, mark);
     true
+}
+
+/// Default initial state for [`tos_random_next`] when no custom RNG is passed.
+const DEFAULT_RANDOM_SEED: u32 = 0x1234_5678;
+
+/// Atari ST TOS / EmuTOS XBIOS 17 `Random()` LCG step
+/// (`state = state * 3141592621 + 1`, returning bits 8..31).
+pub fn tos_random_next(state: &mut u32) -> u32 {
+    *state = state.wrapping_mul(3_141_592_621).wrapping_add(1);
+    (*state >> 8) & 0x00FF_FFFF
+}
+
+/// Parameters of the Multi-Track Transform dialog (`C:0x3284a`, 4-byte block
+/// at `C:0x46484`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MultiTransformOptions {
+    /// Inclusive first pattern (`0..=99`; dialog range `1..=99`).
+    pub from_pattern: u8,
+    /// Inclusive last pattern (`0..=99`; dialog range `1..=99`).
+    pub to_pattern: u8,
+    /// When false, only tracks whose header byte 3 (CHANNEL/port) matches
+    /// `ref_slot`'s header byte 3 are processed (`A2[2]`).
+    pub all_channels: bool,
+    /// When false, muted tracks (`header[0] & 1 != 0`) are skipped (`A2[3]`).
+    pub include_muted: bool,
+}
+
+/// Multi-Track Transform (`C:0x32bdc` button `0x49` -> `C:0x3284a`): snapshots
+/// `ref_slot` into undo slot 2 once (`C:0x32d16`), then applies `set` in place
+/// to every matching occupied track across patterns
+/// `opts.from_pattern..=opts.to_pattern` (16 tracks per pattern, ascending),
+/// renaming `*`-named tracks to `*DeletEv` or `*TransEv`.
+///
+/// Matches 3.21: `ref_slot`'s pre-transform copy stays in undo slot 2 for
+/// Transform/Delete; for `SetMode::Copy` (`TransCopy`), each track's merge
+/// overwrites undo slot 2 and header word `0x24` with that track's
+/// intermediate pre-merge block. Returns the number of tracks processed.
+pub fn transform_multi(
+    img: &mut SonImage,
+    ref_slot: u16,
+    set: &TransformSet,
+    opts: MultiTransformOptions,
+) -> usize {
+    let mut state = DEFAULT_RANDOM_SEED;
+    transform_multi_with_rng(img, ref_slot, set, opts, || tos_random_next(&mut state))
+}
+
+/// Like [`transform_multi`], supplying the 24-bit PRNG for `op_random`.
+pub fn transform_multi_with_rng<F: FnMut() -> u32>(
+    img: &mut SonImage,
+    ref_slot: u16,
+    set: &TransformSet,
+    opts: MultiTransformOptions,
+    mut rng: F,
+) -> usize {
+    snapshot_undo(img, ref_slot);
+    if opts.from_pattern > opts.to_pattern {
+        return 0;
+    }
+    let empty_ch = img
+        .block_index(SLOT_EMPTY)
+        .and_then(|i| match &img.blocks[i].data {
+            BlockData::Track(t) => Some(t.header[3]),
+            BlockData::Raw(r) => r.get(3).copied(),
+        })
+        .unwrap_or(0);
+    let ref_ch = img.track(ref_slot).map_or(empty_ch, |t| t.header[3]);
+    let first = (opts.from_pattern as u16)
+        .saturating_mul(TRACKS_PER_PATTERN)
+        .saturating_add(SLOT_FIRST_TRACK);
+    let last = (opts.to_pattern as u16)
+        .saturating_mul(TRACKS_PER_PATTERN)
+        .saturating_add(SLOT_FIRST_TRACK + TRACKS_PER_PATTERN - 1)
+        .min(SLOT_COUNT as u16 - 1);
+    let mark = if set.mode == SetMode::Delete {
+        b"*DeletEv"
+    } else {
+        b"*TransEv"
+    };
+    let mut count = 0usize;
+    for slot in first..=last {
+        if !super::channels::occupied(img, slot) {
+            continue;
+        }
+        let Some(hdr) = img.track(slot).map(|t| t.header) else {
+            continue;
+        };
+        if !opts.all_channels && hdr[3] != ref_ch {
+            continue;
+        }
+        if !opts.include_muted && (hdr[0] & 1 != 0) {
+            continue;
+        }
+        if img.track(slot).is_some_and(|t| t.events.is_empty())
+            || transform_in_place(img, slot, set, &mut rng)
+        {
+            mark_name_occupied(img, slot, mark);
+            count += 1;
+        }
+    }
+    count
 }
 
 /// Engine filter for status, channel, data 1 and data 2 (`N:0x11274`).
@@ -540,36 +666,134 @@ fn mul(v: i64, m: i64) -> i64 {
 /// into the extension, value % 100 into data 2).
 ///
 /// DELETE purges the marked events (trap 0x22). The track is then sorted
-/// (trap 0x1e) and committed with undo ([`commit_track`]). Returns false
-/// (track unchanged) for an empty or missing track, and for what is not
-/// supported: RANDOM, TransCOPY, and values the program would read from
-/// outside its tables (a MAP index outside the slot-7 block, a result field
-/// below -6, a process field above 5, a bar grid that is zero or has a
-/// denominator code above 8).
+/// (trap 0x1e) and committed with undo.
+///
+/// `SetMode::Copy` (`TransCOPY`): saves the original 6-byte lead of each
+/// matching event (and its paired note-off, if any) into scratch slot 1 via
+/// trap `0x2b` (without extension records), transforms the track in place,
+/// merges the scratch originals back with `C:0x2ea8a(1, slot, 0)` (which moves
+/// the intermediate transformed track into undo slot 2 without `*Undo*  `
+/// marking and updates header word `0x24 = slot`), sorts with `sort_merged`
+/// (`trap 0x2c`) and `resort` (`trap 0x1e`), and marks `*`-named tracks
+/// `*MERGED*` (overwritten to `*TransEv` by [`transform`]).
+///
+/// Returns false (track unchanged) for an empty or missing track, or for
+/// values the program would read from outside its tables (a MAP index outside
+/// the slot-7 block, a result field below -6, a process field above 5, a bar
+/// grid that is zero or has a denominator code above 8).
 pub fn apply_transform_set(img: &mut SonImage, slot: u16, set: &TransformSet) -> bool {
-    if set.op_random || set.mode == SetMode::Copy {
-        return false;
-    }
-    let Some(old) = img.track(slot) else {
+    let mut state = DEFAULT_RANDOM_SEED;
+    apply_transform_set_with_rng(img, slot, set, || tos_random_next(&mut state))
+}
+
+/// Like [`apply_transform_set`], supplying the 24-bit PRNG for `op_random`
+/// (`RANDOM`, `C:0x33124`).
+pub fn apply_transform_set_with_rng<F: FnMut() -> u32>(
+    img: &mut SonImage,
+    slot: u16,
+    set: &TransformSet,
+    mut rng: F,
+) -> bool {
+    let Some((t, scratch)) = run_transform_worker(img, slot, set, &mut rng) else {
         return false;
     };
-    if old.events.is_empty() {
+    snapshot_undo(img, slot);
+    finish_transform_in_place(img, slot, set, t, scratch);
+    true
+}
+
+/// Apply `set` to `slot` in place without taking a pre-transform undo snapshot
+/// (exact `C:0x32d94(slot, 0, set)` as called inside Multi-Track Transform
+/// `C:0x3284a`).
+fn transform_in_place<F: FnMut() -> u32>(
+    img: &mut SonImage,
+    slot: u16,
+    set: &TransformSet,
+    rng: &mut F,
+) -> bool {
+    let Some((t, scratch)) = run_transform_worker(img, slot, set, rng) else {
         return false;
+    };
+    finish_transform_in_place(img, slot, set, t, scratch);
+    true
+}
+
+fn finish_transform_in_place(
+    img: &mut SonImage,
+    slot: u16,
+    set: &TransformSet,
+    mut t: TrackBlock,
+    scratch: Option<Vec<Event>>,
+) {
+    if let Some(scratch_events) = scratch {
+        // Store the in-place-transformed track into `slot` first, then run
+        // C:0x2ea8a(src=1, dst=slot, flags=0): append `slot` onto scratch,
+        // commit via trap 0x0b (moving intermediate `slot` to undo slot 2
+        // without `*Undo*  ` marking), sort_merged (trap 0x2c), copy header
+        // from slot 2, mark `*MERGED*`, then C:0x334d4 full resort (trap 0x1e).
+        if let Some(cur) = img.track_mut(slot) {
+            t.end_mark = cur.end_mark;
+            *cur = t.clone();
+        }
+        let mut events = scratch_events;
+        let mut leading = Vec::new();
+        match events.last_mut() {
+            Some(e) => e.ext.extend_from_slice(&t.leading_ext),
+            None => leading.extend_from_slice(&t.leading_ext),
+        }
+        events.extend(t.events.iter().cloned());
+        if !events.is_empty() || !leading.is_empty() {
+            let mut merged = TrackBlock::empty(t.header);
+            merged.leading_ext = leading;
+            merged.events = events;
+            commit_track_unmarked(img, slot, merged);
+        }
+        if let Some(m) = img.track_mut(slot) {
+            super::channels::sort_merged(m);
+            m.header = t.header;
+        }
+        mark_name_occupied(img, slot, b"*MERGED*");
+        if let Some(m) = img.track_mut(slot) {
+            resort(m);
+        }
+    } else {
+        if set.mode == SetMode::Delete {
+            purge(&mut t);
+        }
+        resort(&mut t);
+        if let Some(cur) = img.track_mut(slot) {
+            t.end_mark = cur.end_mark;
+            *cur = t;
+        }
+    }
+}
+
+fn run_transform_worker<F: FnMut() -> u32>(
+    img: &SonImage,
+    slot: u16,
+    set: &TransformSet,
+    rng: &mut F,
+) -> Option<(TrackBlock, Option<Vec<Event>>)> {
+    let old = img.track(slot)?;
+    if old.events.is_empty() {
+        return None;
     }
     let s = set.to_bytes();
     let maps: Option<Vec<u8>> = setup_body(img).map(|b| b.to_vec());
     let bar = BarGrid::new(img);
     let mut t = old.clone();
     let delete = set.mode == SetMode::Delete;
+    let copy = set.mode == SetMode::Copy;
+    let mut scratch: Vec<Event> = Vec::new();
     let (plo, phi) = (set.position.0 as i64, set.position.1 as i64);
     let prange = (phi - plo).max(1);
     let span = set.end.wrapping_sub(set.start) as i64;
-    let dir: i64 = if set.end.wrapping_sub(set.start) < 0 {
+    let dir: i16 = if set.end.wrapping_sub(set.start) < 0 {
         -1
     } else {
         1
     };
-    let mut ramp = set.start as i64;
+    let mut ramp: i16 = set.start;
     // D4 survives from one note-on to the next event (the program never
     // resets it); its value before the first note is the caller's.
     let mut length: i64 = 0;
@@ -605,9 +829,7 @@ pub fn apply_transform_set(img: &mut SonImage, slot: u16, set: &TransformSet) ->
             }
         }
         if set.subposition_cond != Cond::All {
-            let Some(v) = bar.offset(ev.position() as i64) else {
-                return false;
-            };
+            let v = bar.offset(ev.position() as i64)?;
             let (lo, hi) = (set.subposition.0 as i64, set.subposition.1 as i64);
             let pass = match set.subposition_cond {
                 Cond::Inside => v >= lo && v < hi,
@@ -665,6 +887,14 @@ pub fn apply_transform_set(img: &mut SonImage, slot: u16, set: &TransformSet) ->
             i += 1;
             continue;
         }
+        if copy {
+            // C:0x32ffe -> trap 0x2b: saves the original 6-byte lead record
+            // (never extension records) into scratch slot 1.
+            scratch.push(Event {
+                lead: t.events[i].lead,
+                ext: Vec::new(),
+            });
+        }
 
         // Transform. A4 fields: 2 channel, 3 data 1, 4 data 2, 5 length,
         // 6 position.
@@ -692,7 +922,7 @@ pub fn apply_transform_set(img: &mut SonImage, slot: u16, set: &TransformSet) ->
         if set.process != 0 {
             let k = set.process as usize + 1;
             if k > 6 {
-                return false;
+                return None;
             }
             let mut v = f[k];
             if set.op_mul {
@@ -704,18 +934,23 @@ pub fn apply_transform_set(img: &mut SonImage, slot: u16, set: &TransformSet) ->
             if set.op_ramp {
                 if set.position_cond == Cond::Inside {
                     let frac = (((pos - plo) << 9) as i32 as i64) / prange;
-                    v = (ramp + v) as i32 as i64 + (frac * span) as i32 as i64 / 0x200;
+                    v = (ramp as i64 + v) as i32 as i64 + (frac * span) as i32 as i64 / 0x200;
                 } else {
-                    v += ramp;
-                    ramp += dir;
+                    v += ramp as i64;
+                    ramp = ramp.wrapping_add(dir);
                 }
             }
+            if set.op_random {
+                let r = (rng() & 0x7F) as i64;
+                let delta = ((r * span) as i32 as i64) / 127 + (ramp as i64);
+                v = (v + delta) as i32 as i64;
+            }
             if set.op_map {
-                let Some(b) = &maps else { return false };
+                let b = maps.as_ref()?;
                 let at = MAPS_OFFSET as i64 + ((set.map as i64) << 7) + v as i16 as i64;
                 match usize::try_from(at).ok().and_then(|a| b.get(a)) {
                     Some(&m) => v = m as i8 as i64,
-                    None => return false,
+                    None => return None,
                 }
             }
             f[k] = v;
@@ -726,7 +961,7 @@ pub fn apply_transform_set(img: &mut SonImage, slot: u16, set: &TransformSet) ->
         match set.result_data1 {
             Result16::Value(v) => nd1 = v as i64,
             Result16::Field(w) if w >= -6 => nd1 = field(w) as i16 as i64,
-            Result16::Field(_) => return false,
+            Result16::Field(_) => return None,
             Result16::Keep => {}
         }
         let nd1 = nd1.clamp(0, 0x7F);
@@ -735,7 +970,7 @@ pub fn apply_transform_set(img: &mut SonImage, slot: u16, set: &TransformSet) ->
         match set.result_data2 {
             Result16::Value(v) => d3 = v as i64,
             Result16::Field(w) if w >= -6 => d3 = field(w),
-            Result16::Field(_) => return false,
+            Result16::Field(_) => return None,
             Result16::Keep => {}
         }
         let mut nd2: i64 = d3 as i16 as i64;
@@ -748,7 +983,7 @@ pub fn apply_transform_set(img: &mut SonImage, slot: u16, set: &TransformSet) ->
             Result16::Value(v) => kind + v as i64,
             Result16::Keep => kind + ch as i64,
             Result16::Field(w) if w >= -6 => kind + ((field(w) as i16 as i64) & 0xF),
-            Result16::Field(_) => return false,
+            Result16::Field(_) => return None,
         };
         let mut ext_word: Option<i16> = None;
         if kind == 0x70 && nd1 < 5 {
@@ -776,14 +1011,19 @@ pub fn apply_transform_set(img: &mut SonImage, slot: u16, set: &TransformSet) ->
             e.set_channel((st & 0xF) as u8);
             e.set_position((new_pos & 0xF_FFFF) as u32);
             if let Some(w) = ext_word {
-                match e.ext.first_mut() {
-                    Some(r) => r[4..6].copy_from_slice(&w.to_be_bytes()),
-                    None => return false,
-                }
+                e.ext.first_mut()?[4..6].copy_from_slice(&w.to_be_bytes());
             }
         }
         let now_note = st & 0xF0 == 0x90;
         if let Some(j) = note_off {
+            if copy {
+                // C:0x33358 / C:0x333b4 -> trap 0x2b: save original paired
+                // note-off (6 bytes) to scratch slot 1 before editing/marking.
+                scratch.push(Event {
+                    lead: t.events[j].lead,
+                    ext: Vec::new(),
+                });
+            }
             if now_note {
                 if nd2 as i16 <= 0 {
                     t.events[i].set_data2(1);
@@ -820,13 +1060,7 @@ pub fn apply_transform_set(img: &mut SonImage, slot: u16, set: &TransformSet) ->
         }
         i += 1;
     }
-    if delete {
-        purge(&mut t);
-    }
-    resort(&mut t);
-    t.end_mark[..4].copy_from_slice(&[0x7F, 0xFF, 0xFF, 0xFF]);
-    commit_track(img, slot, t);
-    true
+    Some((t, copy.then_some(scratch)))
 }
 
 /// Duplicate tolerance per status nibble (`C:0x46298`): an event is a
@@ -987,7 +1221,7 @@ pub fn check_duplicated(img: &mut SonImage, slot: u16) -> bool {
 /// in stored order whose note-off the engine finds (trap 0x1d), the length
 /// becomes at least 1 tick; the note-off is moved to the note-on plus that
 /// length and its quantize memory reset (`f = 0x10`), changed or not. Then
-/// the engine sort in its quantize form, [`resort_quantize`] (trap 0x30).
+/// the engine sort in its quantize form, [`crate::quantize::resort`] (trap 0x30).
 fn minimum_length_1(t: &mut TrackBlock) {
     for i in 0..t.events.len() {
         if !t.events[i].is_note_on() {
@@ -1001,59 +1235,5 @@ fn minimum_length_1(t: &mut TrackBlock) {
         t.events[j].set_position((on + len) as u32 & 0xF_FFFF);
         crate::quantize::set_quant(&mut t.events[j], 0x10);
     }
-    resort_quantize(t);
-}
-
-/// The engine sort as trap 0x30 runs it (`N:0x15494`: `N:0x1551c` with
-/// `D5` bits 31 and 29). As [`resort`], an event moves towards the front
-/// while the one before it is later, or at the same position with a higher
-/// byte 0 when the moving event is a note or P_FLAG; two note-offs of the
-/// same key and channel exchange their `f` fields. In addition:
-/// * a note-on that would move in front of a note-off of the same key and
-///   channel stays behind it, and the note-off takes the note-on's position
-///   (`N:0x1561c`) and moves on towards the front in its place: the earlier
-///   note ends where the new one starts;
-/// * the sort ends at the first event at position 0xFFFFE or later.
-fn resort_quantize(t: &mut TrackBlock) {
-    let off = |e: &Event| e.status() == 8 || (e.status() == 9 && e.lead[4] & 0xFE == 0);
-    let on = |e: &Event| e.status() == 9 && e.lead[4] & 0xFE != 0;
-    let ev = &mut t.events;
-    if ev.first().is_some_and(|e| e.position() >= 0xF_FFFE) {
-        return;
-    }
-    for i in 1..ev.len() {
-        if ev[i].position() >= 0xF_FFFE {
-            break;
-        }
-        let mut j = i;
-        while j > 0 {
-            let (p, e) = (&ev[j - 1], &ev[j]);
-            let later = p.position() > e.position();
-            let tie = p.position() == e.position()
-                && p.lead[0] > e.lead[0]
-                && matches!(e.status(), 9 | 4);
-            if !(later || tie) {
-                break;
-            }
-            let same = e.ext.is_empty()
-                && p.ext.is_empty()
-                && e.lead[0] == p.lead[0]
-                && e.channel() == p.channel();
-            if same && off(p) && on(e) {
-                // The note-off stays in front, now at the note-on's
-                // position, and goes on moving towards the front.
-                let pos = e.position();
-                ev[j - 1].set_position(pos);
-                j -= 1;
-                continue;
-            }
-            ev.swap(j - 1, j);
-            if same && off(&ev[j - 1]) && off(&ev[j]) {
-                let (fe, fp) = (ev[j - 1].quant(), ev[j].quant());
-                crate::quantize::set_quant(&mut ev[j - 1], fp);
-                crate::quantize::set_quant(&mut ev[j], fe);
-            }
-            j -= 1;
-        }
-    }
+    crate::quantize::resort(t);
 }

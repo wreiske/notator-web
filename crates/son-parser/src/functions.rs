@@ -56,6 +56,22 @@ pub(crate) fn resort(t: &mut TrackBlock) {
 /// Name the program gives the undo copy (`C:0x466f6`).
 const UNDO_MARK: &[u8; 8] = b"*Undo*  ";
 
+/// `C:0x17bae` on any occupied track block (even when it has 0 events, e.g.
+/// after `SetMode::Delete` empties a track or when Multi-Track Transform
+/// visits a 0-event occupied track): a track whose name starts with `*` gets
+/// `mark`; otherwise, for the undo mark only, byte `0x1D` becomes `'U'`.
+pub(crate) fn mark_name_occupied(img: &mut SonImage, slot: u16, mark: &[u8; 8]) {
+    if slot == SLOT_EMPTY {
+        return;
+    }
+    let Some(t) = img.track_mut(slot) else { return };
+    if t.header[0x16] == b'*' {
+        t.header[0x16..0x1E].copy_from_slice(mark);
+    } else if mark[1] == b'U' {
+        t.header[0x1D] = b'U';
+    }
+}
+
 /// `C:0x17bae`: after a function, a track whose name starts with `*` (never
 /// renamed) is renamed after the function; otherwise, for the undo mark only,
 /// the last name character becomes `U`. Empty tracks are left alone.
@@ -64,19 +80,14 @@ pub fn mark_name(img: &mut SonImage, slot: u16, mark: &[u8; 8]) {
     if t.events.is_empty() {
         return;
     }
-    if t.header[0x16] == b'*' {
-        t.header[0x16..0x1E].copy_from_slice(mark);
-    } else if mark[1] == b'U' {
-        t.header[0x1D] = b'U';
-    }
+    mark_name_occupied(img, slot, mark);
 }
 
-/// Replace a track the way the engine commits a rebuilt track (trap 0x0b,
-/// `NOTATOR.PRG` 0x150f8): the old block stays where it is in the heap and
-/// becomes the undo slot 2 (the previous undo block is deleted, header word
-/// 0x24 records where it came from), and the new block is appended at the end
-/// of the heap. The undo copy is then marked as the program does.
-pub fn commit_track(img: &mut SonImage, slot: u16, track: TrackBlock) {
+/// Replace a track as engine trap 0x0b (`NOTATOR.PRG` 0x150f8) does, without
+/// marking the undo copy's name: if `slot` holds a block, the previous undo
+/// block is deleted, `slot`'s old block becomes `SLOT_UNDO` in place, header
+/// word 0x24 records `slot`, and `track` is appended before the sentinel.
+pub(crate) fn commit_track_unmarked(img: &mut SonImage, slot: u16, track: TrackBlock) {
     if slot != SLOT_UNDO && img.block_index(slot).is_some() {
         img.delete_block(SLOT_UNDO);
         let i = img.block_index(slot).expect("checked above");
@@ -93,7 +104,69 @@ pub fn commit_track(img: &mut SonImage, slot: u16, track: TrackBlock) {
             data: BlockData::Track(track),
         },
     );
+}
+
+/// Replace a track the way the engine commits a rebuilt track (trap 0x0b,
+/// `NOTATOR.PRG` 0x150f8): the old block stays where it is in the heap and
+/// becomes the undo slot 2 (the previous undo block is deleted, header word
+/// 0x24 records where it came from), and the new block is appended at the end
+/// of the heap. The undo copy is then marked as the program does.
+pub fn commit_track(img: &mut SonImage, slot: u16, track: TrackBlock) {
+    commit_track_unmarked(img, slot, track);
     mark_name(img, SLOT_UNDO, UNDO_MARK);
+}
+
+/// Snapshot a track into undo slot 2 (`C:0x1e4cc` -> `C:0x2f30a` ->
+/// `C:0x2e256(slot, slot)` + `C:0x17bae(2, "*Undo*  ")`): the existing block
+/// becomes `SLOT_UNDO` in place, header word 0x24 records `slot`, a copy of
+/// the track is appended before the sentinel, and slot 2 is marked `*Undo*  `
+/// (or gets `'U'` at byte 0x1D). Returns false for a missing or 0-event track.
+pub fn snapshot_undo(img: &mut SonImage, slot: u16) -> bool {
+    let Some(old) = img.track(slot) else {
+        return false;
+    };
+    if old.events.is_empty() {
+        return false;
+    }
+    let mut copy = old.clone();
+    copy.end_mark[..4].copy_from_slice(&[0x7F, 0xFF, 0xFF, 0xFF]);
+    commit_track(img, slot, copy);
+    true
+}
+
+/// Track UNDO / Redo (`C:0x110c0` -> `trap #8` service `0x0c(0x6100)`,
+/// `N:0x17086`): swaps the slot-table ownership of undo slot 2 and the target
+/// slot stored in song header word `0x24` without moving heap blocks, changing
+/// track names, or modifying header word `0x24`.
+///
+/// Calling `undo_track` twice is an exact involution (Undo <-> Redo), including
+/// when either slot 2 or the target slot is empty (e.g. undoing/redoing track
+/// deletion). Returns `Some(target_slot)`, or `None` if header word `0x24` is
+/// out of range.
+pub fn undo_track(img: &mut SonImage) -> Option<u16> {
+    let target = img.param_u16(0x24);
+    if target == SLOT_SENTINEL || target as usize >= SLOT_COUNT {
+        return None;
+    }
+    if target == SLOT_UNDO || target == SLOT_EMPTY {
+        return Some(target);
+    }
+    let u = img.block_index(SLOT_UNDO);
+    let t = img.block_index(target);
+    match (u, t) {
+        (Some(ui), Some(ti)) => {
+            img.blocks[ui].slot = target;
+            img.blocks[ti].slot = SLOT_UNDO;
+        }
+        (Some(ui), None) => {
+            img.blocks[ui].slot = target;
+        }
+        (None, Some(ti)) => {
+            img.blocks[ti].slot = SLOT_UNDO;
+        }
+        (None, None) => {}
+    }
+    Some(target)
 }
 
 /// Signed division truncating toward zero (`C:0x42828`).

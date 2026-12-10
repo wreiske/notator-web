@@ -211,13 +211,14 @@ simulation with `T = -2` reproduces 15 % of the stored positions, `T = 0` reprod
 index 2). **Implement `T = 0`.**
 Arithmetic CONFIRMED, purpose and run-time value INFERRED.
 
-Run in 3.21 itself (emulator, 09-track-functions.md): in that session the
-self-test never runs (`C:0x438b4` stays 1), C:4b86e stays 0, and `T = -2`
-is in force. Quantizing a never-quantized track from off to off then moves
-notes by up to ±96 ticks, and the same happens at 1/16. With T = 0 the call
-changes nothing, as expected. So quantize and groove cannot be checked
-against the emulated program without interfering with the copy protection,
-which is not done here. The library keeps T = 0.
+Run in 3.21 itself (emulator with hardware-accurate Intel 5C060 EPLD dongle
+emulation): `C:0x13bb2` sets `C:0x4b824 = 1`, GEM timer tick `0x0a` dispatches
+Play/Stop clearing `C:0x438b4 = 0`, and tick `0x14` runs `C:0x1b6ac`, reading
+the 5C060 30 times to obtain `0x2C` -> **`C:0x4b86e = (0x2C + 4) << 4 =
+0x0300`** (`T = 0`), then tick `0x1e` sets `C:0x4b8a8 = 4` and `*C:0x4b142 =
+8`. Quantize (`C:0x30b62`) and Groove (`C:0x323ca`) match Rust byte-for-byte
+(including `trap #8` fn `0x30` note-off clamping at `N:0x1561c` and `f`-swap
+at `N:0x1564c`). **CONFIRMED.**
 
 ### 2.4 `set_position` = `FUN_311be(D0 = new)` and the `f` encoding - CONFIRMED
 

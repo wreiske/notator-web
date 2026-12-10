@@ -26,6 +26,15 @@ fn main() {
         "rebuild" => rebuild_notes(&mut img, slot, true, arg(5)),
         "legato" => force_legato(&mut img, slot),
         "overlap" => overlap_correction(&mut img, slot, a.get(5).is_some_and(|v| v == "2")),
+        "undo" => undo_track(&mut img).is_some(),
+        "quantize" => son_parser::quantize::quantize_track(
+            &mut img,
+            slot,
+            arg(5) as u8,
+            son_parser::quantize::QuantizeMode::from_index(a.get(6).map_or(1, |s| s.parse().unwrap()))
+                .unwrap(),
+        ),
+        "groove" => son_parser::quantize::groove_track(&mut img, slot, a[5].parse::<i8>().unwrap()),
         f => panic!("unknown function {f}"),
     };
     assert!(ok, "function did nothing");

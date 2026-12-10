@@ -78,6 +78,17 @@ fn main() {
         "dedupe" => delete_duplicated_events(&mut img, slot),
         "delkeep" => delete_keep_events(&mut img, slot, arg(5)),
         "transform" => transform(&mut img, slot, arg(5)),
+        "tmulti" => {
+            let idx = open_set(&mut img, arg(5), false).unwrap();
+            let set = transform_set(&img, idx).unwrap();
+            let opts = MultiTransformOptions {
+                from_pattern: a[6].parse().unwrap(),
+                to_pattern: a[7].parse().unwrap(),
+                all_channels: a[8] != "0",
+                include_muted: a[9] != "0",
+            };
+            transform_multi(&mut img, slot, &set, opts) > 0
+        }
         f => panic!("unknown function {f}"),
     };
     assert!(ok, "function did nothing");

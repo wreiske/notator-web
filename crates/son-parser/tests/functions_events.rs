@@ -311,16 +311,195 @@ fn delete_and_transform_name_the_track() {
 }
 
 #[test]
-fn unsupported_sets_leave_the_track() {
+fn invalid_sets_leave_the_track() {
     let mut img = demo("EXAMPLE.SON");
     let before = img.to_bytes();
     let mut s = event_sets::preset("t_transpose");
-    s.op_random = true;
+    s.process = 9;
     assert!(!apply_transform_set(&mut img, 354, &s));
     let mut s = event_sets::preset("t_transpose");
-    s.mode = SetMode::Copy;
+    s.result_data1 = Result16::Field(-9);
     assert!(!apply_transform_set(&mut img, 354, &s));
     assert_eq!(img.to_bytes(), before);
+}
+
+#[test]
+fn transcopy_matches_321() {
+    // TransCOPY transpose +12 on EXAMPLE.SON slot 354 (verified vs live 3.21).
+    let mut img = demo("EXAMPLE.SON");
+    event_sets::prepare(&mut img, "t_transpose", 0);
+    let mut s = transform_set(&img, 0).unwrap();
+    s.mode = SetMode::Copy;
+    store_transform_set(&mut img, 0, &s);
+    son_parser::upgrade::upgrade(&mut img);
+    assert!(transform(&mut img, 354, 0));
+    assert_eq!(content_hash(&img), 0xea2e2a2f5874b506);
+    // Undo slot holds the intermediate transformed-only track without 'U' mark.
+    assert_eq!(img.param_u16(0x24), 354);
+    assert_eq!(&img.track(2).unwrap().header[0x16..0x1E], b"Exercise");
+    assert_eq!(img.track(2).unwrap().events.len(), 56);
+    assert_eq!(
+        img.track(2).unwrap().events.iter().map(|e| e.record_count()).sum::<usize>(),
+        151
+    );
+    assert_eq!(img.track(354).unwrap().events.len(), 100);
+    assert_eq!(
+        img.track(354).unwrap().events.iter().map(|e| e.record_count()).sum::<usize>(),
+        195
+    );
+
+    // TransCOPY Note-On -> Controller: 0x7F-deleted note-offs stay uncompacted.
+    let mut img = demo("EXAMPLE.SON");
+    event_sets::prepare(&mut img, "t_to_ctrl", 0);
+    let mut s = transform_set(&img, 0).unwrap();
+    s.mode = SetMode::Copy;
+    store_transform_set(&mut img, 0, &s);
+    son_parser::upgrade::upgrade(&mut img);
+    assert!(transform(&mut img, 354, 0));
+    assert_eq!(content_hash(&img), 0xf06f4e2f739e883d);
+
+    // '*'-named track gets "*MERGED*" inside apply_transform_set, overwritten
+    // to "*TransEv" by transform().
+    let mut img = demo("EXAMPLE.SON");
+    img.track_mut(354).unwrap().header[0x16..0x1E].copy_from_slice(b"*Rec    ");
+    let mut s = event_sets::preset("t_transpose");
+    s.mode = SetMode::Copy;
+    assert!(apply_transform_set(&mut img, 354, &s));
+    assert_eq!(&img.track(354).unwrap().header[0x16..0x1E], b"*MERGED*");
+    store_transform_set(&mut img, 0, &s);
+    assert!(transform(&mut img, 354, 0));
+    assert_eq!(&img.track(354).unwrap().header[0x16..0x1E], b"*TransEv");
+}
+
+#[test]
+fn random_transform_matches_321() {
+    // Case A: RANDOM only (start=5, end=37, positive span) with RNG=0x45.
+    let mut img = demo("EXAMPLE.SON");
+    event_sets::prepare(&mut img, "t_transpose", 0);
+    let mut s = transform_set(&img, 0).unwrap();
+    s.op_add = false;
+    s.op_random = true;
+    s.start = 5;
+    s.end = 37;
+    store_transform_set(&mut img, 0, &s);
+    son_parser::upgrade::upgrade(&mut img);
+    assert!(transform_with_rng(&mut img, 354, 0, || 0x45));
+    assert_eq!(content_hash(&img), 0x2b22fab4ea32aa8a);
+
+    // Case B: RAMP + RANDOM (start=30, end=10, negative span, shared stack_0xa)
+    // with RNG=0x45.
+    let mut img = demo("EXAMPLE.SON");
+    event_sets::prepare(&mut img, "t_transpose", 0);
+    let mut s = transform_set(&img, 0).unwrap();
+    s.op_add = false;
+    s.op_ramp = true;
+    s.op_random = true;
+    s.start = 30;
+    s.end = 10;
+    store_transform_set(&mut img, 0, &s);
+    son_parser::upgrade::upgrade(&mut img);
+    assert!(transform_with_rng(&mut img, 354, 0, || 0x45));
+    assert_eq!(content_hash(&img), 0xe6c576a0086c01da);
+
+    // Default RNG path succeeds and changes notes within bounds.
+    let mut img = demo("EXAMPLE.SON");
+    let mut s = event_sets::preset("t_transpose");
+    s.op_add = false;
+    s.op_random = true;
+    s.start = 1;
+    s.end = 7;
+    assert!(apply_transform_set(&mut img, 354, &s));
+}
+
+#[test]
+fn multi_track_transform_matches_321() {
+    let cases = [
+        (true, true, 0x4720e427d2455022u64),
+        (false, true, 0x5adca7d7c8fba08au64),
+        (true, false, 0xa94e9cc658734162u64),
+    ];
+    for (all_channels, include_muted, want) in cases {
+        let mut img = demo("ALEXA'S.SON");
+        event_sets::prepare(&mut img, "t_transpose", 0);
+        img.track_mut(33).unwrap().header[0] |= 1; // mute slot 33
+        son_parser::upgrade::upgrade(&mut img);
+        let set = transform_set(&img, 0).unwrap();
+        let opts = MultiTransformOptions {
+            from_pattern: 1,
+            to_pattern: 2,
+            all_channels,
+            include_muted,
+        };
+        let n = transform_multi(&mut img, 32, &set, opts);
+        assert!(n > 0);
+        assert_eq!(content_hash(&img), want, "all_ch={all_channels} inc_muted={include_muted}");
+    }
+    // Unoccupied ref_slot with all_channels=false reads slot 0's header[3] (ALEXA'S = 4).
+    let mut img = demo("ALEXA'S.SON");
+    event_sets::prepare(&mut img, "t_transpose", 0);
+    son_parser::upgrade::upgrade(&mut img);
+    let set = transform_set(&img, 0).unwrap();
+    let n = transform_multi(
+        &mut img,
+        34,
+        &set,
+        MultiTransformOptions {
+            from_pattern: 3,
+            to_pattern: 4,
+            all_channels: false,
+            include_muted: true,
+        },
+    );
+    assert_eq!(n, 2);
+    assert_eq!(content_hash(&img), 0xedfc25e90eeecd7f);
+
+    // 0-event occupied '*'-named tracks in Pattern 0 are renamed to "*TransEv" (C:0x32b96).
+    let mut img = demo("ALEXA'S.SON");
+    event_sets::prepare(&mut img, "t_transpose", 0);
+    son_parser::upgrade::upgrade(&mut img);
+    let set = transform_set(&img, 0).unwrap();
+    assert!(
+        transform_multi(
+            &mut img,
+            32,
+            &set,
+            MultiTransformOptions {
+                from_pattern: 0,
+                to_pattern: 0,
+                all_channels: true,
+                include_muted: true,
+            },
+        ) >= 2
+    );
+    assert_eq!(&img.track(17).unwrap().header[0x16..0x1E], b"*TransEv");
+    assert_eq!(&img.track(28).unwrap().header[0x16..0x1E], b"*TransEv");
+    assert_eq!(content_hash(&img), 0xc4c5b2c5054b6dc3);
+
+    // Single-track Delete that empties a '*'-named track still renames it "*DeletEv".
+    let mut img = demo("EXAMPLE.SON");
+    img.track_mut(354).unwrap().header[0x16..0x1E].copy_from_slice(b"*Rec    ");
+    event_sets::prepare(&mut img, "d_all", 0);
+    assert!(delete_keep_events(&mut img, 354, 0));
+    assert!(img.track(354).unwrap().events.is_empty());
+    assert_eq!(&img.track(354).unwrap().header[0x16..0x1E], b"*DeletEv");
+
+    // Reversed pattern range processes 0 tracks.
+    let mut img = demo("ALEXA'S.SON");
+    let set = event_sets::preset("t_transpose");
+    assert_eq!(
+        transform_multi(
+            &mut img,
+            32,
+            &set,
+            MultiTransformOptions {
+                from_pattern: 3,
+                to_pattern: 1,
+                all_channels: true,
+                include_muted: true,
+            }
+        ),
+        0
+    );
 }
 
 #[test]

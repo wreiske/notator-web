@@ -142,3 +142,45 @@ fn undo_keeps_the_old_track() {
     // An empty track is left alone.
     assert!(!change_speed(&mut img, 33, true));
 }
+
+#[test]
+fn undo_track_matches_321() {
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../public/demos/EXAMPLE.SON");
+    let mut img = SonImage::parse(&std::fs::read(p).unwrap()).unwrap();
+    son_parser::upgrade::upgrade(&mut img);
+    assert!(change_speed(&mut img, 354, true));
+    assert_eq!(content_hash(&img), 0xb72b567ef08fbee0);
+
+    // First UNDO: swaps slot 2 and slot 354 in place without moving heap blocks.
+    assert_eq!(undo_track(&mut img), Some(354));
+    assert_eq!(img.param_u16(0x24), 354);
+    assert_eq!(&img.track(354).unwrap().header[0x16..0x1E], b"ExercisU");
+    assert_eq!(&img.track(2).unwrap().header[0x16..0x1E], b"Exercise");
+    assert_eq!(content_hash(&img), 0x3d4192c020907514);
+
+    // Second UNDO (Redo): exact involution back to the post-double-speed song.
+    assert_eq!(undo_track(&mut img), Some(354));
+    assert_eq!(content_hash(&img), 0xb72b567ef08fbee0);
+
+    // Undo / redo when target slot is empty (simulating track delete):
+    img.delete_block(354);
+    assert!(img.track(354).is_none());
+    assert_eq!(undo_track(&mut img), Some(354));
+    assert!(img.track(354).is_some());
+    assert!(img.track(2).is_none());
+    assert_eq!(undo_track(&mut img), Some(354));
+    assert!(img.track(354).is_none());
+    assert!(img.track(2).is_some());
+
+    // Fresh header[0x24] == 0 is a safe no-op returning Some(0).
+    img.set_param_u16(0x24, 0);
+    let snap = img.to_bytes();
+    assert_eq!(undo_track(&mut img), Some(0));
+    assert_eq!(img.to_bytes(), snap);
+
+    // Malformed header[0x24] == SLOT_SENTINEL (1) is refused without breaking sentinel.
+    img.set_param_u16(0x24, 1);
+    let snap = img.to_bytes();
+    assert_eq!(undo_track(&mut img), None);
+    assert_eq!(img.to_bytes(), snap);
+}

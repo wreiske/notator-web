@@ -12,7 +12,7 @@ use super::{compact, mark_deleted, mark_name, place_loop_marker, resort};
 use crate::image::*;
 
 /// `C:0x1a8ee`: the slot owns a block of its own (it may hold no events).
-fn occupied(img: &SonImage, slot: u16) -> bool {
+pub(crate) fn occupied(img: &SonImage, slot: u16) -> bool {
     slot != SLOT_EMPTY && img.block_index(slot).is_some()
 }
 
@@ -357,7 +357,7 @@ fn normalize(img: &mut SonImage, slot: u16, other: u16, stale: &mut u8) {
 /// the engine sort ([`resort`]) and the two are merged by position alone,
 /// the first run first on equal positions. A track without a step back is
 /// sorted with [`resort`] as a whole.
-fn sort_merged(t: &mut TrackBlock) {
+pub(crate) fn sort_merged(t: &mut TrackBlock) {
     let ev = &t.events;
     let Some(k) = (1..ev.len()).find(|&i| ev[i].position() < ev[i - 1].position()) else {
         resort(t);

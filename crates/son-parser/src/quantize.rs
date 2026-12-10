@@ -142,14 +142,60 @@ fn set_position(events: &mut [Event], at: usize, off: Option<usize>, new: i64, f
     delta
 }
 
-/// Put the events back in position order the way the engine's insertion
-/// sort does after a quantize.
+/// The engine's quantize sort (`trap #8` fn `0x30`, `N:0x15494` -> `N:0x1551c`
+/// with `D5` bits 31 and 29).
+///
+/// Walks the event stream with the exact cursor backtrack of `N:0x15520`..`0x155ac`:
+/// * stops at the first event with `position >= 0xFFFFE`;
+/// * swaps adjacent events `(p, e)` when `p.position() > e.position()`, or on
+///   equal positions when `p.lead[0] > e.lead[0]` and `e` is a note or `P_FLAG`;
+/// * when neither event has extensions and they share key and channel:
+///   - if `p` is a note-off and `e` is a note-on (`N:0x1561c`), `p` stays in
+///     front with `p.position := e.position`, keeping the earlier note ended
+///     where the later one starts instead of re-pairing;
+///   - if both are note-offs (`N:0x1564c`), their 5-bit quantize memories `f`
+///     are exchanged so each stays with its LIFO partner.
 pub(crate) fn resort(t: &mut TrackBlock) {
-    if t.events.windows(2).all(|w| w[0].position() <= w[1].position()) {
+    let off = |e: &Event| e.status() == 8 || (e.status() == 9 && e.lead[4] & 0xFE == 0);
+    let on = |e: &Event| e.status() == 9 && e.lead[4] & 0xFE != 0;
+    let ev = &mut t.events;
+    if ev.len() < 2 || ev[0].position() >= 0xF_FFFE {
         return;
     }
-    for ev in std::mem::take(&mut t.events) {
-        t.insert_event(ev);
+    let mut k = 0usize;
+    while k + 1 < ev.len() {
+        let p_pos = ev[k].position();
+        if p_pos >= 0xF_FFFE {
+            break;
+        }
+        let e_pos = ev[k + 1].position();
+        if e_pos >= 0xF_FFFE {
+            break;
+        }
+        let later = p_pos > e_pos;
+        let tie = p_pos == e_pos
+            && ev[k].lead[0] > ev[k + 1].lead[0]
+            && matches!(ev[k + 1].status(), 9 | 4);
+        if !(later || tie) {
+            k += 1;
+            continue;
+        }
+        let same = ev[k].ext.is_empty()
+            && ev[k + 1].ext.is_empty()
+            && ev[k].lead[0] == ev[k + 1].lead[0]
+            && ev[k].channel() == ev[k + 1].channel();
+        if same && off(&ev[k]) && on(&ev[k + 1]) {
+            // N:0x1561c: clamp note-off to note-on's position and keep it first.
+            ev[k].set_position(e_pos);
+        } else {
+            ev.swap(k, k + 1);
+            if same && off(&ev[k]) && off(&ev[k + 1]) {
+                let (fe, fp) = (ev[k].quant(), ev[k + 1].quant());
+                set_quant(&mut ev[k], fp);
+                set_quant(&mut ev[k + 1], fe);
+            }
+        }
+        k = k.saturating_sub(1);
     }
 }
 

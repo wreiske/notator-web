@@ -250,6 +250,42 @@ Transform with D1=0.
     before the sort.
   * In Transform the marked records (`7F 00 ..`, e.g. note-offs of notes
     turned into controllers) **stay in the saved track**.
+  * **TransCOPY** (`set[0x3A] == 2`, `C:0x32e26`, `C:0x334a0`, CONFIRMED):
+    sets engine lock `*(0x4b1ac) = 1` and initializes scratch slot 1 via
+    `C:0x1a596` (`trap 0x0c(0x72)`). Before modifying each matched event (and
+    its paired note-off, whether still a note-on or converted to non-note),
+    saves the original 6-byte lead (no extension records) to scratch slot 1
+    via `trap 0x2b`, transforms in place without compacting deleted marks,
+    then merges via `C:0x2ea8a(src=1, dst=slot, flags=0)`: appends `slot`
+    onto scratch slot 1 (`trap 0x24`), commits via `trap 0x0b` (overwriting
+    undo slot 2 with the intermediate transformed-only track without `*Undo*  `
+    rename and setting `header[0x24] = slot`), sorts with `trap 0x2c`
+    (`sort_merged`), copies header/name from slot 2, marks `*MERGED*`, runs
+    full `trap 0x1e` sort, and `C:0x32b96` marks `*TransEv`. Historical 3.21
+    quirk: when invoked from the Main Screen (`*(0x4b16c) == 0`), `C:0x1a596`
+    -> `C:0x21028` sees `*(0x4baf2) != &slot3_data` and resets the cursor to
+    Arrange slot 3; from an Editor (`*(0x4b16c) == 1`, `*(0x4ba6a) == slot`),
+    `C:0x21028` leaves the cursor on `slot` and `TransCOPY` operates normally.
+  * **RANDOM** (`set[2] & 0x08`, `C:0x33124..0x33154`, CONFIRMED): calls
+    XBIOS 17 `Random()` (`C:0x42b6c`), computes `r = rnd & 0x7F`,
+    `delta = ((r * (i16)(END - START)) / 127) + (i16)stack_0xa` (signed 32-bit
+    truncating division), and adds `delta` to `D5` after `MUL -> ADD -> RAMP`
+    and before `MAP`. Shares `stack_0xa` with `RAMP` (when both are active and
+    `position_cond != Inside`, `RAMP` updates `stack_0xa` by `±1` first).
+  * **Multi-Track Transform** (dialog button `0x49` -> `C:0x3284a`, CONFIRMED):
+    `C:0x32d16` snapshots the active track `ref_slot` once via `C:0x1e4cc`
+    before dispatching `C:0x3284a`. Reads 4-byte dialog block `C:0x46484`:
+    `[from_pat, to_pat, all_channels, include_muted]`. Iterates ascending
+    `from_pat*16+16 ..= to_pat*16+31`, skipping empty slots, skipping
+    `header[3] != ref_header[3]` when `!all_channels`, and skipping muted
+    tracks (`header[0] & 1 != 0`) when `!include_muted`. Calls `C:0x32b96` in
+    place on each track (no per-track `C:0x1e4cc`).
+  * **Track UNDO** (button `0x2C` / Undo key `0x61`, `C:0x110c0` ->
+    `trap #8` `0x0c(0x6100)` -> `N:0x17086`, CONFIRMED): reads `target =
+    header[0x24]`, exchanges `slot_table[2]` and `slot_table[target]` in place
+    without moving heap blocks or renaming tracks, and writes `target` back to
+    `header[0x24]` (exact Undo/Redo involution, including when either slot is
+    empty).
   * Sort with trap 0x1e, commit with undo. Open/close `C:0x31608` does not
     commit by itself.
 * **Check: Duplicated** `C:0x2ccb2`, after its alert (OK = 2):
@@ -266,10 +302,8 @@ Transform with D1=0.
 
 ## 7. Not done
 
-* Transform: RANDOM, TransCOPY (`C:0x2ea8a`), the multi-track path (dialog
-  result 0x49), and values the program would read from outside its tables.
-  The library returns false and leaves the track alone for these.
 * Process Data, Process Note Attributes, and the "Lines" functions (which
   depend on the score module's voice interpretation).
-* Quantize and groove can't be checked in the emulated 3.21
-  (06-quantize-groove.md, anti-tamper term).
+* Note: Quantize and groove are now verified directly against unmodified 3.21
+  running with the 5C060 hardware dongle emulation (where `C:0x4b86e` reaches
+  `0x0300`, `T = 0`, after ~20 GEM timer ticks).

@@ -1,5 +1,7 @@
 //! Track quantize and groove.
 
+mod common;
+use common::content_hash;
 use son_parser::image::*;
 use son_parser::quantize::*;
 use std::collections::HashSet;
@@ -53,7 +55,8 @@ fn sorted(t: &TrackBlock) -> Vec<Event> {
 
 #[test]
 fn quantize_rounds_remembers_and_restores() {
-    let (mut tracks, mut restored, mut reproduced_notes, mut stored_notes) = (0u32, 0u32, 0u64, 0u64);
+    let (mut tracks, mut idem, mut restored_ons, mut restored, mut reproduced_notes, mut stored_notes) =
+        (0u32, 0u32, 0u32, 0u32, 0u64, 0u64);
     let mut stable = 0u32;
     for (p, data) in files() {
         let img = SonImage::parse(&data).unwrap();
@@ -70,6 +73,7 @@ fn quantize_rounds_remembers_and_restores() {
             let mut a = img.clone();
             assert!(quantize_track(&mut a, slot, 10, QuantizeMode::MusicalII));
             let originals = sorted(a.track(slot).unwrap());
+            let original_ons = note_ons(a.track(slot).unwrap());
             assert!(a.track(slot).unwrap().events.iter().filter(|e| e.status() == 9 || e.status() == 8).all(|e| e.quant() == 0x10 || !e.is_note_on()));
             // Off twice changes nothing more.
             let mut a2 = a.clone();
@@ -96,8 +100,12 @@ fn quantize_rounds_remembers_and_restores() {
             let mut b2 = b.clone();
             quantize_track(&mut b2, slot, 4, QuantizeMode::MusicalI);
             if sorted(b2.track(slot).unwrap()) == sorted(tb) {
+                idem += 1;
                 // And switching it off brings the originals back.
                 quantize_track(&mut b2, slot, 10, QuantizeMode::MusicalI);
+                if note_ons(b2.track(slot).unwrap()) == original_ons {
+                    restored_ons += 1;
+                }
                 if sorted(b2.track(slot).unwrap()) == originals {
                     restored += 1;
                 }
@@ -116,13 +124,48 @@ fn quantize_rounds_remembers_and_restores() {
         }
     }
     eprintln!(
-        "{tracks} tracks: {stable} unchanged by a second off; {restored} restore exactly after quantize + off; redoing the stored quantize reproduces {reproduced_notes} of {stored_notes} note positions ({:.1}%)",
+        "{tracks} tracks: {stable} unchanged by a second off; {idem} idempotent; {restored_ons} restore all note-ons; {restored} restore all events; redoing the stored quantize reproduces {reproduced_notes} of {stored_notes} note positions ({:.1}%)",
         100.0 * reproduced_notes as f64 / stored_notes.max(1) as f64
     );
-    // Not all: where same-key notes overlap, the engine's pairing gives the
-    // inner note the nearer note-off, and a note-off pushed past its note-on
-    // is not put back.
-    assert!(tracks > 0 && restored as f64 >= 0.85 * tracks as f64 && stable as f64 >= 0.9 * tracks as f64);
+    // Trap 0x30 (N:0x1561c) clamps a colliding same-key note-off to the next
+    // note-on's position so LIFO pairing is preserved: note-ons restore
+    // almost everywhere, while note-offs on dense repeated-key tracks stay
+    // shortened (checked byte-for-byte against 3.21 in quantize_and_groove_match_321).
+    assert!(
+        tracks > 0
+            && idem as f64 >= 0.99 * tracks as f64
+            && restored_ons as f64 >= 0.98 * tracks as f64
+            && restored as f64 >= 0.80 * tracks as f64
+            && stable as f64 >= 0.9 * tracks as f64
+    );
+}
+
+#[test]
+fn quantize_and_groove_match_321() {
+    let demos = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../public/demos");
+    let load = |name: &str| {
+        let mut img = SonImage::parse(&std::fs::read(demos.join(name)).unwrap()).unwrap();
+        son_parser::upgrade::upgrade(&mut img);
+        img
+    };
+
+    // POLYPHON.SON slot 37: quantize 1/16 Musical I (C:0x30b62)
+    let mut img = load("POLYPHON.SON");
+    assert!(quantize_track(&mut img, 37, 4, QuantizeMode::MusicalI));
+    assert_eq!(content_hash(&img), 0x499d2160e717a1fe);
+
+    // ALEXA'S.SON slot 100: quantize 1/16 Musical I (triggers N:0x1561c
+    // note-off clamping), then restore Off (10) — both byte-for-byte vs 3.21.
+    let mut img = load("ALEXA'S.SON");
+    assert!(quantize_track(&mut img, 100, 4, QuantizeMode::MusicalI));
+    assert_eq!(content_hash(&img), 0x8e37eaf761105105);
+    assert!(quantize_track(&mut img, 100, 10, QuantizeMode::MusicalI));
+    assert_eq!(content_hash(&img), 0xb9666bac06fb4d67);
+
+    // ALEXA'S.SON slot 32: built-in groove -5 (16 E, C:0x323ca)
+    let mut img = load("ALEXA'S.SON");
+    assert!(groove_track(&mut img, 32, -5));
+    assert_eq!(content_hash(&img), 0xba7a5bf132d7ec72);
 }
 
 #[test]
