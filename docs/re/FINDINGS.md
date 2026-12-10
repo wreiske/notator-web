@@ -261,3 +261,18 @@ else after them with the engine sort).
 - Not written: Atari characters above 0x7F (their code table is not
   reproduced), the score's own screen offsets, and Key/Clef/Repeat symbols,
   which the program makes through other paths.
+
+## Checked against Notator SL 3.21
+
+Notator 3.21 (in Hatari) loads and re-saves the library's edits of ALEXA'S
+and EXAMPLE unchanged: the full edit set (quantize, groove, Adaptive set,
+length, time signature, pattern name), the quantize-family set (Capture,
+On & Off, On, All, humanize, length functions, user-groove Dynamic) and one
+of each new score symbol.
+- The header 0x330 DYNAMIC nibble that 3.0 resets survives in 3.21, which
+  confirms the 3.x groove table layout the library uses.
+- Older songs are upgraded on load, edited or not: EXAMPLE gets header
+  0x3ea 01 -> 0f and 30 zero bytes inserted in the setup block (slot 7);
+  DRUMMAP, N_TUPLET and POLYPHON grow the same way, SAVINGRC by 6,980
+  bytes. The library keeps a file's own layout and does not apply this
+  upgrade.
