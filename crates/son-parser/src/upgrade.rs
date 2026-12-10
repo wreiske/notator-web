@@ -315,7 +315,7 @@ fn create_setup(img: &mut SonImage) {
 }
 
 /// The setup block 3.21 creates (0x39EE bytes, tail bytes zeroed).
-static SETUP_321: &[u8; SETUP_SIZE] = include_bytes!("data/setup_321.bin");
+pub(crate) static SETUP_321: &[u8; SETUP_SIZE] = include_bytes!("data/setup_321.bin");
 const STAFF_NAME: [u8; 8] = *b"  Name  ";
 const SETUP_V1_TEXT: [u8; 0x1A] = *b"These faders are definable";
 

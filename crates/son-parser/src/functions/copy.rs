@@ -270,7 +270,7 @@ pub struct SegmentCopyOptions {
 /// `N:0x18e4a` -> `N:0x18bfa`) does: `N:0x18f86` forces a 0 continuation count
 /// (all 3 count bits in `r[1]`, `r[4]`, `r[5]` clear) to `1`, which `N:0x18bfa`
 /// packs into `r[5] |= 0x80`.
-fn repack_ext_record(mut r: Record) -> Record {
+pub(crate) fn repack_ext_record(mut r: Record) -> Record {
     if ((r[1] | r[4] | r[5]) & 0x80) == 0 {
         r[5] |= 0x80;
     }

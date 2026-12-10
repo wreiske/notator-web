@@ -4,7 +4,240 @@
 //!   Track 0 = conductor (tempo map, time sig, song name)
 //!   Tracks 1..N = MIDI data per Notator track (preserving track names)
 
+use crate::image::{Event, SonImage, TrackBlock, PATTERN_COUNT, TICK_ORIGIN, TRACKS_PER_PATTERN, track_slot};
 use crate::types::*;
+
+/// Time-signature denominator code (`header[0x1E]`) -> SMF power-of-2 byte
+/// (`DAT_00047628`, 12 entries).
+const DENOM_TO_SMF_POW2: [u8; 12] = [2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7];
+
+/// Control-byte (`0x00..=0x1F`) -> Atari ST extended character lookup (`DAT_0004478c`).
+const TEXT_CTRL_REMAP: [u8; 32] = [
+    0x00, 0x01, 0x02, 0x03, 0x04, 0x81, 0x84, 0x8E,
+    0x08, 0x86, 0x0A, 0x0B, 0xB3, 0x91, 0x8F, 0xB2,
+    0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17,
+    0x18, 0x19, 0x94, 0x80, 0x99, 0x9A, 0x9E, 0x92,
+];
+
+/// Export one pattern to Standard MIDI File bytes matching Notator SL 3.21's
+/// `File -> Save MIDI File` (`C:0x3fa64` -> `C:0x3fbd2`) byte-for-byte.
+///
+/// Key 3.21 behaviors:
+/// - Scans **only** the 16 tracks (`0..16`) of `pattern`, including tracks with
+///   at least one event (matching `C:0x2fb96`). Returns `None` if all 16 are empty.
+/// - Writes **SMF Format 0** (`ntrks = 1`, no conductor track) when exactly 1
+///   track has events, or **SMF Format 1** (`ntrks = count + 1`, with the exact
+///   19-byte conductor track) when `>= 2` tracks have events.
+/// - Uses `384` PPQN when 1/1536 mode (`params[0x32F] != 0`) is enabled, else `192`.
+/// - Emits raw, unbaked track events with `FF 20 01 <ch-1>` (when `(hdr[3] & 0x1F) != 0`)
+///   and `FF 01 08 <raw 8-byte name>` at tick 0, plus in-track `0x70` Tempo (`d1=1`),
+///   Text (`d1=0x3C`), Lyric (`d1=0x3D`), and SysEx (`0xF0`).
+pub fn export_pattern_to_midi_321(img: &SonImage, pattern: u16) -> Option<Vec<u8>> {
+    if pattern >= PATTERN_COUNT {
+        return None;
+    }
+    let base = track_slot(pattern, 0);
+    let non_empty: Vec<&TrackBlock> = (0..TRACKS_PER_PATTERN)
+        .filter_map(|i| img.track(base + i))
+        .filter(|t| !t.events.is_empty() || !t.leading_ext.is_empty())
+        .collect();
+    if non_empty.is_empty() {
+        return None;
+    }
+
+    let format: u16 = if non_empty.len() == 1 { 0 } else { 1 };
+    let ppqn: u16 = if img.param_u8(0x32F) != 0 { 384 } else { 192 };
+
+    let mut chunks: Vec<Vec<u8>> = Vec::with_capacity(non_empty.len() + 1);
+    if format == 1 {
+        chunks.push(build_conductor_track_321(img));
+    }
+    for track in &non_empty {
+        chunks.push(build_midi_track_321(track));
+    }
+
+    Some(build_smf_file_with_format(format, ppqn, &chunks))
+}
+
+/// Build the exact 19-byte Format 1 conductor track written by `C:0x3fc46..0x3fcdc`.
+fn build_conductor_track_321(img: &SonImage) -> Vec<u8> {
+    let nn = img.param_u16(0x1C) as u8;
+    let denom_code = img.param_u16(0x1E) as usize;
+    let dd = DENOM_TO_SMF_POW2.get(denom_code).copied().unwrap_or(2);
+
+    let tempo_l = img.param_u32(0x3F0) as i32;
+    let t10 = tempo_l / 1000;
+    let us: u32 = if t10 > 0 {
+        (600_000_000i32 / t10) as u32
+    } else {
+        500_000
+    };
+
+    let data = vec![
+        0x00, 0xFF, 0x58, 0x04, nn, dd, 0x18, 0x08,
+        0x00, 0xFF, 0x51, 0x03,
+        ((us >> 16) & 0xFF) as u8,
+        ((us >> 8) & 0xFF) as u8,
+        (us & 0xFF) as u8,
+        0x00, 0xFF, 0x2F, 0x00,
+    ];
+    wrap_track_chunk(&data)
+}
+
+/// Decode a `0x70 d1=0x3C/0x3D` text/lyric event the exact way `C:0x27ed4`
+/// (`C:0x21782` + `C:0x27e40`) does for MIDI export (`C:0x3fede..0x3ff5a`).
+fn decode_text_321(ev: &Event) -> Vec<u8> {
+    if ev.ext.len() < 2 {
+        return Vec::new();
+    }
+    let mut raw = Vec::new();
+    for i in 1..ev.ext.len() {
+        if raw.len() >= 0x50 {
+            break;
+        }
+        let (payload, count) = ev.ext_payload(i);
+        let cnt = if count == 0 { 1 } else { count as usize };
+        raw.extend_from_slice(&payload[..cnt.min(6)]);
+    }
+    if raw.is_empty() {
+        return Vec::new();
+    }
+    // C:0x27e40: expand 0x0A escapes (dropping trailing 0x0A at end-of-text)
+    // and map 0x00..=0x1F through TEXT_CTRL_REMAP.
+    let mut out = Vec::with_capacity(raw.len());
+    let mut i = 0usize;
+    while i < raw.len() {
+        let mut b = raw[i];
+        i += 1;
+        if b == 0x0A {
+            if i < raw.len() {
+                b = 0x80 | raw[i];
+                i += 1;
+            } else {
+                break;
+            }
+        }
+        if b <= 0x1F {
+            b = TEXT_CTRL_REMAP[b as usize];
+        }
+        out.push(b);
+    }
+    out.truncate(0x7F);
+    out
+}
+
+/// Build one raw track `MTrk` matching `C:0x3fce0..0x3ff88`.
+fn build_midi_track_321(track: &TrackBlock) -> Vec<u8> {
+    let mut data = Vec::new();
+
+    // MIDI Channel Prefix (FF 20 01 <ch-1>) when (hdr[3] & 0x1F) != 0.
+    let ch_field = track.header[0x03] & 0x1F;
+    if ch_field != 0 {
+        data.extend_from_slice(&[0x00, 0xFF, 0x20, 0x01, ch_field - 1]);
+    }
+    // Raw 8-byte track name as Meta 0x01 Text Event (FF 01 08 <8 bytes>).
+    data.extend_from_slice(&[0x00, 0xFF, 0x01, 0x08]);
+    data.extend_from_slice(&track.header[0x16..0x1E]);
+
+    let mut prev_tick: u32 = 0;
+    let emit_delta = |data: &mut Vec<u8>, prev: &mut u32, raw_pos: u32| {
+        let out_tick = raw_pos.saturating_sub(TICK_ORIGIN);
+        let delta = out_tick.saturating_sub(*prev);
+        *prev = out_tick;
+        data.extend_from_slice(&vlq(delta));
+    };
+
+    for ev in &track.events {
+        let st = ev.status();
+        if st >= 8 {
+            emit_delta(&mut data, &mut prev_tick, ev.position());
+            if st == 0xF {
+                // SysEx F0 <vlq(3 + extra)> d1 d2 <extra & 0x7F> F7.
+                let mut extra = Vec::new();
+                for i in 0..ev.ext.len() {
+                    let (payload, count) = ev.ext_payload(i);
+                    let cnt = if count == 0 { 1 } else { count as usize };
+                    for &b in &payload[..cnt.min(6)] {
+                        extra.push(b & 0x7F);
+                    }
+                }
+                data.push(0xF0);
+                data.extend_from_slice(&vlq((3 + extra.len()) as u32));
+                data.push(ev.data1());
+                data.push(ev.data2());
+                data.extend_from_slice(&extra);
+                data.push(0xF7);
+            } else {
+                data.push((st << 4) | ev.channel());
+                data.push(ev.data1());
+                if st != 0xC && st != 0xD {
+                    data.push(ev.data2());
+                }
+            }
+        } else if st == 7 {
+            match ev.data1() {
+                1 => {
+                    // Tempo event (C:0x3fe7a..0x3feda).
+                    let fine_from_ext = ev.ext.first().map(|r| {
+                        let w = i16::from_be_bytes([r[4], r[5]]) as i32;
+                        w * 100 + ev.data2() as i32
+                    }).unwrap_or(0);
+                    let fine = if fine_from_ext > 0 {
+                        fine_from_ext
+                    } else {
+                        let bpm = (((ev.channel() & 8) << 4) | (ev.data2() & 0x7F)) as i32;
+                        bpm * 10_000
+                    };
+                    let t10 = fine / 1000;
+                    if t10 > 0 {
+                        let us = (600_000_000i32 / t10) as u32;
+                        emit_delta(&mut data, &mut prev_tick, ev.position());
+                        data.extend_from_slice(&[
+                            0xFF,
+                            0x51,
+                            0x03,
+                            ((us >> 16) & 0xFF) as u8,
+                            ((us >> 8) & 0xFF) as u8,
+                            (us & 0xFF) as u8,
+                        ]);
+                    }
+                }
+                0x3C | 0x3D => {
+                    // Text (FF 01) or Lyric (FF 05) (C:0x3fede..0x3ff5a).
+                    let text = decode_text_321(ev);
+                    if !text.is_empty() {
+                        emit_delta(&mut data, &mut prev_tick, ev.position());
+                        let meta = if ev.data1() == 0x3D { 0x05 } else { 0x01 };
+                        data.extend_from_slice(&[0xFF, meta, text.len() as u8]);
+                        data.extend_from_slice(&text);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    data.extend_from_slice(&[0x00, 0xFF, 0x2F, 0x00]);
+    wrap_track_chunk(&data)
+}
+
+/// Build an SMF file with an explicit format word (0 or 1).
+fn build_smf_file_with_format(format: u16, ticks_per_beat: u16, tracks: &[Vec<u8>]) -> Vec<u8> {
+    let num_tracks = tracks.len() as u16;
+    let total_size: usize = 14 + tracks.iter().map(|t| t.len()).sum::<usize>();
+    let mut output = Vec::with_capacity(total_size);
+
+    output.extend_from_slice(b"MThd");
+    output.extend_from_slice(&[0x00, 0x00, 0x00, 0x06]);
+    output.extend_from_slice(&format.to_be_bytes());
+    output.extend_from_slice(&num_tracks.to_be_bytes());
+    output.extend_from_slice(&ticks_per_beat.to_be_bytes());
+
+    for track in tracks {
+        output.extend_from_slice(track);
+    }
+    output
+}
 
 /// Export a SongData to Standard MIDI File bytes.
 pub fn export_song_to_midi(song: &SongData, song_name: &str) -> Vec<u8> {
