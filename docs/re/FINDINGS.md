@@ -297,3 +297,19 @@ saves of the demo songs. Findings from the program's own output:
 * After a speed change, LOOP is recomputed from the loop marker in beats of
   the song's time signature (doubled in 1/1536 songs).
 * Deleting chord notes in Overlap Correction leaves their note-offs behind.
+
+The locator functions (Cut Inside/Outside, Reverse, Cut & Move, Insert &
+Move), Extract One Channel, Demix, Mixdown, Delete/Keep Events, Transform
+and the full Check: Duplicated followed (`functions/locators.rs`,
+`channels.rs`, `events.rs`), each checked the same way: 59, 39 and over 400
+cases match 3.21. Notable:
+
+* The pattern-wide functions (Cut & Move, Insert & Move) make no undo copy;
+  the single-track locator functions commit to undo even when nothing
+  changes.
+* Cut & Move shifts note-offs that were cut back to the left locator too,
+  so they end up before their note-ons.
+* Transform leaves deleted-marked records (`7F 0x ..`) in the saved track;
+  only Delete purges them.
+* Mixdown merges from track 15 downward and normalizes each pair's
+  playback parameters into the events first.

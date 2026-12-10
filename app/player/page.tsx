@@ -1242,6 +1242,16 @@ function PlayerContent() {
         quantizeMode={quantizeMode}
         onQuantizeMode={setQuantizeMode}
         onTrackFunction={(kind) => {
+          if (
+            kind === "cut-and-move-pattern" ||
+            kind === "insert-and-move-pattern"
+          ) {
+            // Every track of the pattern, between the locators.
+            editDocument((doc) => {
+              doc.trackFunction(activePatternIndex, 0, kind);
+            });
+            return;
+          }
           const track = selectedTrack;
           if (!track) {
             setError("Select a track first");
@@ -1250,7 +1260,14 @@ function PlayerContent() {
           const run = (fn: (doc: SonDocument) => void) => editDocument(fn);
           const pattern = activePatternIndex;
           const index = track.trackIndex;
-          const simple = ["double-speed", "half-speed", "force-legato"];
+          const simple = [
+            "double-speed",
+            "half-speed",
+            "force-legato",
+            "cut-inside-locators",
+            "cut-outside-locators",
+            "reverse-inside-locators",
+          ];
           if (simple.includes(kind)) {
             run((doc) => {
               doc.trackFunction(pattern, index, kind);
@@ -1266,6 +1283,43 @@ function PlayerContent() {
             if (answer === null || !Number.isFinite(ticks) || ticks < 1) return;
             run((doc) => {
               doc.trackFunction(pattern, index, kind, Math.round(ticks));
+            });
+            return;
+          }
+          if (kind === "delete-keep-events" || kind === "transform") {
+            // The sets live in the song; this picks which one is current.
+            const n = Number(window.prompt("Use which transform set (1-11)?", "1"));
+            if (!Number.isInteger(n) || n < 1 || n > 11) return;
+            run((doc) => {
+              doc.trackFunction(pattern, index, kind, n - 1);
+            });
+            return;
+          }
+          if (kind === "mixdown" || kind === "check-duplicated") {
+            run((doc) => {
+              doc.trackFunction(pattern, index, kind);
+            });
+            return;
+          }
+          if (kind === "extract-channel") {
+            const ch = Number(window.prompt("Extract which MIDI channel (1-16)?", "1"));
+            if (!Number.isInteger(ch) || ch < 1 || ch > 16) return;
+            const dst = Number(
+              window.prompt("Into which empty track of this pattern (1-16)?", "16"),
+            );
+            if (!Number.isInteger(dst) || dst < 1 || dst > 16) return;
+            run((doc) => {
+              doc.trackFunction(pattern, index, kind, ((dst - 1) << 8) | ch);
+            });
+            return;
+          }
+          if (kind === "demix-channels") {
+            const skip = window.confirm(
+              "Channel n goes to track n of this pattern.\n" +
+                "If a track is already in use: OK = skip it, Cancel = stop there",
+            );
+            run((doc) => {
+              doc.trackFunction(pattern, index, kind, skip ? 1 : 0);
             });
             return;
           }

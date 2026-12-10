@@ -211,6 +211,14 @@ simulation with `T = -2` reproduces 15 % of the stored positions, `T = 0` reprod
 index 2). **Implement `T = 0`.**
 Arithmetic CONFIRMED, purpose and run-time value INFERRED.
 
+Run in 3.21 itself (emulator, 09-track-functions.md): in that session the
+self-test never runs (`C:0x438b4` stays 1), C:4b86e stays 0, and `T = -2`
+is in force. Quantizing a never-quantized track from off to off then moves
+notes by up to ±96 ticks, and the same happens at 1/16. With T = 0 the call
+changes nothing, as expected. So quantize and groove cannot be checked
+against the emulated program without interfering with the copy protection,
+which is not done here. The library keeps T = 0.
+
 ### 2.4 `set_position` = `FUN_311be(D0 = new)` and the `f` encoding - CONFIRMED
 
 ```

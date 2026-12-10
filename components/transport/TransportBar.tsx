@@ -84,7 +84,18 @@ export type TrackFunction =
   | "half-speed"
   | "delete-short-notes"
   | "force-legato"
-  | "overlap-correction";
+  | "overlap-correction"
+  | "cut-inside-locators"
+  | "cut-outside-locators"
+  | "reverse-inside-locators"
+  | "cut-and-move-pattern"
+  | "insert-and-move-pattern"
+  | "extract-channel"
+  | "demix-channels"
+  | "mixdown"
+  | "check-duplicated"
+  | "delete-keep-events"
+  | "transform";
 
 const TRACK_FUNCTIONS: [string, TrackFunction][] = [
   ["Length Quantize…", "length-quantize"],
@@ -105,6 +116,17 @@ const EDIT_FUNCTIONS: [string, TrackFunction][] = [
   ["Half Speed", "half-speed"],
   ["Overlap Correction…", "overlap-correction"],
   ["Force Legato", "force-legato"],
+  ["Cut Inside Locators", "cut-inside-locators"],
+  ["Cut Outside Locators", "cut-outside-locators"],
+  ["Reverse Inside Locators", "reverse-inside-locators"],
+  ["Cut & Move Pattern", "cut-and-move-pattern"],
+  ["Insert & Move Pattern", "insert-and-move-pattern"],
+  ["Extract One Channel…", "extract-channel"],
+  ["Demix All Channels…", "demix-channels"],
+  ["Mixdown 16 Tracks", "mixdown"],
+  ["Check: Duplicated", "check-duplicated"],
+  ["Delete/Keep Events…", "delete-keep-events"],
+  ["Transform…", "transform"],
 ];
 
 /** Format a position as BAR:BEAT:TICK with padding */

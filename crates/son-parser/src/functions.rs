@@ -9,6 +9,9 @@
 //! in the undo slot 2 ([`commit_track`]).
 
 use crate::image::*;
+pub mod channels;
+pub mod events;
+pub mod locators;
 
 /// The engine's sort after a function (trap 0x1e, `NOTATOR.PRG` 0x1551c).
 /// Unlike the quantize path it always runs. Each event moves towards the
@@ -358,4 +361,74 @@ pub fn force_legato(img: &mut SonImage, slot: u16) -> bool {
 /// before it. See [`legato`] for `delete_chord_notes`.
 pub fn overlap_correction(img: &mut SonImage, slot: u16, delete_chord_notes: bool) -> bool {
     legato(img, slot, true, delete_chord_notes)
+}
+
+/// Trap 0x23 (`N:0x15700`): the current lead record is marked deleted
+/// (data1 0x7F, status nibble 0, byte 4 cleared). Its extension records stay
+/// until [`compact`].
+pub(crate) fn mark_deleted(e: &mut Event) {
+    e.lead[1] &= 0x0F;
+    e.lead[0] = 0x7F;
+    e.lead[4] = 0;
+}
+
+/// Trap 0x22 (`N:0x1571c`): drop every lead record whose byte 0 is 0x7F and
+/// whose status nibble is 0 (the mark of [`mark_deleted`]), together with the
+/// extension records after it. Extension records before the first lead go
+/// too.
+pub(crate) fn compact(t: &mut TrackBlock) {
+    t.leading_ext.clear();
+    t.events
+        .retain(|e| !(e.lead[0] == 0x7F && e.lead[1] & 0xF0 == 0));
+}
+
+/// Beat length in ticks for the song's signature denominator (`C:0x436ba`,
+/// doubled in 1/1536 songs).
+fn beat_len(img: &SonImage) -> i64 {
+    let scale = img.ticks_per_quarter() as i64 / 192;
+    BEAT_LEN[(img.param_u16(0x1E) as usize).min(8)] * scale
+}
+
+/// `C:0x2fb70`: for a looped track (LOOP, header word 0x12, ≠ 0) with
+/// events, `C:0x2fbd8` → `C:0x2fc80` puts the loop marker where LOOP says.
+/// The first P_FLAG 0 (status byte 0x40, data 0) becomes
+/// `status 0x40, data 0, velocity 0, f 0` at `LOOP * beat + 0x1E00` (LOOP read
+/// as a signed word); without one, such an event is inserted in front. The
+/// track is then sorted (trap 0x1e). If the position falls outside
+/// 0..=0xFFFF0 nothing is written and the track is compacted (trap 0x22)
+/// instead.
+pub(crate) fn place_loop_marker(img: &mut SonImage, slot: u16) {
+    let beat = beat_len(img);
+    let Some(t) = img.track_mut(slot) else {
+        return;
+    };
+    let l = loop_length(t) as i16;
+    if l == 0 || t.events.is_empty() {
+        return;
+    }
+    let pos = l as i64 * beat + TICK_ORIGIN as i64;
+    if !(0..=0xFFFF0).contains(&pos) {
+        compact(t);
+        return;
+    }
+    let marker = Event::new(4, 0, pos as u32, 0, 0, 0);
+    match t
+        .events
+        .iter()
+        .position(|e| e.lead[1] >> 4 == 4 && e.channel() == 0 && e.data1() == 0)
+    {
+        Some(i) => t.events[i].lead = marker.lead,
+        None => {
+            // A 6-byte gap opened at the first record.
+            let ext = std::mem::take(&mut t.leading_ext);
+            t.events.insert(
+                0,
+                Event {
+                    lead: marker.lead,
+                    ext,
+                },
+            );
+        }
+    }
+    resort(t);
 }

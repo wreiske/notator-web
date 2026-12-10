@@ -309,6 +309,12 @@ impl SonDocument {
     pub fn track_function(&mut self, pattern: u16, track: u16, name: &str, arg: u32) -> Result<bool, JsError> {
         use crate::functions::*;
         let slot = self.slot(pattern, track)?;
+        let self_slot = |p: u16, t: u16| -> Result<u16, JsError> {
+            if t >= TRACKS_PER_PATTERN {
+                return Err(err("pattern or track out of range"));
+            }
+            Ok(track_slot(p, t))
+        };
         self.song = None;
         let img = &mut self.image;
         Ok(match name {
@@ -317,6 +323,24 @@ impl SonDocument {
             "delete-short-notes" => delete_short_notes(img, slot, arg),
             "force-legato" => force_legato(img, slot),
             "overlap-correction" => overlap_correction(img, slot, arg != 0),
+            "cut-inside-locators" => locators::cut_inside_locators(img, slot),
+            "cut-outside-locators" => locators::cut_outside_locators(img, slot),
+            "reverse-inside-locators" => locators::reverse_inside_locators(img, slot),
+            // arg = destination track << 8 | MIDI channel 1-16.
+            "extract-channel" => {
+                let dst = self_slot(pattern, (arg >> 8) as u16)?;
+                channels::extract_channel(img, slot, dst, (arg & 0xFF) as u8)
+            }
+            // arg != 0: skip tracks that are already in use instead of stopping.
+            "demix-channels" => channels::demix_channels(img, slot, arg != 0),
+            "mixdown" => channels::mixdown(img, slot),
+            "check-duplicated" => events::check_duplicated(img, slot),
+            // arg = transform set 0-10 stored in the song (the dialog's current set).
+            "delete-keep-events" => events::delete_keep_events(img, slot, arg as usize),
+            "transform" => events::transform(img, slot, arg as usize),
+            // These two act on every track of the pattern.
+            "cut-and-move-pattern" => locators::cut_and_move_pattern(img, pattern),
+            "insert-and-move-pattern" => locators::insert_and_move_pattern(img, pattern),
             _ => return Err(JsError::new(&format!("unknown track function {name}"))),
         })
     }
