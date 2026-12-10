@@ -9,12 +9,12 @@
 use crate::image::*;
 
 /// Header offsets of the two parameters.
-const H_QUANTIZE: usize = 4;
+pub(crate) const H_QUANTIZE: usize = 4;
 const H_GROOVE: usize = 8;
 /// QUANTIZE value meaning "off": notes sit at their original positions.
 pub const QUANTIZE_OFF: u8 = 10;
 /// Memory value of a note that is not displaced.
-const F_NONE: u8 = 0x10;
+pub(crate) const F_NONE: u8 = 0x10;
 
 /// How a quantize treats the events. The program keeps this as a global
 /// setting (Functions menu), not in the song; Musical Quantize II is its
@@ -92,7 +92,7 @@ pub(crate) fn note_off_of(events: &[Event], on: usize) -> Option<usize> {
 /// Move an event back by its stored displacement (C:31100). `linked`:
 /// the note-off shares the note-on's displacement (modes 0-2, grooves);
 /// otherwise it carries its own.
-fn dequantize(events: &mut [Event], at: usize, off: Option<usize>, linked: bool) {
+pub(crate) fn dequantize(events: &mut [Event], at: usize, off: Option<usize>, linked: bool) {
     let mut d = ((events[at].quant() as i64) << 3) - 0x80;
     let pos = events[at].position() as i64;
     if let Some(j) = off {
@@ -117,7 +117,7 @@ fn dequantize(events: &mut [Event], at: usize, off: Option<usize>, linked: bool)
 /// Move an event to `new`, remembering the displacement (C:311be). With
 /// `linked` a note's note-off follows so the length is kept; otherwise it
 /// is only kept from preceding the note-on. Returns the displacement.
-fn set_position(events: &mut [Event], at: usize, off: Option<usize>, new: i64, fix: u8, linked: bool) -> i64 {
+pub(crate) fn set_position(events: &mut [Event], at: usize, off: Option<usize>, new: i64, fix: u8, linked: bool) -> i64 {
     let new = new.clamp(0, 0xF_FFFE);
     let delta = new - events[at].position() as i64;
     let f = (delta + 0x80) >> 3;
@@ -267,8 +267,8 @@ pub fn quantize_track(img: &mut SonImage, slot: u16, index: u8, mode: QuantizeMo
 }
 
 /// Song header: Capture Quantize range in ticks, and 100 - strength %.
-const P_CAPTURE_RANGE: usize = 0x32D;
-const P_CAPTURE_WEAK: usize = 0x32E;
+pub(crate) const P_CAPTURE_RANGE: usize = 0x32D;
+pub(crate) const P_CAPTURE_WEAK: usize = 0x32E;
 
 /// The Functions-menu length operations on the notes of a track.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -485,15 +485,36 @@ const P_GROOVE_STRENGTH: usize = 0x360;
 /// QUANTIZE to off, as the program does. Only positions change; velocities
 /// are never touched.
 pub fn groove_track(img: &mut SonImage, slot: u16, groove: i8) -> bool {
+    groove_track_range(img, slot, groove, None, true, QuantizeMode::MusicalII)
+}
+
+/// Core `C:0x323ca` groove implementation supporting optional locator range
+/// `[start, end)` (`track | 0x1000`, absolute ticks including `TICK_ORIGIN`),
+/// optional `hdr[8]` header update (`write_groove_hdr == false` when invoked
+/// from `Process Data`), and global quantize mode `*(C:0x4b856)` used when
+/// `groove == 0` re-applies track quantize (`C:0x30b62`).
+pub fn groove_track_range(
+    img: &mut SonImage,
+    slot: u16,
+    groove: i8,
+    range_ticks: Option<(u32, u32)>,
+    write_groove_hdr: bool,
+    quantize_mode: QuantizeMode,
+) -> bool {
     if !(-18..=16).contains(&groove) || img.track(slot).is_none() {
         return false;
     }
     if groove == 0 {
-        let q = img.track(slot).map_or(QUANTIZE_OFF, |t| t.header[H_QUANTIZE]);
-        if let Some(t) = img.track_mut(slot) {
-            t.header[H_GROOVE] = 0;
+        if range_ticks.is_some() {
+            return true;
         }
-        return quantize_track(img, slot, q, QuantizeMode::MusicalII);
+        let q = img.track(slot).map_or(QUANTIZE_OFF, |t| t.header[H_QUANTIZE]);
+        if write_groove_hdr {
+            if let Some(t) = img.track_mut(slot) {
+                t.header[H_GROOVE] = 0;
+            }
+        }
+        return quantize_track(img, slot, q, quantize_mode);
     }
     let m = (img.ticks_per_quarter() / 192) as i64;
     // Built-in grooves: a fixed cyclic grid. User grooves: the template walk.
@@ -507,8 +528,12 @@ pub fn groove_track(img: &mut SonImage, slot: u16, groove: i8) -> bool {
         (None, Some(w), range, img.param_u8(P_GROOVE_STRENGTH + i) as i64)
     };
     let Some(t) = img.track_mut(slot) else { return false };
-    t.header[H_QUANTIZE] = QUANTIZE_OFF;
-    t.header[H_GROOVE] = groove as u8;
+    if range_ticks.is_none() {
+        t.header[H_QUANTIZE] = QUANTIZE_OFF;
+        if write_groove_hdr {
+            t.header[H_GROOVE] = groove as u8;
+        }
+    }
     if strength == 0 {
         return true; // the program then leaves the notes exactly as they are
     }
@@ -516,6 +541,12 @@ pub fn groove_track(img: &mut SonImage, slot: u16, groove: i8) -> bool {
     let max_carry = (range / 2).clamp(0, 0x30);
     let mut carry = 0i64;
     for (on, off) in note_pairs(&t.events) {
+        if let Some((start, _)) = range_ticks {
+            let raw_pos = t.events[on].position();
+            if raw_pos < start {
+                continue;
+            }
+        }
         dequantize(&mut t.events, on, off, true);
         let pos = t.events[on].position() as i64;
         let p = pos + carry;
@@ -538,6 +569,12 @@ pub fn groove_track(img: &mut SonImage, slot: u16, groove: i8) -> bool {
             carry += set_position(&mut t.events, on, off, target, 1, true);
         }
         carry = (carry / 2).clamp(-max_carry, max_carry);
+        // C:0x320c4..0x320d2 checks range_end AFTER grooving on the post-groove position.
+        if let Some((_, end)) = range_ticks {
+            if t.events[on].position() >= end {
+                break;
+            }
+        }
     }
     resort(t);
     true

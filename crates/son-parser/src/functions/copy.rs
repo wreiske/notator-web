@@ -23,14 +23,14 @@ const PAT_NAMES_OFFSET: usize = 0x100;
 
 /// Copy header bytes `0x00..0x16` and `0x1F..0x2C`, skipping the 9-byte
 /// NUL-terminated track name (`C:0x313d6`).
-fn copy_header_no_name(dst: &mut [u8; TRACK_HEADER_LEN], src: &[u8; TRACK_HEADER_LEN]) {
+pub(crate) fn copy_header_no_name(dst: &mut [u8; TRACK_HEADER_LEN], src: &[u8; TRACK_HEADER_LEN]) {
     dst[..0x16].copy_from_slice(&src[..0x16]);
     dst[0x1F..].copy_from_slice(&src[0x1F..]);
 }
 
 /// `C:0x4239e` `strcpy` of the track name at header offset `0x16`: copies
 /// bytes up to and including the first NUL (or the end of the header).
-fn strcpy_name(dst: &mut [u8; TRACK_HEADER_LEN], src: &[u8; TRACK_HEADER_LEN]) {
+pub(crate) fn strcpy_name(dst: &mut [u8; TRACK_HEADER_LEN], src: &[u8; TRACK_HEADER_LEN]) {
     let end = src[0x16..]
         .iter()
         .position(|&b| b == 0)
@@ -39,7 +39,7 @@ fn strcpy_name(dst: &mut [u8; TRACK_HEADER_LEN], src: &[u8; TRACK_HEADER_LEN]) {
 }
 
 /// Slot 0 (empty template) header bytes.
-fn slot0_header(img: &SonImage) -> [u8; TRACK_HEADER_LEN] {
+pub(crate) fn slot0_header(img: &SonImage) -> [u8; TRACK_HEADER_LEN] {
     let mut hdr = [0u8; TRACK_HEADER_LEN];
     if let Some(i) = img.block_index(SLOT_EMPTY) {
         match &img.blocks[i].data {
@@ -70,7 +70,7 @@ fn set_slot0_header_no_name(img: &mut SonImage, src: &[u8; TRACK_HEADER_LEN]) {
 /// Allocate an empty track block at `slot` at the end of the heap, matching
 /// `trap #8` service `0x17` (`N:0x1659c`): inherits slot 0's header with
 /// `header[2] = 0x2C` and `end_mark = 7F FF FF FF 00 00`.
-fn alloc_empty_track(img: &mut SonImage, slot: u16) {
+pub(crate) fn alloc_empty_track(img: &mut SonImage, slot: u16) {
     let mut hdr = slot0_header(img);
     hdr[2] = TRACK_HEADER_LEN as u8;
     let mut t = TrackBlock::empty(hdr);

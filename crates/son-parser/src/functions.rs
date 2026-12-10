@@ -12,17 +12,20 @@ use crate::image::*;
 pub mod channels;
 pub mod copy;
 pub mod events;
+pub mod lines;
 pub mod locators;
+pub mod process;
 
 /// The engine's sort after a function (trap 0x1e, `NOTATOR.PRG` 0x1551c).
 /// Unlike the quantize path it always runs. Each event moves towards the
 /// front while the one before it is later, or at the same position with a
-/// higher byte 0 when the moving event is a note or P_FLAG (as in
-/// [`TrackBlock::insert_event`]). When a step swaps two note-offs of the same
-/// key and channel, neither with extension records, their quantize memories
-/// `f` are exchanged so that each stays with its position (`N:0x1569c`,
-/// `N:0x155bc`).
-pub(crate) fn resort(t: &mut TrackBlock) {
+/// higher byte 0 (ascending, `high_first == false`) or lower byte 0
+/// (descending, `high_first == true`, matching `*(N:0x1a11e) != 0`) when the
+/// moving event is a note or P_FLAG. When a step swaps two note-offs of the
+/// same key and channel, neither with extension records, their quantize
+/// memories `f` are exchanged so that each stays with its position
+/// (`N:0x1569c`, `N:0x155bc`).
+pub(crate) fn resort_with_pitch_order(t: &mut TrackBlock, high_first: bool) {
     let off = |e: &Event| e.status() == 8 || (e.status() == 9 && e.lead[4] & 0xFE == 0);
     let ev = &mut t.events;
     for i in 1..ev.len() {
@@ -30,8 +33,13 @@ pub(crate) fn resort(t: &mut TrackBlock) {
         while j > 0 {
             let (p, e) = (&ev[j - 1], &ev[j]);
             let later = p.position() > e.position();
+            let pitch_out_of_order = if high_first {
+                p.lead[0] < e.lead[0]
+            } else {
+                p.lead[0] > e.lead[0]
+            };
             let tie = p.position() == e.position()
-                && p.lead[0] > e.lead[0]
+                && pitch_out_of_order
                 && matches!(e.status(), 9 | 4);
             if !(later || tie) {
                 break;
@@ -52,6 +60,10 @@ pub(crate) fn resort(t: &mut TrackBlock) {
             j -= 1;
         }
     }
+}
+
+pub(crate) fn resort(t: &mut TrackBlock) {
+    resort_with_pitch_order(t, false);
 }
 
 /// Name the program gives the undo copy (`C:0x466f6`).
