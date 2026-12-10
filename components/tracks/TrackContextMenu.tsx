@@ -248,7 +248,7 @@ export function TrackContextMenu({
                 id={`ctx-move-pattern-${pat.index}`}
               >
                 <span className="mr-2 text-notator-text-dim">
-                  {pat.index + 1}
+                  {pat.index}
                 </span>
                 {pat.name}
               </button>

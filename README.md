@@ -14,7 +14,7 @@ A browser-based player and parser for **Notator SL 3.21** `.SON` files, built wi
 - **Program Change** support — songs that specify instruments switch sounds correctly
 - **Arrangement playback** — automatic pattern sequencing (auto-advance to next pattern)
 - **Web MIDI output** — route audio to connected hardware synths/modules
-- **Round-trip serializer** — parse → edit → write back byte-identical `.SON` files
+- **Edit and save `.SON`** — edits go through the Rust/WASM library; an unedited file saves byte-identical
 - **SysEx chain support** — multi-record System Exclusive messages via continuation bit
 - **Transport controls** — play, pause, stop, tempo adjustment
 - **Track mute/solo** — per-track audio control
@@ -45,9 +45,8 @@ notator-web/
 │   └── tracks/TrackList.tsx       # Track display + mute/solo
 ├── lib/
 │   ├── son-parser/
-│   │   ├── index.ts               # Full .SON parser (all event types)
-│   │   ├── types.ts               # SonFile, TrackSlot, 14+ event types
-│   │   └── serializer.ts          # Write .SON files back to binary
+│   │   ├── wasm-adapter.ts        # openSonDocument(): load, edit, save via WASM
+│   │   └── types.ts               # SongData view types
 │   ├── midi/
 │   │   ├── web-midi.ts            # Web MIDI API wrapper
 │   │   └── synth-fallback.ts      # WebAudioFont GM synth engine
@@ -175,20 +174,29 @@ The `.SON` format is a proprietary binary format used by Notator SL/Creator on t
 
 ## 🔧 Round-Trip Serialization
 
-The parser preserves all raw data for byte-exact reconstruction:
+All reading and writing is done by the Rust library in `crates/son-parser`
+(built to WASM in `lib/son-parser-wasm`). The file is kept as a lossless image,
+so an unedited document saves back byte-identical:
 
 ```typescript
-import { parseSonFile } from "./lib/son-parser";
-import { serializeSonFile } from "./lib/son-parser/serializer";
+import { openSonDocument } from "@/lib/son-parser/wasm-adapter";
 
-const buffer = await file.arrayBuffer();
-const sonFile = parseSonFile(buffer);
+const doc = await openSonDocument(await file.arrayBuffer());
+const song = doc.songData(); // view for the UI and playback
 
-// Modify sonFile.header, events, etc.
+doc.setTrackNotes(2, 0, [{ start: 0, end: 192, key: 60, velocity: 100 }]);
+doc.renameTrack(2, 0, "Bass");
 
-const output = serializeSonFile(sonFile);
-// output is byte-identical to input if no edits were made
+const output = doc.toBytes(); // a complete .SON file
 ```
+
+Rebuild the WASM package after changing the crate:
+
+```bash
+cd crates/son-parser && wasm-pack build --release --target web --out-dir ../../lib/son-parser-wasm --out-name son_parser -- --features wasm
+```
+
+The format itself is documented in `docs/re/`.
 
 ## 🔬 Reverse Engineering
 

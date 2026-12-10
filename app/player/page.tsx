@@ -3,6 +3,7 @@
 import {
   useState,
   useCallback,
+  useMemo,
   useRef,
   useEffect,
   Suspense,
@@ -16,20 +17,26 @@ import { MemoizedTrackList as TrackList } from "@/components/tracks/TrackList";
 import { TrackContextMenu } from "@/components/tracks/TrackContextMenu";
 import { PianoRollEditor } from "@/components/tracks/PianoRollEditor";
 import { NotationTimeline } from "@/components/tracks/NotationTimeline";
-import { parseSonFileWasm } from "@/lib/son-parser/wasm-adapter";
+import { openSonDocument } from "@/lib/son-parser/wasm-adapter";
+import type { SonDocument } from "@/lib/son-parser/wasm-adapter";
 import type {
-  SonFile,
   SongData,
+  EditedNote,
   Track,
   TrackEvent as SonTrackEvent,
 } from "@/lib/son-parser/types";
 import { PlaybackEngine } from "@/lib/playback/engine";
+import { EventListEditor } from "@/components/tracks/EventListEditor";
+import { ArrangementEditor } from "@/components/tracks/ArrangementEditor";
+import { SongSettingsDialog } from "@/components/tracks/SongSettingsDialog";
+import { TrackParamsEditor } from "@/components/tracks/TrackParamsEditor";
+import type {
+  ArrangeEntryEdit,
+  EventInfo,
+  TrackParams,
+} from "@/lib/son-parser/types";
 import type { PlaybackState } from "@/lib/playback/engine";
-import {
-  exportSongToMidi,
-  exportTrackToMidi,
-  downloadMidi,
-} from "@/lib/midi/midi-file-export";
+import { downloadMidi } from "@/lib/midi/midi-file-export";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { LoginModal } from "@/components/auth/LoginModal";
 import { UserMenu } from "@/components/auth/UserMenu";
@@ -73,9 +80,9 @@ function PlayerContent() {
   const { isAuthenticated } = useAuth();
   const searchParams = useSearchParams();
 
-  // Song state (sonFile preserved for future write-back/export)
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  const [sonFile, setSonFile] = useState<SonFile | null>(null);
+  // The open .SON file. `song` is a view of it, rebuilt after every edit.
+  const docRef = useRef<SonDocument | null>(null);
+  const [dirty, setDirty] = useState(false);
   const [song, setSong] = useState<SongData | null>(null);
   const [songName, setSongName] = useState("");
   const [songBuffer, setSongBuffer] = useState<ArrayBuffer | null>(null);
@@ -99,8 +106,10 @@ function PlayerContent() {
   const [tempo, setTempo] = useState(120);
 
   // Track state
-  const [mutedTracks, setMutedTracks] = useState<Set<number>>(new Set());
-  const [soloedTracks, setSoloedTracks] = useState<Set<number>>(new Set());
+  // Mute and solo belong to a track (its file slot), as in the program, so
+  // they follow the track from pattern to pattern and across chains.
+  const [mutedSlots, setMutedSlots] = useState<Set<number>>(new Set());
+  const [soloedSlots, setSoloedSlots] = useState<Set<number>>(new Set());
   const [activeTrackIndices, setActiveTrackIndices] = useState<Set<number>>(
     new Set(),
   );
@@ -116,6 +125,8 @@ function PlayerContent() {
   const lastDisplayUpdateRef = useRef(0);
   const [activePatternIndex, setActivePatternIndex] = useState(0);
   const [currentArrangementIndex, setCurrentArrangementIndex] = useState(0);
+  // How QUANTIZE rounds; the program's default is Musical Quantize II.
+  const [quantizeMode, setQuantizeMode] = useState(1);
   const [selectedTrackIndex, setSelectedTrackIndex] = useState(0);
   const [loopEnabled, setLoopEnabled] = useState(false);
   const [showTimeline, setShowTimeline] = useState(true);
@@ -137,7 +148,17 @@ function PlayerContent() {
     y: number;
     trackIndex: number;
   } | null>(null);
-  const [trackClipboard, setTrackClipboard] = useState<Track | null>(null);
+  const [trackClipboard, setTrackClipboard] = useState(false);
+  // Event list, arrangement and song settings dialogs
+  const [eventList, setEventList] = useState<{
+    track: number;
+    name: string;
+    events: EventInfo[];
+  } | null>(null);
+  const [arrangeEntries, setArrangeEntries] = useState<
+    ArrangeEntryEdit[] | null
+  >(null);
+  const [showSongSettings, setShowSongSettings] = useState(false);
 
   // Piano roll editor state
   const [editingTrackIndex, setEditingTrackIndex] = useState<number | null>(
@@ -300,24 +321,35 @@ function PlayerContent() {
     async (buffer: ArrayBuffer, fileName: string) => {
       try {
         setError(null);
-        const parsed = await parseSonFileWasm(buffer);
-        setSonFile(parsed);
+        const doc = await openSonDocument(buffer);
+        // Closed below, once the engine has let go of it.
+        const previous = docRef.current;
+        docRef.current = doc;
+        setDirty(false);
+        setTrackClipboard(false);
+        setEventList(null);
+        setArrangeEntries(null);
+        const parsed = { songData: doc.songData() };
         setSong(parsed.songData);
         setSongName(fileName.replace(/\.son$/i, ""));
         setSongBuffer(buffer.slice(0)); // Store a copy for publishing
         setSongFileName(fileName);
-        setMutedTracks(new Set());
-        setSoloedTracks(new Set());
+        setMutedSlots(new Set());
+        setSoloedSlots(new Set());
         setActiveTrackIndices(new Set());
-        setActivePatternIndex(0);
+        setActivePatternIndex(parsed.songData.activePatternIndex);
         setCurrentArrangementIndex(0);
         setSelectedTrackIndex(0);
 
         if (engineRef.current) {
-          engineRef.current.loadSong(parsed.songData);
+          engineRef.current.loadSong(parsed.songData, doc);
           engineRef.current.setTempo(parsed.songData.tempo);
         }
+        previous?.close();
         setTempo(parsed.songData.tempo);
+        if (parsed.songData.warnings.length > 0) {
+          setError(parsed.songData.warnings.join(" "));
+        }
 
         // Apply loop setting from SON file header
         const fileLoop = parsed.songData.headerConfig.loopEnabled;
@@ -434,6 +466,10 @@ function PlayerContent() {
   }, []);
   const handleTempoChange = useCallback((bpm: number) => {
     setTempo(bpm);
+    if (docRef.current) {
+      docRef.current.setTempo(bpm);
+      setDirty(true);
+    }
     engineRef.current?.setTempo(bpm);
   }, []);
 
@@ -488,10 +524,85 @@ function PlayerContent() {
     [cycleEnabled, leftLocator],
   );
 
+  const songRef = useRef<SongData | null>(null);
+  useEffect(() => {
+    songRef.current = song;
+  }, [song]);
+  const arrangementIndexRef = useRef(0);
+  useEffect(() => {
+    arrangementIndexRef.current = currentArrangementIndex;
+  }, [currentArrangementIndex]);
+
+  // Re-read the document after an edit and hand the result to the UI and
+  // the playback engine. The channel map is app state, so it is kept.
+  const refreshFromDocument = useCallback((patternIndex: number) => {
+    const doc = docRef.current;
+    if (!doc) return;
+    const data = doc.songData();
+    const pattern = data.patterns[patternIndex] ?? data.patterns[0];
+    // One object for both the UI and the engine. The channel map is app
+    // state (the file has none), so the user's version is carried over.
+    const next: SongData = {
+      ...data,
+      tracks: pattern.tracks,
+      totalTicks: pattern.totalTicks,
+      activePatternIndex: pattern.index,
+      channelConfig: songRef.current?.channelConfig ?? data.channelConfig,
+    };
+    setSong(next);
+    // Publishing and sharing use the buffer, so keep it in step with edits.
+    setSongBuffer(doc.toBytes().slice().buffer);
+    const engine = engineRef.current;
+    if (engine) {
+      engine.loadSong(next, doc);
+      engine.setTempo(data.tempo);
+      // loadSong rewinds to the first arrangement row; go back to where we were.
+      const row = arrangementIndexRef.current;
+      if (data.arrangement[row]?.patternIndex === pattern.index) {
+        engine.jumpToArrangementEntry(row);
+      } else {
+        engine.setCurrentPattern(pattern.index);
+      }
+    }
+    setDirty(true);
+  }, []);
+
+  // Save the song as a .SON file
+  const handleSaveSon = useCallback(() => {
+    const doc = docRef.current;
+    if (!doc) return;
+    const bytes = doc.toBytes();
+    const base = (songFileName || songName || "SONG").replace(/\.son$/i, "");
+    const blob = new Blob([bytes.slice().buffer], {
+      type: "application/octet-stream",
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${base}.SON`;
+    a.click();
+    URL.revokeObjectURL(url);
+    setSongBuffer(bytes.slice().buffer);
+    setDirty(false);
+  }, [songFileName, songName]);
+
+  // Cmd/Ctrl+S saves the .SON file
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        handleSaveSon();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [handleSaveSon]);
+
   // Export as MIDI
   const handleExportMidi = useCallback(() => {
-    if (!song) return;
-    const midiData = exportSongToMidi(song, songName || undefined);
+    const doc = docRef.current;
+    if (!song || !doc) return;
+    const midiData = doc.exportMidi(songName || "", song.channelConfig);
     const filename = (songName || "export").replace(/\s+/g, "_") + ".mid";
     downloadMidi(midiData, filename);
   }, [song, songName]);
@@ -518,8 +629,6 @@ function PlayerContent() {
       });
       setActivePatternIndex(patternIndex);
       setSelectedTrackIndex(0);
-      setMutedTracks(new Set());
-      setSoloedTracks(new Set());
       setActiveTrackIndices(new Set());
     },
     [song],
@@ -532,25 +641,60 @@ function PlayerContent() {
   }, []);
 
   // Track controls
-  const handleToggleMute = useCallback((index: number) => {
-    engineRef.current?.toggleMute(index);
-    setMutedTracks((prev) => {
-      const next = new Set(prev);
-      if (next.has(index)) next.delete(index);
-      else next.add(index);
-      return next;
-    });
-  }, []);
+  const slotOf = useCallback(
+    (index: number): number | null => song?.tracks[index]?.slot ?? null,
+    [song],
+  );
 
-  const handleToggleSolo = useCallback((index: number) => {
-    engineRef.current?.toggleSolo(index);
-    setSoloedTracks((prev) => {
-      const next = new Set(prev);
-      if (next.has(index)) next.delete(index);
-      else next.add(index);
-      return next;
-    });
-  }, []);
+  const handleToggleMute = useCallback(
+    (index: number) => {
+      const slot = slotOf(index);
+      if (slot === null) return;
+      engineRef.current?.toggleMute(slot);
+      setMutedSlots((prev) => {
+        const next = new Set(prev);
+        if (next.has(slot)) next.delete(slot);
+        else next.add(slot);
+        return next;
+      });
+    },
+    [slotOf],
+  );
+
+  const handleToggleSolo = useCallback(
+    (index: number) => {
+      const slot = slotOf(index);
+      if (slot === null) return;
+      engineRef.current?.toggleSolo(slot);
+      setSoloedSlots((prev) => {
+        const next = new Set(prev);
+        if (next.has(slot)) next.delete(slot);
+        else next.add(slot);
+        return next;
+      });
+    },
+    [slotOf],
+  );
+
+  // Rows of the shown pattern that are muted / soloed.
+  const mutedTracks = useMemo(
+    () =>
+      new Set(
+        (song?.tracks ?? []).flatMap((t, i) =>
+          mutedSlots.has(t.slot) ? [i] : [],
+        ),
+      ),
+    [song, mutedSlots],
+  );
+  const soloedTracks = useMemo(
+    () =>
+      new Set(
+        (song?.tracks ?? []).flatMap((t, i) =>
+          soloedSlots.has(t.slot) ? [i] : [],
+        ),
+      ),
+    [song, soloedSlots],
+  );
 
   // Context menu trigger
   const handleTrackContextMenu = useCallback(
@@ -572,16 +716,20 @@ function PlayerContent() {
 
   // Save edited track from piano roll
   const handleSaveEditor = useCallback(
-    (trackIndex: number, events: SonTrackEvent[]) => {
-      setSong((prev) => {
-        if (!prev) return prev;
-        const newTracks = [...prev.tracks];
-        newTracks[trackIndex] = { ...newTracks[trackIndex], events };
-        return { ...prev, tracks: newTracks };
-      });
+    (trackIndex: number, _events: SonTrackEvent[], notes: EditedNote[]) => {
+      const track = song?.tracks[trackIndex];
+      const doc = docRef.current;
+      if (track && doc) {
+        try {
+          doc.setTrackNotes(activePatternIndex, track.trackIndex, notes);
+          refreshFromDocument(activePatternIndex);
+        } catch (err) {
+          setError(err instanceof Error ? err.message : "Could not save track");
+        }
+      }
       setEditingTrackIndex(null);
     },
-    [],
+    [song, activePatternIndex, refreshFromDocument],
   );
 
   const handleCloseEditor = useCallback(() => {
@@ -598,11 +746,12 @@ function PlayerContent() {
     setEditorLoopEnd(-1);
     // Un-solo the track if it was soloed
     if (editorSoloed && editingTrackIndex !== null) {
-      engineRef.current?.toggleSolo(editingTrackIndex);
+      const slot = slotOf(editingTrackIndex);
+      if (slot !== null) engineRef.current?.toggleSolo(slot);
     }
     setEditorSoloed(false);
     setEditingTrackIndex(null);
-  }, [editorPlaybackState, editorSoloed, editingTrackIndex]);
+  }, [editorPlaybackState, editorSoloed, editingTrackIndex, slotOf]);
 
   // Editor note preview (supports chord: multiple notes at once)
   const activePreviewsRef = useRef<Map<number, ReturnType<typeof setTimeout>>>(
@@ -704,125 +853,189 @@ function PlayerContent() {
 
   const handleEditorToggleSolo = useCallback(() => {
     if (editingTrackIndex === null) return;
-    engineRef.current?.toggleSolo(editingTrackIndex);
+    const slot = slotOf(editingTrackIndex);
+    if (slot === null) return;
+    engineRef.current?.toggleSolo(slot);
     setEditorSoloed((prev) => !prev);
-  }, [editingTrackIndex]);
+  }, [editingTrackIndex, slotOf]);
 
   // Export single track as MIDI
   const handleExportTrackMidi = useCallback(
     (trackIndex: number) => {
-      if (!song) return;
-      const track = song.tracks[trackIndex];
-      const trackLabel = track?.name || `Track ${trackIndex + 1}`;
-      const midiData = exportTrackToMidi(
-        song,
-        trackIndex,
-        songName || undefined,
+      const doc = docRef.current;
+      const track = song?.tracks[trackIndex];
+      if (!song || !doc || !track) return;
+      const trackLabel = track.name || `Track ${trackIndex + 1}`;
+      const midiData = doc.exportTrackMidi(
+        activePatternIndex,
+        track.trackIndex,
+        songName || "",
       );
+      if (midiData.length === 0) {
+        setError("This track plays nothing, so there is nothing to export");
+        return;
+      }
       const filename = `${(songName || "export").replace(/\s+/g, "_")}_${trackLabel.replace(/\s+/g, "_")}.mid`;
       downloadMidi(midiData, filename);
     },
-    [song, songName],
+    [song, songName, activePatternIndex],
+  );
+
+  // Run an edit on the document, then refresh the UI and the engine.
+  const editDocument = useCallback(
+    (edit: (doc: NonNullable<typeof docRef.current>) => void) => {
+      const doc = docRef.current;
+      if (!doc) return;
+      try {
+        edit(doc);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
+      }
+      refreshFromDocument(activePatternIndex);
+    },
+    [activePatternIndex, refreshFromDocument],
   );
 
   // Copy track to clipboard
   const handleCopyTrack = useCallback(
     (trackIndex: number) => {
-      if (!song) return;
-      const track = song.tracks[trackIndex];
-      if (track) setTrackClipboard({ ...track, events: [...track.events] });
+      const track = song?.tracks[trackIndex];
+      const doc = docRef.current;
+      if (!track || !doc) return;
+      setTrackClipboard(
+        doc.copyTrackToClipboard(activePatternIndex, track.trackIndex),
+      );
     },
-    [song],
+    [song, activePatternIndex],
   );
 
   // Paste clipboard track onto target
   const handlePasteTrack = useCallback(
     (trackIndex: number) => {
-      if (!song || !trackClipboard) return;
-      setSong((prev) => {
-        if (!prev) return prev;
-        const newTracks = [...prev.tracks];
-        newTracks[trackIndex] = {
-          ...trackClipboard,
-          events: [...trackClipboard.events],
-        };
-        return { ...prev, tracks: newTracks };
+      const track = song?.tracks[trackIndex];
+      if (!track || !trackClipboard) return;
+      editDocument((doc) => {
+        doc.pasteTrack(activePatternIndex, track.trackIndex);
       });
     },
-    [song, trackClipboard],
+    [song, trackClipboard, activePatternIndex, editDocument],
   );
 
   // Delete track
   const handleDeleteTrack = useCallback(
     (trackIndex: number) => {
-      if (!song || song.tracks.length <= 1) return;
-      setSong((prev) => {
-        if (!prev) return prev;
-        const newTracks = prev.tracks.filter((_, i) => i !== trackIndex);
-        return { ...prev, tracks: newTracks };
+      const track = song?.tracks[trackIndex];
+      if (!song || !track) return;
+      editDocument((doc) => {
+        doc.deleteTrack(activePatternIndex, track.trackIndex);
       });
       if (selectedTrackIndex >= song.tracks.length - 1) {
         setSelectedTrackIndex(Math.max(0, song.tracks.length - 2));
       }
     },
-    [song, selectedTrackIndex],
+    [song, selectedTrackIndex, activePatternIndex, editDocument],
   );
 
   // Cut track (copy + delete)
   const handleCutTrack = useCallback(
     (trackIndex: number) => {
-      if (!song) return;
-      const track = song.tracks[trackIndex];
-      if (track) setTrackClipboard({ ...track, events: [...track.events] });
+      handleCopyTrack(trackIndex);
       handleDeleteTrack(trackIndex);
     },
-    [song, handleDeleteTrack],
+    [handleCopyTrack, handleDeleteTrack],
   );
 
-  // Duplicate track (insert copy below with " 2" suffix)
+  // Duplicate track into the pattern's first free track
   const handleDuplicateTrack = useCallback(
     (trackIndex: number) => {
-      if (!song) return;
-      const track = song.tracks[trackIndex];
+      const track = song?.tracks[trackIndex];
       if (!track) return;
-
-      // Determine suffix number
-      const baseName = track.name || `Track ${trackIndex + 1}`;
-      const match = baseName.match(/^(.+?)\s+(\d+)$/);
-      let newName: string;
-      if (match) {
-        newName = `${match[1]} ${parseInt(match[2]) + 1}`;
-      } else {
-        newName = `${baseName} 2`;
-      }
-
-      const duplicate: Track = {
-        ...track,
-        name: newName,
-        events: [...track.events],
-      };
-
-      setSong((prev) => {
-        if (!prev) return prev;
-        const newTracks = [...prev.tracks];
-        newTracks.splice(trackIndex + 1, 0, duplicate);
-        return { ...prev, tracks: newTracks };
+      editDocument((doc) => {
+        const copy = doc.copyTrackToPattern(
+          activePatternIndex,
+          track.trackIndex,
+          activePatternIndex,
+        );
+        if (copy < 0)
+          setError(`Pattern ${activePatternIndex} has no free track`);
       });
     },
-    [song],
+    [song, activePatternIndex, editDocument],
+  );
+
+  // Track parameter box
+  const handleParamsChange = useCallback(
+    (trackIndex: number, params: TrackParams) => {
+      const track = song?.tracks[trackIndex];
+      if (!track) return;
+      editDocument((doc) =>
+        doc.setTrackParams(activePatternIndex, track.trackIndex, params),
+      );
+    },
+    [song, activePatternIndex, editDocument],
+  );
+  const handleLoopChange = useCallback(
+    (trackIndex: number, beats: number) => {
+      const track = song?.tracks[trackIndex];
+      if (!track) return;
+      editDocument((doc) => {
+        doc.setTrackLoop(activePatternIndex, track.trackIndex, beats);
+      });
+    },
+    [song, activePatternIndex, editDocument],
+  );
+
+  // Event list
+  const handleOpenEventList = useCallback(
+    (trackIndex: number) => {
+      const track = song?.tracks[trackIndex];
+      const doc = docRef.current;
+      if (!track || !doc) return;
+      setEventList({
+        track: track.trackIndex,
+        name: track.name || `Track ${track.trackIndex + 1}`,
+        events: doc.eventList(activePatternIndex, track.trackIndex),
+      });
+    },
+    [song, activePatternIndex],
+  );
+  const editEvents = useCallback(
+    (
+      edit: (doc: NonNullable<typeof docRef.current>, track: number) => void,
+    ) => {
+      if (!eventList) return;
+      const track = eventList.track;
+      editDocument((doc) => edit(doc, track));
+      const doc = docRef.current;
+      if (doc) {
+        setEventList({
+          ...eventList,
+          events: doc.eventList(activePatternIndex, track),
+        });
+      }
+    },
+    [eventList, activePatternIndex, editDocument],
+  );
+
+  // Arrangement
+  const editArrangement = useCallback(
+    (edit: (doc: NonNullable<typeof docRef.current>) => void) => {
+      editDocument(edit);
+      if (docRef.current) setArrangeEntries(docRef.current.arrangeEntries());
+    },
+    [editDocument],
   );
 
   // Rename track (8 char max enforced by TrackList)
   const handleRenameTrack = useCallback(
     (trackIndex: number, newName: string) => {
-      setSong((prev) => {
-        if (!prev) return prev;
-        const newTracks = [...prev.tracks];
-        newTracks[trackIndex] = { ...newTracks[trackIndex], name: newName };
-        return { ...prev, tracks: newTracks };
-      });
+      const track = song?.tracks[trackIndex];
+      const doc = docRef.current;
+      if (!track || !doc) return;
+      doc.renameTrack(activePatternIndex, track.trackIndex, newName);
+      refreshFromDocument(activePatternIndex);
     },
-    [],
+    [song, activePatternIndex, refreshFromDocument],
   );
 
   // Move track to another pattern
@@ -832,39 +1045,25 @@ function PlayerContent() {
       const track = song.tracks[trackIndex];
       if (!track) return;
 
-      setSong((prev) => {
-        if (!prev) return prev;
-        // Remove from current tracks
-        const newTracks = prev.tracks.filter((_, i) => i !== trackIndex);
-        // Add to target pattern
-        const newPatterns = prev.patterns.map((pat, i) => {
-          if (i === targetPatternIndex) {
-            return {
-              ...pat,
-              tracks: [...pat.tracks, { ...track, events: [...track.events] }],
-            };
-          }
-          if (i === activePatternIndex) {
-            return {
-              ...pat,
-              tracks: newTracks,
-            };
-          }
-          return pat;
-        });
-        return {
-          ...prev,
-          tracks: newTracks,
-          patterns: newPatterns,
-        };
-      });
+      const doc = docRef.current;
+      if (!doc) return;
+      const moved = doc.moveTrackToPattern(
+        activePatternIndex,
+        track.trackIndex,
+        targetPatternIndex,
+      );
+      if (moved < 0) {
+        setError(`Pattern ${targetPatternIndex} has no free track`);
+        return;
+      }
+      refreshFromDocument(activePatternIndex);
 
       // Adjust selected track index if needed
       if (selectedTrackIndex >= song.tracks.length - 1) {
         setSelectedTrackIndex(Math.max(0, song.tracks.length - 2));
       }
     },
-    [song, activePatternIndex, selectedTrackIndex],
+    [song, activePatternIndex, selectedTrackIndex, refreshFromDocument],
   );
 
   // Get selected track info
@@ -996,9 +1195,11 @@ function PlayerContent() {
       <TransportBar
         state={playbackState}
         currentTick={currentTick}
+        rowTick={song.arrangement[currentArrangementIndex]?.tickPosition ?? 0}
+        signatures={song.signatures}
         totalTicks={song.totalTicks}
         tempo={tempo}
-        songName={songName}
+        songName={dirty ? `${songName} *` : songName}
         ticksPerMeasure={song.ticksPerMeasure}
         loopEnabled={loopEnabled}
         onPlay={handlePlay}
@@ -1009,6 +1210,7 @@ function PlayerContent() {
         onLoadFileClick={handleLoadFileClick}
         onDemoLoad={handleDemoLoad}
         onExportMidi={handleExportMidi}
+        onSaveSon={handleSaveSon}
         midiThruEnabled={midi.midiThruEnabled}
         midiOutputName={
           midi.selectedOutputId
@@ -1018,6 +1220,77 @@ function PlayerContent() {
         }
         onToggleMidiThru={midi.toggleMidiThru}
         onMidiPanic={midi.panic}
+        onOpenEventList={() => handleOpenEventList(selectedTrackIndex)}
+        onOpenArrangement={() =>
+          setArrangeEntries(docRef.current?.arrangeEntries() ?? [])
+        }
+        onOpenSongSettings={() => setShowSongSettings(true)}
+        quantizeMode={quantizeMode}
+        onQuantizeMode={setQuantizeMode}
+        onTrackFunction={(kind) => {
+          const track = selectedTrack;
+          if (!track) {
+            setError("Select a track first");
+            return;
+          }
+          const run = (fn: (doc: SonDocument) => void) => editDocument(fn);
+          if (kind === "dynamic") {
+            const g = track.params.groove;
+            const groove = g > 127 ? g - 256 : g;
+            if (groove < 1 || groove > 16) {
+              setError("Dynamic needs a user groove (1-16) on the track");
+              return;
+            }
+            run((doc) => {
+              doc.dynamicTrack(activePatternIndex, track.trackIndex, groove);
+            });
+            return;
+          }
+          const answer = window.prompt(
+            kind === "humanize"
+              ? "Humanize: amount 1-100 (ticks of random shift)"
+              : "Length in ticks (192 = quarter note, 48 = sixteenth)",
+            kind === "humanize" ? "12" : "48",
+          );
+          const ticks = Number(answer);
+          if (answer === null || !Number.isFinite(ticks) || ticks < 1) return;
+          const ops = [
+            "length-quantize",
+            "length-quantize-min",
+            "length-min",
+            "length-max",
+            "length-fixed",
+            "length-add",
+            "length-subtract",
+          ];
+          run((doc) => {
+            if (kind === "humanize") {
+              doc.humanizeTrack(activePatternIndex, track.trackIndex, ticks);
+            } else {
+              doc.lengthTrack(
+                activePatternIndex,
+                track.trackIndex,
+                ops.indexOf(kind),
+                Math.round(ticks),
+              );
+            }
+          });
+        }}
+        onRenamePattern={() => {
+          const current =
+            song.patterns[activePatternIndex]?.name ??
+            `Pattern ${activePatternIndex}`;
+          const name = window.prompt(
+            `Name of pattern ${activePatternIndex} (8 characters)`,
+            current,
+          );
+          if (name === null) return;
+          editDocument((doc) => {
+            if (!doc.renamePattern(activePatternIndex, name.slice(0, 8))) {
+              setError("This song has no setup block to hold pattern names");
+            }
+          });
+        }}
         onOpenMidiSettings={() => setShowMidiSettings(true)}
       />
 
@@ -1130,7 +1403,7 @@ function PlayerContent() {
                         id={`pattern-row-${idx}`}
                       >
                         <td className="w-8 px-2 py-2.5 text-right text-notator-text-muted sm:py-1.5">
-                          {idx + 1}
+                          {idx}
                         </td>
                         <td className="px-2 py-2.5 font-bold sm:py-1.5">
                           {pat.name}
@@ -1191,7 +1464,7 @@ function PlayerContent() {
             <span className="hidden text-notator-text-dim sm:inline">·</span>
             <span className="text-notator-accent">
               {song.patterns.find((p) => p.index === activePatternIndex)
-                ?.name || `P${activePatternIndex + 1}`}
+                ?.name || `P${activePatternIndex}`}
             </span>
             <span className="ml-auto flex items-center gap-2">
               <button
@@ -1291,8 +1564,60 @@ function PlayerContent() {
                   </span>
                 </div>
 
+                <TrackParamsEditor
+                  key={`${activePatternIndex}:${selectedTrack.trackIndex}`}
+                  params={selectedTrack.params}
+                  loopBeats={selectedTrack.params.loopLen}
+                  disabled={selectedTrack.params.ghostOf !== 0}
+                  onChange={(params) =>
+                    handleParamsChange(selectedTrackIndex, params)
+                  }
+                  onLoopChange={(beats) =>
+                    handleLoopChange(selectedTrackIndex, beats)
+                  }
+                  onQuantize={(index) =>
+                    editDocument((doc) => {
+                      const done = doc.quantizeTrack(
+                        activePatternIndex,
+                        selectedTrack.trackIndex,
+                        index,
+                        quantizeMode,
+                      );
+                      if (!done) {
+                        setError(
+                          "This song has no Adaptive Groove sets to quantize with",
+                        );
+                      }
+                    })
+                  }
+                  onGroove={(groove) =>
+                    editDocument((doc) => {
+                      doc.grooveTrack(
+                        activePatternIndex,
+                        selectedTrack.trackIndex,
+                        groove,
+                      );
+                    })
+                  }
+                />
+                <div className="border-t border-notator-border/50 px-3 py-1.5">
+                  <button
+                    className="notator-btn w-full rounded border-notator-border px-2 py-1 text-[10px] text-notator-text-dim hover:text-notator-text"
+                    onClick={() => handleOpenEventList(selectedTrackIndex)}
+                    id="open-event-list"
+                  >
+                    Event List…
+                  </button>
+                </div>
                 {[
-                  { label: "QUANTIZE", value: String(song.ticksPerMeasure) },
+                  ...(selectedTrack.params.ghostOf
+                    ? [
+                        {
+                          label: "GHOST OF",
+                          value: `P${Math.floor(selectedTrack.params.ghostOf / 16) - 1} T${(selectedTrack.params.ghostOf % 16) + 1}`,
+                        },
+                      ]
+                    : []),
                   { label: "NOTES", value: String(noteOns.length) },
                   {
                     label: "RANGE",
@@ -1634,7 +1959,7 @@ function PlayerContent() {
             name: p.name || `Pattern ${i + 1}`,
           }))}
           activePatternIndex={activePatternIndex}
-          hasClipboard={trackClipboard !== null}
+          hasClipboard={trackClipboard}
           onEdit={() => handleOpenEditor(contextMenu.trackIndex)}
           onExportMidi={() => handleExportTrackMidi(contextMenu.trackIndex)}
           onToggleMute={() => handleToggleMute(contextMenu.trackIndex)}
@@ -1686,6 +2011,114 @@ function PlayerContent() {
         songBuffer={songBuffer}
         songFileName={songFileName}
       />
+
+      {/* Event List */}
+      {eventList && song && (
+        <EventListEditor
+          trackName={eventList.name}
+          events={eventList.events}
+          ticksPerBeat={song.ticksPerBeat}
+          ticksPerMeasure={song.ticksPerMeasure}
+          onUpdate={(index, change) =>
+            editEvents((doc, track) => {
+              doc.updateEvent(activePatternIndex, track, index, change);
+            })
+          }
+          onInsert={(status, tick, data1, data2, channel) =>
+            editEvents((doc, track) => {
+              doc.insertEvent(
+                activePatternIndex,
+                track,
+                status,
+                tick,
+                data1,
+                data2,
+                channel,
+              );
+            })
+          }
+          onDelete={(index) =>
+            editEvents((doc, track) => {
+              doc.deleteEvent(activePatternIndex, track, index);
+            })
+          }
+          onInsertSymbol={(sym) =>
+            editEvents((doc, track) => {
+              const at = doc.addSymbol(
+                activePatternIndex,
+                track,
+                sym.subtype,
+                sym.tick,
+                sym.value,
+                0,
+                sym.text,
+                sym.lengthTicks,
+                sym.kind,
+              );
+              if (at < 0)
+                setError(
+                  "That symbol cannot be stored (text must be plain ASCII, at most 80 characters)",
+                );
+            })
+          }
+          onSymbolText={(index, text) =>
+            editEvents((doc, track) => {
+              if (!doc.setSymbolText(activePatternIndex, track, index, text))
+                setError(
+                  "Symbol text must be plain ASCII, at most 80 characters",
+                );
+            })
+          }
+          onClose={() => setEventList(null)}
+        />
+      )}
+
+      {/* Arrangement */}
+      {arrangeEntries && song && (
+        <ArrangementEditor
+          entries={arrangeEntries}
+          ticksPerMeasure={song.ticksPerMeasure}
+          onUpdate={(index, entry) =>
+            editArrangement((doc) => {
+              doc.updateArrangeEntry(index, entry);
+            })
+          }
+          onInsert={(entry) =>
+            editArrangement((doc) => {
+              doc.insertArrangeEntry(entry);
+            })
+          }
+          onDelete={(index) =>
+            editArrangement((doc) => {
+              doc.deleteArrangeEntry(index);
+            })
+          }
+          onClose={() => setArrangeEntries(null)}
+        />
+      )}
+
+      {/* Song Settings */}
+      {showSongSettings && song && (
+        <SongSettingsDialog
+          timeSignature={song.timeSignature}
+          transport={song.transport}
+          ticksPerMeasure={song.ticksPerMeasure}
+          onApply={(signature, transport) => {
+            editDocument((doc) => {
+              if (!doc.setTimeSignature(signature[0], signature[1])) {
+                setError(
+                  "Time signature not changed: the song format cannot store that value",
+                );
+              }
+              doc.setTransport(transport);
+            });
+            setLoopEnabled(transport.cycle);
+            engineRef.current?.setLoop(transport.cycle);
+            setShowSongSettings(false);
+          }}
+          onClose={() => setShowSongSettings(false)}
+        />
+      )}
 
       {/* Channel Map Editor */}
       {showChannelMap && song && (

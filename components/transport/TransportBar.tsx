@@ -2,13 +2,20 @@
 
 import { useState, useMemo } from "react";
 import type { PlaybackState } from "@/lib/playback/engine";
-import { ticksToPosition } from "@/lib/son-parser/types";
+import {
+  songPosition,
+  type SignatureChange,
+} from "@/lib/son-parser/types";
 import { MenuBar, type MenuDefinition } from "@/components/ui/MenuBar";
 import { AboutDialog } from "@/components/ui/AboutDialog";
 
 interface TransportBarProps {
   state: PlaybackState;
   currentTick: number;
+  /** Tick at which the playing arrangement row starts in the song */
+  rowTick?: number;
+  /** The song's time signatures, for bar numbers */
+  signatures?: SignatureChange[];
   totalTicks: number;
   tempo: number;
   songName: string;
@@ -25,12 +32,24 @@ interface TransportBarProps {
   onDemoLoad?: (path: string, name: string) => void;
   /** Export current song as Standard MIDI File */
   onExportMidi?: () => void;
+  /** Save the current song as a .SON file */
+  onSaveSon?: () => void;
   /** MIDI state */
   midiThruEnabled?: boolean;
   midiOutputName?: string | null;
   onToggleMidiThru?: () => void;
   onMidiPanic?: () => void;
   onOpenMidiSettings?: () => void;
+  /** Editors */
+  onOpenEventList?: () => void;
+  onOpenArrangement?: () => void;
+  onOpenSongSettings?: () => void;
+  onRenamePattern?: () => void;
+  /** How the track QUANTIZE parameter rounds (a program setting, not saved) */
+  quantizeMode?: number;
+  onQuantizeMode?: (mode: number) => void;
+  /** Length functions, humanize and dynamic on the selected track */
+  onTrackFunction?: (kind: TrackFunction) => void;
 }
 
 /** Demo .SON files for the File menu */
@@ -43,9 +62,44 @@ const DEMO_FILES = [
   { name: "N_TUPLET.SON", path: "/demos/N_TUPLET.SON" },
 ];
 
+const QUANTIZE_MODES = [
+  "Musical Quantize I",
+  "Musical Quantize II",
+  "Capture Quantize",
+  "Note On & Off Quantize",
+  "Note On Quantize",
+  "Quantize All",
+];
+
+export type TrackFunction =
+  | "length-quantize"
+  | "length-quantize-min"
+  | "length-min"
+  | "length-max"
+  | "length-fixed"
+  | "length-add"
+  | "length-subtract"
+  | "humanize"
+  | "dynamic";
+
+const TRACK_FUNCTIONS: [string, TrackFunction][] = [
+  ["Length Quantize…", "length-quantize"],
+  ["Length Quantize, Minimum…", "length-quantize-min"],
+  ["Minimum Length…", "length-min"],
+  ["Maximum Length…", "length-max"],
+  ["Fixed Length…", "length-fixed"],
+  ["Add Length…", "length-add"],
+  ["Subtract Length…", "length-subtract"],
+  ["Humanize…", "humanize"],
+  ["Groove Dynamic", "dynamic"],
+];
+
 /** Format a position as BAR:BEAT:TICK with padding */
-function formatPosition(tick: number): string {
-  const pos = ticksToPosition(tick);
+function formatPosition(
+  tick: number,
+  signatures?: SignatureChange[],
+): string {
+  const pos = songPosition(signatures, tick);
   const bar = String(pos.bar + 1).padStart(3, "0");
   const beat = String(pos.beat + 1);
   const tk = String(pos.tick).padStart(3, "0");
@@ -55,6 +109,8 @@ function formatPosition(tick: number): string {
 export function TransportBar({
   state,
   currentTick,
+  rowTick = 0,
+  signatures,
   totalTicks,
   tempo,
   songName,
@@ -68,11 +124,19 @@ export function TransportBar({
   onLoadFileClick,
   onDemoLoad,
   onExportMidi,
+  onSaveSon,
   midiThruEnabled,
   midiOutputName,
   onToggleMidiThru,
   onMidiPanic,
   onOpenMidiSettings,
+  onOpenEventList,
+  onOpenArrangement,
+  onOpenSongSettings,
+  onRenamePattern,
+  quantizeMode,
+  onQuantizeMode,
+  onTrackFunction,
 }: TransportBarProps) {
   const [aboutOpen, setAboutOpen] = useState(false);
 
@@ -98,6 +162,12 @@ export function TransportBar({
             label: "Load .SON File…",
             onClick: onLoadFileClick,
           },
+          {
+            label: "Save .SON File…",
+            onClick: onSaveSon,
+            disabled: !onSaveSon,
+            suffix: "⌘S",
+          },
           { label: "", separator: true },
           {
             label: "Export as MIDI…",
@@ -115,6 +185,27 @@ export function TransportBar({
       {
         label: "Functions",
         items: [
+          {
+            label: "Event List…",
+            onClick: onOpenEventList,
+            disabled: !onOpenEventList,
+          },
+          {
+            label: "Arrangement…",
+            onClick: onOpenArrangement,
+            disabled: !onOpenArrangement,
+          },
+          {
+            label: "Song Settings…",
+            onClick: onOpenSongSettings,
+            disabled: !onOpenSongSettings,
+          },
+          {
+            label: "Rename Pattern…",
+            onClick: onRenamePattern,
+            disabled: !onRenamePattern,
+          },
+          { label: "", separator: true },
           { label: "Copy Pattern", disabled: true },
           { label: "Clear Pattern", disabled: true },
         ],
@@ -122,10 +213,17 @@ export function TransportBar({
       {
         label: "Quantize",
         items: [
-          { label: "1/4 Note", disabled: true },
-          { label: "1/8 Note", disabled: true },
-          { label: "1/16 Note", disabled: true },
-          { label: "1/32 Note", disabled: true },
+          ...QUANTIZE_MODES.map((label, mode) => ({
+            label: (quantizeMode === mode ? "✓ " : "") + label,
+            onClick: () => onQuantizeMode?.(mode),
+            disabled: !onQuantizeMode,
+          })),
+          { label: "", separator: true },
+          ...TRACK_FUNCTIONS.map(([label, kind]) => ({
+            label,
+            onClick: () => onTrackFunction?.(kind),
+            disabled: !onTrackFunction,
+          })),
         ],
       },
       {
@@ -195,6 +293,7 @@ export function TransportBar({
       onLoadFileClick,
       onDemoLoad,
       onExportMidi,
+      onSaveSon,
       loopEnabled,
       onToggleLoop,
       midiThruEnabled,
@@ -202,6 +301,13 @@ export function TransportBar({
       onToggleMidiThru,
       onMidiPanic,
       onOpenMidiSettings,
+      onOpenEventList,
+      onOpenArrangement,
+      onOpenSongSettings,
+      onRenamePattern,
+      quantizeMode,
+      onQuantizeMode,
+      onTrackFunction,
     ],
   );
 
@@ -271,7 +377,7 @@ export function TransportBar({
           {/* Current position */}
           <div className="flex items-center gap-1 rounded border border-notator-border-bright bg-notator-surface-active px-2 py-0.5 sm:px-3 sm:py-1">
             <span className="text-sm font-bold tabular-nums tracking-wider text-notator-text sm:text-lg">
-              {formatPosition(currentTick)}
+              {formatPosition(rowTick + currentTick, signatures)}
             </span>
           </div>
 
@@ -281,7 +387,7 @@ export function TransportBar({
           {/* Total — hidden on mobile */}
           <div className="hidden items-center rounded border border-notator-border bg-notator-bg px-2 py-1 sm:flex">
             <span className="text-xs tabular-nums text-notator-text-muted">
-              {formatPosition(totalTicks)}
+              {formatPosition(totalTicks, signatures)}
             </span>
           </div>
 
@@ -289,7 +395,9 @@ export function TransportBar({
           <div className="hidden items-center gap-1 rounded border border-notator-border bg-notator-bg px-2 py-0.5 text-[10px] sm:flex">
             <span className="text-notator-text-dim">BAR</span>
             <span className="font-bold tabular-nums text-notator-accent">
-              {String(Math.floor(currentTick / 768) + 1).padStart(3, " ")}
+              {String(
+                songPosition(signatures, rowTick + currentTick).bar + 1,
+              ).padStart(3, " ")}
             </span>
           </div>
         </div>

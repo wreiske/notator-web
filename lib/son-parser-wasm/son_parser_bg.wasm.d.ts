@@ -1,20 +1,55 @@
 /* tslint:disable */
 /* eslint-disable */
 export const memory: WebAssembly.Memory;
-export const export_midi_wasm: (
-  a: number,
-  b: number,
-  c: number,
-  d: number,
-) => [number, number, number, number];
+export const __wbg_sondocument_free: (a: number, b: number) => void;
+export const export_midi_wasm: (a: number, b: number, c: number, d: number) => [number, number, number, number];
 export const parse_son_wasm: (a: number, b: number) => [number, number, number];
+export const sondocument_addSymbol: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => [number, number, number];
+export const sondocument_arrangeEntries: (a: number) => [number, number, number];
+export const sondocument_copyTrackToClipboard: (a: number, b: number, c: number) => [number, number, number];
+export const sondocument_copyTrackToPattern: (a: number, b: number, c: number, d: number) => [number, number, number];
+export const sondocument_createTrack: (a: number, b: number, c: number) => [number, number, number];
+export const sondocument_deleteArrangeEntry: (a: number, b: number) => number;
+export const sondocument_deleteEvent: (a: number, b: number, c: number, d: number) => [number, number, number];
+export const sondocument_deleteSymbol: (a: number, b: number, c: number, d: number) => [number, number, number];
+export const sondocument_deleteTrack: (a: number, b: number, c: number) => [number, number, number];
+export const sondocument_dynamicTrack: (a: number, b: number, c: number, d: number) => [number, number, number];
+export const sondocument_eventList: (a: number, b: number, c: number) => [number, number, number];
+export const sondocument_exportMidi: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => [number, number];
+export const sondocument_exportTrackMidi: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
+export const sondocument_grooveTrack: (a: number, b: number, c: number, d: number) => [number, number, number];
+export const sondocument_humanizeTrack: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
+export const sondocument_insertArrangeEntry: (a: number, b: any) => [number, number, number];
+export const sondocument_insertEvent: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number];
+export const sondocument_lengthTrack: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
+export const sondocument_moveSymbol: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
+export const sondocument_moveTrackToPattern: (a: number, b: number, c: number, d: number) => [number, number, number];
+export const sondocument_new: (a: number, b: number) => [number, number, number];
+export const sondocument_pasteTrack: (a: number, b: number, c: number) => [number, number, number];
+export const sondocument_patternTempoMap: (a: number, b: number) => [number, number, number];
+export const sondocument_patternTracks: (a: number, b: number) => [number, number, number];
+export const sondocument_quantizeTrack: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
+export const sondocument_renamePattern: (a: number, b: number, c: number, d: number) => number;
+export const sondocument_renameTrack: (a: number, b: number, c: number, d: number, e: number) => [number, number];
+export const sondocument_rowTracks: (a: number, b: number) => [number, number, number];
+export const sondocument_setChannelName: (a: number, b: number, c: number, d: number, e: number) => void;
+export const sondocument_setSymbolText: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number];
+export const sondocument_setSymbolValue: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
+export const sondocument_setTempo: (a: number, b: number) => void;
+export const sondocument_setTimeSignature: (a: number, b: number, c: number) => number;
+export const sondocument_setTrackLoop: (a: number, b: number, c: number, d: number) => [number, number, number];
+export const sondocument_setTrackNotes: (a: number, b: number, c: number, d: any) => [number, number, number, number];
+export const sondocument_setTrackParams: (a: number, b: number, c: number, d: any) => [number, number];
+export const sondocument_setTransport: (a: number, b: any) => [number, number];
+export const sondocument_songData: (a: number) => [number, number, number];
+export const sondocument_tempo: (a: number) => number;
+export const sondocument_toBytes: (a: number) => [number, number];
+export const sondocument_updateArrangeEntry: (a: number, b: number, c: any) => [number, number, number];
+export const sondocument_updateEvent: (a: number, b: number, c: number, d: number, e: any) => [number, number, number];
 export const __wbindgen_malloc: (a: number, b: number) => number;
-export const __wbindgen_realloc: (
-  a: number,
-  b: number,
-  c: number,
-  d: number,
-) => number;
+export const __wbindgen_realloc: (a: number, b: number, c: number, d: number) => number;
+export const __wbindgen_exn_store: (a: number) => void;
+export const __externref_table_alloc: () => number;
 export const __wbindgen_externrefs: WebAssembly.Table;
 export const __externref_table_dealloc: (a: number) => void;
 export const __wbindgen_free: (a: number, b: number, c: number) => void;

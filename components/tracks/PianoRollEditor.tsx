@@ -6,6 +6,7 @@ import type {
   TrackEvent,
   NoteOnEvent,
   NoteOffEvent,
+  EditedNote,
 } from "@/lib/son-parser/types";
 
 // ═══════════════════════════════════════════════════════════════════════
@@ -65,14 +66,17 @@ function isBlackKey(n: number): boolean {
 /** Resolve note_on/note_off pairs into EditorNote[] */
 function resolveNotes(events: TrackEvent[], totalTicks: number): EditorNote[] {
   const notes: EditorNote[] = [];
-  const pending = new Map<number, { velocity: number; tick: number }>();
+  // Nested notes on one key pair last-in-first-out, as Notator's engine does.
+  const pending = new Map<number, { velocity: number; tick: number }[]>();
   let nextId = 1;
 
   for (const event of events) {
     if (event.type === "note_on") {
-      pending.set(event.note, { velocity: event.velocity, tick: event.tick });
+      const stack = pending.get(event.note) ?? [];
+      stack.push({ velocity: event.velocity, tick: event.tick });
+      pending.set(event.note, stack);
     } else if (event.type === "note_off") {
-      const start = pending.get(event.note);
+      const start = pending.get(event.note)?.pop();
       if (start) {
         notes.push({
           id: nextId++,
@@ -81,19 +85,20 @@ function resolveNotes(events: TrackEvent[], totalTicks: number): EditorNote[] {
           startTick: start.tick,
           endTick: event.tick,
         });
-        pending.delete(event.note);
       }
     }
   }
   // Close unclosed notes
-  for (const [noteNum, start] of pending) {
-    notes.push({
-      id: nextId++,
-      note: noteNum,
-      velocity: start.velocity,
-      startTick: start.tick,
-      endTick: totalTicks,
-    });
+  for (const [noteNum, stack] of pending) {
+    for (const start of stack) {
+      notes.push({
+        id: nextId++,
+        note: noteNum,
+        velocity: start.velocity,
+        startTick: start.tick,
+        endTick: totalTicks,
+      });
+    }
   }
   return notes;
 }
@@ -101,21 +106,17 @@ function resolveNotes(events: TrackEvent[], totalTicks: number): EditorNote[] {
 /** Convert EditorNote[] back to TrackEvent[] (sorted by tick) */
 function notesToEvents(notes: EditorNote[]): TrackEvent[] {
   const events: TrackEvent[] = [];
-  const raw = new Uint8Array(6); // placeholder raw
-
   for (const n of notes) {
     events.push({
       type: "note_on",
       tick: n.startTick,
       note: n.note,
       velocity: n.velocity,
-      raw: new Uint8Array(raw),
     } as NoteOnEvent);
     events.push({
       type: "note_off",
       tick: n.endTick,
       note: n.note,
-      raw: new Uint8Array(raw),
     } as NoteOffEvent);
   }
 
@@ -139,7 +140,12 @@ interface PianoRollEditorProps {
   loopEnabled: boolean;
   loopStart: number;
   loopEnd: number;
-  onSave: (trackIndex: number, events: TrackEvent[]) => void;
+  /** `notes` is what gets written to the file; `events` is the preview. */
+  onSave: (
+    trackIndex: number,
+    events: TrackEvent[],
+    notes: EditedNote[],
+  ) => void;
   onClose: () => void;
   onPreviewNote?: (note: number, velocity: number) => void;
   onSeek?: (tick: number) => void;
@@ -1583,7 +1589,16 @@ export function PianoRollEditor({
     const allEvents = [...nonNoteEvents, ...noteEvents].sort(
       (a, b) => a.tick - b.tick,
     );
-    onSave(trackIndex, allEvents);
+    onSave(
+      trackIndex,
+      allEvents,
+      notes.map((n) => ({
+        start: n.startTick,
+        end: n.endTick,
+        key: n.note,
+        velocity: n.velocity,
+      })),
+    );
   }, [notes, track, trackIndex, onSave]);
 
   const handleTranspose = useCallback(

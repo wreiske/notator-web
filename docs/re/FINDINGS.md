@@ -67,7 +67,9 @@ file offsets.
   ending at 0x1D40. Header word at offset 4 is 0x0650 (the table size).
   Entry value = offset of the track block from song base. `ptr[n] == ptr[0]`
   means "slot n is empty" (`FUN_0001a8ee`). ptr[0] is 0x1D40 in every file.
-- Track slot index for (pattern P, track T) = `P*16 + T + 0x10` (`FUN_00017cb0`).
+- Track slot index for (pattern P, track T) = `P*16 + T + 0x10` (`FUN_00017cb0`), with P the pattern number as the
+  arrangement stores it (0-99) and T 0-based. Slots 16-31 are pattern 0, the stop pattern; pattern 1 track 1 is slot 32.
+  Checked against the corpus: EXAMPLE.SON's arrangement names patterns 2-7, 9-11, 13-22 and exactly those have tracks.
   Slots 0–15 are special (1,2,3,6,7 seen in use — arrangement etc., to be determined).
 - **Track block** = 0x2C-byte header + 6-byte events + terminator event
   `7F FF FF FF xx xx`. Block header byte +2 is 0x2C (header length), byte +3 is channel + port (see 03-tracks-events.md),
@@ -89,3 +91,173 @@ Headless Hatari boots NOTATOR.PRG → CREATOR.RSC → CR3.RSC, SUP16.RSC, PAR.TA
 NOTATOR.FTN, then tries `language.t` and dies with an address error at
 Ghidra 0x1a932 (`FUN_0001a91c`, song base pointer garbage). Cause not yet known
 (dongle check, missing file, or headless artefact).
+
+## Arrangement playback (from the corpus, used by the player)
+
+- **Chains are independent.** An entry starts its pattern in its chain; the pattern keeps running until the next entry
+  in the same chain, across any number of entries in the other chains. ALEXA'S.SON keeps pattern 99 (program changes,
+  a 220-bar fade-out controller track) in chain d for the whole song.
+- **Track loop.** A looped track has one P_FLAG event (status 4, data 0) at its loop point, and header +0x12 holds the
+  same length in quarter notes. All 400+ looped tracks in the corpus agree. Events after the loop point exist in many
+  tracks and are never reached.
+- **Entry mute mask** selects which tracks of the pattern sound (bit n set = track n+1 muted). ALEXA'S.SON keeps all
+  its solos in pattern 11 and picks one per entry (`FFFE`, `FFFD`, ...).
+- **Entry transpose** shifts the pattern's notes, except for tracks whose channel is set in the header's
+  "Disable Arrange Transpose" mask (0x42 + 4·port; engine `N:0x14b22`). A key pushed outside 0-127 by a transpose is
+  brought back by octaves (`N:0x1462e`).
+- **Track parameters at playback** (`N:0x14aea` ff.): notes are dropped if the note filter is set, the key is 0 or 127,
+  or the key is outside LOWEST..HIGHEST (only when HIGHEST != 0); then track transpose, arrange transpose, COMPRESS,
+  VELOCITY (result clamped to 1-127). Track flag bit 0 skips the whole track. DELAY shifts the track in file ticks.
+  A ghost track plays its source's events with its own parameters.
+- **Upbeat.** The pattern position stored in ext1 plays at the entry's position; normally that is the tick origin.
+  Only two entries in the corpus use it (both in ALEXA'S.SON). The player shifts the pattern correctly but does not
+  yet play the upbeat notes themselves at their true time: events before bar 1 are clamped to bar 1 in the view.
+
+## Editing operations checked against the program
+
+`crates/son-parser/src/edit.rs` writes events, track loops, track copies,
+arrangement entries and transport settings. Byte patterns for new records
+come from the corpus:
+
+* New arrangement entry: lead `pp 3x xx xx 7E 0c` (transpose 0 = 0x3F in
+  data2), ext1 `80 80 1E 00 80 00` (upbeat 0x1E00, empty mute mask), ext2
+  six name characters with the high bits of bytes 0, 1 and 4 set, ext3
+  three name characters then `00 80 D2`. Rewriting the decoded fields of all
+  1,230 corpus entries reproduces their bytes exactly.
+* Track loop: header +0x12 (quarter notes) and a P_FLAG index-0 event
+  (`00 4x xx xx 00 00`) at origin + length always appear together (548 of
+  549 looped corpus tracks; none has the marker without the header field).
+* Channel names: eight characters, space padded, ninth byte 0.
+* Locators: stored 16 ticks (32 in 1/1536 songs) before the displayed
+  position; the right one additionally as end - 1.
+
+Two songs with every kind of edit applied (`examples/oracle_edit.rs ... full`)
+were loaded and re-saved by Notator SL 3.0 under Hatari; `examples/content_diff.rs`
+reports 0 content differences (only the save stamps differ). Notator 3.21
+itself cannot be run without its hardware key.
+
+No corpus file sets option flag 0x32B bit 0 ("32 Track/Pattern") or bit 2
+("Delay in ms"); the library warns when it meets either.
+
+## Pattern names, signatures, tempo events
+
+* **Pattern names** live in the setup block (slot 7) right after its version
+  byte: 100 fields of 8 characters at block offset 0x12C + 8·P (P = pattern
+  number; field 0 is the stop pattern, " STOP " unless renamed). Unnamed
+  patterns hold "Pattern:". 101 corpus songs have the block; older songs
+  without one have no pattern names.
+* **Signature track (slot 15)**: each P_USER 55 entry gives numerator (data2),
+  denominator code (channel nibble, same table as header 0x01E: beat length
+  192, 128, 96, 64, 48, 32, 24, 16, 384 ticks for codes 0-8) and the bar it
+  starts at (extension bytes 4-5, signed, 0 = bar 1). Counting bars through
+  the preceding entries reproduces every stored bar number in the 8 corpus
+  songs that change signature. The header signature (0x01C / 0x01E) is the
+  one in force at bar 1; an entry stored before bar 1 only pads whole bars up
+  to it (PASTLIFE.SON: 11/8 lead-in, 8/8 from bar 1, header 8/8).
+* **Tempo events** in pattern tracks (P_USER 1 absolute, 2 relative to the
+  song tempo) are placed on the song timeline through the arrangement, with
+  track loops, mutes and delays applied like any other event.
+
+## Events before bar 1, and where a pattern starts
+
+Traced in the engine (subagent read of NOTATOR.PRG, not exercised in the
+emulator): when an arrangement entry starts a pattern, each track gets an
+offset of chain offset + track DELAY (N:0x16910) and its read pointer is
+moved past every event whose time is already in the past (N:0x16bea); nothing
+is sent for the skipped events. So events stored before position 0x1E00 only
+sound when the entry has an upbeat or the track a positive delay. (During a
+locate the engine instead chases program changes and controller 7,
+N:0x16c64.) When a looped track wraps, reading restarts at position 0x1DF0
+(N:0x16a4e), so events in the last 16 ticks before bar 1 sound on every pass
+and earlier ones never again. `play.rs` follows these rules; in the corpus 6
+of 462 track plays with such events are affected.
+
+## Quantize and groove
+
+Full write-up: `06-quantize-groove.md` (subagent reading of CREATOR.RSC).
+Both are applied to the stored note positions when the track parameter is
+set; the engine never reads header +4 / +8. Each note's displacement is kept
+in the 5-bit memory of its note-on (delta / 8) and note-off (delta mod 8),
+so "off" (value 10) restores the played timing. `quantize.rs` implements
+values 0-10 (all six quantize modes; 11-18 are in `adaptive.rs`), the 18 built-in grooves and the user
+grooves. Checks: redoing each corpus track's own quantize value reproduces
+79.6 % of 459,318 stored note positions (the rest are notes edited after
+quantizing); re-applying each track's own built-in groove reproduces 97.0 %
+of 2,028 stored positions (48 tracks); quantize followed by off restores 5,895 of 6,657 tracks exactly (6,416
+under first-come note pairing; see below);
+Notator 3.0 re-saves quantized and grooved songs with no content change.
+
+The remaining pieces, added afterwards:
+
+- **Other quantize modes** (Capture with the song's range 0x32D and
+  100 - strength 0x32E, On & Off, On, All), the seven **length functions**,
+  **Humanize** and the user-groove **Dynamic** command are in `quantize.rs`.
+  Humanize uses its own random numbers, not the program's.
+- **Note-off pairing** (engine N:15292, trap 8 fn 0x1D): same key and same
+  channel, by nesting depth - each further note-on opens a level, each
+  note-off closes one. The corpus does not separate this from first-come
+  pairing (4 of 8,138 quantized tracks differ), so the code decides.
+- **Anti-tamper term**: the only writer of C:4b86e is the idle self-test,
+  which is a cartridge-key read; the value that makes the surrounding
+  arithmetic a no-op gives T = 0. One step of that trace is inferred.
+- **Adaptive Groove** (values 11-18): `07-adaptive-groove.md`, ported in
+  `adaptive.rs`. Redoing each corpus track's own set reproduces 502 of 503
+  displaced notes for set 5 and 469 of 543 for set 6 (which includes tracks
+  the write-up shows were quantized with a different or since-edited set).
+  The result depends on the record order when the function runs, which a
+  file does not record. User grooves as candidates inside a set follow
+  `07-adaptive-groove.md` section 9 (song RANGE, sign-extended and not
+  doubled; no strength; `<=`). The cost term is the 16-bit product
+  (`muls.w; ext.l`); the corpus cannot tell it from the full square.
+- **User-groove grid** (track GROOVE, Dynamic, Adaptive): the program walks
+  the template's note-ons statefully (C:321b4). Past the last template note
+  only `next` moves to 0xFFFFF, so that note is never a target for later
+  notes; a loop mark restarts the template one length later, and a note
+  more than two lengths past 0x1E00 makes the grid jump to absolute
+  multiples of the loop length (shifted against the template unless
+  0x1E00 is a multiple of it). An empty template gives no grid. No corpus
+  track uses a user groove, so this is checked against the traced code and
+  invariants only (moved notes land on template points shifted by loop
+  lengths; with an unlooped template, notes past its end never land on
+  its last note).
+- **Changing the opening signature** (C:2fe6e, rebuild C:300ec): the entry
+  in force at bar 1 is overwritten and every entry is re-derived from the
+  position it was entered at (extension bytes 1-3): the first goes to
+  0x1E00 mod bar with bar index -(0x1E00 div bar); each later one snaps to
+  the nearest bar line of the signature before it. Running that rebuild on
+  the 12 corpus signature tracks changes no byte.
+- Notator 3.0 re-saves, with no content change, songs carrying a plain
+  quantize, a groove, an Adaptive Groove quantize, a minimum-length edit
+  and a changed opening signature (the last also on a song with 16
+  signature entries). The other quantize modes, Humanize and Dynamic were
+  put through it at first; they were later (Capture, On & Off, On, All,
+  Humanize, all seven length functions, a user groove with Dynamic) and
+  re-saved with one difference: 3.0 has no DYNAMIC column. On load it
+  resets any user-groove byte 0x330+i above 0x0F to i (0x85 -> 0x01,
+  0xF3 -> 0x03; 0x05 and 0x03 are kept), so a Dynamic setting does not
+  survive a round trip through 3.0. A re-save shows the file is accepted,
+  not that the program would have produced the same edit.
+
+## Score symbols
+
+Layouts and rules: `08-score-symbols.md`. `crates/son-parser/src/score.rs`
+creates, edits, moves and deletes symbols the way the event list and text
+dialog write them (offset bytes 0x40, text space padded in 6-byte records,
+last record's count one past its last non-space, empty text deletes the
+symbol; lyrics go before same-position events without a sort, everything
+else after them with the engine sort).
+- Re-entering each stored text through this rule leaves the bytes unchanged
+  for all 2,547 Text, 71 Chord and 2 Repeat Ending labels with plain ASCII
+  text, and for 38 of 51 Lyrics. The 13 others were typed in the score,
+  whose lyric entry leaves stale bytes in a short last record.
+- Notator 3.0 (emulator) loads and re-saves ALEXA'S and EXAMPLE with a
+  Text, Lyrics, Chord, Dynamics, Slur, Crescendo, Repeat Ending (labelled),
+  Trill and repeat Bar added: 0 content differences.
+- Line kind 3 is the Repeat Ending (`edit.rs` had it at 4).
+- Chord text is stored as `upper|lower` (all 71 corpus chords, mostly
+  ` |7`); text without '|' is written as the lower field.
+- Slur and line offset bytes are written as 0x40 (corpus values cluster
+  around it); 3.0 accepts them, the drawing is not checked.
+- Not written: Atari characters above 0x7F (their code table is not
+  reproduced), the score's own screen offsets, and Key/Clef/Repeat symbols,
+  which the program makes through other paths.

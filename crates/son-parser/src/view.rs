@@ -1,0 +1,663 @@
+//! Builds the app-facing [`SongData`] from a [`SonImage`], and applies edits
+//! made in that view back to the image.
+//!
+//! View ticks are relative to the start of bar 1 and always 192 per quarter
+//! note; the image stores raw positions (origin 0x1E00, doubled when the
+//! song's 1/1536 flag is set).
+
+use crate::image::*;
+use crate::song::Note;
+use crate::types::*;
+use std::collections::HashMap;
+
+/// View ticks per quarter note.
+pub const VIEW_TPQ: u32 = 192;
+
+fn scale(img: &SonImage) -> u32 {
+    img.ticks_per_quarter() / VIEW_TPQ
+}
+
+/// Raw position -> view tick. Positions before bar 1 clamp to 0.
+pub fn to_view_tick(img: &SonImage, position: u32) -> u32 {
+    position.saturating_sub(TICK_ORIGIN) / scale(img)
+}
+
+/// View tick -> raw position.
+pub fn to_raw_position(img: &SonImage, tick: u32) -> u32 {
+    (tick * scale(img) + TICK_ORIGIN).min(0x000F_FFFE)
+}
+
+/// The MIDI channel (0-15) a track plays on: the forced channel if the track
+/// has one, else the channel most of its events carry, else its index.
+pub fn effective_channel(t: &TrackBlock, track_index: u8) -> u8 {
+    let forced = t.header[3] & 0x1F;
+    if (1..=16).contains(&forced) {
+        return forced - 1;
+    }
+    let mut counts = [0u32; 16];
+    for ev in t.events.iter().filter(|e| e.status() >= 8) {
+        counts[ev.channel() as usize] += 1;
+    }
+    match counts.iter().enumerate().max_by_key(|&(i, &c)| (c, std::cmp::Reverse(i))) {
+        Some((ch, &c)) if c > 0 => ch as u8,
+        _ => track_index & 0x0F,
+    }
+}
+
+fn sysex_bytes(ev: &Event) -> Vec<u8> {
+    let mut data = vec![0xF0, ev.data1()];
+    for i in 0..ev.ext.len() {
+        let (payload, count) = ev.ext_payload(i);
+        let n = if count == 0 || count > 6 { 6 } else { count as usize };
+        data.extend_from_slice(&payload[..n]);
+    }
+    // The stream usually carries its own F7; make sure exactly one ends it.
+    while data.len() > 1 && data.last() == Some(&0) {
+        data.pop();
+    }
+    if data.last() != Some(&0xF7) {
+        data.push(0xF7);
+    }
+    data
+}
+
+/// Which events of a block to turn into view events.
+#[derive(Clone, Copy, PartialEq)]
+enum Part {
+    /// Events at or after bar 1.
+    Main,
+    /// Events stored before bar 1; `tick` is the distance before bar 1.
+    LeadIn,
+}
+
+fn view_events(img: &SonImage, t: &TrackBlock, part: Part) -> Vec<TrackEvent> {
+    let mut out = Vec::new();
+    for ev in &t.events {
+        let early = ev.position() < TICK_ORIGIN;
+        let tick = match part {
+            Part::Main if early => continue,
+            Part::Main => to_view_tick(img, ev.position()),
+            Part::LeadIn if !early => continue,
+            Part::LeadIn => (TICK_ORIGIN - ev.position()).div_ceil(scale(img)),
+        };
+        let e = match ev.status() {
+            8 => TrackEvent::NoteOff(NoteOffEvent { tick, note: ev.data1() }),
+            9 if ev.data2() == 0 => TrackEvent::NoteOff(NoteOffEvent { tick, note: ev.data1() }),
+            9 => TrackEvent::NoteOn(NoteOnEvent { tick, note: ev.data1(), velocity: ev.data2() }),
+            0xA => TrackEvent::Aftertouch(AftertouchEvent { tick, note: ev.data1(), pressure: ev.data2() }),
+            0xB => TrackEvent::ControlChange(ControlChangeEvent { tick, controller: ev.data1(), value: ev.data2() }),
+            0xC => TrackEvent::ProgramChange(ProgramChangeEvent { tick, program: ev.data1() }),
+            0xD => TrackEvent::ChannelPressure(ChannelPressureEvent { tick, pressure: ev.data1() }),
+            0xE => TrackEvent::PitchWheel(PitchWheelEvent {
+                tick,
+                value: (((ev.data2() as i16) << 7) | ev.data1() as i16) - 8192,
+            }),
+            0xF => TrackEvent::SysEx(SysExEvent { tick, data: sysex_bytes(ev) }),
+            _ => continue,
+        };
+        out.push(e);
+    }
+    // Clamping pre-roll events to 0 keeps order; hi-res halving keeps order.
+    out
+}
+
+fn view_track(img: &SonImage, slot: u16, t: &TrackBlock) -> Track {
+    let track_index = ((slot - SLOT_FIRST_TRACK) % TRACKS_PER_PATTERN) as u8;
+    let p = t.params();
+    // A ghost track plays another track's events with its own parameters.
+    let source = match p.ghost_of {
+        0 => t,
+        g if g != slot => img.track(g).unwrap_or(t),
+        _ => t,
+    };
+    let channel = effective_channel(if p.channel == 0 { source } else { t }, track_index);
+    // The editor view starts at bar 1: what is stored before it is the
+    // lead-in (below) and is left alone by the note editor.
+    let events = view_events(img, source, Part::Main);
+    let off_mask = img.param_u16(crate::song::P_ARR_TRANSPOSE_OFF + 4 * (p.port as usize).min(5));
+    Track {
+        name: p.name.clone(),
+        channel,
+        track_index,
+        slot,
+        track_config: Some(TrackConfig {
+            filters: TrackFilters {
+                note_filter: p.event_filter & 0x02 != 0,
+                aftertouch_filter: p.event_filter & 0x04 != 0,
+                cc_filter: p.event_filter & 0x08 != 0,
+                program_filter: p.event_filter & 0x10 != 0,
+                channel_pressure_filter: p.event_filter & 0x20 != 0,
+                pitch_wheel_filter: p.event_filter & 0x40 != 0,
+                sysex_filter: p.event_filter & 0x80 != 0,
+            },
+            midi_channel: p.channel,
+            midi_port: p.port,
+            note_range_low: p.lowest_note,
+            note_range_high: p.highest_note,
+        }),
+        // P_FLAG marks the loop point; the header's loop length is the same
+        // value in quarter notes.
+        loop_ticks: loop_ticks(img, source),
+        arrange_transpose: off_mask >> channel & 1 == 0,
+        played: played_events(&p, &view_events(img, source, Part::Main)),
+        lead_in: played_events(&p, &view_events(img, source, Part::LeadIn)),
+        tempo_events: source
+            .events
+            .iter()
+            .filter_map(|e| Some(TempoChange { tick: to_view_tick(img, e.position()), bpm: tempo_event_bpm(img, e)? }))
+            .collect(),
+        symbols: crate::edit::symbols(img, source),
+        params: p,
+        events,
+    }
+}
+
+/// Loop length of a track in view ticks, 0 if it does not loop. A track
+/// loops when header +0x12 is non-zero; the exact length is the position of
+/// its loop marker (P_FLAG index 0), which all 548 looped corpus tracks have.
+pub fn loop_ticks(img: &SonImage, t: &TrackBlock) -> u32 {
+    let beats = u16::from_be_bytes([t.header[0x12], t.header[0x13]]) as u32;
+    if beats == 0 {
+        return 0;
+    }
+    t.events
+        .iter()
+        .find(|e| e.status() == 4 && e.data1() == 0 && (e.lead[5] >> 1) & 7 == 0)
+        .map(|e| to_view_tick(img, e.position()))
+        .unwrap_or(beats * VIEW_TPQ)
+}
+
+/// Add a transpose to a key the way the engine does (N:0x14624): byte
+/// arithmetic, and a result outside 0-127 is brought back by octaves.
+pub fn shift_key(key: u8, semitones: i8) -> u8 {
+    let mut k = key.wrapping_add(semitones as u8);
+    while k > 127 {
+        k = if semitones >= 0 { k.wrapping_sub(12) } else { k.wrapping_add(12) };
+    }
+    k
+}
+
+/// Velocity after the track's COMPRESS and VELOCITY parameters (N:0x14b42).
+fn shape_velocity(velocity: u8, compress: i8, add: i8) -> u8 {
+    let v = velocity as i32;
+    let v = match compress {
+        0 => v,
+        4 => 64,
+        c @ 1..=5 => (v >> c) + [0, 0x20, 0x30, 0x38, 0x3C, 0x3E][c as usize],
+        c @ -3..=-1 => (v << -c) - [0, 0x40, 0xC0, 0xFF][-c as usize],
+        _ => v,
+    };
+    (v + add as i32).clamp(1, 127) as u8
+}
+
+/// A track's events as the engine sends them (N:0x14aea ff.): event-type
+/// filters, note range, transpose, compress and velocity. Notes on keys 0
+/// and 127 are never sent.
+fn played_events(p: &crate::song::TrackParams, events: &[TrackEvent]) -> Vec<TrackEvent> {
+    let filtered = |bit: u8| p.event_filter >> bit & 1 != 0;
+    let in_range = |key: u8| p.highest_note == 0 || (p.lowest_note..=p.highest_note).contains(&key);
+    let note_ok = |key: u8| key != 0 && key != 127 && in_range(key);
+    let mut out = Vec::with_capacity(events.len());
+    for ev in events {
+        let mut ev = ev.clone();
+        let keep = match &mut ev {
+            TrackEvent::NoteOn(e) => {
+                let ok = !filtered(1) && note_ok(e.note);
+                e.note = shift_key(e.note, p.transpose);
+                e.velocity = shape_velocity(e.velocity, p.compress, p.velocity);
+                ok
+            }
+            TrackEvent::NoteOff(e) => {
+                let ok = !filtered(1) && note_ok(e.note);
+                e.note = shift_key(e.note, p.transpose);
+                ok
+            }
+            TrackEvent::Aftertouch(e) => {
+                let ok = !filtered(2) && in_range(e.note);
+                e.note = shift_key(e.note, p.transpose);
+                ok
+            }
+            TrackEvent::ControlChange(_) => !filtered(3),
+            TrackEvent::ProgramChange(_) => !filtered(4),
+            TrackEvent::ChannelPressure(_) => !filtered(5),
+            TrackEvent::PitchWheel(_) => !filtered(6),
+            TrackEvent::SysEx(_) => !filtered(7),
+        };
+        if keep {
+            out.push(ev);
+        }
+    }
+    out
+}
+
+/// Tempo set by a tempo event: P_USER 1 ("abs. Tempo") carries the BPM,
+/// optionally with a precise value in an extension record; P_USER 2
+/// ("rel. Tempo") is an offset from the song tempo.
+fn tempo_event_bpm(img: &SonImage, ev: &Event) -> Option<f64> {
+    if ev.status() != 7 || !matches!(ev.data1(), 1 | 2) {
+        return None;
+    }
+    let value = ev.data2() as u32 + if ev.channel() & 8 != 0 { 128 } else { 0 };
+    if ev.data1() == 2 {
+        let bpm = img.tempo_bpm() + value as f64 - 128.0;
+        return (bpm >= 25.0).then_some(bpm);
+    }
+    if let Some(ext) = ev.ext.first() {
+        let precise = u16::from_be_bytes([ext[4], ext[5]]);
+        if precise >= 2500 {
+            return Some(precise as f64 / 100.0);
+        }
+    }
+    (value > 0).then_some(value as f64)
+}
+
+/// Build the app-facing song data.
+pub fn build_song_data(img: &SonImage) -> SongData {
+    let bar = (img.ticks_per_bar() / scale(img)).max(1);
+    let (num, den) = img.time_signature();
+    let signatures = img.signatures();
+
+    // Patterns 0..=highest used, dense so that patterns[n] is pattern n.
+    // Pattern 0 is the program's stop pattern.
+    // The arrangement may name patterns that have no tracks; they exist too.
+    let entries = img.arrangement();
+    let highest = img
+        .used_patterns()
+        .into_iter()
+        .chain(entries.iter().map(|e| e.pattern as u16))
+        .max()
+        .unwrap_or(1)
+        .clamp(1, PATTERN_COUNT - 1);
+    let mut patterns: Vec<Pattern> = (0..=highest as usize)
+        .map(|i| Pattern {
+            index: i,
+            name: img
+                .pattern_name(i as u16)
+                .map(|n| n.trim().to_string())
+                .filter(|n| !n.is_empty())
+                .unwrap_or_else(|| format!("Pattern {i}")),
+            tracks: Vec::new(),
+            total_ticks: bar,
+        })
+        .collect();
+    let mut slots: Vec<u16> = img.blocks.iter().map(|b| b.slot).filter(|&s| s >= SLOT_FIRST_TRACK).collect();
+    slots.sort_unstable();
+    for slot in slots {
+        let Some(t) = img.track(slot) else { continue };
+        let pi = ((slot - SLOT_FIRST_TRACK) / TRACKS_PER_PATTERN) as usize;
+        let track = view_track(img, slot, t);
+        let last = track.events.last().map(|e| e.tick()).unwrap_or(0);
+        let pat = &mut patterns[pi];
+        pat.total_ticks = pat.total_ticks.max((last / bar + 1) * bar);
+        pat.tracks.push(track);
+    }
+
+    // Arrangement rows: one per distinct start position.
+    let mut positions: Vec<u32> = entries.iter().map(|e| e.position).collect();
+    positions.sort_unstable();
+    positions.dedup();
+    let mut current = [0u8; 4];
+    // Per chain: view tick at which the pattern's bar 1 falls, mute mask, transpose.
+    let mut started = [(0i64, 0u16, 0i8); 4];
+    let mut rows: Vec<(u32, [u8; 4], String, [(i64, u16, i8); 4])> = Vec::new();
+    for &pos in &positions {
+        let mut name = String::new();
+        for e in entries.iter().filter(|e| e.position == pos) {
+            current[e.chain as usize & 3] = e.pattern;
+            // The pattern position `upbeat` plays at the entry's position.
+            let upbeat = (TICK_ORIGIN as i64 - e.upbeat as i64) / scale(img) as i64;
+            started[e.chain as usize & 3] = (to_view_tick(img, pos) as i64 + upbeat, e.mute_mask, e.transpose);
+            if name.is_empty() && e.pattern != 0 {
+                name = e.name.clone();
+            }
+        }
+        rows.push((to_view_tick(img, pos), current, name, started));
+    }
+    let mut arrangement = Vec::new();
+    for (i, (tick, cols, name, started)) in rows.iter().enumerate() {
+        let Some(&lead) = cols.iter().find(|&&p| p != 0) else { continue }; // all chains stopped
+        let pattern_index = lead as usize;
+        let chains: Vec<ChainPlay> = (0..4)
+            .filter(|&c| cols[c] != 0)
+            .map(|c| ChainPlay {
+                chain: c as u8,
+                pattern: cols[c],
+                offset_ticks: (*tick as i64 - started[c].0) as i32,
+                mute_mask: started[c].1,
+                transpose: started[c].2,
+            })
+            .collect();
+        let length_ticks = match rows.get(i + 1) {
+            Some(next) => next.0 - tick,
+            // Last row: until the longest pattern still sounding has ended.
+            None => chains
+                .iter()
+                .filter_map(|c| {
+                    let p = patterns.get(c.pattern as usize).filter(|p| !p.tracks.is_empty())?;
+                    Some((p.total_ticks as i64 - c.offset_ticks as i64).max(0) as u32)
+                })
+                .max()
+                .unwrap_or(0)
+                .max(bar),
+        };
+        if length_ticks == 0 {
+            continue;
+        }
+        arrangement.push(ArrangementEntry {
+            pattern_index,
+            bar: crate::edit::bar_at(&signatures, *tick).0 + 1,
+            length: length_ticks.div_ceil(bar),
+            tick_position: *tick,
+            length_ticks,
+            name: name.clone(),
+            columns: ArrangementColumns { a: cols[0], b: cols[1], c: cols[2], d: cols[3] },
+            chains,
+        });
+    }
+
+    // Tempo: the song tempo and the global tempo track in slot 5 here;
+    // tempo events in pattern tracks are placed by `play::tempo_map` below.
+    let mut tempo_map = vec![TempoChange { tick: 0, bpm: img.tempo_bpm() }];
+    if let Some(tb) = img.track(SLOT_REF) {
+        for ev in &tb.events {
+            if let Some(bpm) = tempo_event_bpm(img, ev) {
+                tempo_map.push(TempoChange { tick: to_view_tick(img, ev.position()), bpm });
+            }
+        }
+    }
+    // First Program event per channel gives the initial program.
+    let mut programs = vec![0u8; 16];
+    let mut seen = [false; 16];
+    for pat in &patterns {
+        for tr in &pat.tracks {
+            // Setup events are often stored just before bar 1.
+            for ev in tr.lead_in.iter().chain(&tr.events) {
+                if let TrackEvent::ProgramChange(p) = ev {
+                    let ch = tr.channel as usize & 15;
+                    if !seen[ch] {
+                        seen[ch] = true;
+                        programs[ch] = p.program;
+                    }
+                }
+            }
+        }
+    }
+
+    // Open on the first arrangement row, else the first pattern with tracks.
+    let active = arrangement
+        .first()
+        .map(|e| e.pattern_index)
+        .or_else(|| patterns.iter().skip(1).find(|p| !p.tracks.is_empty()).map(|p| p.index))
+        .unwrap_or(1)
+        .min(patterns.len() - 1);
+    let transport = img.transport();
+    let mut warnings = Vec::new();
+    let options = img.param_u8(crate::edit::P_OPTION_FLAGS);
+    if options & 0x01 != 0 {
+        warnings.push("This song uses 32 tracks per pattern; tracks 17-32 are shown as the next pattern.".to_string());
+    }
+    if options & 0x04 != 0 {
+        warnings.push("This song stores track delays in milliseconds; they are played as ticks.".to_string());
+    }
+    let tracks = patterns[active].tracks.clone();
+    let total_ticks = patterns[active].total_ticks;
+    let mut song = SongData {
+        tracks,
+        patterns,
+        active_pattern_index: active,
+        arrangement,
+        ticks_per_beat: VIEW_TPQ as u16,
+        ticks_per_measure: bar as u16,
+        total_ticks,
+        instrument_names: (1..=16).map(|ch| img.channel_name(0, ch)).collect(),
+        tempo: img.tempo_bpm(),
+        channel_config: ChannelConfig {
+            channels: (0..16).collect(),
+            programs,
+            volumes: vec![100; 16],
+            pans: vec![64; 16],
+        },
+        header_config: HeaderConfig {
+            loop_enabled: transport.cycle,
+            click_track: transport.play_click,
+            precount_bars: (transport.count_in_ticks / bar) as u8,
+            ..HeaderConfig::default()
+        },
+        track_groups: TrackGroupMapping { groups: vec![0; 16] },
+        tempo_map,
+        time_signature: (num, den.unwrap_or(4)),
+        file_tick_scale: scale(img) as u8,
+        transport,
+        signatures,
+        warnings,
+    };
+    song.tempo_map = crate::play::tempo_map(&song);
+    song
+}
+
+/// Pair notes the way the view presents them: by key only, last in first
+/// out. The view carries one channel per track, so an editor cannot tell
+/// apart same-key notes on different channels; matching edits against the
+/// same pairing keeps a no-op save a no-op.
+fn notes_by_key(t: &TrackBlock) -> Vec<Note> {
+    let mut out: Vec<Note> = Vec::new();
+    let mut open: HashMap<u8, Vec<usize>> = HashMap::new();
+    for (i, ev) in t.events.iter().enumerate() {
+        if ev.is_note_on() {
+            open.entry(ev.data1()).or_default().push(out.len());
+            out.push(Note {
+                start: ev.position(),
+                end: None,
+                key: ev.data1(),
+                velocity: ev.data2(),
+                channel: ev.channel(),
+                on_index: i,
+                off_index: None,
+            });
+        } else if ev.is_note_off() {
+            if let Some(n) = open.get_mut(&ev.data1()).and_then(Vec::pop) {
+                out[n].end = Some(ev.position());
+                out[n].off_index = Some(i);
+            }
+        }
+    }
+    out
+}
+
+/// A note as an editor hands it back: view ticks, no identity.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct EditedNote {
+    pub start: u32,
+    pub end: u32,
+    pub key: u8,
+    pub velocity: u8,
+}
+
+/// What [`apply_notes`] did to a track's notes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EditSummary {
+    /// Untouched, byte for byte.
+    pub kept: usize,
+    /// Pitch, velocity, position or length rewritten in the existing records.
+    pub changed: usize,
+    pub deleted: usize,
+    pub inserted: usize,
+}
+
+/// Replace the notes of a track with `edited`, changing as little as possible.
+///
+/// Notes that are unchanged keep their original records byte for byte
+/// (including the quantize memory, channel and note attributes). Notes that
+/// were edited keep their records too, with only the edited fields rewritten.
+/// Notes that disappeared are deleted with their note-off; new notes are
+/// inserted the way the program's editor inserts them. Every non-note event
+/// is left alone. Returns `None` for a missing track or a ghost track.
+pub fn apply_notes(img: &mut SonImage, slot: u16, edited: &[EditedNote]) -> Option<EditSummary> {
+    let sc = scale(img);
+    let track_index = ((slot.checked_sub(SLOT_FIRST_TRACK)?) % TRACKS_PER_PATTERN) as u8;
+    let t = img.track(slot)?;
+    if t.params().ghost_of != 0 {
+        return None; // a ghost has no notes of its own; edit the track it copies
+    }
+    let channel = effective_channel(t, track_index);
+    // Notes that start before bar 1 are not in the editor's view; they stay.
+    let original: Vec<Note> = notes_by_key(t).into_iter().filter(|n| n.start >= TICK_ORIGIN).collect();
+    let view = |pos: u32| pos.saturating_sub(TICK_ORIGIN) / sc;
+
+    // Multiset of wanted notes; an unterminated original matches on start only.
+    let mut wanted: HashMap<EditedNote, usize> = HashMap::new();
+    for n in edited {
+        *wanted.entry(*n).or_default() += 1;
+    }
+    let mut open_wanted: HashMap<(u32, u8, u8), usize> = HashMap::new();
+    for n in edited {
+        *open_wanted.entry((n.start, n.key, n.velocity)).or_default() += 1;
+    }
+
+    let mut kept = 0;
+    let mut gone: Vec<&Note> = Vec::new();
+    // Terminated notes first, so an unterminated one cannot take their match.
+    let (closed, open): (Vec<&Note>, Vec<&Note>) = original.iter().partition(|n| n.end.is_some());
+    for n in closed.into_iter().chain(open) {
+        let matched = match n.end {
+            Some(end) => {
+                let k = EditedNote { start: view(n.start), end: view(end), key: n.key, velocity: n.velocity };
+                match wanted.get_mut(&k) {
+                    Some(c) if *c > 0 => {
+                        *c -= 1;
+                        if let Some(o) = open_wanted.get_mut(&(k.start, k.key, k.velocity)) {
+                            *o = o.saturating_sub(1);
+                        }
+                        true
+                    }
+                    _ => false,
+                }
+            }
+            None => {
+                let k = (view(n.start), n.key, n.velocity);
+                match open_wanted.get_mut(&k) {
+                    Some(c) if *c > 0 => {
+                        *c -= 1;
+                        // Consume one edited note with this start, whatever its end.
+                        if let Some((_, c)) = wanted
+                            .iter_mut()
+                            .filter(|(e, c)| **c > 0 && e.start == k.0 && e.key == k.1 && e.velocity == k.2)
+                            .max_by_key(|(e, _)| e.end)
+                        {
+                            *c -= 1;
+                        }
+                        true
+                    }
+                    _ => false,
+                }
+            }
+        };
+        if matched {
+            kept += 1;
+        } else {
+            gone.push(n);
+        }
+    }
+
+    // What is left on both sides: originals that no longer exist as they
+    // were, and edited notes with no original. Pair them up where an edit
+    // plausibly turned one into the other, so the note keeps its records.
+    let mut fresh: Vec<EditedNote> = Vec::new();
+    for (n, count) in wanted {
+        fresh.extend(std::iter::repeat_n(n, count));
+    }
+    fresh.sort_by_key(|n| (n.start, n.key, n.end));
+    let as_view = |n: &Note| EditedNote {
+        start: view(n.start),
+        end: n.end.map(view).unwrap_or(u32::MAX),
+        key: n.key,
+        velocity: n.velocity,
+    };
+    type Same = fn(&EditedNote, &EditedNote) -> bool;
+    let passes: [Same; 4] = [
+        |a, b| a.start == b.start && a.end == b.end && a.velocity == b.velocity, // pitch changed
+        |a, b| a.key == b.key && a.start == b.start,                           // length or velocity changed
+        |a, b| a.key == b.key && a.end - a.start == b.end - b.start && a.velocity == b.velocity, // moved in time
+        |a, b| a.end - a.start == b.end - b.start && a.velocity == b.velocity, // moved in time and pitch
+    ];
+    let mut changes: Vec<(&Note, EditedNote)> = Vec::new();
+    for same in passes {
+        let mut i = 0;
+        while i < gone.len() {
+            let old = as_view(gone[i]);
+            match (gone[i].end.is_some()).then(|| fresh.iter().position(|f| same(&old, f))).flatten() {
+                Some(j) => changes.push((gone.remove(i), fresh.remove(j))),
+                None => i += 1,
+            }
+        }
+    }
+    let (changed, deleted, inserted) = (changes.len(), gone.len(), fresh.len());
+
+    // Changed notes: rewrite the records. They stay where they are unless
+    // the note moved in time, in which case they are re-inserted in order.
+    let mut remove: Vec<usize> = Vec::new();
+    let mut reinsert: Vec<Event> = Vec::new();
+    let t = img.track_mut(slot)?;
+    for (old, new) in &changes {
+        let old_view = as_view(old);
+        let off_index = old.off_index?;
+        let (mut on, mut off) = (t.events[old.on_index].clone(), t.events[off_index].clone());
+        on.set_data1(new.key);
+        on.set_data2(new.velocity.clamp(1, 127));
+        off.set_data1(new.key);
+        if new.start != old_view.start {
+            on.set_position((new.start * sc + TICK_ORIGIN).min(0x000F_FFFD));
+            // A note moved by hand is where it belongs: like the program's
+            // editors, forget its quantize displacement, or a later
+            // "quantize off" would move it away again.
+            crate::quantize::set_quant(&mut on, 0x10);
+            crate::quantize::set_quant(&mut off, 0x10);
+        }
+        if new.end != old_view.end {
+            off.set_position((new.end.max(new.start + 1) * sc + TICK_ORIGIN).min(0x000F_FFFE));
+            crate::quantize::set_quant(&mut off, 0x10);
+        }
+        if new.start == old_view.start && new.end == old_view.end {
+            t.events[old.on_index] = on;
+            t.events[off_index] = off;
+        } else {
+            remove.extend([old.on_index, off_index]);
+            reinsert.extend([off, on]);
+        }
+    }
+    for n in &gone {
+        remove.push(n.on_index);
+        remove.extend(n.off_index);
+    }
+    remove.sort_unstable();
+    remove.dedup();
+    for i in remove.into_iter().rev() {
+        t.events.remove(i);
+    }
+    for ev in reinsert {
+        t.insert_event(ev);
+    }
+    for n in fresh {
+        let start = (n.start * sc + TICK_ORIGIN).min(0x000F_FFFD);
+        let end = (n.end.max(n.start + 1) * sc + TICK_ORIGIN).min(0x000F_FFFE);
+        t.insert_note(start, end - start, n.key, n.velocity, channel);
+    }
+    Some(EditSummary { kept, changed, deleted, inserted })
+}
+
+/// Move a track block to another slot (must be a free pattern-track slot).
+pub fn move_track(img: &mut SonImage, from: u16, to: u16) -> bool {
+    if from < SLOT_FIRST_TRACK || to < SLOT_FIRST_TRACK || to as usize >= SLOT_COUNT {
+        return false;
+    }
+    if img.block_index(to).is_some() {
+        return false;
+    }
+    match img.block_index(from) {
+        Some(i) => {
+            img.blocks[i].slot = to;
+            true
+        }
+        None => false,
+    }
+}

@@ -1,0 +1,254 @@
+//! Creating and editing score symbols (P_USER 58-75) the way the program
+//! writes them; see docs/re/08-score-symbols.md.
+//!
+//! There is no score layout here: the screen offset bytes are written as
+//! 0x40, "no offset" (as the event list creates Text; for the other kinds
+//! the program's score sets them from the mouse, and Notator 3.0 accepts
+//! 0x40 but the drawing is not checked). Text,
+//! Chord, Lyrics and Repeat Ending labels are written with the rule of the
+//! program's text dialog: the text is space padded in 6-character records,
+//! the last record's count is one past its last non-space character, and
+//! clearing the text deletes the symbol.
+
+use crate::image::*;
+
+/// Subtypes that can be created here.
+pub const TEXT: u8 = 60;
+pub const LYRICS: u8 = 61;
+pub const CHORD: u8 = 59;
+pub const GUITAR_CHORD: u8 = 58;
+pub const DYNAMICS: u8 = 62;
+pub const SEGNO: u8 = 63;
+pub const SLUR: u8 = 64;
+pub const LINE: u8 = 65;
+pub const TRILL: u8 = 66;
+pub const ACCENT: u8 = 67;
+pub const REPEAT_BAR: u8 = 68;
+pub const MULTI_REST: u8 = 69;
+pub const ARPEGGIO: u8 = 73;
+pub const GRAPHIC_TEMPO: u8 = 74;
+pub const GRAPHIC_NOTE: u8 = 75;
+
+/// Line kind of a Repeat Ending (byte 5 of the geometry record); the only
+/// line that carries a label.
+pub const LINE_REPEAT_ENDING: u8 = 3;
+/// Longest text the program's dialog takes.
+pub const MAX_TEXT: usize = 80;
+
+/// A new symbol.
+#[derive(Debug, Clone, Default)]
+pub struct NewSymbol {
+    /// P_USER subtype (see the constants).
+    pub subtype: u8,
+    /// Position in view ticks (192 per quarter note) from bar 1.
+    pub tick: u32,
+    /// Lead data2: glyph variant (Dynamics, Trill ...), chord root 0-11,
+    /// text size, slur curvature, line height, 1 or 2 for repeat Bar.
+    pub value: u8,
+    /// Channel nibble: the staff for palette symbols, the verse for Lyrics.
+    pub channel: u8,
+    /// Text of Text, Lyrics and Chord; label of a Repeat Ending.
+    pub text: Option<String>,
+    /// Slurs and lines: length in view ticks.
+    pub length_ticks: u32,
+    /// Lines: 0-3, 3 = Repeat Ending.
+    pub kind: u8,
+}
+
+fn is_symbol(ev: &Event) -> bool {
+    ev.status() == 7 && (58..=75).contains(&ev.data1())
+}
+
+/// Characters the dialog can store as they are. Atari's own characters
+/// above 0x7F use a code table that is not reproduced here.
+fn valid_text(text: &str) -> bool {
+    text.chars().count() <= MAX_TEXT && text.chars().all(|c| (' '..='~').contains(&c))
+}
+
+/// Chord text in the program's two-field form `upper|lower`: the chord
+/// dialog puts '|' one past the last non-space of the upper field, and at
+/// least at index 1 (C:2c604; every corpus chord has it, e.g. " |m7/9").
+/// Text without '|' is taken as the lower field.
+pub fn chord_text(text: &str) -> String {
+    if text.contains('|') {
+        return text.to_string();
+    }
+    format!(" |{text}")
+}
+
+/// Text records by the dialog rule (C:27f34, C:28170).
+fn text_records(text: &str) -> Vec<Record> {
+    let bytes = text.as_bytes();
+    let Some(last) = bytes.iter().rposition(|&b| b != b' ') else { return Vec::new() };
+    let len = last + 1;
+    let mut out = Vec::new();
+    for start in (0..len).step_by(6) {
+        let mut payload = [b' '; 6];
+        for (k, p) in payload.iter_mut().enumerate() {
+            if let Some(&b) = bytes.get(start + k) {
+                *p = b;
+            }
+        }
+        let count = if start + 6 >= len { (len - start) as u8 } else { 6 };
+        // Within the last record: one past its last non-space character.
+        let count = if start + 6 >= len { payload.iter().rposition(|&b| b != b' ').map_or(count, |i| i as u8 + 1) } else { count };
+        out.push(Event::pack_ext(payload, count));
+    }
+    out
+}
+
+fn to_position(img: &SonImage, tick: u32) -> u32 {
+    let scale = img.ticks_per_quarter() / 192;
+    tick.saturating_mul(scale).saturating_add(TICK_ORIGIN).min(0xF_FFF0)
+}
+
+fn params(x: u8, y: u8, rest: [u8; 4], count: u8) -> Record {
+    Event::pack_ext([x, y, rest[0], rest[1], rest[2], rest[3]], count)
+}
+
+/// Build a symbol event; None for subtypes or values that cannot be made.
+pub fn build_symbol(img: &SonImage, s: &NewSymbol) -> Option<Event> {
+    let position = to_position(img, s.tick);
+    // data2 above 0x7F is stored as channel bit 3 (F:d744).
+    let mut ch = s.channel & 7;
+    if s.value > 0x7F {
+        ch |= 8;
+    }
+    let mut ev = Event::new(7, s.subtype, position, s.value & 0x7F, ch, 0x10);
+    let text = match (s.subtype, s.text.as_deref()) {
+        (CHORD, Some(t)) if !t.trim().is_empty() => chord_text(t),
+        (_, t) => t.unwrap_or("").to_string(),
+    };
+    let text = text.as_str();
+    let none = [0u8; 4];
+    match s.subtype {
+        TEXT | CHORD | LYRICS => {
+            if !valid_text(text) || text.trim().is_empty() {
+                return None;
+            }
+            if s.subtype == CHORD && s.value > 0x1F {
+                return None;
+            }
+            ev.ext.push(params(0x40, 0x40, none, 2));
+            ev.ext.extend(text_records(text));
+        }
+        GUITAR_CHORD => ev.ext.push(params(0x40, 0x40, none, 5)),
+        DYNAMICS | SEGNO | TRILL | ACCENT | ARPEGGIO => ev.ext.push(params(0x40, 0x40, none, 2)),
+        GRAPHIC_TEMPO => ev.ext.push(params(0x40, 0x40, [s.kind, 0, 0, 0], 3)),
+        GRAPHIC_NOTE => ev.ext.push(params(0, 0x50, [0, 0x14, 0, 0x35], 6)),
+        REPEAT_BAR | MULTI_REST => {}
+        SLUR | LINE => {
+            let len = s.length_ticks.saturating_mul(img.ticks_per_quarter() / 192);
+            if len == 0 || len > 0xFFFF || (s.subtype == LINE && s.kind > 3) {
+                return None;
+            }
+            let last = if s.subtype == LINE { s.kind } else { 0x40 };
+            let [hi, lo] = (len as u16).to_be_bytes();
+            ev.ext.push(Event::pack_ext([0x40, 0x40, hi, lo, 0x40, last], 7));
+            if s.subtype == LINE && s.kind == LINE_REPEAT_ENDING && !text.trim().is_empty() {
+                if !valid_text(text) {
+                    return None;
+                }
+                ev.ext.extend(text_records(text));
+            }
+        }
+        _ => return None,
+    }
+    Some(ev)
+}
+
+/// Insert a symbol into a track. Lyrics go before the events at the same
+/// position (the score's lyric entry does not sort); every other symbol
+/// goes after them and the track is kept in the engine's order. Returns
+/// the event's index.
+pub fn insert_symbol(img: &mut SonImage, slot: u16, s: &NewSymbol) -> Option<usize> {
+    let ev = build_symbol(img, s)?;
+    let t = img.track_mut(slot)?;
+    if s.subtype == LYRICS {
+        let at = t.events.iter().position(|e| e.position() >= ev.position()).unwrap_or(t.events.len());
+        t.events.insert(at, ev);
+        return Some(at);
+    }
+    Some(t.insert_event(ev))
+}
+
+/// Replace the text of a Text, Chord or Lyrics symbol, or the label of a
+/// Repeat Ending. The parameter or geometry record stays; an empty text
+/// deletes the symbol (except a Repeat Ending, which loses its label).
+pub fn set_symbol_text(img: &mut SonImage, slot: u16, index: usize, text: &str) -> bool {
+    if !valid_text(text) {
+        return false;
+    }
+    let Some(t) = img.track_mut(slot) else { return false };
+    let Some(ev) = t.events.get_mut(index) else { return false };
+    let label = ev.data1() == LINE && ev.ext.first().is_some_and(|r| r[5] & 7 == LINE_REPEAT_ENDING);
+    if !(matches!(ev.data1(), TEXT | CHORD | LYRICS) && ev.status() == 7 || label) || ev.ext.is_empty() {
+        return false;
+    }
+    let records = if ev.data1() == CHORD && !label && !text.trim().is_empty() { text_records(&chord_text(text)) } else { text_records(text) };
+    if records.is_empty() && !label {
+        t.events.remove(index);
+        return true;
+    }
+    ev.ext.truncate(1);
+    ev.ext.extend(records);
+    true
+}
+
+/// Change a symbol's value (lead data2): glyph variant, chord root (low
+/// nibble; bit 4 is kept), text size, curvature or height.
+pub fn set_symbol_value(img: &mut SonImage, slot: u16, index: usize, value: u8) -> bool {
+    let Some(t) = img.track_mut(slot) else { return false };
+    let Some(ev) = t.events.get_mut(index) else { return false };
+    if !is_symbol(ev) {
+        return false;
+    }
+    let value = if ev.data1() == CHORD {
+        if value > 11 {
+            return false;
+        }
+        (ev.data2() & 0x10) | value
+    } else {
+        value
+    };
+    let mut ch = ev.channel() & 7;
+    if value > 0x7F {
+        ch |= 8;
+    }
+    ev.set_data2(value & 0x7F);
+    ev.set_channel(ch);
+    true
+}
+
+/// The symbol's full value, data2 with bit 7 from channel bit 3.
+pub fn symbol_value(ev: &Event) -> u8 {
+    ev.data2() | if ev.channel() & 8 != 0 { 0x80 } else { 0 }
+}
+
+/// Move a symbol to another position: taken out and put back with the
+/// insertion rule of [`insert_symbol`].
+pub fn move_symbol(img: &mut SonImage, slot: u16, index: usize, tick: u32) -> Option<usize> {
+    let position = to_position(img, tick);
+    let t = img.track_mut(slot)?;
+    if !t.events.get(index).is_some_and(is_symbol) {
+        return None;
+    }
+    let mut ev = t.events.remove(index);
+    ev.set_position(position);
+    if ev.data1() == LYRICS {
+        let at = t.events.iter().position(|e| e.position() >= ev.position()).unwrap_or(t.events.len());
+        t.events.insert(at, ev);
+        return Some(at);
+    }
+    Some(t.insert_event(ev))
+}
+
+/// Delete a score symbol.
+pub fn delete_symbol(img: &mut SonImage, slot: u16, index: usize) -> bool {
+    let Some(t) = img.track_mut(slot) else { return false };
+    if !t.events.get(index).is_some_and(is_symbol) {
+        return false;
+    }
+    t.events.remove(index);
+    true
+}

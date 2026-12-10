@@ -13,6 +13,9 @@ use crate::image::*;
 /// Legacy integer tempo (BPM); only meaningful when [`P_TEMPO`] is absent.
 pub const P_LEGACY_TEMPO: usize = 0x006;
 /// Time signature numerator (word).
+/// Six words, stride 4: per output port, the channels whose tracks ignore the
+/// arrangement transpose (bit n = MIDI channel n+1).
+pub const P_ARR_TRANSPOSE_OFF: usize = 0x042;
 pub const P_SIG_NUMERATOR: usize = 0x01C;
 /// Time signature denominator index (word): 0 = /4, 2 = /8, 4 = /16.
 pub const P_SIG_DENOMINATOR: usize = 0x01E;
@@ -79,13 +82,15 @@ impl SonImage {
         ascii(&self.params[off..off + 9])
     }
 
-    /// Pattern numbers (1-based) that have at least one track block.
+    /// Pattern numbers (0-99) that have at least one track block. Pattern 0
+    /// is the program's stop pattern; the arrangement names patterns by the
+    /// same numbers.
     pub fn used_patterns(&self) -> Vec<u16> {
         let mut v: Vec<u16> = self
             .blocks
             .iter()
             .filter(|b| b.slot >= SLOT_FIRST_TRACK)
-            .map(|b| (b.slot - SLOT_FIRST_TRACK) / TRACKS_PER_PATTERN + 1)
+            .map(|b| (b.slot - SLOT_FIRST_TRACK) / TRACKS_PER_PATTERN)
             .collect();
         v.sort_unstable();
         v.dedup();
@@ -93,7 +98,7 @@ impl SonImage {
     }
 }
 
-fn ascii(raw: &[u8]) -> String {
+pub(crate) fn ascii(raw: &[u8]) -> String {
     let end = raw.iter().position(|&b| b == 0).unwrap_or(raw.len());
     raw[..end]
         .iter()
@@ -108,6 +113,8 @@ fn ascii(raw: &[u8]) -> String {
 /// Playback parameters stored in a track header. None of them is baked into
 /// the events; the engine applies them at playback.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "wasm", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "wasm", serde(rename_all = "camelCase"))]
 pub struct TrackParams {
     /// Header +0 bit 0.
     pub muted: bool,
@@ -250,7 +257,7 @@ pub struct Note {
 /// One arrangement entry (slot 3): a lead record and three extension records.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ArrangeEntry {
-    /// Pattern number, 1-based; 0 is the "stop" entry that ends a chain.
+    /// Pattern number; 0 is the "stop" entry that ends a chain.
     pub pattern: u8,
     /// Raw start position in ticks (origin [`TICK_ORIGIN`]).
     pub position: u32,
@@ -258,7 +265,8 @@ pub struct ArrangeEntry {
     pub transpose: i8,
     /// Chain: 0 = a, 1 = b, 2 = c, 3 = d.
     pub chain: u8,
-    /// Start offset inside the pattern, raw ticks (0 when unused).
+    /// Pattern position that plays at the entry's position, raw ticks.
+    /// Normally [`TICK_ORIGIN`]; lower when the pattern starts with an upbeat.
     pub upbeat: u32,
     /// Bit n set = track n+1 muted for this entry.
     pub mute_mask: u16,

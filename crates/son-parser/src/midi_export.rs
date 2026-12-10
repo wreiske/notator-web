@@ -31,6 +31,20 @@ pub fn export_song_to_midi(song: &SongData, song_name: &str) -> Vec<u8> {
     build_smf_file(song.ticks_per_beat, &track_chunks)
 }
 
+/// Export one track as it plays in its pattern (track parameters, loop and
+/// ghost resolved) to a Standard MIDI File. None when the track plays
+/// nothing.
+pub fn export_track_to_midi(song: &SongData, pattern: usize, slot: u16, song_name: &str) -> Option<Vec<u8>> {
+    let played = crate::play::pattern_tracks(song, pattern).into_iter().find(|t| t.slot == slot)?;
+    if played.events.is_empty() {
+        return None;
+    }
+    let name = if played.name.trim().is_empty() { format!("Ch {}", (played.channel & 15) + 1) } else { played.name.clone() };
+    let events: Vec<FlatEvent> = played.events.into_iter().map(|event| FlatEvent { abs_tick: event.tick(), event }).collect();
+    let chunks = vec![build_conductor_track(song, song_name), build_midi_track(&events, played.channel & 0x0F, &name, song)];
+    Some(build_smf_file(song.ticks_per_beat, &chunks))
+}
+
 /// A flattened track with events at absolute tick positions.
 struct FlatTrack {
     /// Notator track name (e.g., "kick", "snare")
@@ -48,49 +62,29 @@ struct FlatTrack {
 fn flatten_arrangement(song: &SongData) -> Vec<FlatTrack> {
     // Track key: (track_index_within_pattern, track_name)
     // We need stable ordering, so use a Vec of (key, events)
-    let mut track_map: Vec<(u8, String, u8, Vec<FlatEvent>)> = Vec::new(); // (track_idx, name, channel, events)
+    // (slot, name, channel, events), in order of first appearance
+    let mut track_map: Vec<(u16, String, u8, Vec<FlatEvent>)> = Vec::new();
 
-    for entry in &song.arrangement {
-        let pattern = song
-            .patterns
-            .iter()
-            .find(|p| p.index == entry.pattern_index);
-        let pattern = match pattern {
-            Some(p) => p,
-            None => continue,
-        };
-
-        // Use tick_position for precise absolute offset
-        let tick_offset = entry.tick_position;
-        let max_ticks = entry.length_ticks;
-
-        for track in &pattern.tracks {
-            let ch = track.channel & 0x0F;
-            let track_idx = track.track_index;
-            let track_name = track.name.clone();
-
-            // Find or create the flat track entry
-            let flat_track = track_map
-                .iter_mut()
-                .find(|(idx, name, _, _)| *idx == track_idx && *name == track_name);
-
-            let events_vec = if let Some((_, _, _, events)) = flat_track {
-                events
-            } else {
-                track_map.push((track_idx, track_name.clone(), ch, Vec::new()));
-                &mut track_map.last_mut().unwrap().3
-            };
-
-            for event in &track.events {
-                let tick = event.tick() as u32;
-                if max_ticks > 0 && tick >= max_ticks {
-                    continue; // Skip events beyond this entry's duration
+    for (i, entry) in song.arrangement.iter().enumerate() {
+        for played in crate::play::row_tracks(song, i) {
+            let pos = track_map.iter().position(|(slot, _, _, _)| *slot == played.slot);
+            let events_vec = match pos {
+                Some(i) => &mut track_map[i].3,
+                None => {
+                    track_map.push((played.slot, played.name.clone(), played.channel & 0x0F, Vec::new()));
+                    &mut track_map.last_mut().unwrap().3
                 }
-                events_vec.push(FlatEvent {
-                    abs_tick: tick_offset + tick,
-                    event: event.clone(),
-                });
+            };
+            for event in played.events {
+                events_vec.push(FlatEvent { abs_tick: entry.tick_position + event.tick(), event });
             }
+        }
+    }
+    // A song without an arrangement: the active pattern on its own.
+    if song.arrangement.is_empty() {
+        for played in crate::play::pattern_tracks(song, song.active_pattern_index) {
+            let events = played.events.into_iter().map(|event| FlatEvent { abs_tick: event.tick(), event }).collect();
+            track_map.push((played.slot, played.name, played.channel & 0x0F, events));
         }
     }
 
@@ -130,25 +124,19 @@ fn build_conductor_track(song: &SongData, song_name: &str) -> Vec<u8> {
     name_event.extend_from_slice(name_bytes);
     events.push((0, name_event));
 
-    // Time signature meta-event (FF 58 04) at tick 0
-    let tpm = if song.ticks_per_measure > 0 {
-        song.ticks_per_measure
-    } else {
-        768
-    };
-    let tpb = if song.ticks_per_beat > 0 {
-        song.ticks_per_beat
-    } else {
-        192
-    };
-    let beats_per_bar = (tpm as f32 / tpb as f32).round() as u8;
-    events.push((0, vec![0xFF, 0x58, 0x04, beats_per_bar, 2, 24, 8]));
+    // Time signature meta-events (FF 58 04), one per signature change.
+    for sig in &song.signatures {
+        // dd is the power of two of the denominator; triplet-based beat
+        // lengths have none and are written as the next finer one.
+        let dd = (sig.denominator.max(1) as f32).log2().ceil() as u8;
+        events.push((sig.tick, vec![0xFF, 0x58, 0x04, sig.numerator.min(255) as u8, dd, 24, 8]));
+    }
 
     // Tempo events from tempo map
     if song.tempo_map.is_empty() {
         // Fallback: single tempo from header
-        let tempo = if song.tempo > 0 { song.tempo } else { 120 };
-        let us_per_beat = 60_000_000u32 / (tempo as u32);
+        let tempo = if song.tempo > 0.0 { song.tempo } else { 120.0 };
+        let us_per_beat = (60_000_000.0 / tempo).round() as u32;
         events.push((
             0,
             vec![
@@ -162,8 +150,8 @@ fn build_conductor_track(song: &SongData, song_name: &str) -> Vec<u8> {
         ));
     } else {
         for tc in &song.tempo_map {
-            let bpm = if tc.bpm > 0 { tc.bpm } else { 120 };
-            let us_per_beat = 60_000_000u32 / (bpm as u32);
+            let bpm = if tc.bpm > 0.0 { tc.bpm } else { 120.0 };
+            let us_per_beat = (60_000_000.0 / bpm).round() as u32;
             events.push((
                 tc.tick,
                 vec![

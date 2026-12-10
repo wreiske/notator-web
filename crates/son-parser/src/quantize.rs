@@ -1,0 +1,534 @@
+//! Track QUANTIZE and GROOVE, as the program applies them.
+//!
+//! Both are edits, not playback effects: setting the parameter moves the
+//! stored note positions and records each note's displacement in the 5-bit
+//! memory of its note-on and note-off, so the original timing can always be
+//! restored (docs/re/06-quantize-groove.md). The engine never reads the two
+//! header bytes.
+
+use crate::image::*;
+
+/// Header offsets of the two parameters.
+const H_QUANTIZE: usize = 4;
+const H_GROOVE: usize = 8;
+/// QUANTIZE value meaning "off": notes sit at their original positions.
+pub const QUANTIZE_OFF: u8 = 10;
+/// Memory value of a note that is not displaced.
+const F_NONE: u8 = 0x10;
+
+/// How a quantize treats the events. The program keeps this as a global
+/// setting (Functions menu), not in the song; Musical Quantize II is its
+/// default.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QuantizeMode {
+    /// Each note-on to the nearest grid line; the note-off follows.
+    MusicalI = 0,
+    /// As I, but a note that was moved pulls the rounding of the next one
+    /// the same way, so a lagging phrase stays together.
+    MusicalII = 1,
+    /// As II, but only notes within the song's capture RANGE of a grid
+    /// line move, and only by its STRENGTH (header 0x32D / 0x32E).
+    Capture = 2,
+    /// Note-ons and note-offs are each rounded on their own.
+    OnAndOff = 3,
+    /// Note-ons only; note-offs stay, so lengths change.
+    On = 4,
+    /// Every event is rounded on its own, controllers included.
+    All = 5,
+}
+
+impl QuantizeMode {
+    pub fn from_index(i: u8) -> Option<Self> {
+        Some(match i {
+            0 => Self::MusicalI,
+            1 => Self::MusicalII,
+            2 => Self::Capture,
+            3 => Self::OnAndOff,
+            4 => Self::On,
+            5 => Self::All,
+            _ => return None,
+        })
+    }
+}
+
+/// Grid in file ticks for QUANTIZE values 0-10 (1/4 .. 1/96, off).
+pub fn quantize_grid(img: &SonImage, index: u8) -> Option<u32> {
+    const DIV: [u32; 10] = [4, 6, 8, 12, 16, 24, 32, 48, 64, 96];
+    match index {
+        0..=9 => Some(img.ticks_per_quarter() * 4 / DIV[index as usize]),
+        10 => Some(1),
+        _ => None,
+    }
+}
+
+pub(crate) fn set_quant(ev: &mut Event, f: u8) {
+    let w = (u16::from_be_bytes([ev.lead[4], ev.lead[5]]) & !0x01F0) | ((f as u16 & 0x1F) << 4);
+    ev.lead[4..6].copy_from_slice(&w.to_be_bytes());
+}
+
+/// Index of the note-off that ends the note-on at `on`, by the engine's
+/// rule (N:15292): scanning forward over events of the same key and
+/// channel, each further note-on opens a level and each note-off closes
+/// one; the note ends where its own level closes.
+pub(crate) fn note_off_of(events: &[Event], on: usize) -> Option<usize> {
+    let (key, ch) = (events[on].data1(), events[on].channel());
+    let mut depth = 1;
+    for (j, ev) in events.iter().enumerate().skip(on + 1) {
+        if ev.data1() != key || ev.channel() != ch {
+            continue;
+        }
+        if ev.is_note_on() {
+            depth += 1;
+        } else if ev.is_note_off() {
+            depth -= 1;
+            if depth == 0 {
+                return Some(j);
+            }
+        }
+    }
+    None
+}
+
+/// Move an event back by its stored displacement (C:31100). `linked`:
+/// the note-off shares the note-on's displacement (modes 0-2, grooves);
+/// otherwise it carries its own.
+fn dequantize(events: &mut [Event], at: usize, off: Option<usize>, linked: bool) {
+    let mut d = ((events[at].quant() as i64) << 3) - 0x80;
+    let pos = events[at].position() as i64;
+    if let Some(j) = off {
+        let d_off = if linked {
+            d += events[j].quant() as i64 - F_NONE as i64;
+            d
+        } else {
+            ((events[j].quant() as i64) << 3) - 0x80
+        };
+        let orig_on = pos - d;
+        let mut off_pos = events[j].position() as i64 - d_off;
+        if orig_on >= off_pos {
+            off_pos = orig_on + 1;
+        }
+        events[j].set_position(off_pos.clamp(0, 0xF_FFFE) as u32);
+        set_quant(&mut events[j], F_NONE);
+    }
+    events[at].set_position((pos - d).clamp(0, 0xF_FFFE) as u32);
+    set_quant(&mut events[at], F_NONE);
+}
+
+/// Move an event to `new`, remembering the displacement (C:311be). With
+/// `linked` a note's note-off follows so the length is kept; otherwise it
+/// is only kept from preceding the note-on. Returns the displacement.
+fn set_position(events: &mut [Event], at: usize, off: Option<usize>, new: i64, fix: u8, linked: bool) -> i64 {
+    let new = new.clamp(0, 0xF_FFFE);
+    let delta = new - events[at].position() as i64;
+    let f = (delta + 0x80) >> 3;
+    events[at].set_position(new as u32);
+    set_quant(&mut events[at], (f & 0x1F) as u8);
+    if let Some(j) = off {
+        if linked {
+            set_quant(&mut events[j], ((delta - (f << 3) - 0x70) & 0x1F) as u8);
+            let mut off_pos = events[j].position() as i64 + delta;
+            if new >= off_pos && new < 0xF_FF00 {
+                match fix {
+                    2 => off_pos = new + 0x20,
+                    3 => off_pos = new + 1,
+                    _ => {}
+                }
+            }
+            events[j].set_position(off_pos.clamp(0, 0xF_FFFE) as u32);
+        } else if new > events[j].position() as i64 {
+            events[j].set_position(new as u32);
+        }
+    }
+    delta
+}
+
+/// Put the events back in position order the way the engine's insertion
+/// sort does after a quantize.
+pub(crate) fn resort(t: &mut TrackBlock) {
+    if t.events.windows(2).all(|w| w[0].position() <= w[1].position()) {
+        return;
+    }
+    for ev in std::mem::take(&mut t.events) {
+        t.insert_event(ev);
+    }
+}
+
+/// Note-ons of a track with their note-offs, in stored order.
+fn note_pairs(events: &[Event]) -> Vec<(usize, Option<usize>)> {
+    (0..events.len()).filter(|&i| events[i].is_note_on()).map(|i| (i, note_off_of(events, i))).collect()
+}
+
+/// Set a track's QUANTIZE (0-9 = 1/4 .. 1/96, 10 = off, which restores the
+/// original positions; 11-18 = the song's Adaptive Groove sets, see
+/// [`crate::adaptive`]). Clears the track's groove, as the program does.
+/// False for missing tracks and for songs without adaptive sets.
+pub fn quantize_track(img: &mut SonImage, slot: u16, index: u8, mode: QuantizeMode) -> bool {
+    if index > QUANTIZE_OFF {
+        return crate::adaptive::adaptive_quantize_track(img, slot, index);
+    }
+    let Some(mut grid) = quantize_grid(img, index).map(|g| g as i64) else { return false };
+    let Some(t) = img.track_mut(slot) else { return false };
+    let old = t.header[H_QUANTIZE];
+    if index != QUANTIZE_OFF {
+        t.header[H_GROOVE] = 0;
+    }
+    t.header[H_QUANTIZE] = index;
+    let fix = if old == QUANTIZE_OFF && index != QUANTIZE_OFF { 3 } else { 2 };
+    let (range, weak) = (img.param_u8(P_CAPTURE_RANGE) as i64, img.param_u8(P_CAPTURE_WEAK) as i64);
+    let t = img.track_mut(slot).unwrap();
+    if grid > 0xC0 {
+        grid /= 2;
+    }
+    // Coarse grids fall back from II to I: the displacement memory could
+    // not hold a carried move.
+    let mode = if mode == QuantizeMode::MusicalII && grid >= 0x80 { QuantizeMode::MusicalI } else { mode };
+    let linked = (mode as u8) < 3;
+    let (half, quarter) = (grid / 2, grid / 4);
+    let pairs: std::collections::HashMap<usize, Option<usize>> = note_pairs(&t.events).into_iter().collect();
+    let mut carry = 0i64;
+    for i in 0..t.events.len() {
+        let ev = &t.events[i];
+        let visit = match mode {
+            QuantizeMode::All => true,
+            QuantizeMode::OnAndOff => ev.is_note_on() || ev.is_note_off(),
+            _ => ev.is_note_on(),
+        };
+        if !visit {
+            continue;
+        }
+        let off = pairs.get(&i).copied().flatten();
+        dequantize(&mut t.events, i, off, linked);
+        let pos = t.events[i].position() as i64;
+        let mut new = (pos + half + carry) / grid * grid;
+        if mode == QuantizeMode::Capture {
+            let d = new - pos;
+            if d.abs() <= range {
+                if weak != 0 {
+                    new -= d * weak / 100;
+                }
+                carry += set_position(&mut t.events, i, off, new, fix, linked);
+            }
+        } else {
+            carry += set_position(&mut t.events, i, off, new, fix, linked);
+            if mode != QuantizeMode::MusicalII {
+                carry = 0;
+            }
+        }
+        carry = (carry / 2).clamp(-quarter, quarter);
+    }
+    resort(t);
+    true
+}
+
+/// Song header: Capture Quantize range in ticks, and 100 - strength %.
+const P_CAPTURE_RANGE: usize = 0x32D;
+const P_CAPTURE_WEAK: usize = 0x32E;
+
+/// The Functions-menu length operations on the notes of a track.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LengthOp {
+    /// Round each length to a multiple of the value.
+    Quantize,
+    /// Round, but never shorter than the value.
+    QuantizeMin,
+    /// At least the value.
+    Minimum,
+    /// At most the value.
+    Maximum,
+    /// Exactly the value.
+    Fixed,
+    Add,
+    Subtract,
+}
+
+/// Change note lengths (C:3100a). `value` is in file ticks. Note-offs
+/// moved this way forget their quantize displacement, as in the program.
+pub fn length_track(img: &mut SonImage, slot: u16, op: LengthOp, value: u32) -> bool {
+    let Some(t) = img.track_mut(slot) else { return false };
+    let v = value.max(1) as i64;
+    for (on, off) in note_pairs(&t.events) {
+        let Some(off) = off else { continue };
+        let start = t.events[on].position() as i64;
+        let mut len = t.events[off].position() as i64 - start;
+        if matches!(op, LengthOp::Quantize | LengthOp::QuantizeMin) {
+            len = (len + v / 2) / v * v;
+        }
+        match op {
+            LengthOp::QuantizeMin | LengthOp::Minimum => len = len.max(v),
+            LengthOp::Maximum => len = len.min(v),
+            LengthOp::Fixed => len = v,
+            LengthOp::Add => len += v,
+            LengthOp::Subtract => len -= v,
+            LengthOp::Quantize => {}
+        }
+        if len <= 0 {
+            len = 1;
+        }
+        t.events[off].set_position((start + len).clamp(0, 0xF_FFFE) as u32);
+        set_quant(&mut t.events[off], F_NONE);
+    }
+    resort(t);
+    true
+}
+
+/// Humanize: displace every note-on at random by up to `amount` / 2 ticks
+/// either way (C:30bfc mode 9). The program draws from its own random
+/// generator; here `seed` makes the result repeatable.
+pub fn humanize_track(img: &mut SonImage, slot: u16, amount: u32, seed: u32) -> bool {
+    let Some(t) = img.track_mut(slot) else { return false };
+    let amount = amount.min(100) as i64;
+    let mut state = seed | 1;
+    for (on, off) in note_pairs(&t.events) {
+        state ^= state << 13;
+        state ^= state >> 17;
+        state ^= state << 5;
+        let r = (state & 0x7FFF) as i64;
+        let pos = t.events[on].position() as i64;
+        set_position(&mut t.events, on, off, pos + amount * r / 0x7FFF - amount / 2, 2, true);
+    }
+    resort(t);
+    true
+}
+
+/// Names of the built-in grooves, GROOVE values -1 .. -18.
+pub const GROOVE_NAMES: [&str; 18] = [
+    "16 A", "16 B", "16 C", "16 D", "16 E", "16 F", "8 A", "8 B", "8 C", "8 D", "8 E", "8 F", "8-12", "1216", "five", "sept",
+    "nine", "Free",
+];
+
+/// Grid points of a built-in groove inside one cycle, at 192 ticks/quarter.
+fn builtin_points(n: usize) -> (i64, Vec<i64>) {
+    let offs: &[i64] = match n {
+        1..=6 => return (192, vec![0, 44 + 4 * n as i64, 96, 140 + 4 * n as i64]),
+        7..=12 => return (192, vec![0, 96 + 8 * (n as i64 - 7)]),
+        13 => &[64, 96, 128],
+        14 => &[48, 64, 96, 128, 144],
+        15 => &[38, 77, 115, 154],
+        16 => &[27, 55, 82, 110, 137, 165],
+        17 => &[21, 43, 64, 85, 107, 128, 149, 170],
+        _ => return (96, std::iter::once(0).chain(48..=64).collect()),
+    };
+    (192, std::iter::once(0).chain(offs.iter().copied()).collect())
+}
+
+/// The grid of a built-in groove: offsets repeating every `cycle` ticks.
+struct Grid {
+    cycle: i64,
+    points: Vec<i64>,
+}
+
+impl Grid {
+    /// The grid points around `p`: `prev < p <= next`.
+    fn around(&self, p: i64) -> (i64, i64) {
+        let (cycle, points) = (self.cycle, &self.points);
+        let base = p.div_euclid(cycle) * cycle;
+        let all = points.iter().flat_map(|o| [base - cycle + o, base + o, base + cycle + o]);
+        let prev = all.clone().filter(|&x| x < p).max().unwrap_or(0);
+        let next = all.filter(|&x| x >= p).min().unwrap_or(0xF_FFFF);
+        (prev, next)
+    }
+}
+
+/// The grid of a user groove: the program walks the template track's
+/// note-ons as notes need them (C:31c6c init, C:321b4 walk; see
+/// docs/re/07-adaptive-groove.md section 9). The walk keeps state: it only
+/// moves on when a note lies past `next`, and past the last template note
+/// only `next` changes, so the last note is never a target for later notes.
+#[derive(Clone)]
+pub(crate) struct UserWalk {
+    /// Template events (lead records), in stored order.
+    tpl: Vec<Event>,
+    tstart: usize,
+    tcur: usize,
+    base: i64,
+    pub(crate) prev: i64,
+    pub(crate) next: i64,
+    pub(crate) prev_vel: i64,
+    pub(crate) next_vel: i64,
+    /// Song RANGE byte of the groove, sign-extended.
+    pub(crate) range: i64,
+}
+
+impl UserWalk {
+    /// Start the walk for user groove `i` (0-15).
+    pub(crate) fn new(img: &SonImage, i: usize) -> Self {
+        let (tslot, _) = user_groove_source(img, i);
+        // An empty, missing or out-of-range template gives no grid (the
+        // program's result for 125 of 128 corpus memory layouts).
+        let tpl = img.track(tslot).map(|t| t.events.clone()).unwrap_or_default();
+        let range = img.param_u8(P_GROOVE_RANGE + i) as i8 as i64;
+        let mut w = UserWalk { tpl, tstart: 0, tcur: 0, base: 0, prev: 0, next: 0xF_FFFE, prev_vel: 0, next_vel: 0, range };
+        if let Some(k) = w.tpl.iter().position(|e| e.is_note_on()) {
+            let (pos, vel) = (w.tpl[k].position() as i64, w.tpl[k].data2() as i64 - 64);
+            (w.prev, w.next, w.prev_vel, w.next_vel, w.tstart, w.tcur) = (pos, pos, vel, vel, k, k);
+        }
+        w
+    }
+
+    /// Move the grid on until `next` is at or past `p` (C:321b4).
+    pub(crate) fn advance(&mut self, p: i64) {
+        if self.tpl.is_empty() {
+            return;
+        }
+        let mut cursor = self.tcur;
+        while p > self.next {
+            cursor += 1;
+            let Some(ev) = self.tpl.get(cursor) else {
+                // Terminator: `prev` stays where it is.
+                self.next = 0xF_FFFF;
+                self.next_vel = 0;
+                break;
+            };
+            let (st, note) = (ev.status(), ev.is_note_on());
+            if !note && st != 4 {
+                continue;
+            }
+            let mut ev = ev.clone();
+            if st == 4 && ev.data1() == 0 {
+                // Loop mark: start the template again one length later.
+                let lp = ev.position() as i64;
+                let len = lp - TICK_ORIGIN as i64;
+                if len <= 0 {
+                    self.next = 0xF_FFFF; // undefined in the program
+                    break;
+                }
+                self.base += len;
+                cursor = self.tstart;
+                self.tcur = self.tstart;
+                ev = self.tpl[cursor].clone();
+                if p > self.base + lp {
+                    // Far behind: jump to the cycle `p` is in.
+                    let x = p - p % len;
+                    self.base = x - TICK_ORIGIN as i64;
+                    self.prev = x - 1;
+                    self.next = x - 1;
+                }
+            }
+            if ev.is_note_on() {
+                self.tcur = cursor;
+                let t = ev.position() as i64 + self.base;
+                if t != self.next {
+                    self.prev = self.next;
+                    self.next = t;
+                    self.prev_vel = self.next_vel;
+                    self.next_vel = ev.data2() as i64 - 64;
+                }
+            }
+        }
+    }
+}
+
+/// Template track slot and DYNAMIC amount of user groove `i` (0-15), as
+/// the program sees them after loading: an entry whose pattern byte is 0
+/// is reset to track `i` with no dynamic (C:14172).
+fn user_groove_source(img: &SonImage, i: usize) -> (u16, i64) {
+    let pattern = img.param_u8(P_GROOVE_PATTERN + i) as u16;
+    let b = if pattern < 1 { i as u8 } else { img.param_u8(P_GROOVE_TRACK + i) };
+    (16 * pattern + (b & 15) as u16 + 16, (b >> 4) as i64)
+}
+
+/// Song header: user groove table, 16 entries each.
+const P_GROOVE_TRACK: usize = 0x330;
+const P_GROOVE_PATTERN: usize = 0x340;
+const P_GROOVE_RANGE: usize = 0x350;
+const P_GROOVE_STRENGTH: usize = 0x360;
+
+/// Set a track's GROOVE: -1 .. -18 built-in grooves ([`GROOVE_NAMES`]),
+/// 1 .. 16 the song's user grooves (grid = the note-ons of a template
+/// track), 0 = none (notes go back to the track's plain quantize). Sets
+/// QUANTIZE to off, as the program does. Only positions change; velocities
+/// are never touched.
+pub fn groove_track(img: &mut SonImage, slot: u16, groove: i8) -> bool {
+    if !(-18..=16).contains(&groove) || img.track(slot).is_none() {
+        return false;
+    }
+    if groove == 0 {
+        let q = img.track(slot).map_or(QUANTIZE_OFF, |t| t.header[H_QUANTIZE]);
+        if let Some(t) = img.track_mut(slot) {
+            t.header[H_GROOVE] = 0;
+        }
+        return quantize_track(img, slot, q, QuantizeMode::MusicalII);
+    }
+    let m = (img.ticks_per_quarter() / 192) as i64;
+    // Built-in grooves: a fixed cyclic grid. User grooves: the template walk.
+    let (mut grid, mut walk, range, strength) = if groove < 0 {
+        let (cycle, points) = builtin_points(-groove as usize);
+        (Some(Grid { cycle: cycle * m, points: points.iter().map(|p| p * m).collect() }), None, 0x60, 100)
+    } else {
+        let i = groove as usize - 1;
+        let w = UserWalk::new(img, i);
+        let range = w.range;
+        (None, Some(w), range, img.param_u8(P_GROOVE_STRENGTH + i) as i64)
+    };
+    let Some(t) = img.track_mut(slot) else { return false };
+    t.header[H_QUANTIZE] = QUANTIZE_OFF;
+    t.header[H_GROOVE] = groove as u8;
+    if strength == 0 {
+        return true; // the program then leaves the notes exactly as they are
+    }
+    let weak = 100 - strength.min(100);
+    let max_carry = (range / 2).clamp(0, 0x30);
+    let mut carry = 0i64;
+    for (on, off) in note_pairs(&t.events) {
+        dequantize(&mut t.events, on, off, true);
+        let pos = t.events[on].position() as i64;
+        let p = pos + carry;
+        let (prev, next) = match (&mut grid, &mut walk) {
+            (Some(g), _) => g.around(p),
+            (None, Some(w)) => {
+                if p > w.next {
+                    w.advance(p);
+                }
+                (w.prev, w.next)
+            }
+            _ => unreachable!(),
+        };
+        let (dp, dn) = ((p - prev).abs(), (next - p).abs());
+        let (mut target, dist) = if dn > dp { (prev, dp) } else { (next, dn) };
+        if dist < range {
+            if weak != 0 {
+                target -= (target - pos) * weak / 100;
+            }
+            carry += set_position(&mut t.events, on, off, target, 1, true);
+        }
+        carry = (carry / 2).clamp(-max_carry, max_carry);
+    }
+    resort(t);
+    true
+}
+
+/// The "Dynamic" command for a user groove (1-16): blend each note's
+/// velocity toward that of the template note it lines up with, by the
+/// groove's DYNAMIC amount (0-15, high nibble of header 0x330+n).
+/// Positions are not touched. Returns the number of notes changed.
+pub fn dynamic_track(img: &mut SonImage, slot: u16, groove: u8) -> Option<usize> {
+    if !(1..=16).contains(&groove) {
+        return None;
+    }
+    let i = groove as usize - 1;
+    let (_, dyn_amount) = user_groove_source(img, i);
+    let mut w = UserWalk::new(img, i);
+    let t = img.track_mut(slot)?;
+    if dyn_amount == 0 {
+        return Some(0);
+    }
+    // The groove loop with positions left alone (C:31e2e, dyn_only).
+    let mut changed = 0;
+    for ev in t.events.iter_mut().filter(|e| e.is_note_on()) {
+        let p = ev.position() as i64;
+        if p > w.next {
+            w.advance(p);
+        }
+        let (dp, dn) = ((p - w.prev).abs(), (w.next - p).abs());
+        let (dist, tv) = if dn > dp { (dp, w.prev_vel) } else { (dn, w.next_vel) };
+        if dist < w.range {
+            let vel = ((ev.data2() as i64 - 64) * (15 - dyn_amount) + dyn_amount * tv) / 15 + 64;
+            let vel = vel.clamp(1, 127) as u8;
+            if vel != ev.data2() {
+                ev.set_data2(vel);
+                changed += 1;
+            }
+        }
+    }
+    Some(changed)
+}
