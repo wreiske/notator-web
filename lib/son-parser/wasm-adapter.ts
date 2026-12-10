@@ -9,6 +9,7 @@
  */
 
 import type {
+  AdaptiveGrooveSet,
   ArrangeEntryEdit,
   ArrToPattOptions,
   BulkDumpStep,
@@ -26,6 +27,7 @@ import type {
   LocateChaseResult,
   MidiImportReport,
   MidiMeaning,
+  MidiMixerEvent,
   MultiTransformOptions,
   NoteAttrParams,
   NotepadData,
@@ -54,10 +56,13 @@ import type {
   ThruOutput,
   ThruProcessResult,
   TrackDisplayParams,
+  TrackMidiMixerEvent,
   TrackParams,
+  TrackScoreMetadata,
   TrackStaffStyle,
   Transport,
   UpgradeReport,
+  UserGrooveEntry,
 } from "./types";
 
 type WasmModule = typeof import("@/lib/son-parser-wasm/son_parser");
@@ -531,6 +536,20 @@ export interface SonDocument extends PlaySource {
   ): number;
   reassembleSysexStreams(pattern: number, track: number): SysExStream[];
 
+  // ── Loop 12: Batch Score Metadata, Groove Design & MIDI Mixer ──
+  trackScoreMetadata(pattern: number, track: number): TrackScoreMetadata;
+  userGrooves(): UserGrooveEntry[];
+  setUserGroove(index: number, entry: UserGrooveEntry): boolean;
+  adaptiveGrooveSets(): AdaptiveGrooveSet[] | null;
+  setAdaptiveGrooveSet(setIndex: number, set: AdaptiveGrooveSet): boolean;
+  midiMixerEvents(pattern: number, track: number): TrackMidiMixerEvent[];
+  addMidiMixerEvent(
+    pattern: number,
+    track: number,
+    viewTick: number,
+    event: MidiMixerEvent,
+  ): number;
+
   /** Release the WASM memory held by this document. */
   close(): void;
 }
@@ -915,6 +934,20 @@ function wrapDoc(doc: InstanceType<WasmModule["SonDocument"]>): SonDocument {
     reassembleSysexStreams: (pattern, track) =>
       doc.reassembleSysexStreams(pattern, track) as SysExStream[],
 
+    // Loop 12
+    trackScoreMetadata: (pattern, track) =>
+      doc.trackScoreMetadata(pattern, track) as TrackScoreMetadata,
+    userGrooves: () => doc.userGrooves() as UserGrooveEntry[],
+    setUserGroove: (index, entry) => doc.setUserGroove(index, entry),
+    adaptiveGrooveSets: () =>
+      (doc.adaptiveGrooveSets() as AdaptiveGrooveSet[] | null) ?? null,
+    setAdaptiveGrooveSet: (setIndex, set) =>
+      doc.setAdaptiveGrooveSet(setIndex, set),
+    midiMixerEvents: (pattern, track) =>
+      doc.midiMixerEvents(pattern, track) as TrackMidiMixerEvent[],
+    addMidiMixerEvent: (pattern, track, viewTick, event) =>
+      doc.addMidiMixerEvent(pattern, track, viewTick, event),
+
     close: () => doc.free(),
   };
 }
@@ -983,5 +1016,18 @@ export async function xorChecksum(
   const mod = await loadWasm();
   return mod.xorChecksum(
     bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes),
+  );
+}
+
+/** Convert a Notator MidiMixerEvent to exact 3-byte hardware Pitch Bend (`N:0x115f0`). */
+export async function midiMixerToPitchBend(
+  event: MidiMixerEvent,
+  muted: boolean,
+  restoredLevel?: number,
+): Promise<number[] | null> {
+  const mod = await loadWasm();
+  return (
+    (mod.midiMixerToPitchBend(event, muted, restoredLevel) as number[] | null) ??
+    null
   );
 }

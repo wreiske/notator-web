@@ -126,6 +126,10 @@ interface TransportBarProps {
   onOpenSysexEditor?: () => void;
   onOpenScoreLayout?: (tab?: "print" | "staff" | "fonts" | "notes") => void;
   onOpenMidiOptions?: (tab?: "thru" | "flags" | "transpose" | "meaning") => void;
+  onOpenGrooveDesign?: (tab?: "user" | "adaptive") => void;
+  onOpenMidiMixer?: () => void;
+  syncMode?: "internal" | "midiClock";
+  onToggleSyncMode?: () => void;
   // Flags
   onToggleHiRes1536?: () => void;
   onToggleDelayInMs?: () => void;
@@ -260,6 +264,10 @@ export function TransportBar({
   onOpenSysexEditor,
   onOpenScoreLayout,
   onOpenMidiOptions,
+  onOpenGrooveDesign,
+  onOpenMidiMixer,
+  syncMode = "internal",
+  onToggleSyncMode,
   onToggleHiRes1536,
   onToggleDelayInMs,
   onToggleTracks32,
@@ -464,6 +472,17 @@ export function TransportBar({
             onClick: () => onTrackFunction?.(kind),
             disabled: !hasSong || !onTrackFunction,
           })),
+          { label: "", separator: true },
+          {
+            label: "Groove Design / User Grooves…",
+            onClick: () => onOpenGrooveDesign?.("user"),
+            disabled: !hasSong || !onOpenGrooveDesign,
+          },
+          {
+            label: "Adaptive Groove Sets (1–8)…",
+            onClick: () => onOpenGrooveDesign?.("adaptive"),
+            disabled: !hasSong || !onOpenGrooveDesign,
+          },
         ],
       },
       {
@@ -495,9 +514,22 @@ export function TransportBar({
             disabled: !hasSong || !onOpenRmgHyper,
           },
           {
+            label: "MIDI Mixer Automation (64 Ch)…",
+            onClick: onOpenMidiMixer,
+            disabled: !hasSong || !onOpenMidiMixer,
+          },
+          {
             label: "SysEx Bulk Dump Editor…",
             onClick: onOpenSysexEditor,
             disabled: !hasSong || !onOpenSysexEditor,
+          },
+          {
+            label:
+              syncMode === "midiClock"
+                ? "✓ Sync: External MIDI Clock"
+                : "   Sync: External MIDI Clock",
+            onClick: onToggleSyncMode,
+            disabled: !hasSong || !onToggleSyncMode,
           },
           {
             label: "MIDI Options, Thru & Chase…",
@@ -772,6 +804,10 @@ export function TransportBar({
       onOpenSysexEditor,
       onOpenScoreLayout,
       onOpenMidiOptions,
+      onOpenGrooveDesign,
+      onOpenMidiMixer,
+      syncMode,
+      onToggleSyncMode,
       quantizeMode,
       onQuantizeMode,
       onTrackFunction,
@@ -882,12 +918,21 @@ export function TransportBar({
 
         {/* Sync & Resolution badges */}
         <div className="hidden items-center gap-1 md:flex">
-          <span
-            className="notator-lcd rounded px-1.5 py-0.5 text-[10px] text-notator-text-dim"
-            title="Internal clock sync"
+          <button
+            type="button"
+            disabled={!hasSong || !onToggleSyncMode}
+            onClick={onToggleSyncMode}
+            aria-pressed={syncMode === "midiClock"}
+            className={`notator-lcd rounded px-1.5 py-0.5 text-[10px] font-bold transition-colors ${
+              syncMode === "midiClock"
+                ? "border-notator-amber text-notator-amber"
+                : "text-notator-text-dim hover:text-notator-text"
+            }`}
+            title="Click to toggle Internal Clock vs External MIDI Clock Slave (24 PPQN)"
+            id="btn-sync-mode-toggle"
           >
-            intern
-          </span>
+            {syncMode === "midiClock" ? "MIDI CLK" : "intern"}
+          </button>
           <button
             type="button"
             disabled={!hasSong || !onToggleHiRes1536}

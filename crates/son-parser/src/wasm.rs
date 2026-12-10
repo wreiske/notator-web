@@ -2250,6 +2250,164 @@ impl SonDocument {
         };
         to_js(&out)
     }
+
+    // ── Loop 12: Batch Score Engraver Metadata, Groove Design & MIDI Mixer ──
+
+    /// Batch read a track's Staff Style (`CR3.RSC` tree 9) + every NoteOn's channel and
+    /// `SingleNoteAttributes` (`SUP16.RSC` tree 30), automatically following Ghost Tracks.
+    #[wasm_bindgen(js_name = trackScoreMetadata)]
+    pub fn track_score_metadata(&self, pattern: u16, track: u16) -> Result<JsValue, JsError> {
+        #[derive(Serialize)]
+        #[serde(rename_all = "camelCase")]
+        struct JsScoreNoteMeta {
+            event_index: usize,
+            tick: u32,
+            pitch: u8,
+            velocity: u8,
+            channel: u8,
+            attrs: score_layout::SingleNoteAttributes,
+        }
+        #[derive(Serialize)]
+        #[serde(rename_all = "camelCase")]
+        struct JsTrackScoreMeta {
+            staff_style: Option<score_layout::TrackStaffStyle>,
+            notes: Vec<JsScoreNoteMeta>,
+        }
+        let slot = self.slot(pattern, track)?;
+        let Some(t) = self.image.track(slot) else {
+            return to_js(&JsTrackScoreMeta { staff_style: None, notes: Vec::new() });
+        };
+        let staff_style = Some(score_layout::TrackStaffStyle::from_track(t));
+        let ghost = t.params().ghost_of;
+        let src = if ghost != 0 && ghost != slot {
+            self.image.track(ghost).unwrap_or(t)
+        } else {
+            t
+        };
+        let mut notes = Vec::new();
+        for (idx, ev) in src.events.iter().enumerate() {
+            if ev.is_note_on() && ev.position() >= TICK_ORIGIN {
+                notes.push(JsScoreNoteMeta {
+                    event_index: idx,
+                    tick: view::to_view_tick(&self.image, ev.position()),
+                    pitch: ev.data1() & 0x7F,
+                    velocity: ev.data2() & 0x7F,
+                    channel: ev.channel() & 0x0F,
+                    attrs: score_layout::SingleNoteAttributes::from_note_event(ev),
+                });
+            }
+        }
+        to_js(&JsTrackScoreMeta { staff_style, notes })
+    }
+
+    /// Read all 16 User Grooves (`0x330..0x36F`).
+    #[wasm_bindgen(js_name = userGrooves)]
+    pub fn user_grooves(&self) -> Result<JsValue, JsError> {
+        to_js(&crate::quantize::read_user_grooves(&self.image))
+    }
+
+    /// Write one User Groove (`index` in `0..16`).
+    #[wasm_bindgen(js_name = setUserGroove)]
+    pub fn set_user_groove(&mut self, index: usize, entry: JsValue) -> Result<bool, JsError> {
+        let e: crate::quantize::UserGrooveEntry = from_js(entry)?;
+        let ok = crate::quantize::write_user_groove(&mut self.image, index, &e);
+        if ok {
+            self.song = None;
+        }
+        Ok(ok)
+    }
+
+    /// Read all 8 Adaptive Groove sets (`Slot 7 +0x2868`), or `null` if Slot 7 is absent.
+    #[wasm_bindgen(js_name = adaptiveGrooveSets)]
+    pub fn adaptive_groove_sets(&self) -> Result<JsValue, JsError> {
+        let sets: Vec<crate::adaptive::AdaptiveGrooveSet> = (0..8)
+            .filter_map(|i| crate::adaptive::read_adaptive_groove_set(&self.image, i))
+            .collect();
+        if sets.is_empty() {
+            return Ok(JsValue::NULL);
+        }
+        to_js(&sets)
+    }
+
+    /// Write one Adaptive Groove set (`setIndex` in `0..8`) into `Slot 7 +0x2868`.
+    #[wasm_bindgen(js_name = setAdaptiveGrooveSet)]
+    pub fn set_adaptive_groove_set(&mut self, set_index: usize, set: JsValue) -> Result<bool, JsError> {
+        let s: crate::adaptive::AdaptiveGrooveSet = from_js(set)?;
+        let ok = crate::adaptive::write_adaptive_groove_set(&mut self.image, set_index, &s);
+        if ok {
+            self.song = None;
+        }
+        Ok(ok)
+    }
+
+    /// List all MIDI Mixer (`P_FLAG` / `P_LEVEL`) automation events in `(pattern, track)`.
+    #[wasm_bindgen(js_name = midiMixerEvents)]
+    pub fn midi_mixer_events(&self, pattern: u16, track: u16) -> Result<JsValue, JsError> {
+        #[derive(Serialize)]
+        #[serde(rename_all = "camelCase")]
+        struct JsMixerEv {
+            event_index: usize,
+            tick: u32,
+            event: rmg::MidiMixerEvent,
+        }
+        let slot = self.slot(pattern, track)?;
+        let out: Vec<JsMixerEv> = match self.image.track(slot) {
+            Some(t) => t
+                .events
+                .iter()
+                .enumerate()
+                .filter_map(|(i, ev)| {
+                    let m = rmg::MidiMixerEvent::from_event(ev)?;
+                    Some(JsMixerEv {
+                        event_index: i,
+                        tick: view::to_view_tick(&self.image, ev.position()),
+                        event: m,
+                    })
+                })
+                .collect(),
+            None => Vec::new(),
+        };
+        to_js(&out)
+    }
+
+    /// Insert a MIDI Mixer (`P_FLAG` / `P_LEVEL`) automation event at `viewTick` (saves Undo).
+    #[wasm_bindgen(js_name = addMidiMixerEvent)]
+    pub fn add_midi_mixer_event(
+        &mut self,
+        pattern: u16,
+        track: u16,
+        view_tick: u32,
+        event: JsValue,
+    ) -> Result<i32, JsError> {
+        let slot = self.slot(pattern, track)?;
+        let m: rmg::MidiMixerEvent = from_js(event)?;
+        let raw_tick = view::to_raw_position(&self.image, view_tick);
+        if self.image.block_index(slot).is_none() {
+            self.image.create_track(slot);
+        } else {
+            crate::functions::snapshot_undo(&mut self.image, slot);
+        }
+        let Some(t) = self.image.track_mut(slot) else {
+            return Ok(-1);
+        };
+        let idx = t.insert_event(m.to_event(raw_tick));
+        self.song = None;
+        Ok(idx as i32)
+    }
+}
+
+/// Convert a Notator `MidiMixerEvent` (`P_FLAG`/`P_LEVEL`) into exact 3-byte hardware Pitch Bend (`N:0x115f0`).
+#[wasm_bindgen(js_name = midiMixerToPitchBend)]
+pub fn midi_mixer_to_pitch_bend_wasm(
+    event: JsValue,
+    muted: bool,
+    restored_level: Option<u8>,
+) -> Result<JsValue, JsError> {
+    let m: rmg::MidiMixerEvent = from_js(event)?;
+    match m.to_pitch_bend_hardware(muted, restored_level) {
+        Some(bytes) => to_js(&bytes.to_vec()),
+        None => Ok(JsValue::NULL),
+    }
 }
 
 /// Exact Notator SL 3.21 MIDI Manufacturer ID lookup (`C:0x2a022`).

@@ -16,6 +16,9 @@ interface TransportControlsPanelProps {
   recordArmed: boolean;
   punchActive: boolean;
   recordingActive: boolean;
+  recordMode?: "overdub" | "fresh" | "tempo";
+  countInBars?: number;
+  countInBeatsRemaining?: number;
   stepInputActive?: boolean;
   stepInputTicks?: number;
   hasUndo: boolean;
@@ -31,6 +34,8 @@ interface TransportControlsPanelProps {
   onUndo: () => void;
   onTogglePunch: () => void;
   onToggleRecord: () => void;
+  onChangeRecordMode?: (mode: "overdub" | "fresh" | "tempo") => void;
+  onChangeCountInBars?: (bars: number) => void;
   onToggleStepInput?: () => void;
   onChangeStepTicks?: (ticks: number) => void;
   onStepInputRest?: () => void;
@@ -152,6 +157,9 @@ export function TransportControlsPanel({
   recordArmed,
   punchActive,
   recordingActive,
+  recordMode = "overdub",
+  countInBars = 0,
+  countInBeatsRemaining = 0,
   stepInputActive = false,
   stepInputTicks = 192,
   hasUndo,
@@ -166,6 +174,8 @@ export function TransportControlsPanel({
   onUndo,
   onTogglePunch,
   onToggleRecord,
+  onChangeRecordMode,
+  onChangeCountInBars,
   onToggleStepInput,
   onChangeStepTicks,
   onStepInputRest,
@@ -307,14 +317,50 @@ export function TransportControlsPanel({
         </button>
       </div>
 
-      {/* Keyboard mini-synth hint while Record or Punch is armed */}
-      {(recordArmed || punchActive) && (
-        <div className="border-b border-notator-red/40 bg-notator-red/10 px-2 py-1 text-[9px] text-notator-red">
+      {/* Keyboard mini-synth hint + Rec Mode & Count-In while Record or Punch is armed */}
+      {(recordArmed || punchActive || countInBeatsRemaining > 0) && (
+        <div className="border-b border-notator-red/40 bg-notator-red/10 px-2 py-1.5 text-[9px] text-notator-red space-y-1">
           <div className="font-bold">
-            {recordingActive ? "● RECORDING LIVE" : "● REC ARMED"}
+            {countInBeatsRemaining > 0
+              ? `● COUNT-IN: ${countInBeatsRemaining}`
+              : recordingActive
+                ? "● RECORDING SLOT 1"
+                : "● REC ARMED"}
           </div>
-          <div className="text-notator-text-muted">
-            Play MIDI or keys A–K; press STOP or DROP to commit.
+          <div className="flex items-center gap-1">
+            {onChangeRecordMode && (
+              <select
+                id="select-record-mode"
+                aria-label="Recording mode"
+                value={recordMode}
+                onChange={(e) =>
+                  onChangeRecordMode(
+                    e.target.value as "overdub" | "fresh" | "tempo",
+                  )
+                }
+                className="flex-1 rounded border border-notator-red/40 bg-notator-bg px-1 py-0.5 text-[8px] font-bold text-notator-text"
+              >
+                <option value="overdub">OVERDUB</option>
+                <option value="fresh">FRESH</option>
+                <option value="tempo">TEMPO REC</option>
+              </select>
+            )}
+            {onChangeCountInBars && (
+              <select
+                id="select-count-in"
+                aria-label="Count-in bars"
+                value={countInBars}
+                onChange={(e) => onChangeCountInBars(Number(e.target.value))}
+                className="rounded border border-notator-red/40 bg-notator-bg px-1 py-0.5 text-[8px] font-bold text-notator-text"
+              >
+                <option value={0}>Pre: 0</option>
+                <option value={1}>Pre: 1B</option>
+                <option value={2}>Pre: 2B</option>
+              </select>
+            )}
+          </div>
+          <div className="text-[8px] text-notator-text-muted">
+            Notes, CC, PB, SysEx or keys A–K; STOP/DROP commits.
           </div>
         </div>
       )}

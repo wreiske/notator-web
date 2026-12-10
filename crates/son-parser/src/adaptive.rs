@@ -457,6 +457,90 @@ impl Sim<'_> {
     }
 }
 
+/// Structured view of one 60-byte (`0x3C`) Adaptive Groove set in `Slot 7 +0x2868`
+/// (`C:0x3ba62`, `docs/re/07-adaptive-groove.md` §1.1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "wasm", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "wasm", serde(rename_all = "camelCase"))]
+pub struct AdaptiveGrooveSet {
+    pub cand: [i8; 8],
+    pub len: [i8; 8],
+    pub weight: [i8; 8],
+    pub min_hits: [i8; 8],
+    pub range: [i8; 8],
+    pub out_quant: [i8; 8],
+    pub bonus: i8,
+    pub flag: i8,
+    pub name: String,
+    pub tail_byte: u8,
+}
+
+/// Read Adaptive Groove set `set` (`0..=7`) from `Slot 7 +0x2868`.
+pub fn read_adaptive_groove_set(img: &SonImage, set: usize) -> Option<AdaptiveGrooveSet> {
+    let raw = adaptive_set(img, set)?;
+    let u = |i: usize| raw[i] as u8;
+    let mut cand = [0i8; 8];
+    let mut len = [0i8; 8];
+    let mut weight = [0i8; 8];
+    let mut min_hits = [0i8; 8];
+    let mut range = [0i8; 8];
+    let mut out_quant = [0i8; 8];
+    for j in 0..8 {
+        cand[j] = raw[j];
+        len[j] = raw[8 + j];
+        weight[j] = raw[0x10 + j];
+        min_hits[j] = raw[0x18 + j];
+        range[j] = raw[0x20 + j];
+        out_quant[j] = raw[0x28 + j];
+    }
+    let name_bytes: Vec<u8> = (0x32..0x3A).map(u).collect();
+    let end = name_bytes.iter().position(|&b| b == 0).unwrap_or(name_bytes.len());
+    let name = crate::options::decode_ext_7bit_str(&name_bytes[..end]).trim_end().to_string();
+    Some(AdaptiveGrooveSet {
+        cand,
+        len,
+        weight,
+        min_hits,
+        range,
+        out_quant,
+        bonus: raw[0x30],
+        flag: raw[0x31],
+        name,
+        tail_byte: u(0x3B),
+    })
+}
+
+/// Write Adaptive Groove set `set` (`0..=7`) into `Slot 7 +0x2868` losslessly.
+pub fn write_adaptive_groove_set(img: &mut SonImage, set: usize, cfg: &AdaptiveGrooveSet) -> bool {
+    if set >= 8 {
+        return false;
+    }
+    let Some(i) = img.blocks.iter().position(|b| b.slot == SLOT_SETUP) else {
+        return false;
+    };
+    let BlockData::Raw(raw) = &mut img.blocks[i].data else {
+        return false;
+    };
+    let at = SETS + SET_LEN * set;
+    if raw.len() < at + SET_LEN {
+        return false;
+    }
+    for j in 0..8 {
+        raw[at + j] = cfg.cand[j] as u8;
+        raw[at + 8 + j] = cfg.len[j] as u8;
+        raw[at + 0x10 + j] = cfg.weight[j] as u8;
+        raw[at + 0x18 + j] = cfg.min_hits[j] as u8;
+        raw[at + 0x20 + j] = cfg.range[j] as u8;
+        raw[at + 0x28 + j] = cfg.out_quant[j] as u8;
+    }
+    raw[at + 0x30] = cfg.bonus as u8;
+    raw[at + 0x31] = cfg.flag as u8;
+    crate::options::encode_atari_st(&cfg.name, &mut raw[at + 0x32..at + 0x3A], b' ');
+    raw[at + 0x3A] = 0;
+    raw[at + 0x3B] = cfg.tail_byte;
+    true
+}
+
 /// The song's Adaptive Groove set `set` (0-7), if its setup block has them.
 pub fn adaptive_set(img: &SonImage, set: usize) -> Option<[i8; SET_LEN]> {
     let i = img.blocks.iter().position(|b| b.slot == SLOT_SETUP)?;

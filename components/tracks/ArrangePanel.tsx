@@ -30,6 +30,8 @@ interface ArrangePanelProps {
   patternLengthTicks: number;
   /** User override for Pattern LENGTH (null = auto, 0 = no limit, >0 = ticks) */
   patternLengthOverride: number | null;
+  /** True when Flags -> 32 Tracks / Pattern is enabled */
+  tracks32Enabled?: boolean;
   onToggleArrangeMode: () => void;
   onJumpArrangement: (rowIndex: number) => void;
   onSelectPattern: (patternIndex: number) => void;
@@ -37,6 +39,7 @@ interface ArrangePanelProps {
   onSetPatternLength: (ticks: number | null) => void;
   onOpenArrangementEditor: () => void;
   onUpdateRowMuteMask: (rowIndex: number, muteMask: number) => void;
+  onUpdateRowMuteMaskHi?: (rowIndex: number, muteMaskHi: number) => void;
   onUpdateRowParams: (
     rowIndex: number,
     patch: { transpose?: number; upbeatTicks?: number },
@@ -62,6 +65,7 @@ export function ArrangePanel({
   patternTick,
   patternLengthTicks,
   patternLengthOverride,
+  tracks32Enabled = false,
   onToggleArrangeMode,
   onJumpArrangement,
   onSelectPattern,
@@ -69,6 +73,7 @@ export function ArrangePanel({
   onSetPatternLength,
   onOpenArrangementEditor,
   onUpdateRowMuteMask,
+  onUpdateRowMuteMaskHi,
   onUpdateRowParams,
   onDuplicateRow,
   onInsertRow,
@@ -164,6 +169,8 @@ export function ArrangePanel({
   }, [selectedRow, rawEntries]);
 
   const currentMuteMask = rawLeadEntry?.muteMask ?? leadChain?.muteMask ?? 0;
+  const currentMuteMaskHi =
+    rawLeadEntry?.muteMaskHi ?? leadChain?.muteMaskHi ?? 0;
   const currentTranspose =
     rawLeadEntry?.transpose ?? leadChain?.transpose ?? 0;
   const currentUpbeat = rawLeadEntry?.upbeatTicks ?? 0;
@@ -558,6 +565,41 @@ export function ArrangePanel({
               );
             })}
           </div>
+
+          {/* Tracks 17–32 mute flags when 32-Track Mode is active */}
+          {tracks32Enabled && onUpdateRowMuteMaskHi && (
+            <div className="mb-1.5">
+              <div className="mb-0.5 text-[8px] font-bold uppercase text-notator-cyan">
+                Tracks 17–32 Mute (Upper Bank)
+              </div>
+              <div className="grid grid-cols-8 gap-0.5">
+                {Array.from({ length: 16 }, (_, t) => {
+                  const muted = ((currentMuteMaskHi >> t) & 1) !== 0;
+                  return (
+                    <button
+                      key={t}
+                      type="button"
+                      aria-pressed={muted}
+                      onClick={() =>
+                        onUpdateRowMuteMaskHi(
+                          currentArrangementIndex,
+                          currentMuteMaskHi ^ (1 << t),
+                        )
+                      }
+                      className={`rounded border py-0.5 text-center text-[8px] font-bold tabular-nums transition-colors ${
+                        muted
+                          ? "border-notator-red bg-notator-red/25 text-notator-red"
+                          : "border-notator-border/60 bg-notator-bg text-notator-text-dim hover:border-notator-cyan hover:text-notator-text"
+                      }`}
+                      title={`Track ${t + 17}: ${muted ? "Muted in this Arrange row" : "Active"}`}
+                    >
+                      {t + 17}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           {/* UP BEAT- & TRANSPOSE for selected row */}
           <div className="grid grid-cols-2 gap-1.5">

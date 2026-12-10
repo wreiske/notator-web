@@ -8,6 +8,14 @@ export class SonDocument {
     free(): void;
     [Symbol.dispose](): void;
     /**
+     * Read all 8 Adaptive Groove sets (`Slot 7 +0x2868`), or `null` if Slot 7 is absent.
+     */
+    adaptiveGrooveSets(): any;
+    /**
+     * Insert a MIDI Mixer (`P_FLAG` / `P_LEVEL`) automation event at `viewTick` (saves Undo).
+     */
+    addMidiMixerEvent(pattern: number, track: number, view_tick: number, event: any): number;
+    /**
      * Create a score symbol (P_USER subtype 56, 58-75, 80-85) at view tick `tick`.
      * `value` is the lead data2 (variant, chord root, size, curvature),
      * `kind` the line kind (0-7: 0=Crescendo, 1=Decrescendo, 2=Line,
@@ -249,6 +257,10 @@ export class SonDocument {
      */
     midiMeaning(): any;
     /**
+     * List all MIDI Mixer (`P_FLAG` / `P_LEVEL`) automation events in `(pattern, track)`.
+     */
+    midiMixerEvents(pattern: number, track: number): any;
+    /**
      * Move a symbol to view tick `tick`. Returns its new index or -1.
      */
     moveSymbol(pattern: number, track: number, index: number, tick: number): number;
@@ -421,6 +433,10 @@ export class SonDocument {
      */
     segmentCopy(src_pattern: number, src_track: number, dst_pattern: number, dst_track: number, opts: any): boolean;
     /**
+     * Write one Adaptive Groove set (`setIndex` in `0..8`) into `Slot 7 +0x2868`.
+     */
+    setAdaptiveGrooveSet(set_index: number, set: any): boolean;
+    /**
      * Set `.SON` header `0x324` (`ARRANGE` switch: ON vs Pattern mode).
      */
     setArrangeMode(enabled: boolean): void;
@@ -550,6 +566,10 @@ export class SonDocument {
      */
     setUniversalMap(map_index: number, values: Uint8Array): boolean;
     /**
+     * Write one User Groove (`index` in `0..16`).
+     */
+    setUserGroove(index: number, entry: any): boolean;
+    /**
      * Shift Slot 5 SMPTE anchors in-place by signed `deltaSubframes` (`C:0x2c382`).
      */
     shiftRefSmpte(delta_subframes: number): boolean;
@@ -640,6 +660,11 @@ export class SonDocument {
      */
     trackFunction(pattern: number, track: number, name: string, arg: number): boolean;
     /**
+     * Batch read a track's Staff Style (`CR3.RSC` tree 9) + every NoteOn's channel and
+     * `SingleNoteAttributes` (`SUP16.RSC` tree 30), automatically following Ghost Tracks.
+     */
+    trackScoreMetadata(pattern: number, track: number): any;
+    /**
      * Read decoded Track Staff Style & 4 Polyphonic Voices (`trk_hdr +0x0B, +0x1F..+0x2B`).
      */
     trackStaffStyle(pattern: number, track: number): any;
@@ -679,6 +704,10 @@ export class SonDocument {
      * block, header defaults, track header flags). Returns what changed.
      */
     upgradeTo321(): any;
+    /**
+     * Read all 16 User Grooves (`0x330..0x36F`).
+     */
+    userGrooves(): any;
 }
 
 /**
@@ -691,6 +720,11 @@ export function delayTicksToTenthsMs(ticks: number, bpm_100: number, hi_res_1536
  * Export a .SON file to Standard MIDI File bytes.
  */
 export function export_midi_wasm(data: Uint8Array, song_name: string): Uint8Array;
+
+/**
+ * Convert a Notator `MidiMixerEvent` (`P_FLAG`/`P_LEVEL`) into exact 3-byte hardware Pitch Bend (`N:0x115f0`).
+ */
+export function midiMixerToPitchBend(event: any, muted: boolean, restored_level?: number | null): any;
 
 /**
  * Parse a .SON file and return the SongData as a JS object.
@@ -719,8 +753,11 @@ export interface InitOutput {
     readonly __wbg_sondocument_free: (a: number, b: number) => void;
     readonly delayTicksToTenthsMs: (a: number, b: number, c: number) => number;
     readonly export_midi_wasm: (a: number, b: number, c: number, d: number) => [number, number, number, number];
+    readonly midiMixerToPitchBend: (a: any, b: number, c: number) => [number, number, number];
     readonly parse_son_wasm: (a: number, b: number) => [number, number, number];
     readonly rolandChecksum: (a: number, b: number) => number;
+    readonly sondocument_adaptiveGrooveSets: (a: number) => [number, number, number];
+    readonly sondocument_addMidiMixerEvent: (a: number, b: number, c: number, d: number, e: any) => [number, number, number];
     readonly sondocument_addSymbol: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => [number, number, number];
     readonly sondocument_addSysexHandshake: (a: number, b: number, c: number, d: number, e: any) => [number, number, number];
     readonly sondocument_addSysexPacket: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number];
@@ -776,6 +813,7 @@ export interface InitOutput {
     readonly sondocument_locateChase: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
     readonly sondocument_mergeTracks: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
     readonly sondocument_midiMeaning: (a: number) => [number, number, number];
+    readonly sondocument_midiMixerEvents: (a: number, b: number, c: number) => [number, number, number];
     readonly sondocument_moveSymbol: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
     readonly sondocument_moveTrackToPattern: (a: number, b: number, c: number, d: number) => [number, number, number];
     readonly sondocument_multiSegmentCopy: (a: number, b: number, c: number, d: number, e: any) => [number, number, number];
@@ -817,6 +855,7 @@ export interface InitOutput {
     readonly sondocument_scoreFontStyles: (a: number) => [number, number, number];
     readonly sondocument_scoreFonts: (a: number) => [number, number, number];
     readonly sondocument_segmentCopy: (a: number, b: number, c: number, d: number, e: number, f: any) => [number, number, number];
+    readonly sondocument_setAdaptiveGrooveSet: (a: number, b: number, c: any) => [number, number, number];
     readonly sondocument_setArrangeMode: (a: number, b: number) => void;
     readonly sondocument_setArrangeTransposeDisabledMask: (a: number, b: number, c: number) => void;
     readonly sondocument_setChannelName: (a: number, b: number, c: number, d: number, e: number) => void;
@@ -848,6 +887,7 @@ export interface InitOutput {
     readonly sondocument_setTrackStaffStyle: (a: number, b: number, c: number, d: any) => [number, number, number];
     readonly sondocument_setTransport: (a: number, b: any) => [number, number];
     readonly sondocument_setUniversalMap: (a: number, b: number, c: number, d: number) => [number, number, number];
+    readonly sondocument_setUserGroove: (a: number, b: number, c: any) => [number, number, number];
     readonly sondocument_shiftRefSmpte: (a: number, b: number) => number;
     readonly sondocument_shiftRefTicks: (a: number, b: number) => number;
     readonly sondocument_smoothAndRebuildRef: (a: number) => number;
@@ -869,6 +909,7 @@ export interface InitOutput {
     readonly sondocument_toBytes: (a: number) => [number, number];
     readonly sondocument_trackDisplayParams: (a: number, b: number, c: number) => [number, number, number];
     readonly sondocument_trackFunction: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number];
+    readonly sondocument_trackScoreMetadata: (a: number, b: number, c: number) => [number, number, number];
     readonly sondocument_trackStaffStyle: (a: number, b: number, c: number) => [number, number, number];
     readonly sondocument_transformMulti: (a: number, b: number, c: number, d: number, e: any) => [number, number, number];
     readonly sondocument_transformTempoEvents: (a: number, b: number, c: number, d: number, e: number, f: any) => [number, number, number];
@@ -878,6 +919,7 @@ export interface InitOutput {
     readonly sondocument_updateEvent: (a: number, b: number, c: number, d: number, e: any) => [number, number, number];
     readonly sondocument_updateSysexPacket: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number];
     readonly sondocument_upgradeTo321: (a: number) => [number, number, number];
+    readonly sondocument_userGrooves: (a: number) => [number, number, number];
     readonly sysexManufacturerName: (a: number) => [number, number];
     readonly xorChecksum: (a: number, b: number) => number;
     readonly __wbindgen_malloc: (a: number, b: number) => number;

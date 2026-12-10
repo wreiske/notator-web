@@ -481,6 +481,54 @@ const P_GROOVE_PATTERN: usize = 0x340;
 const P_GROOVE_RANGE: usize = 0x350;
 const P_GROOVE_STRENGTH: usize = 0x360;
 
+/// One User Groove entry (`1..=16`) stored in song header `0x330..0x36F`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "wasm", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "wasm", serde(rename_all = "camelCase"))]
+pub struct UserGrooveEntry {
+    /// Source pattern (`0` = unassigned, `1..=99`).
+    pub pattern: u8,
+    /// Source track within pattern (`0..=15`).
+    pub track: u8,
+    /// Dynamic velocity transfer amount (`0..=15`, stored in upper nibble of `0x330+i`).
+    pub dynamic: u8,
+    /// Capture range in ticks (`-128..=127`, signed byte at `0x350+i`).
+    pub range: i8,
+    /// Timing strength percent (`0..=100`, byte at `0x360+i`).
+    pub strength: u8,
+}
+
+/// Read all 16 User Groove definitions from song header `0x330..0x36F`.
+pub fn read_user_grooves(img: &SonImage) -> Vec<UserGrooveEntry> {
+    (0..16)
+        .map(|i| {
+            let pat = img.param_u8(P_GROOVE_PATTERN + i);
+            let trk_dyn = img.param_u8(P_GROOVE_TRACK + i);
+            UserGrooveEntry {
+                pattern: pat,
+                track: trk_dyn & 0x0F,
+                dynamic: (trk_dyn >> 4) & 0x0F,
+                range: img.param_u8(P_GROOVE_RANGE + i) as i8,
+                strength: img.param_u8(P_GROOVE_STRENGTH + i),
+            }
+        })
+        .collect()
+}
+
+/// Write one User Groove entry (`index` in `0..16`, corresponding to User Groove `1..=16`).
+pub fn write_user_groove(img: &mut SonImage, index: usize, entry: &UserGrooveEntry) -> bool {
+    if index >= 16 {
+        return false;
+    }
+    let pat = entry.pattern.min(99);
+    let trk_dyn = ((entry.dynamic & 0x0F) << 4) | (entry.track & 0x0F);
+    img.set_param_u8(P_GROOVE_PATTERN + index, pat);
+    img.set_param_u8(P_GROOVE_TRACK + index, trk_dyn);
+    img.set_param_u8(P_GROOVE_RANGE + index, entry.range as u8);
+    img.set_param_u8(P_GROOVE_STRENGTH + index, entry.strength.min(100));
+    true
+}
+
 /// Set a track's GROOVE: -1 .. -18 built-in grooves ([`GROOVE_NAMES`]),
 /// 1 .. 16 the song's user grooves (grid = the note-ons of a template
 /// track), 0 = none (notes go back to the track's plain quantize). Sets

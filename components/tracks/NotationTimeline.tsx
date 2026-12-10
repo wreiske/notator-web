@@ -1,7 +1,11 @@
 "use client";
 
 import { useState, useRef, useEffect, useCallback, useMemo } from "react";
-import type { SignatureChange, Track } from "@/lib/son-parser/types";
+import type {
+  SignatureChange,
+  Track,
+  TrackScoreMetadata,
+} from "@/lib/son-parser/types";
 import type { StaffMode } from "@/lib/score/engraver";
 import { ScoreView, type ScoreTheme } from "@/components/score/ScoreView";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
@@ -15,6 +19,7 @@ interface NotationTimelineProps {
   currentTick: number;
   selectedTrackIndex: number;
   isPlaying: boolean;
+  trackMetaBySlot?: Record<number, TrackScoreMetadata>;
   onSeek?: (tick: number) => void;
   onAuditionNote?: (pitch: number, velocity: number) => void;
   onOpenFullScore?: () => void;
@@ -47,6 +52,7 @@ export function NotationTimeline({
   currentTick,
   selectedTrackIndex,
   isPlaying,
+  trackMetaBySlot,
   onSeek,
   onAuditionNote,
   onOpenFullScore,
@@ -320,6 +326,7 @@ export function NotationTimeline({
           theme={scoreTheme}
           zoom={0.95}
           compact
+          trackMetaBySlot={trackMetaBySlot}
           onSeek={onSeek}
           onAuditionNote={onAuditionNote}
         />

@@ -1,7 +1,12 @@
 "use client";
 
 import { useMemo, useRef, useEffect, useState, type MouseEvent } from "react";
-import type { SignatureChange, Track } from "@/lib/son-parser/types";
+import type {
+  PrintPageLayout,
+  SignatureChange,
+  Track,
+  TrackScoreMetadata,
+} from "@/lib/son-parser/types";
 import {
   BASS_FLAT_POS,
   BASS_SHARP_POS,
@@ -58,6 +63,14 @@ interface ScoreViewProps {
   catchPlayhead?: boolean;
   /** Compact height mode for docked bottom panel */
   compact?: boolean;
+  /** Per-track .SON Staff Style + SUP16.RSC Single-Note Attributes keyed by track.trackIndex */
+  trackMetaBySlot?: Record<number, TrackScoreMetadata>;
+  /** .SON Print/Page Layout settings (Header 0x3E0..0x3F7 + Slot 6) */
+  printLayout?: PrintPageLayout | null;
+  /** Multi-system paginated sheet music mode (`Page Mode`) */
+  pageMode?: boolean;
+  /** Song title shown in Page Mode sheet header */
+  songTitle?: string;
   /** Active interactive editing tool (default "select") */
   activeTool?: ScoreTool;
   /** Ref forwarded to SVG element for Export SVG / Print */
@@ -242,41 +255,71 @@ function AccidentalGlyph({
   x,
   y,
   color,
+  courtesy = false,
 }: {
   kind: AccidentalKind;
   x: number;
   y: number;
   color: string;
+  courtesy?: boolean;
 }) {
   if (!kind) return null;
-  if (kind === "sharp") {
-    return (
-      <g transform={`translate(${x}, ${y})`} stroke={color} strokeLinecap="round">
+  const body =
+    kind === "sharp" ? (
+      <g stroke={color} strokeLinecap="round">
         <line x1="-2.3" y1="-7.5" x2="-2.3" y2="8.5" strokeWidth="1.2" />
         <line x1="2.3" y1="-8.5" x2="2.3" y2="7.5" strokeWidth="1.2" />
         <line x1="-5" y1="-1.5" x2="5" y2="-3.7" strokeWidth="2.1" />
         <line x1="-5" y1="3.7" x2="5" y2="1.5" strokeWidth="2.1" />
       </g>
-    );
-  }
-  if (kind === "flat") {
-    return (
-      <g transform={`translate(${x}, ${y})`} stroke={color} fill="none">
+    ) : kind === "flat" ? (
+      <g stroke={color} fill="none">
         <line x1="-2.5" y1="-11" x2="-2.5" y2="4.5" strokeWidth="1.35" />
         <path
           d="M -2.5 -0.5 C 3.5 -3.5, 4.5 2.5, -2.5 5"
           strokeWidth="1.75"
         />
       </g>
+    ) : kind === "doubleSharp" ? (
+      <g stroke={color} fill={color} strokeWidth="1.35">
+        <line x1="-4.2" y1="-4.2" x2="4.2" y2="4.2" />
+        <line x1="-4.2" y1="4.2" x2="4.2" y2="-4.2" />
+        <rect x="-4.8" y="-4.8" width="2.2" height="2.2" stroke="none" />
+        <rect x="2.6" y="-4.8" width="2.2" height="2.2" stroke="none" />
+        <rect x="-4.8" y="2.6" width="2.2" height="2.2" stroke="none" />
+        <rect x="2.6" y="2.6" width="2.2" height="2.2" stroke="none" />
+      </g>
+    ) : kind === "doubleFlat" ? (
+      <g stroke={color} fill="none">
+        <line x1="-5.2" y1="-11" x2="-5.2" y2="4.5" strokeWidth="1.25" />
+        <path
+          d="M -5.2 -0.5 C -0.4 -3.2, 0.2 2.2, -5.2 4.8"
+          strokeWidth="1.5"
+        />
+        <line x1="0.8" y1="-11" x2="0.8" y2="4.5" strokeWidth="1.25" />
+        <path
+          d="M 0.8 -0.5 C 5.6 -3.2, 6.2 2.2, 0.8 4.8"
+          strokeWidth="1.5"
+        />
+      </g>
+    ) : (
+      <g stroke={color} strokeLinecap="square">
+        <line x1="-2.5" y1="-9" x2="-2.5" y2="3.5" strokeWidth="1.25" />
+        <line x1="2.5" y1="-3.5" x2="2.5" y2="9" strokeWidth="1.25" />
+        <line x1="-2.5" y1="-2" x2="2.5" y2="-3.4" strokeWidth="1.9" />
+        <line x1="-2.5" y1="3.4" x2="2.5" y2="2" strokeWidth="1.9" />
+      </g>
     );
-  }
-  // natural
+
   return (
-    <g transform={`translate(${x}, ${y})`} stroke={color} strokeLinecap="square">
-      <line x1="-2.5" y1="-9" x2="-2.5" y2="3.5" strokeWidth="1.25" />
-      <line x1="2.5" y1="-3.5" x2="2.5" y2="9" strokeWidth="1.25" />
-      <line x1="-2.5" y1="-2" x2="2.5" y2="-3.4" strokeWidth="1.9" />
-      <line x1="-2.5" y1="3.4" x2="2.5" y2="2" strokeWidth="1.9" />
+    <g transform={`translate(${x}, ${y})`}>
+      {body}
+      {courtesy && (
+        <g fill="none" stroke={color} strokeWidth="0.95" opacity="0.85">
+          <path d="M -7 -7 Q -9.5 0, -7 7" />
+          <path d="M 7 -7 Q 9.5 0, 7 7" />
+        </g>
+      )}
     </g>
   );
 }
@@ -292,8 +335,9 @@ function RestGlyph({
   bottomLineY: number;
   color: string;
 }) {
-  const line4Y = bottomLineY - 3 * LINE_GAP; // 4th line from bottom
-  const line3Y = bottomLineY - 2 * LINE_GAP; // middle line
+  const vShift = -(rest.staffPosOffset ?? 0) * STEP_PX;
+  const line4Y = bottomLineY - 3 * LINE_GAP + vShift; // 4th line from bottom
+  const line3Y = bottomLineY - 2 * LINE_GAP + vShift; // middle line
 
   return (
     <g>
@@ -408,6 +452,10 @@ export function ScoreView({
   zoom = 1,
   catchPlayhead = true,
   compact = false,
+  trackMetaBySlot,
+  printLayout,
+  pageMode = false,
+  songTitle,
   activeTool = "select",
   svgExportRef,
   onSeek,
@@ -437,7 +485,14 @@ export function ScoreView({
   const engravedTracks: EngravedTrackScore[] = useMemo(() => {
     if (tracks.length === 0) return [];
     const list = tracks.map((t) =>
-      engraveTrack(t, signatures, totalTicks, ticksPerMeasure, options),
+      engraveTrack(
+        t,
+        signatures,
+        totalTicks,
+        ticksPerMeasure,
+        options,
+        trackMetaBySlot?.[t.trackIndex] ?? null,
+      ),
     );
     if (list.length <= 1) return list;
 
@@ -464,6 +519,7 @@ export function ScoreView({
               x: it.x * scale,
             })),
             beams: m.staves.treble.beams,
+            tuplets: m.staves.treble.tuplets,
           },
           bass: {
             items: m.staves.bass.items.map((it) => ({
@@ -471,6 +527,7 @@ export function ScoreView({
               x: it.x * scale,
             })),
             beams: m.staves.bass.beams,
+            tuplets: m.staves.bass.tuplets,
           },
           drums: {
             items: m.staves.drums.items.map((it) => ({
@@ -478,6 +535,7 @@ export function ScoreView({
               x: it.x * scale,
             })),
             beams: m.staves.drums.beams,
+            tuplets: m.staves.drums.tuplets,
           },
         };
         const out: EngravedMeasure = {
@@ -492,7 +550,7 @@ export function ScoreView({
       });
       return { ...sc, measures: aligned, totalWidth: cx };
     });
-  }, [tracks, signatures, totalTicks, ticksPerMeasure, options]);
+  }, [tracks, signatures, totalTicks, ticksPerMeasure, options, trackMetaBySlot]);
 
   // Vertical layout per track (adds extra top headroom if a measure has stacked text symbols)
   const trackLayouts = useMemo(() => {
@@ -650,6 +708,48 @@ export function ScoreView({
     }
   };
 
+  // Build Page Mode system slices (honors PrintPageLayout bar count & margins)
+  const pageGroups = useMemo(() => {
+    if (!pageMode || engravedTracks.length === 0) return [];
+    const ms = engravedTracks[0].measures;
+    const barsPerSys = Math.max(
+      2,
+      Math.min(
+        6,
+        printLayout &&
+          printLayout.barsOrSize3ef >= 2 &&
+          printLayout.barsOrSize3ef <= 8
+          ? printLayout.barsOrSize3ef
+          : 4,
+      ),
+    );
+    const systems: {
+      startX: number;
+      width: number;
+      firstBar: number;
+      lastBar: number;
+    }[] = [];
+    for (let i = 0; i < ms.length; i += barsPerSys) {
+      const slice = ms.slice(i, i + barsPerSys);
+      const first = slice[0];
+      const last = slice[slice.length - 1];
+      const startX = i === 0 ? 0 : TRACK_LABEL_W + first.x - 4;
+      const endX = TRACK_LABEL_W + last.x + last.width + 6;
+      systems.push({
+        startX,
+        width: Math.max(220, endX - startX),
+        firstBar: first.barNumber,
+        lastBar: last.barNumber,
+      });
+    }
+    const sysPerPage = engravedTracks.length > 2 ? 2 : 3;
+    const pages: (typeof systems)[] = [];
+    for (let p = 0; p < systems.length; p += sysPerPage) {
+      pages.push(systems.slice(p, p + sysPerPage));
+    }
+    return pages;
+  }, [pageMode, engravedTracks, printLayout]);
+
   if (engravedTracks.length === 0) {
     return (
       <div
@@ -661,37 +761,8 @@ export function ScoreView({
     );
   }
 
-  return (
-    <div
-      ref={scrollRef}
-      className={`relative w-full overflow-x-auto overflow-y-auto ${
-        compact ? "max-h-[155px] sm:max-h-[225px]" : "min-h-full"
-      }`}
-      style={{
-        backgroundColor: pal.bg,
-      }}
-      id="notator-score-scroll"
-    >
-      <svg
-        ref={svgRef}
-        xmlns="http://www.w3.org/2000/svg"
-        width={totalSvgWidth * zoom}
-        height={totalSvgHeight * zoom}
-        viewBox={`0 0 ${totalSvgWidth} ${totalSvgHeight}`}
-        onMouseMove={handleSvgMouseMove}
-        onMouseLeave={() => setHoverGhost(null)}
-        onClick={handleSvgClick}
-        className={`block select-none ${
-          isInsertNoteTool || isInsertSymTool
-            ? "cursor-crosshair"
-            : activeTool === "erase"
-              ? "cursor-not-allowed"
-              : "cursor-pointer"
-        }`}
-        role="img"
-        aria-label={`Music score for ${engravedTracks.map((t) => t.trackName).join(", ")}`}
-        id="notator-score-svg"
-      >
+  const svgBody = (
+    <>
         {/* Background fill (included in exported SVG!) */}
         <rect
           x="0"
@@ -763,16 +834,29 @@ export function ScoreView({
 
                 return (
                   <g key={measure.index}>
-                    {/* Bar number above top staff */}
-                    <text
-                      x={mx + 4}
-                      y={firstTopY - 12}
-                      fontSize="9"
-                      fontFamily="IBM Plex Mono, monospace"
-                      fill={pal.muted}
-                    >
-                      {measure.barNumber}
-                    </text>
+                    {/* Bar number above top staff (honors PrintPageLayout step & offset) */}
+                    {(() => {
+                      const step = printLayout ? printLayout.barNumberStep : 1;
+                      const offset = printLayout
+                        ? printLayout.barNumberOffset
+                        : 0;
+                      const displayBar = measure.barNumber + offset;
+                      const showNum =
+                        step > 0 &&
+                        (mIdx === 0 || (measure.barNumber - 1) % step === 0);
+                      if (!showNum) return null;
+                      return (
+                        <text
+                          x={mx + 4}
+                          y={firstTopY - 12}
+                          fontSize="9"
+                          fontFamily="IBM Plex Mono, monospace"
+                          fill={pal.muted}
+                        >
+                          {displayBar}
+                        </text>
+                      );
+                    })()}
 
                     {/* 5 Staff lines per active staff */}
                     {score.staffIds.map((staffId) => {
@@ -963,23 +1047,73 @@ export function ScoreView({
                                     />
                                   );
                                 })}
-                                {/* Triplet "3" indicator if beamed triplet */}
-                                {chords.some((c) => c.triplet) && (
+                                {/* N-Tuplet number (3, 5, 6, 7...) on beamed tuplet */}
+                                {(beam.tupletCount ??
+                                  (chords.some((c) => c.triplet) ? 3 : 0)) >=
+                                  2 && (
                                   <text
                                     x={(x1 + x2) / 2}
                                     y={
                                       (y1 + y2) / 2 -
-                                      (beam.stemDir === 1 ? 5 : -12)
+                                      (beam.stemDir === 1 ? 6 : -13)
                                     }
                                     textAnchor="middle"
-                                    fontSize="9"
+                                    fontSize="9.5"
                                     fontWeight="700"
                                     fontStyle="italic"
-                                    fill={pal.muted}
+                                    fill={pal.ink}
                                   >
-                                    3
+                                    {beam.tupletCount ?? 3}
                                   </text>
                                 )}
+                              </g>
+                            );
+                          })}
+
+                          {/* Bracketed N-Tuplets (unbeamed or mixed-duration tuplets 2..15) */}
+                          {(staffData.tuplets ?? []).map((tup, ti) => {
+                            const sIt = staffData.items[tup.startItemIdx];
+                            const eIt = staffData.items[tup.endItemIdx];
+                            if (
+                              !sIt ||
+                              !eIt ||
+                              sIt.kind !== "chord" ||
+                              eIt.kind !== "chord"
+                            )
+                              return null;
+                            const tx1 = mx + sIt.x - 4;
+                            const tx2 = mx + eIt.x + 6;
+                            const midX = (tx1 + tx2) / 2;
+                            const brY =
+                              tup.dir === 1
+                                ? sTopY - 14
+                                : sBottomY + 18;
+                            const hook = tup.dir === 1 ? 5 : -5;
+                            return (
+                              <g key={`tup-${ti}`}>
+                                <polyline
+                                  points={`${tx1},${brY + hook} ${tx1},${brY} ${midX - 7},${brY}`}
+                                  fill="none"
+                                  stroke={pal.ink}
+                                  strokeWidth="1"
+                                />
+                                <polyline
+                                  points={`${midX + 7},${brY} ${tx2},${brY} ${tx2},${brY + hook}`}
+                                  fill="none"
+                                  stroke={pal.ink}
+                                  strokeWidth="1"
+                                />
+                                <text
+                                  x={midX}
+                                  y={brY + 3.2}
+                                  textAnchor="middle"
+                                  fontSize="9.5"
+                                  fontWeight="700"
+                                  fontStyle="italic"
+                                  fill={pal.ink}
+                                >
+                                  {tup.count}
+                                </text>
                               </g>
                             );
                           })}
@@ -1003,7 +1137,8 @@ export function ScoreView({
                             const isOpen =
                               chord.durationType === "whole" ||
                               chord.durationType === "half";
-                            const hasStem = chord.durationType !== "whole";
+                            const hasStem =
+                              chord.durationType !== "whole" && !chord.hideStem;
                             const flagCount =
                               chord.beamGroupId < 0
                                 ? beamLevelForDuration(chord.durationType)
@@ -1090,6 +1225,7 @@ export function ScoreView({
                                 {chord.notes.map((head, hi) => {
                                   const hx =
                                     cx +
+                                    (head.xOffsetPx ?? 0) +
                                     head.chordOffset *
                                       (chord.stemDir === 1 ? 8.5 : -8.5);
                                   const hy = sBottomY - head.staffPos * STEP_PX;
@@ -1097,6 +1233,7 @@ export function ScoreView({
                                   const headColor = isSel
                                     ? pal.accent
                                     : pal.ink;
+                                  const sc = head.miniature ? 0.72 : 1;
 
                                   return (
                                     <g
@@ -1127,66 +1264,116 @@ export function ScoreView({
                                         );
                                       }}
                                     >
-                                      {/* Accidental */}
+                                      {/* Accidental (supports double-sharp, double-flat & courtesy parens) */}
                                       {head.accidental && (
                                         <AccidentalGlyph
                                           kind={head.accidental}
-                                          x={cx - 12 - (hi % 2) * 7}
+                                          x={hx - 12 - (hi % 2) * 7}
                                           y={hy}
                                           color={headColor}
+                                          courtesy={head.courtesyAccidental}
                                         />
                                       )}
 
-                                      {/* Notehead shape */}
-                                      {head.headStyle === "x" ? (
-                                        <g
-                                          stroke={headColor}
-                                          strokeWidth="1.6"
-                                        >
-                                          <line
-                                            x1={hx - 4}
-                                            y1={hy - 3.5}
-                                            x2={hx + 4}
-                                            y2={hy + 3.5}
+                                      {/* Notehead shape (all SUP16.RSC noteheads + cue scale) */}
+                                      <g
+                                        transform={
+                                          sc !== 1
+                                            ? `translate(${hx}, ${hy}) scale(${sc}) translate(${-hx}, ${-hy})`
+                                            : undefined
+                                        }
+                                      >
+                                        {head.headStyle === "none" ? null : head.headStyle ===
+                                          "x" ? (
+                                          <g
+                                            stroke={headColor}
+                                            strokeWidth="1.6"
+                                          >
+                                            <line
+                                              x1={hx - 4}
+                                              y1={hy - 3.5}
+                                              x2={hx + 4}
+                                              y2={hy + 3.5}
+                                            />
+                                            <line
+                                              x1={hx - 4}
+                                              y1={hy + 3.5}
+                                              x2={hx + 4}
+                                              y2={hy - 3.5}
+                                            />
+                                          </g>
+                                        ) : head.headStyle === "cross" ? (
+                                          <g
+                                            stroke={headColor}
+                                            strokeWidth="1.6"
+                                          >
+                                            <line
+                                              x1={hx - 4.5}
+                                              y1={hy}
+                                              x2={hx + 4.5}
+                                              y2={hy}
+                                            />
+                                            <line
+                                              x1={hx}
+                                              y1={hy - 4}
+                                              x2={hx}
+                                              y2={hy + 4}
+                                            />
+                                          </g>
+                                        ) : head.headStyle === "diamond" ? (
+                                          <polygon
+                                            points={`${hx},${hy - 4.2} ${hx + 5},${hy} ${hx},${hy + 4.2} ${hx - 5},${hy}`}
+                                            fill={isOpen ? pal.bg : headColor}
+                                            stroke={headColor}
+                                            strokeWidth="1.4"
                                           />
-                                          <line
-                                            x1={hx - 4}
-                                            y1={hy + 3.5}
-                                            x2={hx + 4}
-                                            y2={hy - 3.5}
+                                        ) : head.headStyle === "triangle" ? (
+                                          <polygon
+                                            points={`${hx},${hy - 4.2} ${hx + 4.8},${hy + 3.6} ${hx - 4.8},${hy + 3.6}`}
+                                            fill={isOpen ? pal.bg : headColor}
+                                            stroke={headColor}
+                                            strokeWidth="1.4"
                                           />
-                                        </g>
-                                      ) : head.headStyle === "diamond" ? (
-                                        <polygon
-                                          points={`${hx},${hy - 4.2} ${hx + 5},${hy} ${hx},${hy + 4.2} ${hx - 5},${hy}`}
-                                          fill={isOpen ? pal.bg : headColor}
-                                          stroke={headColor}
-                                          strokeWidth="1.4"
-                                        />
-                                      ) : (
-                                        <ellipse
-                                          cx={hx}
-                                          cy={hy}
-                                          rx={
-                                            chord.durationType === "whole"
-                                              ? 5.8
-                                              : 5.0
-                                          }
-                                          ry={3.5}
-                                          transform={
-                                            chord.durationType === "whole"
-                                              ? undefined
-                                              : `rotate(-22 ${hx} ${hy})`
-                                          }
-                                          fill={isOpen ? pal.bg : headColor}
-                                          stroke={headColor}
-                                          strokeWidth={isOpen ? 1.8 : 0.8}
-                                        >
-                                          <title>
-                                            {`${midiNoteName(head.pitch)} · vel ${head.velocity} · tick ${chord.absTick}`}
-                                          </title>
-                                        </ellipse>
-                                      )}
+                                        ) : head.headStyle === "square" ? (
+                                          <rect
+                                            x={hx - 4.2}
+                                            y={hy - 3.5}
+                                            width="8.4"
+                                            height="7"
+                                            fill={isOpen ? pal.bg : headColor}
+                                            stroke={headColor}
+                                            strokeWidth="1.4"
+                                          />
+                                        ) : head.headStyle === "slash" ? (
+                                          <polygon
+                                            points={`${hx - 4.5},${hy + 3.8} ${hx + 2.5},${hy - 3.8} ${hx + 5.2},${hy - 3.8} ${hx - 1.8},${hy + 3.8}`}
+                                            fill={headColor}
+                                          />
+                                        ) : (
+                                          <ellipse
+                                            cx={hx}
+                                            cy={hy}
+                                            rx={
+                                              chord.durationType === "whole"
+                                                ? 5.8
+                                                : 5.0
+                                            }
+                                            ry={3.5}
+                                            transform={
+                                              chord.durationType === "whole"
+                                                ? undefined
+                                                : `rotate(-22 ${hx} ${hy})`
+                                            }
+                                            fill={isOpen ? pal.bg : headColor}
+                                            stroke={headColor}
+                                            strokeWidth={isOpen ? 1.8 : 0.8}
+                                          >
+                                            <title>
+                                              {`${midiNoteName(head.pitch)} · vel ${head.velocity} · tick ${chord.absTick}`}
+                                            </title>
+                                          </ellipse>
+                                        )}
+                                      </g>
 
                                       {/* Augmentation dot */}
                                       {chord.dotted && (
@@ -1320,7 +1507,8 @@ export function ScoreView({
                     {(() => {
                       const textLaneEnds: number[] = [];
                       return measure.symbols.map((sym) => {
-                        const sx = mx + sym.xInMeasure;
+                        const sx = mx + sym.xInMeasure + (sym.xOffsetPx ?? 0);
+                        const syOff = sym.yOffsetPx ?? 0;
                         const clickSym = (ev: MouseEvent) => {
                           if (activeTool === "erase" && onDeleteSymbol) {
                             ev.stopPropagation();
@@ -1333,7 +1521,7 @@ export function ScoreView({
                             <text
                               key={`sym-${sym.index}`}
                               x={sx}
-                              y={firstTopY - 22}
+                              y={firstTopY - 22 + syOff}
                               fontSize="11"
                               fontWeight="700"
                               fontFamily="system-ui, sans-serif"
@@ -1360,7 +1548,7 @@ export function ScoreView({
                             <text
                               key={`sym-${sym.index}`}
                               x={sx}
-                              y={firstTopY - 12 - clampedLane * 12}
+                              y={firstTopY - 12 - clampedLane * 12 + syOff}
                               fontSize="10"
                               fontStyle="italic"
                               fontFamily="Georgia, serif"
@@ -1376,7 +1564,7 @@ export function ScoreView({
                             <text
                               key={`sym-${sym.index}`}
                               x={sx}
-                              y={lastBottomY + 24}
+                              y={lastBottomY + 24 + syOff}
                               fontSize="10"
                               fontFamily="Georgia, serif"
                               fill={pal.lyric}
@@ -1395,7 +1583,7 @@ export function ScoreView({
                             <text
                               key={`sym-${sym.index}`}
                               x={sx}
-                              y={lastBottomY + 15}
+                              y={lastBottomY + 15 + syOff}
                               fontSize="12"
                               fontWeight="700"
                               fontStyle="italic"
@@ -1415,7 +1603,7 @@ export function ScoreView({
                             <text
                               key={`sym-${sym.index}`}
                               x={sx}
-                              y={firstTopY - 5}
+                              y={firstTopY - 5 + syOff}
                               textAnchor="middle"
                               fontSize="11"
                               fontWeight="700"
@@ -1600,6 +1788,125 @@ export function ScoreView({
           fill={pal.playhead}
           pointerEvents="none"
         />
+    </>
+  );
+
+  if (pageMode && pageGroups.length > 0) {
+    const showPageNums = printLayout ? printLayout.pageNumbersOn : true;
+    const pageOffset = printLayout ? printLayout.pageNumberOffset : 0;
+    const align = printLayout?.pageNumAlign ?? "center";
+
+    return (
+      <div
+        ref={scrollRef}
+        className="relative flex min-h-full w-full flex-col items-center gap-6 overflow-y-auto p-4 sm:p-6"
+        style={{ backgroundColor: theme === "blueprint" ? "#05081d" : "#d8d6cf" }}
+        id="notator-score-pages"
+      >
+        {pageGroups.map((systems, pageIdx) => {
+          const pageNum = pageIdx + 1 + pageOffset;
+          const alignClass =
+            align === "left"
+              ? "text-left"
+              : align === "right"
+                ? "text-right"
+                : align === "leftRight"
+                  ? pageIdx % 2 === 0
+                    ? "text-right"
+                    : "text-left"
+                  : "text-center";
+          return (
+            <section
+              key={pageIdx}
+              className="w-full max-w-[860px] rounded border border-notator-border/60 p-5 shadow-xl print:break-after-page print:border-0 print:shadow-none"
+              style={{
+                backgroundColor: pal.bg,
+                color: pal.ink,
+              }}
+              aria-label={`Score Page ${pageNum}`}
+            >
+              {pageIdx === 0 && (
+                <div className="mb-3 flex items-baseline justify-between border-b border-current/15 pb-2">
+                  <div className="font-serif text-lg font-bold">
+                    {songTitle || "Notator Score"}
+                  </div>
+                  <div className="font-mono text-[10px] opacity-65">
+                    {engravedTracks.length === 1
+                      ? engravedTracks[0].trackName
+                      : `Full Score (${engravedTracks.length} staves)`}
+                    {printLayout?.printerAdaptationName
+                      ? ` · ${printLayout.printerAdaptationName}`
+                      : ""}
+                  </div>
+                </div>
+              )}
+
+              <div className="space-y-4">
+                {systems.map((sys, sIdx) => (
+                  <svg
+                    key={sIdx}
+                    ref={pageIdx === 0 && sIdx === 0 ? svgRef : undefined}
+                    xmlns="http://www.w3.org/2000/svg"
+                    viewBox={`${sys.startX} 0 ${sys.width} ${totalSvgHeight}`}
+                    className="block w-full select-none"
+                    style={{
+                      height: Math.max(
+                        120,
+                        Math.round(totalSvgHeight * Math.min(1.15, zoom)),
+                      ),
+                    }}
+                  >
+                    {svgBody}
+                  </svg>
+                ))}
+              </div>
+
+              {showPageNums && (
+                <div
+                  className={`mt-3 border-t border-current/10 pt-1.5 font-mono text-[10px] opacity-65 ${alignClass}`}
+                >
+                  — {pageNum} —
+                </div>
+              )}
+            </section>
+          );
+        })}
+      </div>
+    );
+  }
+
+  return (
+    <div
+      ref={scrollRef}
+      className={`relative w-full overflow-x-auto overflow-y-auto ${
+        compact ? "max-h-[155px] sm:max-h-[225px]" : "min-h-full"
+      }`}
+      style={{
+        backgroundColor: pal.bg,
+      }}
+      id="notator-score-scroll"
+    >
+      <svg
+        ref={svgRef}
+        xmlns="http://www.w3.org/2000/svg"
+        width={totalSvgWidth * zoom}
+        height={totalSvgHeight * zoom}
+        viewBox={`0 0 ${totalSvgWidth} ${totalSvgHeight}`}
+        onMouseMove={handleSvgMouseMove}
+        onMouseLeave={() => setHoverGhost(null)}
+        onClick={handleSvgClick}
+        className={`block select-none ${
+          isInsertNoteTool || isInsertSymTool
+            ? "cursor-crosshair"
+            : activeTool === "erase"
+              ? "cursor-not-allowed"
+              : "cursor-pointer"
+        }`}
+        role="img"
+        aria-label={`Music score for ${engravedTracks.map((t) => t.trackName).join(", ")}`}
+        id="notator-score-svg"
+      >
+        {svgBody}
       </svg>
     </div>
   );

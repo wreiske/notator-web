@@ -3,8 +3,10 @@
 import { useState, useRef, useMemo, useEffect } from "react";
 import type {
   EditedNote,
+  PrintPageLayout,
   SignatureChange,
   Track,
+  TrackScoreMetadata,
 } from "@/lib/son-parser/types";
 import type { ScoreOptions, StaffMode } from "@/lib/score/engraver";
 import {
@@ -25,6 +27,8 @@ interface ScoreEditorModalProps {
   currentTick: number;
   isPlaying: boolean;
   songName: string;
+  trackMetaBySlot?: Record<number, TrackScoreMetadata>;
+  printLayout?: PrintPageLayout | null;
   onSelectTrack: (index: number) => void;
   onSeek: (tick: number) => void;
   onStart: () => void;
@@ -84,6 +88,8 @@ export function ScoreEditorModal({
   currentTick,
   isPlaying,
   songName,
+  trackMetaBySlot,
+  printLayout,
   onSelectTrack,
   onSeek,
   onStart,
@@ -98,6 +104,7 @@ export function ScoreEditorModal({
   onClose,
 }: ScoreEditorModalProps) {
   const [scope, setScope] = useState<"single" | "full">("single");
+  const [layoutMode, setLayoutMode] = useState<"scroll" | "page">("scroll");
   const [staffMode, setStaffMode] = useState<StaffMode>("auto");
   const [displayQuantize, setDisplayQuantize] = useState<number>(48);
   const [keyFifths, setKeyFifths] = useState<number | null>(null);
@@ -501,6 +508,16 @@ export function ScoreEditorModal({
             ]}
           />
 
+          <SegmentedControl
+            ariaLabel="Score layout mode"
+            value={layoutMode}
+            onChange={setLayoutMode}
+            options={[
+              { value: "scroll", label: "Scroll", id: "score-mode-scroll" },
+              { value: "page", label: "Page", id: "score-mode-page" },
+            ]}
+          />
+
           <select
             value={staffMode}
             onChange={(e) => setStaffMode(e.target.value as StaffMode)}
@@ -774,6 +791,10 @@ export function ScoreEditorModal({
               theme={theme}
               zoom={zoom}
               catchPlayhead={catchPlayhead}
+              trackMetaBySlot={trackMetaBySlot}
+              printLayout={printLayout}
+              pageMode={layoutMode === "page"}
+              songTitle={songName}
               activeTool={activeTool}
               svgExportRef={svgRef}
               onSeek={onSeek}

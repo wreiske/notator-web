@@ -17,14 +17,32 @@
 import type {
   NotationSymbol,
   SignatureChange,
+  SingleNoteAttributes,
+  StemDirection,
   Track,
   TrackEvent,
+  TrackScoreMetadata,
 } from "@/lib/son-parser/types";
 
 export type StaffMode = "auto" | "grand" | "treble" | "bass" | "drums";
 export type ResolvedStaffMode = "grand" | "treble" | "bass" | "drums";
 export type StaffId = "treble" | "bass" | "drums";
-export type AccidentalKind = "sharp" | "flat" | "natural" | null;
+export type AccidentalKind =
+  | "sharp"
+  | "flat"
+  | "natural"
+  | "doubleSharp"
+  | "doubleFlat"
+  | null;
+export type NoteheadStyle =
+  | "normal"
+  | "x"
+  | "diamond"
+  | "triangle"
+  | "slash"
+  | "square"
+  | "cross"
+  | "none";
 export type NoteDurationType =
   | "whole"
   | "half"
@@ -48,6 +66,8 @@ export interface RawScoreNote {
   pitch: number;
   velocity: number;
   sourceTrackIndex: number;
+  channel?: number;
+  attrs?: SingleNoteAttributes;
 }
 
 export interface EngravedNotehead {
@@ -59,10 +79,13 @@ export interface EngravedNotehead {
   /** Position in half-spaces from the staff's bottom line (0 = bottom line, 8 = top line) */
   staffPos: number;
   accidental: AccidentalKind;
+  courtesyAccidental?: boolean;
   /** +1 if shifted right to avoid 2nd-interval collision */
   chordOffset: 0 | 1;
-  /** Drum notehead shape */
-  headStyle: "normal" | "x" | "diamond";
+  /** Notehead glyph style (drums or SUP16.RSC notehead 0..13) */
+  headStyle: NoteheadStyle;
+  miniature?: boolean;
+  xOffsetPx?: number;
   tiedFromPrev: boolean;
   tiedToNext: boolean;
 }
@@ -75,6 +98,11 @@ export interface EngravedChord {
   durationType: NoteDurationType;
   dotted: boolean;
   triplet: boolean;
+  tupletCount?: number;
+  tupletDir?: StemDirection;
+  voiceIndex?: number;
+  hideStem?: boolean;
+  beamMode?: "auto" | "beamOn" | "breakBeam";
   notes: EngravedNotehead[];
   /** Computed x coordinate within the measure (0..measureWidth) */
   x: number;
@@ -91,10 +119,20 @@ export interface EngravedRest {
   durationType: NoteDurationType;
   dotted: boolean;
   wholeBar: boolean;
+  voiceIndex?: number;
+  /** Optional vertical shift in half-spaces for multi-voice rest separation */
+  staffPosOffset?: number;
   x: number;
 }
 
 export type EngravedItem = EngravedChord | EngravedRest;
+
+export interface EngravedTupletBracket {
+  count: number;
+  startItemIdx: number;
+  endItemIdx: number;
+  dir: 1 | -1;
+}
 
 export interface EngravedBeamGroup {
   id: number;
@@ -105,6 +143,7 @@ export interface EngravedBeamGroup {
   /** Beam line endpoints in staffPos units (0 = bottom line, 8 = top line) */
   startStaffPos: number;
   endStaffPos: number;
+  tupletCount?: number;
 }
 
 export interface EngravedSymbol {
@@ -119,6 +158,8 @@ export interface EngravedSymbol {
   endMeasureIndex: number;
   xInMeasure: number;
   endXInEndMeasure: number;
+  xOffsetPx?: number;
+  yOffsetPx?: number;
 }
 
 export interface EngravedMeasure {
@@ -138,6 +179,7 @@ export interface EngravedMeasure {
     {
       items: EngravedItem[];
       beams: EngravedBeamGroup[];
+      tuplets?: EngravedTupletBracket[];
     }
   >;
   symbols: EngravedSymbol[];
@@ -562,6 +604,81 @@ function buildMeasureSpans(
   return out;
 }
 
+const LETTER_TO_SEMITONE = [0, 2, 4, 5, 7, 9, 11];
+
+/** Map SUP16.RSC notehead index (0..13) to our SVG headStyle. */
+function mapNotatorNotehead(idx: number): NoteheadStyle {
+  switch (idx) {
+    case 0:
+      return "normal";
+    case 1:
+    case 2:
+      return "x";
+    case 3:
+    case 4:
+      return "diamond";
+    case 5:
+    case 6:
+      return "triangle";
+    case 7:
+    case 8:
+      return "slash";
+    case 9:
+    case 10:
+      return "square";
+    case 11:
+    case 12:
+      return "cross";
+    case 13:
+      return "none";
+    default:
+      return "normal";
+  }
+}
+
+/**
+ * Spell a MIDI pitch with an optional explicit Notator enharmonic shift
+ * (`-2` = double flat, `-1` = flat, `0` = natural, `+1` = sharp, `+2` = double sharp).
+ */
+function spellPitch(
+  midi: number,
+  spellTable: [number, -1 | 0 | 1][],
+  explicitAlter?: number | null,
+): { diatonicStep: number; letter: number; alter: number } {
+  const pc = ((midi % 12) + 12) % 12;
+  const baseOct = Math.floor(midi / 12) - 1;
+  if (explicitAlter != null && explicitAlter >= -2 && explicitAlter <= 2) {
+    const targetNaturalPc = ((pc - explicitAlter) % 12 + 12) % 12;
+    const letterIdx = LETTER_TO_SEMITONE.indexOf(targetNaturalPc);
+    if (letterIdx >= 0) {
+      // Adjust octave if crossing C/B boundary (e.g., B#3 = C4, Cb4 = B3)
+      let oct = baseOct;
+      const reconstructed = (oct + 1) * 12 + LETTER_TO_SEMITONE[letterIdx] + explicitAlter;
+      if (reconstructed - midi >= 6) oct -= 1;
+      else if (midi - reconstructed >= 6) oct += 1;
+      return {
+        diatonicStep: (oct - 4) * 7 + letterIdx,
+        letter: letterIdx,
+        alter: explicitAlter,
+      };
+    }
+  }
+  const [letter, alter] = spellTable[pc];
+  return {
+    diatonicStep: (baseOct - 4) * 7 + letter,
+    letter,
+    alter,
+  };
+}
+
+function alterToAccidental(alter: number): AccidentalKind {
+  if (alter >= 2) return "doubleSharp";
+  if (alter === 1) return "sharp";
+  if (alter === -1) return "flat";
+  if (alter <= -2) return "doubleFlat";
+  return "natural";
+}
+
 // ─── Main Engraving Entry Point ─────────────────────────────────────────────
 
 export function engraveTrack(
@@ -570,12 +687,41 @@ export function engraveTrack(
   totalTicks: number,
   fallbackTicksPerMeasure: number,
   options: ScoreOptions,
+  meta?: TrackScoreMetadata | null,
 ): EngravedTrackScore {
   const rawNotes = extractRawNotes(track, track.trackIndex);
+
+  // Attach per-note MIDI channel & SUP16.RSC SingleNoteAttributes when metadata is provided
+  if (meta && meta.notes.length > 0) {
+    const buckets = new Map<string, typeof meta.notes>();
+    for (const mn of meta.notes) {
+      const k = `${mn.tick}:${mn.pitch}`;
+      const list = buckets.get(k) ?? [];
+      list.push(mn);
+      buckets.set(k, list);
+    }
+    for (const rn of rawNotes) {
+      const exact = buckets.get(`${rn.start}:${rn.pitch}`);
+      const matched = exact?.shift();
+      if (matched) {
+        rn.channel = matched.channel;
+        rn.attrs = matched.attrs;
+      }
+    }
+  }
+
+  const staffStyle = meta?.staffStyle ?? null;
   const grid = Math.max(24, options.displayQuantize || 48);
 
-  // Quantize note starts/ends to display grid
+  // Quantize note starts/ends to display grid (preserve exact ticks for explicit N-tuplets!)
   const quantized: RawScoreNote[] = rawNotes.map((n) => {
+    if (n.attrs?.ntupletEnabled && n.attrs.ntupletCount >= 2) {
+      return {
+        ...n,
+        start: Math.max(0, n.start),
+        end: Math.max(n.start + 16, n.end),
+      };
+    }
     const qStart = Math.max(0, Math.round(n.start / grid) * grid);
     const rawLen = Math.max(grid, n.end - n.start);
     const qLen = Math.max(grid, Math.round(rawLen / grid) * grid);
@@ -589,7 +735,19 @@ export function engraveTrack(
   const lastNoteEnd = quantized.reduce((m, n) => Math.max(m, n.end), 0);
   const effectiveTotalTicks = Math.max(totalTicks, lastNoteEnd);
 
-  const resolvedMode = resolveStaffMode(options.staffMode, track, quantized);
+  let resolvedMode: ResolvedStaffMode;
+  if (options.staffMode !== "auto") {
+    resolvedMode = options.staffMode;
+  } else if (staffStyle?.drumStaff) {
+    resolvedMode = "drums";
+  } else if (staffStyle?.splitEnabled) {
+    resolvedMode = "grand";
+  } else {
+    resolvedMode = resolveStaffMode(options.staffMode, track, quantized);
+  }
+  const splitPoint = staffStyle?.splitEnabled
+    ? Math.max(24, Math.min(96, staffStyle.splitPointMidi))
+    : 60;
   const staffIds: StaffId[] =
     resolvedMode === "grand"
       ? ["treble", "bass"]
@@ -597,11 +755,26 @@ export function engraveTrack(
         ? ["drums"]
         : [resolvedMode];
 
-  // Key signature: explicit override -> embedded Key Change symbol -> auto-detect
+  // Key signature: explicit override -> TrackStaffStyle upperKey (`0=Cb/-7 .. 7=C/0 .. 14=C#/+7`) -> embedded Key symbol -> auto-detect
   let keyFifths = 0;
   if (resolvedMode !== "drums") {
     if (options.keyFifths !== null) {
       keyFifths = Math.max(-7, Math.min(7, options.keyFifths));
+    } else if (staffStyle) {
+      const styleFifths = Math.max(-7, Math.min(7, staffStyle.upperKey - 7));
+      if (styleFifths !== 0) {
+        keyFifths = styleFifths;
+      } else {
+        const keySym = track.symbols.find(
+          (s) => s.subtype === 82 || s.subtype === 83,
+        );
+        if (keySym) {
+          const v = keySym.value > 127 ? keySym.value - 256 : keySym.value;
+          keyFifths = Math.max(-7, Math.min(7, v));
+        } else {
+          keyFifths = 0;
+        }
+      }
     } else {
       const keySym = track.symbols.find(
         (s) => s.subtype === 82 || s.subtype === 83,
@@ -625,10 +798,20 @@ export function engraveTrack(
     fallbackTicksPerMeasure,
   );
 
+  // Determine active polyphonic voice configurations (CR3.RSC Tree 9: Voice 1 bit 7 = polyphonic mode master switch)
+  const allVoices =
+    staffStyle?.voices.map((v, idx) => ({ ...v, idx })) ?? [];
+  const enabledVoices = allVoices.filter((v) => v.enabled);
+  const isPolyphonic = Boolean(
+    staffStyle?.voices[0]?.enabled || enabledVoices.length >= 2,
+  );
+  const globalShowRests = staffStyle ? staffStyle.showRests : true;
+
   // Slice quantized notes across measure boundaries
   interface MeasureNoteSlice {
     id: string;
     pitch: number;
+    displayPitch: number;
     velocity: number;
     startInBar: number;
     endInBar: number;
@@ -636,18 +819,38 @@ export function engraveTrack(
     tiedFromPrev: boolean;
     tiedToNext: boolean;
     staff: StaffId;
+    voiceIndex: number;
+    attrs?: SingleNoteAttributes;
   }
 
   const slicesByMeasure: MeasureNoteSlice[][] = spans.map(() => []);
   for (const note of quantized) {
     const staff: StaffId =
       resolvedMode === "grand"
-        ? note.pitch >= 60
+        ? note.pitch >= splitPoint
           ? "treble"
           : "bass"
         : resolvedMode === "drums"
           ? "drums"
           : resolvedMode;
+
+    // Assign polyphonic voice index by 0-based MIDI channel match (Notator CR3.RSC Tree 9)
+    let voiceIndex = 0;
+    if (isPolyphonic && allVoices.length > 0) {
+      const noteCh0 = (note.channel ?? track.channel) & 0x0f;
+      const exactEnabled = enabledVoices.find((v) => v.channel === noteCh0);
+      const exactAny = allVoices.find((v) => v.channel === noteCh0);
+      voiceIndex = (exactEnabled ?? exactAny ?? enabledVoices[0] ?? allVoices[0]).idx;
+    }
+
+    // Apply upper/lower display transpose from TrackStaffStyle
+    const dispTranspose =
+      staff === "bass"
+        ? (staffStyle?.lowerTranspose ?? 0)
+        : staff === "treble"
+          ? (staffStyle?.upperTranspose ?? 0)
+          : 0;
+    const displayPitch = Math.max(0, Math.min(127, note.pitch + dispTranspose));
 
     for (let m = 0; m < spans.length; m++) {
       const sp = spans[m];
@@ -662,6 +865,7 @@ export function engraveTrack(
       slicesByMeasure[m].push({
         id: `${note.id}-m${m}`,
         pitch: note.pitch,
+        displayPitch,
         velocity: note.velocity,
         startInBar: segStart - sp.startTick,
         endInBar: segEnd - sp.startTick,
@@ -669,6 +873,8 @@ export function engraveTrack(
         tiedFromPrev: note.start < sp.startTick,
         tiedToNext: note.end > barEnd,
         staff,
+        voiceIndex,
+        attrs: note.attrs,
       });
     }
   }
@@ -701,11 +907,15 @@ export function engraveTrack(
 
     const staves: Record<
       StaffId,
-      { items: EngravedItem[]; beams: EngravedBeamGroup[] }
+      {
+        items: EngravedItem[];
+        beams: EngravedBeamGroup[];
+        tuplets?: EngravedTupletBracket[];
+      }
     > = {
-      treble: { items: [], beams: [] },
-      bass: { items: [], beams: [] },
-      drums: { items: [], beams: [] },
+      treble: { items: [], beams: [], tuplets: [] },
+      bass: { items: [], beams: [], tuplets: [] },
+      drums: { items: [], beams: [], tuplets: [] },
     };
 
     for (const staff of staffIds) {
@@ -716,40 +926,268 @@ export function engraveTrack(
       // Bar-scoped accidental memory per diatonic step (C4 = 0)
       const activeAccidental = new Map<number, number>();
       const items: EngravedItem[] = [];
+      const beams: EngravedBeamGroup[] = [];
+      const tuplets: EngravedTupletBracket[] = [];
 
       if (staffSlices.length === 0) {
-        // Whole-bar centered rest
-        items.push({
-          kind: "rest",
-          tickInMeasure: 0,
-          absTick: sp.startTick,
-          durationTicks: sp.lengthTicks,
-          durationType: "whole",
-          dotted: false,
-          wholeBar: true,
-          x: contentStartX + contentW * 0.5,
-        });
-      } else {
-        // Group slices by startInBar into chords
-        const onsetMap = new Map<number, MeasureNoteSlice[]>();
-        for (const sl of staffSlices) {
-          const list = onsetMap.get(sl.startInBar) ?? [];
-          list.push(sl);
-          onsetMap.set(sl.startInBar, list);
+        if (globalShowRests) {
+          // Whole-bar centered rest
+          items.push({
+            kind: "rest",
+            tickInMeasure: 0,
+            absTick: sp.startTick,
+            durationTicks: sp.lengthTicks,
+            durationType: "whole",
+            dotted: false,
+            wholeBar: true,
+            x: contentStartX + contentW * 0.5,
+          });
         }
-        const onsets = [...onsetMap.keys()].sort((a, b) => a - b);
+      } else {
+        // Partition into independent voice streams when polyphonic mode is enabled
+        const activeVoiceList = isPolyphonic
+          ? allVoices.filter((v) =>
+              staffSlices.some((s) => s.voiceIndex === v.idx),
+            )
+          : [{ idx: 0, channel: 0, stemDir: "auto" as StemDirection, showRests: globalShowRests, enabled: true }];
+        const multiVoiceInBar = activeVoiceList.length >= 2;
 
-        let curTick = 0;
+        for (let vi = 0; vi < activeVoiceList.length; vi++) {
+          const voiceCfg = activeVoiceList[vi];
+          const vSlices = isPolyphonic
+            ? staffSlices.filter((s) => s.voiceIndex === voiceCfg.idx)
+            : staffSlices;
+          if (vSlices.length === 0) continue;
 
-        for (let oi = 0; oi < onsets.length; oi++) {
-          const onset = onsets[oi];
-          const nextOnset =
-            oi + 1 < onsets.length ? onsets[oi + 1] : sp.lengthTicks;
+          const voiceShowRests = globalShowRests && voiceCfg.showRests;
+          const restShift = multiVoiceInBar ? (vi % 2 === 0 ? 3 : -3) : 0;
+          const voiceStartItemIdx = items.length;
 
-          // Fill leading/intermediate gap with rests
-          if (onset > curTick) {
+          const onsetMap = new Map<number, MeasureNoteSlice[]>();
+          for (const sl of vSlices) {
+            const list = onsetMap.get(sl.startInBar) ?? [];
+            list.push(sl);
+            onsetMap.set(sl.startInBar, list);
+          }
+          const onsets = [...onsetMap.keys()].sort((a, b) => a - b);
+
+          let curTick = 0;
+
+          for (let oi = 0; oi < onsets.length; oi++) {
+            const onset = onsets[oi];
+            const nextOnset =
+              oi + 1 < onsets.length ? onsets[oi + 1] : sp.lengthTicks;
+
+            // Fill leading/intermediate gap with rests
+            if (voiceShowRests && onset > curTick + 12) {
+              let rTick = curTick;
+              for (const atom of decomposeDuration(onset - curTick, true, 4)) {
+                items.push({
+                  kind: "rest",
+                  tickInMeasure: rTick,
+                  absTick: sp.startTick + rTick,
+                  durationTicks: atom.ticks,
+                  durationType: atom.type,
+                  dotted: atom.dotted,
+                  wholeBar: false,
+                  voiceIndex: voiceCfg.idx,
+                  staffPosOffset: restShift,
+                  x: contentStartX + (rTick / sp.lengthTicks) * contentW,
+                });
+                rTick += atom.ticks;
+              }
+            }
+
+            const chordSlices = onsetMap.get(onset)!;
+            const rawChordEnd = Math.max(...chordSlices.map((s) => s.endInBar));
+            const cappedDur = Math.max(
+              24,
+              Math.min(rawChordEnd, nextOnset) - onset,
+            );
+            const firstAttrs = chordSlices.find((s) => s.attrs)?.attrs;
+            const explicitTuplet =
+              firstAttrs?.ntupletEnabled && firstAttrs.ntupletCount >= 2
+                ? firstAttrs.ntupletCount
+                : undefined;
+
+            // For explicit N-tuplets, use single atom matching base duration when possible
+            let atoms: RhythmAtom[];
+            if (explicitTuplet) {
+              const baseMap: NoteDurationType[] = [
+                "quarter",
+                "eighth",
+                "sixteenth",
+                "thirtysecond",
+                "thirtysecond",
+                "half",
+                "whole",
+              ];
+              const baseType =
+                baseMap[firstAttrs?.ntupletBaseDur ?? 1] ??
+                decomposeDuration(cappedDur, false, 1)[0].type;
+              atoms = [
+                {
+                  ticks: cappedDur,
+                  type: baseType,
+                  dotted: false,
+                  triplet: explicitTuplet === 3,
+                },
+              ];
+            } else {
+              atoms = decomposeDuration(cappedDur, false, 3);
+            }
+
+            let atomTick = onset;
+            for (let ai = 0; ai < atoms.length; ai++) {
+              const atom = atoms[ai];
+              const isFirst = ai === 0;
+              const isLast = ai === atoms.length - 1;
+
+              const heads: EngravedNotehead[] = [];
+              for (const sl of chordSlices) {
+                const na = sl.attrs;
+                if (staff === "drums") {
+                  const dm = mapDrumPitch(sl.displayPitch);
+                  heads.push({
+                    id: `${sl.id}-a${ai}`,
+                    pitch: sl.pitch,
+                    velocity: sl.velocity,
+                    diatonicStep: dm.staffPos,
+                    staffPos: dm.staffPos,
+                    accidental: null,
+                    chordOffset: 0,
+                    headStyle:
+                      na && na.notehead > 0
+                        ? mapNotatorNotehead(na.notehead)
+                        : dm.headStyle,
+                    miniature: na?.miniatureSize,
+                    xOffsetPx: na?.xOffset ? na.xOffset * 1.4 : undefined,
+                    tiedFromPrev: isFirst ? sl.tiedFromPrev : true,
+                    tiedToNext: isLast ? sl.tiedToNext : true,
+                  });
+                } else {
+                  const spelled = spellPitch(
+                    sl.displayPitch,
+                    spellTable,
+                    na?.enharmonicShift,
+                  );
+                  const staffPos = diatonicToStaffPos(
+                    spelled.diatonicStep,
+                    staff,
+                  );
+
+                  let accidental: AccidentalKind = null;
+                  const prevAlt = activeAccidental.has(spelled.diatonicStep)
+                    ? activeAccidental.get(spelled.diatonicStep)!
+                    : keyAlts[spelled.letter];
+                  if (
+                    isFirst &&
+                    !sl.tiedFromPrev &&
+                    (spelled.alter !== prevAlt ||
+                      na?.courtesyFlag ||
+                      na?.enharmonicShift != null)
+                  ) {
+                    accidental = alterToAccidental(spelled.alter);
+                    activeAccidental.set(spelled.diatonicStep, spelled.alter);
+                  }
+
+                  heads.push({
+                    id: `${sl.id}-a${ai}`,
+                    pitch: sl.pitch,
+                    velocity: sl.velocity,
+                    diatonicStep: spelled.diatonicStep,
+                    staffPos,
+                    accidental,
+                    courtesyAccidental: !!na?.courtesyFlag,
+                    chordOffset: 0,
+                    headStyle:
+                      na && na.notehead > 0
+                        ? mapNotatorNotehead(na.notehead)
+                        : "normal",
+                    miniature: na?.miniatureSize,
+                    xOffsetPx: na?.xOffset ? na.xOffset * 1.4 : undefined,
+                    tiedFromPrev: isFirst ? sl.tiedFromPrev : true,
+                    tiedToNext: isLast ? sl.tiedToNext : true,
+                  });
+                }
+              }
+
+              heads.sort((a, b) => a.staffPos - b.staffPos);
+              const deduped: EngravedNotehead[] = [];
+              for (const h of heads) {
+                if (
+                  deduped.length === 0 ||
+                  deduped[deduped.length - 1].pitch !== h.pitch
+                ) {
+                  deduped.push(h);
+                }
+              }
+
+              for (let hi = 1; hi < deduped.length; hi++) {
+                if (
+                  deduped[hi].staffPos - deduped[hi - 1].staffPos <= 1 &&
+                  deduped[hi - 1].chordOffset === 0
+                ) {
+                  deduped[hi].chordOffset = 1;
+                }
+              }
+
+              const avgPos =
+                deduped.reduce((s, h) => s + h.staffPos, 0) /
+                Math.max(1, deduped.length);
+              const preferredDir: StemDirection =
+                firstAttrs && firstAttrs.stemDir !== "auto"
+                  ? firstAttrs.stemDir
+                  : voiceCfg.stemDir !== "auto"
+                    ? voiceCfg.stemDir
+                    : multiVoiceInBar
+                      ? vi % 2 === 0
+                        ? "up"
+                        : "down"
+                      : "auto";
+              const hideStem = preferredDir === "hide";
+              const stemDir: 1 | -1 =
+                preferredDir === "up"
+                  ? 1
+                  : preferredDir === "down"
+                    ? -1
+                    : staff === "drums"
+                      ? 1
+                      : avgPos < 4
+                        ? 1
+                        : -1;
+
+              items.push({
+                kind: "chord",
+                tickInMeasure: atomTick,
+                absTick: sp.startTick + atomTick,
+                durationTicks: atom.ticks,
+                durationType: atom.type,
+                dotted: atom.dotted,
+                triplet: atom.triplet,
+                tupletCount: explicitTuplet ?? (atom.triplet ? 3 : undefined),
+                tupletDir: firstAttrs?.ntupletDir,
+                voiceIndex: voiceCfg.idx,
+                hideStem,
+                beamMode: firstAttrs?.beamMode,
+                notes: deduped,
+                x: contentStartX + (atomTick / sp.lengthTicks) * contentW,
+                stemDir,
+                beamGroupId: -1,
+              });
+              atomTick += atom.ticks;
+            }
+
+            curTick = Math.max(curTick, atomTick);
+          }
+
+          if (voiceShowRests && curTick < sp.lengthTicks - 12) {
             let rTick = curTick;
-            for (const atom of decomposeDuration(onset - curTick, true, 4)) {
+            for (const atom of decomposeDuration(
+              sp.lengthTicks - curTick,
+              true,
+              4,
+            )) {
               items.push({
                 kind: "rest",
                 tickInMeasure: rTick,
@@ -758,170 +1196,114 @@ export function engraveTrack(
                 durationType: atom.type,
                 dotted: atom.dotted,
                 wholeBar: false,
+                voiceIndex: voiceCfg.idx,
+                staffPosOffset: restShift,
                 x: contentStartX + (rTick / sp.lengthTicks) * contentW,
               });
               rTick += atom.ticks;
             }
           }
 
-          const chordSlices = onsetMap.get(onset)!;
-          // Visual chord duration capped cleanly at next onset (for crisp single-voice engraving)
-          const rawChordEnd = Math.max(...chordSlices.map((s) => s.endInBar));
-          const cappedDur = Math.max(
-            24,
-            Math.min(rawChordEnd, nextOnset) - onset,
+          // Compute beat-aware slanted beam groups per voice
+          const isCompound = sp.denominator === 8 && sp.numerator % 3 === 0;
+          const beamSpanTicks = isCompound ? 288 : 192;
+          const forcedDir: 1 | -1 | undefined =
+            voiceCfg.stemDir === "up"
+              ? 1
+              : voiceCfg.stemDir === "down"
+                ? -1
+                : multiVoiceInBar
+                  ? vi % 2 === 0
+                    ? 1
+                    : -1
+                  : undefined;
+          const voiceBeams = computeBeamGroups(
+            items,
+            beamSpanTicks,
+            staff,
+            voiceStartItemIdx,
+            items.length,
+            beams.length,
+            forcedDir,
           );
-          const atoms = decomposeDuration(cappedDur, false, 3);
+          beams.push(...voiceBeams);
 
-          let atomTick = onset;
-          for (let ai = 0; ai < atoms.length; ai++) {
-            const atom = atoms[ai];
-            const isFirst = ai === 0;
-            const isLast = ai === atoms.length - 1;
-
-            // Build noteheads for this chord atom
-            const heads: EngravedNotehead[] = [];
-            for (const sl of chordSlices) {
-              if (staff === "drums") {
-                const dm = mapDrumPitch(sl.pitch);
-                heads.push({
-                  id: `${sl.id}-a${ai}`,
-                  pitch: sl.pitch,
-                  velocity: sl.velocity,
-                  diatonicStep: dm.staffPos,
-                  staffPos: dm.staffPos,
-                  accidental: null,
-                  chordOffset: 0,
-                  headStyle: dm.headStyle,
-                  tiedFromPrev: isFirst ? sl.tiedFromPrev : true,
-                  tiedToNext: isLast ? sl.tiedToNext : true,
-                });
-              } else {
-                const pc = ((sl.pitch % 12) + 12) % 12;
-                const octave = Math.floor(sl.pitch / 12) - 1; // MIDI 60 = C4
-                const [letter, alter] = spellTable[pc];
-                const diatonicStep = (octave - 4) * 7 + letter;
-                const staffPos = diatonicToStaffPos(diatonicStep, staff);
-
-                // Bar-scoped accidental calculation (suppress on continuation of tied note)
-                let accidental: AccidentalKind = null;
-                const prevAlt = activeAccidental.has(diatonicStep)
-                  ? activeAccidental.get(diatonicStep)!
-                  : keyAlts[letter];
-                if (isFirst && !sl.tiedFromPrev && alter !== prevAlt) {
-                  accidental =
-                    alter === 1 ? "sharp" : alter === -1 ? "flat" : "natural";
-                  activeAccidental.set(diatonicStep, alter);
-                }
-
-                heads.push({
-                  id: `${sl.id}-a${ai}`,
-                  pitch: sl.pitch,
-                  velocity: sl.velocity,
-                  diatonicStep,
-                  staffPos,
-                  accidental,
-                  chordOffset: 0,
-                  headStyle: "normal",
-                  tiedFromPrev: isFirst ? sl.tiedFromPrev : true,
-                  tiedToNext: isLast ? sl.tiedToNext : true,
+          // Collect explicit N-tuplet brackets (2..15) for this voice
+          let runStart = -1;
+          let runCount = 0;
+          let runDir: 1 | -1 = 1;
+          const flushTuplet = (endIdx: number) => {
+            if (runStart >= 0 && endIdx >= runStart && runCount >= 2) {
+              // Skip bracket if the entire tuplet already shares one beam (beam renders the number)
+              const startChord = items[runStart] as EngravedChord;
+              const endChord = items[endIdx] as EngravedChord;
+              const sameBeam =
+                startChord.beamGroupId >= 0 &&
+                startChord.beamGroupId === endChord.beamGroupId;
+              if (!sameBeam) {
+                tuplets.push({
+                  count: runCount,
+                  startItemIdx: runStart,
+                  endItemIdx: endIdx,
+                  dir: runDir,
                 });
               }
             }
-
-            // Sort noteheads low -> high and deduplicate identical pitches
-            heads.sort((a, b) => a.staffPos - b.staffPos);
-            const deduped: EngravedNotehead[] = [];
-            for (const h of heads) {
-              if (
-                deduped.length === 0 ||
-                deduped[deduped.length - 1].pitch !== h.pitch
-              ) {
-                deduped.push(h);
+            runStart = -1;
+            runCount = 0;
+          };
+          for (let idx = voiceStartItemIdx; idx < items.length; idx++) {
+            const it = items[idx];
+            if (it.kind === "chord" && it.tupletCount && it.tupletCount >= 2) {
+              if (runStart < 0 || it.tupletCount !== runCount) {
+                flushTuplet(idx - 1);
+                runStart = idx;
+                runCount = it.tupletCount;
+                runDir =
+                  it.tupletDir === "up"
+                    ? 1
+                    : it.tupletDir === "down"
+                      ? -1
+                      : it.stemDir;
               }
+            } else {
+              flushTuplet(idx - 1);
             }
-
-            // 2nd-interval collision avoidance (adjacent staffPos -> offset upper head)
-            for (let hi = 1; hi < deduped.length; hi++) {
-              if (
-                deduped[hi].staffPos - deduped[hi - 1].staffPos <= 1 &&
-                deduped[hi - 1].chordOffset === 0
-              ) {
-                deduped[hi].chordOffset = 1;
-              }
-            }
-
-            const avgPos =
-              deduped.reduce((s, h) => s + h.staffPos, 0) /
-              Math.max(1, deduped.length);
-            const stemDir: 1 | -1 =
-              staff === "drums" ? 1 : avgPos < 4 ? 1 : -1;
-
-            items.push({
-              kind: "chord",
-              tickInMeasure: atomTick,
-              absTick: sp.startTick + atomTick,
-              durationTicks: atom.ticks,
-              durationType: atom.type,
-              dotted: atom.dotted,
-              triplet: atom.triplet,
-              notes: deduped,
-              x: contentStartX + (atomTick / sp.lengthTicks) * contentW,
-              stemDir,
-              beamGroupId: -1,
-            });
-            atomTick += atom.ticks;
           }
-
-          curTick = Math.max(curTick, atomTick);
-        }
-
-        // Trailing rest to fill the bar
-        if (curTick < sp.lengthTicks - 12) {
-          let rTick = curTick;
-          for (const atom of decomposeDuration(
-            sp.lengthTicks - curTick,
-            true,
-            4,
-          )) {
-            items.push({
-              kind: "rest",
-              tickInMeasure: rTick,
-              absTick: sp.startTick + rTick,
-              durationTicks: atom.ticks,
-              durationType: atom.type,
-              dotted: atom.dotted,
-              wholeBar: false,
-              x: contentStartX + (rTick / sp.lengthTicks) * contentW,
-            });
-            rTick += atom.ticks;
-          }
+          flushTuplet(items.length - 1);
         }
       }
 
-      // Optical spacing pass: prevent dense 16th/32nd notes & accidentals from colliding
+      // Optical spacing pass grouped by tickInMeasure so simultaneous polyphonic voices stay aligned!
+      const uniqueTicks = [...new Set(items.map((it) => it.tickInMeasure))].sort(
+        (a, b) => a - b,
+      );
+      const tickX = new Map<number, number>();
+      let prevX = -Infinity;
+      let prevDotted = false;
       let rightMostX = contentStartX + contentW;
-      for (let i = 1; i < items.length; i++) {
-        const prev = items[i - 1];
-        const curr = items[i];
-        const currHasAcc =
-          curr.kind === "chord" &&
-          curr.notes.some((n) => n.accidental !== null);
-        const prevHasDot = prev.dotted;
-        const minGap = (currHasAcc ? 34 : 24) + (prevHasDot ? 6 : 0);
-        if (curr.x - prev.x < minGap) {
-          curr.x = prev.x + minGap;
+      for (const t of uniqueTicks) {
+        const atTick = items.filter((it) => it.tickInMeasure === t);
+        let x = atTick[0]?.x ?? contentStartX;
+        const hasAcc = atTick.some(
+          (it) =>
+            it.kind === "chord" && it.notes.some((n) => n.accidental !== null),
+        );
+        const minGap = (hasAcc ? 34 : 24) + (prevDotted ? 6 : 0);
+        if (prevX > -Infinity && x - prevX < minGap) {
+          x = prevX + minGap;
         }
-        if (curr.x + 18 > rightMostX) {
-          rightMostX = curr.x + 18;
-        }
+        tickX.set(t, x);
+        prevX = x;
+        prevDotted = atTick.some((it) => it.dotted);
+        if (x + 18 > rightMostX) rightMostX = x + 18;
+      }
+      for (const it of items) {
+        const alignedX = tickX.get(it.tickInMeasure);
+        if (alignedX !== undefined) it.x = alignedX;
       }
 
-      // Compute beat-aware slanted beam groups (supports compound 6/8, 9/8, 12/8!)
-      const isCompound = sp.denominator === 8 && sp.numerator % 3 === 0;
-      const beamSpanTicks = isCompound ? 288 : 192; // dotted quarter (3×8th) vs quarter (2×8th)
-      const beams = computeBeamGroups(items, beamSpanTicks, staff);
-      staves[staff] = { items, beams };
+      staves[staff] = { items, beams, tuplets };
       if (rightMostX + 12 > maxMeasureWidth) {
         maxMeasureWidth = Math.ceil(rightMostX + 12);
       }
@@ -984,6 +1366,10 @@ function computeBeamGroups(
   items: EngravedItem[],
   beamSpanTicks: number,
   staff: StaffId,
+  startIdx: number = 0,
+  endIdx: number = items.length,
+  idOffset: number = 0,
+  forcedStemDir?: 1 | -1,
 ): EngravedBeamGroup[] {
   const groups: EngravedBeamGroup[] = [];
   let current: number[] = [];
@@ -994,20 +1380,24 @@ function computeBeamGroups(
       current = [];
       return;
     }
-    const id = groups.length;
+    const id = idOffset + groups.length;
     const chords = current.map((idx) => items[idx] as EngravedChord);
     const allPos = chords.flatMap((c) => c.notes.map((n) => n.staffPos));
     const avg = allPos.reduce((a, b) => a + b, 0) / Math.max(1, allPos.length);
-    const stemDir: 1 | -1 = staff === "drums" ? 1 : avg < 4 ? 1 : -1;
+    const stemDir: 1 | -1 =
+      forcedStemDir ?? (staff === "drums" ? 1 : avg < 4 ? 1 : -1);
 
     let maxBeam = 1;
+    let tupletCount: number | undefined;
     for (const c of chords) {
       c.stemDir = stemDir;
       c.beamGroupId = id;
       maxBeam = Math.max(maxBeam, beamLevelForDuration(c.durationType));
+      if (c.tupletCount && c.tupletCount >= 2) {
+        tupletCount = c.tupletCount;
+      }
     }
 
-    // Beam endpoints: anchor to first & last chord extremes, cap slope to ±3 half-spaces
     const first = chords[0];
     const last = chords[chords.length - 1];
     const firstAnchor =
@@ -1025,7 +1415,6 @@ function computeBeamGroups(
     let startPos = mid - clampedSlope / 2;
     let endPos = mid + clampedSlope / 2;
 
-    // Ensure every chord in the group has minimum clearance of 5 half-spaces to the beam
     const dx = Math.max(1, last.x - first.x);
     for (const c of chords) {
       const t = (c.x - first.x) / dx;
@@ -1054,15 +1443,27 @@ function computeBeamGroups(
       beamCount: maxBeam,
       startStaffPos: startPos,
       endStaffPos: endPos,
+      tupletCount,
     });
     current = [];
   };
 
-  for (let i = 0; i < items.length; i++) {
+  for (let i = startIdx; i < endIdx; i++) {
     const it = items[i];
-    if (it.kind === "chord" && beamLevelForDuration(it.durationType) > 0) {
+    if (
+      it.kind === "chord" &&
+      !it.hideStem &&
+      beamLevelForDuration(it.durationType) > 0
+    ) {
+      if (it.beamMode === "breakBeam") {
+        flush();
+      }
       const beat = Math.floor(it.tickInMeasure / beamSpanTicks);
-      if (current.length > 0 && beat !== currentBeat) {
+      if (
+        current.length > 0 &&
+        beat !== currentBeat &&
+        it.beamMode !== "beamOn"
+      ) {
         flush();
       }
       current.push(i);
@@ -1119,6 +1520,8 @@ function mapSymbolToMeasures(
     endMeasureIndex: end.mIdx,
     xInMeasure: start.xIn,
     endXInEndMeasure: end.xIn,
+    xOffsetPx: sym.xOffset ? sym.xOffset * 1.5 : undefined,
+    yOffsetPx: sym.yOffset ? sym.yOffset * 1.5 : undefined,
   };
 }
 

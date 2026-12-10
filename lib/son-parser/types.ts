@@ -923,6 +923,54 @@ export interface SysExStream {
   bytes: number[];
 }
 
+// ── Loop 12: Batch Score Metadata, Groove Design & MIDI Mixer ──
+
+export interface ScoreNoteMeta {
+  eventIndex: number;
+  tick: number;
+  pitch: number;
+  velocity: number;
+  channel: number;
+  attrs: SingleNoteAttributes;
+}
+
+export interface TrackScoreMetadata {
+  staffStyle?: TrackStaffStyle | null;
+  notes: ScoreNoteMeta[];
+}
+
+export interface UserGrooveEntry {
+  pattern: number;
+  track: number;
+  dynamic: number;
+  range: number;
+  strength: number;
+}
+
+export interface AdaptiveGrooveSet {
+  cand: number[];
+  len: number[];
+  weight: number[];
+  minHits: number[];
+  range: number[];
+  outQuant: number[];
+  bonus: number;
+  flag: number;
+  name: string;
+  tailByte: number;
+}
+
+export type MidiMixerEvent =
+  | { kind: "trackLoop" }
+  | { kind: "level"; index: number; level: number }
+  | { kind: "flag"; index: number; flagType: number; on: boolean };
+
+export interface TrackMidiMixerEvent {
+  eventIndex: number;
+  tick: number;
+  event: MidiMixerEvent;
+}
+
 /** Bar, beat and tick of a song position through the signature changes. */
 export function songPosition(
   signatures: SignatureChange[] | undefined,
