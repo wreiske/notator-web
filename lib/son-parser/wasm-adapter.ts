@@ -10,14 +10,29 @@
 
 import type {
   ArrangeEntryEdit,
+  ArrToPattOptions,
   ChannelConfig,
+  DrumMapData,
   EditedNote,
   EventChange,
   EventInfo,
+  FittimeState,
+  GlobalScoreParams,
+  InputHandling,
+  LoadPatReport,
+  MidiImportReport,
+  MidiMeaning,
+  MultiTransformOptions,
+  NoteAttrParams,
+  NotepadData,
   PlaySource,
   PlayTrack,
+  ProcessDataParams,
+  SegmentCopyOptions,
   SongData,
+  SongFlags,
   TempoChange,
+  TrackDisplayParams,
   TrackParams,
   Transport,
   UpgradeReport,
@@ -179,16 +194,142 @@ export interface SonDocument extends PlaySource {
   tempo(): number;
   /** Bring the song to the form Notator SL 3.21 gives it on load. */
   upgradeTo321(): UpgradeReport;
+  /** Notator 3.21 Track Undo: swaps Undo slot 2 back; returns restored slot or -1. */
+  undoTrack(): number;
+  /** Multi-Track Transform across patterns; returns number of tracks processed. */
+  transformMulti(
+    refPattern: number,
+    refTrack: number,
+    setIndex: number,
+    opts: MultiTransformOptions,
+  ): number;
+  /** Track Copy (0xB1): onOccupied 0=Cancel, 1=Exchange, 2=Merge. */
+  copyTrack321(
+    srcPattern: number,
+    srcTrack: number,
+    dstPattern: number,
+    dstTrack: number,
+    onOccupied?: number,
+  ): boolean;
+  swapTracks(
+    srcPattern: number,
+    srcTrack: number,
+    dstPattern: number,
+    dstTrack: number,
+  ): boolean;
+  mergeTracks(
+    srcPattern: number,
+    srcTrack: number,
+    dstPattern: number,
+    dstTrack: number,
+  ): boolean;
+  deleteTrackWithUndo(pattern: number, track: number): boolean;
+  segmentCopy(
+    srcPattern: number,
+    srcTrack: number,
+    dstPattern: number,
+    dstTrack: number,
+    opts: SegmentCopyOptions,
+  ): boolean;
+  multiSegmentCopy(
+    srcPattern: number,
+    dstPattern: number,
+    excludeMask: number,
+    opts: SegmentCopyOptions,
+  ): number;
+  arrangeCopy(opts: SegmentCopyOptions): boolean;
+  copyPattern(
+    srcPattern: number,
+    dstPattern: number,
+    tracks32?: boolean,
+    abortOnConflict?: boolean,
+  ): boolean;
+  arrToPatt(opts: ArrToPattOptions): number;
+  newPattern(pattern: number, upperHalf?: boolean): number;
+  newArrange(): boolean;
+  saveArr(): Uint8Array;
+  loadArr(data: Uint8Array, repair?: boolean): boolean;
+  saveSeq(pattern: number, track: number): Uint8Array;
+  loadSeq(pattern: number, track: number, data: Uint8Array): boolean;
+  savePat(pattern: number): Uint8Array;
+  loadPat(
+    pattern: number,
+    data: Uint8Array,
+    fileStem?: string,
+  ): LoadPatReport;
+  importMidi(pattern: number, smf: Uint8Array): MidiImportReport;
+  exportPatternMidi321(pattern: number): Uint8Array;
+  processData(
+    pattern: number,
+    track: number,
+    params: ProcessDataParams,
+  ): boolean;
+  normalizeTrack(
+    pattern: number,
+    track: number,
+    againstPattern?: number,
+    againstTrack?: number,
+  ): boolean;
+  processNoteAttributes(
+    pattern: number,
+    track: number,
+    params: NoteAttrParams,
+  ): boolean;
+  extractOneLine(
+    pattern: number,
+    track: number,
+    highPriority?: boolean,
+  ): number;
+  extractAllLines(
+    pattern: number,
+    track: number,
+    highPriority?: boolean,
+  ): Uint16Array;
+  linesToChannels(
+    pattern: number,
+    track: number,
+    highPriority?: boolean,
+  ): boolean;
+  notepad(): NotepadData | null;
+  setNotepad(lines: string[]): boolean;
+  universalMap(mapIndex: number): number[] | null;
+  setUniversalMap(mapIndex: number, values: Uint8Array | number[]): boolean;
+  /** 0=Invert, 1=Reverse, 2=Initialize, 3=Smooth, 4=SmoothPreserveExtrema */
+  editUniversalMap(mapIndex: number, op: number): boolean;
+  drumMap(): DrumMapData | null;
+  setDrumMap(map: DrumMapData): boolean;
+  midiMeaning(): MidiMeaning | null;
+  setMidiMeaning(mm: MidiMeaning): boolean;
+  inputHandling(): InputHandling | null;
+  setInputHandling(ih: InputHandling): boolean;
+  songFlags(): SongFlags;
+  setSongFlags(flags: SongFlags): void;
+  globalScoreParams(): GlobalScoreParams;
+  setGlobalScoreParams(params: GlobalScoreParams): void;
+  trackDisplayParams(pattern: number, track: number): TrackDisplayParams | null;
+  setTrackDisplayParams(
+    pattern: number,
+    track: number,
+    params: TrackDisplayParams,
+  ): boolean;
+  arrangeTransposeDisabledMask(port: number): number;
+  setArrangeTransposeDisabledMask(port: number, mask: number): void;
+  setHiRes1536(enable: boolean): boolean;
+  smpteFps(): number;
+  setSmpteFps(code: number): boolean;
+  fittimeComputeEndTick(state: FittimeState): FittimeState;
+  fittimeComputeTempo(state: FittimeState, editedSmpte: boolean): FittimeState;
+  fittimeInsertTempoEvent(
+    state: FittimeState,
+    pattern: number,
+    track: number,
+  ): FittimeState | null;
+  fittimeSetSongTempo(state: FittimeState): void;
   /** Release the WASM memory held by this document. */
   close(): void;
 }
 
-/** Parse .SON bytes into an editable document. Throws on invalid files. */
-export async function openSonDocument(
-  buffer: ArrayBuffer,
-): Promise<SonDocument> {
-  const mod = await loadWasm();
-  const doc = new mod.SonDocument(new Uint8Array(buffer));
+function wrapDoc(doc: InstanceType<WasmModule["SonDocument"]>): SonDocument {
   return {
     songData: () => doc.songData() as SongData,
     toBytes: () => doc.toBytes(),
@@ -292,8 +433,117 @@ export async function openSonDocument(
     setTempo: (bpm) => doc.setTempo(bpm),
     tempo: () => doc.tempo(),
     upgradeTo321: () => doc.upgradeTo321() as UpgradeReport,
+    undoTrack: () => doc.undoTrack(),
+    transformMulti: (refPattern, refTrack, setIndex, opts) =>
+      doc.transformMulti(refPattern, refTrack, setIndex, opts),
+    copyTrack321: (srcPattern, srcTrack, dstPattern, dstTrack, onOccupied = 0) =>
+      doc.copyTrack321(srcPattern, srcTrack, dstPattern, dstTrack, onOccupied),
+    swapTracks: (srcPattern, srcTrack, dstPattern, dstTrack) =>
+      doc.swapTracks(srcPattern, srcTrack, dstPattern, dstTrack),
+    mergeTracks: (srcPattern, srcTrack, dstPattern, dstTrack) =>
+      doc.mergeTracks(srcPattern, srcTrack, dstPattern, dstTrack),
+    deleteTrackWithUndo: (pattern, track) =>
+      doc.deleteTrackWithUndo(pattern, track),
+    segmentCopy: (srcPattern, srcTrack, dstPattern, dstTrack, opts) =>
+      doc.segmentCopy(srcPattern, srcTrack, dstPattern, dstTrack, opts),
+    multiSegmentCopy: (srcPattern, dstPattern, excludeMask, opts) =>
+      doc.multiSegmentCopy(srcPattern, dstPattern, excludeMask, opts),
+    arrangeCopy: (opts) => doc.arrangeCopy(opts),
+    copyPattern: (
+      srcPattern,
+      dstPattern,
+      tracks32 = false,
+      abortOnConflict = false,
+    ) => doc.copyPattern(srcPattern, dstPattern, tracks32, abortOnConflict),
+    arrToPatt: (opts) => doc.arrToPatt(opts),
+    newPattern: (pattern, upperHalf = false) =>
+      doc.newPattern(pattern, upperHalf),
+    newArrange: () => doc.newArrange(),
+    saveArr: () => doc.saveArr(),
+    loadArr: (data, repair = false) => doc.loadArr(data, repair),
+    saveSeq: (pattern, track) => doc.saveSeq(pattern, track),
+    loadSeq: (pattern, track, data) => doc.loadSeq(pattern, track, data),
+    savePat: (pattern) => doc.savePat(pattern),
+    loadPat: (pattern, data, fileStem) =>
+      doc.loadPat(pattern, data, fileStem) as LoadPatReport,
+    importMidi: (pattern, smf) =>
+      doc.importMidi(pattern, smf) as MidiImportReport,
+    exportPatternMidi321: (pattern) => doc.exportPatternMidi321(pattern),
+    processData: (pattern, track, params) =>
+      doc.processData(pattern, track, params),
+    normalizeTrack: (pattern, track, againstPattern, againstTrack) =>
+      doc.normalizeTrack(pattern, track, againstPattern, againstTrack),
+    processNoteAttributes: (pattern, track, params) =>
+      doc.processNoteAttributes(pattern, track, params),
+    extractOneLine: (pattern, track, highPriority = false) =>
+      doc.extractOneLine(pattern, track, highPriority),
+    extractAllLines: (pattern, track, highPriority = false) =>
+      doc.extractAllLines(pattern, track, highPriority),
+    linesToChannels: (pattern, track, highPriority = false) =>
+      doc.linesToChannels(pattern, track, highPriority),
+    notepad: () => doc.notepad() as NotepadData | null,
+    setNotepad: (lines) => doc.setNotepad(lines),
+    universalMap: (mapIndex) => doc.universalMap(mapIndex) as number[] | null,
+    setUniversalMap: (mapIndex, values) =>
+      doc.setUniversalMap(
+        mapIndex,
+        values instanceof Uint8Array ? values : new Uint8Array(values),
+      ),
+    editUniversalMap: (mapIndex, op) => doc.editUniversalMap(mapIndex, op),
+    drumMap: () => doc.drumMap() as DrumMapData | null,
+    setDrumMap: (map) => doc.setDrumMap(map),
+    midiMeaning: () => doc.midiMeaning() as MidiMeaning | null,
+    setMidiMeaning: (mm) => doc.setMidiMeaning(mm),
+    inputHandling: () => doc.inputHandling() as InputHandling | null,
+    setInputHandling: (ih) => doc.setInputHandling(ih),
+    songFlags: () => doc.songFlags() as SongFlags,
+    setSongFlags: (flags) => doc.setSongFlags(flags),
+    globalScoreParams: () => doc.globalScoreParams() as GlobalScoreParams,
+    setGlobalScoreParams: (params) => doc.setGlobalScoreParams(params),
+    trackDisplayParams: (pattern, track) =>
+      doc.trackDisplayParams(pattern, track) as TrackDisplayParams | null,
+    setTrackDisplayParams: (pattern, track, params) =>
+      doc.setTrackDisplayParams(pattern, track, params),
+    arrangeTransposeDisabledMask: (port) =>
+      doc.arrangeTransposeDisabledMask(port),
+    setArrangeTransposeDisabledMask: (port, mask) =>
+      doc.setArrangeTransposeDisabledMask(port, mask),
+    setHiRes1536: (enable) => doc.setHiRes1536(enable),
+    smpteFps: () => doc.smpteFps(),
+    setSmpteFps: (code) => doc.setSmpteFps(code),
+    fittimeComputeEndTick: (state) =>
+      doc.fittimeComputeEndTick(state) as FittimeState,
+    fittimeComputeTempo: (state, editedSmpte) =>
+      doc.fittimeComputeTempo(state, editedSmpte) as FittimeState,
+    fittimeInsertTempoEvent: (state, pattern, track) =>
+      doc.fittimeInsertTempoEvent(state, pattern, track) as FittimeState | null,
+    fittimeSetSongTempo: (state) => doc.fittimeSetSongTempo(state),
     close: () => doc.free(),
   };
+}
+
+/** Create a fresh Notator SL 3.21 empty song (`File -> New Song`). */
+export async function newSonDocument(): Promise<SonDocument> {
+  const mod = await loadWasm();
+  return wrapDoc(mod.SonDocument.newSong());
+}
+
+/** Parse .SON bytes into an editable document. Throws on invalid files. */
+export async function openSonDocument(
+  buffer: ArrayBuffer,
+): Promise<SonDocument> {
+  const mod = await loadWasm();
+  return wrapDoc(new mod.SonDocument(new Uint8Array(buffer)));
+}
+
+/** Convert a track delay in file ticks to 0.1 ms units (`C:0x38a4a`). */
+export async function delayTicksToTenthsMs(
+  ticks: number,
+  bpm100: number,
+  hiRes1536: boolean,
+): Promise<number> {
+  const mod = await loadWasm();
+  return mod.delayTicksToTenthsMs(ticks, bpm100, hiRes1536);
 }
 
 /** Parse a .SON file for playback only. */

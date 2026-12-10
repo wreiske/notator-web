@@ -11,6 +11,8 @@ use crate::quantize::{
 
 /// Parameters for `Process Data` (`C:0x4b92c`, 54 bytes).
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "wasm", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "wasm", serde(rename_all = "camelCase", default))]
 pub struct ProcessDataParams {
     /// Target MIDI channel (`1..=16`; `0` disables channel rewrite).
     pub channel: i16,
@@ -649,6 +651,8 @@ pub fn normalize_track(img: &mut SonImage, slot: u16, against: Option<u16>) -> b
 
 /// Filter mode for `Process Note Attributes` (`C:0x4bf42`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "wasm", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "wasm", serde(rename_all = "camelCase"))]
 pub enum AttrFilterMode {
     #[default]
     All = 0,
@@ -662,6 +666,8 @@ pub enum AttrFilterMode {
 /// Each of the 10 score note-attribute fields is `Option<...>` where `None`
 /// means disabled (`enable == 0`) and `Some(v)` means enabled (`enable == 1`).
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "wasm", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "wasm", serde(rename_all = "camelCase", default))]
 pub struct NoteAttrParams {
     // ── Filters ──────────────────────────────────────────────────────────
     pub channel_equal: Option<u8>,

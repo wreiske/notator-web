@@ -42,6 +42,7 @@ export interface ChannelConfig {
 
 export interface TrackConfig {
   filters: {
+    channelFilter?: boolean;
     noteFilter: boolean;
     aftertouchFilter: boolean;
     ccFilter: boolean;
@@ -61,6 +62,7 @@ export interface TrackConfig {
 /** Playback parameters stored in a track header (not applied to `events`). */
 export interface TrackParams {
   muted: boolean;
+  channelFilter?: boolean;
   eventFilter: number;
   channel: number;
   port: number;
@@ -378,6 +380,202 @@ export interface UpgradeReport {
   setupSizeBefore: number;
   setupVersionBefore: number;
   steps: string[];
+}
+
+export interface MultiTransformOptions {
+  fromPattern: number;
+  toPattern: number;
+  allChannels: boolean;
+  includeMuted: boolean;
+}
+
+export interface SegmentCopyOptions {
+  srcStart: number;
+  srcEnd: number;
+  dstStart: number;
+  repeats: number;
+  replace: boolean;
+}
+
+export interface ArrToPattOptions {
+  startTick: number;
+  endTick: number;
+  chain: number;
+  dstPat: number;
+  startTrk: number;
+  endTrk: number;
+  replaceExisting: boolean;
+  onChannelMismatch: "ignore" | "accept";
+}
+
+export interface LoadPatReport {
+  loadedSlots: number[];
+  skippedOccupied: number[];
+}
+
+export interface MidiImportReport {
+  format: number;
+  filePpqn: number;
+  importedSlots: number[];
+}
+
+export type QuantizeModeName =
+  | "musicalI"
+  | "musicalII"
+  | "capture"
+  | "onAndOff"
+  | "on"
+  | "all";
+
+export interface ProcessDataParams {
+  channel?: number;
+  quantizeIdx?: number;
+  transpose?: number;
+  velocityOff?: number;
+  compress?: number;
+  keyLowest?: number;
+  keyHighest?: number;
+  delay?: number;
+  rangeStart?: number;
+  rangeEnd?: number;
+  crescStart?: number;
+  crescEnd?: number;
+  enChannel?: boolean;
+  enQuantize?: boolean;
+  enTranspose?: boolean;
+  enVelocity?: boolean;
+  enCompress?: boolean;
+  enKeyRange?: boolean;
+  enDelay?: boolean;
+  enRange?: boolean;
+  enCrescendo?: boolean;
+  enSubtickReset?: boolean;
+  enGroove?: boolean;
+  groove?: number;
+  quantizeMode?: QuantizeModeName;
+}
+
+export type AttrFilterMode = "all" | "equal" | "inside" | "outside";
+
+export interface NoteAttrParams {
+  channelEqual?: number | null;
+  pitchMode?: AttrFilterMode;
+  pitchLo?: number;
+  pitchHi?: number;
+  pitchAnyOctave?: boolean;
+  velocityMode?: AttrFilterMode;
+  velocityLo?: number;
+  velocityHi?: number;
+  positionMode?: AttrFilterMode;
+  positionStart?: number;
+  positionEnd?: number;
+  lengthMode?: AttrFilterMode;
+  lengthLo?: number;
+  lengthHi?: number;
+  attr1Enharmonic?: number | null;
+  attr2Flag?: number | null;
+  attr3Mode?: number | null;
+  attr4Offset?: number | null;
+  attr5Flag?: number | null;
+  attr6Dir?: number | null;
+  attr7Stem?: number | null;
+  attr8Glyph?: number | null;
+  attr9Glyph?: number | null;
+  attr10Glyph?: number | null;
+}
+
+export interface NotepadData {
+  lines: string[];
+  autoOpen: boolean;
+}
+
+export interface DrumMapData {
+  outNote: number[];
+  attr: number[];
+  globalFlags: number;
+  names: string[];
+}
+
+export interface MidiMeaning {
+  velocityOffsets: number[];
+  gateValues: number[];
+  flags: number;
+  initSentinel: number;
+}
+
+export interface InputPortConfig {
+  filterMask: number;
+  param2: number;
+  param3: number;
+}
+
+export interface InputHandling {
+  ports: [InputPortConfig, InputPortConfig, InputPortConfig];
+  sysexThru: boolean;
+}
+
+export interface SongFlags {
+  tracks32PerPattern: boolean;
+  lengthTimeDisplay: boolean;
+  delayInMsDisplay: boolean;
+  flag32bBit3Inv: boolean;
+  flag32bBit4: boolean;
+  flag32bBit5: boolean;
+  flag32bBit6: boolean;
+  midiRemoteControl: boolean;
+  hiRes1536: boolean;
+  midiClockTxOff: boolean;
+  midiResetOnStop: boolean;
+  swapMouseButtons: boolean;
+  suppressActiveSensing: boolean;
+  displaySyncMode: number;
+  sysexThru: boolean;
+  flag32a: number;
+  captureFlag32c: number;
+  captureRange: number;
+  captureWeak: number;
+  slot7Flags1282: number;
+}
+
+export interface GlobalScoreParams {
+  scale: number;
+  nibbleA: number;
+  nibbleB: number;
+  nibbleC: number;
+  nibbleD: number;
+  layoutWords: [number, number];
+  flag0: boolean;
+  flag1: boolean;
+  flag4: boolean;
+  globalLong1: number;
+  globalLong2: number;
+}
+
+export interface TrackDisplayParams {
+  flag0bBit5: boolean;
+  drumMapNames: boolean;
+  raw1f: number;
+  staffMode: number;
+  flag20Bit6: boolean;
+  upperVoice: number;
+  flag23Bit7: boolean;
+  lowerVoice: number;
+  flag24Bit7: boolean;
+  raw25: number;
+  displayQuantize: number;
+  flags26Hi: number;
+  raw27: number;
+  upperTranspose: number;
+  lowerTranspose: number;
+  raw2a: number;
+  raw2b: number;
+}
+
+export interface FittimeState {
+  startTick: number;
+  endTick: number;
+  smpteSubframes: number;
+  tempo10000: number;
 }
 
 /** Bar, beat and tick of a song position through the signature changes. */

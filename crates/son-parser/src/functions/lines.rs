@@ -16,6 +16,8 @@ use crate::quantize::note_off_of;
 
 /// Note priority selected in the `Lines` alert (`2 = LOW`, `3 = HIGH`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "wasm", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "wasm", serde(rename_all = "camelCase"))]
 pub enum LinePriority {
     /// Lowest note at the same tick is extracted first (`*(N:0x1a11e) = 0`).
     Low = 2,

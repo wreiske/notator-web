@@ -445,6 +445,8 @@ pub fn tos_random_next(state: &mut u32) -> u32 {
 /// Parameters of the Multi-Track Transform dialog (`C:0x3284a`, 4-byte block
 /// at `C:0x46484`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "wasm", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "wasm", serde(rename_all = "camelCase"))]
 pub struct MultiTransformOptions {
     /// Inclusive first pattern (`0..=99`; dialog range `1..=99`).
     pub from_pattern: u8,

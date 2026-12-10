@@ -5,11 +5,35 @@
 //! `toBytes()`. Patterns are addressed by number (0-99), tracks 0-15.
 
 use crate::image::*;
+use crate::options;
 use crate::types::SongData;
 use crate::view::{self, EditedNote};
-use crate::{edit, play};
-use serde::Deserialize;
+use crate::{edit, file_ops, midi_export, midi_import, play};
+use serde::{Deserialize, Serialize};
 use wasm_bindgen::prelude::*;
+
+/// Convert a track delay in file ticks to tenths of a millisecond (`0.1 ms`
+/// units) exactly as Notator SL 3.21's `Delay in ms` UI displays it (`C:0x38a4a`).
+#[wasm_bindgen(js_name = delayTicksToTenthsMs)]
+pub fn delay_ticks_to_tenths_ms_wasm(ticks: i16, bpm_100: u16, hi_res_1536: bool) -> i32 {
+    options::delay_ticks_to_tenths_ms(ticks, bpm_100, hi_res_1536)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct JsNotepad {
+    lines: Vec<String>,
+    auto_open: bool,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct JsDrumMap {
+    out_note: Vec<u8>,
+    attr: Vec<u8>,
+    global_flags: u8,
+    names: Vec<String>,
+}
 
 fn to_js<T: serde::Serialize>(v: &T) -> Result<JsValue, JsError> {
     serde_wasm_bindgen::to_value(v).map_err(|e| JsError::new(&e.to_string()))
@@ -51,8 +75,39 @@ fn err(msg: &str) -> JsError {
     JsError::new(msg)
 }
 
+fn strip_undefined(v: JsValue) -> JsValue {
+    if v.is_null() || v.is_undefined() || !v.is_object() {
+        return v;
+    }
+    if js_sys::Array::is_array(&v) {
+        let arr = js_sys::Array::from(&v);
+        let out = js_sys::Array::new_with_length(arr.length());
+        for i in 0..arr.length() {
+            out.set(i, strip_undefined(arr.get(i)));
+        }
+        return out.into();
+    }
+    let proto = js_sys::Object::get_prototype_of(&v);
+    let plain_proto = js_sys::Object::get_prototype_of(&js_sys::Object::new());
+    if proto != plain_proto && !proto.is_null() {
+        return v;
+    }
+    let obj = js_sys::Object::from(v);
+    let out = js_sys::Object::new();
+    let entries = js_sys::Object::entries(&obj);
+    for i in 0..entries.length() {
+        let pair = js_sys::Array::from(&entries.get(i));
+        let key = pair.get(0);
+        let val = pair.get(1);
+        if !val.is_undefined() {
+            let _ = js_sys::Reflect::set(&out, &key, &strip_undefined(val));
+        }
+    }
+    out.into()
+}
+
 fn from_js<T: serde::de::DeserializeOwned>(v: JsValue) -> Result<T, JsError> {
-    serde_wasm_bindgen::from_value(v).map_err(|e| JsError::new(&e.to_string()))
+    serde_wasm_bindgen::from_value(strip_undefined(v)).map_err(|e| JsError::new(&e.to_string()))
 }
 
 use crate::edit::ArrangeEdit;
@@ -64,6 +119,16 @@ impl SonDocument {
     pub fn new(data: &[u8]) -> Result<SonDocument, JsError> {
         let image = SonImage::parse(data).map_err(|e| JsError::new(&e.to_string()))?;
         Ok(SonDocument { image, song: None, clipboard: None })
+    }
+
+    /// Create a fresh Notator SL 3.21 song (`File -> New Song`, `C:0x13bb2`).
+    #[wasm_bindgen(js_name = newSong)]
+    pub fn new_song() -> SonDocument {
+        SonDocument {
+            image: file_ops::new_song(),
+            song: None,
+            clipboard: None,
+        }
     }
 
     fn song(&mut self) -> &SongData {
@@ -315,34 +380,55 @@ impl SonDocument {
             }
             Ok(track_slot(p, t))
         };
-        self.song = None;
-        let img = &mut self.image;
-        Ok(match name {
-            "double-speed" => change_speed(img, slot, true),
-            "half-speed" => change_speed(img, slot, false),
-            "delete-short-notes" => delete_short_notes(img, slot, arg),
-            "force-legato" => force_legato(img, slot),
-            "overlap-correction" => overlap_correction(img, slot, arg != 0),
-            "cut-inside-locators" => locators::cut_inside_locators(img, slot),
-            "cut-outside-locators" => locators::cut_outside_locators(img, slot),
-            "reverse-inside-locators" => locators::reverse_inside_locators(img, slot),
-            // arg = destination track << 8 | MIDI channel 1-16.
-            "extract-channel" => {
-                let dst = self_slot(pattern, (arg >> 8) as u16)?;
-                channels::extract_channel(img, slot, dst, (arg & 0xFF) as u8)
+        let changed = {
+            let img = &mut self.image;
+            match name {
+                "double-speed" => change_speed(img, slot, true),
+                "half-speed" => change_speed(img, slot, false),
+                "delete-short-notes" => delete_short_notes(img, slot, arg),
+                "force-legato" => force_legato(img, slot),
+                "overlap-correction" => overlap_correction(img, slot, arg != 0),
+                "cut-inside-locators" => locators::cut_inside_locators(img, slot),
+                "cut-outside-locators" => locators::cut_outside_locators(img, slot),
+                "reverse-inside-locators" => locators::reverse_inside_locators(img, slot),
+                // arg = destination track << 8 | MIDI channel 1-16.
+                "extract-channel" => {
+                    let dst = self_slot(pattern, (arg >> 8) as u16)?;
+                    channels::extract_channel(img, slot, dst, (arg & 0xFF) as u8)
+                }
+                // arg != 0: skip tracks that are already in use instead of stopping.
+                "demix-channels" => channels::demix_channels(img, slot, arg != 0),
+                "mixdown" => channels::mixdown(img, slot),
+                "check-duplicated" => events::check_duplicated(img, slot),
+                // arg = transform set 0-10 stored in the song (the dialog's current set).
+                "delete-keep-events" => events::delete_keep_events(img, slot, arg as usize),
+                "transform" => events::transform(img, slot, arg as usize),
+                // These two act on every track of the pattern.
+                "cut-and-move-pattern" => locators::cut_and_move_pattern(img, pattern),
+                "insert-and-move-pattern" => locators::insert_and_move_pattern(img, pattern),
+                // Loop 1-5 additions:
+                "undo" => undo_track(img).is_some(),
+                "normalize" => process::normalize_track(img, slot, None),
+                "delete-track-undo" => copy::delete_track(img, slot),
+                "extract-one-line" => {
+                    let prio = if arg != 0 { lines::LinePriority::High } else { lines::LinePriority::Low };
+                    lines::extract_one_line(img, slot, prio).is_some()
+                }
+                "extract-all-lines" => {
+                    let prio = if arg != 0 { lines::LinePriority::High } else { lines::LinePriority::Low };
+                    !lines::extract_all_lines(img, slot, prio).is_empty()
+                }
+                "lines-to-channels" => {
+                    let prio = if arg != 0 { lines::LinePriority::High } else { lines::LinePriority::Low };
+                    lines::lines_to_channels(img, slot, prio)
+                }
+                _ => return Err(JsError::new(&format!("unknown track function {name}"))),
             }
-            // arg != 0: skip tracks that are already in use instead of stopping.
-            "demix-channels" => channels::demix_channels(img, slot, arg != 0),
-            "mixdown" => channels::mixdown(img, slot),
-            "check-duplicated" => events::check_duplicated(img, slot),
-            // arg = transform set 0-10 stored in the song (the dialog's current set).
-            "delete-keep-events" => events::delete_keep_events(img, slot, arg as usize),
-            "transform" => events::transform(img, slot, arg as usize),
-            // These two act on every track of the pattern.
-            "cut-and-move-pattern" => locators::cut_and_move_pattern(img, pattern),
-            "insert-and-move-pattern" => locators::insert_and_move_pattern(img, pattern),
-            _ => return Err(JsError::new(&format!("unknown track function {name}"))),
-        })
+        };
+        if changed {
+            self.song = None;
+        }
+        Ok(changed)
     }
 
     /// Humanize: move each note at random by up to `ticks` / 2 either way.
@@ -370,10 +456,11 @@ impl SonDocument {
         to_js(&crate::upgrade::upgrade(&mut self.image))
     }
 
-    /// Create a score symbol (P_USER subtype 58-75) at view tick `tick`.
+    /// Create a score symbol (P_USER subtype 56, 58-75, 80-85) at view tick `tick`.
     /// `value` is the lead data2 (variant, chord root, size, curvature),
-    /// `kind` the line kind (0-3, 3 = Repeat Ending) or Graphic Tempo
-    /// variant. Returns the event index, or -1 if it cannot be made.
+    /// `kind` the line kind (0-7: 0=Crescendo, 1=Decrescendo, 2=Line,
+    /// 3=Repeat Ending, 4-7=Arrow) or Graphic Tempo variant.
+    /// Returns the event index, or -1 if it cannot be made.
     #[wasm_bindgen(js_name = addSymbol)]
     #[allow(clippy::too_many_arguments)]
     pub fn add_symbol(&mut self, pattern: u16, track: u16, subtype: u8, tick: u32, value: u8, channel: u8, text: Option<String>, length_ticks: u32, kind: u8) -> Result<i32, JsError> {
@@ -552,5 +639,653 @@ impl SonDocument {
     pub fn set_channel_name(&mut self, port: u8, channel: u8, name: &str) {
         self.song = None;
         self.image.set_channel_name(port, channel, name);
+    }
+
+    // ── Loop 1: Undo & Multi-Track Transform ────────────────────────────
+
+    /// Notator 3.21 Track Undo (`0x8E`): swaps Undo slot 2 back into the track
+    /// recorded in header word `0x24`. Returns the restored slot, or -1 if none.
+    #[wasm_bindgen(js_name = undoTrack)]
+    pub fn undo_track(&mut self) -> i32 {
+        self.song = None;
+        crate::functions::undo_track(&mut self.image).map_or(-1, |s| s as i32)
+    }
+
+    /// Multi-Track Transform (`C:0x3284a`): apply stored transform set `set_index`
+    /// (`0..11`) across patterns matching `opts`. Returns number of tracks processed.
+    #[wasm_bindgen(js_name = transformMulti)]
+    pub fn transform_multi(
+        &mut self,
+        ref_pattern: u16,
+        ref_track: u16,
+        set_index: usize,
+        opts: JsValue,
+    ) -> Result<usize, JsError> {
+        let ref_slot = self.slot(ref_pattern, ref_track)?;
+        let opts: crate::functions::events::MultiTransformOptions = from_js(opts)?;
+        let set = crate::functions::events::transform_set(&self.image, set_index)
+            .ok_or_else(|| err("invalid transform set index"))?;
+        self.song = None;
+        Ok(crate::functions::events::transform_multi(&mut self.image, ref_slot, &set, opts))
+    }
+
+    // ── Loop 2: Copy Menu (0xB1-0xB6) & Arr-to-Patt ─────────────────────
+
+    /// Track Copy (`0xB1`): `on_occupied` = `0` Cancel, `1` Exchange, `2` Merge.
+    #[wasm_bindgen(js_name = copyTrack321)]
+    pub fn copy_track_321(
+        &mut self,
+        src_pattern: u16,
+        src_track: u16,
+        dst_pattern: u16,
+        dst_track: u16,
+        on_occupied: u8,
+    ) -> Result<bool, JsError> {
+        use crate::functions::copy::{copy_track, OccupiedAction};
+        let src = self.slot(src_pattern, src_track)?;
+        let dst = self.slot(dst_pattern, dst_track)?;
+        let action = match on_occupied {
+            0 => OccupiedAction::Cancel,
+            1 => OccupiedAction::Exchange,
+            2 => OccupiedAction::Merge,
+            _ => return Err(err("unknown occupied action")),
+        };
+        self.song = None;
+        Ok(copy_track(&mut self.image, src, dst, action))
+    }
+
+    /// Exchange (swap) two tracks in place (`C:0x1a99e`).
+    #[wasm_bindgen(js_name = swapTracks)]
+    pub fn swap_tracks(
+        &mut self,
+        src_pattern: u16,
+        src_track: u16,
+        dst_pattern: u16,
+        dst_track: u16,
+    ) -> Result<bool, JsError> {
+        let src = self.slot(src_pattern, src_track)?;
+        let dst = self.slot(dst_pattern, dst_track)?;
+        self.song = None;
+        Ok(crate::functions::copy::swap_tracks(&mut self.image, src, dst))
+    }
+
+    /// Merge `src` track into `dst` track (`C:0x2ea8a`).
+    #[wasm_bindgen(js_name = mergeTracks)]
+    pub fn merge_tracks(
+        &mut self,
+        src_pattern: u16,
+        src_track: u16,
+        dst_pattern: u16,
+        dst_track: u16,
+    ) -> Result<bool, JsError> {
+        let src = self.slot(src_pattern, src_track)?;
+        let dst = self.slot(dst_pattern, dst_track)?;
+        self.song = None;
+        Ok(crate::functions::copy::merge_tracks(&mut self.image, src, dst))
+    }
+
+    /// Delete a track with Notator 3.21 Undo (`trap #8 0x19` + `*Undo*  `).
+    #[wasm_bindgen(js_name = deleteTrackWithUndo)]
+    pub fn delete_track_with_undo(&mut self, pattern: u16, track: u16) -> Result<bool, JsError> {
+        let slot = self.slot(pattern, track)?;
+        self.song = None;
+        Ok(crate::functions::copy::delete_track(&mut self.image, slot))
+    }
+
+    /// Segment Copy (`0xB2`, `C:0x2e4ca`).
+    #[wasm_bindgen(js_name = segmentCopy)]
+    pub fn segment_copy(
+        &mut self,
+        src_pattern: u16,
+        src_track: u16,
+        dst_pattern: u16,
+        dst_track: u16,
+        opts: JsValue,
+    ) -> Result<bool, JsError> {
+        let src = self.slot(src_pattern, src_track)?;
+        let dst = self.slot(dst_pattern, dst_track)?;
+        let opts: crate::functions::copy::SegmentCopyOptions = from_js(opts)?;
+        self.song = None;
+        Ok(crate::functions::copy::segment_copy(&mut self.image, src, dst, opts))
+    }
+
+    /// Multi-Track Segment Copy (`0xB3`): returns number of tracks copied.
+    #[wasm_bindgen(js_name = multiSegmentCopy)]
+    pub fn multi_segment_copy(
+        &mut self,
+        src_pattern: u16,
+        dst_pattern: u16,
+        exclude_mask: u16,
+        opts: JsValue,
+    ) -> Result<usize, JsError> {
+        let opts: crate::functions::copy::SegmentCopyOptions = from_js(opts)?;
+        if src_pattern == 0
+            || dst_pattern == 0
+            || src_pattern >= PATTERN_COUNT
+            || dst_pattern >= PATTERN_COUNT
+        {
+            return Ok(0);
+        }
+        let n = crate::functions::copy::multi_segment_copy(
+            &mut self.image,
+            src_pattern as u8,
+            dst_pattern as u8,
+            exclude_mask,
+            opts,
+        );
+        if n > 0 {
+            self.song = None;
+        }
+        Ok(n)
+    }
+
+    /// Arrange Copy (`0xB5`).
+    #[wasm_bindgen(js_name = arrangeCopy)]
+    pub fn arrange_copy(&mut self, opts: JsValue) -> Result<bool, JsError> {
+        let opts: crate::functions::copy::SegmentCopyOptions = from_js(opts)?;
+        let changed = crate::functions::copy::arrange_copy(&mut self.image, opts);
+        if changed {
+            self.song = None;
+        }
+        Ok(changed)
+    }
+
+    /// Pattern Copy (`0xB4`, `C:0x2dcd6`).
+    #[wasm_bindgen(js_name = copyPattern)]
+    pub fn copy_pattern(
+        &mut self,
+        src_pattern: u16,
+        dst_pattern: u16,
+        tracks_32: bool,
+        abort_on_conflict: bool,
+    ) -> bool {
+        use crate::functions::copy::PatternConflict;
+        if src_pattern == 0
+            || dst_pattern == 0
+            || src_pattern >= PATTERN_COUNT
+            || dst_pattern >= PATTERN_COUNT
+        {
+            return false;
+        }
+        let conflict = if abort_on_conflict {
+            PatternConflict::Abort
+        } else {
+            PatternConflict::Skip
+        };
+        let changed = crate::functions::copy::copy_pattern(
+            &mut self.image,
+            src_pattern as u8,
+            dst_pattern as u8,
+            tracks_32,
+            conflict,
+        );
+        if changed {
+            self.song = None;
+        }
+        changed
+    }
+
+    /// Arr-to-Patt (`0xB6`, `C:0x324d0`): returns number of tracks flattened.
+    #[wasm_bindgen(js_name = arrToPatt)]
+    pub fn arr_to_patt(&mut self, opts: JsValue) -> Result<usize, JsError> {
+        let opts: crate::functions::copy::ArrToPattOptions = from_js(opts)?;
+        self.song = None;
+        Ok(crate::functions::copy::arr_to_patt(&mut self.image, opts))
+    }
+
+    // ── Loop 3: File Operations (.ARR/.SEQ/.PAT) & 3.21 MIDI I/O ────────
+
+    /// Clear one 16-track pattern half-page (`File -> New Pattern`, `C:0x15416`).
+    #[wasm_bindgen(js_name = newPattern)]
+    pub fn new_pattern(&mut self, pattern: u16, upper_half: bool) -> usize {
+        self.song = None;
+        file_ops::new_pattern(&mut self.image, pattern, upper_half)
+    }
+
+    /// Reset the Arrangement (`File -> New Arrange`, `C:0x14a40`).
+    #[wasm_bindgen(js_name = newArrange)]
+    pub fn new_arrange(&mut self) -> bool {
+        self.song = None;
+        file_ops::new_arrange(&mut self.image)
+    }
+
+    /// Save the Arrangement (Slot 3) as raw `.ARR` bytes (`C:0x18be2`).
+    #[wasm_bindgen(js_name = saveArr)]
+    pub fn save_arr(&self) -> Result<Vec<u8>, JsError> {
+        file_ops::save_arr(&self.image).map_err(|e| JsError::new(&e.to_string()))
+    }
+
+    /// Load a `.ARR` file into Slot 3 (`C:0x18bb2`).
+    #[wasm_bindgen(js_name = loadArr)]
+    pub fn load_arr(&mut self, data: &[u8], repair: bool) -> Result<bool, JsError> {
+        let ok = file_ops::load_arr(&mut self.image, data, repair)
+            .map_err(|e| JsError::new(&e.to_string()))?;
+        if ok {
+            self.song = None;
+        }
+        Ok(ok)
+    }
+
+    /// Save a single track as raw `.SEQ` bytes (`C:0x1921a`).
+    #[wasm_bindgen(js_name = saveSeq)]
+    pub fn save_seq(&self, pattern: u16, track: u16) -> Result<Vec<u8>, JsError> {
+        let slot = self.slot(pattern, track)?;
+        file_ops::save_seq(&self.image, slot).map_err(|e| JsError::new(&e.to_string()))
+    }
+
+    /// Load a `.SEQ` file into a pattern track (`C:0x19400`).
+    #[wasm_bindgen(js_name = loadSeq)]
+    pub fn load_seq(&mut self, pattern: u16, track: u16, data: &[u8]) -> Result<bool, JsError> {
+        let slot = self.slot(pattern, track)?;
+        let ok = file_ops::load_seq(&mut self.image, slot, data)
+            .map_err(|e| JsError::new(&e.to_string()))?;
+        if ok {
+            self.song = None;
+        }
+        Ok(ok)
+    }
+
+    /// Save a 16-track pattern as packed `.PAT` bytes (`C:0x1902e`).
+    #[wasm_bindgen(js_name = savePat)]
+    pub fn save_pat(&self, pattern: u16) -> Result<Vec<u8>, JsError> {
+        file_ops::save_pat(&self.image, pattern).map_err(|e| JsError::new(&e.to_string()))
+    }
+
+    /// Load a `.PAT` file into `pattern` (`C:0x18ece`). Returns a `LoadPatReport`.
+    #[wasm_bindgen(js_name = loadPat)]
+    pub fn load_pat(
+        &mut self,
+        pattern: u16,
+        data: &[u8],
+        file_stem: Option<String>,
+    ) -> Result<JsValue, JsError> {
+        let report = file_ops::load_pat(&mut self.image, pattern, data, file_stem.as_deref())
+            .map_err(|e| JsError::new(&e.to_string()))?;
+        self.song = None;
+        to_js(&report)
+    }
+
+    /// Import a Standard MIDI File (`.MID`, Format 0/1) into `pattern` matching 3.21 (`C:0x3f328`).
+    #[wasm_bindgen(js_name = importMidi)]
+    pub fn import_midi(&mut self, pattern: u16, smf: &[u8]) -> Result<JsValue, JsError> {
+        let report = midi_import::import_midi(&mut self.image, pattern, smf)
+            .map_err(|e| JsError::new(&e.to_string()))?;
+        self.song = None;
+        to_js(&report)
+    }
+
+    /// Export one pattern to Standard MIDI File bytes matching Notator SL 3.21 (`C:0x3ea8c`).
+    #[wasm_bindgen(js_name = exportPatternMidi321)]
+    pub fn export_pattern_midi_321(&self, pattern: u16) -> Result<Vec<u8>, JsError> {
+        midi_export::export_pattern_to_midi_321(&self.image, pattern)
+            .ok_or_else(|| err("pattern is empty or out of range"))
+    }
+
+    // ── Loop 4: Process Data, Normalize, Note Attributes & Lines ────────
+
+    /// `Functions -> Process Data` (`C:0x1a0e4`).
+    #[wasm_bindgen(js_name = processData)]
+    pub fn process_data(&mut self, pattern: u16, track: u16, params: JsValue) -> Result<bool, JsError> {
+        let slot = self.slot(pattern, track)?;
+        let params: crate::functions::process::ProcessDataParams = from_js(params)?;
+        self.song = None;
+        Ok(crate::functions::process::process_data(&mut self.image, slot, &params))
+    }
+
+    /// `Functions -> Normalize` (`C:0x19f0e`), optionally against a second track's header.
+    #[wasm_bindgen(js_name = normalizeTrack)]
+    pub fn normalize_track(
+        &mut self,
+        pattern: u16,
+        track: u16,
+        against_pattern: Option<u16>,
+        against_track: Option<u16>,
+    ) -> Result<bool, JsError> {
+        let slot = self.slot(pattern, track)?;
+        let against = match (against_pattern, against_track) {
+            (Some(p), Some(t)) => Some(self.slot(p, t)?),
+            (None, None) => None,
+            _ => return Err(err("specify both againstPattern and againstTrack, or neither")),
+        };
+        self.song = None;
+        Ok(crate::functions::process::normalize_track(&mut self.image, slot, against))
+    }
+
+    /// `Functions -> Process Note Attributes` (`C:0x3b092`).
+    #[wasm_bindgen(js_name = processNoteAttributes)]
+    pub fn process_note_attributes(
+        &mut self,
+        pattern: u16,
+        track: u16,
+        params: JsValue,
+    ) -> Result<bool, JsError> {
+        let slot = self.slot(pattern, track)?;
+        let params: crate::functions::process::NoteAttrParams = from_js(params)?;
+        self.song = None;
+        Ok(crate::functions::process::process_note_attributes(&mut self.image, slot, &params))
+    }
+
+    /// `Lines -> Extract One Line` (`0x43`): returns destination slot, or -1 if none.
+    #[wasm_bindgen(js_name = extractOneLine)]
+    pub fn extract_one_line(&mut self, pattern: u16, track: u16, high_priority: bool) -> Result<i32, JsError> {
+        use crate::functions::lines::{extract_one_line, LinePriority};
+        let slot = self.slot(pattern, track)?;
+        let prio = if high_priority { LinePriority::High } else { LinePriority::Low };
+        self.song = None;
+        Ok(extract_one_line(&mut self.image, slot, prio).map_or(-1, |s| s as i32))
+    }
+
+    /// `Lines -> Extract All Lines` (`0x44`): returns destination slots created.
+    #[wasm_bindgen(js_name = extractAllLines)]
+    pub fn extract_all_lines(&mut self, pattern: u16, track: u16, high_priority: bool) -> Result<Vec<u16>, JsError> {
+        use crate::functions::lines::{extract_all_lines, LinePriority};
+        let slot = self.slot(pattern, track)?;
+        let prio = if high_priority { LinePriority::High } else { LinePriority::Low };
+        self.song = None;
+        Ok(extract_all_lines(&mut self.image, slot, prio))
+    }
+
+    /// `Lines -> Lines to Channels` (`0x45`).
+    #[wasm_bindgen(js_name = linesToChannels)]
+    pub fn lines_to_channels(&mut self, pattern: u16, track: u16, high_priority: bool) -> Result<bool, JsError> {
+        use crate::functions::lines::{lines_to_channels, LinePriority};
+        let slot = self.slot(pattern, track)?;
+        let prio = if high_priority { LinePriority::High } else { LinePriority::Low };
+        self.song = None;
+        Ok(lines_to_channels(&mut self.image, slot, prio))
+    }
+
+    // ── Loop 5: Options, Maps, Notepad, Drum Map, Flags, 1/1536, Fittime ─
+
+    /// Read Slot 7 Notepad (`{ lines: string[16], autoOpen: boolean }`), or null if no Slot 7.
+    pub fn notepad(&self) -> Result<JsValue, JsError> {
+        let Some(np) = options::Notepad::from_image(&self.image) else {
+            return Ok(JsValue::NULL);
+        };
+        let lines = (0..options::NOTEPAD_LINES)
+            .map(|i| np.line_text(i).unwrap_or_default())
+            .collect();
+        to_js(&JsNotepad {
+            lines,
+            auto_open: np.auto_open(),
+        })
+    }
+
+    /// Write up to 16 lines to Slot 7 Notepad (Atari ST encoding, zero-filled).
+    #[wasm_bindgen(js_name = setNotepad)]
+    pub fn set_notepad(&mut self, lines: JsValue) -> Result<bool, JsError> {
+        let lines: Vec<String> = from_js(lines)?;
+        let mut np = options::Notepad::default();
+        for (i, line) in lines.iter().take(options::NOTEPAD_LINES).enumerate() {
+            np.set_line(i, line);
+        }
+        self.song = None;
+        Ok(np.write_to_image(&mut self.image))
+    }
+
+    /// Read Universal Map `map_index` (`0..=4`; `4` is shared with Drum Map `out_note`).
+    #[wasm_bindgen(js_name = universalMap)]
+    pub fn universal_map(&self, map_index: usize) -> Result<JsValue, JsError> {
+        let Some(map) = options::read_universal_map(&self.image, map_index) else {
+            return Ok(JsValue::NULL);
+        };
+        to_js(&map.to_vec())
+    }
+
+    /// Write 128-byte Universal Map `map_index` (`0..=4`).
+    #[wasm_bindgen(js_name = setUniversalMap)]
+    pub fn set_universal_map(&mut self, map_index: usize, values: &[u8]) -> Result<bool, JsError> {
+        let map: [u8; 128] = values
+            .try_into()
+            .map_err(|_| err("universal map must contain exactly 128 bytes"))?;
+        self.song = None;
+        Ok(options::write_universal_map(&mut self.image, map_index, &map))
+    }
+
+    /// Apply one of Notator 3.21's 5 Universal Map edits (`C:0x2b920`):
+    /// `0=Invert`, `1=Reverse`, `2=Initialize`, `3=Smooth`, `4=SmoothPreserveExtrema`.
+    #[wasm_bindgen(js_name = editUniversalMap)]
+    pub fn edit_universal_map(&mut self, map_index: usize, op: u8) -> Result<bool, JsError> {
+        use options::MapEditOp::*;
+        let op = match op {
+            0 => Invert,
+            1 => Reverse,
+            2 => Initialize,
+            3 => Smooth,
+            4 => SmoothPreserveExtrema,
+            _ => return Err(err("unknown map edit op")),
+        };
+        self.song = None;
+        Ok(options::edit_song_universal_map(&mut self.image, map_index, op))
+    }
+
+    /// Read Slot 7 Drum Map (`+0x0B58..0x0E57`), or null if no Slot 7.
+    #[wasm_bindgen(js_name = drumMap)]
+    pub fn drum_map(&self) -> Result<JsValue, JsError> {
+        let Some(dm) = options::DrumMap::from_image(&self.image) else {
+            return Ok(JsValue::NULL);
+        };
+        let names = (0u8..128).map(|n| dm.note_name(n)).collect();
+        to_js(&JsDrumMap {
+            out_note: dm.out_note.to_vec(),
+            attr: dm.attr.to_vec(),
+            global_flags: dm.global_flags,
+            names,
+        })
+    }
+
+    /// Write Slot 7 Drum Map (`outNote[128]`, `attr[127]`, `globalFlags`, `names[128]`).
+    #[wasm_bindgen(js_name = setDrumMap)]
+    pub fn set_drum_map(&mut self, map: JsValue) -> Result<bool, JsError> {
+        let js: JsDrumMap = from_js(map)?;
+        let out_note: [u8; 128] = js
+            .out_note
+            .try_into()
+            .map_err(|_| err("drumMap.outNote must have 128 entries"))?;
+        let attr: [u8; 127] = js
+            .attr
+            .try_into()
+            .map_err(|_| err("drumMap.attr must have 127 entries"))?;
+        if js.names.len() != 128 {
+            return Err(err("drumMap.names must have 128 entries"));
+        }
+        let mut dm = options::DrumMap {
+            out_note,
+            attr,
+            global_flags: js.global_flags,
+            names: [[b' '; 4]; 128],
+        };
+        for (i, name) in js.names.iter().enumerate() {
+            dm.set_note_name(i as u8, name);
+        }
+        self.song = None;
+        Ok(dm.write_to_image(&mut self.image))
+    }
+
+    /// Read Slot 7 MIDI Meaning table (`+0x2826..+0x283B`), or null if no Slot 7.
+    #[wasm_bindgen(js_name = midiMeaning)]
+    pub fn midi_meaning(&self) -> Result<JsValue, JsError> {
+        match options::MidiMeaning::from_image(&self.image) {
+            Some(mm) => to_js(&mm),
+            None => Ok(JsValue::NULL),
+        }
+    }
+
+    /// Write Slot 7 MIDI Meaning table.
+    #[wasm_bindgen(js_name = setMidiMeaning)]
+    pub fn set_midi_meaning(&mut self, mm: JsValue) -> Result<bool, JsError> {
+        let mm: options::MidiMeaning = from_js(mm)?;
+        self.song = None;
+        Ok(mm.write_to_image(&mut self.image))
+    }
+
+    /// Read MIDI Input Handling (3 ports + SysEx Thru), or null if no Slot 7.
+    #[wasm_bindgen(js_name = inputHandling)]
+    pub fn input_handling(&self) -> Result<JsValue, JsError> {
+        match options::InputHandling::from_image(&self.image) {
+            Some(ih) => to_js(&ih),
+            None => Ok(JsValue::NULL),
+        }
+    }
+
+    /// Write MIDI Input Handling (mirroring bit 0 from bit 1 per `C:0x13754`).
+    #[wasm_bindgen(js_name = setInputHandling)]
+    pub fn set_input_handling(&mut self, ih: JsValue) -> Result<bool, JsError> {
+        let ih: options::InputHandling = from_js(ih)?;
+        self.song = None;
+        Ok(ih.write_to_image(&mut self.image))
+    }
+
+    /// Read song-level Options/Flags (`hdr 0x325, 0x329..0x32F, 0x375` + `slot7 + 0x1282`).
+    #[wasm_bindgen(js_name = songFlags)]
+    pub fn song_flags(&self) -> Result<JsValue, JsError> {
+        to_js(&options::SongFlags::from_image(&self.image))
+    }
+
+    /// Write song-level Options/Flags (use `setHiRes1536` to scale song ticks).
+    #[wasm_bindgen(js_name = setSongFlags)]
+    pub fn set_song_flags(&mut self, flags: JsValue) -> Result<(), JsError> {
+        let flags: options::SongFlags = from_js(flags)?;
+        self.song = None;
+        flags.write_to_image(&mut self.image);
+        Ok(())
+    }
+
+    /// Read Global Score Parameters (`hdr 0x040, 0x05A..0x05F, 0x376, 0x3E4..0x3EB`).
+    #[wasm_bindgen(js_name = globalScoreParams)]
+    pub fn global_score_params(&self) -> Result<JsValue, JsError> {
+        to_js(&options::GlobalScoreParams::from_image(&self.image))
+    }
+
+    /// Write Global Score Parameters.
+    #[wasm_bindgen(js_name = setGlobalScoreParams)]
+    pub fn set_global_score_params(&mut self, params: JsValue) -> Result<(), JsError> {
+        let params: options::GlobalScoreParams = from_js(params)?;
+        self.song = None;
+        params.write_to_image(&mut self.image);
+        Ok(())
+    }
+
+    /// Read Track Display/Score Parameters (`trk_hdr + 0x0B, +0x1F..=0x2B`).
+    #[wasm_bindgen(js_name = trackDisplayParams)]
+    pub fn track_display_params(&self, pattern: u16, track: u16) -> Result<JsValue, JsError> {
+        let slot = self.slot(pattern, track)?;
+        match self.image.track(slot) {
+            Some(t) => to_js(&options::TrackDisplayParams::from_track(t)),
+            None => Ok(JsValue::NULL),
+        }
+    }
+
+    /// Write Track Display/Score Parameters (enforcing `0x78->0x70` voice & `-96..=96` transpose clamps).
+    #[wasm_bindgen(js_name = setTrackDisplayParams)]
+    pub fn set_track_display_params(
+        &mut self,
+        pattern: u16,
+        track: u16,
+        params: JsValue,
+    ) -> Result<bool, JsError> {
+        let params: options::TrackDisplayParams = from_js(params)?;
+        let slot = self.slot(pattern, track)?;
+        let Some(t) = self.image.track_mut(slot) else {
+            return Ok(false);
+        };
+        params.write_to_track(t);
+        self.song = None;
+        Ok(true)
+    }
+
+    /// Read 16-bit Disable Arrange Transpose channel mask for MIDI `port` (`0..=5` = A..F).
+    #[wasm_bindgen(js_name = arrangeTransposeDisabledMask)]
+    pub fn arrange_transpose_disabled_mask(&self, port: u8) -> u16 {
+        options::arrange_transpose_disabled_mask(&self.image, port)
+    }
+
+    /// Write 16-bit Disable Arrange Transpose channel mask for MIDI `port` (`0..=5` = A..F).
+    #[wasm_bindgen(js_name = setArrangeTransposeDisabledMask)]
+    pub fn set_arrange_transpose_disabled_mask(&mut self, port: u8, mask: u16) {
+        self.song = None;
+        options::set_arrange_transpose_disabled_mask(&mut self.image, port, mask);
+    }
+
+    /// Convert the entire song between `1/768` and `1/1536` resolution (`C:0x159ba`).
+    /// Returns false if enabling was aborted due to event position overflow (`>= 0x7FFFD`).
+    #[wasm_bindgen(js_name = setHiRes1536)]
+    pub fn set_hi_res_1536(&mut self, enable: bool) -> bool {
+        let ok = options::set_hi_res_1536(&mut self.image, enable);
+        if ok {
+            self.song = None;
+        }
+        ok
+    }
+
+    /// Read SMPTE frame rate code from Slot 5 (`0=24`, `1=25`, `2=30-drop`, `3=30`).
+    #[wasm_bindgen(js_name = smpteFps)]
+    pub fn smpte_fps(&self) -> u8 {
+        options::SmpteFps::from_image(&self.image) as u8
+    }
+
+    /// Write SMPTE frame rate code to Slot 5 (`0=24`, `1=25`, `2=30-drop`, `3=30`).
+    #[wasm_bindgen(js_name = setSmpteFps)]
+    pub fn set_smpte_fps(&mut self, code: u8) -> Result<bool, JsError> {
+        if code > 3 {
+            return Err(err("unknown SMPTE fps code"));
+        }
+        let ok = options::SmpteFps::from_code(code).write_to_image(&mut self.image);
+        if ok {
+            self.song = None;
+        }
+        Ok(ok)
+    }
+
+    /// Fittime Mode 1 (`C:0x2c83c`): recompute `endTick` from `startTick`, `smpteSubframes`, `tempo10000`.
+    #[wasm_bindgen(js_name = fittimeComputeEndTick)]
+    pub fn fittime_compute_end_tick(&self, state: JsValue) -> Result<JsValue, JsError> {
+        let mut st: options::FittimeState = from_js(state)?;
+        let fps = options::SmpteFps::from_image(&self.image);
+        let hi_res = options::SongFlags::from_image(&self.image).hi_res_1536;
+        st.compute_end_tick(fps, hi_res);
+        to_js(&st)
+    }
+
+    /// Fittime Mode 2 (`C:0x2c892`): recompute `tempo10000` into `[250000, 2500000]`.
+    #[wasm_bindgen(js_name = fittimeComputeTempo)]
+    pub fn fittime_compute_tempo(
+        &self,
+        state: JsValue,
+        edited_smpte: bool,
+    ) -> Result<JsValue, JsError> {
+        let mut st: options::FittimeState = from_js(state)?;
+        let fps = options::SmpteFps::from_image(&self.image);
+        let hi_res = options::SongFlags::from_image(&self.image).hi_res_1536;
+        let bar = self.image.ticks_per_bar() as i32;
+        st.compute_tempo(fps, hi_res, bar, edited_smpte);
+        to_js(&st)
+    }
+
+    /// Fittime Commit `obj 0x0B` (`C:0x2c9f2`): insert `P_USER 1` tempo event and advance `[startTick, endTick]`.
+    #[wasm_bindgen(js_name = fittimeInsertTempoEvent)]
+    pub fn fittime_insert_tempo_event(
+        &mut self,
+        state: JsValue,
+        pattern: u16,
+        track: u16,
+    ) -> Result<JsValue, JsError> {
+        let slot = self.slot(pattern, track)?;
+        let mut st: options::FittimeState = from_js(state)?;
+        self.song = None;
+        if st.insert_tempo_event(&mut self.image, slot) {
+            to_js(&st)
+        } else {
+            Ok(JsValue::NULL)
+        }
+    }
+
+    /// Fittime Commit `obj 0x0C` (`C:0x2caca`): write `tempo10000` to `hdr 0x3F0`.
+    #[wasm_bindgen(js_name = fittimeSetSongTempo)]
+    pub fn fittime_set_song_tempo(&mut self, state: JsValue) -> Result<(), JsError> {
+        let st: options::FittimeState = from_js(state)?;
+        self.song = None;
+        st.set_song_tempo(&mut self.image);
+        Ok(())
     }
 }

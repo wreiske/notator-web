@@ -20,6 +20,8 @@ pub(crate) const F_NONE: u8 = 0x10;
 /// setting (Functions menu), not in the song; Musical Quantize II is its
 /// default.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "wasm", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "wasm", serde(rename_all = "camelCase"))]
 pub enum QuantizeMode {
     /// Each note-on to the nearest grid line; the note-off follows.
     MusicalI = 0,

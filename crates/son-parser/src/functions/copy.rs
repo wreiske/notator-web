@@ -90,6 +90,8 @@ pub(crate) fn alloc_empty_track(img: &mut SonImage, slot: u16) {
 /// Action to take in [`copy_track`] (`C:0x2e256`) when the destination track
 /// already holds a block (alert `gh`, `C:0x46791`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "wasm", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "wasm", serde(rename_all = "camelCase"))]
 pub enum OccupiedAction {
     /// Button 1: abort without modifying the song.
     Cancel,
@@ -252,6 +254,8 @@ pub fn delete_track_permanent(img: &mut SonImage, slot: u16) -> bool {
 /// (`pos - 0x1E00`), matching `TransformSet::position` and the 3.21 Copy
 /// dialog (`C:0x46118..0x46120`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "wasm", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "wasm", serde(rename_all = "camelCase"))]
 pub struct SegmentCopyOptions {
     /// Start of the source range (relative to bar 1, inclusive).
     pub src_start: i32,
@@ -517,6 +521,8 @@ pub fn arrange_copy(img: &mut SonImage, opts: SegmentCopyOptions) -> bool {
 /// Action to take in [`copy_pattern`] (`C:0x2dcd6`) when both source and
 /// destination track slots are occupied (alert `gd`, `C:0x4675e`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "wasm", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "wasm", serde(rename_all = "camelCase"))]
 pub enum PatternConflict {
     /// Button 1 (CONTINUE): skip the occupied destination track and keep going.
     Skip,
@@ -593,6 +599,8 @@ pub fn copy_pattern(
 /// source track has a different MIDI port/channel byte (`header[3]`) than the
 /// first included row or existing destination track (alert `G1`, `C:0x46884`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "wasm", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "wasm", serde(rename_all = "camelCase"))]
 pub enum ChannelMismatch {
     /// Button 1 (IGNORED): skip rows with mismatched `header[3]`.
     Ignore,
@@ -604,6 +612,8 @@ pub enum ChannelMismatch {
 ///
 /// `start_tick` and `end_tick` are relative to bar 1 (`pos - 0x1E00`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "wasm", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "wasm", serde(rename_all = "camelCase"))]
 pub struct ArrToPattOptions {
     pub start_tick: i32,
     pub end_tick: i32,
