@@ -8,6 +8,7 @@ pub mod arrangement;
 pub mod boundary;
 pub mod events;
 pub mod header;
+pub mod image;
 pub mod midi_export;
 pub mod patterns;
 pub mod tracks;
