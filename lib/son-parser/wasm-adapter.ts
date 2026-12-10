@@ -11,6 +11,7 @@
 import type {
   ArrangeEntryEdit,
   ArrToPattOptions,
+  BulkDumpStep,
   ChannelConfig,
   DrumMapData,
   EditedNote,
@@ -18,8 +19,11 @@ import type {
   EventInfo,
   FittimeState,
   GlobalScoreParams,
+  HyperSet,
   InputHandling,
   LoadPatReport,
+  LoadSetupFlags,
+  LocateChaseResult,
   MidiImportReport,
   MidiMeaning,
   MultiTransformOptions,
@@ -27,13 +31,31 @@ import type {
   NotepadData,
   PlaySource,
   PlayTrack,
+  PrintPageLayout,
   ProcessDataParams,
+  RecordCommitResult,
+  RefTrackData,
+  RefTrackHeader,
+  RmgConfig,
+  RmgTemplate,
+  ScoreFonts,
+  ScoreFontStyles,
   SegmentCopyOptions,
+  SingleNoteAttributes,
   SongData,
   SongFlags,
+  StepInputState,
+  SysExHandshake,
+  SysExStream,
+  TapTempoResult,
   TempoChange,
+  TempoInterpreterConfig,
+  TempoTransformOp,
+  ThruOutput,
+  ThruProcessResult,
   TrackDisplayParams,
   TrackParams,
+  TrackStaffStyle,
   Transport,
   UpgradeReport,
 } from "./types";
@@ -327,6 +349,188 @@ export interface SonDocument extends PlaySource {
     track: number,
   ): FittimeState | null;
   fittimeSetSongTempo(state: FittimeState): void;
+
+  // ── Loop 7: Locate Chasing, Real-Time Recording, Live Thru & Step Input ──
+  locateChase(
+    targetViewTick: number,
+    arrangeMode: boolean,
+    activePattern: number,
+    silent?: boolean,
+  ): LocateChaseResult;
+  cycleWrapsAt(currentViewTick: number): number;
+  recordStartTick(
+    useCountIn: boolean,
+    arrangeMode: boolean,
+    currentViewTick: number,
+  ): number;
+  recordStart(
+    mode: "fresh" | "overdub" | "punch" | "tempo",
+    pattern: number,
+    track: number,
+    channelize?: boolean,
+    arrangeTranspose?: number,
+  ): void;
+  recordIngestMidi(
+    inputPort: number,
+    viewTick: number,
+    bytes: Uint8Array | number[],
+  ): ThruProcessResult;
+  recordNotePlayback(isOn: boolean, pitch: number, ch: number): void;
+  recordPunchIn(viewTick: number): ThruOutput[];
+  recordPunchOut(viewTick: number): ThruOutput[];
+  recordCycleWrap(): { rewindViewTick: number; noteOffs: ThruOutput[] };
+  recordCommit(): RecordCommitResult;
+  recordCancel(): void;
+  thruProcessMidi(
+    pattern: number,
+    track: number,
+    inputPort: number,
+    bytes: Uint8Array | number[],
+    arrangeTranspose?: number,
+  ): ThruProcessResult;
+  stepInputConfigure(
+    active: boolean,
+    nominalViewTicks: number,
+    gatePercent: number,
+    cursorViewTick?: number,
+  ): StepInputState;
+  stepInputInsertRest(): number;
+  stepInputMidi(
+    pattern: number,
+    track: number,
+    status: number,
+    data1: number,
+    data2: number,
+  ): number;
+  stepInputState(): StepInputState;
+
+  // ── Loop 8: Sync Reference (Slot 5 / .REF), Tempo Transform & Tap Tempo ──
+  refTrack(): RefTrackData | null;
+  saveRef(): Uint8Array;
+  loadRef(bytes: Uint8Array): RefTrackHeader;
+  createFixedRef(
+    startViewTick: number,
+    endViewTick: number,
+    tempo10000: number,
+    startSmpte: number,
+    fpsCode: number,
+  ): number;
+  copyTrackTempoToRef(
+    pattern: number,
+    track: number,
+    startViewTick: number,
+    endViewTick: number,
+    initialTempo10000: number,
+    startSmpte: number,
+    fpsCode: number,
+  ): number;
+  shiftRefSmpte(deltaSubframes: number): boolean;
+  shiftRefTicks(deltaViewTicks: number): boolean;
+  deleteRefTrack(): boolean;
+  smoothAndRebuildRef(): number;
+  tickToSmpte(viewTick: number): number;
+  smpteToTick(smpteSubframes: number, snapToFrame?: boolean): number;
+  transformTempoEvents(
+    pattern: number,
+    track: number,
+    startViewTick: number,
+    endViewTick: number,
+    op: TempoTransformOp,
+  ): number;
+  tempoInterpreter(): TempoInterpreterConfig | null;
+  setTempoInterpreter(cfg: TempoInterpreterConfig): boolean;
+  tapTempo(
+    timestampMs: number,
+    curViewTick: number,
+    playing: boolean,
+  ): TapTempoResult;
+  tapTempoReset(): void;
+
+  // ── Loop 9: Score Print/Page Layout, Fonts, Staff Styles & Note Attrs ──
+  scoreFonts(): ScoreFonts | null;
+  setScoreFonts(fonts: ScoreFonts): boolean;
+  scoreFontStyles(): ScoreFontStyles | null;
+  setScoreFontStyles(styles: ScoreFontStyles): boolean;
+  printPageLayout(): PrintPageLayout;
+  setPrintPageLayout(layout: PrintPageLayout): void;
+  trackStaffStyle(pattern: number, track: number): TrackStaffStyle | null;
+  setTrackStaffStyle(
+    pattern: number,
+    track: number,
+    style: TrackStaffStyle,
+  ): boolean;
+  noteAttributes(
+    pattern: number,
+    track: number,
+    eventIndex: number,
+  ): SingleNoteAttributes | null;
+  setNoteAttributes(
+    pattern: number,
+    track: number,
+    eventIndex: number,
+    attrs: SingleNoteAttributes,
+  ): boolean;
+  setSymbolOffset(
+    pattern: number,
+    track: number,
+    index: number,
+    xOffset: number,
+    yOffset: number,
+  ): boolean;
+  setSymbolFontStyle(
+    pattern: number,
+    track: number,
+    index: number,
+    fontStyle: number,
+  ): boolean;
+
+  // ── Loop 10: RMG, Hyper Edit, Load Setup & SysEx Editor ──
+  rmgConfig(): RmgConfig | null;
+  setRmgConfig(cfg: RmgConfig): boolean;
+  rmgEvaluate(bank: number, channel: number, value: number): number[] | null;
+  rmgMidiLearn(
+    pass1: Uint8Array | number[],
+    pass2: Uint8Array | number[],
+  ): RmgTemplate | null;
+  hyperSets(): HyperSet[] | null;
+  setHyperSets(sets: HyperSet[]): boolean;
+  hyperDrawEvent(
+    pattern: number,
+    track: number,
+    setIndex: number,
+    laneIndex: number,
+    viewTick: number,
+    value: number,
+  ): boolean;
+  hyperOffsetLane(
+    pattern: number,
+    track: number,
+    setIndex: number,
+    laneIndex: number,
+    delta: number,
+  ): number;
+  loadSetupFromBytes(srcSon: Uint8Array, flags: LoadSetupFlags): boolean;
+  extractBulkDump(pattern: number, track: number): BulkDumpStep[];
+  addSysexPacket(
+    pattern: number,
+    track: number,
+    viewTick: number,
+    bytes: Uint8Array | number[],
+  ): number;
+  updateSysexPacket(
+    pattern: number,
+    track: number,
+    eventIndex: number,
+    bytes: Uint8Array | number[],
+  ): boolean;
+  addSysexHandshake(
+    pattern: number,
+    track: number,
+    viewTick: number,
+    handshake: SysExHandshake,
+  ): number;
+  reassembleSysexStreams(pattern: number, track: number): SysExStream[];
+
   /** Release the WASM memory held by this document. */
   close(): void;
 }
@@ -521,6 +725,196 @@ function wrapDoc(doc: InstanceType<WasmModule["SonDocument"]>): SonDocument {
     fittimeInsertTempoEvent: (state, pattern, track) =>
       doc.fittimeInsertTempoEvent(state, pattern, track) as FittimeState | null,
     fittimeSetSongTempo: (state) => doc.fittimeSetSongTempo(state),
+
+    // Loop 7
+    locateChase: (targetViewTick, arrangeMode, activePattern, silent = false) =>
+      doc.locateChase(
+        targetViewTick,
+        arrangeMode,
+        activePattern,
+        silent,
+      ) as LocateChaseResult,
+    cycleWrapsAt: (currentViewTick) => doc.cycleWrapsAt(currentViewTick),
+    recordStartTick: (useCountIn, arrangeMode, currentViewTick) =>
+      doc.recordStartTick(useCountIn, arrangeMode, currentViewTick),
+    recordStart: (
+      mode,
+      pattern,
+      track,
+      channelize = false,
+      arrangeTranspose = 0,
+    ) =>
+      doc.recordStart(mode, pattern, track, channelize, arrangeTranspose),
+    recordIngestMidi: (inputPort, viewTick, bytes) =>
+      doc.recordIngestMidi(
+        inputPort,
+        viewTick,
+        bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes),
+      ) as ThruProcessResult,
+    recordNotePlayback: (isOn, pitch, ch) =>
+      doc.recordNotePlayback(isOn, pitch, ch),
+    recordPunchIn: (viewTick) => doc.recordPunchIn(viewTick) as ThruOutput[],
+    recordPunchOut: (viewTick) => doc.recordPunchOut(viewTick) as ThruOutput[],
+    recordCycleWrap: () =>
+      doc.recordCycleWrap() as {
+        rewindViewTick: number;
+        noteOffs: ThruOutput[];
+      },
+    recordCommit: () => doc.recordCommit() as RecordCommitResult,
+    recordCancel: () => doc.recordCancel(),
+    thruProcessMidi: (
+      pattern,
+      track,
+      inputPort,
+      bytes,
+      arrangeTranspose = 0,
+    ) =>
+      doc.thruProcessMidi(
+        pattern,
+        track,
+        inputPort,
+        bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes),
+        arrangeTranspose,
+      ) as ThruProcessResult,
+    stepInputConfigure: (
+      active,
+      nominalViewTicks,
+      gatePercent,
+      cursorViewTick = -1,
+    ) =>
+      doc.stepInputConfigure(
+        active,
+        nominalViewTicks,
+        gatePercent,
+        cursorViewTick,
+      ) as StepInputState,
+    stepInputInsertRest: () => doc.stepInputInsertRest(),
+    stepInputMidi: (pattern, track, status, data1, data2) =>
+      doc.stepInputMidi(pattern, track, status, data1, data2),
+    stepInputState: () => doc.stepInputState() as StepInputState,
+
+    // Loop 8
+    refTrack: () => doc.refTrack() as RefTrackData | null,
+    saveRef: () => doc.saveRef(),
+    loadRef: (bytes) => doc.loadRef(bytes) as RefTrackHeader,
+    createFixedRef: (
+      startViewTick,
+      endViewTick,
+      tempo10000,
+      startSmpte,
+      fpsCode,
+    ) =>
+      doc.createFixedRef(
+        startViewTick,
+        endViewTick,
+        tempo10000,
+        startSmpte,
+        fpsCode,
+      ),
+    copyTrackTempoToRef: (
+      pattern,
+      track,
+      startViewTick,
+      endViewTick,
+      initialTempo10000,
+      startSmpte,
+      fpsCode,
+    ) =>
+      doc.copyTrackTempoToRef(
+        pattern,
+        track,
+        startViewTick,
+        endViewTick,
+        initialTempo10000,
+        startSmpte,
+        fpsCode,
+      ),
+    shiftRefSmpte: (deltaSubframes) => doc.shiftRefSmpte(deltaSubframes),
+    shiftRefTicks: (deltaViewTicks) => doc.shiftRefTicks(deltaViewTicks),
+    deleteRefTrack: () => doc.deleteRefTrack(),
+    smoothAndRebuildRef: () => doc.smoothAndRebuildRef(),
+    tickToSmpte: (viewTick) => doc.tickToSmpte(viewTick),
+    smpteToTick: (smpteSubframes, snapToFrame = false) =>
+      doc.smpteToTick(smpteSubframes, snapToFrame),
+    transformTempoEvents: (pattern, track, startViewTick, endViewTick, op) =>
+      doc.transformTempoEvents(pattern, track, startViewTick, endViewTick, op),
+    tempoInterpreter: () =>
+      doc.tempoInterpreter() as TempoInterpreterConfig | null,
+    setTempoInterpreter: (cfg) => doc.setTempoInterpreter(cfg),
+    tapTempo: (timestampMs, curViewTick, playing) =>
+      doc.tapTempo(timestampMs, curViewTick, playing) as TapTempoResult,
+    tapTempoReset: () => doc.tapTempoReset(),
+
+    // Loop 9
+    scoreFonts: () => doc.scoreFonts() as ScoreFonts | null,
+    setScoreFonts: (fonts) => doc.setScoreFonts(fonts),
+    scoreFontStyles: () => doc.scoreFontStyles() as ScoreFontStyles | null,
+    setScoreFontStyles: (styles) => doc.setScoreFontStyles(styles),
+    printPageLayout: () => doc.printPageLayout() as PrintPageLayout,
+    setPrintPageLayout: (layout) => doc.setPrintPageLayout(layout),
+    trackStaffStyle: (pattern, track) =>
+      doc.trackStaffStyle(pattern, track) as TrackStaffStyle | null,
+    setTrackStaffStyle: (pattern, track, style) =>
+      doc.setTrackStaffStyle(pattern, track, style),
+    noteAttributes: (pattern, track, eventIndex) =>
+      doc.noteAttributes(
+        pattern,
+        track,
+        eventIndex,
+      ) as SingleNoteAttributes | null,
+    setNoteAttributes: (pattern, track, eventIndex, attrs) =>
+      doc.setNoteAttributes(pattern, track, eventIndex, attrs),
+    setSymbolOffset: (pattern, track, index, xOffset, yOffset) =>
+      doc.setSymbolOffset(pattern, track, index, xOffset, yOffset),
+    setSymbolFontStyle: (pattern, track, index, fontStyle) =>
+      doc.setSymbolFontStyle(pattern, track, index, fontStyle),
+
+    // Loop 10
+    rmgConfig: () => doc.rmgConfig() as RmgConfig | null,
+    setRmgConfig: (cfg) => doc.setRmgConfig(cfg),
+    rmgEvaluate: (bank, channel, value) =>
+      doc.rmgEvaluate(bank, channel, value) as number[] | null,
+    rmgMidiLearn: (pass1, pass2) =>
+      doc.rmgMidiLearn(
+        pass1 instanceof Uint8Array ? pass1 : new Uint8Array(pass1),
+        pass2 instanceof Uint8Array ? pass2 : new Uint8Array(pass2),
+      ) as RmgTemplate | null,
+    hyperSets: () => doc.hyperSets() as HyperSet[] | null,
+    setHyperSets: (sets) => doc.setHyperSets(sets),
+    hyperDrawEvent: (pattern, track, setIndex, laneIndex, viewTick, value) =>
+      doc.hyperDrawEvent(
+        pattern,
+        track,
+        setIndex,
+        laneIndex,
+        viewTick,
+        value,
+      ),
+    hyperOffsetLane: (pattern, track, setIndex, laneIndex, delta) =>
+      doc.hyperOffsetLane(pattern, track, setIndex, laneIndex, delta),
+    loadSetupFromBytes: (srcSon, flags) =>
+      doc.loadSetupFromBytes(srcSon, flags),
+    extractBulkDump: (pattern, track) =>
+      doc.extractBulkDump(pattern, track) as BulkDumpStep[],
+    addSysexPacket: (pattern, track, viewTick, bytes) =>
+      doc.addSysexPacket(
+        pattern,
+        track,
+        viewTick,
+        bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes),
+      ),
+    updateSysexPacket: (pattern, track, eventIndex, bytes) =>
+      doc.updateSysexPacket(
+        pattern,
+        track,
+        eventIndex,
+        bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes),
+      ),
+    addSysexHandshake: (pattern, track, viewTick, handshake) =>
+      doc.addSysexHandshake(pattern, track, viewTick, handshake),
+    reassembleSysexStreams: (pattern, track) =>
+      doc.reassembleSysexStreams(pattern, track) as SysExStream[],
+
     close: () => doc.free(),
   };
 }
@@ -562,4 +956,32 @@ export async function exportMidiWasm(
 ): Promise<Uint8Array> {
   const mod = await loadWasm();
   return mod.export_midi_wasm(new Uint8Array(buffer), songName);
+}
+
+/** Exact Notator SL 3.21 MIDI Manufacturer ID lookup (`C:0x2a022`). */
+export async function sysexManufacturerName(
+  id: number,
+): Promise<string | null> {
+  const mod = await loadWasm();
+  return mod.sysexManufacturerName(id) ?? null;
+}
+
+/** Standard 7-bit 2's-complement Roland / Yamaha SysEx checksum. */
+export async function rolandChecksum(
+  bytes: Uint8Array | number[],
+): Promise<number> {
+  const mod = await loadWasm();
+  return mod.rolandChecksum(
+    bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes),
+  );
+}
+
+/** Standard 7-bit XOR SysEx checksum. */
+export async function xorChecksum(
+  bytes: Uint8Array | number[],
+): Promise<number> {
+  const mod = await loadWasm();
+  return mod.xorChecksum(
+    bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes),
+  );
 }

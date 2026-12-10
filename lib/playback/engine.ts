@@ -16,6 +16,7 @@
 import type {
   ArrangementEntry,
   EditedNote,
+  LocateChaseResult,
   Pattern,
   PlaySource,
   SignatureChange,
@@ -68,6 +69,11 @@ export interface PlaybackCallbacks {
   onRecordingStateChange?: (recording: boolean) => void;
 }
 
+export interface MidiClockTransport {
+  sendRealtime: (statusByte: number, timestamp?: number) => void;
+  sendSpp: (midiBeats16th: number, timestamp?: number) => void;
+}
+
 interface ScheduledTrack {
   /** Events to play, ticks relative to the start of the entry */
   events: TrackEvent[];
@@ -75,6 +81,8 @@ interface ScheduledTrack {
   eventChannels?: number[];
   nextEventIndex: number;
   channel: number;
+  /** Notator MIDI Port (0..5 = Ports A..F) */
+  port: number;
   /** Index in the pattern shown in the UI (activity lights), or -1 */
   uiIndex: number;
   /** Track slot in the file; mute and solo belong to the track */
@@ -99,6 +107,20 @@ export class PlaybackEngine {
   // Output
   private synth: SynthFallback = new SynthFallback();
   private midiOutput: MidiOutput | null = null;
+  private portOutputResolver: ((port: number) => MidiOutput | null) | null =
+    null;
+  private locateChaseProvider:
+    | ((
+        tick: number,
+        arrangeMode: boolean,
+        patternIndex: number,
+      ) => LocateChaseResult | null)
+    | null = null;
+
+  // MIDI Clock & SPP TX (24 PPQN = every 8 view ticks)
+  private midiClockEnabled: boolean = false;
+  private midiClockTransport: MidiClockTransport | null = null;
+  private lastScheduledClockTick: number = -1;
 
   // Scheduling
   private startTime: number = 0;
@@ -166,6 +188,81 @@ export class PlaybackEngine {
   /** Set the MIDI output device */
   setMidiOutput(output: MidiOutput | null): void {
     this.midiOutput = output;
+  }
+
+  /** Set per-port (0..5 = Ports A..F) MIDI output resolver */
+  setPortOutputResolver(
+    resolver: ((port: number) => MidiOutput | null) | null,
+  ): void {
+    this.portOutputResolver = resolver;
+  }
+
+  /** Set Notator Locate Chase provider (`N:0x16e7c`, TRUE Program / TRUE Volume / CC / PB) */
+  setLocateChaseProvider(
+    provider:
+      | ((
+          tick: number,
+          arrangeMode: boolean,
+          patternIndex: number,
+        ) => LocateChaseResult | null)
+      | null,
+  ): void {
+    this.locateChaseProvider = provider;
+  }
+
+  /** Enable or disable 24 PPQN MIDI Clock + Start/Cont/Stop/SPP TX */
+  setMidiClockEnabled(enabled: boolean): void {
+    this.midiClockEnabled = enabled;
+    this.lastScheduledClockTick = -1;
+  }
+
+  /** Set MIDI Clock / Real-Time transport sink */
+  setMidiClockTransport(transport: MidiClockTransport | null): void {
+    this.midiClockTransport = transport;
+  }
+
+  /** Resolve output device for a given Notator Port (0..5 = A..F) */
+  private resolveOutput(port: number): MidiOutput | null {
+    if (this.portOutputResolver) {
+      return this.portOutputResolver(port);
+    }
+    return this.midiOutput;
+  }
+
+  /** Dispatch Notator Locate Chase state (Program, Volume, CC, Pitch Bend) at targetTick */
+  private applyLocateChase(targetTick: number): void {
+    if (!this.locateChaseProvider || !this.song) return;
+    let res: LocateChaseResult | null = null;
+    try {
+      res = this.locateChaseProvider(
+        Math.max(0, Math.round(targetTick)),
+        this.isUsingArrangement(),
+        this.currentPatternIndex,
+      );
+    } catch {
+      return;
+    }
+    if (!res || !res.messages || res.messages.length === 0) return;
+
+    for (const msg of res.messages) {
+      if (!msg.bytes || msg.bytes.length === 0) continue;
+      const out = this.resolveOutput(msg.port ?? 0);
+      if (out) {
+        out.send(msg.bytes);
+      } else {
+        const status = msg.bytes[0];
+        const kind = status & 0xf0;
+        const ch = status & 0x0f;
+        if (kind === 0xc0 && msg.bytes.length >= 2) {
+          this.synth.programChange(ch, msg.bytes[1]);
+        } else if (kind === 0xb0 && msg.bytes.length >= 3) {
+          this.synth.controlChange(ch, msg.bytes[1], msg.bytes[2]);
+        } else if (kind === 0xe0 && msg.bytes.length >= 3) {
+          const val = ((msg.bytes[2] << 7) | msg.bytes[1]) - 8192;
+          this.synth.pitchWheel(ch, val);
+        }
+      }
+    }
   }
 
   /** Set callback functions */
@@ -257,7 +354,24 @@ export class PlaybackEngine {
 
   /** Load a song for playback */
   loadSong(song: SongData, source: PlaySource): void {
-    this.stop(true);
+    // Tear down prior song cleanly without emitting stale arrangement/pattern callbacks for the old song
+    const wasPlaying = this.state === "playing";
+    this.stopScheduler();
+    this.silenceAll();
+    if (wasPlaying && this.midiClockEnabled && this.midiClockTransport) {
+      this.midiClockTransport.sendRealtime(0xfc); // MIDI Stop
+    }
+    this.state = "stopped";
+    this.pausePosition = 0;
+    this.lastScheduledClickTick = -1;
+    this.lastScheduledClockTick = -1;
+    this.recordArmed = false;
+    this.punchActive = false;
+    this.recordingNow = false;
+    this.openRecordedNotes.clear();
+    this.recordedNotes = [];
+    this.scheduledTracks = [];
+
     this.mutedTracks.clear();
     this.soloedTracks.clear();
     this.synth.resetControllers();
@@ -307,8 +421,11 @@ export class PlaybackEngine {
         ? this.resolvePatternLength(pattern)
         : song.totalTicks || 4 * (song.ticksPerMeasure || 768);
       this.resetTrackState();
+      this.callbacks.onPatternChange?.(this.currentPatternIndex);
     }
 
+    this.emitPosition(0);
+    this.callbacks.onStateChange?.("stopped");
     this.preloadSongInstruments();
   }
 
@@ -525,16 +642,33 @@ export class PlaybackEngine {
         : Math.max(tick, 0);
     const clampedTick = Math.max(0, Math.min(tick, maxTick));
     this.lastScheduledClickTick = -1;
+    this.lastScheduledClockTick = -1;
 
     if (this.state === "playing") {
       this.startTime =
         performance.now() / 1000 - this.ticksToSeconds(clampedTick);
       this.resetTrackStateFromTick(clampedTick);
       this.silenceAll();
+      this.applyLocateChase(
+        this.isUsingArrangement()
+          ? this.currentEntryTickPosition + clampedTick
+          : clampedTick,
+      );
+      if (this.midiClockEnabled && this.midiClockTransport) {
+        const absTick = this.isUsingArrangement()
+          ? this.currentEntryTickPosition + clampedTick
+          : clampedTick;
+        this.midiClockTransport.sendSpp(Math.floor(absTick / 48));
+      }
       this.emitPosition(clampedTick);
     } else {
       this.pausePosition = clampedTick;
       this.resetTrackStateFromTick(clampedTick);
+      this.applyLocateChase(
+        this.isUsingArrangement()
+          ? this.currentEntryTickPosition + clampedTick
+          : clampedTick,
+      );
       this.emitPosition(clampedTick);
     }
   }
@@ -544,6 +678,7 @@ export class PlaybackEngine {
     if (!this.song) return;
     const clamped = Math.max(0, Math.round(songTick));
     this.lastScheduledClickTick = -1;
+    this.lastScheduledClockTick = -1;
 
     if (!this.isUsingArrangement()) {
       this.seekTo(clamped);
@@ -574,11 +709,17 @@ export class PlaybackEngine {
     this.loadArrangementEntry(targetIdx);
     const relClamped = Math.min(rel, this.currentEntryTotalTicks);
     this.resetTrackStateFromTick(relClamped);
+    this.applyLocateChase(this.currentEntryTickPosition + relClamped);
 
     if (wasPlaying) {
       this.startTime =
         performance.now() / 1000 - this.ticksToSeconds(relClamped);
       this.state = "playing";
+      if (this.midiClockEnabled && this.midiClockTransport) {
+        this.midiClockTransport.sendSpp(
+          Math.floor((this.currentEntryTickPosition + relClamped) / 48),
+        );
+      }
       this.emitPosition(relClamped);
       this.scheduleLoop();
     } else {
@@ -659,6 +800,7 @@ export class PlaybackEngine {
     this.stopScheduler();
     this.silenceAll();
     this.lastScheduledClickTick = -1;
+    this.lastScheduledClockTick = -1;
 
     const startTarget =
       this.cycleEnabled && this.rightLocator > this.leftLocator
@@ -675,10 +817,19 @@ export class PlaybackEngine {
       this.pausePosition = clamped;
       this.resetTrackState();
       if (clamped > 0) this.resetTrackStateFromTick(clamped);
+      this.applyLocateChase(clamped);
       this.startTime = performance.now() / 1000 - this.ticksToSeconds(clamped);
     }
 
     this.state = "playing";
+    if (this.midiClockEnabled && this.midiClockTransport) {
+      if (startTarget === 0) {
+        this.midiClockTransport.sendRealtime(0xfa); // MIDI Start
+      } else {
+        this.midiClockTransport.sendSpp(Math.floor(startTarget / 48));
+        this.midiClockTransport.sendRealtime(0xfb); // MIDI Continue
+      }
+    }
     this.callbacks.onStateChange?.("playing");
     this.syncRecordingState(false);
     this.scheduleLoop();
@@ -701,6 +852,7 @@ export class PlaybackEngine {
     if (!this.song) return;
     await this.synth.init();
     this.lastScheduledClickTick = -1;
+    this.lastScheduledClockTick = -1;
 
     if (this.state === "paused") {
       this.startTime =
@@ -714,7 +866,20 @@ export class PlaybackEngine {
       this.startTime = performance.now() / 1000;
     }
 
+    const chaseTick = this.isUsingArrangement()
+      ? this.currentEntryTickPosition + this.pausePosition
+      : this.pausePosition;
+    this.applyLocateChase(chaseTick);
+
     this.state = "playing";
+    if (this.midiClockEnabled && this.midiClockTransport) {
+      if (chaseTick === 0) {
+        this.midiClockTransport.sendRealtime(0xfa); // MIDI Start
+      } else {
+        this.midiClockTransport.sendSpp(Math.floor(chaseTick / 48));
+        this.midiClockTransport.sendRealtime(0xfb); // MIDI Continue
+      }
+    }
     this.callbacks.onStateChange?.("playing");
     this.syncRecordingState(false);
     this.scheduleLoop();
@@ -728,6 +893,9 @@ export class PlaybackEngine {
     this.state = "paused";
     this.stopScheduler();
     this.silenceAll();
+    if (this.midiClockEnabled && this.midiClockTransport) {
+      this.midiClockTransport.sendRealtime(0xfc); // MIDI Stop
+    }
     if (wasRecording) {
       this.flushRecordedTake();
       this.recordingNow = false;
@@ -750,7 +918,11 @@ export class PlaybackEngine {
 
     this.stopScheduler();
     this.silenceAll();
+    if (wasPlaying && this.midiClockEnabled && this.midiClockTransport) {
+      this.midiClockTransport.sendRealtime(0xfc); // MIDI Stop
+    }
     this.lastScheduledClickTick = -1;
+    this.lastScheduledClockTick = -1;
     this.punchActive = false;
 
     if (wasRecording) {
@@ -807,8 +979,10 @@ export class PlaybackEngine {
     this.stopScheduler();
     this.silenceAll();
     this.lastScheduledClickTick = -1;
+    this.lastScheduledClockTick = -1;
 
     this.loadArrangementEntry(arrangementIndex);
+    this.applyLocateChase(this.currentEntryTickPosition);
     this.startTime = performance.now() / 1000;
     this.pausePosition = 0;
 
@@ -1073,6 +1247,11 @@ export class PlaybackEngine {
       );
     }
 
+    // 4b. Schedule 24 PPQN MIDI Clock (0xF8 every 8 view ticks = 192 / 24)
+    if (this.midiClockEnabled && this.midiClockTransport) {
+      this.scheduleMidiClock(currentTick, scheduleUntilTick, elapsedSecs);
+    }
+
     // 5. Schedule MIDI track events
     for (let i = 0; i < this.scheduledTracks.length; i++) {
       const track = this.scheduledTracks[i];
@@ -1107,7 +1286,7 @@ export class PlaybackEngine {
             else track.active.set(key, n - 1);
           }
 
-          this.dispatchEvent(ch, event, whenSecs);
+          this.dispatchEvent(ch, event, whenSecs, track.port);
           if (track.uiIndex >= 0) {
             this.callbacks.onTrackEvent?.(track.uiIndex, event);
           }
@@ -1119,6 +1298,40 @@ export class PlaybackEngine {
 
     this.schedulerTimer = setTimeout(this.scheduleLoop, this.LOOKAHEAD_MS);
   };
+
+  /** Schedule 24 PPQN MIDI Clock (0xF8 every 8 view ticks = 192 / 24) */
+  private scheduleMidiClock(
+    entryFromTick: number,
+    entryUntilTick: number,
+    elapsedSecs: number,
+  ): void {
+    if (!this.midiClockTransport) return;
+    const baseOffset = this.isUsingArrangement()
+      ? this.currentEntryTickPosition
+      : 0;
+    const absFrom = baseOffset + entryFromTick;
+    const absUntil = baseOffset + entryUntilTick;
+    const minTick = Math.max(absFrom, this.lastScheduledClockTick + 1);
+    if (minTick > absUntil) return;
+
+    const firstClockIdx = Math.ceil(minTick / 8);
+    const perfNow = performance.now();
+    for (let c = firstClockIdx; ; c++) {
+      const clockAbs = c * 8;
+      if (clockAbs > absUntil) break;
+      const entryTick = clockAbs - baseOffset;
+      if (
+        this.currentEntryTotalTicks > 0 &&
+        entryTick >= this.currentEntryTotalTicks
+      ) {
+        break;
+      }
+      const eventSecs = this.ticksToSeconds(entryTick);
+      const deltaMs = Math.max(0, (eventSecs - elapsedSecs) * 1000);
+      this.midiClockTransport.sendRealtime(0xf8, perfNow + deltaMs);
+      this.lastScheduledClockTick = clockAbs;
+    }
+  }
 
   /** Schedule metronome beat clicks aligned to song time signatures */
   private scheduleClicks(
@@ -1255,6 +1468,16 @@ export class PlaybackEngine {
         }
       }
 
+      const nextEntry = this.song.arrangement[nextIndex];
+      // Notator Pattern 0 STOP sentinel in Arrange mode: halt playback cleanly
+      if (
+        nextEntry &&
+        nextEntry.patternIndex === 0 &&
+        (!nextEntry.chains || nextEntry.chains.length === 0)
+      ) {
+        return false;
+      }
+
       const follows = nextIndex === this.currentArrangementIndex + 1;
       if (!follows) this.silenceAll();
       this.loadArrangementEntry(
@@ -1268,7 +1491,10 @@ export class PlaybackEngine {
         this.startTime = engineNow;
       }
       this.pausePosition = 0;
-      if (!follows) this.lastScheduledClickTick = -1;
+      if (!follows) {
+        this.lastScheduledClickTick = -1;
+        this.lastScheduledClockTick = -1;
+      }
 
       this.emitPosition(0);
       this.schedulerTimer = setTimeout(this.scheduleLoop, this.LOOKAHEAD_MS);
@@ -1319,13 +1545,15 @@ export class PlaybackEngine {
     this.callbacks.onPositionChange?.(entryTick, songTick, patternTick);
   }
 
-  /** Dispatch a single event to Web MIDI or the internal GM synth */
+  /** Dispatch a single event to Web MIDI (routed by Notator Port A..F) or the internal GM synth */
   private dispatchEvent(
     channel: number,
     event: TrackEvent,
     whenSecs?: number,
+    port: number = 0,
   ): void {
-    if (this.midiOutput) {
+    const out = this.resolveOutput(port);
+    if (out) {
       const timestamp =
         whenSecs !== undefined
           ? performance.now() +
@@ -1334,26 +1562,20 @@ export class PlaybackEngine {
 
       switch (event.type) {
         case "note_on":
-          midiNoteOn(
-            this.midiOutput,
-            channel,
-            event.note,
-            event.velocity,
-            timestamp,
-          );
+          midiNoteOn(out, channel, event.note, event.velocity, timestamp);
           break;
         case "note_off":
-          midiNoteOff(this.midiOutput, channel, event.note, timestamp);
+          midiNoteOff(out, channel, event.note, timestamp);
           break;
         case "pitch_wheel":
-          midiPitchWheel(this.midiOutput, channel, event.value, timestamp);
+          midiPitchWheel(out, channel, event.value, timestamp);
           break;
         case "program_change":
-          midiProgramChange(this.midiOutput, channel, event.program, timestamp);
+          midiProgramChange(out, channel, event.program, timestamp);
           break;
         case "control_change":
           midiControlChange(
-            this.midiOutput,
+            out,
             channel,
             event.controller,
             event.value,
@@ -1361,24 +1583,13 @@ export class PlaybackEngine {
           );
           break;
         case "aftertouch":
-          midiAftertouch(
-            this.midiOutput,
-            channel,
-            event.note,
-            event.pressure,
-            timestamp,
-          );
+          midiAftertouch(out, channel, event.note, event.pressure, timestamp);
           break;
         case "channel_pressure":
-          midiChannelPressure(
-            this.midiOutput,
-            channel,
-            event.pressure,
-            timestamp,
-          );
+          midiChannelPressure(out, channel, event.pressure, timestamp);
           break;
         case "sysex":
-          midiSendSysEx(this.midiOutput, event.data, timestamp);
+          midiSendSysEx(out, event.data, timestamp);
           break;
       }
     } else {
@@ -1407,11 +1618,22 @@ export class PlaybackEngine {
     }
   }
 
-  /** Silence all active notes */
+  /** Silence all active notes across internal synth and all mapped hardware ports */
   private silenceAll(): void {
     this.synth.panic();
+    const paniced = new Set<string>();
     if (this.midiOutput) {
       midiPanic(this.midiOutput);
+      paniced.add(this.midiOutput.id);
+    }
+    if (this.portOutputResolver) {
+      for (let p = 0; p < 6; p++) {
+        const out = this.portOutputResolver(p);
+        if (out && !paniced.has(out.id)) {
+          midiPanic(out);
+          paniced.add(out.id);
+        }
+      }
     }
     for (const track of this.scheduledTracks) {
       track.active.clear();
@@ -1446,6 +1668,12 @@ export class PlaybackEngine {
     }
   }
 
+  private lookupTrackPort(patternIndex: number, slot: number): number {
+    const pat = this.song?.patterns.find((p) => p.index === patternIndex);
+    const tr = pat?.tracks.find((t) => t.slot === slot);
+    return tr?.params?.port ?? tr?.trackConfig?.midiPort ?? 0;
+  }
+
   private patternTracks(pattern: Pattern): ScheduledTrack[] {
     const played = this.source?.patternTracks(pattern.index) ?? [];
     const pMap = this.source?.patternTempoMap(pattern.index);
@@ -1456,6 +1684,7 @@ export class PlaybackEngine {
       eventChannels: t.eventChannels,
       nextEventIndex: 0,
       channel: t.channel,
+      port: this.lookupTrackPort(t.pattern, t.slot),
       uiIndex: t.indexInPattern,
       slot: t.slot,
       key: `p:${t.pattern}:${t.slot}`,
@@ -1476,6 +1705,7 @@ export class PlaybackEngine {
       eventChannels: r.eventChannels,
       nextEventIndex: 0,
       channel: r.channel,
+      port: this.lookupTrackPort(r.pattern, r.slot),
       uiIndex: r.chain === shown ? r.indexInPattern : -1,
       slot: r.slot,
       key: `${r.chain}:${r.pattern}:${r.slot}`,
@@ -1501,7 +1731,12 @@ export class PlaybackEngine {
       const ch = packed >> 7;
       const note = packed & 0x7f;
       for (let i = 0; i < count; i++) {
-        this.dispatchEvent(ch, { type: "note_off", tick: 0, note });
+        this.dispatchEvent(
+          ch,
+          { type: "note_off", tick: 0, note },
+          undefined,
+          track.port,
+        );
       }
     }
     track.active.clear();

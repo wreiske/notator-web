@@ -45,6 +45,7 @@ interface ScoreEditorModalProps {
     },
   ) => void;
   onDeleteSymbol: (trackSlot: number, symbolIndex: number) => void;
+  onOpenScoreLayout?: () => void;
   onClose: () => void;
 }
 
@@ -93,6 +94,7 @@ export function ScoreEditorModal({
   onDeleteNote,
   onInsertSymbol,
   onDeleteSymbol,
+  onOpenScoreLayout,
   onClose,
 }: ScoreEditorModalProps) {
   const [scope, setScope] = useState<"single" | "full">("single");
@@ -610,6 +612,18 @@ export function ScoreEditorModal({
           >
             CATCH
           </button>
+
+          {onOpenScoreLayout && (
+            <button
+              type="button"
+              id="btn-score-open-layout"
+              onClick={onOpenScoreLayout}
+              className="notator-btn shrink-0 whitespace-nowrap rounded border-notator-cyan/60 bg-notator-cyan/10 px-2 py-0.5 text-[9px] text-notator-cyan hover:bg-notator-cyan/20"
+              title="Open Notator Score Print Layout, 4-Voice Staff Style, Fonts & Single-Note Attributes"
+            >
+              LAYOUT / STAFF…
+            </button>
+          )}
 
           <button
             type="button"

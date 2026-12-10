@@ -121,6 +121,11 @@ interface TransportBarProps {
   onOpenCopyTools?: (
     tab?: "track" | "segment" | "pattern" | "arrange" | "arr2pat",
   ) => void;
+  onOpenTempoSync?: (tab?: "ref" | "transform" | "tap") => void;
+  onOpenRmgHyper?: (tab?: "rmg" | "hyper" | "loadSetup") => void;
+  onOpenSysexEditor?: () => void;
+  onOpenScoreLayout?: (tab?: "print" | "staff" | "fonts" | "notes") => void;
+  onOpenMidiOptions?: (tab?: "thru" | "flags" | "transpose" | "meaning") => void;
   // Flags
   onToggleHiRes1536?: () => void;
   onToggleDelayInMs?: () => void;
@@ -250,6 +255,11 @@ export function TransportBar({
   onOpenFittime,
   onOpenMaps,
   onOpenCopyTools,
+  onOpenTempoSync,
+  onOpenRmgHyper,
+  onOpenSysexEditor,
+  onOpenScoreLayout,
+  onOpenMidiOptions,
   onToggleHiRes1536,
   onToggleDelayInMs,
   onToggleTracks32,
@@ -364,6 +374,16 @@ export function TransportBar({
             onClick: onSaveSeq,
             disabled: !hasSong || !onSaveSeq,
           },
+          {
+            label: "Load Setup from .SON…",
+            onClick: () => onOpenRmgHyper?.("loadSetup"),
+            disabled: !hasSong || !onOpenRmgHyper,
+          },
+          {
+            label: "Sync Reference (.REF)…",
+            onClick: () => onOpenTempoSync?.("ref"),
+            disabled: !hasSong || !onOpenTempoSync,
+          },
           { label: "", separator: true },
           {
             label: "New Pattern (Clear Active)",
@@ -470,7 +490,22 @@ export function TransportBar({
             disabled: !hasSong || !onOpenMaps,
           },
           {
-            label: "MIDI Settings & Devices…",
+            label: "RMG Console (8×16)…",
+            onClick: () => onOpenRmgHyper?.("rmg"),
+            disabled: !hasSong || !onOpenRmgHyper,
+          },
+          {
+            label: "SysEx Bulk Dump Editor…",
+            onClick: onOpenSysexEditor,
+            disabled: !hasSong || !onOpenSysexEditor,
+          },
+          {
+            label: "MIDI Options, Thru & Chase…",
+            onClick: () => onOpenMidiOptions?.("thru"),
+            disabled: !hasSong || !onOpenMidiOptions,
+          },
+          {
+            label: "MIDI Settings & 6-Port Routing…",
             onClick: onOpenMidiSettings,
           },
         ],
@@ -554,6 +589,21 @@ export function TransportBar({
             disabled: !hasSong || !onOpenFittime,
           },
           {
+            label: "Sync Reference & Tempo Track…",
+            onClick: () => onOpenTempoSync?.("ref"),
+            disabled: !hasSong || !onOpenTempoSync,
+          },
+          {
+            label: "Tap Tempo / Interpreter…",
+            onClick: () => onOpenTempoSync?.("tap"),
+            disabled: !hasSong || !onOpenTempoSync,
+          },
+          {
+            label: "Score Layout, Fonts & Staff…",
+            onClick: () => onOpenScoreLayout?.("print"),
+            disabled: !hasSong || !onOpenScoreLayout,
+          },
+          {
             label: "Song & Time Sig Settings…",
             onClick: onOpenSongSettings,
             disabled: !hasSong || !onOpenSongSettings,
@@ -590,6 +640,11 @@ export function TransportBar({
             label: "Event List…",
             onClick: onOpenEventList,
             disabled: !hasSong || !onOpenEventList,
+          },
+          {
+            label: "Hyper Edit (8×16)…",
+            onClick: () => onOpenRmgHyper?.("hyper"),
+            disabled: !hasSong || !onOpenRmgHyper,
           },
           {
             label: "Arrangement Editor…",
@@ -712,6 +767,11 @@ export function TransportBar({
       onOpenFittime,
       onOpenMaps,
       onOpenCopyTools,
+      onOpenTempoSync,
+      onOpenRmgHyper,
+      onOpenSysexEditor,
+      onOpenScoreLayout,
+      onOpenMidiOptions,
       quantizeMode,
       onQuantizeMode,
       onTrackFunction,

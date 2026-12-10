@@ -16,6 +16,8 @@ interface TransportControlsPanelProps {
   recordArmed: boolean;
   punchActive: boolean;
   recordingActive: boolean;
+  stepInputActive?: boolean;
+  stepInputTicks?: number;
   hasUndo: boolean;
   undoLabel?: string;
   playbackState: "stopped" | "playing" | "paused";
@@ -29,6 +31,9 @@ interface TransportControlsPanelProps {
   onUndo: () => void;
   onTogglePunch: () => void;
   onToggleRecord: () => void;
+  onToggleStepInput?: () => void;
+  onChangeStepTicks?: (ticks: number) => void;
+  onStepInputRest?: () => void;
   onStepBars: (delta: number) => void;
   onStepBeats: (delta: number) => void;
   onStart: () => void;
@@ -147,6 +152,8 @@ export function TransportControlsPanel({
   recordArmed,
   punchActive,
   recordingActive,
+  stepInputActive = false,
+  stepInputTicks = 192,
   hasUndo,
   undoLabel,
   playbackState,
@@ -159,6 +166,9 @@ export function TransportControlsPanel({
   onUndo,
   onTogglePunch,
   onToggleRecord,
+  onToggleStepInput,
+  onChangeStepTicks,
+  onStepInputRest,
   onStepBars,
   onStepBeats,
   onStart,
@@ -306,6 +316,59 @@ export function TransportControlsPanel({
           <div className="text-notator-text-muted">
             Play MIDI or keys A–K; press STOP or DROP to commit.
           </div>
+        </div>
+      )}
+
+      {/* ── STEP-TIME INPUT (`IN` — C:0x1d1ba) ── */}
+      {onToggleStepInput && (
+        <div className="border-b border-notator-border/40 px-2 py-1.5 space-y-1">
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              id="btn-step-input"
+              aria-pressed={stepInputActive}
+              onClick={onToggleStepInput}
+              className={`notator-btn flex-1 rounded px-1.5 py-1 text-[9px] font-bold ${
+                stepInputActive
+                  ? "border-notator-cyan bg-notator-cyan/20 text-notator-cyan"
+                  : "border-notator-border bg-notator-bg text-notator-text-dim hover:text-notator-text"
+              }`}
+              title="Notator Step-Time Input (IN): enter notes/chords via Web MIDI or keys A–K"
+            >
+              {stepInputActive ? "● STEP IN" : "STEP IN"}
+            </button>
+            {stepInputActive && onChangeStepTicks && (
+              <select
+                id="select-step-ticks"
+                aria-label="Step input note duration"
+                value={stepInputTicks}
+                onChange={(e) => onChangeStepTicks(Number(e.target.value))}
+                className="rounded border border-notator-border bg-notator-bg px-1 py-0.5 text-[9px] text-notator-text"
+              >
+                <option value={384}>1/2</option>
+                <option value={192}>1/4</option>
+                <option value={96}>1/8</option>
+                <option value={48}>1/16</option>
+                <option value={24}>1/32</option>
+              </select>
+            )}
+            {stepInputActive && onStepInputRest && (
+              <button
+                type="button"
+                id="btn-step-rest"
+                onClick={onStepInputRest}
+                className="notator-btn rounded border-notator-border bg-notator-bg px-1.5 py-1 text-[9px] text-notator-amber hover:border-notator-amber"
+                title="Advance step cursor by a rest (Tab)"
+              >
+                REST
+              </button>
+            )}
+          </div>
+          {stepInputActive && (
+            <div className="text-[8px] text-notator-cyan">
+              Play MIDI or A–K to step-enter; Tab = Rest.
+            </div>
+          )}
         </div>
       )}
 

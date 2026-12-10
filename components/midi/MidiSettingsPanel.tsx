@@ -7,7 +7,11 @@
 
 import { useEffect, useState, useCallback } from "react";
 import type { UseMidiResult } from "@/lib/midi/use-midi";
-import { getMidiManager } from "@/lib/midi/midi-manager";
+import {
+  getMidiManager,
+  NOTATOR_PORT_LABELS,
+  PORT_OUTPUT_SYNTH,
+} from "@/lib/midi/midi-manager";
 import { NativeDialog } from "@/components/ui/NativeDialog";
 
 interface MidiSettingsPanelProps {
@@ -67,7 +71,7 @@ export function MidiSettingsPanel({ midi, onClose }: MidiSettingsPanelProps) {
       open
       onClose={onClose}
       title="MIDI Settings"
-      widthClass="w-[440px]"
+      widthClass="w-[500px]"
       bodyClassName="p-0"
       id="midi-settings-dialog"
       closeButtonId="midi-settings-close"
@@ -190,6 +194,58 @@ export function MidiSettingsPanel({ midi, onClose }: MidiSettingsPanelProps) {
                   </option>
                 ))}
               </select>
+            </div>
+
+            <div className="border-b border-notator-border/30 px-4 py-3">
+              <div className="mb-1.5 flex items-center justify-between">
+                <span className="text-[9px] font-bold uppercase tracking-widest text-notator-text-dim">
+                  6-Port Output Routing (Ports A–F)
+                </span>
+                <span className="text-[8px] text-notator-text-dim">
+                  Export / Unitor
+                </span>
+              </div>
+              <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                {NOTATOR_PORT_LABELS.map((label, portIdx) => (
+                  <div
+                    key={label}
+                    className="flex items-center gap-1.5 rounded border border-notator-border/40 bg-notator-bg/60 px-2 py-1"
+                  >
+                    <label
+                      htmlFor={`midi-port-select-${portIdx}`}
+                      className="w-16 shrink-0 text-[9px] font-bold text-notator-text-dim"
+                    >
+                      {label}
+                    </label>
+                    <select
+                      id={`midi-port-select-${portIdx}`}
+                      value={midi.portOutputIds[portIdx] ?? ""}
+                      onChange={(e) =>
+                        midi.selectPortOutput(
+                          portIdx,
+                          e.target.value === "" ? null : e.target.value,
+                        )
+                      }
+                      className="min-w-0 flex-1 rounded border border-notator-border/60 bg-notator-bg px-1.5 py-0.5 text-[10px] text-notator-text outline-none focus:border-notator-accent"
+                    >
+                      <option value="">Default Output</option>
+                      <option value={PORT_OUTPUT_SYNTH}>
+                        GM Synth (Built-in)
+                      </option>
+                      {midi.outputs.map((device) => (
+                        <option
+                          key={device.id}
+                          value={device.id}
+                          disabled={device.state !== "connected"}
+                        >
+                          {device.name}
+                          {device.state !== "connected" ? " (offline)" : ""}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                ))}
+              </div>
             </div>
 
             <div className="flex border-b border-notator-border/30">

@@ -136,6 +136,10 @@ export interface ChainPlay {
   offsetTicks: number;
   /** Bit n set = track n+1 of the pattern is muted in this entry */
   muteMask: number;
+  /** Tracks 17-32 mute mask in 32-track mode (`ext3[4..5]`) */
+  muteMaskHi?: number;
+  /** True when 32-track mode owns upper bank (`chain + 1`) for tracks 17-32 */
+  upperActive?: boolean;
   /** Transpose of the entry in semitones */
   transpose: number;
 }
@@ -185,6 +189,12 @@ export interface SongData {
   arrangeMode?: boolean;
   /** File slot currently saved in Notator's Undo slot (slot 2), 0 if none */
   undoSlot?: number;
+  /** `.SON` header `0x32B bit 0`: 32 Tracks per Pattern mode */
+  tracks32Mode?: boolean;
+  /** `.SON` header `0x32B bit 5`: TRUE Program locate chase */
+  trueProgram?: boolean;
+  /** `.SON` header `0x32B bit 6`: TRUE Volume (CC7) locate chase */
+  trueVolume?: boolean;
   /** Things in this file the library does not handle yet */
   warnings: string[];
 }
@@ -350,6 +360,8 @@ export interface ArrangeEntryEdit {
   transpose: number;
   /** Bit n set = track n+1 muted */
   muteMask: number;
+  /** Tracks 17-32 mute mask in 32-track mode */
+  muteMaskHi?: number;
   /** Ticks of the pattern played before its bar 1 */
   upbeatTicks: number;
   name: string;
@@ -377,6 +389,12 @@ export interface NotationSymbol {
   text: string | null;
   value: number;
   lengthTicks: number;
+  /** Graphic X offset (`-64..+63`, centered on `0x40`) */
+  xOffset?: number;
+  /** Graphic Y offset (`-64..+63`, centered on `0x40`) */
+  yOffset?: number;
+  /** Slot 7 Font Style index (`0..15`) for Text/Chord/Lyrics */
+  fontStyle?: number;
 }
 
 /** What `upgradeTo321` changed (steps as in docs/re/01-file-layout.md §5). */
@@ -518,6 +536,8 @@ export interface InputPortConfig {
 export interface InputHandling {
   ports: [InputPortConfig, InputPortConfig, InputPortConfig];
   sysexThru: boolean;
+  /** Raw `.SON` header `0x329`: `0` = Off, `1..=16` = Auto-Off Ch 1..16, `0xFF` = All On */
+  thruModeByte?: number;
 }
 
 export interface SongFlags {
@@ -582,6 +602,325 @@ export interface FittimeState {
   endTick: number;
   smpteSubframes: number;
   tempo10000: number;
+}
+
+// ── Loop 7: Locate Chase, Live Thru, Real-Time Recording & Step Input ──
+
+export interface ChasedMessage {
+  port: number;
+  bytes: number[];
+}
+
+export interface LocateChaseResult {
+  messages: ChasedMessage[];
+  programs: Record<string, number>;
+  volumes: Record<string, number>;
+}
+
+export interface ThruOutput {
+  port: number;
+  bytes: number[];
+}
+
+export interface ThruProcessResult {
+  recordable: boolean;
+  thru: ThruOutput[];
+  control: string | null;
+}
+
+export interface RecordCommitResult {
+  committedSlot: number;
+  undoSaved: boolean;
+  eventsWritten: number;
+}
+
+export interface StepInputState {
+  active: boolean;
+  cursorTick: number;
+  stepTicks: number;
+  gateTicks: number;
+  pendingRestTicks: number;
+  heldChordCount: number;
+  suppressNextAdvance: boolean;
+}
+
+// ── Loop 8: Sync Reference (Slot 5 / .REF), Tempo Transform & Tap Tempo ──
+
+export interface RefTrackHeader {
+  fpsCode: number;
+  name: string;
+}
+
+export interface TempoEvent {
+  tick: number;
+  tempo10000: number;
+  smpteSubframes?: number | null;
+  legacy6byte: boolean;
+  quant: number;
+}
+
+export interface RefTrackData {
+  header: RefTrackHeader;
+  events: TempoEvent[];
+}
+
+export type TempoTransformOp =
+  | { op: "scalePercent"; factor10000: number }
+  | { op: "offset"; delta10000: number }
+  | {
+      op: "linearRampByTick";
+      startTick: number;
+      endTick: number;
+      start10000: number;
+      end10000: number;
+    }
+  | { op: "linearRampByEvent"; start10000: number; step10000: number }
+  | { op: "setConstant"; tempo10000: number };
+
+export interface TempoInterpreterConfig {
+  active: boolean;
+  windowDisabled: boolean;
+  windowTicks: number;
+  tapStepTicks: number;
+  tapStepIndex: number;
+  responseShift: number;
+  maxStepBpm100: number;
+  tapClickSound: boolean;
+  adjustClickSound: boolean;
+  ctrlFlag: boolean;
+  audioTriggerAlways: boolean;
+  preTapCount: number;
+  debounceTicks: number;
+  recordTempo: boolean;
+  smoothNoSnap: boolean;
+  midiTriggerChannel: number;
+  midiMinNote: number;
+  midiMaxNote: number;
+}
+
+export interface TapTempoResult {
+  bpm100?: number | null;
+  snappedTick?: number | null;
+  startPlayback: boolean;
+  preTapsRemaining: number;
+}
+
+// ── Loop 9: Score Print/Page Layout, Fonts, Staff Styles & Single-Note Attrs ──
+
+export interface ScoreFontSlot {
+  filename: string;
+  padByte: number;
+  active: boolean;
+}
+
+export interface ScoreFonts {
+  directory: string;
+  slots: ScoreFontSlot[];
+}
+
+export type FontScale =
+  | "scale1To1"
+  | "scale3To2"
+  | "scale2To1"
+  | "scale2To3"
+  | "scale1To2";
+
+export interface ScoreFontStyleEntry {
+  fontSlots: [number, number, number];
+  scales: [FontScale, FontScale, FontScale];
+}
+
+export interface ScoreFontStyles {
+  styles: ScoreFontStyleEntry[];
+  textStyleA: [number, number, number, number, number];
+  globalFlag: boolean;
+  textStyleB: [number, number, number, number];
+  reserved?: number[];
+}
+
+export type ScoreRepeatScope =
+  | "none"
+  | "firstPage"
+  | "firstStave"
+  | "allStaves";
+
+export type PageNumberAlign = "center" | "leftRight" | "left" | "right";
+
+export type PrinterType =
+  | "pin8Or9"
+  | "pin24"
+  | "single"
+  | "laser"
+  | "imgFile"
+  | "pin48";
+
+export interface PrintPageLayout {
+  rangeStart: number;
+  rangeEnd: number;
+  flag3e8: boolean;
+  flag3e9: boolean;
+  pageNumbersOn: boolean;
+  printKey: ScoreRepeatScope;
+  migratedV3: boolean;
+  pageNumAlign: PageNumberAlign;
+  barNumberStep: number;
+  barNumberOffset: number;
+  marginA: number;
+  flag3efBit0On: boolean;
+  flag3efBit1: boolean;
+  barsOrSize3ef: number;
+  flag3efBit6: boolean;
+  marginB: number;
+  pageNumberOffset: number;
+  flag3f5Bit7: boolean;
+  printSignature: ScoreRepeatScope;
+  printClef: ScoreRepeatScope;
+  printerAdaptationName: string;
+  printerType: PrinterType | null;
+}
+
+export type StemDirection = "auto" | "up" | "down" | "hide";
+
+export interface PolyVoiceConfig {
+  channel: number;
+  stemDir: StemDirection;
+  showRests: boolean;
+  enabled: boolean;
+}
+
+export interface TrackStaffStyle {
+  drumStaff: boolean;
+  flag0bBit5: boolean;
+  splitPointMidi: number;
+  splitEnabled: boolean;
+  upperKey: number;
+  upperMinor: boolean;
+  lowerKey: number;
+  lowerMinor: boolean;
+  displayQuantize: number;
+  interpretation: boolean;
+  showRests: boolean;
+  noOverlap: boolean;
+  upperTranspose: number;
+  lowerTranspose: number;
+  voices: [PolyVoiceConfig, PolyVoiceConfig, PolyVoiceConfig, PolyVoiceConfig];
+  raw25: number;
+}
+
+export type BeamMode = "auto" | "beamOn" | "breakBeam";
+
+export interface SingleNoteAttributes {
+  enharmonicShift: number | null;
+  courtesyFlag: boolean;
+  ntupletDir: StemDirection;
+  independentNote: boolean;
+  notehead: number;
+  miniatureSize: boolean;
+  tieDir: number;
+  velArticulation: number;
+  gateArticulation: number;
+  beamMode: BeamMode;
+  stemDir: StemDirection;
+  syncopation: boolean;
+  disableInterpretation: boolean;
+  xOffset: number | null;
+  accidentalDistance: number;
+  ntupletEnabled: boolean;
+  ntupletCount: number;
+  ntupletBaseDur: number;
+  e2Hi?: number;
+  e3Hi?: number;
+}
+
+// ── Loop 10: RMG, Hyper Edit, Load Setup & SysEx Editor ──
+
+export interface RmgTemplate {
+  status: number;
+  body: number[];
+  switchMode: boolean;
+  minOrOff: number;
+  maxOrOn: number;
+}
+
+export interface RmgBank {
+  templates: RmgTemplate[];
+  title: string;
+  groupLinkMask: number;
+}
+
+export interface RmgSnapshot {
+  values: (number | null)[];
+}
+
+export interface RmgConfig {
+  banks: RmgBank[];
+  snapshots: RmgSnapshot[];
+}
+
+export interface HyperLane {
+  statusChannel: number;
+  data1: number;
+  quantizeIdx: number;
+  hhatChoke: boolean;
+  delay: number;
+  length: number;
+  name: string;
+  pad4: number;
+}
+
+export interface HyperSet {
+  topLane: number;
+  zoomIdx: number;
+  laneHeight: number;
+  penWidth: number;
+  gridLines: boolean;
+  barFill: boolean;
+  autoInsert: boolean;
+  fixedVelocity: boolean;
+  allChannels: boolean;
+  lockScore: boolean;
+  lanes: HyperLane[];
+}
+
+export interface LoadSetupFlags {
+  instrumentNames: boolean;
+  transformPresets: boolean;
+  rmgTemplates: boolean;
+  universalMaps: boolean;
+  drumMap: boolean;
+  notepad: boolean;
+  rmgSnapshots: boolean;
+  hyperEditSets: boolean;
+  scoreFontsAndStyles: boolean;
+  adaptiveGrooves: boolean;
+  extendedSetup: boolean;
+}
+
+export interface SysExMessage {
+  tick: number;
+  data: number[];
+  hasEox: boolean;
+  manufacturer: string | null;
+}
+
+export type SysExHandshake =
+  | { kind: "ignoreBytes"; count: number }
+  | { kind: "waitEox"; timeoutUnits: number }
+  | { kind: "waitBytesContinue"; count: number }
+  | { kind: "waitBytesRestart"; count: number };
+
+export type BulkDumpStep =
+  | { step: "packet"; eventIndex: number; message: SysExMessage }
+  | {
+      step: "handshake";
+      eventIndex: number;
+      tick: number;
+      handshake: SysExHandshake;
+    };
+
+export interface SysExStream {
+  tick: number;
+  bytes: number[];
 }
 
 /** Bar, beat and tick of a song position through the signature changes. */

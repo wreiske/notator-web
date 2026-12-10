@@ -33,6 +33,23 @@ import {
   CopyToolsDialog,
   type CopyTab,
 } from "@/components/dialogs/CopyToolsDialog";
+import {
+  TempoSyncDialog,
+  type TempoSyncTab,
+} from "@/components/dialogs/TempoSyncDialog";
+import {
+  RmgHyperDialog,
+  type RmgHyperTab,
+} from "@/components/dialogs/RmgHyperDialog";
+import { SysexEditorDialog } from "@/components/dialogs/SysexEditorDialog";
+import {
+  ScoreLayoutDialog,
+  type ScoreLayoutTab,
+} from "@/components/dialogs/ScoreLayoutDialog";
+import {
+  MidiOptionsDialog,
+  type MidiOptionsTab,
+} from "@/components/dialogs/MidiOptionsDialog";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import {
   PromptConfirmDialog,
@@ -185,10 +202,13 @@ function PlayerContent() {
     number | null
   >(null);
 
-  // Recording state
+  // Recording & Step-Time Input state
   const [recordArmed, setRecordArmed] = useState(false);
   const [punchActive, setPunchActive] = useState(false);
   const [recordingActive, setRecordingActive] = useState(false);
+  const [stepInputActive, setStepInputActive] = useState(false);
+  const [stepInputTicks, setStepInputTicks] = useState(192);
+  const stepInputActiveRef = useRef(false);
 
   // Track mute/solo/activity (slot-based)
   const [mutedSlots, setMutedSlots] = useState<Set<number>>(new Set());
@@ -250,6 +270,17 @@ function PlayerContent() {
     null,
   );
   const [copyDialog, setCopyDialog] = useState<CopyTab | null>(null);
+  const [tempoSyncDialog, setTempoSyncDialog] = useState<TempoSyncTab | null>(
+    null,
+  );
+  const [rmgHyperDialog, setRmgHyperDialog] = useState<RmgHyperTab | null>(
+    null,
+  );
+  const [showSysexEditor, setShowSysexEditor] = useState(false);
+  const [scoreLayoutDialog, setScoreLayoutDialog] =
+    useState<ScoreLayoutTab | null>(null);
+  const [midiOptionsDialog, setMidiOptionsDialog] =
+    useState<MidiOptionsTab | null>(null);
   const [promptRequest, setPromptRequest] = useState<PromptRequest | null>(
     null,
   );
@@ -296,6 +327,9 @@ function PlayerContent() {
   useEffect(() => {
     arrangeModeRef.current = arrangeMode;
   }, [arrangeMode]);
+  useEffect(() => {
+    stepInputActiveRef.current = stepInputActive;
+  }, [stepInputActive]);
 
   const showNotice = useCallback((msg: string) => {
     setStatusNotice(msg);
@@ -426,8 +460,11 @@ function PlayerContent() {
         );
       },
       onPatternChange: (patternIndex: number) => {
+        const changed = patternIndex !== activePatternRef.current;
         setActivePatternIndex(patternIndex);
-        setSelectedTrackIndex(0);
+        if (changed) {
+          setSelectedTrackIndex(0);
+        }
         activeTracksRef.current.clear();
         setActiveTrackIndices(new Set());
         setSong((prev) => {
@@ -484,13 +521,28 @@ function PlayerContent() {
     };
   }, [refreshFromDocument, showNotice]);
 
-  // Wire selected MIDI output to engine
+  // Wire selected MIDI output, 6-port routing, MIDI Clock TX, and Locate Chase to engine
   useEffect(() => {
     const engine = engineRef.current;
     if (!engine) return;
     const manager = getMidiManager();
     engine.setMidiOutput(manager.getMidiOutputForEngine());
-  }, [midi.selectedOutputId, midi.initialized]);
+    engine.setPortOutputResolver((port) => manager.getMidiOutputForPort(port));
+    engine.setMidiClockTransport({
+      sendRealtime: (b, ts) => manager.sendRealtime(b, ts),
+      sendSpp: (s, ts) => manager.sendSpp(s, ts),
+    });
+    engine.setLocateChaseProvider((tick, isArr, pat) => {
+      const doc = docRef.current;
+      if (!doc) return null;
+      return doc.locateChase(tick, isArr, pat, false);
+    });
+  }, [midi.selectedOutputId, midi.portOutputIds, midi.initialized]);
+
+  // Sync MIDI Clock TX flag from songFlags
+  useEffect(() => {
+    engineRef.current?.setMidiClockEnabled(!(songFlags?.midiClockTxOff ?? false));
+  }, [songFlags]);
 
   // Open an already-created SonDocument into app state
   const mountDocument = useCallback(
@@ -506,6 +558,7 @@ function PlayerContent() {
       setRecordArmed(false);
       setPunchActive(false);
       setRecordingActive(false);
+      setStepInputActive(false);
 
       const data = doc.songData();
       setSong(data);
@@ -896,6 +949,80 @@ function PlayerContent() {
     showNotice(`Undo swapped track slot ${restored}`);
   }, [refreshFromDocument, showNotice]);
 
+  // Step-Time Input (`IN` — C:0x1d1ba)
+  const handleToggleStepInput = useCallback(() => {
+    const doc = docRef.current;
+    if (!doc) return;
+    const next = !stepInputActive;
+    const cursor = engineRef.current?.getPatternTick() ?? 0;
+    doc.stepInputConfigure(next, stepInputTicks, 85, cursor);
+    setStepInputActive(next);
+    if (next) {
+      engineRef.current?.initSynth();
+      showNotice("Step-Time Input (IN) enabled — play MIDI or keys A–K (Tab = Rest)");
+    } else {
+      showNotice("Step-Time Input disabled");
+    }
+  }, [stepInputActive, stepInputTicks, showNotice]);
+
+  const handleChangeStepTicks = useCallback(
+    (ticks: number) => {
+      setStepInputTicks(ticks);
+      const doc = docRef.current;
+      if (!doc || !stepInputActive) return;
+      const cur = doc.stepInputState().cursorTick;
+      doc.stepInputConfigure(true, ticks, 85, cur);
+    },
+    [stepInputActive],
+  );
+
+  const handleStepInputRest = useCallback(() => {
+    const doc = docRef.current;
+    if (!doc || !stepInputActiveRef.current) return;
+    const nextCursor = doc.stepInputInsertRest();
+    engineRef.current?.seekTo(nextCursor);
+    tickRef.current = nextCursor;
+    showNotice(`Step Rest → tick ${nextCursor}`);
+  }, [showNotice]);
+
+  const handleSendRawMidi = useCallback(
+    (bytes: number[]): boolean => {
+      if (bytes.length === 0) return false;
+      const sentHw = midi.sendRaw(bytes);
+      if (sentHw) return true;
+      // Audible built-in GM Synth fallback for channel messages when no hardware output is attached
+      const engine = engineRef.current;
+      const status = bytes[0];
+      if (!engine || status >= 0xf0) return false;
+      const kind = status & 0xf0;
+      const ch = status & 0x0f;
+      if (kind === 0x90 && bytes.length >= 3) {
+        engine.initSynth().then(() =>
+          engine.getSynth().noteOn(ch, bytes[1], bytes[2]),
+        );
+        return true;
+      }
+      if (kind === 0x80 && bytes.length >= 2) {
+        engine.getSynth().noteOff(ch, bytes[1]);
+        return true;
+      }
+      if (kind === 0xb0 && bytes.length >= 3) {
+        engine.getSynth().controlChange(ch, bytes[1], bytes[2]);
+        return true;
+      }
+      if (kind === 0xc0 && bytes.length >= 2) {
+        engine.getSynth().programChange(ch, bytes[1]);
+        return true;
+      }
+      if (kind === 0xe0 && bytes.length >= 3) {
+        engine.getSynth().pitchWheel(ch, ((bytes[2] << 7) | bytes[1]) - 8192);
+        return true;
+      }
+      return false;
+    },
+    [midi],
+  );
+
   // Save .SON
   const handleSaveSon = useCallback(() => {
     const doc = docRef.current;
@@ -943,10 +1070,17 @@ function PlayerContent() {
         return;
       }
 
-      // QWERTY MIDI keyboard when Record or Punch is armed
+      // Tab inserts a Step-Time Rest when Step Input (IN) is active
+      if (stepInputActive && e.key === "Tab") {
+        e.preventDefault();
+        handleStepInputRest();
+        return;
+      }
+
+      // QWERTY MIDI keyboard when Record, Punch, or Step Input (IN) is armed
       const lower = e.key.toLowerCase();
       if (
-        (recordArmed || punchActive) &&
+        (recordArmed || punchActive || stepInputActive) &&
         !e.metaKey &&
         !e.ctrlKey &&
         !e.altKey &&
@@ -957,12 +1091,23 @@ function PlayerContent() {
         const note = QWERTY_MIDI[lower];
         const engine = engineRef.current;
         if (!engine) return;
-        const ch =
-          songRef.current?.tracks[selectedTrackIdxRef.current]?.channel ?? 0;
+        const curTrack = songRef.current?.tracks[selectedTrackIdxRef.current];
+        const ch = curTrack?.channel ?? 0;
         engine.initSynth().then(() => {
           engine.getSynth().noteOn(ch, note, 100);
         });
-        engine.recordIncomingNoteOn(note, 100);
+        if (stepInputActive && docRef.current) {
+          const targetSlot = curTrack?.trackIndex ?? 0;
+          docRef.current.stepInputMidi(
+            activePatternRef.current,
+            targetSlot,
+            0x90 | (ch & 0x0f),
+            note,
+            100,
+          );
+        } else {
+          engine.recordIncomingNoteOn(note, 100);
+        }
         heldQwertyNotesRef.current.set(lower, note);
         return;
       }
@@ -1011,10 +1156,27 @@ function PlayerContent() {
       heldQwertyNotesRef.current.delete(lower);
       const engine = engineRef.current;
       if (!engine) return;
-      const ch =
-        songRef.current?.tracks[selectedTrackIdxRef.current]?.channel ?? 0;
+      const curTrack = songRef.current?.tracks[selectedTrackIdxRef.current];
+      const ch = curTrack?.channel ?? 0;
       engine.getSynth().noteOff(ch, note);
-      engine.recordIncomingNoteOff(note);
+      if (stepInputActiveRef.current && docRef.current) {
+        const targetSlot = curTrack?.trackIndex ?? 0;
+        const nextCursor = docRef.current.stepInputMidi(
+          activePatternRef.current,
+          targetSlot,
+          0x80 | (ch & 0x0f),
+          note,
+          0,
+        );
+        const st = docRef.current.stepInputState();
+        if (st.heldChordCount === 0) {
+          refreshFromDocument(activePatternRef.current);
+          engine.seekTo(nextCursor);
+          tickRef.current = nextCursor;
+        }
+      } else {
+        engine.recordIncomingNoteOff(note);
+      }
     };
 
     window.addEventListener("keydown", handleKeyDown);
@@ -1027,20 +1189,69 @@ function PlayerContent() {
     editingTrackIndex,
     recordArmed,
     punchActive,
+    stepInputActive,
     handleSaveSon,
     handleUndoTrack,
     handleDrop,
     handleToggleRecord,
     handleTogglePunch,
+    handleStepInputRest,
+    refreshFromDocument,
   ]);
 
-  // Wire hardware Web MIDI input into live recording + preview
+  // Wire hardware Web MIDI input into Step-Time Input, Live Thru, & live recording
   useEffect(() => {
     const manager = getMidiManager();
     const handleMidiIn = (...args: unknown[]) => {
       const msg = args[0] as import("@/lib/midi/midi-manager").MidiInputMessage;
       const engine = engineRef.current;
+      const doc = docRef.current;
       if (!engine) return;
+      const curTrack = songRef.current?.tracks[selectedTrackIdxRef.current];
+      const targetSlot = curTrack?.trackIndex ?? 0;
+
+      // Notator Live MIDI Thru routing (3-state ThruMode + input filters)
+      if (doc && msg.data.length > 0 && !manager.midiThruEnabled) {
+        try {
+          const res = doc.thruProcessMidi(
+            activePatternRef.current,
+            targetSlot,
+            0,
+            msg.data,
+            0,
+          );
+          for (const out of res.thru) {
+            manager.sendRaw(out.bytes, out.port);
+          }
+          if (!res.recordable) return;
+        } catch {
+          // Non-fatal
+        }
+      }
+
+      // Step-Time Input (IN)
+      if (stepInputActiveRef.current && doc && msg.data.length >= 2) {
+        const status = msg.data[0];
+        const d1 = msg.data[1] ?? 0;
+        const d2 = msg.data[2] ?? 0;
+        if ((status & 0xf0) === 0x90 || (status & 0xf0) === 0x80) {
+          const nextCursor = doc.stepInputMidi(
+            activePatternRef.current,
+            targetSlot,
+            status,
+            d1,
+            d2,
+          );
+          const st = doc.stepInputState();
+          if (st.heldChordCount === 0 && ((status & 0xf0) === 0x80 || d2 === 0)) {
+            refreshFromDocument(activePatternRef.current);
+            engine.seekTo(nextCursor);
+            tickRef.current = nextCursor;
+          }
+          return;
+        }
+      }
+
       if (
         msg.type === "note_on" &&
         msg.note !== undefined &&
@@ -1060,7 +1271,7 @@ function PlayerContent() {
     return () => {
       manager.off("midiMessage", handleMidiIn);
     };
-  }, []);
+  }, [refreshFromDocument]);
 
   // ─── Pattern & Arrangement Actions ──────────────────────────────────
 
@@ -2172,6 +2383,11 @@ function PlayerContent() {
         onOpenFittime={() => setShowFittime(true)}
         onOpenMaps={(tab) => setMapsDialog(tab ?? "universal")}
         onOpenCopyTools={(tab) => setCopyDialog(tab ?? "track")}
+        onOpenTempoSync={(tab) => setTempoSyncDialog(tab ?? "ref")}
+        onOpenRmgHyper={(tab) => setRmgHyperDialog(tab ?? "rmg")}
+        onOpenSysexEditor={() => setShowSysexEditor(true)}
+        onOpenScoreLayout={(tab) => setScoreLayoutDialog(tab ?? "print")}
+        onOpenMidiOptions={(tab) => setMidiOptionsDialog(tab ?? "thru")}
         onRenamePattern={() => {
           const current =
             song.patterns.find((p) => p.index === activePatternIndex)?.name ??
@@ -2535,6 +2751,8 @@ function PlayerContent() {
               recordArmed={recordArmed}
               punchActive={punchActive}
               recordingActive={recordingActive}
+              stepInputActive={stepInputActive}
+              stepInputTicks={stepInputTicks}
               hasUndo={(song.undoSlot ?? 0) > 0}
               undoLabel={
                 song.undoSlot ? `Restore Slot ${song.undoSlot}` : undefined
@@ -2549,6 +2767,9 @@ function PlayerContent() {
               onUndo={handleUndoTrack}
               onTogglePunch={handleTogglePunch}
               onToggleRecord={handleToggleRecord}
+              onToggleStepInput={handleToggleStepInput}
+              onChangeStepTicks={handleChangeStepTicks}
+              onStepInputRest={handleStepInputRest}
               onStepBars={handleStepBars}
               onStepBeats={handleStepBeats}
               onStart={handleStart}
@@ -2746,6 +2967,7 @@ function PlayerContent() {
               doc.deleteSymbol(activePatternIndex, trackSlot, symbolIndex);
             });
           }}
+          onOpenScoreLayout={() => setScoreLayoutDialog("staff")}
           onClose={() => setShowScoreEditor(false)}
         />
       )}
@@ -3154,6 +3376,80 @@ function PlayerContent() {
           onClose={() => setCopyDialog(null)}
         />
       )}
+
+      {tempoSyncDialog && docRef.current && (
+        <TempoSyncDialog
+          open
+          doc={docRef.current}
+          song={song}
+          patternIndex={activePatternIndex}
+          selectedTrack={selectedTrack?.trackIndex ?? 0}
+          smpteFps={smpteFps}
+          leftLocator={leftLocator}
+          rightLocator={rightLocator}
+          currentTick={songTick}
+          isPlaying={playbackState === "playing"}
+          initialTab={tempoSyncDialog}
+          onDocumentMutated={() => refreshFromDocument(activePatternIndex)}
+          onTempoLiveChange={handleTempoChange}
+          onStartPlayback={handleStart}
+          onClose={() => setTempoSyncDialog(null)}
+        />
+      )}
+
+      {rmgHyperDialog && docRef.current && (
+        <RmgHyperDialog
+          open
+          doc={docRef.current}
+          song={song}
+          patternIndex={activePatternIndex}
+          selectedTrack={selectedTrack?.trackIndex ?? 0}
+          initialTab={rmgHyperDialog}
+          lastMidiMessage={midi.lastInputMessage}
+          onSendMidi={handleSendRawMidi}
+          onDocumentMutated={() => refreshFromDocument(activePatternIndex)}
+          onClose={() => setRmgHyperDialog(null)}
+        />
+      )}
+
+      {showSysexEditor && docRef.current && (
+        <SysexEditorDialog
+          open
+          doc={docRef.current}
+          song={song}
+          patternIndex={activePatternIndex}
+          selectedTrack={selectedTrack?.trackIndex ?? 0}
+          sysexEnabled={midi.sysexEnabled}
+          onEnableSysex={midi.toggleSysex}
+          onSendMidi={handleSendRawMidi}
+          onDocumentMutated={() => refreshFromDocument(activePatternIndex)}
+          onClose={() => setShowSysexEditor(false)}
+        />
+      )}
+
+      {scoreLayoutDialog && docRef.current && (
+        <ScoreLayoutDialog
+          open
+          doc={docRef.current}
+          song={song}
+          patternIndex={activePatternIndex}
+          selectedTrack={selectedTrack?.trackIndex ?? 0}
+          initialTab={scoreLayoutDialog}
+          onDocumentMutated={() => refreshFromDocument(activePatternIndex)}
+          onClose={() => setScoreLayoutDialog(null)}
+        />
+      )}
+
+      {midiOptionsDialog && docRef.current && (
+        <MidiOptionsDialog
+          open
+          doc={docRef.current}
+          initialTab={midiOptionsDialog}
+          onDocumentMutated={() => refreshFromDocument(activePatternIndex)}
+          onClose={() => setMidiOptionsDialog(null)}
+        />
+      )}
+
       {/* Shared Prompt / Confirm Native Dialog */}
       <PromptConfirmDialog
         request={promptRequest}
