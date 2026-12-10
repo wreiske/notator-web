@@ -25,6 +25,14 @@ import { ArrangePanel } from "@/components/tracks/ArrangePanel";
 import { PianoRollEditor } from "@/components/tracks/PianoRollEditor";
 import { NotationTimeline } from "@/components/tracks/NotationTimeline";
 import { ScoreEditorModal } from "@/components/score/ScoreEditorModal";
+import { NotepadDialog } from "@/components/dialogs/NotepadDialog";
+import { ProcessDataDialog } from "@/components/dialogs/ProcessDataDialog";
+import { FittimeDialog } from "@/components/dialogs/FittimeDialog";
+import { MapsDialog } from "@/components/dialogs/MapsDialog";
+import {
+  CopyToolsDialog,
+  type CopyTab,
+} from "@/components/dialogs/CopyToolsDialog";
 import {
   newSonDocument,
   openSonDocument,
@@ -228,6 +236,15 @@ function PlayerContent() {
   >(null);
   const [showSongSettings, setShowSongSettings] = useState(false);
   const [showScoreEditor, setShowScoreEditor] = useState(false);
+  const [showNotepad, setShowNotepad] = useState(false);
+  const [showFittime, setShowFittime] = useState(false);
+  const [processDialog, setProcessDialog] = useState<"data" | "attrs" | null>(
+    null,
+  );
+  const [mapsDialog, setMapsDialog] = useState<"universal" | "drum" | null>(
+    null,
+  );
+  const [copyDialog, setCopyDialog] = useState<CopyTab | null>(null);
 
   // Piano roll editor state
   const [editingTrackIndex, setEditingTrackIndex] = useState<number | null>(
@@ -2050,6 +2067,11 @@ function PlayerContent() {
           setArrangeEntries(docRef.current?.arrangeEntries() ?? [])
         }
         onOpenSongSettings={() => setShowSongSettings(true)}
+        onOpenProcessData={(tab) => setProcessDialog(tab ?? "data")}
+        onOpenNotepad={() => setShowNotepad(true)}
+        onOpenFittime={() => setShowFittime(true)}
+        onOpenMaps={(tab) => setMapsDialog(tab ?? "universal")}
+        onOpenCopyTools={(tab) => setCopyDialog(tab ?? "track")}
         onRenamePattern={() => {
           const current =
             song.patterns.find((p) => p.index === activePatternIndex)?.name ??
@@ -2156,9 +2178,7 @@ function PlayerContent() {
             onInsertRow={handleInsertRow}
             onDeleteRow={handleDeleteRow}
             onReorderRow={handleReorderRow}
-            onOpenArrToPatt={() =>
-              setArrangeEntries(docRef.current?.arrangeEntries() ?? [])
-            }
+            onOpenArrToPatt={() => setCopyDialog("arr2pat")}
             onCloseSong={() => {
               engineRef.current?.stop(true);
               setSong(null);
@@ -2512,9 +2532,10 @@ function PlayerContent() {
           onNormalize={() =>
             runTrackFunction("normalize", contextMenu.trackIndex)
           }
-          onOpenProcessData={() =>
-            runTrackFunction("normalize", contextMenu.trackIndex)
-          }
+          onOpenProcessData={() => {
+            setSelectedTrackIndex(contextMenu.trackIndex);
+            setProcessDialog("data");
+          }}
           onDoubleSpeed={() =>
             runTrackFunction("double-speed", contextMenu.trackIndex)
           }
@@ -2829,6 +2850,201 @@ function PlayerContent() {
         <MidiSettingsPanel
           midi={midi}
           onClose={() => setShowMidiSettings(false)}
+        />
+      )}
+
+      {/* Power-Tool Native <dialog> Modals */}
+      {showNotepad && (
+        <NotepadDialog
+          open
+          initialData={docRef.current?.notepad() ?? null}
+          onSave={(lines) =>
+            editDocument((doc) => {
+              if (!doc.setNotepad(lines)) {
+                setError(
+                  "This song has no setup block to store Notepad (run File → Upgrade to 3.21 Format first)",
+                );
+              } else {
+                showNotice("Saved Notepad into .SON");
+              }
+            })
+          }
+          onClose={() => setShowNotepad(false)}
+        />
+      )}
+
+      {processDialog && (
+        <ProcessDataDialog
+          open
+          initialTab={processDialog}
+          track={selectedTrack}
+          leftLocator={leftLocator}
+          rightLocator={rightLocator}
+          onApplyProcessData={(params) => {
+            if (!selectedTrack) return;
+            editDocument((doc) => {
+              if (
+                doc.processData(
+                  activePatternIndex,
+                  selectedTrack.trackIndex,
+                  params,
+                )
+              ) {
+                showNotice(`Processed Track ${selectedTrack.trackIndex + 1}`);
+              }
+            });
+          }}
+          onApplyNoteAttrs={(params) => {
+            if (!selectedTrack) return;
+            editDocument((doc) => {
+              if (
+                doc.processNoteAttributes(
+                  activePatternIndex,
+                  selectedTrack.trackIndex,
+                  params,
+                )
+              ) {
+                showNotice(
+                  `Updated note attributes on Track ${selectedTrack.trackIndex + 1}`,
+                );
+              }
+            });
+          }}
+          onClose={() => setProcessDialog(null)}
+        />
+      )}
+
+      {showFittime && (
+        <FittimeDialog
+          open
+          initialTempo={tempo}
+          leftLocator={leftLocator}
+          rightLocator={rightLocator}
+          smpteFps={smpteFps}
+          onChangeFps={(code) => {
+            editDocument((doc) => {
+              doc.setSmpteFps(code);
+            });
+          }}
+          onComputeEndTick={(st) =>
+            docRef.current?.fittimeComputeEndTick(st) ?? st
+          }
+          onComputeTempo={(st, editedSmpte) =>
+            docRef.current?.fittimeComputeTempo(st, editedSmpte) ?? st
+          }
+          onInsertTempoEvent={(st) => {
+            if (!docRef.current || !selectedTrack) return null;
+            const res = docRef.current.fittimeInsertTempoEvent(
+              st,
+              activePatternIndex,
+              selectedTrack.trackIndex,
+            );
+            refreshFromDocument(activePatternIndex);
+            return res;
+          }}
+          onSetSongTempo={(st) => {
+            editDocument((doc) => {
+              doc.fittimeSetSongTempo(st);
+            });
+            const nextBpm = st.tempo10000 / 10000;
+            setTempo(nextBpm);
+            engineRef.current?.setTempo(nextBpm);
+          }}
+          onClose={() => setShowFittime(false)}
+        />
+      )}
+
+      {mapsDialog && (
+        <MapsDialog
+          open
+          initialTab={mapsDialog}
+          getUniversalMap={(idx) => docRef.current?.universalMap(idx) ?? null}
+          onSetUniversalMap={(idx, values) =>
+            editDocument((doc) => {
+              if (!doc.setUniversalMap(idx, values)) {
+                setError(
+                  "No setup block for Universal Maps (run File → Upgrade to 3.21 Format first)",
+                );
+              } else {
+                showNotice(`Saved Universal Map ${idx}`);
+              }
+            })
+          }
+          onEditUniversalMap={(idx, op) => {
+            const doc = docRef.current;
+            if (!doc) return null;
+            doc.editUniversalMap(idx, op);
+            refreshFromDocument(activePatternIndex);
+            return doc.universalMap(idx);
+          }}
+          initialDrumMap={docRef.current?.drumMap() ?? null}
+          onSaveDrumMap={(dm) =>
+            editDocument((doc) => {
+              if (!doc.setDrumMap(dm)) {
+                setError("Could not save Drum Map");
+              } else {
+                showNotice("Saved Drum Map into Slot 7");
+              }
+            })
+          }
+          onClose={() => setMapsDialog(null)}
+        />
+      )}
+
+      {copyDialog && (
+        <CopyToolsDialog
+          open
+          initialTab={copyDialog}
+          activePatternIndex={activePatternIndex}
+          selectedTrackSlot={selectedTrack?.trackIndex ?? 0}
+          leftLocator={leftLocator}
+          rightLocator={rightLocator}
+          ticksPerMeasure={song.ticksPerMeasure}
+          onTrackOp={(op, sPat, sTrk, dPat, dTrk) =>
+            editDocument((doc) => {
+              if (op === "copy") doc.copyTrack321(sPat, sTrk, dPat, dTrk, 1);
+              else if (op === "swap") doc.swapTracks(sPat, sTrk, dPat, dTrk);
+              else doc.mergeTracks(sPat, sTrk, dPat, dTrk);
+              showNotice(
+                `${op.toUpperCase()}: P${sPat} T${sTrk + 1} → P${dPat} T${dTrk + 1}`,
+              );
+            })
+          }
+          onSegmentCopy={(sPat, sTrk, dPat, dTrk, opts, allTracks) =>
+            editDocument((doc) => {
+              if (allTracks) {
+                const count = doc.multiSegmentCopy(sPat, dPat, 0, opts);
+                showNotice(`Multi-Segment copied ${count} track(s)`);
+              } else {
+                doc.segmentCopy(sPat, sTrk, dPat, dTrk, opts);
+                showNotice("Segment copied");
+              }
+            })
+          }
+          onPatternCopy={(sPat, dPat, t32, abort) =>
+            editDocument((doc) => {
+              if (!doc.copyPattern(sPat, dPat, t32, abort)) {
+                setError("Pattern copy aborted (destination occupied)");
+              } else {
+                showNotice(`Copied Pattern ${sPat} → Pattern ${dPat}`);
+              }
+            })
+          }
+          onArrangeCopy={(opts) =>
+            editDocument((doc) => {
+              doc.arrangeCopy(opts);
+              showNotice("Copied Arrange segment");
+            })
+          }
+          onArrToPatt={(opts) =>
+            editDocument((doc) => {
+              const count = doc.arrToPatt(opts);
+              showNotice(
+                `Arr → Patt created ${count} track(s) in Pattern ${opts.dstPat}`,
+              );
+            })
+          }
+          onClose={() => setCopyDialog(null)}
         />
       )}
     </div>
