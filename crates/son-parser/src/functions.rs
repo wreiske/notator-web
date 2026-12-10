@@ -10,6 +10,7 @@
 
 use crate::image::*;
 pub mod channels;
+pub mod copy;
 pub mod events;
 pub mod locators;
 

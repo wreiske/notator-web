@@ -8,7 +8,7 @@
 //! becomes the new track and a fresh sentinel is appended (trap 0x2b appends
 //! a record to the scratch block, trap 0x0b commits it).
 
-use super::{compact, mark_deleted, mark_name, place_loop_marker, resort};
+use super::{compact, mark_deleted, place_loop_marker, resort};
 use crate::image::*;
 
 /// `C:0x1a8ee`: the slot owns a block of its own (it may hold no events).
@@ -399,9 +399,21 @@ pub(crate) fn sort_merged(t: &mut TrackBlock) {
 /// 5. Its header is copied from slot 2 (`C:0x313d6`: bytes 0..0x16 and
 ///    0x1F..0x2C; then the name with strcpy, up to and including a NUL).
 /// 6. It is marked `*MERGED*` ([`mark_name`]; the undo copy is not marked).
-/// 7. `src` becomes the undo slot (trap 0x19: the old undo block is deleted,
-///    header word 0x24 := `src`), leaving `src` without a block.
-fn merge_tracks(img: &mut SonImage, src: u16, dst: u16, stale: &mut u8) {
+/// 7. `src` becomes the undo slot (`flags = 0x0001`, Mixdown -> `trap 0x19`:
+///    old undo block deleted, header word `0x24 := src`), or is deleted
+///    permanently (`flags = 0x0081`, Copy menu Merge -> `trap 0x28`: undo slot
+///    2 keeps old `dst` and header word `0x24 = dst`), leaving `src` without a
+///    block.
+pub(crate) fn merge_tracks_with_flags(
+    img: &mut SonImage,
+    src: u16,
+    dst: u16,
+    permanent_delete_src: bool,
+    stale: &mut u8,
+) {
+    if img.track(src).is_none() || img.track(dst).is_none() {
+        return;
+    }
     normalize(img, src, dst, stale);
     normalize(img, dst, src, stale);
     if let Some(t) = img.track_mut(src) {
@@ -435,24 +447,18 @@ fn merge_tracks(img: &mut SonImage, src: u16, dst: u16, stale: &mut u8) {
         let mut t = TrackBlock::empty(scratch);
         t.leading_ext = leading;
         t.events = events;
-        img.delete_block(SLOT_UNDO);
-        let i = img.block_index(dst).expect("checked above");
-        img.blocks[i].slot = SLOT_UNDO;
-        img.set_param_u16(0x24, dst);
-        let si = img.block_index(SLOT_SENTINEL).unwrap_or(img.blocks.len());
-        img.blocks.insert(
-            si,
-            Block {
-                slot: dst,
-                data: BlockData::Track(t),
-            },
-        );
+        super::commit_track_unmarked(img, dst, t);
     }
     // A free slot 2 points at slot 0, the empty-track template.
-    let template = match &img.blocks[0].data {
+    let template = img.block_index(SLOT_EMPTY).and_then(|i| match &img.blocks[i].data {
         BlockData::Track(t) => Some(t.header),
+        BlockData::Raw(r) if r.len() >= TRACK_HEADER_LEN => {
+            let mut h = [0u8; TRACK_HEADER_LEN];
+            h.copy_from_slice(&r[..TRACK_HEADER_LEN]);
+            Some(h)
+        }
         BlockData::Raw(_) => None,
-    };
+    });
     let from = img.track(SLOT_UNDO).map(|t| t.header).or(template);
     if let (Some(from), Some(t)) = (from, img.track_mut(dst)) {
         sort_merged(t);
@@ -465,13 +471,24 @@ fn merge_tracks(img: &mut SonImage, src: u16, dst: u16, stale: &mut u8) {
             .map_or(TRACK_HEADER_LEN, |i| 0x16 + i + 1);
         t.header[0x16..end].copy_from_slice(&from[0x16..end]);
     }
-    mark_name(img, dst, b"*MERGED*");
-    // Trap 0x19.
-    img.delete_block(SLOT_UNDO);
-    if let Some(i) = img.block_index(src) {
-        img.blocks[i].slot = SLOT_UNDO;
-        img.set_param_u16(0x24, src);
+    super::mark_name_occupied(img, dst, b"*MERGED*");
+    if src != SLOT_SENTINEL && src != SLOT_UNDO {
+        if permanent_delete_src {
+            // Trap 0x28 (`N:0x150d2`): delete src permanently without touching undo slot 2.
+            img.delete_block(src);
+        } else {
+            // Trap 0x19 (`N:0x1505c`): src becomes the undo slot.
+            img.delete_block(SLOT_UNDO);
+            if let Some(i) = img.block_index(src) {
+                img.blocks[i].slot = SLOT_UNDO;
+                img.set_param_u16(0x24, src);
+            }
+        }
     }
+}
+
+fn merge_tracks(img: &mut SonImage, src: u16, dst: u16, stale: &mut u8) {
+    merge_tracks_with_flags(img, src, dst, false, stale);
 }
 
 /// Mixdown 16 Tracks (`C:0x2e9c8(1)`): merge the tracks of the pattern of
