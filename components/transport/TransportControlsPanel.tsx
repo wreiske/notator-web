@@ -1,168 +1,227 @@
 "use client";
 
-import { useCallback } from "react";
-import { ticksToPosition } from "@/lib/son-parser/types";
+import { useState } from "react";
+import type { SignatureChange } from "@/lib/son-parser/types";
+import { formatNotatorPos, parseNotatorPos } from "@/lib/notator/format";
 
 interface TransportControlsPanelProps {
-  /** Current playback tick */
-  currentTick: number;
-  /** Ticks per measure (e.g. 768 for 4/4) */
-  ticksPerMeasure: number;
-  /** Ticks per beat (e.g. 192) */
-  ticksPerBeat: number;
-  /** Total ticks in the current pattern/entry */
-  totalTicks: number;
-  /** Left locator position in ticks */
+  /** Song-absolute tick in Arrange mode, or pattern tick in Pattern mode */
+  songTick: number;
+  signatures?: SignatureChange[];
+  fileTickScale?: number;
   leftLocator: number;
-  /** Right locator position in ticks */
   rightLocator: number;
-  /** Whether cycle (loop between locators) is active */
   cycleEnabled: boolean;
-  /** Whether autodrop is enabled */
   autodropEnabled: boolean;
-  /** Current playback state */
+  recordArmed: boolean;
+  punchActive: boolean;
+  recordingActive: boolean;
+  hasUndo: boolean;
+  undoLabel?: string;
   playbackState: "stopped" | "playing" | "paused";
-  /** Selected track index (for EDIT button) */
-  selectedTrackIndex: number;
   // Callbacks
   onSetLeftLocator: (tick: number) => void;
   onSetRightLocator: (tick: number) => void;
+  onGotoLocator: (tick: number) => void;
   onToggleCycle: () => void;
   onToggleAutodrop: () => void;
-  onSeek: (tick: number) => void;
-  onPlay: () => void;
-  onPause: () => void;
+  onDrop: () => void;
+  onUndo: () => void;
+  onTogglePunch: () => void;
+  onToggleRecord: () => void;
+  onStepBars: (delta: number) => void;
+  onStepBeats: (delta: number) => void;
+  onStart: () => void;
+  onCont: () => void;
   onStop: () => void;
-  onEdit: (trackIndex: number) => void;
 }
 
-/** Format a tick position as BAR.BEAT.TICK (matching original Notator 4-digit display) */
-function formatLocator(
-  tick: number,
-  ticksPerMeasure: number = 768,
-  ticksPerBeat: number = 192,
-): string {
-  const pos = ticksToPosition(tick, ticksPerMeasure, ticksPerBeat);
-  return `${pos.bar + 1}.${pos.beat + 1}.${pos.tick}`;
+function LocatorBox({
+  id,
+  label,
+  tick,
+  active,
+  signatures,
+  fileTickScale,
+  onSetCurrent,
+  onGoto,
+  onCommit,
+}: {
+  id: string;
+  label: string;
+  tick: number;
+  active: boolean;
+  signatures?: SignatureChange[];
+  fileTickScale: number;
+  onSetCurrent: () => void;
+  onGoto: () => void;
+  onCommit: (tick: number) => void;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState("");
+  const pos = formatNotatorPos(tick, signatures, fileTickScale);
+
+  const commit = () => {
+    setEditing(false);
+    const parsed = parseNotatorPos(draft, signatures, fileTickScale);
+    if (parsed !== null) onCommit(parsed);
+  };
+
+  return (
+    <div className="border-b border-notator-border/40">
+      <div className="flex items-center justify-between px-2.5 pt-1 pb-0.5">
+        <span className="text-[9px] font-bold uppercase tracking-wider text-notator-text-dim">
+          {label}
+        </span>
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={onGoto}
+            className="text-[8px] font-bold text-notator-text-dim hover:text-notator-cyan"
+            title={`Jump playback to ${label}`}
+            id={`goto-${id}`}
+          >
+            GO
+          </button>
+          <button
+            type="button"
+            onClick={onSetCurrent}
+            className="text-[8px] font-bold text-notator-accent hover:text-notator-accent-hover"
+            title={`Set ${label} to current position`}
+            id={`set-${id}`}
+          >
+            SET
+          </button>
+        </div>
+      </div>
+      <div className="px-2.5 pb-1.5">
+        {editing ? (
+          <input
+            type="text"
+            autoFocus
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            onBlur={commit}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") commit();
+              if (e.key === "Escape") setEditing(false);
+              e.stopPropagation();
+            }}
+            placeholder="bar.beat.16.tick"
+            className="w-full rounded border border-notator-accent bg-notator-bg px-1.5 py-0.5 text-center text-xs font-bold tabular-nums text-notator-text outline-none"
+            id={`input-${id}`}
+          />
+        ) : (
+          <button
+            type="button"
+            onClick={() => {
+              setDraft(pos.compact);
+              setEditing(true);
+            }}
+            className={`notator-lcd w-full rounded px-1.5 py-1 text-center transition-colors hover:border-notator-accent ${
+              active
+                ? "border-notator-border-bright bg-notator-surface-active text-notator-text"
+                : "text-notator-text-muted"
+            }`}
+            title="Click to enter BAR.BEAT.16th.TICK"
+            id={`display-${id}`}
+          >
+            <span className="whitespace-pre text-xs font-bold tracking-wider">
+              {pos.formatted}
+            </span>
+          </button>
+        )}
+      </div>
+    </div>
+  );
 }
 
 export function TransportControlsPanel({
-  currentTick,
-  ticksPerMeasure,
-  ticksPerBeat,
-  totalTicks,
+  songTick,
+  signatures,
+  fileTickScale = 1,
   leftLocator,
   rightLocator,
   cycleEnabled,
   autodropEnabled,
+  recordArmed,
+  punchActive,
+  recordingActive,
+  hasUndo,
+  undoLabel,
   playbackState,
-  selectedTrackIndex,
   onSetLeftLocator,
   onSetRightLocator,
+  onGotoLocator,
   onToggleCycle,
   onToggleAutodrop,
-  onSeek,
-  onPlay,
-  onPause,
+  onDrop,
+  onUndo,
+  onTogglePunch,
+  onToggleRecord,
+  onStepBars,
+  onStepBeats,
+  onStart,
+  onCont,
   onStop,
-  onEdit,
 }: TransportControlsPanelProps) {
-  // Navigation: step back 1 beat
-  const handleStepBack = useCallback(() => {
-    const newTick = Math.max(0, currentTick - ticksPerBeat);
-    onSeek(newTick);
-  }, [currentTick, ticksPerBeat, onSeek]);
-
-  // Navigation: step forward 1 beat
-  const handleStepForward = useCallback(() => {
-    const newTick = Math.min(totalTicks, currentTick + ticksPerBeat);
-    onSeek(newTick);
-  }, [currentTick, ticksPerBeat, totalTicks, onSeek]);
-
-  // Navigation: fast back 1 bar
-  const handleFastBack = useCallback(() => {
-    const newTick = Math.max(0, currentTick - ticksPerMeasure);
-    onSeek(newTick);
-  }, [currentTick, ticksPerMeasure, onSeek]);
-
-  // Navigation: fast forward 1 bar
-  const handleFastForward = useCallback(() => {
-    const newTick = Math.min(totalTicks, currentTick + ticksPerMeasure);
-    onSeek(newTick);
-  }, [currentTick, ticksPerMeasure, totalTicks, onSeek]);
-
   return (
-    <div className="border-t border-notator-border font-mono text-[10px] select-none">
-      {/* ── LEFT LOCATOR ── */}
-      <div className="border-b border-notator-border/30">
-        <div className="flex items-center justify-between px-3 py-1">
-          <span className="text-[9px] uppercase tracking-widest text-notator-text-dim">
-            Left Locator
-          </span>
-          <button
-            onClick={() => onSetLeftLocator(currentTick)}
-            className="text-[8px] text-notator-accent hover:text-notator-accent-hover"
-            title="Set left locator to current position"
-            id="set-left-locator"
-          >
-            SET
-          </button>
-        </div>
-        <div className="px-3 pb-1.5">
-          <div className="rounded border border-notator-border-bright bg-notator-surface-active px-2 py-1 text-center">
-            <span className="text-sm font-bold tabular-nums tracking-wider text-notator-text">
-              {formatLocator(leftLocator, ticksPerMeasure, ticksPerBeat)}
-            </span>
-          </div>
-        </div>
-      </div>
+    <div
+      className="font-mono text-[10px] select-none"
+      role="region"
+      aria-label="Notator transport controls"
+    >
+      {/* ── LEFT & RIGHT LOCATORS ── */}
+      <LocatorBox
+        id="left-locator"
+        label="Left Locator"
+        tick={leftLocator}
+        active={cycleEnabled || autodropEnabled}
+        signatures={signatures}
+        fileTickScale={fileTickScale}
+        onSetCurrent={() => onSetLeftLocator(songTick)}
+        onGoto={() => onGotoLocator(leftLocator)}
+        onCommit={onSetLeftLocator}
+      />
 
-      {/* ── RIGHT LOCATOR ── */}
-      <div className="border-b border-notator-border/30">
-        <div className="flex items-center justify-between px-3 py-1">
-          <span className="text-[9px] uppercase tracking-widest text-notator-text-dim">
-            Right Locator
-          </span>
-          <button
-            onClick={() => onSetRightLocator(currentTick)}
-            className="text-[8px] text-notator-accent hover:text-notator-accent-hover"
-            title="Set right locator to current position"
-            id="set-right-locator"
-          >
-            SET
-          </button>
-        </div>
-        <div className="px-3 pb-1.5">
-          <div className="rounded border border-notator-border bg-notator-bg px-2 py-1 text-center">
-            <span className="text-sm font-bold tabular-nums tracking-wider text-notator-text-muted">
-              {formatLocator(rightLocator, ticksPerMeasure, ticksPerBeat)}
-            </span>
-          </div>
-        </div>
-      </div>
+      <LocatorBox
+        id="right-locator"
+        label="Right Locator"
+        tick={rightLocator}
+        active={cycleEnabled || autodropEnabled}
+        signatures={signatures}
+        fileTickScale={fileTickScale}
+        onSetCurrent={() => onSetRightLocator(songTick)}
+        onGoto={() => onGotoLocator(rightLocator)}
+        onCommit={onSetRightLocator}
+      />
 
       {/* ── AUTODROP / CYCLE ── */}
-      <div className="flex border-b border-notator-border/30">
+      <div className="grid grid-cols-2 border-b border-notator-border/40">
         <button
+          type="button"
+          aria-pressed={autodropEnabled}
           onClick={onToggleAutodrop}
-          className={`notator-btn flex-1 border-r border-notator-border/30 px-2 py-1.5 text-[9px] ${
+          className={`notator-btn border-r border-notator-border/40 px-1.5 py-2 text-[9px] ${
             autodropEnabled
-              ? "bg-notator-accent/20 text-notator-accent border-notator-accent"
-              : "text-notator-text-dim border-transparent hover:text-notator-text"
+              ? "border-notator-amber bg-notator-amber/20 text-notator-amber"
+              : "border-transparent text-notator-text-dim hover:bg-notator-surface-hover hover:text-notator-text"
           }`}
-          title="Auto-drop: automatically punch in/out at locator positions"
+          title="AUTODROP — Automatically punch recording in/out between Left & Right Locators"
           id="toggle-autodrop"
         >
           AUTODROP
         </button>
         <button
+          type="button"
+          aria-pressed={cycleEnabled}
           onClick={onToggleCycle}
-          className={`notator-btn flex-1 px-2 py-1.5 text-[9px] ${
+          className={`notator-btn px-1.5 py-2 text-[9px] ${
             cycleEnabled
-              ? "bg-notator-accent/20 text-notator-accent border-notator-accent"
-              : "text-notator-text-dim border-transparent hover:text-notator-text"
+              ? "border-notator-accent bg-notator-highlight text-white"
+              : "border-transparent text-notator-text-dim hover:bg-notator-surface-hover hover:text-notator-text"
           }`}
-          title="Cycle: loop playback between left and right locators"
+          title="CYCLE — Loop playback continuously between Left & Right Locators"
           id="toggle-cycle"
         >
           CYCLE
@@ -170,19 +229,34 @@ export function TransportControlsPanel({
       </div>
 
       {/* ── DROP / UNDO ── */}
-      <div className="flex border-b border-notator-border/30">
+      <div className="grid grid-cols-2 border-b border-notator-border/40">
         <button
-          disabled
-          className="notator-btn flex-1 border-r border-notator-border/30 px-2 py-2 text-[10px] text-notator-text-dim/40 border-transparent cursor-not-allowed"
-          title="Drop: commit recorded take (coming soon)"
+          type="button"
+          aria-pressed={recordingActive}
+          onClick={onDrop}
+          className={`notator-btn border-r border-notator-border/40 px-1.5 py-2 text-[10px] ${
+            recordingActive
+              ? "border-notator-red bg-notator-red/25 text-notator-red animate-pulse"
+              : "border-transparent text-notator-text-muted hover:bg-notator-surface-hover hover:text-notator-text"
+          }`}
+          title="DROP (Space while recording) — Drop in/out live recording and commit take"
           id="btn-drop"
         >
           DROP
         </button>
         <button
-          disabled
-          className="notator-btn flex-1 px-2 py-2 text-[10px] text-notator-text-dim/40 border-transparent cursor-not-allowed"
-          title="Undo: revert last drop (coming soon)"
+          type="button"
+          onClick={onUndo}
+          className={`notator-btn px-1.5 py-2 text-[10px] ${
+            hasUndo
+              ? "border-transparent bg-notator-surface text-notator-cyan hover:bg-notator-surface-hover"
+              : "border-transparent text-notator-text-dim hover:bg-notator-surface-hover hover:text-notator-text"
+          }`}
+          title={
+            undoLabel
+              ? `UNDO (⌘Z) — ${undoLabel}`
+              : "UNDO (⌘Z) — Swap Notator Track Undo Slot 2"
+          }
           id="btn-undo"
         >
           UNDO
@@ -190,56 +264,86 @@ export function TransportControlsPanel({
       </div>
 
       {/* ── PUNCH / RECORD ── */}
-      <div className="flex border-b border-notator-border/30">
+      <div className="grid grid-cols-2 border-b border-notator-border/40">
         <button
-          disabled
-          className="notator-btn flex-1 border-r border-notator-border/30 px-2 py-2 text-[10px] text-notator-text-dim/40 border-transparent cursor-not-allowed"
-          title="Punch in/out recording (coming soon)"
+          type="button"
+          aria-pressed={punchActive}
+          onClick={onTogglePunch}
+          className={`notator-btn border-r border-notator-border/40 px-1.5 py-2 text-[10px] ${
+            punchActive
+              ? "border-notator-amber bg-notator-amber/20 text-notator-amber"
+              : "border-transparent text-notator-text-muted hover:bg-notator-surface-hover hover:text-notator-text"
+          }`}
+          title="PUNCH (/) — Punch in/out MIDI recording over the selected track"
           id="btn-punch"
         >
           PUNCH
         </button>
         <button
-          disabled
-          className="notator-btn flex-1 px-2 py-2 text-[10px] text-notator-btn-record/40 border-transparent cursor-not-allowed"
-          title="Record MIDI input (coming soon)"
+          type="button"
+          aria-pressed={recordArmed}
+          onClick={onToggleRecord}
+          className={`notator-btn px-1.5 py-2 text-[10px] ${
+            recordingActive
+              ? "border-notator-red bg-notator-red text-white animate-pulse"
+              : recordArmed
+                ? "border-notator-red bg-notator-red/25 text-notator-red"
+                : "border-transparent text-notator-btn-record/80 hover:bg-notator-red/10 hover:text-notator-red"
+          }`}
+          title="RECORD (*) — Arm selected track for Web MIDI or keyboard recording"
           id="btn-record"
         >
           RECORD
         </button>
       </div>
 
-      {/* ── NAVIGATION ── */}
-      <div className="border-b border-notator-border/30 px-3 py-1.5">
+      {/* Keyboard mini-synth hint while Record or Punch is armed */}
+      {(recordArmed || punchActive) && (
+        <div className="border-b border-notator-red/40 bg-notator-red/10 px-2 py-1 text-[9px] text-notator-red">
+          <div className="font-bold">
+            {recordingActive ? "● RECORDING LIVE" : "● REC ARMED"}
+          </div>
+          <div className="text-notator-text-muted">
+            Play MIDI or keys A–K; press STOP or DROP to commit.
+          </div>
+        </div>
+      )}
+
+      {/* ── NAVIGATION: <<< << |< >| >> ── */}
+      <div className="border-b border-notator-border/40 px-2 py-1.5">
         <div className="grid grid-cols-4 gap-1">
           <button
-            onClick={handleFastBack}
+            type="button"
+            onClick={() => onStepBars(-1)}
             className="notator-btn rounded border-notator-border bg-notator-bg px-1 py-1.5 text-[10px] text-notator-text-muted hover:border-notator-accent hover:text-notator-accent"
-            title="Fast back (1 bar)"
+            title="Rewind 1 bar ([)"
             id="nav-fast-back"
           >
             ◀◀
           </button>
           <button
-            onClick={handleStepBack}
+            type="button"
+            onClick={() => onStepBeats(-1)}
             className="notator-btn rounded border-notator-border bg-notator-bg px-1 py-1.5 text-[10px] text-notator-text-muted hover:border-notator-accent hover:text-notator-accent"
-            title="Step back (1 beat)"
+            title="Step back 1 beat"
             id="nav-step-back"
           >
             |◀
           </button>
           <button
-            onClick={handleStepForward}
+            type="button"
+            onClick={() => onStepBeats(1)}
             className="notator-btn rounded border-notator-border bg-notator-bg px-1 py-1.5 text-[10px] text-notator-text-muted hover:border-notator-accent hover:text-notator-accent"
-            title="Step forward (1 beat)"
+            title="Step forward 1 beat"
             id="nav-step-forward"
           >
             ▶|
           </button>
           <button
-            onClick={handleFastForward}
+            type="button"
+            onClick={() => onStepBars(1)}
             className="notator-btn rounded border-notator-border bg-notator-bg px-1 py-1.5 text-[10px] text-notator-text-muted hover:border-notator-accent hover:text-notator-accent"
-            title="Fast forward (1 bar)"
+            title="Forward 1 bar (])"
             id="nav-fast-forward"
           >
             ▶▶
@@ -247,55 +351,46 @@ export function TransportControlsPanel({
         </div>
       </div>
 
-      {/* ── EDIT ── */}
-      <div className="border-b border-notator-border/30 px-3 py-1.5">
+      {/* ── AUTHENTIC NOTATOR TRANSPORT BLOCK: STOP (tall) + START / CONT ── */}
+      <div className="space-y-1.5 px-2.5 py-2">
         <button
-          onClick={() => onEdit(selectedTrackIndex)}
-          className="notator-btn w-full rounded border-notator-border bg-notator-bg px-2 py-1.5 text-[10px] text-notator-text-muted hover:border-notator-accent hover:text-notator-accent"
-          title="Open piano roll editor for selected track"
-          id="btn-edit-track"
+          type="button"
+          onClick={onStop}
+          className={`notator-btn w-full rounded py-2.5 text-xs tracking-widest ${
+            playbackState === "stopped"
+              ? "border-notator-red bg-notator-red/20 text-notator-red"
+              : "border-notator-border bg-notator-bg text-notator-text-muted hover:border-notator-red hover:text-notator-red"
+          }`}
+          title="STOP (Enter) — Stop in place; press again to rewind to Left Locator / Bar 1"
+          id="panel-transport-stop"
         >
-          EDIT
+          STOP
         </button>
-      </div>
 
-      {/* ── TRANSPORT: STOP / START / CONT ── */}
-      <div className="px-3 py-2">
-        <div className="grid grid-cols-3 gap-1">
-          {/* STOP */}
+        <div className="grid grid-cols-2 gap-1.5">
           <button
-            onClick={onStop}
-            className={`notator-btn rounded px-1 py-2 text-[10px] ${
-              playbackState === "stopped"
-                ? "border-notator-red bg-notator-red/20 text-notator-red"
-                : "border-notator-border text-notator-text-muted hover:border-notator-red hover:text-notator-red"
-            }`}
-            id="panel-transport-stop"
-          >
-            STOP
-          </button>
-
-          {/* START */}
-          <button
-            onClick={onPlay}
-            className={`notator-btn rounded px-1 py-2 text-[10px] ${
+            type="button"
+            onClick={onStart}
+            className={`notator-btn rounded py-2 text-[10px] ${
               playbackState === "playing"
                 ? "border-notator-green bg-notator-green/20 text-notator-green"
-                : "border-notator-border text-notator-text-muted hover:border-notator-green hover:text-notator-green"
+                : "border-notator-border bg-notator-bg text-notator-text-muted hover:border-notator-green hover:text-notator-green"
             }`}
+            title="START (0) — Start from Left Locator / Bar 1"
             id="panel-transport-start"
           >
             START
           </button>
 
-          {/* CONT */}
           <button
-            onClick={playbackState === "playing" ? onPause : onPlay}
-            className={`notator-btn rounded px-1 py-2 text-[10px] ${
+            type="button"
+            onClick={onCont}
+            className={`notator-btn rounded py-2 text-[10px] ${
               playbackState === "paused"
                 ? "border-notator-accent bg-notator-accent/20 text-notator-accent"
-                : "border-notator-border text-notator-text-muted hover:border-notator-accent hover:text-notator-accent"
+                : "border-notator-border bg-notator-bg text-notator-text-muted hover:border-notator-accent hover:text-notator-accent"
             }`}
+            title="CONT (.) — Continue from current position / Pause"
             id="panel-transport-cont"
           >
             CONT

@@ -885,3 +885,74 @@ body {
   text-align: center;
   font-style: italic;
 }
+
+/* ═══ Focus Visibility (Modern Web Guidance) ═══ */
+
+.notator-btn:focus-visible,
+.notator-menu-trigger:focus-visible,
+.notator-menu-item:focus-visible,
+.notator-dialog-close:focus-visible,
+button:focus-visible,
+select:focus-visible,
+input:focus-visible {
+  outline: 2px solid var(--color-notator-accent);
+  outline-offset: 1px;
+}
+
+/* ═══ Native <dialog> Modals (Modern Web Guidance) ═══ */
+
+dialog.notator-native-dialog {
+  margin: auto;
+  padding: 0;
+  color: var(--color-notator-text);
+  background: var(--color-notator-panel);
+  border: 2px solid var(--color-notator-border-bright);
+  box-shadow:
+    4px 4px 0 rgba(0, 0, 0, 0.55),
+    inset 0 0 0 1px var(--color-notator-border);
+  font-family: var(--font-mono);
+  max-width: 94vw;
+  max-height: 90vh;
+  overflow: hidden;
+}
+
+dialog.notator-native-dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog.notator-native-dialog::backdrop {
+  background: rgba(4, 6, 24, 0.72);
+  backdrop-filter: blur(2px);
+  overscroll-behavior: contain;
+}
+
+/* ═══ Drag-and-Drop Feedback ═══ */
+
+.notator-drop-target {
+  outline: 2px dashed var(--color-notator-cyan) !important;
+  outline-offset: -2px;
+  background-color: rgba(68, 221, 255, 0.14) !important;
+}
+
+.notator-dragging {
+  opacity: 0.45;
+}
+
+/* ═══ Classic Notator Status Bar & LCD ═══ */
+
+.notator-lcd {
+  background: var(--color-notator-bg);
+  border: 1px solid var(--color-notator-border-bright);
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.65);
+  font-variant-numeric: tabular-nums;
+}
+
+.notator-status-pill {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  border: 1px solid var(--color-notator-border-bright);
+  flex-shrink: 0;
+}
+

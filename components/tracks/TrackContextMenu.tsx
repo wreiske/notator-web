@@ -1,19 +1,31 @@
 "use client";
 
-import { useEffect, useRef, useCallback } from "react";
+import { useEffect, useRef, useState } from "react";
 
 interface TrackContextMenuProps {
   x: number;
   y: number;
   trackIndex: number;
+  trackSlotNum: number;
   trackName: string;
   isMuted: boolean;
   isSoloed: boolean;
   patterns: { index: number; name: string }[];
   activePatternIndex: number;
   hasClipboard: boolean;
+  onOpenScore: () => void;
   onEdit: () => void;
+  onOpenEventList: () => void;
+  onNormalize: () => void;
+  onOpenProcessData: () => void;
+  onDoubleSpeed: () => void;
+  onHalfSpeed: () => void;
+  onForceLegato: () => void;
+  onExtractOneLine: () => void;
+  onExtractAllLines: () => void;
+  onLinesToChannels: () => void;
   onExportMidi: () => void;
+  onSaveSeq: () => void;
   onToggleMute: () => void;
   onToggleSolo: () => void;
   onCopy: () => void;
@@ -25,18 +37,35 @@ interface TrackContextMenuProps {
   onClose: () => void;
 }
 
+/**
+ * Accessible right-click context menu for a Notator track (`role="menu"`).
+ * Follows Modern Web Guidance `context-menu`: measures actual bounds for
+ * viewport clamping, focuses first menuitem on open, supports ArrowUp/ArrowDown/
+ * Home/End/Escape, and closes cleanly on outside click.
+ */
 export function TrackContextMenu({
   x,
   y,
-  trackIndex,
+  trackSlotNum,
   trackName,
   isMuted,
   isSoloed,
   patterns,
   activePatternIndex,
   hasClipboard,
+  onOpenScore,
   onEdit,
+  onOpenEventList,
+  onNormalize,
+  onOpenProcessData,
+  onDoubleSpeed,
+  onHalfSpeed,
+  onForceLegato,
+  onExtractOneLine,
+  onExtractAllLines,
+  onLinesToChannels,
   onExportMidi,
+  onSaveSeq,
   onToggleMute,
   onToggleSolo,
   onCopy,
@@ -48,12 +77,55 @@ export function TrackContextMenu({
   onClose,
 }: TrackContextMenuProps) {
   const menuRef = useRef<HTMLDivElement>(null);
-  const submenuTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [pos, setPos] = useState({ left: x, top: y });
 
-  // Close on Escape or click outside
+  // Measure actual rendered size and clamp within viewport
+  useEffect(() => {
+    const el = menuRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    setPos({
+      left: Math.max(8, Math.min(x, vw - rect.width - 8)),
+      top: Math.max(8, Math.min(y, vh - rect.height - 8)),
+    });
+    // Focus first interactive menu item
+    const first = el.querySelector<HTMLButtonElement>(
+      'button[role="menuitem"]:not(:disabled)',
+    );
+    first?.focus();
+  }, [x, y]);
+
   useEffect(() => {
     const handleKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape") {
+        e.preventDefault();
+        onClose();
+        return;
+      }
+      const el = menuRef.current;
+      if (!el) return;
+      const items = Array.from(
+        el.querySelectorAll<HTMLButtonElement>(
+          ':scope > button[role="menuitem"]:not(:disabled)',
+        ),
+      );
+      if (items.length === 0) return;
+      const idx = items.indexOf(document.activeElement as HTMLButtonElement);
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        items[(idx + 1) % items.length]?.focus();
+      } else if (e.key === "ArrowUp") {
+        e.preventDefault();
+        items[(idx - 1 + items.length) % items.length]?.focus();
+      } else if (e.key === "Home") {
+        e.preventDefault();
+        items[0]?.focus();
+      } else if (e.key === "End") {
+        e.preventDefault();
+        items[items.length - 1]?.focus();
+      }
     };
     const handleClick = (e: MouseEvent) => {
       if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
@@ -62,173 +134,228 @@ export function TrackContextMenu({
     };
     document.addEventListener("keydown", handleKey);
     document.addEventListener("mousedown", handleClick);
-    const timer = submenuTimerRef.current;
     return () => {
       document.removeEventListener("keydown", handleKey);
       document.removeEventListener("mousedown", handleClick);
-      if (timer) clearTimeout(timer);
     };
   }, [onClose]);
 
-  // Clamp menu position to viewport
-  const adjustedPos = useCallback(() => {
-    const menuW = 220;
-    const menuH = 320;
-    const vw = typeof window !== "undefined" ? window.innerWidth : 1200;
-    const vh = typeof window !== "undefined" ? window.innerHeight : 800;
-    return {
-      left: Math.min(x, vw - menuW - 8),
-      top: Math.min(y, vh - menuH - 8),
-    };
-  }, [x, y]);
-
-  const pos = adjustedPos();
-
-  // Other patterns for "Move to Pattern" submenu
   const otherPatterns = patterns.filter((p) => p.index !== activePatternIndex);
+
+  const run = (fn: () => void) => () => {
+    fn();
+    onClose();
+  };
 
   return (
     <div
       ref={menuRef}
-      className="notator-context-menu"
+      role="menu"
+      aria-label={`Actions for Track ${trackSlotNum}`}
+      className="notator-context-menu max-h-[82vh] overflow-y-auto"
       style={{ left: pos.left, top: pos.top }}
       id="track-context-menu"
     >
-      {/* Header */}
       <div className="notator-context-menu-header">
         <span className="truncate">
-          Track {trackIndex + 1}: {trackName || "---"}
+          Track {trackSlotNum}: {trackName || "---"}
         </span>
       </div>
 
-      {/* Edit Track */}
+      {/* Editors */}
       <button
+        type="button"
+        role="menuitem"
         className="notator-menu-item"
-        onClick={() => {
-          onEdit();
-          onClose();
-        }}
+        onClick={run(onOpenScore)}
+        id="ctx-score"
+      >
+        <span className="mr-2 text-notator-accent">𝄞</span>
+        Open Music Score…
+      </button>
+      <button
+        type="button"
+        role="menuitem"
+        className="notator-menu-item"
+        onClick={run(onEdit)}
         id="ctx-edit"
       >
         <span className="mr-2 text-notator-accent">✎</span>
-        Edit Track…
+        Open Piano Roll…
       </button>
-
-      {/* Export MIDI */}
       <button
+        type="button"
+        role="menuitem"
         className="notator-menu-item"
-        onClick={() => {
-          onExportMidi();
-          onClose();
-        }}
-        id="ctx-export-midi"
+        onClick={run(onOpenEventList)}
+        id="ctx-events"
       >
-        <span className="mr-2 text-notator-text-dim">↓</span>
-        Export Track as MIDI
+        <span className="mr-2 text-notator-text-dim">≡</span>
+        Event List…
       </button>
 
-      <div className="notator-menu-separator" />
+      <div className="notator-menu-separator" role="separator" />
 
       {/* Mute / Solo */}
       <button
+        type="button"
+        role="menuitem"
         className="notator-menu-item"
-        onClick={() => {
-          onToggleMute();
-          onClose();
-        }}
+        onClick={run(onToggleMute)}
         id="ctx-mute"
       >
         <span
-          className={`mr-2 ${isMuted ? "text-notator-red" : "text-notator-text-dim"}`}
+          className={`mr-2 font-bold ${isMuted ? "text-notator-red" : "text-notator-text-dim"}`}
         >
           M
         </span>
         {isMuted ? "Unmute Track" : "Mute Track"}
       </button>
       <button
+        type="button"
+        role="menuitem"
         className="notator-menu-item"
-        onClick={() => {
-          onToggleSolo();
-          onClose();
-        }}
+        onClick={run(onToggleSolo)}
         id="ctx-solo"
       >
         <span
-          className={`mr-2 ${isSoloed ? "text-notator-amber" : "text-notator-text-dim"}`}
+          className={`mr-2 font-bold ${isSoloed ? "text-notator-amber" : "text-notator-text-dim"}`}
         >
           S
         </span>
         {isSoloed ? "Unsolo Track" : "Solo Track"}
       </button>
 
-      <div className="notator-menu-separator" />
+      <div className="notator-menu-separator" role="separator" />
 
-      {/* Copy / Paste */}
+      {/* Transform / Functions */}
       <button
+        type="button"
+        role="menuitem"
         className="notator-menu-item"
-        onClick={() => {
-          onCopy();
-          onClose();
-        }}
+        onClick={run(onNormalize)}
+        id="ctx-normalize"
+      >
+        <span className="mr-2 text-notator-cyan">✓</span>
+        Normalize (Do Quantize)
+      </button>
+      <button
+        type="button"
+        role="menuitem"
+        className="notator-menu-item"
+        onClick={run(onOpenProcessData)}
+        id="ctx-process"
+      >
+        <span className="mr-2 text-notator-text-dim">⚙</span>
+        Process Data…
+      </button>
+
+      <div className="notator-submenu-container">
+        <div className="notator-menu-item notator-submenu-trigger">
+          <span className="mr-2 text-notator-text-dim">⚡</span>
+          Quick Functions
+          <span className="ml-auto pl-3 text-notator-text-dim">▸</span>
+        </div>
+        <div className="notator-submenu" role="menu">
+          <button
+            type="button"
+            role="menuitem"
+            className="notator-menu-item"
+            onClick={run(onDoubleSpeed)}
+          >
+            Double Speed (2×)
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className="notator-menu-item"
+            onClick={run(onHalfSpeed)}
+          >
+            Half Speed (½×)
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className="notator-menu-item"
+            onClick={run(onForceLegato)}
+          >
+            Force Legato
+          </button>
+          <div className="notator-menu-separator" />
+          <button
+            type="button"
+            role="menuitem"
+            className="notator-menu-item"
+            onClick={run(onExtractOneLine)}
+          >
+            Extract One Line
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className="notator-menu-item"
+            onClick={run(onExtractAllLines)}
+          >
+            Extract All Lines
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className="notator-menu-item"
+            onClick={run(onLinesToChannels)}
+          >
+            Lines to Channels
+          </button>
+        </div>
+      </div>
+
+      <div className="notator-menu-separator" role="separator" />
+
+      {/* Copy / Cut / Paste / Duplicate */}
+      <button
+        type="button"
+        role="menuitem"
+        className="notator-menu-item"
+        onClick={run(onCopy)}
         id="ctx-copy"
       >
         <span className="mr-2 text-notator-text-dim">⎘</span>
         Copy Track
       </button>
       <button
+        type="button"
+        role="menuitem"
         className="notator-menu-item"
-        onClick={() => {
-          onCut();
-          onClose();
-        }}
+        onClick={run(onCut)}
         id="ctx-cut"
       >
         <span className="mr-2 text-notator-text-dim">✂</span>
         Cut Track
       </button>
       <button
+        type="button"
+        role="menuitem"
+        disabled={!hasClipboard}
         className={`notator-menu-item ${!hasClipboard ? "notator-menu-item-disabled" : ""}`}
         onClick={() => {
-          if (hasClipboard) {
-            onPaste();
-            onClose();
-          }
+          if (hasClipboard) run(onPaste)();
         }}
         id="ctx-paste"
       >
         <span className="mr-2 text-notator-text-dim">⎗</span>
         Paste Track
       </button>
-
-      <div className="notator-menu-separator" />
-
-      {/* Delete */}
       <button
+        type="button"
+        role="menuitem"
         className="notator-menu-item"
-        onClick={() => {
-          onDelete();
-          onClose();
-        }}
-        id="ctx-delete"
-      >
-        <span className="mr-2 text-notator-red">✕</span>
-        <span className="text-notator-red">Delete Track</span>
-      </button>
-
-      {/* Duplicate */}
-      <button
-        className="notator-menu-item"
-        onClick={() => {
-          onDuplicate();
-          onClose();
-        }}
+        onClick={run(onDuplicate)}
         id="ctx-duplicate"
       >
         <span className="mr-2 text-notator-text-dim">⊕</span>
         Duplicate Track
       </button>
 
-      {/* Move to Pattern — with submenu */}
       {otherPatterns.length > 0 && (
         <div className="notator-submenu-container" id="ctx-move-to-pattern">
           <div className="notator-menu-item notator-submenu-trigger">
@@ -236,26 +363,61 @@ export function TrackContextMenu({
             Move to Pattern
             <span className="ml-auto pl-3 text-notator-text-dim">▸</span>
           </div>
-          <div className="notator-submenu">
+          <div className="notator-submenu" role="menu">
             {otherPatterns.map((pat) => (
               <button
                 key={pat.index}
+                type="button"
+                role="menuitem"
                 className="notator-menu-item"
-                onClick={() => {
-                  onMoveToPattern(pat.index);
-                  onClose();
-                }}
+                onClick={run(() => onMoveToPattern(pat.index))}
                 id={`ctx-move-pattern-${pat.index}`}
               >
-                <span className="mr-2 text-notator-text-dim">
-                  {pat.index}
-                </span>
+                <span className="mr-2 text-notator-text-dim">{pat.index}</span>
                 {pat.name}
               </button>
             ))}
           </div>
         </div>
       )}
+
+      <div className="notator-menu-separator" role="separator" />
+
+      {/* Export */}
+      <button
+        type="button"
+        role="menuitem"
+        className="notator-menu-item"
+        onClick={run(onExportMidi)}
+        id="ctx-export-midi"
+      >
+        <span className="mr-2 text-notator-text-dim">↓</span>
+        Export Track as MIDI
+      </button>
+      <button
+        type="button"
+        role="menuitem"
+        className="notator-menu-item"
+        onClick={run(onSaveSeq)}
+        id="ctx-save-seq"
+      >
+        <span className="mr-2 text-notator-text-dim">💾</span>
+        Save Track (.SEQ)
+      </button>
+
+      <div className="notator-menu-separator" role="separator" />
+
+      {/* Delete (with Undo slot backup) */}
+      <button
+        type="button"
+        role="menuitem"
+        className="notator-menu-item"
+        onClick={run(onDelete)}
+        id="ctx-delete"
+      >
+        <span className="mr-2 text-notator-red">✕</span>
+        <span className="text-notator-red">Delete Track (Undoable)</span>
+      </button>
     </div>
   );
 }

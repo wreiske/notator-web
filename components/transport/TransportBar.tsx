@@ -2,73 +2,20 @@
 
 import { useState, useMemo } from "react";
 import type { PlaybackState } from "@/lib/playback/engine";
-import { songPosition, type SignatureChange } from "@/lib/son-parser/types";
+import type {
+  SignatureChange,
+  SongFlags,
+  TempoChange,
+} from "@/lib/son-parser/types";
+import {
+  formatNotatorPos,
+  formatSmpte,
+  formatTimeSignature,
+  tickToSeconds,
+} from "@/lib/notator/format";
 import { MenuBar, type MenuDefinition } from "@/components/ui/MenuBar";
 import { AboutDialog } from "@/components/ui/AboutDialog";
-
-interface TransportBarProps {
-  state: PlaybackState;
-  currentTick: number;
-  /** Tick at which the playing arrangement row starts in the song */
-  rowTick?: number;
-  /** The song's time signatures, for bar numbers */
-  signatures?: SignatureChange[];
-  totalTicks: number;
-  tempo: number;
-  songName: string;
-  ticksPerMeasure: number;
-  loopEnabled: boolean;
-  onPlay: () => void;
-  onPause: () => void;
-  onStop: () => void;
-  onTempoChange: (bpm: number) => void;
-  onToggleLoop: () => void;
-  /** Trigger native file picker for .SON loading */
-  onLoadFileClick?: () => void;
-  /** Load a demo .SON by path and name */
-  onDemoLoad?: (path: string, name: string) => void;
-  /** Export current song as Standard MIDI File */
-  onExportMidi?: () => void;
-  /** Save the current song as a .SON file */
-  onSaveSon?: () => void;
-  /** Bring the song to the form Notator SL 3.21 gives it on load */
-  onUpgradeSon?: () => void;
-  /** MIDI state */
-  midiThruEnabled?: boolean;
-  midiOutputName?: string | null;
-  onToggleMidiThru?: () => void;
-  onMidiPanic?: () => void;
-  onOpenMidiSettings?: () => void;
-  /** Editors */
-  onOpenEventList?: () => void;
-  onOpenArrangement?: () => void;
-  onOpenSongSettings?: () => void;
-  onRenamePattern?: () => void;
-  /** How the track QUANTIZE parameter rounds (a program setting, not saved) */
-  quantizeMode?: number;
-  onQuantizeMode?: (mode: number) => void;
-  /** Length functions, humanize and dynamic on the selected track */
-  onTrackFunction?: (kind: TrackFunction) => void;
-}
-
-/** Demo .SON files for the File menu */
-const DEMO_FILES = [
-  { name: "ALEXA'S.SON", path: "/demos/ALEXA'S.SON" },
-  { name: "AUTOLOAD.SON", path: "/demos/AUTOLOAD.SON" },
-  { name: "EXAMPLE.SON", path: "/demos/EXAMPLE.SON" },
-  { name: "DRUMMAP.SON", path: "/demos/DRUMMAP.SON" },
-  { name: "POLYPHON.SON", path: "/demos/POLYPHON.SON" },
-  { name: "N_TUPLET.SON", path: "/demos/N_TUPLET.SON" },
-];
-
-const QUANTIZE_MODES = [
-  "Musical Quantize I",
-  "Musical Quantize II",
-  "Capture Quantize",
-  "Note On & Off Quantize",
-  "Note On Quantize",
-  "Quantize All",
-];
+import { NativeDialog } from "@/components/ui/NativeDialog";
 
 export type TrackFunction =
   | "length-quantize"
@@ -95,7 +42,114 @@ export type TrackFunction =
   | "mixdown"
   | "check-duplicated"
   | "delete-keep-events"
-  | "transform";
+  | "transform"
+  | "normalize"
+  | "extract-one-line"
+  | "extract-all-lines"
+  | "lines-to-channels";
+
+interface TransportBarProps {
+  state: PlaybackState;
+  /** Song-absolute tick (or pattern tick in Pattern mode) */
+  songTick: number;
+  signatures?: SignatureChange[];
+  timeSignature?: [number, number];
+  tempoMap?: TempoChange[];
+  baseTempo?: number;
+  totalTicks: number;
+  tempo: number;
+  songName: string;
+  fileTickScale?: number;
+  smpteFps?: number;
+  arrangeMode: boolean;
+  loopEnabled: boolean;
+  cycleEnabled: boolean;
+  autodropEnabled: boolean;
+  clickEnabled: boolean;
+  recordingActive?: boolean;
+  recordArmed?: boolean;
+  hasUndo?: boolean;
+  hasNotepad?: boolean;
+  songFlags?: SongFlags | null;
+  hasSong?: boolean;
+  // Transport
+  onStart: () => void;
+  onCont: () => void;
+  onStop: () => void;
+  onTempoChange: (bpm: number) => void;
+  onToggleArrangeMode: () => void;
+  onToggleLoop: () => void;
+  onToggleCycle: () => void;
+  onToggleAutodrop: () => void;
+  onToggleClick: () => void;
+  onUndoTrack?: () => void;
+  // File operations
+  onNewSong?: () => void;
+  onLoadFileClick?: () => void;
+  onDemoLoad?: (path: string, name: string) => void;
+  onSaveSon?: () => void;
+  onUpgradeSon?: () => void;
+  onImportMidi?: () => void;
+  onExportMidi?: () => void;
+  onExportPatternMidi321?: () => void;
+  onLoadArr?: () => void;
+  onSaveArr?: () => void;
+  onLoadPat?: () => void;
+  onSavePat?: () => void;
+  onLoadSeq?: () => void;
+  onSaveSeq?: () => void;
+  onNewPattern?: () => void;
+  onNewArrange?: () => void;
+  // MIDI
+  midiThruEnabled?: boolean;
+  midiOutputName?: string | null;
+  onToggleMidiThru?: () => void;
+  onMidiPanic?: () => void;
+  onOpenMidiSettings?: () => void;
+  onOpenChannelMap?: () => void;
+  // Editors & Dialogs
+  onOpenScoreEditor?: () => void;
+  onOpenPianoRoll?: () => void;
+  onOpenEventList?: () => void;
+  onOpenArrangement?: () => void;
+  onOpenSongSettings?: () => void;
+  onRenamePattern?: () => void;
+  onOpenProcessData?: (tab?: "data" | "attrs") => void;
+  onOpenNotepad?: () => void;
+  onOpenFittime?: () => void;
+  onOpenMaps?: (tab?: "universal" | "drum") => void;
+  onOpenCopyTools?: (
+    tab?: "track" | "segment" | "pattern" | "arrange" | "arr2pat",
+  ) => void;
+  // Flags
+  onToggleHiRes1536?: () => void;
+  onToggleDelayInMs?: () => void;
+  onToggleTracks32?: () => void;
+  // Quantize & Functions
+  quantizeMode?: number;
+  onQuantizeMode?: (mode: number) => void;
+  onTrackFunction?: (kind: TrackFunction) => void;
+}
+
+const DEMO_FILES = [
+  { name: "ALEXA'S.SON", path: "/demos/ALEXA'S.SON" },
+  { name: "AUTOLOAD.SON", path: "/demos/AUTOLOAD.SON" },
+  { name: "EXAMPLE.SON", path: "/demos/EXAMPLE.SON" },
+  { name: "DRUMMAP.SON", path: "/demos/DRUMMAP.SON" },
+  { name: "POLYPHON.SON", path: "/demos/POLYPHON.SON" },
+  { name: "N_TUPLET.SON", path: "/demos/N_TUPLET.SON" },
+  { name: "SAVING02.SON", path: "/demos/SAVING02.SON" },
+  { name: "SAVINGRC.SON", path: "/demos/SAVINGRC.SON" },
+];
+
+const QUANTIZE_MODES = [
+  "Musical Quantize I",
+  "Musical Quantize II",
+  "Capture Quantize",
+  "Note On & Off Quantize",
+  "Note On Quantize",
+  "Quantize All",
+];
 
 const TRACK_FUNCTIONS: [string, TrackFunction][] = [
   ["Length Quantize…", "length-quantize"],
@@ -109,7 +163,6 @@ const TRACK_FUNCTIONS: [string, TrackFunction][] = [
   ["Groove Dynamic", "dynamic"],
 ];
 
-/** Functions-menu operations on the selected track (Notator's own). */
 const EDIT_FUNCTIONS: [string, TrackFunction][] = [
   ["Delete Short Notes…", "delete-short-notes"],
   ["Double Speed", "double-speed"],
@@ -129,53 +182,100 @@ const EDIT_FUNCTIONS: [string, TrackFunction][] = [
   ["Transform…", "transform"],
 ];
 
-/** Format a position as BAR:BEAT:TICK with padding */
-function formatPosition(tick: number, signatures?: SignatureChange[]): string {
-  const pos = songPosition(signatures, tick);
-  const bar = String(pos.bar + 1).padStart(3, "0");
-  const beat = String(pos.beat + 1);
-  const tk = String(pos.tick).padStart(3, "0");
-  return `${bar}:${beat}:${tk}`;
-}
+const FPS_TABLE = [24, 25, 29.97, 30, 30];
 
 export function TransportBar({
   state,
-  currentTick,
-  rowTick = 0,
+  songTick,
   signatures,
+  timeSignature,
+  tempoMap,
+  baseTempo,
   totalTicks,
   tempo,
   songName,
-  ticksPerMeasure,
+  fileTickScale = 1,
+  smpteFps = 1,
+  arrangeMode,
   loopEnabled,
-  onPlay,
-  onPause,
+  cycleEnabled,
+  autodropEnabled,
+  clickEnabled,
+  recordingActive = false,
+  recordArmed = false,
+  hasUndo = false,
+  hasNotepad = false,
+  songFlags,
+  hasSong = false,
+  onStart,
+  onCont,
   onStop,
   onTempoChange,
+  onToggleArrangeMode,
   onToggleLoop,
+  onToggleCycle,
+  onToggleAutodrop,
+  onToggleClick,
+  onUndoTrack,
+  onNewSong,
   onLoadFileClick,
   onDemoLoad,
-  onExportMidi,
   onSaveSon,
   onUpgradeSon,
+  onImportMidi,
+  onExportMidi,
+  onExportPatternMidi321,
+  onLoadArr,
+  onSaveArr,
+  onLoadPat,
+  onSavePat,
+  onLoadSeq,
+  onSaveSeq,
+  onNewPattern,
+  onNewArrange,
   midiThruEnabled,
   midiOutputName,
   onToggleMidiThru,
   onMidiPanic,
   onOpenMidiSettings,
+  onOpenChannelMap,
+  onOpenScoreEditor,
+  onOpenPianoRoll,
   onOpenEventList,
   onOpenArrangement,
   onOpenSongSettings,
   onRenamePattern,
+  onOpenProcessData,
+  onOpenNotepad,
+  onOpenFittime,
+  onOpenMaps,
+  onOpenCopyTools,
+  onToggleHiRes1536,
+  onToggleDelayInMs,
+  onToggleTracks32,
   quantizeMode,
   onQuantizeMode,
   onTrackFunction,
 }: TransportBarProps) {
   const [aboutOpen, setAboutOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [tempoDraft, setTempoDraft] = useState<string | null>(null);
 
-  // Derive time signature from ticks per measure
-  const beatsPerBar = Math.round(ticksPerMeasure / 192);
-  const timeSigDisplay = ticksPerMeasure > 0 ? `${beatsPerBar}/4` : "4/4";
+  const timeSigDisplay = formatTimeSignature(
+    signatures,
+    songTick,
+    timeSignature,
+  );
+  const pos = formatNotatorPos(songTick, signatures, fileTickScale);
+  const totalPos = formatNotatorPos(totalTicks, signatures, fileTickScale);
+  const elapsedSecs = tickToSeconds(
+    songTick,
+    tempoMap,
+    baseTempo || tempo,
+    tempo,
+  );
+  const fpsVal = FPS_TABLE[smpteFps] ?? 25;
+  const smpteDisplay = formatSmpte(elapsedSecs, Math.round(fpsVal));
 
   const menus: MenuDefinition[] = useMemo(
     () => [
@@ -186,11 +286,21 @@ export function TransportBar({
             label: "About Notator Online…",
             onClick: () => setAboutOpen(true),
           },
+          {
+            label: "Keyboard Shortcuts…",
+            onClick: () => setShortcutsOpen(true),
+            suffix: "?",
+          },
         ],
       },
       {
         label: "File",
         items: [
+          {
+            label: "New Song (3.21)",
+            onClick: onNewSong,
+            disabled: !onNewSong,
+          },
           {
             label: "Load .SON File…",
             onClick: onLoadFileClick,
@@ -198,20 +308,72 @@ export function TransportBar({
           {
             label: "Save .SON File…",
             onClick: onSaveSon,
-            disabled: !onSaveSon,
+            disabled: !hasSong || !onSaveSon,
             suffix: "⌘S",
           },
           {
             label: "Upgrade to 3.21 Format",
             onClick: onUpgradeSon,
-            disabled: !onUpgradeSon,
+            disabled: !hasSong || !onUpgradeSon,
           },
           { label: "", separator: true },
           {
-            label: "Export as MIDI…",
+            label: "Import Standard MIDI (.MID)…",
+            onClick: onImportMidi,
+            disabled: !hasSong || !onImportMidi,
+          },
+          {
+            label: "Export Song as MIDI (.MID)…",
             onClick: onExportMidi,
-            disabled: !onExportMidi,
+            disabled: !hasSong || !onExportMidi,
             suffix: "⌘E",
+          },
+          {
+            label: "Export Pattern 3.21 MIDI…",
+            onClick: onExportPatternMidi321,
+            disabled: !hasSong || !onExportPatternMidi321,
+          },
+          { label: "", separator: true },
+          {
+            label: "Load Arrange (.ARR)…",
+            onClick: onLoadArr,
+            disabled: !hasSong || !onLoadArr,
+          },
+          {
+            label: "Save Arrange (.ARR)",
+            onClick: onSaveArr,
+            disabled: !hasSong || !onSaveArr,
+          },
+          {
+            label: "Load Pattern (.PAT)…",
+            onClick: onLoadPat,
+            disabled: !hasSong || !onLoadPat,
+          },
+          {
+            label: "Save Pattern (.PAT)",
+            onClick: onSavePat,
+            disabled: !hasSong || !onSavePat,
+          },
+          {
+            label: "Load Track (.SEQ)…",
+            onClick: onLoadSeq,
+            disabled: !hasSong || !onLoadSeq,
+          },
+          {
+            label: "Save Track (.SEQ)",
+            onClick: onSaveSeq,
+            disabled: !hasSong || !onSaveSeq,
+          },
+          { label: "", separator: true },
+          {
+            label: "New Pattern (Clear Active)",
+            onClick: onNewPattern,
+            disabled: !hasSong || !onNewPattern,
+          },
+          {
+            label: "New Arrange (Clear)",
+            onClick: onNewArrange,
+            disabled: !hasSong || !onNewArrange,
           },
           { label: "", separator: true },
           ...DEMO_FILES.map((demo) => ({
@@ -224,49 +386,63 @@ export function TransportBar({
         label: "Functions",
         items: [
           {
-            label: "Event List…",
-            onClick: onOpenEventList,
-            disabled: !onOpenEventList,
+            label: "Process Data…",
+            onClick: () => onOpenProcessData?.("data"),
+            disabled: !hasSong || !onOpenProcessData,
           },
           {
-            label: "Arrangement…",
-            onClick: onOpenArrangement,
-            disabled: !onOpenArrangement,
+            label: "Process Note Attributes…",
+            onClick: () => onOpenProcessData?.("attrs"),
+            disabled: !hasSong || !onOpenProcessData,
           },
           {
-            label: "Song Settings…",
-            onClick: onOpenSongSettings,
-            disabled: !onOpenSongSettings,
+            label: "Normalize Track (Do Quantize)",
+            onClick: () => onTrackFunction?.("normalize"),
+            disabled: !hasSong || !onTrackFunction,
+          },
+          { label: "", separator: true },
+          {
+            label: "Extract One Line (Voice Split)",
+            onClick: () => onTrackFunction?.("extract-one-line"),
+            disabled: !hasSong || !onTrackFunction,
           },
           {
-            label: "Rename Pattern…",
-            onClick: onRenamePattern,
-            disabled: !onRenamePattern,
+            label: "Extract All Lines",
+            onClick: () => onTrackFunction?.("extract-all-lines"),
+            disabled: !hasSong || !onTrackFunction,
+          },
+          {
+            label: "Lines to Channels",
+            onClick: () => onTrackFunction?.("lines-to-channels"),
+            disabled: !hasSong || !onTrackFunction,
           },
           { label: "", separator: true },
           ...EDIT_FUNCTIONS.map(([label, kind]) => ({
             label,
             onClick: () => onTrackFunction?.(kind),
-            disabled: !onTrackFunction,
+            disabled: !hasSong || !onTrackFunction,
           })),
           { label: "", separator: true },
-          { label: "Copy Pattern", disabled: true },
-          { label: "Clear Pattern", disabled: true },
+          {
+            label: "Rename Pattern…",
+            onClick: onRenamePattern,
+            disabled: !hasSong || !onRenamePattern,
+          },
         ],
       },
       {
         label: "Quantize",
         items: [
           ...QUANTIZE_MODES.map((label, mode) => ({
-            label: (quantizeMode === mode ? "✓ " : "") + label,
+            label: (quantizeMode === mode ? "✓ " : "   ") + label,
             onClick: () => onQuantizeMode?.(mode),
-            disabled: !onQuantizeMode,
+            disabled: !hasSong || !onQuantizeMode,
           })),
           { label: "", separator: true },
           ...TRACK_FUNCTIONS.map(([label, kind]) => ({
             label,
             onClick: () => onTrackFunction?.(kind),
-            disabled: !onTrackFunction,
+            disabled: !hasSong || !onTrackFunction,
           })),
         ],
       },
@@ -275,18 +451,26 @@ export function TransportBar({
         className: "!text-notator-text-muted font-bold",
         items: [
           {
-            label: midiThruEnabled ? "✓ MIDI Thru" : "MIDI Thru",
+            label: midiThruEnabled ? "✓ MIDI Thru" : "   MIDI Thru",
             onClick: onToggleMidiThru,
           },
-          { label: "MIDI Sync", disabled: true },
-          { label: "", separator: true },
           {
-            label: "All Notes Off",
+            label: "All Notes Off (Panic)",
             onClick: onMidiPanic,
           },
           { label: "", separator: true },
           {
-            label: "MIDI Settings…",
+            label: "MIDI Channel Map…",
+            onClick: onOpenChannelMap,
+            disabled: !hasSong || !onOpenChannelMap,
+          },
+          {
+            label: "Drum Map Editor…",
+            onClick: () => onOpenMaps?.("drum"),
+            disabled: !hasSong || !onOpenMaps,
+          },
+          {
+            label: "MIDI Settings & Devices…",
             onClick: onOpenMidiSettings,
           },
         ],
@@ -295,28 +479,170 @@ export function TransportBar({
         label: "Flags",
         items: [
           {
-            label: loopEnabled ? "✓ Loop" : "Loop",
-            onClick: onToggleLoop,
+            label: arrangeMode
+              ? "✓ Arrange Mode (ARRANGE ON)"
+              : "   Arrange Mode (ARRANGE --)",
+            onClick: onToggleArrangeMode,
+            disabled: !hasSong,
           },
-          { label: "Auto-Advance", disabled: true },
+          {
+            label: cycleEnabled ? "✓ Cycle (Locators)" : "   Cycle (Locators)",
+            onClick: onToggleCycle,
+            disabled: !hasSong,
+          },
+          {
+            label: autodropEnabled ? "✓ Autodrop" : "   Autodrop",
+            onClick: onToggleAutodrop,
+            disabled: !hasSong,
+          },
+          {
+            label: loopEnabled ? "✓ Loop Pattern/Song" : "   Loop Pattern/Song",
+            onClick: onToggleLoop,
+            disabled: !hasSong,
+          },
+          {
+            label: clickEnabled ? "✓ Metronome Click" : "   Metronome Click",
+            onClick: onToggleClick,
+            disabled: !hasSong,
+          },
+          { label: "", separator: true },
+          {
+            label:
+              songFlags?.hiRes1536 || fileTickScale > 1
+                ? "✓ 1/1536 Hi-Res Ticks"
+                : "   1/1536 Hi-Res Ticks",
+            onClick: onToggleHiRes1536,
+            disabled: !hasSong || !onToggleHiRes1536,
+          },
+          {
+            label: songFlags?.delayInMsDisplay
+              ? "✓ Delay in ms"
+              : "   Delay in ms",
+            onClick: onToggleDelayInMs,
+            disabled: !hasSong || !onToggleDelayInMs,
+          },
+          {
+            label: songFlags?.tracks32PerPattern
+              ? "✓ 32 Tracks / Pattern"
+              : "   32 Tracks / Pattern",
+            onClick: onToggleTracks32,
+            disabled: !hasSong || !onToggleTracks32,
+          },
         ],
       },
       {
         label: "Options",
         items: [
           {
-            label: !midiOutputName ? "✓ GM Synth" : "GM Synth",
+            label: hasNotepad ? "★ Notepad…" : "Notepad…",
+            onClick: onOpenNotepad,
+            disabled: !hasSong || !onOpenNotepad,
+          },
+          {
+            label: "Universal Maps (0–4)…",
+            onClick: () => onOpenMaps?.("universal"),
+            disabled: !hasSong || !onOpenMaps,
+          },
+          {
+            label: "Drum Map…",
+            onClick: () => onOpenMaps?.("drum"),
+            disabled: !hasSong || !onOpenMaps,
+          },
+          {
+            label: "Fittime Calculator…",
+            onClick: onOpenFittime,
+            disabled: !hasSong || !onOpenFittime,
+          },
+          {
+            label: "Song & Time Sig Settings…",
+            onClick: onOpenSongSettings,
+            disabled: !hasSong || !onOpenSongSettings,
+          },
+          { label: "", separator: true },
+          {
+            label: !midiOutputName ? "✓ Built-in GM Synth" : "   Built-in GM Synth",
             onClick: onOpenMidiSettings,
           },
           {
-            label: midiOutputName ? `✓ ${midiOutputName}` : "Web MIDI Output…",
+            label: midiOutputName
+              ? `✓ Out: ${midiOutputName}`
+              : "   Web MIDI Output…",
             onClick: onOpenMidiSettings,
+          },
+        ],
+      },
+      {
+        label: "Edit",
+        items: [
+          {
+            label: "Music Score Editor…",
+            onClick: onOpenScoreEditor,
+            disabled: !hasSong || !onOpenScoreEditor,
+            suffix: "S",
+          },
+          {
+            label: "Piano Roll / Matrix…",
+            onClick: onOpenPianoRoll,
+            disabled: !hasSong || !onOpenPianoRoll,
+            suffix: "E",
+          },
+          {
+            label: "Event List…",
+            onClick: onOpenEventList,
+            disabled: !hasSong || !onOpenEventList,
+          },
+          {
+            label: "Arrangement Editor…",
+            onClick: onOpenArrangement,
+            disabled: !hasSong || !onOpenArrangement,
+          },
+          { label: "", separator: true },
+          {
+            label: hasUndo ? "Undo Last Track Edit" : "Undo Track (Empty)",
+            onClick: onUndoTrack,
+            disabled: !hasSong || !onUndoTrack,
+            suffix: "⌘Z",
+          },
+        ],
+      },
+      {
+        label: "Copy",
+        items: [
+          {
+            label: "Track Copy / Swap / Merge…",
+            onClick: () => onOpenCopyTools?.("track"),
+            disabled: !hasSong || !onOpenCopyTools,
+          },
+          {
+            label: "Segment Copy…",
+            onClick: () => onOpenCopyTools?.("segment"),
+            disabled: !hasSong || !onOpenCopyTools,
+          },
+          {
+            label: "Pattern Copy…",
+            onClick: () => onOpenCopyTools?.("pattern"),
+            disabled: !hasSong || !onOpenCopyTools,
+          },
+          {
+            label: "Arrange Copy…",
+            onClick: () => onOpenCopyTools?.("arrange"),
+            disabled: !hasSong || !onOpenCopyTools,
+          },
+          { label: "", separator: true },
+          {
+            label: "Arrange → Pattern (Arr-to-Patt)…",
+            onClick: () => onOpenCopyTools?.("arr2pat"),
+            disabled: !hasSong || !onOpenCopyTools,
           },
         ],
       },
       {
         label: "Help",
         items: [
+          {
+            label: "Keyboard Shortcuts…",
+            onClick: () => setShortcutsOpen(true),
+          },
           {
             label: "GitHub Repository ↗",
             href: "https://github.com/wreiske/notator-web",
@@ -334,192 +660,431 @@ export function TransportBar({
       },
     ],
     [
+      hasSong,
+      onNewSong,
       onLoadFileClick,
       onDemoLoad,
-      onExportMidi,
       onSaveSon,
       onUpgradeSon,
+      onImportMidi,
+      onExportMidi,
+      onExportPatternMidi321,
+      onLoadArr,
+      onSaveArr,
+      onLoadPat,
+      onSavePat,
+      onLoadSeq,
+      onSaveSeq,
+      onNewPattern,
+      onNewArrange,
+      arrangeMode,
       loopEnabled,
+      cycleEnabled,
+      autodropEnabled,
+      clickEnabled,
+      hasUndo,
+      hasNotepad,
+      songFlags,
+      fileTickScale,
+      onToggleArrangeMode,
       onToggleLoop,
+      onToggleCycle,
+      onToggleAutodrop,
+      onToggleClick,
+      onUndoTrack,
+      onToggleHiRes1536,
+      onToggleDelayInMs,
+      onToggleTracks32,
       midiThruEnabled,
       midiOutputName,
       onToggleMidiThru,
       onMidiPanic,
       onOpenMidiSettings,
+      onOpenChannelMap,
+      onOpenScoreEditor,
+      onOpenPianoRoll,
       onOpenEventList,
       onOpenArrangement,
       onOpenSongSettings,
       onRenamePattern,
+      onOpenProcessData,
+      onOpenNotepad,
+      onOpenFittime,
+      onOpenMaps,
+      onOpenCopyTools,
       quantizeMode,
       onQuantizeMode,
       onTrackFunction,
     ],
   );
 
+  const commitTempo = () => {
+    if (tempoDraft === null) return;
+    const v = parseFloat(tempoDraft);
+    setTempoDraft(null);
+    if (Number.isFinite(v) && v >= 25 && v <= 250) {
+      onTempoChange(Math.round(v * 10000) / 10000);
+    }
+  };
+
   return (
     <div className="sticky top-0 z-40 select-none border-b-2 border-notator-border-bright bg-notator-panel font-mono text-notator-text">
-      {/* About dialog */}
       <AboutDialog open={aboutOpen} onClose={() => setAboutOpen(false)} />
 
-      {/* Top: menu bar + branding */}
+      <NativeDialog
+        open={shortcutsOpen}
+        onClose={() => setShortcutsOpen(false)}
+        title="Notator SL 3.21 Keyboard Shortcuts"
+        widthClass="w-[460px]"
+        id="shortcuts-dialog"
+        footer={
+          <button
+            type="button"
+            onClick={() => setShortcutsOpen(false)}
+            className="notator-btn rounded border-notator-accent bg-notator-accent px-4 py-1 text-[10px] text-white"
+          >
+            OK
+          </button>
+        }
+      >
+        <div className="space-y-1.5 text-[11px]">
+          {[
+            ["0 (or Numpad 0)", "START — Play from Left Locator / Bar 1"],
+            [". (or Numpad .)", "CONT — Continue from current position / Pause"],
+            ["Enter", "STOP — Stop in place (press twice to rewind)"],
+            ["Space", "Play/Pause (or DROP punch-in/out while recording)"],
+            ["*", "RECORD — Arm/disarm track recording"],
+            ["/", "PUNCH — Toggle live punch-in recording"],
+            ["[ / ]", "Step backward / forward 1 bar"],
+            ["⌘Z / Ctrl+Z", "UNDO — Restore last track edit (Slot 2)"],
+            ["⌘S / Ctrl+S", "Save .SON file"],
+            ["A W S E D F T G Y H U J K", "Play/Record MIDI notes when Record is armed"],
+          ].map(([key, desc]) => (
+            <div
+              key={key}
+              className="flex items-center justify-between border-b border-notator-border/40 pb-1"
+            >
+              <kbd className="rounded border border-notator-border-bright bg-notator-bg px-1.5 py-0.5 text-[10px] font-bold text-notator-accent">
+                {key}
+              </kbd>
+              <span className="text-right text-notator-text-muted">{desc}</span>
+            </div>
+          ))}
+        </div>
+      </NativeDialog>
+
+      {/* Top GEM-style Menu Bar */}
       <div className="flex items-center justify-between border-b border-notator-border px-1 py-0 text-[11px]">
         <div className="min-w-0 overflow-visible">
           <MenuBar menus={menus} />
         </div>
         <div className="hidden items-center gap-2 pr-2 sm:flex">
-          <span className="tracking-[0.3em] text-notator-text-muted">
-            N O T A T O R
+          <span className="tracking-[0.28em] text-notator-text-muted">
+            NOTATOR SL
           </span>
-          <span className="text-notator-accent">3.21</span>
-          <span className="text-notator-text-dim">web</span>
+          <span className="font-bold text-notator-accent">3.21</span>
         </div>
       </div>
 
-      {/* Main transport row — stacks on mobile */}
-      <div className="flex flex-wrap items-center gap-2 px-3 py-1.5">
-        {/* Song & status info */}
-        <div className="flex items-center gap-2 sm:gap-3">
-          {/* Song name */}
-          <div className="flex items-center rounded border border-notator-border bg-notator-bg px-2 py-0.5">
-            <span className="mr-1 text-[10px] text-notator-text-dim">♪</span>
-            <span className="max-w-[80px] truncate text-xs font-bold text-notator-text sm:max-w-[120px]">
-              {songName || "---"}
-            </span>
-          </div>
-
-          {/* Sync — hidden on mobile */}
-          <div className="hidden rounded border border-notator-border bg-notator-bg px-2 py-0.5 text-[10px] text-notator-text-dim sm:block">
-            intern
-          </div>
+      {/* Main Atari ST Notator LCD Status Row */}
+      <div
+        role="toolbar"
+        aria-label="Song status and timing"
+        className="flex flex-wrap items-center gap-1.5 px-2.5 py-1.5"
+      >
+        {/* Song name */}
+        <div
+          className="notator-lcd flex items-center rounded px-2 py-0.5"
+          title="Current song"
+        >
+          <span className="mr-1 text-[10px] text-notator-accent">♪</span>
+          <span className="max-w-[95px] truncate text-xs font-bold text-notator-text sm:max-w-[140px]">
+            {songName || "---"}
+          </span>
         </div>
 
-        {/* Tempo */}
-        <div className="flex items-center gap-1 rounded border border-notator-border bg-notator-bg px-2 py-0.5">
-          <span className="text-[10px] text-notator-text-dim">TEMPO</span>
+        {/* Authentic ARRANGE ON / -- switch */}
+        <button
+          type="button"
+          aria-pressed={arrangeMode}
+          disabled={!hasSong}
+          onClick={onToggleArrangeMode}
+          className={`notator-btn rounded px-2 py-0.5 text-[10px] disabled:opacity-40 ${
+            arrangeMode
+              ? "border-notator-highlight-bright bg-notator-highlight text-white"
+              : "border-notator-border bg-notator-bg text-notator-text-dim hover:border-notator-accent hover:text-notator-text"
+          }`}
+          title="Toggle Arrange Mode (ARRANGE ON) vs Pattern Mode (ARRANGE --)"
+          id="btn-arrange-mode"
+        >
+          ARRANGE {arrangeMode ? "ON" : "--"}
+        </button>
+
+        {/* Sync & Resolution badges */}
+        <div className="hidden items-center gap-1 md:flex">
+          <span
+            className="notator-lcd rounded px-1.5 py-0.5 text-[10px] text-notator-text-dim"
+            title="Internal clock sync"
+          >
+            intern
+          </span>
+          <button
+            type="button"
+            disabled={!hasSong || !onToggleHiRes1536}
+            onClick={onToggleHiRes1536}
+            className={`notator-lcd rounded px-1.5 py-0.5 text-[10px] font-bold transition-colors ${
+              fileTickScale > 1
+                ? "border-notator-cyan text-notator-cyan"
+                : "text-notator-text-dim hover:text-notator-text"
+            }`}
+            title="Click to toggle 1/768 vs 1/1536 high-resolution ticks"
+            id="btn-res-toggle"
+          >
+            1/{fileTickScale > 1 ? "1536" : "768"}
+          </button>
+        </div>
+
+        {/* 4-decimal editable TEMPO (authentic Notator 93.0000 / 120.0000) */}
+        <div className="notator-lcd flex items-center gap-1 rounded px-1.5 py-0.5">
+          <span className="text-[9px] uppercase text-notator-text-dim">
+            TEMPO
+          </span>
+          <button
+            type="button"
+            disabled={!hasSong}
+            onClick={() => onTempoChange(Math.max(25, Math.round(tempo) - 1))}
+            className="px-0.5 text-[10px] text-notator-text-dim hover:text-notator-accent disabled:opacity-30"
+            aria-label="Decrease tempo"
+          >
+            −
+          </button>
           <input
-            type="number"
-            value={tempo}
-            onChange={(e) => {
-              const v = parseInt(e.target.value, 10);
-              if (!isNaN(v) && v >= 20 && v <= 300) onTempoChange(v);
+            type="text"
+            inputMode="decimal"
+            value={tempoDraft ?? tempo.toFixed(4)}
+            disabled={!hasSong}
+            onChange={(e) => setTempoDraft(e.target.value)}
+            onBlur={commitTempo}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+              if (e.key === "Escape") {
+                setTempoDraft(null);
+                (e.target as HTMLInputElement).blur();
+              }
+              e.stopPropagation();
             }}
-            className="w-10 bg-transparent text-center text-sm font-bold text-notator-accent outline-none sm:w-14 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+            className="w-[62px] bg-transparent text-center text-xs font-bold tabular-nums text-notator-accent outline-none disabled:opacity-40"
+            aria-label="Tempo BPM"
             id="tempo-input"
           />
+          <button
+            type="button"
+            disabled={!hasSong}
+            onClick={() => onTempoChange(Math.min(250, Math.round(tempo) + 1))}
+            className="px-0.5 text-[10px] text-notator-text-dim hover:text-notator-accent disabled:opacity-30"
+            aria-label="Increase tempo"
+          >
+            +
+          </button>
         </div>
 
-        {/* Time signature */}
-        <div className="rounded border border-notator-border bg-notator-bg px-2 py-0.5 text-[10px]">
+        {/* Exact Time Signature from song.signatures (fixes 9/8!) */}
+        <button
+          type="button"
+          disabled={!hasSong || !onOpenSongSettings}
+          onClick={onOpenSongSettings}
+          className="notator-lcd rounded px-2 py-0.5 text-[10px] hover:border-notator-accent disabled:opacity-50"
+          title="Active time signature — click to edit Song Settings"
+          id="btn-time-sig"
+        >
           <span className="text-notator-text-dim">SIG</span>{" "}
           <span className="font-bold text-notator-text">{timeSigDisplay}</span>
-        </div>
+        </button>
 
-        {/* Spacer */}
+        {/* CLICK Metronome toggle */}
+        <button
+          type="button"
+          aria-pressed={clickEnabled}
+          disabled={!hasSong}
+          onClick={onToggleClick}
+          className={`notator-btn rounded px-2 py-0.5 text-[10px] disabled:opacity-40 ${
+            clickEnabled
+              ? "border-notator-amber bg-notator-amber/20 text-notator-amber"
+              : "border-notator-border bg-notator-bg text-notator-text-dim hover:text-notator-text"
+          }`}
+          title="Toggle metronome click"
+          id="btn-click-toggle"
+        >
+          CLICK
+        </button>
+
         <div className="hidden flex-1 sm:block" />
 
-        {/* Position display */}
-        <div className="flex items-center gap-1 sm:gap-3">
-          {/* Current position */}
-          <div className="flex items-center gap-1 rounded border border-notator-border-bright bg-notator-surface-active px-2 py-0.5 sm:px-3 sm:py-1">
-            <span className="text-sm font-bold tabular-nums tracking-wider text-notator-text sm:text-lg">
-              {formatPosition(rowTick + currentTick, signatures)}
+        {/* SMPTE + Classic 4-column Song Position LCD */}
+        <div className="flex items-center gap-1.5">
+          <div
+            className="notator-lcd hidden items-center gap-1 rounded px-2 py-0.5 text-[10px] lg:flex"
+            title={`SMPTE time (${fpsVal} fps)`}
+          >
+            <span className="text-notator-text-dim">SMPTE</span>
+            <span className="font-bold text-notator-cyan">{smpteDisplay}</span>
+          </div>
+
+          <div
+            className="notator-lcd flex items-center gap-1.5 rounded border-notator-border-bright bg-notator-surface-active px-2.5 py-0.5"
+            title="Song Position: BAR  BEAT  16th  TICK"
+            id="song-position-lcd"
+          >
+            <span className="text-[9px] text-notator-text-dim hidden sm:inline">
+              POS
+            </span>
+            <span className="whitespace-pre text-sm font-bold tracking-wider text-notator-text sm:text-base">
+              {pos.formatted}
             </span>
           </div>
 
-          {/* Divider */}
-          <span className="hidden text-notator-text-dim sm:inline">/</span>
-
-          {/* Total — hidden on mobile */}
-          <div className="hidden items-center rounded border border-notator-border bg-notator-bg px-2 py-1 sm:flex">
-            <span className="text-xs tabular-nums text-notator-text-muted">
-              {formatPosition(totalTicks, signatures)}
-            </span>
-          </div>
-
-          {/* BAR display — hidden on mobile */}
-          <div className="hidden items-center gap-1 rounded border border-notator-border bg-notator-bg px-2 py-0.5 text-[10px] sm:flex">
-            <span className="text-notator-text-dim">BAR</span>
-            <span className="font-bold tabular-nums text-notator-accent">
-              {String(
-                songPosition(signatures, rowTick + currentTick).bar + 1,
-              ).padStart(3, " ")}
-            </span>
+          <div
+            className="notator-lcd hidden items-center rounded px-2 py-0.5 text-[10px] text-notator-text-muted sm:flex"
+            title="Total length (BAR BEAT 16th TICK)"
+          >
+            <span className="whitespace-pre">{totalPos.formatted}</span>
           </div>
         </div>
       </div>
 
-      {/* Bottom: Transport buttons */}
-      <div className="flex items-center justify-between border-t border-notator-border px-3 py-1.5">
-        {/* Left: MIDI status — simplified on mobile */}
-        <div className="flex items-center gap-2 text-[10px]">
-          <span
-            className={`hidden cursor-pointer rounded border px-2 py-0.5 sm:inline ${
+      {/* Bottom Quick-Access & Transport Strip */}
+      <div
+        role="toolbar"
+        aria-label="Transport and quick editors"
+        className="flex flex-wrap items-center justify-between gap-2 border-t border-notator-border px-2.5 py-1"
+      >
+        {/* Left: Status LEDs & Quick Tools */}
+        <div className="flex items-center gap-1.5 text-[10px]">
+          <button
+            type="button"
+            aria-pressed={!!midiThruEnabled}
+            onClick={onToggleMidiThru}
+            className={`hidden rounded border px-1.5 py-0.5 text-[9px] font-bold sm:inline ${
               midiThruEnabled
-                ? "border-notator-accent bg-notator-accent/10 text-notator-accent"
+                ? "border-notator-accent bg-notator-accent/15 text-notator-accent"
                 : "border-notator-border bg-notator-bg text-notator-text-dim"
             }`}
-            onClick={onToggleMidiThru}
             title="Toggle MIDI Thru"
           >
             MIDI THRU
-          </span>
+          </button>
+
           {midiOutputName && (
-            <span
-              className="hidden cursor-pointer rounded border border-notator-border bg-notator-bg px-2 py-0.5 text-notator-text-dim hover:text-notator-text sm:inline"
+            <button
+              type="button"
               onClick={onOpenMidiSettings}
+              className="hidden rounded border border-notator-border bg-notator-bg px-1.5 py-0.5 text-[9px] text-notator-text-dim hover:text-notator-text md:inline"
               title="MIDI Output device"
             >
               OUT: {midiOutputName}
-            </span>
+            </button>
           )}
-          <div className="flex items-center gap-1">
+
+          {hasSong && (
+            <>
+              <button
+                type="button"
+                onClick={onOpenScoreEditor}
+                className="notator-btn rounded border-notator-border-bright bg-notator-surface px-2 py-0.5 text-[9px] text-notator-text hover:border-notator-accent hover:text-notator-accent"
+                title="Open full-screen Music Score Editor"
+                id="toolbar-score-btn"
+              >
+                𝄞 SCORE
+              </button>
+              <button
+                type="button"
+                onClick={onOpenPianoRoll}
+                className="notator-btn hidden rounded border-notator-border bg-notator-bg px-2 py-0.5 text-[9px] text-notator-text-muted hover:border-notator-accent hover:text-notator-accent sm:inline"
+                title="Open Piano Roll / Matrix Editor"
+                id="toolbar-matrix-btn"
+              >
+                MATRIX
+              </button>
+              <button
+                type="button"
+                onClick={onOpenNotepad}
+                className={`notator-btn hidden rounded px-2 py-0.5 text-[9px] md:inline ${
+                  hasNotepad
+                    ? "border-notator-amber/70 bg-notator-amber/15 text-notator-amber"
+                    : "border-notator-border bg-notator-bg text-notator-text-dim hover:text-notator-text"
+                }`}
+                title="Open Song Notepad"
+                id="toolbar-notepad-btn"
+              >
+                {hasNotepad ? "★ NOTEPAD" : "NOTEPAD"}
+              </button>
+            </>
+          )}
+
+          <div className="flex items-center gap-1 pl-1">
             <div
-              className={`h-1.5 w-1.5 rounded-full ${
-                state === "playing"
-                  ? "animate-pulse bg-notator-green"
-                  : "bg-notator-text-dim"
+              className={`h-2 w-2 rounded-full ${
+                recordingActive
+                  ? "animate-pulse bg-notator-red"
+                  : recordArmed
+                    ? "bg-notator-red/70"
+                    : state === "playing"
+                      ? "animate-pulse bg-notator-green"
+                      : "bg-notator-text-dim"
               }`}
             />
-            <span className="text-notator-text-dim uppercase">{state}</span>
+            <span className="text-[9px] font-bold uppercase text-notator-text-dim">
+              {recordingActive
+                ? "REC"
+                : recordArmed
+                  ? "ARMED"
+                  : state}
+            </span>
           </div>
         </div>
 
-        {/* Right: Transport buttons — bigger touch targets on mobile */}
+        {/* Right: Authentic Notator STOP / START / CONT */}
         <div className="flex items-center gap-1.5">
-          {/* STOP */}
           <button
+            type="button"
+            disabled={!hasSong}
             onClick={onStop}
-            className={`notator-btn min-h-[44px] rounded px-4 py-2 text-[11px] sm:min-h-0 sm:py-1 ${
+            className={`notator-btn min-h-[36px] rounded px-3.5 py-1 text-[11px] disabled:opacity-40 sm:min-h-0 ${
               state === "stopped"
                 ? "border-notator-red bg-notator-red/20 text-notator-red"
                 : "border-notator-border text-notator-text-muted hover:border-notator-red hover:text-notator-red"
             }`}
+            title="STOP (Enter) — Stop in place; press again to rewind"
             id="transport-stop"
           >
             STOP
           </button>
 
-          {/* START - acts as play from beginning or resume */}
           <button
-            onClick={onPlay}
-            className={`notator-btn min-h-[44px] rounded px-4 py-2 text-[11px] sm:min-h-0 sm:py-1 ${
+            type="button"
+            disabled={!hasSong}
+            onClick={onStart}
+            className={`notator-btn min-h-[36px] rounded px-3.5 py-1 text-[11px] disabled:opacity-40 sm:min-h-0 ${
               state === "playing"
                 ? "border-notator-green bg-notator-green/20 text-notator-green"
                 : "border-notator-border text-notator-text-muted hover:border-notator-green hover:text-notator-green"
             }`}
+            title="START (0) — Play from Left Locator or Bar 1"
             id="transport-start"
           >
             START
           </button>
 
-          {/* CONT - continue/pause */}
           <button
-            onClick={state === "playing" ? onPause : onPlay}
-            className={`notator-btn min-h-[44px] rounded px-4 py-2 text-[11px] sm:min-h-0 sm:py-1 ${
+            type="button"
+            disabled={!hasSong}
+            onClick={onCont}
+            className={`notator-btn min-h-[36px] rounded px-3.5 py-1 text-[11px] disabled:opacity-40 sm:min-h-0 ${
               state === "paused"
                 ? "border-notator-accent bg-notator-accent/20 text-notator-accent"
                 : "border-notator-border text-notator-text-muted hover:border-notator-accent hover:text-notator-accent"
             }`}
+            title="CONT (.) — Continue from current position / Pause"
             id="transport-cont"
           >
             CONT
