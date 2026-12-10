@@ -18,7 +18,7 @@ use crate::image::*;
 /// key and channel, neither with extension records, their quantize memories
 /// `f` are exchanged so that each stays with its position (`N:0x1569c`,
 /// `N:0x155bc`).
-fn resort(t: &mut TrackBlock) {
+pub(crate) fn resort(t: &mut TrackBlock) {
     let off = |e: &Event| e.status() == 8 || (e.status() == 9 && e.lead[4] & 0xFE == 0);
     let ev = &mut t.events;
     for i in 1..ev.len() {
@@ -143,10 +143,10 @@ pub fn change_speed(img: &mut SonImage, slot: u16, double: bool) -> bool {
 }
 
 /// Beat length in ticks for the signature denominator codes (`C:0x436ba`).
-const BEAT_LEN: [i64; 9] = [192, 128, 96, 64, 48, 32, 24, 16, 384];
+pub(crate) const BEAT_LEN: [i64; 9] = [192, 128, 96, 64, 48, 32, 24, 16, 384];
 
 /// LOOP (header +0x12), 0 = not looped.
-fn loop_length(t: &TrackBlock) -> u16 {
+pub(crate) fn loop_length(t: &TrackBlock) -> u16 {
     u16::from_be_bytes([t.header[0x12], t.header[0x13]])
 }
 
@@ -154,7 +154,7 @@ fn loop_length(t: &TrackBlock) -> u16 {
 /// event (status 4, data 0, channel 0) among the first 0x7D01 records gives
 /// the length in beats from bar 1, `0xFFFF` if that is not a whole number of
 /// beats, 0 if there is no marker.
-fn relooped(t: &TrackBlock, beat: i64) -> u16 {
+pub(crate) fn relooped(t: &TrackBlock, beat: i64) -> u16 {
     let mut n = 0;
     for ev in &t.events {
         if n > 0x7D00 {
@@ -175,14 +175,14 @@ fn relooped(t: &TrackBlock, beat: i64) -> u16 {
 }
 
 /// The fields the program unpacks from any record, lead or extension.
-struct Unpacked {
-    data1: u8,
-    status: u8,
-    velocity: u8,
-    position: u32,
+pub(crate) struct Unpacked {
+    pub(crate) data1: u8,
+    pub(crate) status: u8,
+    pub(crate) velocity: u8,
+    pub(crate) position: u32,
 }
 
-fn unpack(r: &Record) -> Unpacked {
+pub(crate) fn unpack(r: &Record) -> Unpacked {
     Unpacked {
         data1: r[0] & 0x7F,
         status: (r[1] & 0xF0) | (r[5] & 0x0F),
