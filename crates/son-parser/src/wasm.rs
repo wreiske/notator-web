@@ -6,6 +6,11 @@
 
 use crate::image::*;
 use crate::options;
+use crate::record;
+use crate::rmg;
+use crate::score_layout;
+use crate::sysex;
+use crate::tempo;
 use crate::types::SongData;
 use crate::view::{self, EditedNote};
 use crate::{edit, file_ops, midi_export, midi_import, play};
@@ -69,6 +74,14 @@ pub struct SonDocument {
     song: Option<SongData>,
     /// A copied track (header and events).
     clipboard: Option<TrackBlock>,
+    /// Active real-time recording session (Slot 1 buffer).
+    rec_session: Option<record::RecordSession>,
+    /// Live MIDI input filter / Thru processor (voice 0x43).
+    thru_proc: Option<record::LiveThruProcessor>,
+    /// Step-Time Input state machine (Event/Matrix/Score `IN` mode).
+    step_input: Option<record::StepInputState>,
+    /// Tempo Interpreter / Tap Tempo runtime state (`N:0x10d4a`).
+    tap_state: Option<tempo::TempoInterpreterState>,
 }
 
 fn err(msg: &str) -> JsError {
@@ -118,7 +131,15 @@ impl SonDocument {
     #[wasm_bindgen(constructor)]
     pub fn new(data: &[u8]) -> Result<SonDocument, JsError> {
         let image = SonImage::parse(data).map_err(|e| JsError::new(&e.to_string()))?;
-        Ok(SonDocument { image, song: None, clipboard: None })
+        Ok(SonDocument {
+            image,
+            song: None,
+            clipboard: None,
+            rec_session: None,
+            thru_proc: None,
+            step_input: None,
+            tap_state: None,
+        })
     }
 
     /// Create a fresh Notator SL 3.21 song (`File -> New Song`, `C:0x13bb2`).
@@ -128,6 +149,10 @@ impl SonDocument {
             image: file_ops::new_song(),
             song: None,
             clipboard: None,
+            rec_session: None,
+            thru_proc: None,
+            step_input: None,
+            tap_state: None,
         }
     }
 
@@ -270,6 +295,7 @@ impl SonDocument {
     }
 
     /// Insert a plain event (status 7 or 10-14). Returns its index.
+    #[allow(clippy::too_many_arguments)]
     #[wasm_bindgen(js_name = insertEvent)]
     pub fn insert_event(
         &mut self,
@@ -466,7 +492,16 @@ impl SonDocument {
     pub fn add_symbol(&mut self, pattern: u16, track: u16, subtype: u8, tick: u32, value: u8, channel: u8, text: Option<String>, length_ticks: u32, kind: u8) -> Result<i32, JsError> {
         let slot = self.slot(pattern, track)?;
         self.song = None;
-        let s = crate::score::NewSymbol { subtype, tick, value, channel, text, length_ticks, kind };
+        let s = crate::score::NewSymbol {
+            subtype,
+            tick,
+            value,
+            channel,
+            text,
+            length_ticks,
+            kind,
+            ..Default::default()
+        };
         Ok(crate::score::insert_symbol(&mut self.image, slot, &s).map_or(-1, |i| i as i32))
     }
 
@@ -1295,4 +1330,942 @@ impl SonDocument {
         st.set_song_tempo(&mut self.image);
         Ok(())
     }
+
+    // ── Loop 7: Locate Chasing, Cycle, Real-Time Recording, Live Thru & Step Input ──
+
+    /// Exact Notator SL 3.21 Locate Chasing (`N:0x16e7c`, `N:0x16c64`, `N:0x19214`).
+    #[wasm_bindgen(js_name = locateChase)]
+    pub fn locate_chase(
+        &self,
+        target_view_tick: u32,
+        arrange_mode: bool,
+        active_pattern: u8,
+        silent: bool,
+    ) -> Result<JsValue, JsError> {
+        let res = play::locate_chase(&self.image, target_view_tick, arrange_mode, active_pattern, silent);
+        to_js(&res)
+    }
+
+    /// Exact Cycle wrap check (`N:0x15eb6`): returns rewind view tick, or `-1` if no wrap.
+    ///
+    /// Converts `current_view_tick` using the stored Right Locator offset
+    /// (`to_raw_position(right) - preroll - 1`, matching `edit::set_transport`)
+    /// so it matches in both `1/768` and `1/1536` modes.
+    #[wasm_bindgen(js_name = cycleWrapsAt)]
+    pub fn cycle_wraps_at(&self, current_view_tick: u32) -> i32 {
+        let sc = (self.image.ticks_per_quarter() / 192).max(1);
+        let pre = 0x10 * sc;
+        let raw_right_probe = view::to_raw_position(&self.image, current_view_tick)
+            .saturating_sub(pre + 1);
+        match play::cycle_wraps_at(&self.image, raw_right_probe) {
+            Some(left) => view::to_view_tick(&self.image, left.saturating_add(pre)) as i32,
+            None => -1,
+        }
+    }
+
+    /// Transport start tick in view ticks with optional Count-In (`C:0x17ad4`).
+    #[wasm_bindgen(js_name = recordStartTick)]
+    pub fn record_start_tick(
+        &self,
+        use_count_in: bool,
+        arrange_mode: bool,
+        current_view_tick: u32,
+    ) -> i32 {
+        let cur_raw = view::to_raw_position(&self.image, current_view_tick);
+        let raw = record::record_start_tick(&self.image, use_count_in, arrange_mode, cur_raw);
+        let sc = (self.image.ticks_per_quarter() / 192).max(1) as i32;
+        (raw as i32 - TICK_ORIGIN as i32) / sc
+    }
+
+    /// Start a real-time recording session (`mode`: `"fresh"` | `"overdub"` | `"punch"` | `"tempo"`).
+    #[wasm_bindgen(js_name = recordStart)]
+    pub fn record_start(
+        &mut self,
+        mode: &str,
+        pattern: u16,
+        track: u16,
+        channelize: bool,
+        arrange_transpose: i8,
+    ) -> Result<(), JsError> {
+        let rec_mode = match mode {
+            "fresh" | "replace" => record::RecordMode::FreshOrReplace,
+            "overdub" | "merge" => record::RecordMode::Overdub,
+            "punch" | "punchReplace" => record::RecordMode::PunchReplace,
+            "tempo" | "tempoTrack" => record::RecordMode::TempoTrack,
+            _ => return Err(err("unknown record mode")),
+        };
+        let slot = if rec_mode == record::RecordMode::TempoTrack {
+            SLOT_REF
+        } else {
+            self.slot(pattern, track)?
+        };
+        let mut thru = record::LiveThruProcessor::from_image_and_track(&self.image, slot);
+        thru.channelize = channelize;
+        thru.arrange_transpose = arrange_transpose;
+        self.thru_proc = Some(thru);
+        self.rec_session = Some(record::RecordSession::start(&self.image, rec_mode, slot));
+        Ok(())
+    }
+
+    /// Ingest a live MIDI message during recording (timestamp in signed view ticks relative to Bar 1,
+    /// allowing negative Count-In / Bar-1 anticipation ticks!).
+    #[wasm_bindgen(js_name = recordIngestMidi)]
+    pub fn record_ingest_midi(
+        &mut self,
+        input_port: u8,
+        view_tick: i32,
+        bytes: &[u8],
+    ) -> Result<JsValue, JsError> {
+        let sc = (self.image.ticks_per_quarter() / 192).max(1) as i32;
+        let raw_tick = (TICK_ORIGIN as i32 + view_tick * sc).clamp(0, record::MAX_EVENT_TICK as i32) as u32;
+        let msg = record::IncomingMidi {
+            input_port,
+            tick: raw_tick,
+            bytes: bytes.to_vec(),
+        };
+        let (Some(sess), Some(thru)) = (&mut self.rec_session, &mut self.thru_proc) else {
+            return Err(err("no active recording session"));
+        };
+        let res = sess.ingest_midi(&msg, thru);
+        to_js(&res)
+    }
+
+    /// Notify active recording session of target-track playback notes (`N:0x19ffc`) for punch-in clipping.
+    #[wasm_bindgen(js_name = recordNotePlayback)]
+    pub fn record_note_playback(&mut self, is_on: bool, pitch: u8, ch: u8) {
+        if let Some(sess) = &mut self.rec_session {
+            sess.note_playback_state(is_on, pitch, ch);
+        }
+    }
+
+    /// Trigger manual or Autodrop Punch-In (`N:0x145ca(1)`). Returns MIDI NoteOffs to send.
+    #[wasm_bindgen(js_name = recordPunchIn)]
+    pub fn record_punch_in(&mut self, view_tick: i32) -> Result<JsValue, JsError> {
+        let sc = (self.image.ticks_per_quarter() / 192).max(1) as i32;
+        let raw_tick = (TICK_ORIGIN as i32 + view_tick * sc).clamp(0, record::MAX_EVENT_TICK as i32) as u32;
+        let Some(sess) = &mut self.rec_session else {
+            return Err(err("no active recording session"));
+        };
+        let offs = sess.on_punch_in(raw_tick);
+        to_js(&offs)
+    }
+
+    /// Trigger manual or Autodrop Punch-Out (`N:0x145ca(0)`). Returns MIDI NoteOffs to send.
+    #[wasm_bindgen(js_name = recordPunchOut)]
+    pub fn record_punch_out(&mut self, view_tick: i32) -> Result<JsValue, JsError> {
+        let sc = (self.image.ticks_per_quarter() / 192).max(1) as i32;
+        let raw_tick = (TICK_ORIGIN as i32 + view_tick * sc).clamp(0, record::MAX_EVENT_TICK as i32) as u32;
+        let Some(sess) = &mut self.rec_session else {
+            return Err(err("no active recording session"));
+        };
+        let offs = sess.on_punch_out(raw_tick);
+        to_js(&offs)
+    }
+
+    /// Handle Cycle wrap during recording (`N:0x15ee2` + `C:0x1a666`).
+    /// Returns `{ rewindViewTick, noteOffs }`.
+    #[wasm_bindgen(js_name = recordCycleWrap)]
+    pub fn record_cycle_wrap(&mut self) -> Result<JsValue, JsError> {
+        #[derive(Serialize)]
+        #[serde(rename_all = "camelCase")]
+        struct CycleWrapOut {
+            rewind_view_tick: i32,
+            note_offs: Vec<record::ThruOutput>,
+        }
+        let sc = (self.image.ticks_per_quarter() / 192).max(1) as i32;
+        let Some(sess) = &mut self.rec_session else {
+            return Err(err("no active recording session"));
+        };
+        let (rewind_raw, note_offs) = sess.on_cycle_wrap(&self.image);
+        let rewind_view_tick = (rewind_raw as i32 - TICK_ORIGIN as i32) / sc;
+        to_js(&CycleWrapOut {
+            rewind_view_tick,
+            note_offs,
+        })
+    }
+
+    /// Commit active recording session into the `.SON` image (`C:0x2d672` + `C:0x3062e`).
+    #[wasm_bindgen(js_name = recordCommit)]
+    pub fn record_commit(&mut self) -> Result<JsValue, JsError> {
+        let Some(sess) = self.rec_session.take() else {
+            return Err(err("no active recording session"));
+        };
+        self.thru_proc = None;
+        let res = sess.commit(&mut self.image);
+        self.song = None;
+        to_js(&res)
+    }
+
+    /// Cancel an active recording session without mutating the song.
+    #[wasm_bindgen(js_name = recordCancel)]
+    pub fn record_cancel(&mut self) {
+        self.rec_session = None;
+        self.thru_proc = None;
+    }
+
+    /// Process live MIDI input through Notator's Input Filter & MIDI Thru (`N:0x149dc`)
+    /// for monitoring while stopped or playing.
+    #[wasm_bindgen(js_name = thruProcessMidi)]
+    pub fn thru_process_midi(
+        &self,
+        pattern: u16,
+        track: u16,
+        input_port: u8,
+        bytes: &[u8],
+        arrange_transpose: i8,
+    ) -> Result<JsValue, JsError> {
+        let slot = self.slot(pattern, track)?;
+        let mut proc = record::LiveThruProcessor::from_image_and_track(&self.image, slot);
+        proc.arrange_transpose = arrange_transpose;
+        let msg = record::IncomingMidi {
+            input_port,
+            tick: TICK_ORIGIN,
+            bytes: bytes.to_vec(),
+        };
+        let (ev, thru, control) = proc.process_incoming(&msg);
+        to_js(&record::ThruProcessResult {
+            recordable: ev.is_some(),
+            thru,
+            control,
+        })
+    }
+
+    /// Initialize / configure Step-Time Input (`C:0x1d256`).
+    #[wasm_bindgen(js_name = stepInputConfigure)]
+    pub fn step_input_configure(
+        &mut self,
+        active: bool,
+        nominal_view_ticks: u32,
+        gate_percent: u8,
+        cursor_view_tick: i32,
+    ) -> Result<JsValue, JsError> {
+        let sc = (self.image.ticks_per_quarter() / 192).max(1);
+        let st = self
+            .step_input
+            .get_or_insert_with(|| record::StepInputState::from_image(&self.image));
+        st.active = active;
+        if nominal_view_ticks > 0 {
+            st.set_step_duration(nominal_view_ticks, gate_percent);
+        }
+        if cursor_view_tick >= 0 {
+            st.cursor_tick = view::to_raw_position(&self.image, cursor_view_tick as u32);
+            st.suppress_next_advance = true;
+            st.pending_rest_ticks = 0;
+            st.held_chord_count = 0;
+        }
+        let _ = sc;
+        to_js(st)
+    }
+
+    /// Step-Time Input `TAB` rest (`C:0x207fe`): returns advance in view ticks.
+    #[wasm_bindgen(js_name = stepInputInsertRest)]
+    pub fn step_input_insert_rest(&mut self) -> u32 {
+        let sc = (self.image.ticks_per_quarter() / 192).max(1);
+        let st = self
+            .step_input
+            .get_or_insert_with(|| record::StepInputState::from_image(&self.image));
+        st.insert_rest() / sc
+    }
+
+    /// Feed a MIDI NoteOn / NoteOff to Step-Time Input (`C:0x1d32c`, `C:0x1fc0e`).
+    /// Returns inserted view tick, or `-1` if NoteOff / inactive.
+    #[wasm_bindgen(js_name = stepInputMidi)]
+    pub fn step_input_midi(
+        &mut self,
+        pattern: u16,
+        track: u16,
+        status: u8,
+        data1: u8,
+        data2: u8,
+    ) -> Result<i32, JsError> {
+        let slot = self.slot(pattern, track)?;
+        let st = self
+            .step_input
+            .get_or_insert_with(|| record::StepInputState::from_image(&self.image));
+        match st.on_midi_event(&mut self.image, slot, status, data1, data2) {
+            Some(raw_tick) => {
+                self.song = None;
+                Ok(view::to_view_tick(&self.image, raw_tick) as i32)
+            }
+            None => Ok(-1),
+        }
+    }
+
+    /// Current Step-Time Input state snapshot.
+    #[wasm_bindgen(js_name = stepInputState)]
+    pub fn step_input_state(&mut self) -> Result<JsValue, JsError> {
+        let st = self
+            .step_input
+            .get_or_insert_with(|| record::StepInputState::from_image(&self.image));
+        to_js(st)
+    }
+
+    // ── Loop 8: Tempo / Reference Track (`Slot 5`), `.REF`, Tempo Ops & Tap Tempo ──
+
+    /// Read Slot 5 Reference Track (`{ header, events }`), or `null` if unallocated.
+    #[wasm_bindgen(js_name = refTrack)]
+    pub fn ref_track(&self) -> Result<JsValue, JsError> {
+        #[derive(Serialize)]
+        #[serde(rename_all = "camelCase")]
+        struct JsRefTrack {
+            header: tempo::RefTrackHeader,
+            events: Vec<tempo::TempoEvent>,
+        }
+        match tempo::read_ref_track(&self.image) {
+            Some((header, events)) => to_js(&JsRefTrack { header, events }),
+            None => Ok(JsValue::NULL),
+        }
+    }
+
+    /// Save Slot 5 Reference Track to raw `.REF` bytes (`C:0x18ca2`).
+    #[wasm_bindgen(js_name = saveRef)]
+    pub fn save_ref(&self) -> Result<Vec<u8>, JsError> {
+        tempo::save_ref(&self.image).map_err(|e| err(&e.to_string()))
+    }
+
+    /// Load raw `.REF` bytes into Slot 5 (`C:0x18c86`, saves old Slot 5 to Undo).
+    #[wasm_bindgen(js_name = loadRef)]
+    pub fn load_ref(&mut self, bytes: &[u8]) -> Result<JsValue, JsError> {
+        let hdr = tempo::load_ref(&mut self.image, bytes).map_err(|e| err(&e.to_string()))?;
+        self.song = None;
+        to_js(&hdr)
+    }
+
+    /// Create Fixed-Tempo Reference Track in Slot 5 (`C:0x3ce14(copy=0)`).
+    #[wasm_bindgen(js_name = createFixedRef)]
+    pub fn create_fixed_ref(
+        &mut self,
+        start_view_tick: u32,
+        end_view_tick: u32,
+        tempo_10000: u32,
+        start_smpte: u32,
+        fps_code: u8,
+    ) -> usize {
+        let start_raw = view::to_raw_position(&self.image, start_view_tick);
+        let end_raw = view::to_raw_position(&self.image, end_view_tick);
+        let fps = options::SmpteFps::from_code(fps_code);
+        let n = tempo::create_fixed_ref(&mut self.image, start_raw, end_raw, tempo_10000, start_smpte, fps);
+        self.song = None;
+        n
+    }
+
+    /// Copy `P_USER 1` tempo events from `(pattern, track)` into Slot 5 (`C:0x3ce14(copy!=0)`).
+    #[allow(clippy::too_many_arguments)]
+    #[wasm_bindgen(js_name = copyTrackTempoToRef)]
+    pub fn copy_track_tempo_to_ref(
+        &mut self,
+        pattern: u16,
+        track: u16,
+        start_view_tick: u32,
+        end_view_tick: u32,
+        initial_tempo_10000: u32,
+        start_smpte: u32,
+        fps_code: u8,
+    ) -> Result<usize, JsError> {
+        let slot = self.slot(pattern, track)?;
+        let start_raw = view::to_raw_position(&self.image, start_view_tick);
+        let end_raw = view::to_raw_position(&self.image, end_view_tick);
+        let fps = options::SmpteFps::from_code(fps_code);
+        let n = tempo::copy_track_tempo_to_ref(
+            &mut self.image,
+            slot,
+            start_raw,
+            end_raw,
+            initial_tempo_10000,
+            start_smpte,
+            fps,
+        );
+        self.song = None;
+        Ok(n)
+    }
+
+    /// Shift Slot 5 SMPTE anchors in-place by signed `deltaSubframes` (`C:0x2c382`).
+    #[wasm_bindgen(js_name = shiftRefSmpte)]
+    pub fn shift_ref_smpte(&mut self, delta_subframes: i32) -> bool {
+        let ok = tempo::shift_ref_smpte(&mut self.image, delta_subframes);
+        if ok {
+            self.song = None;
+        }
+        ok
+    }
+
+    /// Shift Slot 5 event ticks in-place by signed `deltaViewTicks` (`N:0x1582c`).
+    #[wasm_bindgen(js_name = shiftRefTicks)]
+    pub fn shift_ref_ticks(&mut self, delta_view_ticks: i32) -> bool {
+        let sc = (self.image.ticks_per_quarter() / 192).max(1) as i32;
+        let ok = tempo::shift_ref_ticks(&mut self.image, delta_view_ticks.saturating_mul(sc));
+        if ok {
+            self.song = None;
+        }
+        ok
+    }
+
+    /// Delete Slot 5 to `SLOT_UNDO` (`N:0x1505c`).
+    #[wasm_bindgen(js_name = deleteRefTrack)]
+    pub fn delete_ref_track(&mut self) -> bool {
+        let ok = tempo::delete_ref_track(&mut self.image);
+        if ok {
+            self.song = None;
+        }
+        ok
+    }
+
+    /// Smooth, thin jitter, recalculate BPM100, and resample Slot 5 (`C:0x3d0a6`).
+    #[wasm_bindgen(js_name = smoothAndRebuildRef)]
+    pub fn smooth_and_rebuild_ref(&mut self) -> i32 {
+        match tempo::smooth_and_rebuild_ref(&mut self.image) {
+            Some(thinned) => {
+                self.song = None;
+                thinned as i32
+            }
+            None => -1,
+        }
+    }
+
+    /// Convert view tick -> SMPTE subframes via Slot 5 (`C:0x39b48`), or `-1` if unavailable.
+    #[wasm_bindgen(js_name = tickToSmpte)]
+    pub fn tick_to_smpte(&self, view_tick: u32) -> i32 {
+        let raw = view::to_raw_position(&self.image, view_tick);
+        tempo::tick_to_smpte(&self.image, raw).map(|v| v as i32).unwrap_or(-1)
+    }
+
+    /// Convert SMPTE subframes -> view tick via Slot 5 (`C:0x3d312`), or `-1` if outside range.
+    #[wasm_bindgen(js_name = smpteToTick)]
+    pub fn smpte_to_tick(&self, smpte_subframes: u32, snap_to_frame: bool) -> i32 {
+        tempo::smpte_to_tick(&self.image, smpte_subframes, snap_to_frame)
+            .map(|raw| view::to_view_tick(&self.image, raw) as i32)
+            .unwrap_or(-1)
+    }
+
+    /// Transform `P_USER 1` tempo events on a track (or `pattern == 0xFFFF` for Slot 5) (`C:0x33040`).
+    #[wasm_bindgen(js_name = transformTempoEvents)]
+    pub fn transform_tempo_events(
+        &mut self,
+        pattern: u16,
+        track: u16,
+        start_view_tick: u32,
+        end_view_tick: u32,
+        op: JsValue,
+    ) -> Result<usize, JsError> {
+        let slot = if pattern == 0xFFFF {
+            SLOT_REF
+        } else {
+            self.slot(pattern, track)?
+        };
+        let op: tempo::TempoTransformOp = from_js(op)?;
+        let s_raw = view::to_raw_position(&self.image, start_view_tick);
+        let e_raw = view::to_raw_position(&self.image, end_view_tick);
+        let n = tempo::transform_tempo_events(&mut self.image, slot, s_raw, e_raw, op);
+        if n > 0 {
+            self.song = None;
+        }
+        Ok(n)
+    }
+
+    /// Read 32-byte Tempo Interpreter config from Slot 7 (`+0x1258`).
+    #[wasm_bindgen(js_name = tempoInterpreter)]
+    pub fn tempo_interpreter(&self) -> Result<JsValue, JsError> {
+        match tempo::read_tempo_interpreter(&self.image) {
+            Some(cfg) => to_js(&cfg),
+            None => Ok(JsValue::NULL),
+        }
+    }
+
+    /// Write 32-byte Tempo Interpreter config to Slot 7 (`+0x1258`).
+    #[wasm_bindgen(js_name = setTempoInterpreter)]
+    pub fn set_tempo_interpreter(&mut self, cfg: JsValue) -> Result<bool, JsError> {
+        let mut c: tempo::TempoInterpreterConfig = from_js(cfg)?;
+        if let Some(existing) = tempo::read_tempo_interpreter(&self.image) {
+            c.raw = existing.raw;
+        }
+        let ok = tempo::write_tempo_interpreter(&mut self.image, &c);
+        if ok {
+            self.song = None;
+        }
+        Ok(ok)
+    }
+
+    /// Process one live Tap Tempo tap (`N:0x10d4a..0x10fa4`). `timestampMs` is monotonic ms.
+    #[wasm_bindgen(js_name = tapTempo)]
+    pub fn tap_tempo(&mut self, timestamp_ms: f64, cur_view_tick: u32, playing: bool) -> Result<JsValue, JsError> {
+        let cfg = tempo::read_tempo_interpreter(&self.image).unwrap_or_default();
+        let hi_res = self.image.ticks_per_quarter() > 192;
+        let song_bpm100 = (self.image.tempo_bpm() * 100.0).round() as u16;
+        let st = self
+            .tap_state
+            .get_or_insert_with(|| tempo::TempoInterpreterState::new(song_bpm100));
+        st.playing = playing;
+        let hz_200 = (timestamp_ms.max(0.0) / 5.0).round() as u32;
+        let cur_raw = view::to_raw_position(&self.image, cur_view_tick);
+        let res = st.on_tap(&cfg, hz_200, cur_raw, song_bpm100, hi_res);
+        if let Some(bpm100) = res.bpm100 {
+            if !playing && res.start_playback {
+                self.image.set_param_u32(options::P_TEMPO_PRECISE, (bpm100 as u32) * 100);
+                self.song = None;
+            }
+        }
+        to_js(&res)
+    }
+
+    /// Reset Tap Tempo runtime state.
+    #[wasm_bindgen(js_name = tapTempoReset)]
+    pub fn tap_tempo_reset(&mut self) {
+        self.tap_state = None;
+    }
+
+    // ── Loop 9: Score Page Layout, Fonts, Staff Styles, Single-Note Attrs & Symbol Offsets ──
+
+    /// Read Slot 7 Score Fonts (`+0x2650..+0x27AF`), or `null` if no Slot 7.
+    #[wasm_bindgen(js_name = scoreFonts)]
+    pub fn score_fonts(&self) -> Result<JsValue, JsError> {
+        match score_layout::ScoreFonts::from_image(&self.image) {
+            Some(f) => to_js(&f),
+            None => Ok(JsValue::NULL),
+        }
+    }
+
+    /// Write Slot 7 Score Fonts (`+0x2650..+0x27AF`).
+    #[wasm_bindgen(js_name = setScoreFonts)]
+    pub fn set_score_fonts(&mut self, fonts: JsValue) -> Result<bool, JsError> {
+        let f: score_layout::ScoreFonts = from_js(fonts)?;
+        let ok = f.write_to_image(&mut self.image);
+        if ok {
+            self.song = None;
+        }
+        Ok(ok)
+    }
+
+    /// Read Slot 7 Score Font Styles (`+0x27B0..+0x2825`), or `null` if no Slot 7.
+    #[wasm_bindgen(js_name = scoreFontStyles)]
+    pub fn score_font_styles(&self) -> Result<JsValue, JsError> {
+        match score_layout::ScoreFontStyles::from_image(&self.image) {
+            Some(s) => to_js(&s),
+            None => Ok(JsValue::NULL),
+        }
+    }
+
+    /// Write Slot 7 Score Font Styles (`+0x27B0..+0x2825`).
+    #[wasm_bindgen(js_name = setScoreFontStyles)]
+    pub fn set_score_font_styles(&mut self, styles: JsValue) -> Result<bool, JsError> {
+        let mut s: score_layout::ScoreFontStyles = from_js(styles)?;
+        if let Some(existing) = score_layout::ScoreFontStyles::from_image(&self.image) {
+            if s.reserved == [0u8; 12] {
+                s.reserved = existing.reserved;
+            }
+        }
+        let ok = s.write_to_image(&mut self.image);
+        if ok {
+            self.song = None;
+        }
+        Ok(ok)
+    }
+
+    /// Read Score Print / Page Layout (`hdr 0x3E0..0x3F7` + `Slot 6 +0xC8`).
+    #[wasm_bindgen(js_name = printPageLayout)]
+    pub fn print_page_layout(&self) -> Result<JsValue, JsError> {
+        to_js(&score_layout::PrintPageLayout::from_image(&self.image))
+    }
+
+    /// Write Score Print / Page Layout (`hdr 0x3E0..0x3F7` + `Slot 6 +0xC8`).
+    #[wasm_bindgen(js_name = setPrintPageLayout)]
+    pub fn set_print_page_layout(&mut self, layout: JsValue) -> Result<(), JsError> {
+        let l: score_layout::PrintPageLayout = from_js(layout)?;
+        l.write_to_image(&mut self.image);
+        self.song = None;
+        Ok(())
+    }
+
+    /// Read decoded Track Staff Style & 4 Polyphonic Voices (`trk_hdr +0x0B, +0x1F..+0x2B`).
+    #[wasm_bindgen(js_name = trackStaffStyle)]
+    pub fn track_staff_style(&self, pattern: u16, track: u16) -> Result<JsValue, JsError> {
+        let slot = self.slot(pattern, track)?;
+        match self.image.track(slot) {
+            Some(t) => to_js(&score_layout::TrackStaffStyle::from_track(t)),
+            None => Ok(JsValue::NULL),
+        }
+    }
+
+    /// Write decoded Track Staff Style & 4 Polyphonic Voices (`trk_hdr +0x0B, +0x1F..+0x2B`).
+    #[wasm_bindgen(js_name = setTrackStaffStyle)]
+    pub fn set_track_staff_style(
+        &mut self,
+        pattern: u16,
+        track: u16,
+        style: JsValue,
+    ) -> Result<bool, JsError> {
+        let st: score_layout::TrackStaffStyle = from_js(style)?;
+        let slot = self.slot(pattern, track)?;
+        let Some(t) = self.image.track_mut(slot) else {
+            return Ok(false);
+        };
+        st.write_to_track(t);
+        self.song = None;
+        Ok(true)
+    }
+
+    /// Read Single-Note Score Attributes & N-Tuplets (`NoteOn ext[0]`) for event `eventIndex`.
+    #[wasm_bindgen(js_name = noteAttributes)]
+    pub fn note_attributes(
+        &self,
+        pattern: u16,
+        track: u16,
+        event_index: usize,
+    ) -> Result<JsValue, JsError> {
+        let slot = self.slot(pattern, track)?;
+        let Some(ev) = self.image.track(slot).and_then(|t| t.events.get(event_index)) else {
+            return Ok(JsValue::NULL);
+        };
+        if !ev.is_note_on() {
+            return Ok(JsValue::NULL);
+        }
+        to_js(&score_layout::SingleNoteAttributes::from_note_event(ev))
+    }
+
+    /// Write Single-Note Score Attributes & N-Tuplets (`NoteOn ext[0]`) for event `eventIndex`.
+    #[wasm_bindgen(js_name = setNoteAttributes)]
+    pub fn set_note_attributes(
+        &mut self,
+        pattern: u16,
+        track: u16,
+        event_index: usize,
+        attrs: JsValue,
+    ) -> Result<bool, JsError> {
+        let mut a: score_layout::SingleNoteAttributes = from_js(attrs)?;
+        let slot = self.slot(pattern, track)?;
+        let Some(ev) = self.image.track_mut(slot).and_then(|t| t.events.get_mut(event_index)) else {
+            return Ok(false);
+        };
+        if !ev.is_note_on() {
+            return Ok(false);
+        }
+        // Preserve untouched `e2_hi`/`e3_hi` bits when omitted from JS (matching `setScoreFontStyles`).
+        let existing = score_layout::SingleNoteAttributes::from_note_event(ev);
+        if a.e2_hi == 0 {
+            a.e2_hi = existing.e2_hi;
+        }
+        if a.e3_hi == 0 {
+            a.e3_hi = existing.e3_hi;
+        }
+        a.apply_to_note_event(ev);
+        self.song = None;
+        Ok(true)
+    }
+
+    /// Update a score symbol's graphic `(xOffset, yOffset)` (`-64..=+63`, centered on `0x40`).
+    #[wasm_bindgen(js_name = setSymbolOffset)]
+    pub fn set_symbol_offset(
+        &mut self,
+        pattern: u16,
+        track: u16,
+        index: usize,
+        x_offset: i8,
+        y_offset: i8,
+    ) -> Result<bool, JsError> {
+        let slot = self.slot(pattern, track)?;
+        let ok = crate::score::set_symbol_offset(&mut self.image, slot, index, x_offset, y_offset);
+        if ok {
+            self.song = None;
+        }
+        Ok(ok)
+    }
+
+    /// Update a Text, Chord, or Lyrics symbol's Slot 7 font style (`0..=15`).
+    #[wasm_bindgen(js_name = setSymbolFontStyle)]
+    pub fn set_symbol_font_style(
+        &mut self,
+        pattern: u16,
+        track: u16,
+        index: usize,
+        font_style: u8,
+    ) -> Result<bool, JsError> {
+        let slot = self.slot(pattern, track)?;
+        let ok = crate::score::set_symbol_font_style(&mut self.image, slot, index, font_style);
+        if ok {
+            self.song = None;
+        }
+        Ok(ok)
+    }
+
+    // ── Loop 10: RMG, MIDI Mixer, Hyper Edit, Load Setup & SysEx Editor ─────
+
+    /// Read RMG configuration (8 banks × 16 templates + 16 snapshots) from Slot 7, or `null`.
+    #[wasm_bindgen(js_name = rmgConfig)]
+    pub fn rmg_config(&self) -> Result<JsValue, JsError> {
+        match rmg::RmgConfig::from_image(&self.image) {
+            Some(cfg) => to_js(&cfg),
+            None => Ok(JsValue::NULL),
+        }
+    }
+
+    /// Write RMG configuration to Slot 7 (preserving untouched raw metadata bytes).
+    #[wasm_bindgen(js_name = setRmgConfig)]
+    pub fn set_rmg_config(&mut self, cfg: JsValue) -> Result<bool, JsError> {
+        let mut c: rmg::RmgConfig = from_js(cfg)?;
+        if let Some(existing) = rmg::RmgConfig::from_image(&self.image) {
+            for (dst, src) in c.banks.iter_mut().zip(existing.banks.iter()) {
+                dst.raw_meta = src.raw_meta;
+            }
+        }
+        let ok = c.write_to_image(&mut self.image);
+        if ok {
+            self.song = None;
+        }
+        Ok(ok)
+    }
+
+    /// Evaluate RMG template at `(bank 0..7, channel 0..15)` with `value` (`0..127`),
+    /// returning emitted MIDI/SysEx bytes or `null` if disabled (`N:0x1418a`).
+    #[wasm_bindgen(js_name = rmgEvaluate)]
+    pub fn rmg_evaluate(&self, bank: usize, channel: usize, value: u8) -> Result<JsValue, JsError> {
+        let Some(cfg) = rmg::RmgConfig::from_image(&self.image) else {
+            return Ok(JsValue::NULL);
+        };
+        let Some(tmpl) = cfg.banks.get(bank).and_then(|b| b.templates.get(channel)) else {
+            return Ok(JsValue::NULL);
+        };
+        match tmpl.evaluate(value) {
+            Some(bytes) => to_js(&bytes),
+            None => Ok(JsValue::NULL),
+        }
+    }
+
+    /// Two-pass RMG MIDI Learn (`C:0x1cb9a`): derives an `RmgTemplate` from two captured messages.
+    #[wasm_bindgen(js_name = rmgMidiLearn)]
+    pub fn rmg_midi_learn(&self, pass1: &[u8], pass2: &[u8]) -> Result<JsValue, JsError> {
+        match rmg::RmgTemplate::from_midi_learn(pass1, pass2) {
+            Some(tmpl) => to_js(&tmpl),
+            None => Ok(JsValue::NULL),
+        }
+    }
+
+    /// Read all 8 Hyper Edit Sets from Slot 7 (`+0x1E10..+0x264F`), or `null`.
+    #[wasm_bindgen(js_name = hyperSets)]
+    pub fn hyper_sets(&self) -> Result<JsValue, JsError> {
+        match rmg::HyperSet::from_image(&self.image) {
+            Some(sets) => to_js(&sets),
+            None => Ok(JsValue::NULL),
+        }
+    }
+
+    /// Write up to 8 Hyper Edit Sets to Slot 7 (preserving untouched header pad bytes).
+    #[wasm_bindgen(js_name = setHyperSets)]
+    pub fn set_hyper_sets(&mut self, sets: JsValue) -> Result<bool, JsError> {
+        let mut s: Vec<rmg::HyperSet> = from_js(sets)?;
+        if let Some(existing) = rmg::HyperSet::from_image(&self.image) {
+            for (dst, src) in s.iter_mut().zip(existing.iter()) {
+                dst.raw_header_pad = src.raw_header_pad;
+            }
+        }
+        let ok = rmg::HyperSet::write_all_to_image(&s, &mut self.image);
+        if ok {
+            self.song = None;
+        }
+        Ok(ok)
+    }
+
+    /// Draw or update a Hyper Edit event in `(pattern, track)` using Slot 7 `setIndex` (`0..7`)
+    /// and `laneIndex` (`0..15`) at `viewTick` (`C:0x2476c`, `C:0x24af6`, `C:0x24f92`).
+    #[allow(clippy::too_many_arguments)]
+    #[wasm_bindgen(js_name = hyperDrawEvent)]
+    pub fn hyper_draw_event(
+        &mut self,
+        pattern: u16,
+        track: u16,
+        set_index: usize,
+        lane_index: usize,
+        view_tick: u32,
+        value: u8,
+    ) -> Result<bool, JsError> {
+        let slot = self.slot(pattern, track)?;
+        let Some(sets) = rmg::HyperSet::from_image(&self.image) else {
+            return Ok(false);
+        };
+        let Some(set) = sets.get(set_index) else {
+            return Ok(false);
+        };
+        let raw_tick = view::to_raw_position(&self.image, view_tick);
+        let ok = rmg::hyper_draw_event(&mut self.image, slot, set, lane_index, raw_tick, value);
+        if ok {
+            self.song = None;
+        }
+        Ok(ok)
+    }
+
+    /// Vertically offset all events matching Hyper Edit `(setIndex, laneIndex)` (`C:0x24a52`).
+    #[wasm_bindgen(js_name = hyperOffsetLane)]
+    pub fn hyper_offset_lane(
+        &mut self,
+        pattern: u16,
+        track: u16,
+        set_index: usize,
+        lane_index: usize,
+        delta: i16,
+    ) -> Result<usize, JsError> {
+        let slot = self.slot(pattern, track)?;
+        let Some(sets) = rmg::HyperSet::from_image(&self.image) else {
+            return Ok(0);
+        };
+        let Some(set) = sets.get(set_index) else {
+            return Ok(0);
+        };
+        let n = rmg::hyper_offset_lane(&mut self.image, slot, set, lane_index, delta);
+        if n > 0 {
+            self.song = None;
+        }
+        Ok(n)
+    }
+
+    /// `File -> Load Setup` (`C:0x17cfc`): selectively copy setup sections from another `.SON` file.
+    #[wasm_bindgen(js_name = loadSetupFromBytes)]
+    pub fn load_setup_from_bytes(&mut self, src_son: &[u8], flags: JsValue) -> Result<bool, JsError> {
+        let src = SonImage::parse(src_son).map_err(|e| JsError::new(&e.to_string()))?;
+        let flags: rmg::LoadSetupFlags = from_js(flags)?;
+        let ok = rmg::load_setup_from(&mut self.image, &src, flags);
+        if ok {
+            self.song = None;
+        }
+        Ok(ok)
+    }
+
+    /// Extract all SysEx packets and `P_USER 120/125/126/127` bulk-dump handshakes from a track
+    /// (with 0-based `viewTick`, consistent with `addSysexPacket` and `reassembleSysexStreams`).
+    #[wasm_bindgen(js_name = extractBulkDump)]
+    pub fn extract_bulk_dump(&self, pattern: u16, track: u16) -> Result<JsValue, JsError> {
+        let slot = self.slot(pattern, track)?;
+        let steps: Vec<sysex::BulkDumpStep> = match self.image.track(slot) {
+            Some(t) => sysex::extract_bulk_dump(t)
+                .into_iter()
+                .map(|mut step| {
+                    match &mut step {
+                        sysex::BulkDumpStep::Packet { message, .. } => {
+                            message.tick = view::to_view_tick(&self.image, message.tick);
+                        }
+                        sysex::BulkDumpStep::Handshake { tick, .. } => {
+                            *tick = view::to_view_tick(&self.image, *tick);
+                        }
+                    }
+                    step
+                })
+                .collect(),
+            None => Vec::new(),
+        };
+        to_js(&steps)
+    }
+
+    /// Insert a SysEx packet (`0xF0..0xF7` or unframed payload, >= 2 data bytes) at `viewTick`.
+    #[wasm_bindgen(js_name = addSysexPacket)]
+    pub fn add_sysex_packet(
+        &mut self,
+        pattern: u16,
+        track: u16,
+        view_tick: u32,
+        bytes: &[u8],
+    ) -> Result<i32, JsError> {
+        let slot = self.slot(pattern, track)?;
+        let raw_tick = view::to_raw_position(&self.image, view_tick);
+        let Some(ev) = sysex::pack_sysex_event(raw_tick, bytes) else {
+            return Ok(-1);
+        };
+        if self.image.block_index(slot).is_none() {
+            self.image.create_track(slot);
+        }
+        let Some(t) = self.image.track_mut(slot) else {
+            return Ok(-1);
+        };
+        let idx = t.insert_event(ev);
+        self.song = None;
+        Ok(idx as i32)
+    }
+
+    /// Replace an existing `0xF0` SysEx event at `eventIndex` with new payload bytes.
+    #[wasm_bindgen(js_name = updateSysexPacket)]
+    pub fn update_sysex_packet(
+        &mut self,
+        pattern: u16,
+        track: u16,
+        event_index: usize,
+        bytes: &[u8],
+    ) -> Result<bool, JsError> {
+        let slot = self.slot(pattern, track)?;
+        let Some(t) = self.image.track_mut(slot) else {
+            return Ok(false);
+        };
+        let Some(old) = t.events.get(event_index) else {
+            return Ok(false);
+        };
+        if old.status() != 0x0F {
+            return Ok(false);
+        }
+        let Some(ev) = sysex::pack_sysex_event(old.position(), bytes) else {
+            return Ok(false);
+        };
+        t.events[event_index] = ev;
+        self.song = None;
+        Ok(true)
+    }
+
+    /// Insert a `P_USER 120/125/126/127` SysEx bulk-dump handshake event at `viewTick`.
+    #[wasm_bindgen(js_name = addSysexHandshake)]
+    pub fn add_sysex_handshake(
+        &mut self,
+        pattern: u16,
+        track: u16,
+        view_tick: u32,
+        handshake: JsValue,
+    ) -> Result<i32, JsError> {
+        let slot = self.slot(pattern, track)?;
+        let h: sysex::SysExHandshake = from_js(handshake)?;
+        let raw_tick = view::to_raw_position(&self.image, view_tick);
+        let ev = sysex::encode_sysex_handshake(raw_tick, h);
+        if self.image.block_index(slot).is_none() {
+            self.image.create_track(slot);
+        }
+        let Some(t) = self.image.track_mut(slot) else {
+            return Ok(-1);
+        };
+        let idx = t.insert_event(ev);
+        self.song = None;
+        Ok(idx as i32)
+    }
+
+    /// Reassemble logical SysEx streams across `P_USER 126` (`WaitBytesContinue`) splits.
+    #[wasm_bindgen(js_name = reassembleSysexStreams)]
+    pub fn reassemble_sysex_streams(&self, pattern: u16, track: u16) -> Result<JsValue, JsError> {
+        #[derive(Serialize)]
+        #[serde(rename_all = "camelCase")]
+        struct JsStream {
+            tick: u32,
+            bytes: Vec<u8>,
+        }
+        let slot = self.slot(pattern, track)?;
+        let out: Vec<JsStream> = match self.image.track(slot) {
+            Some(t) => sysex::reassemble_sysex_streams(t)
+                .into_iter()
+                .map(|(raw, bytes)| JsStream {
+                    tick: view::to_view_tick(&self.image, raw),
+                    bytes,
+                })
+                .collect(),
+            None => Vec::new(),
+        };
+        to_js(&out)
+    }
+}
+
+/// Exact Notator SL 3.21 MIDI Manufacturer ID lookup (`C:0x2a022`).
+#[wasm_bindgen(js_name = sysexManufacturerName)]
+pub fn sysex_manufacturer_name_wasm(id: u8) -> Option<String> {
+    sysex::notator_manufacturer_name(id).map(str::to_string)
+}
+
+/// Standard 7-bit 2's-complement Roland / Yamaha SysEx checksum.
+#[wasm_bindgen(js_name = rolandChecksum)]
+pub fn roland_checksum_wasm(bytes: &[u8]) -> u8 {
+    sysex::roland_checksum(bytes)
+}
+
+/// Standard 7-bit XOR SysEx checksum.
+#[wasm_bindgen(js_name = xorChecksum)]
+pub fn xor_checksum_wasm(bytes: &[u8]) -> u8 {
+    sysex::xor_checksum(bytes)
 }

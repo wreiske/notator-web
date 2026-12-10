@@ -73,6 +73,16 @@ pub struct NewSymbol {
     /// Lines (`P_USER 65`): `0..=7` (`0=Crescendo`, `1=Decrescendo`, `2=Line`,
     /// `3=Repeat Ending`, `4..=7=Arrow`, `C:0x282a4`).
     pub kind: u8,
+    /// Graphic X offset (`-64..=+63`, encoded as `0x40 + x_offset`, `0` = centered `0x40`).
+    pub x_offset: i8,
+    /// Graphic Y offset (`-64..=+63`, encoded as `0x40 + y_offset`, `0` = centered `0x40`).
+    pub y_offset: i8,
+    /// Secondary X/end offset for Slurs & Lines (`-64..=+63`, `0` -> `0x40`).
+    pub x2_offset: i8,
+    /// Secondary Y/end offset for Slurs (`-64..=+63`, `0` -> `0x40`).
+    pub y2_offset: i8,
+    /// Font style index (`0` = default / omit byte 2; `1..=15` = Slot 7 Font Style, written to `p[2]` with `count = 3`).
+    pub font_style: u8,
 }
 
 fn is_symbol(ev: &Event) -> bool {
@@ -166,6 +176,8 @@ pub fn build_symbol(img: &SonImage, s: &NewSymbol) -> Option<Event> {
     };
     let text = text.as_str();
     let none = [0u8; 4];
+    let (rx, ry) = crate::score_layout::signed_to_score_offset(s.x_offset, s.y_offset);
+    let (rx2, ry2) = crate::score_layout::signed_to_score_offset(s.x2_offset, s.y2_offset);
     match s.subtype {
         TEXT | CHORD | LYRICS => {
             if !valid_text(text) || text.trim().is_empty() {
@@ -174,12 +186,17 @@ pub fn build_symbol(img: &SonImage, s: &NewSymbol) -> Option<Event> {
             if s.subtype == CHORD && s.value > 0x1F {
                 return None;
             }
-            ev.ext.push(params(0x40, 0x40, none, 2));
+            let fs = s.font_style.min(15);
+            if fs > 0 {
+                ev.ext.push(params(rx, ry, [fs, 0, 0, 0], 3));
+            } else {
+                ev.ext.push(params(rx, ry, none, 2));
+            }
             ev.ext.extend(text_records(text));
         }
-        GUITAR_CHORD => ev.ext.push(params(0x40, 0x40, none, 5)),
-        DYNAMICS | SEGNO | TRILL | ACCENT | ARPEGGIO => ev.ext.push(params(0x40, 0x40, none, 2)),
-        GRAPHIC_TEMPO => ev.ext.push(params(0x40, 0x40, [s.kind, 0, 0, 0], 3)),
+        GUITAR_CHORD => ev.ext.push(params(rx, ry, none, 5)),
+        DYNAMICS | SEGNO | TRILL | ACCENT | ARPEGGIO => ev.ext.push(params(rx, ry, none, 2)),
+        GRAPHIC_TEMPO => ev.ext.push(params(rx, ry, [s.kind, 0, 0, 0], 3)),
         GRAPHIC_NOTE => ev.ext.push(params(0, 0x50, [0, 0x14, 0, 0x35], 6)),
         REPEAT => {
             let mut ext = ev.lead;
@@ -204,9 +221,9 @@ pub fn build_symbol(img: &SonImage, s: &NewSymbol) -> Option<Event> {
             if len == 0 || len > 0xFFFF || (s.subtype == LINE && s.kind > 7) {
                 return None;
             }
-            let last = if s.subtype == LINE { s.kind } else { 0x40 };
+            let last = if s.subtype == LINE { s.kind } else { ry2 };
             let [hi, lo] = (len as u16).to_be_bytes();
-            ev.ext.push(Event::pack_ext([0x40, 0x40, hi, lo, 0x40, last], 7));
+            ev.ext.push(Event::pack_ext([rx, ry, hi, lo, rx2, last], 7));
             if s.subtype == LINE && s.kind == LINE_REPEAT_ENDING && !text.trim().is_empty() {
                 if !valid_text(text) {
                     return None;
@@ -312,5 +329,70 @@ pub fn delete_symbol(img: &mut SonImage, slot: u16, index: usize) -> bool {
         return false;
     }
     t.events.remove(index);
+    true
+}
+
+/// True if a `P_USER` subtype stores `0x40`-biased graphic `(x, y)` offsets in `ext[0]` bytes `0..=1`.
+pub fn has_xy_offset(subtype: u8) -> bool {
+    matches!(
+        subtype,
+        GUITAR_CHORD
+            | CHORD
+            | TEXT
+            | LYRICS
+            | DYNAMICS
+            | SEGNO
+            | SLUR
+            | LINE
+            | TRILL
+            | ACCENT
+            | ARPEGGIO
+            | GRAPHIC_TEMPO
+    )
+}
+
+/// Read the signed graphic `(x_offset, y_offset)` (`-64..=+63`) of a symbol event.
+pub fn symbol_offset(ev: &Event) -> Option<(i8, i8)> {
+    if !is_symbol(ev) || !has_xy_offset(ev.data1()) || ev.ext.is_empty() {
+        return None;
+    }
+    let (p, _) = ev.ext_payload(0);
+    Some(crate::score_layout::score_offset_to_signed(p[0], p[1]))
+}
+
+/// Update a symbol's graphic `(x_offset, y_offset)` (`-64..=+63`, biased by `0x40`),
+/// preserving all other parameter/geometry bytes and extension count losslessly.
+pub fn set_symbol_offset(img: &mut SonImage, slot: u16, index: usize, x_offset: i8, y_offset: i8) -> bool {
+    let Some(t) = img.track_mut(slot) else { return false };
+    let Some(ev) = t.events.get_mut(index) else { return false };
+    if !is_symbol(ev) || !has_xy_offset(ev.data1()) || ev.ext.is_empty() {
+        return false;
+    }
+    let (mut p, count) = ev.ext_payload(0);
+    let (rx, ry) = crate::score_layout::signed_to_score_offset(x_offset, y_offset);
+    p[0] = rx;
+    p[1] = ry;
+    ev.ext[0] = Event::pack_ext(p, count);
+    true
+}
+
+/// Update the font style (`0..=15`) of a Text, Chord, or Lyrics symbol (`ext[0]` byte 2).
+pub fn set_symbol_font_style(img: &mut SonImage, slot: u16, index: usize, font_style: u8) -> bool {
+    let Some(t) = img.track_mut(slot) else { return false };
+    let Some(ev) = t.events.get_mut(index) else { return false };
+    if ev.status() != 7 || !matches!(ev.data1(), TEXT | CHORD | LYRICS) || ev.ext.is_empty() {
+        return false;
+    }
+    let (mut p, count) = ev.ext_payload(0);
+    let fs = font_style.min(15);
+    p[2] = fs;
+    let new_count = if fs == 0 && count == 3 {
+        2
+    } else if fs > 0 && count < 3 {
+        3
+    } else {
+        count
+    };
+    ev.ext[0] = Event::pack_ext(p, new_count);
     true
 }

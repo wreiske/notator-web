@@ -28,8 +28,12 @@ pub const S7_OPTIONS_FLAGS: usize = 0x1282; // 1 byte bitfield
 pub const S7_H_ZOOM_INDEX: usize = 0x1283; // 1 byte
 pub const S7_SMPTE_BAR_OFFSET: usize = 0x1284; // 4 bytes BE u32
 pub const S7_ENGINE_BLOCK_1288: usize = 0x1288; // 10 bytes
-pub const S7_SCORE_PAGE_LAYOUT: usize = 0x1D10; // 256 bytes (Flag 6)
-pub const S7_SCORE_STAFF_DEFS: usize = 0x1E10; // 2112 bytes (Flag 7)
+pub const S7_RMG_SNAPSHOTS: usize = 0x1D10; // 256 bytes (Flag 6: 16 RMG Snapshots × 16 ch)
+pub const S7_HYPER_EDIT_SETS: usize = 0x1E10; // 2112 bytes (Flag 7: 8 Hyper Edit Sets)
+/// Legacy alias for [`S7_RMG_SNAPSHOTS`] (verified via Loop 9/10 RE `C:0x17cfc`).
+pub const S7_SCORE_PAGE_LAYOUT: usize = S7_RMG_SNAPSHOTS;
+/// Legacy alias for [`S7_HYPER_EDIT_SETS`] (verified via Loop 9/10 RE `C:0x17cfc`).
+pub const S7_SCORE_STAFF_DEFS: usize = S7_HYPER_EDIT_SETS;
 pub const S7_SCORE_FONTS: usize = 0x2650; // 352 bytes (0x160)
 pub const S7_SCORE_FONT_STYLES: usize = 0x27B0; // 118 bytes (0x76)
 pub const S7_MIDI_MEANING: usize = 0x2826; // 22 bytes (0x16)
@@ -718,18 +722,81 @@ impl InputPortConfig {
     }
 }
 
-/// Song MIDI Input Handling (3 input ports in Slot 7 + `hdr 0x329` SysEx Thru).
+/// 3-state MIDI Thru / Auto-Off mode stored at `.SON` header `0x329`
+/// (`N:0x14776..0x14783`, `N:0x14816`, `C:0x1a3b2`):
+/// - `0`: MIDI Thru OFF (drops both channel Thru and SysEx Thru; recording still captures).
+/// - `1..=16`: Auto-Off on 1-based MIDI channel `ch` (passes SysEx Thru & all other channels).
+/// - `0xFF` (or `> 16`): MIDI Thru ON for all channels + SysEx.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ThruMode {
+    Off,
+    AutoOffChannel(u8),
+    AllOn,
+}
+
+impl ThruMode {
+    pub fn from_byte(b: u8) -> Self {
+        match b {
+            0 => ThruMode::Off,
+            1..=16 => ThruMode::AutoOffChannel(b),
+            _ => ThruMode::AllOn,
+        }
+    }
+
+    pub fn to_byte(self) -> u8 {
+        match self {
+            ThruMode::Off => 0,
+            ThruMode::AutoOffChannel(ch) => ch.clamp(1, 16),
+            ThruMode::AllOn => 0xFF,
+        }
+    }
+
+    /// True if live SysEx Thru passes (`N:0x14816`: `hdr 0x329 != 0`).
+    pub fn passes_sysex(self) -> bool {
+        self != ThruMode::Off
+    }
+
+    /// True if a channel message targeting 0-based `out_ch` passes live Thru (`N:0x1477c..0x14782`).
+    pub fn passes_channel(self, out_ch: u8) -> bool {
+        match self {
+            ThruMode::Off => false,
+            ThruMode::AutoOffChannel(ch) => (out_ch & 0x0F) + 1 != ch,
+            ThruMode::AllOn => true,
+        }
+    }
+}
+
+/// Song MIDI Input Handling (3 input ports in Slot 7 + `hdr 0x329` MIDI Thru / Auto-Off).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "wasm", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "wasm", serde(rename_all = "camelCase"))]
 pub struct InputHandling {
     /// Port 0 = ST MIDI IN, Port 1 = Unitor In 2, Port 2 = Unitor In 3.
     pub ports: [InputPortConfig; 3],
-    /// `.SON` header `0x329` (`0` = drop live SysEx thru, non-zero = pass).
+    /// `.SON` header `0x329 != 0` (`false` = MIDI Thru OFF, `true` = Thru ON / Auto-Off).
     pub sysex_thru: bool,
+    /// Exact `.SON` header `0x329` byte (`0` = Off, `1..=16` = Auto-Off Ch 1..16, `0xFF` = All On).
+    /// When `0` and `sysex_thru` is `true`, [`write_to_image`] writes `0xFF` (All On).
+    #[cfg_attr(feature = "wasm", serde(default))]
+    pub thru_mode_byte: u8,
 }
 
 impl InputHandling {
+    pub fn thru_mode(&self) -> ThruMode {
+        if !self.sysex_thru {
+            ThruMode::Off
+        } else if self.thru_mode_byte == 0 {
+            ThruMode::AllOn
+        } else {
+            ThruMode::from_byte(self.thru_mode_byte)
+        }
+    }
+
+    pub fn set_thru_mode(&mut self, mode: ThruMode) {
+        self.thru_mode_byte = mode.to_byte();
+        self.sysex_thru = mode.passes_sysex();
+    }
+
     pub fn from_image(img: &SonImage) -> Option<Self> {
         let body = slot7_body(img)?;
         if body.len() < S7_INPUT_HANDLING + 12 {
@@ -742,9 +809,11 @@ impl InputHandling {
             dst.param2 = body[o + 2];
             dst.param3 = body[o + 3];
         }
+        let raw_thru = img.param_u8(P_SYSEX_THRU);
         Some(Self {
             ports,
-            sysex_thru: img.param_u8(P_SYSEX_THRU) != 0,
+            sysex_thru: raw_thru != 0,
+            thru_mode_byte: raw_thru,
         })
     }
 
@@ -765,7 +834,7 @@ impl InputHandling {
             body[o + 2] = p.param2;
             body[o + 3] = p.param3;
         }
-        img.params[P_SYSEX_THRU] = self.sysex_thru as u8;
+        img.params[P_SYSEX_THRU] = self.thru_mode().to_byte();
         true
     }
 }
@@ -1056,7 +1125,9 @@ pub struct SongFlags {
     /// `hdr 0x32B` bit 3 (inverted engine flag `1 - (N:0x1A0BC & 1)`).
     pub flag_32b_bit3_inv: bool,
     pub flag_32b_bit4: bool,
+    /// `hdr 0x32B` bit 5: `TRUE Program` — chase Program Changes (`0xC0`) on Locate (`N:0x1a0e4`, menu `0x67`).
     pub flag_32b_bit5: bool,
+    /// `hdr 0x32B` bit 6: `TRUE Volume` — chase CC 7 Volume on Locate (`N:0x1a0e6`, menu `0x68`).
     pub flag_32b_bit6: bool,
     pub midi_remote_control: bool,
     // ── hdr 0x32F ────────────────────────────────────────────────────────
@@ -1129,7 +1200,12 @@ impl SongFlags {
             | ((self.suppress_active_sensing as u8) << 3);
         img.params[P_MIDI_OPTIONS] = f375;
         img.params[P_DISPLAY_SYNC_MODE] = self.display_sync_mode;
-        img.params[P_SYSEX_THRU] = self.sysex_thru as u8;
+        img.params[P_SYSEX_THRU] = if self.sysex_thru {
+            let cur = img.params[P_SYSEX_THRU];
+            if cur != 0 { cur } else { 0xFF }
+        } else {
+            0
+        };
         img.params[P_FLAG_32A] = self.flag_32a;
         img.params[P_CAPTURE_FLAG_32C] = self.capture_flag_32c;
         img.params[P_CAPTURE_RANGE] = self.capture_range;

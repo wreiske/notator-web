@@ -112,9 +112,9 @@ fn arrangement_insert_update_delete() {
     assert!(arrange_delete(&mut img, j));
     // Back to the original file, byte for byte.
     assert!(img.to_bytes() == data);
-    // And the view follows.
+    // And the view follows: 18 audible rows before bar 113's Pattern 0 STOP mark (`N:0x16a92`).
     let song = build_song_data(&SonImage::parse(&img.to_bytes()).unwrap());
-    assert_eq!(song.arrangement.len(), 19);
+    assert_eq!(song.arrangement.len(), 18);
 }
 
 #[test]

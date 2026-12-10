@@ -78,7 +78,16 @@ fn create_edit_delete() {
     let mut img = SonImage::parse(&data).unwrap();
     let slot = track_slot(1, 4);
     let base = symbols(&img, img.track(slot).unwrap()).len();
-    let mk = |subtype, text: Option<&str>, value, length_ticks, kind| NewSymbol { subtype, tick: 768, value, channel: 0, text: text.map(String::from), length_ticks, kind };
+    let mk = |subtype, text: Option<&str>, value, length_ticks, kind| NewSymbol {
+        subtype,
+        tick: 768,
+        value,
+        channel: 0,
+        text: text.map(String::from),
+        length_ticks,
+        kind,
+        ..Default::default()
+    };
     let all = [
         mk(TEXT, Some("Verse one, softly"), 0, 0, 0),
         mk(LYRICS, Some("la"), 0, 0, 0),

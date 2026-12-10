@@ -106,7 +106,7 @@ pub(crate) fn ascii(raw: &[u8]) -> String {
 
 /// Playback parameters stored in a track header. None of them is baked into
 /// the events; the engine applies them at playback.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "wasm", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "wasm", serde(rename_all = "camelCase"))]
 pub struct TrackParams {
@@ -267,8 +267,12 @@ pub struct ArrangeEntry {
     /// Pattern position that plays at the entry's position, raw ticks.
     /// Normally [`TICK_ORIGIN`]; lower when the pattern starts with an upbeat.
     pub upbeat: u32,
-    /// Bit n set = track n+1 muted for this entry.
+    /// Bit n set = track n+1 muted for this entry (tracks 1..16).
     pub mute_mask: u16,
+    /// Raw big-endian word at `ext3[4..5]` (`P_PATT +0x16..+0x17`): in 32-track
+    /// mode (`hdr 0x32B bit 0`), bit n set = track n+17 muted for chains A..C
+    /// (`N:0x16b20`, `C:0x215e8`). In 16-track mode typically `0x80D2`.
+    pub mute_mask_hi: u16,
     /// Up to 9 characters.
     pub name: String,
     /// Index of the entry's lead in the slot-3 event list.
@@ -312,6 +316,7 @@ impl SonImage {
                 chain: ev.channel(),
                 upbeat,
                 mute_mask: mask,
+                mute_mask_hi: u16::from_be_bytes([ev.ext[2][4], ev.ext[2][5]]),
                 name: decoded_name,
                 event_index: i,
             });

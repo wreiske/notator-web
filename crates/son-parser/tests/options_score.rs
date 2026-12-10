@@ -125,6 +125,7 @@ fn ext_7bit_and_score_text_codecs_roundtrip() {
             text: Some("Café á".into()),
             length_ticks: 0,
             kind: 0,
+            ..Default::default()
         },
     )
     .unwrap();
@@ -709,6 +710,7 @@ fn expanded_score_symbols_and_p_user_65_arrow_kinds() {
         text: None,
         length_ticks: len,
         kind,
+        ..Default::default()
     };
     // Verify `P_USER 65` line kinds 0..=7 match `C:0x282a4`:
     let expected_kinds = [

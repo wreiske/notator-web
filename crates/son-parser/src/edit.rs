@@ -330,6 +330,9 @@ pub fn write_arrange_fields(ev: &mut Event, e: &ArrangeEntry) {
     for i in 0..3 {
         e3[i] = (e3[i] & 0x80) | name[6 + i];
     }
+    // ext3[4..5]: raw big-endian upper mute mask (tracks 17..32 in 32-track mode,
+    // `N:0x16b20`, `C:0x215e8`). Preserving decoded value keeps 16-track `0x80D2` intact.
+    e3[4..6].copy_from_slice(&e.mute_mask_hi.to_be_bytes());
 }
 
 /// A new arrangement entry, with the constant bytes the program writes.
@@ -358,6 +361,10 @@ pub struct ArrangeEdit {
     pub transpose: i8,
     /// Bit n set = track n+1 muted.
     pub mute_mask: u16,
+    /// Optional tracks 17..32 mute mask (`ext3[4..5]` in 32-track mode).
+    /// `None` preserves the existing entry's bytes (or default `0x80D2` in 16-track / `0` in 32-track).
+    #[cfg_attr(feature = "wasm", serde(default))]
+    pub mute_mask_hi: Option<u16>,
     /// Ticks of the pattern played before its bar 1 (0 = none).
     pub upbeat_ticks: u32,
     pub name: String,
@@ -372,6 +379,7 @@ impl ArrangeEdit {
             chain: e.chain,
             transpose: e.transpose,
             mute_mask: e.mute_mask,
+            mute_mask_hi: Some(e.mute_mask_hi),
             upbeat_ticks: TICK_ORIGIN.saturating_sub(e.upbeat) / sc,
             name: e.name.trim_end().to_string(),
         }
@@ -399,6 +407,15 @@ impl ArrangeEdit {
                 keep(|a, b| a.upbeat_ticks == b.upbeat_ticks),
             ),
             mute_mask: self.mute_mask,
+            mute_mask_hi: self.mute_mask_hi.unwrap_or_else(|| {
+                old.map(|o| o.mute_mask_hi).unwrap_or_else(|| {
+                    if img.param_u8(P_OPTION_FLAGS) & 1 != 0 {
+                        0
+                    } else {
+                        0x80D2
+                    }
+                })
+            }),
             name: match old {
                 Some(o) if keep(|a, b| a.name == b.name) => o.name.clone(),
                 _ => self.name.clone(),
@@ -733,6 +750,12 @@ pub struct Symbol {
     pub value: u8,
     /// Length in view ticks of slurs and lines, 0 otherwise.
     pub length_ticks: u32,
+    /// Graphic X offset (`-64..=+63`, `0` = centered `0x40`).
+    pub x_offset: i8,
+    /// Graphic Y offset (`-64..=+63`, `0` = centered `0x40`).
+    pub y_offset: i8,
+    /// Font style index (`0..=15`) for Text, Chord, Lyrics (`0` = default).
+    pub font_style: u8,
 }
 
 /// Exact 3.21 `P_USER 65` line kinds (`C:0x282a4..0x282f6`, `ext[0][5] & 7`):
@@ -762,6 +785,13 @@ pub fn symbols(img: &SonImage, t: &TrackBlock) -> Vec<Symbol> {
                 (65, Some(p)) => LINE_KINDS.get((p[5] & 7) as usize).copied().unwrap_or("Line").to_string(),
                 _ => p_user_name(ev.data1()).to_string(),
             };
+            let (x_offset, y_offset) = crate::score::symbol_offset(ev).unwrap_or((0, 0));
+            // `C:0x27df6..0x27e16` writes `p[2] = font_style` even when `count == 2`!
+            let font_style = if matches!(ev.data1(), 59..=61) && !ev.ext.is_empty() {
+                ev.ext_payload(0).0[2] & 0x0F
+            } else {
+                0
+            };
             Symbol {
                 index,
                 subtype: ev.data1(),
@@ -770,6 +800,9 @@ pub fn symbols(img: &SonImage, t: &TrackBlock) -> Vec<Symbol> {
                 text: event_text(ev),
                 value: crate::score::symbol_value(ev),
                 length_ticks: first.map_or(0, |p| u16::from_be_bytes([p[2], p[3]]) as u32 / sc),
+                x_offset,
+                y_offset,
+                font_style,
             }
         })
         .collect()

@@ -162,19 +162,22 @@ fn view_track(img: &SonImage, slot: u16, t: &TrackBlock) -> Track {
     }
 }
 
-/// Loop length of a track in view ticks, 0 if it does not loop. A track
-/// loops when header +0x12 is non-zero; the exact length is the position of
-/// its loop marker (P_FLAG index 0), which all 548 looped corpus tracks have.
+/// Loop length of a track in view ticks, 0 if it does not loop.
+///
+/// Matches `NOTATOR.PRG` (`N:0x1162e`, `N:0x114da`): runtime track looping is
+/// driven purely by a `P_FLAG` index-0 event (`status == 4`, 10-bit idx == 0)
+/// with `position > TICK_ORIGIN`, without gating on `trk_hdr[0x12]`.
 pub fn loop_ticks(img: &SonImage, t: &TrackBlock) -> u32 {
-    let beats = u16::from_be_bytes([t.header[0x12], t.header[0x13]]) as u32;
-    if beats == 0 {
-        return 0;
-    }
     t.events
         .iter()
-        .find(|e| e.status() == 4 && e.data1() == 0 && (e.lead[5] >> 1) & 7 == 0)
+        .find(|e| {
+            e.status() == 4
+                && e.data1() == 0
+                && ((e.lead[5] >> 1) & 7) == 0
+                && e.position() > TICK_ORIGIN
+        })
         .map(|e| to_view_tick(img, e.position()))
-        .unwrap_or(beats * VIEW_TPQ)
+        .unwrap_or(0)
 }
 
 /// Add a transpose to a key the way the engine does (N:0x14624): byte
@@ -290,14 +293,27 @@ pub fn build_song_data(img: &SonImage) -> SongData {
     let (num, den) = img.time_signature();
     let signatures = img.signatures();
 
+    let options = img.param_u8(crate::edit::P_OPTION_FLAGS);
+    let tracks_32_mode = options & 0x01 != 0;
+    let true_program = options & 0x20 != 0;
+    let true_volume = options & 0x40 != 0;
+
     // Patterns 0..=highest used, dense so that patterns[n] is pattern n.
     // Pattern 0 is the program's stop pattern.
     // The arrangement may name patterns that have no tracks; they exist too.
+    // In 32-track mode, Pattern P (P <= 98) also uses Pattern P+1 for tracks 17..32.
     let entries = img.arrangement();
     let highest = img
         .used_patterns()
         .into_iter()
-        .chain(entries.iter().map(|e| e.pattern as u16))
+        .chain(entries.iter().flat_map(|e| {
+            let p = e.pattern as u16;
+            if tracks_32_mode && p > 0 && p < PATTERN_COUNT - 1 {
+                [p, p + 1]
+            } else {
+                [p, p]
+            }
+        }))
         .max()
         .unwrap_or(1)
         .clamp(1, PATTERN_COUNT - 1);
@@ -330,24 +346,61 @@ pub fn build_song_data(img: &SonImage) -> SongData {
     positions.sort_unstable();
     positions.dedup();
     let mut current = [0u8; 4];
-    // Per chain: view tick at which the pattern's bar 1 falls, mute mask, transpose.
-    let mut started = [(0i64, 0u16, 0i8); 4];
-    let mut rows: Vec<(u32, [u8; 4], String, [(i64, u16, i8); 4])> = Vec::new();
+    // Per chain: view tick at which the pattern's bar 1 falls, mute_mask (1..16),
+    // mute_mask_hi (17..32), transpose.
+    let mut started = [(0i64, 0u16, 0u16, 0i8); 4];
+    // In 32-track mode, tracks whether chain c (0..=2) currently owns bank c+1 (`N:0x16b5e`).
+    let mut upper_active = [false; 4];
+    #[allow(clippy::type_complexity)]
+    let mut rows: Vec<(u32, [u8; 4], String, [(i64, u16, u16, i8); 4], [bool; 4], bool)> = Vec::new();
     for &pos in &positions {
         let mut name = String::new();
+        let mut is_stop = false;
         for e in entries.iter().filter(|e| e.position == pos) {
-            current[e.chain as usize & 3] = e.pattern;
-            // The pattern position `upbeat` plays at the entry's position.
-            let upbeat = (TICK_ORIGIN as i64 - e.upbeat as i64) / scale(img) as i64;
-            started[e.chain as usize & 3] = (to_view_tick(img, pos) as i64 + upbeat, e.mute_mask, e.transpose);
-            if name.is_empty() && e.pattern != 0 {
-                name = e.name.clone();
+            let c = e.chain as usize & 3;
+            if e.pattern == 0 {
+                // N:0x16a92: Pattern 0 on ANY chain A..D halts the entire song.
+                is_stop = true;
+            } else {
+                current[c] = e.pattern;
+                // The pattern position `upbeat` plays at the entry's position.
+                let upbeat = (TICK_ORIGIN as i64 - e.upbeat as i64) / scale(img) as i64;
+                started[c] = (
+                    to_view_tick(img, pos) as i64 + upbeat,
+                    e.mute_mask,
+                    e.mute_mask_hi,
+                    e.transpose,
+                );
+                if tracks_32_mode {
+                    if c > 0 {
+                        // Overwriting bank c evicts chain c-1's upper 16 tracks (`N:0x16b5e`).
+                        upper_active[c - 1] = false;
+                    }
+                    if c <= 2 && e.pattern <= 98 {
+                        upper_active[c] = true;
+                        current[c + 1] = 0;
+                        upper_active[c + 1] = false;
+                    } else {
+                        upper_active[c] = false;
+                    }
+                }
+                if name.is_empty() {
+                    name = e.name.clone();
+                }
             }
         }
-        rows.push((to_view_tick(img, pos), current, name, started));
+        if is_stop {
+            current = [0; 4];
+            upper_active = [false; 4];
+        }
+        rows.push((to_view_tick(img, pos), current, name, started, upper_active, is_stop));
     }
     let mut arrangement = Vec::new();
-    for (i, (tick, cols, name, started)) in rows.iter().enumerate() {
+    for (i, (tick, cols, name, started, upper, is_stop)) in rows.iter().enumerate() {
+        if *is_stop {
+            // `N:0x16a92`: Pattern 0 halts playback completely; stop emitting rows.
+            break;
+        }
         let Some(&lead) = cols.iter().find(|&&p| p != 0) else { continue }; // all chains stopped
         let pattern_index = lead as usize;
         let chains: Vec<ChainPlay> = (0..4)
@@ -357,7 +410,9 @@ pub fn build_song_data(img: &SonImage) -> SongData {
                 pattern: cols[c],
                 offset_ticks: (*tick as i64 - started[c].0) as i32,
                 mute_mask: started[c].1,
-                transpose: started[c].2,
+                mute_mask_hi: if upper[c] { started[c].2 } else { 0 },
+                upper_active: upper[c],
+                transpose: started[c].3,
             })
             .collect();
         let length_ticks = match rows.get(i + 1) {
@@ -366,8 +421,22 @@ pub fn build_song_data(img: &SonImage) -> SongData {
             None => chains
                 .iter()
                 .filter_map(|c| {
-                    let p = patterns.get(c.pattern as usize).filter(|p| !p.tracks.is_empty())?;
-                    Some((p.total_ticks as i64 - c.offset_ticks as i64).max(0) as u32)
+                    let p_lo = patterns.get(c.pattern as usize);
+                    let p_hi = if c.upper_active {
+                        patterns.get(c.pattern as usize + 1)
+                    } else {
+                        None
+                    };
+                    let max_ticks = p_lo
+                        .filter(|p| !p.tracks.is_empty())
+                        .map(|p| p.total_ticks)
+                        .unwrap_or(0)
+                        .max(
+                            p_hi.filter(|p| !p.tracks.is_empty())
+                                .map(|p| p.total_ticks)
+                                .unwrap_or(0),
+                        );
+                    (max_ticks > 0).then(|| (max_ticks as i64 - c.offset_ticks as i64).max(0) as u32)
                 })
                 .max()
                 .unwrap_or(0)
@@ -424,11 +493,7 @@ pub fn build_song_data(img: &SonImage) -> SongData {
         .unwrap_or(1)
         .min(patterns.len() - 1);
     let transport = img.transport();
-    let mut warnings = Vec::new();
-    let options = img.param_u8(crate::edit::P_OPTION_FLAGS);
-    if options & 0x01 != 0 {
-        warnings.push("This song uses 32 tracks per pattern; tracks 17-32 are shown as the next pattern.".to_string());
-    }
+    let warnings = Vec::new();
     // Note: `hdr 0x32B bit 2` (`Delay in ms`) is purely a UI display mode
     // (`C:0x38a4a`); `trk_hdr + 0x10` is ALWAYS stored and played in file ticks.
     let tracks = patterns[active].tracks.clone();
@@ -462,6 +527,9 @@ pub fn build_song_data(img: &SonImage) -> SongData {
         transport,
         signatures,
         arrange_mode: img.param_u8(0x324) != 0,
+        tracks_32_mode,
+        true_program,
+        true_volume,
         undo_slot: if img.block_index(SLOT_UNDO).is_some() {
             img.param_u16(0x024)
         } else {

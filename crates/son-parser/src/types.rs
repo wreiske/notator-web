@@ -50,6 +50,12 @@ pub struct SongData {
     pub signatures: Vec<crate::edit::SignatureChange>,
     /// True when `.SON` header `0x324` (`ARRANGE` switch) is ON.
     pub arrange_mode: bool,
+    /// True when `.SON` header `0x32B` bit 0 (`32 Track/Pattern`) is ON.
+    pub tracks_32_mode: bool,
+    /// True when `.SON` header `0x32B` bit 5 (`TRUE Program` locate chase) is ON.
+    pub true_program: bool,
+    /// True when `.SON` header `0x32B` bit 6 (`TRUE Volume` CC7 locate chase) is ON.
+    pub true_volume: bool,
     /// Target track slot stored in header `0x024` when Undo Slot 2 exists, else 0.
     pub undo_slot: u16,
     /// Things in this file the library does not handle yet.
@@ -202,6 +208,11 @@ pub struct ChainPlay {
     pub offset_ticks: i32,
     /// Bit n set = track n+1 of the pattern is muted in this entry.
     pub mute_mask: u16,
+    /// Tracks 17..32 mute mask in 32-track mode (`ext3[4..5]`, `N:0x16b20`).
+    pub mute_mask_hi: u16,
+    /// True when 32-track mode is active and this chain (`0..=2`, `pattern <= 98`)
+    /// still owns its upper bank (`chain + 1`) for tracks 17..32 (`N:0x16b5e`).
+    pub upper_active: bool,
     /// Transpose of the entry in semitones.
     pub transpose: i8,
 }

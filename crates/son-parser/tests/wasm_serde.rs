@@ -169,6 +169,7 @@ fn ts_camel_case_schema_matches_rust_serde() {
     let ih = InputHandling {
         ports: [InputPortConfig::default(); 3],
         sysex_thru: true,
+        thru_mode_byte: 0xFF,
     };
     let ih_json = serde_json::to_value(ih).unwrap();
     assert!(ih_json.get("ports").is_some() && ih_json.get("sysexThru").is_some());
@@ -192,4 +193,68 @@ fn ts_camel_case_schema_matches_rust_serde() {
     )
     .unwrap();
     assert!(!tp.channel_filter);
+
+    // Loop 8: TempoTransformOp & TempoInterpreterConfig
+    use son_parser::tempo::{TempoInterpreterConfig, TempoTransformOp};
+    let tt_op: TempoTransformOp = serde_json::from_str(
+        r#"{"op":"linearRampByTick","startTick":0,"endTick":768,"start10000":1000000,"end10000":1400000}"#,
+    )
+    .unwrap();
+    assert!(matches!(tt_op, TempoTransformOp::LinearRampByTick { .. }));
+    let ti_json = serde_json::to_value(TempoInterpreterConfig::default()).unwrap();
+    for k in ["active", "tapStepTicks", "tapStepIndex", "responseShift", "maxStepBpm100", "smoothNoSnap", "windowTicks", "debounceTicks"] {
+        assert!(ti_json.get(k).is_some(), "missing TempoInterpreterConfig key {k}");
+    }
+    let _: TempoInterpreterConfig = serde_json::from_value(ti_json).unwrap();
+
+    // Loop 9: ScoreFonts, ScoreFontStyles, PrintPageLayout, TrackStaffStyle, SingleNoteAttributes
+    use son_parser::score_layout::*;
+    let sf_fonts = serde_json::to_value(ScoreFonts::default()).unwrap();
+    assert!(sf_fonts.get("directory").is_some() && sf_fonts.get("slots").is_some());
+    let _: ScoreFonts = serde_json::from_value(sf_fonts).unwrap();
+
+    let sfs = serde_json::to_value(ScoreFontStyles::default()).unwrap();
+    for k in ["styles", "textStyleA", "globalFlag", "textStyleB"] {
+        assert!(sfs.get(k).is_some(), "missing ScoreFontStyles key {k}");
+    }
+    let _: ScoreFontStyles = serde_json::from_value(sfs).unwrap();
+
+    let sna = serde_json::to_value(SingleNoteAttributes::default()).unwrap();
+    for k in [
+        "enharmonicShift",
+        "ntupletDir",
+        "independentNote",
+        "miniatureSize",
+        "tieDir",
+        "beamMode",
+        "stemDir",
+        "syncopation",
+        "disableInterpretation",
+        "accidentalDistance",
+        "ntupletEnabled",
+        "ntupletCount",
+        "ntupletBaseDur",
+        "xOffset",
+    ] {
+        assert!(sna.get(k).is_some(), "missing SingleNoteAttributes key {k}");
+    }
+    let _: SingleNoteAttributes = serde_json::from_value(sna).unwrap();
+
+    // Loop 10: RmgTemplate, LoadSetupFlags, SysExHandshake
+    use son_parser::rmg::{LoadSetupFlags, RmgTemplate};
+    use son_parser::sysex::SysExHandshake;
+    let rmg_t = serde_json::to_value(RmgTemplate::control_change(0, 7)).unwrap();
+    for k in ["status", "body", "switchMode", "minOrOff", "maxOrOn"] {
+        assert!(rmg_t.get(k).is_some(), "missing RmgTemplate key {k}");
+    }
+    let _: RmgTemplate = serde_json::from_value(rmg_t).unwrap();
+
+    let lsf = serde_json::to_value(LoadSetupFlags::default()).unwrap();
+    for k in ["instrumentNames", "transformPresets", "rmgTemplates", "rmgSnapshots", "hyperEditSets", "scoreFontsAndStyles", "adaptiveGrooves", "extendedSetup"] {
+        assert!(lsf.get(k).is_some(), "missing LoadSetupFlags key {k}");
+    }
+    let _: LoadSetupFlags = serde_json::from_value(lsf).unwrap();
+
+    let hs: SysExHandshake = serde_json::from_str(r#"{"kind":"waitBytesContinue","count":4}"#).unwrap();
+    assert_eq!(hs, SysExHandshake::WaitBytesContinue { count: 4 });
 }

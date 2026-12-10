@@ -1,0 +1,1214 @@
+//! Real-Time MIDI Recording, Punch-In/Out, Autodrop, Cycle Overdub/Replace,
+//! Live MIDI Thru Processing, and Step-Time Input matching Notator SL 3.21.
+//!
+//! All record layouts, post-record pipeline stages, boundary note-closing
+//! rules, and step-advance formulas follow `NOTATOR.PRG` (`N:`) and
+//! `CREATOR.RSC` (`C:`).
+
+#[cfg(feature = "wasm")]
+use serde::{Deserialize, Serialize};
+
+use crate::edit::{P_AUTODROP, P_COUNT_IN, P_CYCLE, P_LEFT_LOCATOR, P_RIGHT_LOCATOR};
+use crate::functions::{commit_track_unmarked, mark_name, place_loop_marker, resort, undo_track};
+use crate::image::*;
+use crate::options::{InputHandling, InputPortConfig, ThruMode};
+use crate::quantize::{groove_track, quantize_track, QuantizeMode};
+use crate::song::TrackParams;
+use crate::view::shift_key;
+
+/// Bar-1 anticipation snap window (`C:0x30a46`: `0x1DDD..=0x1DFF -> 0x1E00`).
+pub const BAR1_SNAP_MIN_TICK: u32 = TICK_ORIGIN - 35; // 0x1DDD
+/// Maximum valid event position written by recording / step input (`C:0x1fbe4`).
+pub const MAX_EVENT_TICK: u32 = 0x000F_FFF0;
+/// Minimum Cycle span in file ticks (`N:0x15eb8`: `(right - left) > 0xA0`).
+pub const MIN_CYCLE_SPAN_TICKS: u32 = 0xA1;
+/// Display Format grid table (`C:0x43690`, indexed by `hdr 0x20`).
+pub const DISPLAY_GRID_TABLE: [u16; 12] = [192, 128, 96, 64, 48, 32, 24, 16, 12, 8, 1, 1];
+
+/// Track header rename marks (`C:0x43af2`, `C:0x46731..0x4674a`).
+const MARK_OK: &[u8; 8] = b"** OK **";
+const MARK_PUNCHED: &[u8; 8] = b"*PUNCHED";
+const MARK_DUBBED: &[u8; 8] = b"*DUBBED ";
+/// `C:0x43af2`: `"*UNDO*\0"` (6 chars + NUL, copied via 8-byte name slot).
+const MARK_UNDO_REC: &[u8; 8] = b"*UNDO*\0\0";
+
+/// Display grid length in file ticks (`C:0x438a6` / `C:0x15934..0x1594e`).
+///
+/// Only entries `0..=9` double in `1/1536` mode; entries `10` and `11` (`1`, `1`)
+/// stay `1` file tick in both `1/768` and `1/1536` modes.
+pub fn display_grid_ticks(img: &SonImage) -> u32 {
+    let idx = (img.param_u16(0x020) as usize).min(DISPLAY_GRID_TABLE.len() - 1);
+    let base = DISPLAY_GRID_TABLE[idx] as u32;
+    if idx <= 9 && img.ticks_per_quarter() > 192 {
+        base * 2
+    } else {
+        base
+    }
+}
+
+/// Notator SL 3.21 recording modes (`*0x4b190` / `*0x4b1a4`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "wasm", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "wasm", serde(rename_all = "camelCase"))]
+pub enum RecordMode {
+    /// Left-click `RECORD` / `'*'` (`*0x4b190 == 1`): moves old track to Slot 2 Undo & replaces.
+    FreshOrReplace,
+    /// Right-click `RECORD` / `'r'` / `DROP` while playing (`*0x4b190 == 2`): merges new take with existing track.
+    Overdub,
+    /// `PUNCH` armed (`*0x4b1a4 == 1`) + `DROP` or `AUTODROP`: replaces events inside punch window(s).
+    PunchReplace,
+    /// Shift + `RECORD` (`*0x4b190 == 4`): records into Tempo / Reference track `Slot 5`.
+    TempoTrack,
+}
+
+/// Incoming raw MIDI message with timestamp in absolute file ticks (`0x1E00` origin).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "wasm", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "wasm", serde(rename_all = "camelCase"))]
+pub struct IncomingMidi {
+    /// Input port `0..=2` (0 = ST MIDI IN, 1 = Unitor In 2, 2 = Unitor In 3).
+    pub input_port: u8,
+    /// Absolute file tick (`0x1E00` origin, already doubled if `1/1536` mode).
+    pub tick: u32,
+    /// Raw MIDI bytes (2- or 3-byte channel message, or `0xF0..0xF7` SysEx).
+    pub bytes: Vec<u8>,
+}
+
+/// Transformed MIDI output event produced by live MIDI Thru (`N:0x149dc`) or
+/// boundary note-closing (`N:0x145ca`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "wasm", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "wasm", serde(rename_all = "camelCase"))]
+pub struct ThruOutput {
+    /// Output port `0..=5` (Ports A..F).
+    pub port: u8,
+    /// MIDI message bytes ready to transmit.
+    pub bytes: Vec<u8>,
+}
+
+/// Control intercept detected on live MIDI input (`N:0x14686..0x14744`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "wasm", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "wasm", serde(rename_all = "camelCase"))]
+pub enum ControlAction {
+    /// Drop Control CC intercepted (`N:0x1a0d0`): value != 0 triggers punch/drop toggle.
+    DropControl { value: u8 },
+    /// Key Remote note intercepted in `[low, high)` (`N:0x1a0cc..0x1a0ce`).
+    KeyRemote { note: u8 },
+}
+
+/// Result of processing one incoming MIDI message through [`LiveThruProcessor`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "wasm", derive(Serialize))]
+#[cfg_attr(feature = "wasm", serde(rename_all = "camelCase"))]
+pub struct ThruProcessResult {
+    /// True if the event passed input filters and was NOT intercepted as a remote control.
+    pub recordable: bool,
+    /// Live MIDI Thru output to send (if Thru is active and filters pass).
+    pub thru: Option<ThruOutput>,
+    /// Intercepted Drop CC or Key Remote action (if configured and matched).
+    pub control: Option<ControlAction>,
+}
+
+/// Stored Left/Right locator pair (`hdr 0x388` / `hdr 0x3B0`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "wasm", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "wasm", serde(rename_all = "camelCase"))]
+pub struct LocatorPair {
+    pub left_stored: u32,
+    pub right_stored: u32,
+    /// `0x10` in `1/768` mode, `0x20` in `1/1536` mode (`N:0x1a286`).
+    pub preroll: u32,
+}
+
+impl LocatorPair {
+    pub fn from_image(img: &SonImage) -> Self {
+        let sc = (img.ticks_per_quarter() / 192).max(1);
+        Self {
+            left_stored: img.param_u32(P_LEFT_LOCATOR),
+            right_stored: img.param_u32(P_RIGHT_LOCATOR),
+            preroll: 0x10 * sc,
+        }
+    }
+
+    /// True if `CYCLE` wraps at `raw_tick` (`N:0x15eb6`: `tick == right && right - left > 0xA0`).
+    pub fn cycle_wraps(&self, raw_tick: u32) -> bool {
+        raw_tick == self.right_stored
+            && self.right_stored.saturating_sub(self.left_stored) >= MIN_CYCLE_SPAN_TICKS
+    }
+}
+
+// ── 1. 6-Byte Record Packing / Unpacking (`N:0x18c74`, `N:0x18b8c`) ─────────
+
+/// Pack raw MIDI bytes into a Notator SL 3.21 [`Event`] (`N:0x18c74`, `N:0x18b8c`).
+///
+/// Channel messages (`0x80..=0xEF`) pack into one 6-byte lead record with
+/// `quant_mem = 0x10` (undisplaced). SysEx (`0xF0 ... [0xF7]`) packs payload
+/// bytes (stripping leading `0xF0` and trailing `0xF7`) into lead `(data1, data2)`
+/// plus 6-byte extension records with 3-bit count across `ext[1].7`, `ext[4].7`,
+/// `ext[5].7`.
+pub fn pack_midi_to_event(bytes: &[u8], raw_tick: u32) -> Option<Event> {
+    let status = *bytes.first()?;
+    let tick = raw_tick.min(MAX_EVENT_TICK);
+    match status & 0xF0 {
+        0x80 | 0x90 | 0xA0 | 0xB0 | 0xE0 => {
+            if bytes.len() < 3 {
+                return None;
+            }
+            Some(Event::new(
+                status >> 4,
+                bytes[1] & 0x7F,
+                tick,
+                bytes[2] & 0x7F,
+                status & 0x0F,
+                0x10,
+            ))
+        }
+        0xC0 | 0xD0 => {
+            if bytes.len() < 2 {
+                return None;
+            }
+            Some(Event::new(
+                status >> 4,
+                bytes[1] & 0x7F,
+                tick,
+                0,
+                status & 0x0F,
+                0x10,
+            ))
+        }
+        0xF0 if status == 0xF0 => {
+            let mut payload = &bytes[1..];
+            if payload.last() == Some(&0xF7) {
+                payload = &payload[..payload.len() - 1];
+            }
+            // `N:0x17e9a..0x17f70`: MIDI IN ISR requires >= 2 payload bytes (`1a05e = 2`)
+            // before emitting a SysEx lead record; 0- and 1-byte SysEx are dropped.
+            if payload.len() < 2 {
+                return None;
+            }
+            let b1 = payload[0] & 0x7F;
+            let b2 = payload[1] & 0x7F;
+            let mut ev = Event::new(0x0F, b1, tick, b2, 0, 0x10);
+            if payload.len() > 2 {
+                let chunks: Vec<&[u8]> = payload[2..].chunks(6).collect();
+                let last_idx = chunks.len() - 1;
+                for (ci, chunk) in chunks.into_iter().enumerate() {
+                    let count = chunk.len() as u8; // 1..=6
+                    let mut rec = [0u8; RECORD_LEN];
+                    for (j, &b) in chunk.iter().enumerate() {
+                        rec[j] = b & 0x7F;
+                    }
+                    rec[0] |= 0x80;
+                    if count & 4 != 0 {
+                        rec[1] |= 0x80;
+                    }
+                    // `N:0x18b9c` / `N:0x18bbe`: Notator sets bit 7 of byte 3 on the final
+                    // SysEx extension record (`bset.b #7, (3, A1)`).
+                    if ci == last_idx {
+                        rec[3] |= 0x80;
+                    }
+                    if count & 2 != 0 {
+                        rec[4] |= 0x80;
+                    }
+                    if count & 1 != 0 {
+                        rec[5] |= 0x80;
+                    }
+                    ev.ext.push(rec);
+                }
+            }
+            Some(ev)
+        }
+        _ => None,
+    }
+}
+
+/// Unpack a channel or SysEx [`Event`] back into raw MIDI bytes (appending `0xF7`
+/// for SysEx, matching `N:0x14832..0x14910`).
+pub fn unpack_event_to_midi(ev: &Event) -> Option<Vec<u8>> {
+    let ch = ev.channel() & 0x0F;
+    match ev.status() {
+        s @ (0x8 | 0x9 | 0xA | 0xB | 0xE) => Some(vec![(s << 4) | ch, ev.data1(), ev.data2()]),
+        s @ (0xC | 0xD) => Some(vec![(s << 4) | ch, ev.data1()]),
+        0xF => {
+            // `N:0x1485e`: unconditionally emits lead `data1` and `data2` (7-bit),
+            // and masks every extension byte with `and.w #0x7f` (`N:0x14904`, stripping
+            // the final-record marker `ext[3] & 0x80` set by `N:0x18b9c`).
+            let mut out = vec![0xF0, ev.data1() & 0x7F, ev.data2() & 0x7F];
+            for i in 0..ev.ext.len() {
+                let (payload, count) = ev.ext_payload(i);
+                let n = if count == 0 || count > 6 { 6 } else { count as usize };
+                for &b in &payload[..n] {
+                    out.push(b & 0x7F);
+                }
+            }
+            if out.last() != Some(&0xF7) {
+                out.push(0xF7);
+            }
+            Some(out)
+        }
+        _ => None,
+    }
+}
+
+/// Velocity shaping matching `N:0x14b42` (`COMPRESS` + `VELOCITY`, clamped `1..=127`).
+fn shape_velocity(velocity: u8, compress: i8, add: i8) -> u8 {
+    let v = velocity as i32;
+    let v = match compress {
+        0 => v,
+        4 => 64,
+        c @ 1..=5 => (v >> c) + [0, 0x20, 0x30, 0x38, 0x3C, 0x3E][c as usize],
+        c @ -3..=-1 => (v << -c) - [0, 0x40, 0xC0, 0xFF][-c as usize],
+        _ => v,
+    };
+    (v + add as i32).clamp(1, 127) as u8
+}
+
+// ── 2. Live MIDI Input & Thru Processor (`N:0x17a28`, `N:0x149dc`) ──────────
+
+/// Real-time MIDI Input Filter, Channelizer, and Voice `0x43` MIDI Thru engine.
+#[derive(Debug, Clone)]
+pub struct LiveThruProcessor {
+    pub input_handling: InputHandling,
+    pub thru_mode: ThruMode,
+    pub track_params: TrackParams,
+    pub arrange_transpose: i8,
+    pub arrange_transpose_off_mask: u16,
+    /// `N:0x1a0ac`: rewrite recorded event channel nibble to track's forced channel.
+    pub channelize: bool,
+    /// `N:0x1a0d0`: optional Drop Control CC intercepted on voice `0x43`.
+    pub drop_control_cc: Option<u8>,
+    /// `[N:0x1a0cc, N:0x1a0ce)`: optional Key Remote pitch range intercepted on voice `0x43`.
+    pub key_remote_range: Option<(u8, u8)>,
+    /// Active live notes per 0-based stored channel (`128-bit` bitmap per channel).
+    pub active_live_notes: [u128; 16],
+}
+
+impl LiveThruProcessor {
+    pub fn from_image_and_track(img: &SonImage, slot: u16) -> Self {
+        let input_handling = InputHandling::from_image(img).unwrap_or_else(|| InputHandling {
+            ports: [InputPortConfig::default(); 3],
+            sysex_thru: img.param_u8(crate::options::P_SYSEX_THRU) != 0,
+            thru_mode_byte: img.param_u8(crate::options::P_SYSEX_THRU),
+        });
+        let thru_mode = ThruMode::from_byte(img.param_u8(crate::options::P_SYSEX_THRU));
+        let track_params = img.track(slot).map(|t| t.params()).unwrap_or_default();
+        let off_mask = crate::options::arrange_transpose_disabled_mask(img, track_params.port);
+        Self {
+            input_handling,
+            thru_mode,
+            track_params,
+            arrange_transpose: 0,
+            arrange_transpose_off_mask: off_mask,
+            channelize: false,
+            drop_control_cc: None,
+            key_remote_range: None,
+            active_live_notes: [0; 16],
+        }
+    }
+
+    /// Process one incoming MIDI message (`N:0x181a8` pre-filter + `N:0x17a28`/`N:0x149dc` Thru).
+    /// Returns `(recordable_event, thru_output, control_action)`.
+    pub fn process_incoming(
+        &mut self,
+        msg: &IncomingMidi,
+    ) -> (Option<Event>, Option<ThruOutput>, Option<ControlAction>) {
+        let Some(&status) = msg.bytes.first() else {
+            return (None, None, None);
+        };
+        let data1 = msg.bytes.get(1).copied().unwrap_or(0);
+        let data2 = msg.bytes.get(2).copied().unwrap_or(0);
+
+        // 1. Pre-buffer ISR Input Filter (`Slot 7 +0x0000`, `N:0x1837c`):
+        // runs BEFORE both recording and Thru; unconditionally drops CC 122..=127.
+        let port_cfg = self
+            .input_handling
+            .ports
+            .get(msg.input_port as usize)
+            .copied()
+            .unwrap_or_default();
+        if port_cfg.drops_midi(status, data1) {
+            return (None, None, None);
+        }
+
+        let Some(mut ev) = pack_midi_to_event(&msg.bytes, msg.tick) else {
+            return (None, None, None);
+        };
+
+        // 2. Voice 0x43 Key Remote & Drop Control CC intercept (`N:0x14686..0x14744`).
+        if (status & 0xF0) == 0xB0 {
+            if let Some(drop_cc) = self.drop_control_cc {
+                if (data1 & 0x7F) == drop_cc {
+                    return (None, None, Some(ControlAction::DropControl { value: data2 & 0x7F }));
+                }
+            }
+        }
+        if matches!(status & 0xF0, 0x80 | 0x90) {
+            if let Some((lo, hi)) = self.key_remote_range {
+                let note = data1 & 0x7F;
+                if note >= lo && note < hi {
+                    let act = if (status & 0xF0) == 0x90 && (data2 & 0x7F) > 0 {
+                        Some(ControlAction::KeyRemote { note })
+                    } else {
+                        None
+                    };
+                    return (None, None, act);
+                }
+            }
+        }
+
+        let p = &self.track_params;
+        let is_sysex = status == 0xF0;
+
+        // 3. Channelize on record (`N:0x14746..0x14775`): rewrites byte[5] low nibble in Slot 1.
+        if !is_sysex && self.channelize && p.channel != 0 {
+            let forced = p.channel.wrapping_sub(1) & 0x0F;
+            ev.set_channel(forced);
+        }
+
+        // Update active live note bitmap (untransposed stored pitch + stored channel).
+        if matches!(status & 0xF0, 0x80 | 0x90) {
+            let note = (data1 & 0x7F) as usize;
+            let ch = (ev.channel() & 0x0F) as usize;
+            if (status & 0xF0) == 0x90 && (data2 & 0x7F) > 0 {
+                self.active_live_notes[ch] |= 1u128 << note;
+            } else {
+                self.active_live_notes[ch] &= !(1u128 << note);
+            }
+        }
+
+        // 4. Compute live MIDI Thru output (`N:0x149dc` -> `N:0x1464c`).
+        let thru = self.compute_thru(&msg.bytes, status, data1, data2);
+        (Some(ev), thru, None)
+    }
+
+    fn compute_thru(&self, raw: &[u8], status: u8, data1: u8, data2: u8) -> Option<ThruOutput> {
+        let p = &self.track_params;
+        let port = p.port.min(5);
+        let filtered = |bit: u8| (p.event_filter >> bit) & 1 != 0;
+
+        if status == 0xF0 {
+            if !self.thru_mode.passes_sysex() || filtered(7) {
+                return None;
+            }
+            return Some(ThruOutput {
+                port,
+                bytes: raw.to_vec(),
+            });
+        }
+
+        let in_ch = status & 0x0F;
+        let out_ch = if p.channel != 0 {
+            let forced = p.channel.wrapping_sub(1) & 0x0F;
+            if p.channel_filter && in_ch != forced {
+                return None;
+            }
+            forced
+        } else {
+            in_ch
+        };
+
+        // 3-state MIDI Thru / Auto-Off (`N:0x14776..0x14783`).
+        if !self.thru_mode.passes_channel(out_ch) {
+            return None;
+        }
+
+        let in_range = |key: u8| p.highest_note == 0 || (p.lowest_note..=p.highest_note).contains(&key);
+        let allow_arr_trans = (self.arrange_transpose_off_mask >> out_ch) & 1 == 0;
+
+        match status & 0xF0 {
+            0x90 if (data2 & 0x7F) > 0 => {
+                let k = data1 & 0x7F;
+                if filtered(1) || k == 0 || k == 127 || !in_range(k) {
+                    return None;
+                }
+                let mut key = shift_key(k, p.transpose);
+                if allow_arr_trans && self.arrange_transpose != 0 {
+                    key = shift_key(key, self.arrange_transpose);
+                }
+                let vel = shape_velocity(data2 & 0x7F, p.compress, p.velocity);
+                Some(ThruOutput {
+                    port,
+                    bytes: vec![0x90 | out_ch, key, vel],
+                })
+            }
+            0x80 | 0x90 => {
+                let k = data1 & 0x7F;
+                if filtered(1) || k == 0 || k == 127 || !in_range(k) {
+                    return None;
+                }
+                let mut key = shift_key(k, p.transpose);
+                if allow_arr_trans && self.arrange_transpose != 0 {
+                    key = shift_key(key, self.arrange_transpose);
+                }
+                let out_st = if (status & 0xF0) == 0x80 {
+                    0x80 | out_ch
+                } else {
+                    0x90 | out_ch
+                };
+                Some(ThruOutput {
+                    port,
+                    bytes: vec![out_st, key, if (status & 0xF0) == 0x80 { data2 & 0x7F } else { 0 }],
+                })
+            }
+            0xA0 => {
+                let k = data1 & 0x7F;
+                if filtered(2) || !in_range(k) {
+                    return None;
+                }
+                // PolyAT ALWAYS applies Arrange transpose (`N:0x14ab6`).
+                let mut key = shift_key(k, p.transpose);
+                if self.arrange_transpose != 0 {
+                    key = shift_key(key, self.arrange_transpose);
+                }
+                Some(ThruOutput {
+                    port,
+                    bytes: vec![0xA0 | out_ch, key, data2 & 0x7F],
+                })
+            }
+            0xB0 => {
+                if filtered(3) {
+                    return None;
+                }
+                Some(ThruOutput {
+                    port,
+                    bytes: vec![0xB0 | out_ch, data1 & 0x7F, data2 & 0x7F],
+                })
+            }
+            0xC0 => {
+                if filtered(4) {
+                    return None;
+                }
+                Some(ThruOutput {
+                    port,
+                    bytes: vec![0xC0 | out_ch, data1 & 0x7F],
+                })
+            }
+            0xD0 => {
+                if filtered(5) {
+                    return None;
+                }
+                Some(ThruOutput {
+                    port,
+                    bytes: vec![0xD0 | out_ch, data1 & 0x7F],
+                })
+            }
+            0xE0 => {
+                if filtered(6) {
+                    return None;
+                }
+                Some(ThruOutput {
+                    port,
+                    bytes: vec![0xE0 | out_ch, data1 & 0x7F, data2 & 0x7F],
+                })
+            }
+            _ => None,
+        }
+    }
+}
+
+// ── 3. Recording Start Tick, Session, Punch/Cycle & Commit ──────────────────
+
+/// Compute transport start position in raw file ticks (`C:0x17ad4`).
+///
+/// - When `CYCLE` (`hdr 0x328`) is ON: starts at `LeftLoc + preroll`.
+/// - Else when `arrange_mode` is ON: starts at `current_raw_tick` (`>= TICK_ORIGIN`).
+/// - Else: starts at `TICK_ORIGIN` (Bar 1).
+/// - When `use_count_in` is true (`RECORD`, or `PLAY` when `PUNCH` is armed):
+///   subtracts `hdr 0x022` (Count-In ticks, already scaled in `1/1536` mode), clamped `>= 0`.
+pub fn record_start_tick(
+    img: &SonImage,
+    use_count_in: bool,
+    arrange_mode: bool,
+    current_raw_tick: u32,
+) -> u32 {
+    let loc = LocatorPair::from_image(img);
+    let base = if img.param_u8(P_CYCLE) != 0 {
+        loc.left_stored.saturating_add(loc.preroll)
+    } else if arrange_mode {
+        current_raw_tick.max(TICK_ORIGIN)
+    } else {
+        TICK_ORIGIN
+    };
+    if use_count_in {
+        let count_in = img.param_u16(P_COUNT_IN) as i16 as i32;
+        (base as i32 - count_in).max(0) as u32
+    } else {
+        base
+    }
+}
+
+/// Summary returned by [`RecordSession::commit`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "wasm", derive(Serialize))]
+#[cfg_attr(feature = "wasm", serde(rename_all = "camelCase"))]
+pub struct RecordCommitResult {
+    pub target_slot: u16,
+    pub recorded_events: usize,
+    pub total_track_events: usize,
+    pub undo_saved: bool,
+}
+
+/// Active real-time recording session mirroring Slot 1 + `CREATOR.RSC` commit pipeline.
+#[derive(Debug, Clone)]
+pub struct RecordSession {
+    pub mode: RecordMode,
+    pub target_slot: u16,
+    pub slot1_events: Vec<Event>,
+    /// True while punch gate (`N:0x1a084`) is open. Always `true` for Fresh/Overdub/Tempo.
+    pub punch_active: bool,
+    pub autodrop: bool,
+    pub cycle: bool,
+    pub locators: LocatorPair,
+    /// Open punch-in tick (when `punch_active` in `PunchReplace` mode).
+    punch_open_tick: Option<u32>,
+    /// Completed `[in_tick, out_tick)` intervals to erase on `PunchReplace` commit.
+    pub punch_erased_ranges: Vec<(u32, u32)>,
+    /// Untransposed `(pitch, stored_ch)` currently sounding from target track's playback voice (`N:0x19ffc`).
+    pub active_playback_notes: Vec<(u8, u8)>,
+    /// Untransposed `(pitch, stored_ch)` currently held live on voice `0x43`.
+    pub active_live_notes: Vec<(u8, u8)>,
+    /// Preserved custom 8-byte name (`DAT_0004b842`) from target track on Fresh Record.
+    pub saved_custom_name: Option<[u8; 8]>,
+    /// Bar-1 anticipation snap (`DAT_00043858`: `0x1DDD..=0x1DFF -> 0x1E00`).
+    pub bar1_snap_enabled: bool,
+    pub hi_res_1536: bool,
+    pub arrange_mode: bool,
+    pub track_port: u8,
+    pub track_forced_ch: u8,
+    pub track_transpose: i8,
+}
+
+impl RecordSession {
+    /// Start a recording session for `target_slot` (or `SLOT_REF` for `RecordMode::TempoTrack`).
+    pub fn start(img: &SonImage, mode: RecordMode, target_slot: u16) -> Self {
+        let slot = if mode == RecordMode::TempoTrack {
+            SLOT_REF
+        } else {
+            target_slot
+        };
+        let (saved_custom_name, track_port, track_forced_ch, track_transpose) =
+            if let Some(t) = img.track(slot) {
+                let mut name = [b' '; 8];
+                name.copy_from_slice(&t.header[0x16..0x1E]);
+                let p = t.params();
+                (
+                    (name[0] != b'*').then_some(name),
+                    p.port.min(5),
+                    p.channel,
+                    p.transpose,
+                )
+            } else {
+                (None, 0, 0, 0)
+            };
+        let autodrop = img.param_u8(P_AUTODROP) != 0;
+        let cycle = img.param_u8(P_CYCLE) != 0;
+        let punch_active = !matches!(mode, RecordMode::PunchReplace);
+        Self {
+            mode,
+            target_slot: slot,
+            slot1_events: Vec::new(),
+            punch_active,
+            autodrop,
+            cycle,
+            locators: LocatorPair::from_image(img),
+            punch_open_tick: None,
+            punch_erased_ranges: Vec::new(),
+            active_playback_notes: Vec::new(),
+            active_live_notes: Vec::new(),
+            saved_custom_name,
+            bar1_snap_enabled: true,
+            hi_res_1536: img.ticks_per_quarter() > 192,
+            arrange_mode: img.param_u8(0x324) != 0,
+            track_port,
+            track_forced_ch,
+            track_transpose,
+        }
+    }
+
+    /// Track a NoteOn/NoteOff dispatched by the target track's playback voice (`N:0x19ffc`)
+    /// so [`on_punch_in`] can clip sustained notes cleanly (`N:0x145ca(1)`).
+    pub fn note_playback_state(&mut self, is_on: bool, untransposed_pitch: u8, ch: u8) {
+        let key = (untransposed_pitch & 0x7F, ch & 0x0F);
+        if is_on {
+            if !self.active_playback_notes.contains(&key) {
+                self.active_playback_notes.push(key);
+            }
+        } else if let Some(idx) = self.active_playback_notes.iter().position(|&x| x == key) {
+            self.active_playback_notes.swap_remove(idx);
+        }
+    }
+
+    /// Check `AUTODROP` automatic punch-in (`LeftLoc`) and punch-out (`RightLoc`)
+    /// at `raw_tick` (`N:0x15f6a`). Returns `(commit_pending, note_offs)`.
+    pub fn tick_autodrop(&mut self, raw_tick: u32) -> (bool, Vec<ThruOutput>) {
+        if !self.autodrop || self.mode != RecordMode::PunchReplace {
+            return (false, Vec::new());
+        }
+        if raw_tick == self.locators.left_stored && !self.punch_active {
+            return (false, self.on_punch_in(raw_tick));
+        }
+        if raw_tick == self.locators.right_stored && self.punch_active {
+            let offs = self.on_punch_out(raw_tick);
+            return (true, offs);
+        }
+        (false, Vec::new())
+    }
+
+    /// Ingest one incoming MIDI message through `thru`.
+    /// When `PunchReplace` is armed and `!punch_active`, still produces live Thru
+    /// monitoring output while discarding the recorded event (`N:0x17a8e..0x17aa8`).
+    pub fn ingest_midi(
+        &mut self,
+        msg: &IncomingMidi,
+        thru: &mut LiveThruProcessor,
+    ) -> ThruProcessResult {
+        let (maybe_ev, thru_out, ctrl) = thru.process_incoming(msg);
+        let Some(ev) = maybe_ev else {
+            return ThruProcessResult {
+                recordable: false,
+                thru: thru_out,
+                control: ctrl,
+            };
+        };
+        if !self.punch_active {
+            return ThruProcessResult {
+                recordable: false,
+                thru: thru_out,
+                control: ctrl,
+            };
+        }
+        // Track held live notes for boundary closing (`N:0x145ca(0)`).
+        if matches!(ev.status(), 8 | 9) {
+            let key = (ev.data1(), ev.channel() & 0x0F);
+            if ev.status() == 9 && ev.data2() > 0 {
+                if !self.active_live_notes.contains(&key) {
+                    self.active_live_notes.push(key);
+                }
+            } else if let Some(idx) = self.active_live_notes.iter().position(|&x| x == key) {
+                self.active_live_notes.swap_remove(idx);
+            }
+        }
+        self.slot1_events.push(ev);
+        ThruProcessResult {
+            recordable: true,
+            thru: thru_out,
+            control: ctrl,
+        }
+    }
+
+    /// Manual or Autodrop Punch-In (`N:0x145ca(1)`):
+    /// opens erase interval at `raw_tick`, closes every held playback note on the
+    /// target track with both MIDI NoteOff and a synthetic Slot 1 NoteOff at `raw_tick`.
+    pub fn on_punch_in(&mut self, raw_tick: u32) -> Vec<ThruOutput> {
+        let tick = raw_tick.min(MAX_EVENT_TICK);
+        self.punch_active = true;
+        self.punch_open_tick = Some(tick);
+        let mut offs = Vec::new();
+        for (pitch, ch) in self.active_playback_notes.drain(..) {
+            self.slot1_events.push(Event::new(9, pitch, tick, 0, ch, 0x10));
+            let out_ch = if self.track_forced_ch != 0 {
+                self.track_forced_ch.wrapping_sub(1) & 0x0F
+            } else {
+                ch
+            };
+            let sounding = shift_key(pitch, self.track_transpose);
+            offs.push(ThruOutput {
+                port: self.track_port,
+                bytes: vec![0x90 | out_ch, sounding, 0],
+            });
+        }
+        offs
+    }
+
+    /// Manual or Autodrop Punch-Out (`N:0x145ca(0)`):
+    /// closes erase interval at `raw_tick`, closes every held live note with both
+    /// MIDI NoteOff and a synthetic Slot 1 NoteOff at `raw_tick`.
+    pub fn on_punch_out(&mut self, raw_tick: u32) -> Vec<ThruOutput> {
+        let tick = raw_tick.min(MAX_EVENT_TICK);
+        self.punch_active = false;
+        if let Some(in_tick) = self.punch_open_tick.take() {
+            if tick > in_tick {
+                self.punch_erased_ranges.push((in_tick, tick));
+            }
+        }
+        self.close_held_live_notes(tick)
+    }
+
+    fn close_held_live_notes(&mut self, tick: u32) -> Vec<ThruOutput> {
+        let mut offs = Vec::new();
+        for (pitch, ch) in self.active_live_notes.drain(..) {
+            self.slot1_events.push(Event::new(9, pitch, tick, 0, ch, 0x10));
+            let out_ch = if self.track_forced_ch != 0 {
+                self.track_forced_ch.wrapping_sub(1) & 0x0F
+            } else {
+                ch
+            };
+            let sounding = shift_key(pitch, self.track_transpose);
+            offs.push(ThruOutput {
+                port: self.track_port,
+                bytes: vec![0x90 | out_ch, sounding, 0],
+            });
+        }
+        offs
+    }
+
+    /// Cycle wrap handler (`N:0x15ee2` + `C:0x1a666`):
+    /// closes held live notes at Right Locator, applies live Quantize & Groove in-place
+    /// on Slot 1 so pass N+1 plays back quantized, and returns `(rewind_raw_tick, note_offs)`.
+    pub fn on_cycle_wrap(&mut self, img: &SonImage) -> (u32, Vec<ThruOutput>) {
+        let offs = self.close_held_live_notes(self.locators.right_stored);
+        if self.punch_active && self.mode == RecordMode::PunchReplace {
+            if let Some(in_tick) = self.punch_open_tick.take() {
+                let end = self.locators.right_stored;
+                if end > in_tick {
+                    self.punch_erased_ranges.push((in_tick, end));
+                }
+            }
+        }
+
+        // Live Quantize & Groove on Slot 1 in-place (`C:0x1a666`).
+        if !self.slot1_events.is_empty() {
+            if let Some(t) = img.track(self.target_slot) {
+                let q = t.header[0x04];
+                let g = t.header[0x08] as i8;
+                if q != 0x0A || g != 0 {
+                    let mut scratch = img.clone();
+                    if scratch.block_index(SLOT_SENTINEL).is_some() {
+                        // Use an unused scratch slot inside a cloned image so we reuse exact quantize/groove!
+                        let mut tmp_block = t.clone();
+                        tmp_block.events = std::mem::take(&mut self.slot1_events);
+                        resort(&mut tmp_block);
+                        commit_track_unmarked(&mut scratch, self.target_slot, tmp_block);
+                        if q != 0x0A {
+                            quantize_track(&mut scratch, self.target_slot, q, QuantizeMode::MusicalII);
+                        }
+                        if g != 0 {
+                            groove_track(&mut scratch, self.target_slot, g);
+                        }
+                        if let Some(done) = scratch.track(self.target_slot) {
+                            self.slot1_events = done.events.clone();
+                        }
+                    }
+                }
+            }
+        }
+
+        let mut rewind = self.locators.left_stored.saturating_add(self.locators.preroll);
+        if self.autodrop {
+            let count_in = img.param_u16(P_COUNT_IN) as i16 as i32;
+            rewind = (rewind as i32 - count_in).max(0) as u32;
+            self.punch_active = false;
+        }
+        (rewind, offs)
+    }
+
+    /// Commit recorded Slot 1 take to `img` (`C:0x2d672` + `C:0x3062e`).
+    pub fn commit(mut self, img: &mut SonImage) -> RecordCommitResult {
+        // Close any still-open punch range or held live notes.
+        let last_tick = self
+            .slot1_events
+            .last()
+            .map(|e| e.position())
+            .unwrap_or(TICK_ORIGIN);
+        if self.punch_active && self.mode == RecordMode::PunchReplace {
+            let _ = self.on_punch_out(last_tick);
+        } else {
+            let _ = self.close_held_live_notes(last_tick);
+        }
+
+        let slot = self.target_slot;
+        if slot == SLOT_EMPTY || slot == SLOT_SENTINEL || slot as usize >= SLOT_COUNT {
+            return RecordCommitResult {
+                target_slot: slot,
+                recorded_events: 0,
+                total_track_events: 0,
+                undo_saved: false,
+            };
+        }
+        let recorded_count = self.slot1_events.len();
+
+        // `C:0x2d770..0x2d784`: PunchReplace with 0 new events compacts erased ranges
+        // in-place (`trap #8 0x22`) without modifying Slot 2 Undo or renaming to `*PUNCHED`.
+        if recorded_count == 0
+            && self.mode == RecordMode::PunchReplace
+            && !self.punch_erased_ranges.is_empty()
+        {
+            let total = if let Some(t) = img.track_mut(slot) {
+                t.events.retain(|e| {
+                    let p = e.position();
+                    !self.punch_erased_ranges.iter().any(|&(a, b)| p >= a && p < b)
+                });
+                t.events.len()
+            } else {
+                0
+            };
+            return RecordCommitResult {
+                target_slot: slot,
+                recorded_events: 0,
+                total_track_events: total,
+                undo_saved: false,
+            };
+        }
+
+        if recorded_count == 0 {
+            let total = img.track(slot).map_or(0, |t| t.events.len());
+            return RecordCommitResult {
+                target_slot: slot,
+                recorded_events: 0,
+                total_track_events: total,
+                undo_saved: false,
+            };
+        }
+
+        // ── Stage A: Post-record pipeline on NEW take (`C:0x3062e`) ──────
+        // 1. Bar-1 anticipation snap (`C:0x30a46`: 0x1DDD..=0x1DFF -> 0x1E00).
+        if self.bar1_snap_enabled {
+            for ev in &mut self.slot1_events {
+                let p = ev.position();
+                if (BAR1_SNAP_MIN_TICK..TICK_ORIGIN).contains(&p) {
+                    ev.set_position(TICK_ORIGIN);
+                }
+            }
+        }
+
+        // 2. Sort new take chronologically.
+        let base_header = img
+            .track(slot)
+            .map(|t| t.header)
+            .unwrap_or_else(|| default_new_track_header(slot));
+        let mut take = TrackBlock {
+            header: base_header,
+            leading_ext: Vec::new(),
+            events: std::mem::take(&mut self.slot1_events),
+            end_mark: [0x7F, 0xFF, 0xFF, 0xFF, 0x00, 0x00],
+            trailer: Vec::new(),
+        };
+        resort(&mut take);
+
+        // 3. CYCLE orphan NoteOn cleanup (`C:0x2d02a` -> `C:0x1e932`).
+        if self.cycle {
+            let grid_ticks = display_grid_ticks(img);
+            close_orphan_note_ons(&mut take, grid_ticks);
+        }
+
+        // 4. Arrange mode offset shift (`C:0x31558` -> `C:0x314a2`).
+        if self.arrange_mode && slot >= SLOT_FIRST_TRACK {
+            let pat = ((slot - SLOT_FIRST_TRACK) / TRACKS_PER_PATTERN) as u8;
+            if let Some(first_tick) = take.events.first().map(|e| e.position()) {
+                if let Some(offset) = find_arrange_record_offset(img, pat, first_tick) {
+                    for ev in &mut take.events {
+                        let shifted = (ev.position() as i64 - offset).clamp(0, 0x000F_FFFF) as u32;
+                        ev.set_position(shifted);
+                    }
+                }
+            }
+        }
+
+        // 5. Auto-Quantize (`trk_hdr[4] != 0x0A`) & Auto-Groove (`trk_hdr[8] != 0`) on NEW take only.
+        let q = take.header[0x04];
+        let g = take.header[0x08] as i8;
+        if q != 0x0A || g != 0 {
+            let mut scratch = img.clone();
+            commit_track_unmarked(&mut scratch, slot, take.clone());
+            if q != 0x0A {
+                quantize_track(&mut scratch, slot, q, QuantizeMode::MusicalII);
+            }
+            if g != 0 {
+                groove_track(&mut scratch, slot, g);
+            }
+            if let Some(done) = scratch.track(slot) {
+                take = done.clone();
+            }
+        }
+
+        // ── Stage B: Merge / Replace & Undo Slot 2 (`C:0x2d672`) ─────────
+        // `N:0x15078`: Slot 2 Undo is replaced iff `slot` currently points to an allocated block.
+        let had_allocated = slot != SLOT_UNDO && img.block_index(slot).is_some();
+        let old_track = img.track(slot).cloned();
+
+        let final_track = match self.mode {
+            RecordMode::FreshOrReplace | RecordMode::TempoTrack => take,
+            RecordMode::Overdub => {
+                if let Some(mut merged) = old_track.clone() {
+                    merged.events.extend(take.events);
+                    resort(&mut merged);
+                    merged
+                } else {
+                    take
+                }
+            }
+            RecordMode::PunchReplace => {
+                if let Some(mut merged) = old_track.clone() {
+                    merged.events.retain(|e| {
+                        let p = e.position();
+                        !self.punch_erased_ranges.iter().any(|&(a, b)| p >= a && p < b)
+                    });
+                    merged.events.extend(take.events);
+                    resort(&mut merged);
+                    merged
+                } else {
+                    take
+                }
+            }
+        };
+
+        let total_track_events = final_track.events.len();
+
+        // Commit moves any allocated pre-existing `slot` into `SLOT_UNDO` & writes `hdr 0x24 = slot`
+        // (`N:0x150f8`); if `slot` was unallocated (Slot 0), Slot 2 & `hdr 0x24` stay untouched.
+        commit_track_unmarked(img, slot, final_track);
+        // `C:0x1216c`: Fresh Record renames Slot 2 to `"*UNDO*\0"` (via `C:0x17bae`);
+        // Overdub/PunchReplace merge via `C:0x2ea8a` without re-marking Slot 2.
+        if had_allocated && self.mode == RecordMode::FreshOrReplace {
+            mark_name(img, SLOT_UNDO, MARK_UNDO_REC);
+        }
+
+        // Track rename (`C:0x2d7dc`, `C:0x17bae`).
+        match self.mode {
+            RecordMode::FreshOrReplace => {
+                if let Some(custom) = self.saved_custom_name {
+                    if let Some(t) = img.track_mut(slot) {
+                        t.header[0x16..0x1E].copy_from_slice(&custom);
+                    }
+                } else {
+                    mark_name(img, slot, MARK_OK);
+                }
+            }
+            RecordMode::Overdub => mark_name(img, slot, MARK_DUBBED),
+            RecordMode::PunchReplace => mark_name(img, slot, MARK_PUNCHED),
+            RecordMode::TempoTrack => {}
+        }
+
+        // Refresh Loop Marker using exact `C:0x2fb70` beat-length table (`BEAT_LEN[hdr 0x1E] * scale`).
+        if slot >= SLOT_FIRST_TRACK {
+            place_loop_marker(img, slot);
+        }
+
+        RecordCommitResult {
+            target_slot: slot,
+            recorded_events: recorded_count,
+            total_track_events,
+            undo_saved: had_allocated,
+        }
+    }
+}
+
+/// Exact `N:0x17086` (`fn 0x0C`) Track UNDO / REDO involution wrapper.
+pub fn undo_toggle(img: &mut SonImage) -> Option<u16> {
+    undo_track(img)
+}
+
+fn default_new_track_header(slot: u16) -> [u8; TRACK_HEADER_LEN] {
+    let mut h = [0u8; TRACK_HEADER_LEN];
+    h[0x02] = TRACK_HEADER_LEN as u8;
+    if slot >= SLOT_FIRST_TRACK {
+        h[0x03] = (((slot - SLOT_FIRST_TRACK) % TRACKS_PER_PATTERN) as u8) + 1;
+    }
+    h[0x04] = 0x0A; // Quantize OFF
+    h[0x16..0x1E].copy_from_slice(b"* New * ");
+    h[0x20..0x2C].copy_from_slice(&[
+        0x9C, 0x22, 0x20, 0x39, 0x38, 0x00, 0x80, 0x21, 0x00, 0x00, 0x02, 0x23,
+    ]);
+    h
+}
+
+/// Close orphan NoteOns lacking a matching NoteOff (`C:0x2d02a` -> `C:0x1e932`).
+fn close_orphan_note_ons(t: &mut TrackBlock, grid_ticks: u32) {
+    let mut synthetics = Vec::new();
+    for i in 0..t.events.len() {
+        let ev = &t.events[i];
+        if ev.status() == 9 && ev.data2() > 0 {
+            let key = ev.data1();
+            let ch = ev.channel();
+            // Nesting-depth NoteOff pairing (`N:0x15292`).
+            let mut depth = 1i32;
+            let mut matched = false;
+            for later in &t.events[i + 1..] {
+                if later.data1() == key && later.channel() == ch {
+                    if later.status() == 9 && later.data2() > 0 {
+                        depth += 1;
+                    } else if later.status() == 8 || (later.status() == 9 && later.data2() == 0) {
+                        depth -= 1;
+                        if depth == 0 {
+                            matched = true;
+                            break;
+                        }
+                    }
+                }
+            }
+            if !matched {
+                let off_tick = (ev.position() + grid_ticks).min(MAX_EVENT_TICK);
+                synthetics.push(Event::new(9, key, off_tick, 0, ch, 0x10));
+            }
+        }
+    }
+    if !synthetics.is_empty() {
+        t.events.extend(synthetics);
+        resort(t);
+    }
+}
+
+/// Find Arrange row offset for recorded events on `pattern` (`C:0x31558` -> `C:0x314a2`).
+fn find_arrange_record_offset(img: &SonImage, pattern: u8, first_tick: u32) -> Option<i64> {
+    let probe = first_tick.saturating_add(0xC0);
+    let entries = img.arrangement();
+    let mut best: Option<i64> = None;
+    for e in entries {
+        if e.pattern == pattern && e.position <= probe {
+            best = Some(e.position as i64 - e.upbeat as i64);
+        }
+    }
+    best
+}
+
+// ── 4. Step-Time Input State Machine (`C:0x1d1ba`, `C:0x1d32c`, `C:0x1fc0e`) ─
+
+/// Exact `CREATOR.RSC` step-advance calculation (`FUN_0001d1ba`, `C:0x1d1ba..0x1d240`).
+///
+/// Matches the 10-entry straight/triplet table (including the `1/1536` `+1`
+/// adjustment and the `3 * d4 < 2 * display_grid` branch at `C:0x1d224`) and
+/// the general `((d4 / display_grid) + 1) * display_grid` fallback.
+pub fn step_advance(len: u32, display_grid: u32, hi_res_1536: bool) -> u32 {
+    let grid = display_grid.max(1);
+    let mut d4 = if hi_res_1536 { len.saturating_add(1) } else { len };
+    match d4 as u16 {
+        // Straight nominal-minus-1: 1/32, 1/16, 1/8, 1/4
+        0x17 | 0x2F | 0x5F | 0xBF => d4 + 1,
+        // Triplet nominal-minus-1: 1/32T, 1/16T, 1/8T, 1/4T, 1/2T, 1/1T
+        0x0F | 0x1F | 0x3F | 0x7F | 0xFF | 0x1FF => {
+            d4 += 1;
+            if 3 * d4 < 2 * grid {
+                d4 + 1
+            } else {
+                d4
+            }
+        }
+        _ => ((d4 / grid) + 1) * grid,
+    }
+}
+
+/// Step-Time Input state machine matching Event/Matrix editor `IN` mode (`C:0x1d256..0x1d623`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "wasm", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "wasm", serde(rename_all = "camelCase"))]
+pub struct StepInputState {
+    /// `DAT_0004b7f2` (`IN` button): enable step-time insertion.
+    pub active: bool,
+    /// `DAT_0004ba4a` (`MIDI Edit`): overwrite selected event in-place when `!active`.
+    pub midi_edit_mode: bool,
+    /// `DAT_0004ba60`: current cursor position in raw file ticks (`0` until first note).
+    pub cursor_tick: u32,
+    /// `DAT_0004ba56`: note duration in file ticks (standard = `nominal - 1` in 1/768, `- 2` in 1/1536).
+    pub gate_len: u32,
+    /// `DAT_0004ba52`: previous note's gate length (used to compute step advance).
+    pub prev_gate_len: u32,
+    /// `DAT_0004ba50`: true on editor open so the very first note lands at `cursor_tick` without advancing.
+    pub suppress_next_advance: bool,
+    /// `DAT_0004ba64`: accumulated rest ticks from `TAB` (`C:0x207fe`).
+    pub pending_rest_ticks: i32,
+    /// `DAT_0004bb44`: count of simultaneously held chord keys (reset to 0 on ANY NoteOff, `C:0x1d382`).
+    pub held_chord_count: u16,
+    /// `DAT_000438a6`: `DISPLAY_GRID_TABLE[hdr 0x20]`.
+    pub display_grid: u32,
+    /// `hdr 0x32F bit 0`.
+    pub hi_res_1536: bool,
+}
+
+impl StepInputState {
+    pub fn from_image(img: &SonImage) -> Self {
+        let hi_res = img.ticks_per_quarter() > 192;
+        let display_grid = display_grid_ticks(img);
+        let default_gate = display_grid.saturating_sub(if hi_res { 2 } else { 1 }).max(1);
+        Self {
+            active: false,
+            midi_edit_mode: false,
+            cursor_tick: 0,
+            gate_len: default_gate,
+            prev_gate_len: default_gate,
+            suppress_next_advance: true,
+            pending_rest_ticks: 0,
+            held_chord_count: 0,
+            display_grid,
+            hi_res_1536: hi_res,
+        }
+    }
+
+    /// Set note gate length from a nominal step length (in 192-tpq view ticks),
+    /// optional staccato percentage (`1..=100`, `100` = authentic `nominal - 1`/`- 2`).
+    pub fn set_step_duration(&mut self, nominal_view_ticks: u32, gate_percent: u8) {
+        let sc = if self.hi_res_1536 { 2 } else { 1 };
+        let nominal_file = nominal_view_ticks.max(1) * sc;
+        if gate_percent >= 100 {
+            self.gate_len = nominal_file.saturating_sub(if self.hi_res_1536 { 2 } else { 1 }).max(1);
+        } else {
+            self.gate_len = ((nominal_file * gate_percent.max(1) as u32) / 100).max(1);
+        }
+    }
+
+    /// `TAB` key (`C:0x207fe`): accumulate one step rest.
+    pub fn insert_rest(&mut self) -> u32 {
+        let adv = step_advance(self.gate_len, self.display_grid, self.hi_res_1536);
+        self.pending_rest_ticks = self.pending_rest_ticks.saturating_add(adv as i32);
+        adv
+    }
+
+    /// Process a live MIDI NoteOn/NoteOff in Step Input mode (`C:0x1d32c`, `C:0x1fc0e`).
+    /// Returns `Some(inserted_raw_tick)` when a note pair was inserted into `slot`.
+    pub fn on_midi_event(
+        &mut self,
+        img: &mut SonImage,
+        slot: u16,
+        status: u8,
+        data1: u8,
+        data2: u8,
+    ) -> Option<u32> {
+        let kind = status & 0xF0;
+        let is_note_off = kind == 0x80 || (kind == 0x90 && (data2 & 0x7F) == 0);
+        if is_note_off {
+            // Authentic `C:0x1d382..0x1d397`: ANY NoteOff clears held_chord_count to 0!
+            self.held_chord_count = 0;
+            return None;
+        }
+        if !self.active || kind != 0x90 {
+            return None;
+        }
+
+        self.held_chord_count = self.held_chord_count.saturating_add(1);
+        if self.held_chord_count == 1 {
+            let adv = if self.suppress_next_advance {
+                self.suppress_next_advance = false;
+                0
+            } else {
+                step_advance(self.prev_gate_len, self.display_grid, self.hi_res_1536)
+            };
+            self.prev_gate_len = self.gate_len;
+            if self.cursor_tick != 0 {
+                let next = self.cursor_tick as i64 + adv as i64 + self.pending_rest_ticks as i64;
+                self.cursor_tick = next.clamp(0, MAX_EVENT_TICK as i64) as u32;
+            } else {
+                let next = TICK_ORIGIN as i64 + self.pending_rest_ticks as i64;
+                self.cursor_tick = next.clamp(0, MAX_EVENT_TICK as i64) as u32;
+            }
+            self.pending_rest_ticks = 0;
+        }
+
+        let on_tick = self.cursor_tick.min(MAX_EVENT_TICK);
+        let off_tick = on_tick.saturating_add(self.gate_len).min(MAX_EVENT_TICK);
+        let key = data1 & 0x7F;
+        let vel = match data2 & 0x7F {
+            0 => 0x40,
+            v => v,
+        };
+        let ch = status & 0x0F;
+
+        if img.block_index(slot).is_none() {
+            img.create_track(slot);
+        }
+        let t = img.track_mut(slot)?;
+        t.events.push(Event::new(9, key, on_tick, vel, ch, 0x10));
+        t.events.push(Event::new(9, key, off_tick, 0, ch, 0x10));
+        resort(t);
+        Some(on_tick)
+    }
+}

@@ -6,7 +6,16 @@ fn main() {
     let a: Vec<String> = std::env::args().collect();
     let mut img = SonImage::parse(&std::fs::read(&a[1]).unwrap()).unwrap();
     let slot = img.blocks.iter().map(|b| b.slot).filter(|&s| s >= SLOT_FIRST_TRACK).find(|&s| img.track(s).is_some_and(|t| t.events.iter().any(|e| e.is_note_on()))).unwrap();
-    let mk = |subtype, tick, text: Option<&str>, value, length_ticks, kind| NewSymbol { subtype, tick, value, channel: 0, text: text.map(String::from), length_ticks, kind };
+    let mk = |subtype, tick, text: Option<&str>, value, length_ticks, kind| NewSymbol {
+        subtype,
+        tick,
+        value,
+        channel: 0,
+        text: text.map(String::from),
+        length_ticks,
+        kind,
+        ..Default::default()
+    };
     for s in [
         mk(TEXT, 0, Some("Verse one, softly"), 0, 0, 0),
         mk(LYRICS, 192, Some("la la"), 0, 0, 0),

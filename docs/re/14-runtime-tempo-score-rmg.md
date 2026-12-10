@@ -1,0 +1,91 @@
+# Reverse Engineering Notes: Loops 7–10 (Runtime, Tempo/REF, Score Layout, RMG/Hyper/SysEx)
+
+All offsets, bitmasks, and formulas below were verified directly against `NOTATOR.PRG` (`N:`), `CREATOR.RSC` (`C:`), `NOTATOR.FTN` (`F:`), `CR3.RSC`, `SUP16.RSC`, the 162-file `.SON` corpus, and live unmodified C-Lab Notator SL 3.21 running in Hatari with hardware 5C060 dongle emulation (**0 content differences** on live load/save and function oracle checks).
+
+---
+
+## Loop 7: Playback Runtime, Locate Chasing, 32-Track Mode, MIDI Thru & Real-Time Recording
+
+- **32-Track Mode (`hdr 0x32B bit 0`)**:
+  - Tracks 17–32 mute mask stored in `ArrangeEntry` `ext3[4..5]` raw BE `u16` (`N:0x16b20`, `C:0x215e8`).
+  - Chains `0..=2` (`a..c`) with `pattern <= 98` claim `chain + 1` as their upper bank; a subsequent entry explicitly playing `chain + 1` clobbers the prior chain's upper bank (`N:0x16b5e`).
+- **Pattern `0` (`STOP`) & Cycle Precedence**:
+  - `Pattern 0` on ANY chain clears all active chains and terminates arrangement row emission (`N:0x16a92`).
+  - Track loop length is driven solely by `P_FLAG 0` at `pos > TICK_ORIGIN` (`N:0x1162e`).
+  - Cycle wrap check (`N:0x15eb6`) compares against stored Right Locator (`to_raw_position(right) - preroll - 1`).
+- **Locate Chasing (`N:0x16e7c`, `N:0x16c64`, `N:0x1908e..0x193c7`, `N:0x114da..0x1162a`)**:
+  - Chases `TRUE Program` (`hdr 0x32B bit 5`), `TRUE Volume` CC7 (`hdr 0x32B bit 6`), Pitch Bend, Control Changes, `P_USER 3/4` (no-op on `0`), RMG templates (`Slot 7 +0x1310`, `N:0x1418a`), and 64-entry `P_FLAG`/`P_LEVEL` MIDI Mixer state flushed descending.
+- **3-State MIDI Thru / Auto-Off (`hdr 0x329`, `N:0x14776`, `N:0x14816`)**:
+  - `0` = Off (blocks channel & SysEx Thru), `1..=16` = Auto-Off on 1-based channel `ch`, `0xFF` = All On.
+- **Real-Time Recording (`Slot 1`), Punch/Autodrop, Cycle Wrap & Step Input (`C:0x1d1ba`, `C:0x3062e`, `N:0x145ca`, `N:0x18b8c`)**:
+  - SysEx `0xF0` pack requires `>= 2` payload bytes and sets `ext[3] |= 0x80` on the final extension record (`N:0x18b8c`).
+  - Commit pipeline (`C:0x3062e`) backs up destination to `SLOT_UNDO` (Slot 2) and places loop markers via `C:0x2fb70`.
+  - Step-Time Input `display_grid_ticks` keeps indices `10..=11` = `1` even in `1/1536` mode (`C:0x15934`).
+
+---
+
+## Loop 8: Sync Reference Track (`Slot 5`, `.REF`), SMPTE Math, Smooth/Thin & Tempo Interpreter
+
+- **Slot 5 / `.REF` Format (`C:0x18ca2`, `C:0x18c86`, `C:0x3ce14`)**:
+  - 44-byte header inherits Slot 0's `+0x03=1, +0x04=0x0A, +0x20..+0x2B`; `+0x05` holds `SmpteFps` (`0=24, 1=25, 2=30df, 3=30`), end mark `[0x7F, 0xFF, 0xFF, 0xFF, 0x00, 0x00]`.
+  - `P_USER 1` tempo events carry 30-bit SMPTE subframe anchor in `ext[0][0..4]` (`bit 31 = 1, bit 30 = 0`) and `tempo_10000` (`BPM * 10000`) across `lead` + `ext[0][4..6]`.
+- **SMPTE <-> Tick Math (`C:0x39b48`, `C:0x3d312`)**:
+  - `tick_to_smpte` enforces `dt <= 0x300` (`C:0x39b80`) and returns `Some(anchor_sf)` when `bpm100 == 0`.
+  - `smpte_to_tick(snap_to_frame = true)` rounds via `+20` subframes (`C:0x3d33a`).
+- **Sync Reference Operations (`C:0x3ce14`, `C:0x2c382`, `N:0x1582c`, `C:0x3d0a6`)**:
+  - `smooth_and_rebuild_ref` ports `C:0x3d1ec` (`-1` subframe bias at `C:0x3d2b2`) + sliding-window jitter thinner (`C:0x3d136..0x3d1ea`, 16-event cap) + quarter-note resample (`C:0x3ce14`).
+- **Tempo Interpreter / Tap Tempo (`Slot 7 +0x1258..+0x1277`, `N:0x1a026`, `N:0x10d4a..0x10fa4`)**:
+  - 32-byte config: `+0x05 bit 7` active, `+0x06 bit 7` window_disabled, `+0x07` window_ticks, `+0x08..+0x09` tap_step_ticks, `+0x0A` tap_step_index, `+0x0B` response_shift, `+0x0C..+0x0D` max_step_bpm100, `+0x11 bit 0` ctrl_flag, `+0x11 bit 7` audio_trigger_always, `+0x12..+0x13` pre_tap_count, `+0x14..+0x17` BE u32 debounce_ticks, `+0x19 bits 0..1` record_tempo/smooth_no_snap, `+0x1C..+0x1E` MIDI trigger channel/note range.
+- **Human Touch Events**: `P_USER 21..=24` round-trip losslessly.
+
+---
+
+## Loop 9: Score Print/Page Layout, Fonts, Staff Styles, Single-Note Attributes & Symbol Offsets
+
+- **Print / Page Layout (`hdr 0x3E0..0x3EF`, `0x3F4..0x3F7` + `Slot 6`, `C:0x2b256`, `C:0x37a4e`, `CR3.RSC` tree 5, `F:0x1e416`)**:
+  - `0x3E0`/`0x3E4`: print tick range clamped **`-7680..=0xFE1F0`** (`C:0x37a4e`, NOT dialog sentinel `32000`).
+  - `0x3EA`: bit 0 page numbers, bits 2..1 Print Key scope, bit 3 v3 migration flag (`C:0x2b274`), bits 5..4 page number alignment.
+  - `0x3EB`: Bar Number Step `0..=100` (`0` stored as `0x65 = 101`, `C:0x2b3bc`).
+  - `0x3EF`: bit 0 inverted, bit 1, bits 5..2 (`0..=15`), bit 6. (`0x3F0..0x3F3` = Song Tempo, skipped!)
+  - `0x3F5`: bits 6..0 Page Number Offset (`0..=127`), bit 7 flag. `0x3F6`: Print Signature scope. `0x3F7`: Print Clef scope.
+  - **Slot 6 (`SLOT_PRINTER`)**: On-demand allocation creates exact **458-byte (`0x1CA`)** block (`44 B` header with **`raw[0x02] = 0xFF`** valid adaptation sentinel checked by `C:0x2b320`, + 408-byte `F:0x1e416` NEC P6 default body with **`body[0x09] = 1`** so `C:0x2b0fc` skips legacy 146-byte `.PRT` migration, + `6 B` end mark). `body[0x02]` is `PrinterType` (`0..=5`), `body[0xC8..0x104]` is 60-byte Printer Adaptation Name.
+- **Score Fonts (`S7 +0x2650..+0x27AF`) & Font Styles (`S7 +0x27B0..+0x2825`, `C:0x3b64e`, `C:0x3b9ea`)**:
+  - 128-byte NUL-terminated directory path + 16 × 14 B font slots (`12 B` filename + `1 B` pad + `1 B` active).
+  - 16 × 6 B font style entries (3 font slot indices `0..=16` + 3 `FontScale` ratios) + 10 global text style selectors (`+0x2810..+0x2819`) + 12 B reserved.
+- **Track Staff Style & 4 Polyphonic Voices (`trk_hdr +0x0B, +0x1F..+0x2B`, `CR3.RSC` tree 9, `C:0x44ffa`, `C:0x3888a`)**:
+  - `+0x1F, +0x27, +0x2A, +0x2B`: 4 `PolyVoiceConfig` bytes (bits 3..0 ch, bits 5..4 stem dir, bit 6 INVERTED `show_rests`, bit 7 enabled).
+  - `+0x20`: `(b & 0x3F) + 32` grand-staff split MIDI note (`32..=95`), bit 6 split enabled.
+  - `+0x23`/`+0x24`: bits 6..3 Upper/Lower Key Signature (`0..=14`, `0=Cb/ab .. 7=C/a .. 14=C#/a#`), bit 7 Upper/Lower Minor.
+  - `+0x26`: bits 3..0 display quantize, bit 4 `INTER` (normal), bit 5 `REST` (inverted), bit 6 `NO OVERLAP` (inverted).
+  - `+0x28`/`+0x29`: Upper/Lower display transpose (`-96..=+96`).
+- **Single-Note Score Attributes & N-Tuplets (`NoteOn ext[0] E0..E5`, `F:0x08672..0x08860`, `SUP16.RSC` tree 30)**:
+  - `E0`: bits 2..0 enharmonic (`0=Auto`, `1..=5 => -2..=+2`), bit 3 courtesy, bits 5..4 N-Tuplet dir, bit 6 Independent Note (unlocks `1/32` & `1/64` N-tuplet bases).
+  - `E1`: bits 3..0 notehead (`0..=13`), bit 4 Miniature Size, bits 6..5 Tie dir (`0..=2`).
+  - `E2`: bits 3..0 MIDI Meaning velocity articulation (`0..=10`), bits 5..4 gate articulation (**all 2 bits `0..=3`**), bits 7..6 preserved losslessly.
+  - `E3`: bits 1..0 beam mode, bits 3..2 stem dir, bit 4 **Syncopation** (independent of N-Tuplet!), bit 5 Disable Interpretation, bits 7..6 preserved losslessly.
+  - `E4`: bits 4..0 horizontal offset (`0=Auto`, `1..=31 => -15..=+15`), bits 6..5 Accidental Distance (`0..=3`).
+  - `E5`: **N-Tuplet ON/OFF = `E5 != 0`** (`bits 3..0` count `2..=15`, `bits 6..4` base duration `0..=6`; disabling clears `E5 = 0`).
+- **Score Symbol Graphic Offsets & Font Style (`F:0x0eb74..0x0ebc4`, `C:0x27df6`)**:
+  - `ext[0]` payload `[0..=1]` holds `0x40`-biased `(x, y)` offsets (`-64..=+63`); `p[2] & 0x0F` holds `font_style` on `P_USER 59..=61` even when `count == 2`.
+
+---
+
+## Loop 10: RMG, MIDI Mixer, Hyper Edit, `Load Setup` & SysEx Editor
+
+- **100% Slot 7 Body Map Verified (`0x0000..0x39BB`, 14,780 B)**:
+  - `+0x1310..+0x1B0F`: 8 RMG banks × 16 ch × 16 B templates (`N:0x1418a`: `0=skip`, `1=value`, `>=2 => lit-2`; `byte 14 bit 7` switch mode; auto-`0xF7` when `status == 0xF0`; two-pass MIDI Learn `C:0x1cb9a` ignores `> 0xF0`).
+  - `+0x1B10..+0x1D0F`: 8 × 64 B RMG bank metadata (**62-char** title in `0..62` + `\0\0` at `62..64`, `C:0x4425a`/`C:0x44284`: Fader banks `0..3` use 7-bit text + bit-7 group links in `0..15`; Knob banks `4..7` use full 8-bit Atari ST text).
+  - `+0x1D10..+0x1E0F`: 16 RMG Snapshots × 16 ch (`>= 0x80` = excluded, Flag 6).
+  - `+0x1E10..+0x264F`: 8 Hyper Edit Sets (Flag 7: 8×8 B headers with active-low `auto_insert` bit 0 & `all_channels` bit 2, `zoom_idx 0..=10` per `C:0x46d8a`; 8×16×16 B lanes, `HYPER_QUA_TICKS` at `C:0x43690`).
+- **MIDI Mixer Hardware Pitch Bend (`N:0x115f0..0x116c2`, indices `1..=64`)**:
+  - `Level`: `[0xE0 | (m & 0x0F), mode | ((m >> 4) & 3) | ((lvl & 1) << 6), (lvl >> 1) & 0x7F]` (`mode = 0x10` when muted).
+  - `Flag { flag_type: 6, on: true }` (Mute ON): `[0xE0 | (m & 0x0F), 0x20 | ((m >> 4) & 3), 0x00]` (NO `0x40` bit!).
+  - `Flag { flag_type: 6, on: false }` (Unmute): sends restored unmuted `Level` Pitch Bend (`D1 = 0x00`).
+- **Hyper Edit Draw & Hi-Hat Choke (`C:0x23214..0x250d0`)**:
+  - `matches_event` skips `data1` on `0xC0`/`0xD0`/`0xE0` (`C:0x23288`) and skips channel on `0xF0` (`C:0x2323c`).
+  - `hyper_draw_event` checks existing event update in `[snapped - half_grid, snapped + half_grid)` first, rejects `!auto_insert` or wildcard NoteOn (`data1 == 0`) BEFORE allocating a track or running Hi-Hat Choke, deletes both sibling NoteOn and paired NoteOff (`C:0x2481c`) on choke, and adds raw `lane.length.clamp(1, 999)` directly without 2× scaling in `1/1536` (`C:0x24c94`).
+- **`File -> Load Setup` (`C:0x17cfc..0x17f3e`)**:
+  - 11 selective flags with `src_body[0xFF]` schema version gating (`< 1` stops before Flag 2; `== 1` copies only `0x1310..0x1510` + `0x1B10..0x1D10` for Flag 2 and Flag 6, stopping before Flags 7..10; `>= 2` copies all 11 sections).
+- **SysEx Editor & Bulk Dump Handshakes (`N:0x14336..0x14912`, `C:0x2a022`)**:
+  - `P_USER 120` (`IgnoreBytes`) & `P_USER 125` (`WaitEox`) encode 8-bit values via channel bit 3; `P_USER 126` (`WaitBytesContinue`, mid-SysEx split without `0xF7`/`0xF0`) & `P_USER 127` (`WaitBytesRestart`) encode 7-bit counts.
+  - Exact 49-entry Notator SL 3.21 MIDI Manufacturer ID lookup table (`0x01..=0x49` across 5 13-byte tables at `C:0x44c6a..0x44f7b`, plus `0x51 = Fostex` at `C:0x45e36`).
