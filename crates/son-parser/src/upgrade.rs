@@ -291,9 +291,11 @@ fn staff_defaults(b: &mut [u8]) -> bool {
 /// Create the setup block for a song without one (`C:0x18654`), and give
 /// every 0x2C-header block the track header defaults set there.
 ///
-/// 3.21 creates the same block for every such song (14 corpus songs, equal
-/// apart from the two never-written bytes after the end mark), so it is
-/// taken from a 3.21 save: the result of steps (d) to (j) on an empty block.
+/// 3.21 creates the same block for every such song (14 corpus songs), so it
+/// is taken from a 3.21 save: the result of steps (d) to (j) on an empty
+/// block. The block is made from the old sentinel, so it keeps the
+/// sentinel's last word (after its end mark), and the fresh sentinel gets 0
+/// there (checked on DEADNITE.SON, whose sentinel ends in 0x3580).
 fn create_setup(img: &mut SonImage) {
     for h in track_headers(img) {
         h[0x27] = 0x21;
@@ -303,7 +305,13 @@ fn create_setup(img: &mut SonImage) {
     // The block is made from the sentinel, as a new track is: it goes
     // before the sentinel at the end of the heap.
     let at = img.block_index(SLOT_SENTINEL).unwrap_or(img.blocks.len());
-    img.blocks.insert(at, Block { slot: SLOT_SETUP, data: BlockData::Raw(SETUP_321.to_vec()) });
+    let mut data = SETUP_321.to_vec();
+    if let Some(Block { data: BlockData::Track(t), .. }) = img.blocks.get_mut(at) {
+        let n = data.len();
+        data[n - 2..].copy_from_slice(&t.end_mark[4..6]);
+        t.end_mark[4..6].fill(0);
+    }
+    img.blocks.insert(at, Block { slot: SLOT_SETUP, data: BlockData::Raw(data) });
 }
 
 /// The setup block 3.21 creates (0x39EE bytes, tail bytes zeroed).

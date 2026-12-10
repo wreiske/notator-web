@@ -301,8 +301,10 @@ saves of the demo songs. Findings from the program's own output:
 The locator functions (Cut Inside/Outside, Reverse, Cut & Move, Insert &
 Move), Extract One Channel, Demix, Mixdown, Delete/Keep Events, Transform
 and the full Check: Duplicated followed (`functions/locators.rs`,
-`channels.rs`, `events.rs`), each checked the same way: 59, 39 and over 400
-cases match 3.21. Notable:
+`channels.rs`, `events.rs`), each checked the same way: 59, 51 and over 400
+cases match 3.21 (the channel checks also found that a slot 7 created on
+load inherits the old sentinel's trailing word, now in `upgrade.rs`).
+Notable:
 
 * The pattern-wide functions (Cut & Move, Insert & Move) make no undo copy;
   the single-track locator functions commit to undo even when nothing

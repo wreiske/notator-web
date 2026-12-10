@@ -11,10 +11,7 @@
 //! * `mixdown`: the menu handler `C:0x2e9c8`.
 //!
 //! The songs are the demos, plus `tests/fixtures/DEADNITE.SON` for track
-//! DELAY and TRANSPOSE. On that song 3.21 also writes `35 80` at offset
-//! 0x39EC of the slot-7 block whatever the function (a load/save
-//! difference outside these functions), which the test copies before
-//! hashing.
+//! DELAY and TRANSPOSE.
 
 mod common;
 
@@ -105,12 +102,6 @@ fn channel_functions_match_321() {
             "demix" => assert!(demix_channels(&mut img, slot, a == 1), "{song} {slot}"),
             "mixdown" => assert!(mixdown(&mut img, slot), "{song} {slot}"),
             _ => unreachable!("{f}"),
-        }
-        if song == "DEADNITE.SON" {
-            let i = img.block_index(SLOT_SETUP).unwrap();
-            if let BlockData::Raw(r) = &mut img.blocks[i].data {
-                r[0x39EC..0x39EE].copy_from_slice(&[0x35, 0x80]);
-            }
         }
         if content_hash(&img) != want {
             bad.push(format!("{song} {slot} {f} {a} {b}"));

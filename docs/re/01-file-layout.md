@@ -317,7 +317,7 @@ it can load (see 5.1).
 | a | slot 6: if `body[9] == 0`, set 1, insert 0x92 bytes at body+0xFC, fill 0x10A–0x169 with 0xFFFF, zero 0x16A–0x18F (reproduced on two corpus blocks, §3.4) | C:0x2b0fc |
 | b | slot 5 refresh | C:0x2c2c0 |
 | c | `l[0x3F0] < 250000` → `l[0x3F0] = w[6] * 10000` | C:0x18604-0x18636 |
-| d | slot 7 missing (`slot[7] == slot[0]`): create, header byte 2 := 0xF5, insert 0x1518 zero bytes, write defaults; all track headers get +0x27 = 0x21, +0x2A = 2, +0x2B = 0x23 | C:0x18654-0x187f6 |
+| d | slot 7 missing (`slot[7] == slot[0]`): create, header byte 2 := 0xF5, insert 0x1518 zero bytes, write defaults; all track headers get +0x27 = 0x21, +0x2A = 2, +0x2B = 0x23. The block is made from the old sentinel (trap 0x0b), so it keeps the sentinel's word after the end mark and the fresh sentinel gets 0 there (DEADNITE.SON: 0x3580) | C:0x18654-0x187f6 |
 | e | slot 7 size < 0x1EAA: grow to 0x1EAA with zeros (inserted before the end mark), version := 1 | C:0x18848-0x188ac |
 | f | slot 7 size < 0x39EE: grow to 0x39EE with zeros | C:0x188b2-0x1890e |
 | g | version < 3 → 3; `w[body+0x1288] < 6` → 0x13, `w[body+0x128E]` := 0x64 | C:0x18910-0x1892c |

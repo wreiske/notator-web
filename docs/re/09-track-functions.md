@@ -147,11 +147,10 @@ the pattern (2 Cut & Move, 3 Insert & Move, slots `16*pattern + 16 ..=
 * **Reverse and LOOP**: the loop marker is put back (section 5,
   `C:0x2fb70`). Cut functions leave LOOP and the marker alone.
 
-## 5. Channel functions (CONFIRMED, 39 of 39 on the demos)
+## 5. Channel functions (CONFIRMED, 51 of 51 checks)
 
 `functions/channels.rs`. 12 more cases on `tests/fixtures/DEADNITE.SON`
-match except 2 bytes of slot 7 that 3.21 writes on that song whatever the
-function (a load-time upgrade difference, section 7).
+match as well.
 
 * **Extract worker** `C:0x2d4d2(src, dst, ch0)` (handler `C:0x2db96`:
   dialog `C:0x339e6` gives src, dst, channel; loops until Cancel). Needs
@@ -274,6 +273,3 @@ Transform with D1=0.
   depend on the score module's voice interpretation).
 * Quantize and groove can't be checked in the emulated 3.21
   (06-quantize-groove.md, anti-tamper term).
-* DEADNITE.SON's slot 7 is a 0x32-byte empty track-shaped block. When 3.21
-  grows it to 0x39EE it leaves 0x3580 in the word after the end mark; the
-  library writes 0. Not yet traced.
