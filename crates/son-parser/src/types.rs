@@ -91,6 +91,9 @@ pub struct TrackGroupMapping {
 #[cfg_attr(feature = "wasm", derive(Serialize))]
 #[cfg_attr(feature = "wasm", serde(rename_all = "camelCase"))]
 pub struct TrackFilters {
+    /// Header +0 bit 1 (`N:0x1466a`): drop events whose channel != track channel.
+    #[cfg_attr(feature = "wasm", serde(default))]
+    pub channel_filter: bool,
     pub note_filter: bool,
     pub aftertouch_filter: bool,
     pub cc_filter: bool,
@@ -130,17 +133,27 @@ pub struct Track {
     /// 0 = the track plays once. Events at or after this point never sound.
     pub loop_ticks: u32,
     /// False when the song disables arrangement transpose for this track's
-    /// channel (header 0x42, one channel mask per port).
+    /// effective channel (header 0x42, one channel mask per port).
     pub arrange_transpose: bool,
-    /// `events` as the program plays them: the track's event filters, note
-    /// range, transpose, compress and velocity applied. Mute, delay and loop
-    /// are not applied here; see [`crate::view::row_events`].
+    /// Full 16-bit Disable Arrange Transpose mask for this track's port
+    /// (`hdr 0x042 + 4 * port`, `N:0x17b62`) used per-event during playback.
+    #[cfg_attr(feature = "wasm", serde(skip))]
+    pub arrange_transpose_off_mask: u16,
+    /// `events` as the program plays them: the track's event filters, channel
+    /// filter, note range, transpose, compress and velocity applied. Mute,
+    /// delay and loop are not applied here; see [`crate::view::row_events`].
     pub played: Vec<TrackEvent>,
+    /// Final output channel (0..=15) for each event in `played` (`N:0x1464c`).
+    #[cfg_attr(feature = "wasm", serde(skip))]
+    pub played_channels: Vec<u8>,
     /// Playback parameters from the track header (not applied to `events`).
     /// Played events stored before bar 1 of the pattern, in order; `tick` is
     /// the distance before bar 1. They sound only when the pattern starts
     /// early enough (an arrangement entry with an upbeat, or a track delay).
     pub lead_in: Vec<TrackEvent>,
+    /// Final output channel (0..=15) for each event in `lead_in` (`N:0x1464c`).
+    #[cfg_attr(feature = "wasm", serde(skip))]
+    pub lead_in_channels: Vec<u8>,
     pub params: TrackParams,
     pub events: Vec<TrackEvent>,
     /// Tempo events of the track, at pattern ticks.

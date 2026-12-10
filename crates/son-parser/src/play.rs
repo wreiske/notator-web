@@ -43,12 +43,16 @@ fn track_delay(song: &SongData, track: &Track) -> i64 {
     track.params.delay as i64 / song.file_tick_scale.max(1) as i64
 }
 
-fn transposed(ev: &TrackEvent, semitones: i8) -> TrackEvent {
+/// Apply Arrange transpose matching `N:0x14b22` and `N:0x14ab6`:
+/// - `NoteOn` / `NoteOff`: skipped if bit `out_ch` is set in `off_mask` (`hdr 0x042 + 4*port`).
+/// - `Aftertouch` (`0xA0` Poly Pressure): ALWAYS transposed regardless of `off_mask` (`N:0x14ab6`).
+fn transposed(ev: &TrackEvent, semitones: i8, out_ch: u8, off_mask: u16) -> TrackEvent {
     let mut ev = ev.clone();
     if semitones != 0 {
+        let allow_note = (off_mask >> (out_ch & 0x0F)) & 1 == 0;
         match &mut ev {
-            TrackEvent::NoteOn(e) => e.note = shift_key(e.note, semitones),
-            TrackEvent::NoteOff(e) => e.note = shift_key(e.note, semitones),
+            TrackEvent::NoteOn(e) if allow_note => e.note = shift_key(e.note, semitones),
+            TrackEvent::NoteOff(e) if allow_note => e.note = shift_key(e.note, semitones),
             TrackEvent::Aftertouch(e) => e.note = shift_key(e.note, semitones),
             _ => {}
         }
@@ -74,8 +78,17 @@ fn expand_track(song: &SongData, track: &Track, offset: i64, len: i64, transpose
     let keep = WRAP_KEEP_FILE_TICKS / song.file_tick_scale.max(1) as i64;
     let mut cycle = if lp > 0 && offset > 0 { offset / lp } else { 0 };
     let mut open: Vec<u8> = Vec::new();
-    fn emit(ev: &TrackEvent, rel: i64, transpose: i8, open: &mut Vec<u8>, out: &mut Vec<TrackEvent>) {
-        let ev = transposed(ev, transpose).with_tick(rel as u32);
+    let off_mask = track.arrange_transpose_off_mask;
+    fn emit(
+        ev: &TrackEvent,
+        out_ch: u8,
+        off_mask: u16,
+        rel: i64,
+        transpose: i8,
+        open: &mut Vec<u8>,
+        out: &mut Vec<TrackEvent>,
+    ) {
+        let ev = transposed(ev, transpose, out_ch, off_mask).with_tick(rel as u32);
         match &ev {
             TrackEvent::NoteOn(n) => open.push(n.note),
             TrackEvent::NoteOff(n) => {
@@ -99,7 +112,7 @@ fn expand_track(song: &SongData, track: &Track, offset: i64, len: i64, transpose
         if base - reach >= len {
             break;
         }
-        for ev in &track.lead_in {
+        for (idx, ev) in track.lead_in.iter().enumerate() {
             let before = ev.tick() as i64;
             let rel = match cycle {
                 0 => base - before,
@@ -107,17 +120,19 @@ fn expand_track(song: &SongData, track: &Track, offset: i64, len: i64, transpose
                 _ => continue,
             };
             if (0..len).contains(&rel) {
-                emit(ev, rel, transpose, &mut open, &mut out);
+                let ch = track.lead_in_channels.get(idx).copied().unwrap_or(track.channel);
+                emit(ev, ch, off_mask, rel, transpose, &mut open, &mut out);
             }
         }
-        for ev in &track.played {
+        for (idx, ev) in track.played.iter().enumerate() {
             let t = ev.tick() as i64;
             if lp > 0 && t >= lp {
                 break;
             }
             let rel = t + base;
             if (0..len).contains(&rel) {
-                emit(ev, rel, transpose, &mut open, &mut out);
+                let ch = track.played_channels.get(idx).copied().unwrap_or(track.channel);
+                emit(ev, ch, off_mask, rel, transpose, &mut open, &mut out);
             }
         }
         if lp == 0 {
@@ -155,7 +170,10 @@ pub fn row_tracks(song: &SongData, row: usize) -> Vec<PlayTrack> {
             if track.params.muted || chain.mute_mask >> track.track_index & 1 != 0 {
                 continue;
             }
-            let transpose = if track.arrange_transpose { chain.transpose } else { 0 };
+            // Pass raw chain.transpose into expand_track so per-event Disable
+            // Arrange Transpose (`N:0x14b22`) and unconditional 0xA0 Poly
+            // Pressure transpose (`N:0x14ab6`) match Notator SL 3.21.
+            let transpose = chain.transpose;
             let offset = chain.offset_ticks as i64 - track_delay(song, track);
             out.push(PlayTrack {
                 slot: track.slot,

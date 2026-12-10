@@ -331,22 +331,20 @@ impl TrackBlock {
         i
     }
 
-    /// The 8-character track name, right-trimmed.
+    /// The 8-character track name (Atari ST charset), right-trimmed.
     pub fn name(&self) -> String {
         let raw = &self.header[0x16..0x1E];
         let s: String = raw
             .iter()
-            .map(|&b| if (0x20..0x7F).contains(&b) { b as char } else { ' ' })
+            .map(|&b| crate::options::atari_st_byte_to_char(b))
             .collect();
         s.trim_end().to_string()
     }
 
-    /// Set the track name (space padded, truncated to 8 characters).
+    /// Set the track name (Atari ST charset, space padded, truncated to 8 characters).
     pub fn set_name(&mut self, name: &str) {
         let mut raw = [b' '; 8];
-        for (dst, ch) in raw.iter_mut().zip(name.chars()) {
-            *dst = if ch.is_ascii() && !ch.is_ascii_control() { ch as u8 } else { b'?' };
-        }
+        crate::options::encode_atari_st(name, &mut raw, b' ');
         self.header[0x16..0x1E].copy_from_slice(&raw);
     }
 }

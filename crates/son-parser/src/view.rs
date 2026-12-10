@@ -70,7 +70,7 @@ enum Part {
     LeadIn,
 }
 
-fn view_events(img: &SonImage, t: &TrackBlock, part: Part) -> Vec<TrackEvent> {
+fn view_events_with_channels(img: &SonImage, t: &TrackBlock, part: Part) -> Vec<(TrackEvent, u8)> {
     let mut out = Vec::new();
     for ev in &t.events {
         let early = ev.position() < TICK_ORIGIN;
@@ -80,6 +80,7 @@ fn view_events(img: &SonImage, t: &TrackBlock, part: Part) -> Vec<TrackEvent> {
             Part::LeadIn if !early => continue,
             Part::LeadIn => (TICK_ORIGIN - ev.position()).div_ceil(scale(img)),
         };
+        let ch = ev.channel();
         let e = match ev.status() {
             8 => TrackEvent::NoteOff(NoteOffEvent { tick, note: ev.data1() }),
             9 if ev.data2() == 0 => TrackEvent::NoteOff(NoteOffEvent { tick, note: ev.data1() }),
@@ -95,7 +96,7 @@ fn view_events(img: &SonImage, t: &TrackBlock, part: Part) -> Vec<TrackEvent> {
             0xF => TrackEvent::SysEx(SysExEvent { tick, data: sysex_bytes(ev) }),
             _ => continue,
         };
-        out.push(e);
+        out.push((e, ch));
     }
     // Clamping pre-roll events to 0 keeps order; hi-res halving keeps order.
     out
@@ -113,7 +114,12 @@ fn view_track(img: &SonImage, slot: u16, t: &TrackBlock) -> Track {
     let channel = effective_channel(if p.channel == 0 { source } else { t }, track_index);
     // The editor view starts at bar 1: what is stored before it is the
     // lead-in (below) and is left alone by the note editor.
-    let events = view_events(img, source, Part::Main);
+    let main_with_ch = view_events_with_channels(img, source, Part::Main);
+    let lead_in_with_ch = view_events_with_channels(img, source, Part::LeadIn);
+    let events: Vec<TrackEvent> = main_with_ch.iter().map(|(e, _)| e.clone()).collect();
+    let (played, played_channels) = played_events(&p, &main_with_ch);
+    let (lead_in, lead_in_channels) = played_events(&p, &lead_in_with_ch);
+    // N:0x17b62: port_off = (trk_hdr[0x03] & 0xE0) >> 3 -> song_hdr[0x042 + port_off].
     let off_mask = img.param_u16(crate::song::P_ARR_TRANSPOSE_OFF + 4 * (p.port as usize).min(5));
     Track {
         name: p.name.clone(),
@@ -122,6 +128,7 @@ fn view_track(img: &SonImage, slot: u16, t: &TrackBlock) -> Track {
         slot,
         track_config: Some(TrackConfig {
             filters: TrackFilters {
+                channel_filter: p.channel_filter,
                 note_filter: p.event_filter & 0x02 != 0,
                 aftertouch_filter: p.event_filter & 0x04 != 0,
                 cc_filter: p.event_filter & 0x08 != 0,
@@ -139,8 +146,11 @@ fn view_track(img: &SonImage, slot: u16, t: &TrackBlock) -> Track {
         // value in quarter notes.
         loop_ticks: loop_ticks(img, source),
         arrange_transpose: off_mask >> channel & 1 == 0,
-        played: played_events(&p, &view_events(img, source, Part::Main)),
-        lead_in: played_events(&p, &view_events(img, source, Part::LeadIn)),
+        arrange_transpose_off_mask: off_mask,
+        played,
+        played_channels,
+        lead_in,
+        lead_in_channels,
         tempo_events: source
             .events
             .iter()
@@ -190,16 +200,33 @@ fn shape_velocity(velocity: u8, compress: i8, add: i8) -> u8 {
     (v + add as i32).clamp(1, 127) as u8
 }
 
-/// A track's events as the engine sends them (N:0x14aea ff.): event-type
-/// filters, note range, transpose, compress and velocity. Notes on keys 0
-/// and 127 are never sent.
-fn played_events(p: &crate::song::TrackParams, events: &[TrackEvent]) -> Vec<TrackEvent> {
+/// A track's events as the engine sends them (N:0x1464c, N:0x14aea ff.):
+/// event-type filters, channel filter (`trk_hdr+0x00 bit 1`), note range,
+/// transpose, compress and velocity. Notes on keys 0 and 127 are never sent.
+/// Also returns each surviving event's final output MIDI channel (0..=15).
+fn played_events(
+    p: &crate::song::TrackParams,
+    events: &[(TrackEvent, u8)],
+) -> (Vec<TrackEvent>, Vec<u8>) {
     let filtered = |bit: u8| p.event_filter >> bit & 1 != 0;
     let in_range = |key: u8| p.highest_note == 0 || (p.lowest_note..=p.highest_note).contains(&key);
     let note_ok = |key: u8| key != 0 && key != 127 && in_range(key);
     let mut out = Vec::with_capacity(events.len());
-    for ev in events {
+    let mut channels = Vec::with_capacity(events.len());
+    for (ev, raw_ch) in events {
         let mut ev = ev.clone();
+        // N:0x1464c..0x1467e: channel filter applies to all channel messages (0x80..0xE0)
+        // when forced channel != 0; SysEx (0xF0) bypasses N:0x1464c completely.
+        let is_sysex = matches!(ev, TrackEvent::SysEx(_));
+        let out_ch = if p.channel != 0 {
+            let forced = p.channel.wrapping_sub(1);
+            if !is_sysex && p.channel_filter && *raw_ch != forced {
+                continue;
+            }
+            forced & 0x0F
+        } else {
+            *raw_ch & 0x0F
+        };
         let keep = match &mut ev {
             TrackEvent::NoteOn(e) => {
                 let ok = !filtered(1) && note_ok(e.note);
@@ -225,9 +252,10 @@ fn played_events(p: &crate::song::TrackParams, events: &[TrackEvent]) -> Vec<Tra
         };
         if keep {
             out.push(ev);
+            channels.push(out_ch);
         }
     }
-    out
+    (out, channels)
 }
 
 /// Tempo set by a tempo event: P_USER 1 ("abs. Tempo") carries the BPM,
@@ -245,7 +273,12 @@ fn tempo_event_bpm(img: &SonImage, ev: &Event) -> Option<f64> {
     if let Some(ext) = ev.ext.first() {
         let precise = u16::from_be_bytes([ext[4], ext[5]]);
         if precise >= 2500 {
-            return Some(precise as f64 / 100.0);
+            let sub = if ext[0] == 0xC0 && value < 100 {
+                value as f64 / 10_000.0
+            } else {
+                0.0
+            };
+            return Some(precise as f64 / 100.0 + sub);
         }
     }
     (value > 0).then_some(value as f64)
@@ -396,9 +429,8 @@ pub fn build_song_data(img: &SonImage) -> SongData {
     if options & 0x01 != 0 {
         warnings.push("This song uses 32 tracks per pattern; tracks 17-32 are shown as the next pattern.".to_string());
     }
-    if options & 0x04 != 0 {
-        warnings.push("This song stores track delays in milliseconds; they are played as ticks.".to_string());
-    }
+    // Note: `hdr 0x32B bit 2` (`Delay in ms`) is purely a UI display mode
+    // (`C:0x38a4a`); `trk_hdr + 0x10` is ALWAYS stored and played in file ticks.
     let tracks = patterns[active].tracks.clone();
     let total_ticks = patterns[active].total_ticks;
     let mut song = SongData {

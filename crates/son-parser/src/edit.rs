@@ -49,7 +49,23 @@ pub(crate) fn p_user_name(subtype: u8) -> &'static str {
         2 => "rel. Tempo",
         3 => "Mute Track",
         4 => "Demute Track",
+        5 => "RMG Fader 1",
+        6 => "RMG Fader 2",
+        7 => "RMG Fader 3",
+        8 => "RMG Fader 4",
+        9 => "RMG Knob 1",
+        10 => "RMG Knob 2",
+        11 => "RMG Knob 3",
+        12 => "RMG Knob 4",
+        16 => "HD-Volume",
+        17 => "HD-Prepare",
+        18 => "HD-Start",
+        19 => "HD-Stop",
         20 => "Load Song",
+        21 => "HuTouch Click",
+        22 => "HuTouch HIGH",
+        23 => "HuTouch LOW",
+        25 => "Switch DIN",
         50 => "Song Select",
         55 => "Signature",
         56 => "Repeat",
@@ -61,15 +77,29 @@ pub(crate) fn p_user_name(subtype: u8) -> &'static str {
         63 => "Segno",
         64 => "Slur",
         65 => "Line",
+        66 => "Trill",
+        67 => "Accent",
         68 => "repeat Bar",
         69 => "mult. Rest",
+        70 => "Spacing -\x0b",
+        71 => "Spacing  \x0b-",
+        72 => "Spacing -\x0b-",
         73 => "Arpeggio",
         74 => "Graphic Tempo",
         75 => "Graphic Note",
+        80 => "upper Clef",
+        81 => "lower Clef",
+        82 => "upper Key",
+        83 => "lower Key",
+        84 => "Format Part",
+        85 => "Format Score",
         100 => "Midi-Message",
         101 => "Switch MClock",
         120 => "ignore Bytes",
         122 => "CopyEvntToRec",
+        125 => "Wait",
+        126 => "E&WaitBytes&E",
+        127 => "Wait Bytes",
         _ => "P_USER",
     }
 }
@@ -94,18 +124,34 @@ pub(crate) fn kind_name(ev: &Event) -> String {
 }
 
 /// Text of a Text/Lyrics/Chord pseudo event: the records after the first
-/// extension hold up to six characters each.
+/// extension hold up to six characters each (`C:0x27ed4` + `C:0x27e40`:
+/// 14-entry `0x4478c` table plus `[0x0A, lo]` escapes for Atari ST `0x80..=0xFF`).
 pub(crate) fn event_text(ev: &Event) -> Option<String> {
     let label = ev.data1() == 65 && ev.ext.first().is_some_and(|r| r[5] & 7 == 3);
     if ev.status() != 7 || !(matches!(ev.data1(), 59..=61) || label) || ev.ext.len() < 2 {
         return None;
     }
-    let mut s = String::new();
+    let mut raw = Vec::with_capacity((ev.ext.len() - 1) * 6);
+    let mut trailing_after_count: Option<u8> = None;
     for i in 1..ev.ext.len() {
         let (payload, count) = ev.ext_payload(i);
         let n = if count == 0 || count > 6 { 6 } else { count as usize };
-        s.extend(payload[..n].iter().map(|&b| if (0x20..0x7F).contains(&(b & 0x7F)) { (b & 0x7F) as char } else { ' ' }));
+        raw.extend_from_slice(&payload[..n]);
+        if i + 1 == ev.ext.len() && n < 6 {
+            trailing_after_count = Some(payload[n]);
+        }
     }
+    // C:0x21782 copies all 6 bytes of the final record into the unpack buffer
+    // before advancing D4 by `count`, so when the last encoded char is `'á'`
+    // (`[0x0A, 0x20]`, stored with `count` stopping on `0x0A`), `C:0x27e40`
+    // reads `payload[n]` (`0x20`) immediately past `count` to decode `0xA0`.
+    let trailing_esc = raw.iter().rev().take_while(|&&b| (b & 0x7F) == 0x0A).count();
+    if trailing_esc % 2 == 1 {
+        if let Some(next_b) = trailing_after_count {
+            raw.push(next_b);
+        }
+    }
+    let s = crate::options::decode_score_text_7bit(&raw);
     Some(s.trim_end().to_string())
 }
 
@@ -273,10 +319,10 @@ pub fn write_arrange_fields(ev: &mut Event, e: &ArrangeEntry) {
     let m = e.mute_mask.to_be_bytes();
     e1[4] = (e1[4] & 0x80) | (m[0] & 0x7F);
     e1[5] = (e1[5] & 0x80) | (m[1] & 0x7F);
-    // Name: six characters in ext2, three in ext3, 7-bit, space padded.
+    // Name: six characters in ext2, three in ext3, 7-bit (`C:0x21700`), space padded.
     let mut name = [b' '; 9];
     for (dst, ch) in name.iter_mut().zip(e.name.chars()) {
-        *dst = if ch.is_ascii() && !ch.is_ascii_control() { ch as u8 } else { b'?' };
+        *dst = crate::options::encode_ext_7bit_char(ch).unwrap_or(b'?');
     }
     for i in 0..6 {
         e2[i] = (e2[i] & 0x80) | name[i];
@@ -606,9 +652,7 @@ impl SonImage {
         let BlockData::Raw(raw) = &mut self.blocks[i].data else { return false };
         let off = SETUP_PATTERN_NAMES + 8 * pattern as usize;
         let mut field = [b' '; 8];
-        for (dst, ch) in field.iter_mut().zip(name.chars()) {
-            *dst = if ch.is_ascii() && !ch.is_ascii_control() { ch as u8 } else { b'?' };
-        }
+        crate::options::encode_atari_st(name, &mut field, b' ');
         raw[off..off + 8].copy_from_slice(&field);
         true
     }
@@ -627,12 +671,10 @@ impl SonImage {
         if self.channel_name(port, channel) == name {
             return;
         }
-        // Eight characters, space padded; the ninth byte is the terminator.
+        // Eight characters (Atari ST charset), space padded; the ninth byte is the terminator.
         let mut raw = [b' '; 9];
+        crate::options::encode_atari_st(name, &mut raw[..8], b' ');
         raw[8] = 0;
-        for (dst, ch) in raw.iter_mut().zip(name.chars().take(8)) {
-            *dst = if ch.is_ascii() && !ch.is_ascii_control() { ch as u8 } else { b'?' };
-        }
         self.params[off..off + 9].copy_from_slice(&raw);
     }
 }
@@ -693,17 +735,26 @@ pub struct Symbol {
     pub length_ticks: u32,
 }
 
-/// Line kinds 0-3 (geometry byte 5). Kind 3 is the labelled Repeat Ending
-/// (CONFIRMED); the names of 0-2 are inferred.
-const LINE_KINDS: [&str; 4] = ["Arrow", "Crescendo", "Decrescendo", "Repeat Ending"];
+/// Exact 3.21 `P_USER 65` line kinds (`C:0x282a4..0x282f6`, `ext[0][5] & 7`):
+/// `0 = Crescendo`, `1 = Decrescendo`, `2 = Line`, `3 = Repeat Ending`, `4..=7 = Arrow`.
+const LINE_KINDS: [&str; 8] = [
+    "Crescendo",
+    "Decrescendo",
+    "Line",
+    "Repeat Ending",
+    "Arrow",
+    "Arrow",
+    "Arrow",
+    "Arrow",
+];
 
-/// The score symbols of a track (P_USER 56-75), in order.
+/// The score symbols of a track (`P_USER 56..=75` and `80..=85`), in order.
 pub fn symbols(img: &SonImage, t: &TrackBlock) -> Vec<Symbol> {
     let sc = img.ticks_per_quarter() / 192;
     t.events
         .iter()
         .enumerate()
-        .filter(|(_, e)| e.status() == 7 && (56..=75).contains(&e.data1()))
+        .filter(|(_, e)| e.status() == 7 && matches!(e.data1(), 56..=75 | 80..=85))
         .map(|(index, ev)| {
             let spans = matches!(ev.data1(), 64 | 65) && !ev.ext.is_empty();
             let first = spans.then(|| ev.ext_payload(0).0);

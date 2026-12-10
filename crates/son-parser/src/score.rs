@@ -1,18 +1,28 @@
-//! Creating and editing score symbols (P_USER 58-75) the way the program
-//! writes them; see docs/re/08-score-symbols.md.
+//! Creating and editing score symbols (P_USER 56, 58-75, 80-85) the way
+//! Notator SL 3.21 writes them; see `docs/re/08-score-symbols.md` and
+//! `docs/re/13-options-maps-score.md`.
 //!
 //! There is no score layout here: the screen offset bytes are written as
 //! 0x40, "no offset" (as the event list creates Text; for the other kinds
 //! the program's score sets them from the mouse, and Notator 3.0 accepts
 //! 0x40 but the drawing is not checked). Text,
 //! Chord, Lyrics and Repeat Ending labels are written with the rule of the
-//! program's text dialog: the text is space padded in 6-character records,
-//! the last record's count is one past its last non-space character, and
-//! clearing the text deletes the symbol.
+//! program's text dialog (`C:0x27e82`, `C:0x27f34..0x2818c`, `C:0x21700`):
+//! the text is space padded in 6-character records, the last record's count
+//! is one past its last non-space character (1 if all spaces), and clearing
+//! the text deletes the symbol.
+//!
+//! Time signature meta-events (`P_USER 55`, [`SIGNATURE`]) live on Slot 15
+//! and are edited via [`crate::edit::set_signatures`], not [`insert_symbol`].
 
 use crate::image::*;
 
-/// Subtypes that can be created here.
+/// Time signature meta-event subtype (`P_USER 55`, stored on Slot 15 and
+/// managed via [`crate::edit::set_signatures`], not [`insert_symbol`]).
+pub const SIGNATURE: u8 = 55;
+
+/// Subtypes that can be created via [`insert_symbol`].
+pub const REPEAT: u8 = 56;
 pub const TEXT: u8 = 60;
 pub const LYRICS: u8 = 61;
 pub const CHORD: u8 = 59;
@@ -25,9 +35,18 @@ pub const TRILL: u8 = 66;
 pub const ACCENT: u8 = 67;
 pub const REPEAT_BAR: u8 = 68;
 pub const MULTI_REST: u8 = 69;
+pub const SPACING_LEFT: u8 = 70;
+pub const SPACING_RIGHT: u8 = 71;
+pub const SPACING_BOTH: u8 = 72;
 pub const ARPEGGIO: u8 = 73;
 pub const GRAPHIC_TEMPO: u8 = 74;
 pub const GRAPHIC_NOTE: u8 = 75;
+pub const CLEF_UPPER: u8 = 80;
+pub const CLEF_LOWER: u8 = 81;
+pub const KEY_UPPER: u8 = 82;
+pub const KEY_LOWER: u8 = 83;
+pub const FORMAT_PART: u8 = 84;
+pub const FORMAT_SCORE: u8 = 85;
 
 /// Line kind of a Repeat Ending (byte 5 of the geometry record); the only
 /// line that carries a label.
@@ -51,18 +70,21 @@ pub struct NewSymbol {
     pub text: Option<String>,
     /// Slurs and lines: length in view ticks.
     pub length_ticks: u32,
-    /// Lines: 0-3, 3 = Repeat Ending.
+    /// Lines (`P_USER 65`): `0..=7` (`0=Crescendo`, `1=Decrescendo`, `2=Line`,
+    /// `3=Repeat Ending`, `4..=7=Arrow`, `C:0x282a4`).
     pub kind: u8,
 }
 
 fn is_symbol(ev: &Event) -> bool {
-    ev.status() == 7 && (58..=75).contains(&ev.data1())
+    ev.status() == 7 && matches!(ev.data1(), 56 | 58..=75 | 80..=85)
 }
 
-/// Characters the dialog can store as they are. Atari's own characters
-/// above 0x7F use a code table that is not reproduced here.
+/// Characters the dialog can store via `C:0x27e82` / `C:0x44770`: printable ASCII
+/// (`0x20..=0x7E`), the 14 European Atari ST bytes (`0x05..0x1F`), and all other
+/// Atari ST `0x80..=0xFF` bytes via the 2-byte `[0x0A, b & 0x7F]` escape, fitting
+/// within `MAX_TEXT` (80) encoded bytes.
 fn valid_text(text: &str) -> bool {
-    text.chars().count() <= MAX_TEXT && text.chars().all(|c| (' '..='~').contains(&c))
+    crate::options::encode_score_text_7bit(text).is_some_and(|b| b.len() <= MAX_TEXT)
 }
 
 /// Chord text in the program's two-field form `upper|lower`: the chord
@@ -76,22 +98,45 @@ pub fn chord_text(text: &str) -> String {
     format!(" |{text}")
 }
 
-/// Text records by the dialog rule (C:27f34, C:28170).
+/// Text records by the exact CREATOR dialog rule (`C:0x27e82`, `C:0x27f34..0x2818c`,
+/// `C:0x21700`): 80-byte space-padded buffer, backwards scan for last non-space `d3`,
+/// `if d3 > 0 && buf[d3 - 1] == 0x0A { d3 += 1 }`, `num_recs = d3 / 6 + 1`, with
+/// `count = 6` on all records except the last (`1 + last_non_space`, or `1` if all spaces).
 fn text_records(text: &str) -> Vec<Record> {
-    let bytes = text.as_bytes();
-    let Some(last) = bytes.iter().rposition(|&b| b != b' ') else { return Vec::new() };
-    let len = last + 1;
-    let mut out = Vec::new();
-    for start in (0..len).step_by(6) {
+    let Some(enc) = crate::options::encode_score_text_7bit(text) else {
+        return Vec::new();
+    };
+    let mut buf = [b' '; MAX_TEXT];
+    let copy_len = enc.len().min(MAX_TEXT);
+    buf[..copy_len].copy_from_slice(&enc[..copy_len]);
+    let mut d3: isize = (MAX_TEXT - 1) as isize;
+    while d3 >= 0 && buf[d3 as usize] == b' ' {
+        d3 -= 1;
+    }
+    if d3 > 0 && buf[(d3 - 1) as usize] == 0x0A {
+        d3 += 1;
+    }
+    if d3 < 0 {
+        return Vec::new();
+    }
+    let num_recs = ((d3 as usize) / 6 + 1).min(MAX_TEXT.div_ceil(6));
+    let mut out = Vec::with_capacity(num_recs);
+    for r in 0..num_recs {
+        let start = r * 6;
         let mut payload = [b' '; 6];
         for (k, p) in payload.iter_mut().enumerate() {
-            if let Some(&b) = bytes.get(start + k) {
+            if let Some(&b) = buf.get(start + k) {
                 *p = b;
             }
         }
-        let count = if start + 6 >= len { (len - start) as u8 } else { 6 };
-        // Within the last record: one past its last non-space character.
-        let count = if start + 6 >= len { payload.iter().rposition(|&b| b != b' ').map_or(count, |i| i as u8 + 1) } else { count };
+        let count = if r + 1 == num_recs {
+            payload
+                .iter()
+                .rposition(|&b| b != b' ')
+                .map_or(1, |i| (i + 1) as u8)
+        } else {
+            6
+        };
         out.push(Event::pack_ext(payload, count));
     }
     out
@@ -136,10 +181,27 @@ pub fn build_symbol(img: &SonImage, s: &NewSymbol) -> Option<Event> {
         DYNAMICS | SEGNO | TRILL | ACCENT | ARPEGGIO => ev.ext.push(params(0x40, 0x40, none, 2)),
         GRAPHIC_TEMPO => ev.ext.push(params(0x40, 0x40, [s.kind, 0, 0, 0], 3)),
         GRAPHIC_NOTE => ev.ext.push(params(0, 0x50, [0, 0x14, 0, 0x35], 6)),
-        REPEAT_BAR | MULTI_REST => {}
+        REPEAT => {
+            let mut ext = ev.lead;
+            ext[0] |= 0xC0;
+            ev.ext.push(ext);
+        }
+        REPEAT_BAR
+        | MULTI_REST
+        | SPACING_LEFT
+        | SPACING_RIGHT
+        | SPACING_BOTH
+        | CLEF_UPPER
+        | CLEF_LOWER
+        | KEY_UPPER
+        | KEY_LOWER
+        | FORMAT_PART
+        | FORMAT_SCORE => {}
         SLUR | LINE => {
             let len = s.length_ticks.saturating_mul(img.ticks_per_quarter() / 192);
-            if len == 0 || len > 0xFFFF || (s.subtype == LINE && s.kind > 3) {
+            // C:0x282a4..0x282f6: P_USER 65 kinds 0..=7 (0=Crescendo, 1=Decrescendo,
+            // 2=Line, 3=Repeat Ending, 4..=7=Arrow).
+            if len == 0 || len > 0xFFFF || (s.subtype == LINE && s.kind > 7) {
                 return None;
             }
             let last = if s.subtype == LINE { s.kind } else { 0x40 };

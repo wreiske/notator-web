@@ -145,9 +145,12 @@ fn create_edit_delete() {
     let e = symbols(&img, img.track(slot).unwrap()).into_iter().find(|s| s.kind == "Repeat Ending").unwrap();
     assert!(set_symbol_text(&mut img, slot, e.index, ""));
     assert_eq!(symbols(&img, img.track(slot).unwrap()).len(), before - 1);
-    // Refused: characters the dialog cannot store, too long, non-symbols.
+    // Atari ST European & escaped 7-bit text (`C:0x27e82` / `C:0x44770`) round-trips cleanly;
+    // characters outside the Atari ST charset, too long (> 80 encoded bytes), and non-symbols are refused.
     let i = find(&img, CHORD).index;
-    assert!(!set_symbol_text(&mut img, slot, i, "é"));
+    assert!(set_symbol_text(&mut img, slot, i, "Café Übung á"));
+    assert_eq!(find(&img, CHORD).text.as_deref(), Some(" |Café Übung á"));
+    assert!(!set_symbol_text(&mut img, slot, i, "€"));
     assert!(!set_symbol_text(&mut img, slot, i, &"x".repeat(81)));
     assert!(!delete_symbol(&mut img, slot, 0) || symbols(&img, img.track(slot).unwrap()).len() < before);
     // The file still parses and round-trips.

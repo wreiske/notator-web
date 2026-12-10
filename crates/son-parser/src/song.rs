@@ -99,13 +99,7 @@ impl SonImage {
 }
 
 pub(crate) fn ascii(raw: &[u8]) -> String {
-    let end = raw.iter().position(|&b| b == 0).unwrap_or(raw.len());
-    raw[..end]
-        .iter()
-        .map(|&b| if (0x20..0x7F).contains(&(b & 0x7F)) { (b & 0x7F) as char } else { ' ' })
-        .collect::<String>()
-        .trim_end()
-        .to_string()
+    crate::options::decode_atari_st(raw)
 }
 
 // ── track parameters ───────────────────────────────────────────────────────
@@ -118,6 +112,10 @@ pub(crate) fn ascii(raw: &[u8]) -> String {
 pub struct TrackParams {
     /// Header +0 bit 0.
     pub muted: bool,
+    /// Header +0 bit 1 (`N:0x1466a`): drop channel events whose stored channel
+    /// differs from the track's forced channel (when `channel != 0`).
+    #[cfg_attr(feature = "wasm", serde(default))]
+    pub channel_filter: bool,
     /// Header +1: one bit per event type that is filtered out.
     pub event_filter: u8,
     /// 0 = events keep their own channel, 1-16 = force this channel.
@@ -146,6 +144,7 @@ impl TrackBlock {
         let h = &self.header;
         TrackParams {
             muted: h[0] & 1 != 0,
+            channel_filter: h[0] & 2 != 0,
             event_filter: h[1],
             channel: h[3] & 0x1F,
             port: h[3] >> 5,
@@ -166,7 +165,7 @@ impl TrackBlock {
     /// Write `p` into the header, touching only the bits each field owns.
     pub fn set_params(&mut self, p: &TrackParams) {
         let h = &mut self.header;
-        h[0] = (h[0] & !1) | p.muted as u8;
+        h[0] = (h[0] & !3) | (p.muted as u8) | ((p.channel_filter as u8) << 1);
         h[1] = p.event_filter;
         h[3] = (p.channel & 0x1F) | (p.port.min(7) << 5);
         h[4] = p.quantize;
@@ -302,6 +301,10 @@ impl SonImage {
             let mut name = Vec::with_capacity(9);
             name.extend(ev.ext[1].iter().map(|b| b & 0x7F));
             name.extend(ev.ext[2][..3].iter().map(|b| b & 0x7F));
+            let name_end = name.iter().position(|&b| b == 0).unwrap_or(name.len());
+            let decoded_name = crate::options::decode_ext_7bit_str(&name[..name_end])
+                .trim_end()
+                .to_string();
             out.push(ArrangeEntry {
                 pattern: ev.data1(),
                 position: ev.position(),
@@ -309,7 +312,7 @@ impl SonImage {
                 chain: ev.channel(),
                 upbeat,
                 mute_mask: mask,
-                name: ascii(&name),
+                name: decoded_name,
                 event_index: i,
             });
         }
