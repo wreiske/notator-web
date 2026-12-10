@@ -14,6 +14,7 @@ import {
 } from "@/components/score/ScoreView";
 import { formatNotatorPos, midiNoteName } from "@/lib/notator/format";
 import { NativeDialog } from "@/components/ui/NativeDialog";
+import { SegmentedControl } from "@/components/ui/SegmentedControl";
 
 interface ScoreEditorModalProps {
   tracks: Track[];
@@ -107,6 +108,7 @@ export function ScoreEditorModal({
   const [activeTool, setActiveTool] = useState<ScoreTool>("select");
   const [dottedNote, setDottedNote] = useState(false);
   const [dynamicLevel, setDynamicLevel] = useState(4); // mf
+  const [mobileToolsOpen, setMobileToolsOpen] = useState(false);
 
   // Inline text prompt dialog for TEXT / LYRICS / CHORD symbols
   const [textPrompt, setTextPrompt] = useState<{
@@ -410,201 +412,209 @@ export function ScoreEditorModal({
         </div>
       </NativeDialog>
 
-      {/* Top Toolbar */}
+      {/* Top Toolbar — compact 2-row layout on mobile, single row on desktop */}
       <div
         role="toolbar"
         aria-label="Score editor controls"
-        className="flex flex-wrap items-center gap-2 border-b-2 border-notator-border-bright bg-notator-surface px-3 py-1.5 text-[10px]"
+        className="flex flex-col gap-1 border-b-2 border-notator-border-bright bg-notator-surface px-2.5 py-1.5 text-[10px]"
       >
-        <span className="font-bold tracking-wider text-notator-accent">
-          𝄞 SCORE EDITOR
-        </span>
-
-        {/* Track selector */}
-        <select
-          value={selectedTrackIndex}
-          onChange={(e) => onSelectTrack(Number(e.target.value))}
-          className="notator-piano-roll-select"
-          aria-label="Active score track"
-          id="score-track-select"
-        >
-          {tracks.map((t, i) => (
-            <option key={t.slot} value={i}>
-              T{t.trackIndex + 1}: {t.name || `Track ${t.trackIndex + 1}`}
-            </option>
-          ))}
-        </select>
-
-        {/* Single Track vs Full Score */}
-        <div className="flex rounded border border-notator-border bg-notator-bg p-0.5">
-          <button
-            type="button"
-            aria-pressed={scope === "single"}
-            onClick={() => setScope("single")}
-            className={`rounded px-2 py-0.5 font-bold ${
-              scope === "single"
-                ? "bg-notator-highlight text-white"
-                : "text-notator-text-dim hover:text-notator-text"
-            }`}
-          >
-            Single
-          </button>
-          <button
-            type="button"
-            aria-pressed={scope === "full"}
-            onClick={() => setScope("full")}
-            className={`rounded px-2 py-0.5 font-bold ${
-              scope === "full"
-                ? "bg-notator-highlight text-white"
-                : "text-notator-text-dim hover:text-notator-text"
-            }`}
-          >
-            Full Score
-          </button>
-        </div>
-
-        {/* Staff mode */}
-        <select
-          value={staffMode}
-          onChange={(e) => setStaffMode(e.target.value as StaffMode)}
-          className="notator-piano-roll-select"
-          aria-label="Staff clef mode"
-          id="score-staff-mode"
-        >
-          <option value="auto">Staff: Auto</option>
-          <option value="grand">Grand (Piano)</option>
-          <option value="treble">Treble Clef</option>
-          <option value="bass">Bass Clef</option>
-          <option value="drums">Percussion</option>
-        </select>
-
-        {/* Display Quantize */}
-        <select
-          value={displayQuantize}
-          onChange={(e) => setDisplayQuantize(Number(e.target.value))}
-          className="notator-piano-roll-select"
-          aria-label="Display quantize"
-          id="score-display-quantize"
-        >
-          <option value={192}>Q 1/4</option>
-          <option value={96}>Q 1/8</option>
-          <option value={64}>Q 1/12</option>
-          <option value={48}>Q 1/16</option>
-          <option value={32}>Q 1/24</option>
-          <option value={24}>Q 1/32</option>
-        </select>
-
-        {/* Key Signature */}
-        <select
-          value={keyFifths === null ? "auto" : String(keyFifths)}
-          onChange={(e) =>
-            setKeyFifths(
-              e.target.value === "auto" ? null : Number(e.target.value),
-            )
-          }
-          className="notator-piano-roll-select"
-          aria-label="Key signature"
-          id="score-key-sig"
-        >
-          {KEY_OPTIONS.map(([label, val]) => (
-            <option key={label} value={val === null ? "auto" : String(val)}>
-              {label}
-            </option>
-          ))}
-        </select>
-
-        {/* Theme */}
-        <select
-          value={theme}
-          onChange={(e) => setTheme(e.target.value as ScoreTheme)}
-          className="notator-piano-roll-select"
-          aria-label="Score visual theme"
-          id="score-theme-select"
-        >
-          <option value="atari">Atari ST (B/W)</option>
-          <option value="paper">Sheet Paper</option>
-          <option value="blueprint">Notator Blue</option>
-        </select>
-
-        {/* Zoom */}
-        <div className="flex items-center gap-1 rounded border border-notator-border bg-notator-bg px-1.5 py-0.5">
-          <button
-            type="button"
-            onClick={() => setZoom((z) => Math.max(0.6, +(z - 0.15).toFixed(2)))}
-            className="px-1 hover:text-notator-accent"
-            aria-label="Zoom out"
-          >
-            −
-          </button>
-          <span className="w-9 text-center tabular-nums">
-            {Math.round(zoom * 100)}%
+        {/* Row 1: Title, Track, Transport & Close */}
+        <div className="flex items-center gap-1.5">
+          <span className="shrink-0 font-bold tracking-wider text-notator-accent">
+            𝄞 SCORE
           </span>
+
+          <select
+            value={selectedTrackIndex}
+            onChange={(e) => onSelectTrack(Number(e.target.value))}
+            className="notator-piano-roll-select min-w-0 max-w-[135px] truncate sm:max-w-none"
+            aria-label="Active score track"
+            id="score-track-select"
+          >
+            {tracks.map((t, i) => (
+              <option key={t.slot} value={i}>
+                T{t.trackIndex + 1}: {t.name || `Track ${t.trackIndex + 1}`}
+              </option>
+            ))}
+          </select>
+
           <button
             type="button"
-            onClick={() => setZoom((z) => Math.min(1.8, +(z + 0.15).toFixed(2)))}
-            className="px-1 hover:text-notator-accent"
-            aria-label="Zoom in"
+            aria-pressed={mobileToolsOpen}
+            onClick={() => setMobileToolsOpen((v) => !v)}
+            className={`notator-btn shrink-0 rounded px-2 py-0.5 text-[9px] md:hidden ${
+              mobileToolsOpen
+                ? "border-notator-accent bg-notator-highlight text-white"
+                : "border-notator-border bg-notator-bg text-notator-text-muted"
+            }`}
+            id="btn-mobile-score-tools"
           >
-            +
+            ✎ Tools
           </button>
+
+          <div className="flex-1" />
+
+          <div className="flex shrink-0 items-center gap-1">
+            <button
+              type="button"
+              onClick={onStop}
+              className="notator-btn rounded border-notator-border bg-notator-bg px-2 py-0.5 text-[9px] text-notator-red hover:border-notator-red"
+            >
+              STOP
+            </button>
+            <button
+              type="button"
+              onClick={onStart}
+              className="notator-btn rounded border-notator-border bg-notator-bg px-2 py-0.5 text-[9px] text-notator-green hover:border-notator-green"
+            >
+              START
+            </button>
+            <button
+              type="button"
+              onClick={onCont}
+              className="notator-btn hidden rounded border-notator-border bg-notator-bg px-2 py-0.5 text-[9px] text-notator-accent hover:border-notator-accent sm:inline-block"
+            >
+              {isPlaying ? "PAUSE" : "CONT"}
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className="notator-btn rounded border-notator-red/70 bg-notator-red/15 px-2.5 py-0.5 text-[9px] text-notator-red hover:bg-notator-red hover:text-white"
+              id="btn-close-score-editor"
+            >
+              ✕ CLOSE
+            </button>
+          </div>
         </div>
 
-        <button
-          type="button"
-          aria-pressed={showEventSplit}
-          onClick={() => setShowEventSplit((v) => !v)}
-          className={`notator-btn rounded px-2 py-0.5 text-[9px] ${
-            showEventSplit
-              ? "border-notator-accent bg-notator-accent/20 text-notator-accent"
-              : "border-notator-border bg-notator-bg text-notator-text-dim"
-          }`}
-          title="Show Notator split Event List above score"
-        >
-          SPLIT EVENTS
-        </button>
+        {/* Row 2: Single-row horizontally scrollable view/engraving controls */}
+        <div className="flex flex-nowrap items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+          <SegmentedControl
+            ariaLabel="Score scope"
+            value={scope}
+            onChange={setScope}
+            options={[
+              { value: "single", label: "Single" },
+              { value: "full", label: "Full Score" },
+            ]}
+          />
 
-        <button
-          type="button"
-          aria-pressed={catchPlayhead}
-          onClick={() => setCatchPlayhead((v) => !v)}
-          className={`notator-btn rounded px-2 py-0.5 text-[9px] ${
-            catchPlayhead
-              ? "border-notator-accent bg-notator-accent/20 text-notator-accent"
-              : "border-notator-border bg-notator-bg text-notator-text-dim"
-          }`}
-        >
-          CATCH
-        </button>
+          <select
+            value={staffMode}
+            onChange={(e) => setStaffMode(e.target.value as StaffMode)}
+            className="notator-piano-roll-select shrink-0"
+            aria-label="Staff clef mode"
+            id="score-staff-mode"
+          >
+            <option value="auto">Staff: Auto</option>
+            <option value="grand">Grand (Piano)</option>
+            <option value="treble">Treble Clef</option>
+            <option value="bass">Bass Clef</option>
+            <option value="drums">Percussion</option>
+          </select>
 
-        <div className="flex-1" />
+          <select
+            value={displayQuantize}
+            onChange={(e) => setDisplayQuantize(Number(e.target.value))}
+            className="notator-piano-roll-select shrink-0"
+            aria-label="Display quantize"
+            id="score-display-quantize"
+          >
+            <option value={192}>Q 1/4</option>
+            <option value={96}>Q 1/8</option>
+            <option value={64}>Q 1/12</option>
+            <option value={48}>Q 1/16</option>
+            <option value={32}>Q 1/24</option>
+            <option value={24}>Q 1/32</option>
+          </select>
 
-        {/* Transport & Export */}
-        <div className="flex items-center gap-1">
+          <select
+            value={keyFifths === null ? "auto" : String(keyFifths)}
+            onChange={(e) =>
+              setKeyFifths(
+                e.target.value === "auto" ? null : Number(e.target.value),
+              )
+            }
+            className="notator-piano-roll-select shrink-0"
+            aria-label="Key signature"
+            id="score-key-sig"
+          >
+            {KEY_OPTIONS.map(([label, val]) => (
+              <option key={label} value={val === null ? "auto" : String(val)}>
+                {label}
+              </option>
+            ))}
+          </select>
+
+          <select
+            value={theme}
+            onChange={(e) => setTheme(e.target.value as ScoreTheme)}
+            className="notator-piano-roll-select shrink-0"
+            aria-label="Score visual theme"
+            id="score-theme-select"
+          >
+            <option value="atari">Atari ST (B/W)</option>
+            <option value="paper">Sheet Paper</option>
+            <option value="blueprint">Notator Blue</option>
+          </select>
+
+          <div className="flex shrink-0 items-center gap-1 rounded border border-notator-border bg-notator-bg px-1.5 py-0.5">
+            <button
+              type="button"
+              onClick={() =>
+                setZoom((z) => Math.max(0.6, +(z - 0.15).toFixed(2)))
+              }
+              className="px-1 hover:text-notator-accent"
+              aria-label="Zoom out"
+            >
+              −
+            </button>
+            <span className="w-8 text-center tabular-nums">
+              {Math.round(zoom * 100)}%
+            </span>
+            <button
+              type="button"
+              onClick={() =>
+                setZoom((z) => Math.min(1.8, +(z + 0.15).toFixed(2)))
+              }
+              className="px-1 hover:text-notator-accent"
+              aria-label="Zoom in"
+            >
+              +
+            </button>
+          </div>
+
           <button
             type="button"
-            onClick={onStop}
-            className="notator-btn rounded border-notator-border bg-notator-bg px-2 py-0.5 text-[9px] text-notator-red hover:border-notator-red"
+            aria-pressed={showEventSplit}
+            onClick={() => setShowEventSplit((v) => !v)}
+            className={`notator-btn shrink-0 whitespace-nowrap rounded px-2 py-0.5 text-[9px] ${
+              showEventSplit
+                ? "border-notator-accent bg-notator-accent/20 text-notator-accent"
+                : "border-notator-border bg-notator-bg text-notator-text-dim"
+            }`}
+            title="Show Notator split Event List above score"
           >
-            STOP
+            SPLIT EVENTS
           </button>
+
           <button
             type="button"
-            onClick={onStart}
-            className="notator-btn rounded border-notator-border bg-notator-bg px-2 py-0.5 text-[9px] text-notator-green hover:border-notator-green"
+            aria-pressed={catchPlayhead}
+            onClick={() => setCatchPlayhead((v) => !v)}
+            className={`notator-btn shrink-0 whitespace-nowrap rounded px-2 py-0.5 text-[9px] ${
+              catchPlayhead
+                ? "border-notator-accent bg-notator-accent/20 text-notator-accent"
+                : "border-notator-border bg-notator-bg text-notator-text-dim"
+            }`}
           >
-            START
+            CATCH
           </button>
-          <button
-            type="button"
-            onClick={onCont}
-            className="notator-btn rounded border-notator-border bg-notator-bg px-2 py-0.5 text-[9px] text-notator-accent hover:border-notator-accent"
-          >
-            {isPlaying ? "PAUSE" : "CONT"}
-          </button>
+
           <button
             type="button"
             onClick={handleExportSvg}
-            className="notator-btn rounded border-notator-border bg-notator-bg px-2 py-0.5 text-[9px] text-notator-text-muted hover:border-notator-accent hover:text-white"
+            className="notator-btn shrink-0 rounded border-notator-border bg-notator-bg px-2 py-0.5 text-[9px] text-notator-text-muted hover:border-notator-accent hover:text-white"
             id="btn-export-score-svg"
           >
             SVG
@@ -612,29 +622,25 @@ export function ScoreEditorModal({
           <button
             type="button"
             onClick={handlePrint}
-            className="notator-btn rounded border-notator-border bg-notator-bg px-2 py-0.5 text-[9px] text-notator-text-muted hover:border-notator-accent hover:text-white"
+            className="notator-btn shrink-0 rounded border-notator-border bg-notator-bg px-2 py-0.5 text-[9px] text-notator-text-muted hover:border-notator-accent hover:text-white"
           >
             PRINT
-          </button>
-          <button
-            type="button"
-            onClick={onClose}
-            className="notator-btn rounded border-notator-red/70 bg-notator-red/15 px-2.5 py-0.5 text-[9px] text-notator-red hover:bg-notator-red hover:text-white"
-            id="btn-close-score-editor"
-          >
-            ✕ CLOSE
           </button>
         </div>
       </div>
 
-      {/* Main Split Body: Left Symbol Palette + Right Score Canvas */}
-      <div className="flex min-h-0 flex-1 overflow-hidden">
-        {/* Classic Notator SL 3.21 Left Partbox / Symbol Palette */}
-        <aside className="flex w-40 flex-shrink-0 flex-col gap-2 overflow-y-auto border-r border-notator-border-bright bg-notator-panel p-2">
+      {/* Main Split Body: Desktop Left Palette / Mobile Collapsible Bottom Dock + Full-Width Score Canvas */}
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden md:flex-row">
+        {/* Classic Notator SL 3.21 Left Partbox / Symbol Palette (desktop sidebar; mobile collapsible drawer) */}
+        <aside
+          className={`${
+            mobileToolsOpen ? "flex max-h-48 border-b" : "hidden"
+          } w-full flex-shrink-0 flex-col gap-2 overflow-y-auto border-notator-border-bright bg-notator-panel p-2 md:flex md:max-h-none md:w-40 md:border-r md:border-b-0`}
+        >
           <div className="text-[9px] font-bold uppercase tracking-wider text-notator-text-dim">
             Pointer
           </div>
-          <div className="grid grid-cols-1 gap-1">
+          <div className="grid grid-cols-2 gap-1 md:grid-cols-1">
             {toolBtn("select", "↖", "Select / Seek")}
             {toolBtn("erase", "✕", "Erase Note/Sym")}
           </div>
@@ -642,7 +648,7 @@ export function ScoreEditorModal({
           <div className="border-t border-notator-border pt-2 text-[9px] font-bold uppercase tracking-wider text-notator-text-dim">
             Insert Notes
           </div>
-          <div className="grid grid-cols-1 gap-1">
+          <div className="grid grid-cols-2 gap-1 md:grid-cols-1">
             {toolBtn("note-whole", "o", "Whole (1/1)")}
             {toolBtn("note-half", "d", "Half (1/2)")}
             {toolBtn("note-quarter", "♩", "Quarter (1/4)")}
@@ -653,7 +659,7 @@ export function ScoreEditorModal({
               type="button"
               aria-pressed={dottedNote}
               onClick={() => setDottedNote((v) => !v)}
-              className={`rounded border px-2 py-1 text-[10px] font-bold ${
+              className={`col-span-2 rounded border px-2 py-1 text-[10px] font-bold md:col-span-1 ${
                 dottedNote
                   ? "border-notator-amber bg-notator-amber/20 text-notator-amber"
                   : "border-notator-border bg-notator-bg text-notator-text-dim"
@@ -666,13 +672,13 @@ export function ScoreEditorModal({
           <div className="border-t border-notator-border pt-2 text-[9px] font-bold uppercase tracking-wider text-notator-text-dim">
             Score Symbols
           </div>
-          <div className="grid grid-cols-1 gap-1">
+          <div className="grid grid-cols-2 gap-1 md:grid-cols-1">
             {toolBtn("sym-text", "T", "TEXT")}
             {toolBtn("sym-lyrics", "L", "LYRICS")}
             {toolBtn("sym-chord", "C", "CHORD")}
             {toolBtn("sym-dynamics", "f", `DYN (${DYNAMICS_LIST[dynamicLevel]})`)}
             {activeTool === "sym-dynamics" && (
-              <div className="grid grid-cols-4 gap-0.5 pt-0.5">
+              <div className="col-span-2 grid grid-cols-4 gap-0.5 pt-0.5 md:col-span-1">
                 {DYNAMICS_LIST.map((lbl, idx) => (
                   <button
                     key={lbl}
@@ -768,17 +774,17 @@ export function ScoreEditorModal({
           </div>
 
           {/* Bottom hint strip */}
-          <div className="flex items-center justify-between border-t border-notator-border bg-notator-surface px-3 py-1 text-[10px] text-notator-text-dim">
-            <span>
+          <div className="safe-pb flex items-center justify-between gap-3 border-t border-notator-border bg-notator-surface px-3 py-1.5 text-[10px] text-notator-text-dim">
+            <span className="min-w-0 truncate">
               {activeTool === "select"
-                ? "Click staff to seek · Click any notehead to audition"
+                ? "Click staff to seek · Click notehead to audition"
                 : activeTool === "erase"
-                  ? "Click any notehead or score symbol to delete it"
+                  ? "Click any notehead or symbol to erase"
                   : activeTool.startsWith("note-")
-                    ? "Click on the staff to insert a note at that pitch & beat"
-                    : "Click on the staff to place the selected score symbol"}
+                    ? "Tap staff to insert note at pitch & beat"
+                    : "Tap staff to place score symbol"}
             </span>
-            <span className="tabular-nums text-notator-text-muted">
+            <span className="shrink-0 whitespace-nowrap tabular-nums text-notator-text-muted">
               Pos: {formatNotatorPos(currentTick, signatures).compact}
             </span>
           </div>

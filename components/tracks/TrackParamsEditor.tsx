@@ -11,6 +11,7 @@ import { useState, useEffect } from "react";
 import type { TrackParams } from "@/lib/son-parser/types";
 import { delayTicksToTenthsMs } from "@/lib/son-parser/wasm-adapter";
 import { midiNoteName, portLetter } from "@/lib/notator/format";
+import { CommitNumberInput } from "@/components/ui/CommitInput";
 
 interface TrackParamsEditorProps {
   params: TrackParams;
@@ -87,46 +88,6 @@ const GROOVES = [
 const selectClass =
   "rounded border border-notator-border bg-notator-bg px-1 py-0.5 text-[10px] text-notator-text disabled:opacity-40";
 
-function Num({
-  id,
-  value,
-  min,
-  max,
-  disabled,
-  onCommit,
-}: {
-  id: string;
-  value: number;
-  min: number;
-  max: number;
-  disabled?: boolean;
-  onCommit: (v: number) => void;
-}) {
-  const [draft, setDraft] = useState<string | null>(null);
-  return (
-    <input
-      id={id}
-      type="number"
-      className="w-14 rounded border border-notator-border bg-notator-bg px-1 py-0.5 text-right text-[10px] tabular-nums text-notator-text disabled:opacity-40"
-      value={draft ?? value}
-      min={min}
-      max={max}
-      disabled={disabled}
-      onChange={(e) => setDraft(e.target.value)}
-      onBlur={() => {
-        if (draft === null) return;
-        const v = Math.max(min, Math.min(max, Math.round(Number(draft))));
-        setDraft(null);
-        if (Number.isFinite(v) && v !== value) onCommit(v);
-      }}
-      onKeyDown={(e) => {
-        if (e.key === "Enter") (e.target as HTMLInputElement).blur();
-        e.stopPropagation();
-      }}
-    />
-  );
-}
-
 export function TrackParamsEditor({
   params,
   loopBeats,
@@ -175,8 +136,8 @@ export function TrackParamsEditor({
   const groove = params.groove > 127 ? params.groove - 256 : params.groove;
 
   const row = (label: string, control: React.ReactNode) => (
-    <div className="flex items-center justify-between border-t border-notator-border/40 px-2.5 py-1 text-[10px]">
-      <span className="text-notator-text-dim">{label}</span>
+    <div className="flex items-center justify-between border-t border-notator-border/40 px-2.5 py-0.5 text-[10px]">
+      <span className="truncate text-notator-text-dim">{label}</span>
       {control}
     </div>
   );
@@ -218,7 +179,7 @@ export function TrackParamsEditor({
 
       {row(
         "CH (0 = *)",
-        <Num
+        <CommitNumberInput
           id="param-channel"
           value={params.channel}
           min={0}
@@ -293,7 +254,7 @@ export function TrackParamsEditor({
 
       {row(
         "TRANSPOS",
-        <Num
+        <CommitNumberInput
           id="param-transpose"
           value={params.transpose}
           min={-96}
@@ -305,7 +266,7 @@ export function TrackParamsEditor({
 
       {row(
         "VELOCITY",
-        <Num
+        <CommitNumberInput
           id="param-velocity"
           value={params.velocity}
           min={-127}
@@ -342,7 +303,7 @@ export function TrackParamsEditor({
               {delayMsLabel}
             </span>
           )}
-          <Num
+          <CommitNumberInput
             id="param-delay"
             value={params.delay}
             min={-768}
@@ -355,7 +316,7 @@ export function TrackParamsEditor({
 
       {row(
         "LOOP (Q)",
-        <Num
+        <CommitNumberInput
           id="param-loop"
           value={loopBeats}
           min={0}
@@ -367,7 +328,7 @@ export function TrackParamsEditor({
 
       {row(
         `LOW (${params.lowestNote ? midiNoteName(params.lowestNote) : "---"})`,
-        <Num
+        <CommitNumberInput
           id="param-lowest"
           value={params.lowestNote ?? 0}
           min={0}
@@ -379,7 +340,7 @@ export function TrackParamsEditor({
 
       {row(
         `HIGH (${params.highestNote && params.highestNote < 127 ? midiNoteName(params.highestNote) : "---"})`,
-        <Num
+        <CommitNumberInput
           id="param-highest"
           value={params.highestNote ?? 127}
           min={0}

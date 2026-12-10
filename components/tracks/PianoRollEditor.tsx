@@ -1646,7 +1646,13 @@ export function PianoRollEditor({
   // RENDER
   // ═══════════════════════════════════════════════════════════════════
   return (
-    <div className="notator-piano-roll-overlay" id="piano-roll-editor">
+    <div
+      className="notator-piano-roll-overlay"
+      role="dialog"
+      aria-modal="true"
+      aria-label={`Piano Roll Editor — ${track.name || `Track ${trackIndex + 1}`}`}
+      id="piano-roll-editor"
+    >
       {/* ─── TOOLBAR ──────────────────────────────────────────────── */}
       <div className="notator-piano-roll-toolbar">
         <div className="flex items-center gap-3">

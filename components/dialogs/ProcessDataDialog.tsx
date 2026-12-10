@@ -9,6 +9,7 @@ import type {
   Track,
 } from "@/lib/son-parser/types";
 import { NativeDialog } from "@/components/ui/NativeDialog";
+import { SegmentedControl } from "@/components/ui/SegmentedControl";
 
 interface ProcessDataDialogProps {
   open: boolean;
@@ -181,31 +182,16 @@ export function ProcessDataDialog({
       }
     >
       {/* Tabs */}
-      <div className="mb-3 flex gap-1 border-b border-notator-border pb-2">
-        <button
-          type="button"
-          aria-pressed={tab === "data"}
-          onClick={() => setTab("data")}
-          className={`notator-btn rounded px-3 py-1 text-[10px] ${
-            tab === "data"
-              ? "border-notator-accent bg-notator-highlight text-white"
-              : "border-notator-border bg-notator-bg text-notator-text-dim"
-          }`}
-        >
-          Process Data
-        </button>
-        <button
-          type="button"
-          aria-pressed={tab === "attrs"}
-          onClick={() => setTab("attrs")}
-          className={`notator-btn rounded px-3 py-1 text-[10px] ${
-            tab === "attrs"
-              ? "border-notator-accent bg-notator-highlight text-white"
-              : "border-notator-border bg-notator-bg text-notator-text-dim"
-          }`}
-        >
-          Process Note Attributes
-        </button>
+      <div className="mb-3 border-b border-notator-border pb-2">
+        <SegmentedControl
+          ariaLabel="Process track mode"
+          value={tab}
+          onChange={setTab}
+          options={[
+            { value: "data", label: "Process Data" },
+            { value: "attrs", label: "Process Note Attributes" },
+          ]}
+        />
       </div>
 
       {tab === "data" ? (

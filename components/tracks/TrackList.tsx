@@ -3,6 +3,7 @@
 import { useState, useRef, useEffect, useMemo, memo } from "react";
 import type { Track } from "@/lib/son-parser/types";
 import { midiNoteName, portLetter } from "@/lib/notator/format";
+import { SegmentedControl } from "@/components/ui/SegmentedControl";
 
 /** Notator SL track name limit: 8 ASCII characters */
 const MAX_TRACK_NAME_LENGTH = 8;
@@ -222,46 +223,30 @@ export function TrackList({
   return (
     <div className="flex h-full flex-col gap-1.5 font-mono select-none">
       {/* Compact view controls bar */}
-      <div className="flex items-center justify-between gap-2 text-[9px] text-notator-text-dim px-0.5">
-        <div className="flex items-center gap-1.5">
-          <span>
-            Drag tracks to move, swap, or merge · Right-click for track menu
+      <div className="flex items-center justify-between gap-2 px-0.5 text-[9px] text-notator-text-dim">
+        <span className="min-w-0 truncate">
+          <span className="hidden sm:inline">
+            Drag tracks to move/swap/merge · Right-click for menu
           </span>
-        </div>
-        <div className="flex items-center gap-1.5">
+          <span className="sm:hidden">Tap slot to add · ⋮ for menu</span>
+        </span>
+        <div className="flex shrink-0 items-center gap-1.5">
           {tracks32Enabled && (
-            <div className="flex items-center rounded border border-notator-border bg-notator-bg p-0.5">
-              <button
-                type="button"
-                aria-pressed={bank === 0}
-                onClick={() => setBank(0)}
-                className={`rounded px-1.5 py-0.5 font-bold ${
-                  bank === 0
-                    ? "bg-notator-highlight text-white"
-                    : "text-notator-text-dim hover:text-notator-text"
-                }`}
-              >
-                1–16
-              </button>
-              <button
-                type="button"
-                aria-pressed={bank === 1}
-                onClick={() => setBank(1)}
-                className={`rounded px-1.5 py-0.5 font-bold ${
-                  bank === 1
-                    ? "bg-notator-highlight text-white"
-                    : "text-notator-text-dim hover:text-notator-text"
-                }`}
-              >
-                17–32
-              </button>
-            </div>
+            <SegmentedControl
+              ariaLabel="Track bank"
+              value={String(bank) as "0" | "1"}
+              onChange={(v) => setBank(v === "1" ? 1 : 0)}
+              options={[
+                { value: "0", label: "1–16" },
+                { value: "1", label: "17–32" },
+              ]}
+            />
           )}
           <button
             type="button"
             aria-pressed={showAllSlots}
             onClick={() => setShowAllSlots((v) => !v)}
-            className="rounded border border-notator-border bg-notator-bg px-1.5 py-0.5 font-bold text-notator-text-muted hover:border-notator-accent hover:text-notator-text"
+            className="shrink-0 whitespace-nowrap rounded border border-notator-border bg-notator-bg px-2 py-0.5 font-bold text-notator-text-muted hover:border-notator-accent hover:text-notator-text"
             id="btn-toggle-empty-slots"
           >
             {showAllSlots ? "16 Slots" : "Used Only"}
@@ -270,29 +255,29 @@ export function TrackList({
       </div>
 
       {/* Classic 16-Slot Track Grid */}
-      <div className="flex-1 overflow-y-auto rounded border border-notator-border-bright bg-notator-surface/40">
+      <div className="min-h-0 flex-1 overflow-y-auto overflow-x-auto rounded border border-notator-border-bright bg-notator-surface/40">
         <table className="w-full border-collapse font-mono">
           <thead className="sticky top-0 z-10">
             <tr className="border-b border-notator-border-bright bg-notator-surface-active text-[9px] font-bold uppercase tracking-wider text-notator-text-muted">
               <th className="w-7 border-r border-notator-border/50 px-1 py-1 text-center">
                 #
               </th>
-              <th className="w-8 border-r border-notator-border/50 px-1 py-1 text-center">
+              <th className="w-7 border-r border-notator-border/50 px-1 py-1 text-center">
                 St
               </th>
               <th className="border-r border-notator-border/50 px-2 py-1 text-left">
                 Track
               </th>
-              <th className="hidden border-r border-notator-border/50 px-2 py-1 text-left md:table-cell">
+              <th className="hidden border-r border-notator-border/50 px-2 py-1 text-left xl:table-cell">
                 Instrument
               </th>
-              <th className="w-14 border-r border-notator-border/50 px-1 py-1 text-center">
+              <th className="w-12 border-r border-notator-border/50 px-1 py-1 text-center">
                 CH
               </th>
               <th className="hidden w-12 border-r border-notator-border/50 px-1.5 py-1 text-right sm:table-cell">
                 Notes
               </th>
-              <th className="hidden w-20 border-r border-notator-border/50 px-1.5 py-1 text-center lg:table-cell">
+              <th className="hidden w-20 border-r border-notator-border/50 px-1.5 py-1 text-center 2xl:table-cell">
                 Range
               </th>
               <th className="w-7 border-r border-notator-border/50 px-0.5 py-1 text-center">
@@ -507,7 +492,7 @@ export function TrackList({
                   </td>
 
                   {/* Instrument Name / Type */}
-                  <td className="hidden max-w-[110px] truncate border-r border-notator-border/40 px-2 py-1.5 text-[10px] text-notator-text-muted md:table-cell">
+                  <td className="hidden max-w-[110px] truncate border-r border-notator-border/40 px-2 py-1.5 text-[10px] text-notator-text-muted xl:table-cell">
                     {isDrums ? (
                       <span className="font-bold text-notator-amber">
                         {instName || "DRUMS"}
@@ -542,7 +527,7 @@ export function TrackList({
                   </td>
 
                   {/* Pitch range */}
-                  <td className="hidden border-r border-notator-border/40 px-1.5 py-1.5 text-center text-[10px] text-notator-text-dim lg:table-cell">
+                  <td className="hidden border-r border-notator-border/40 px-1.5 py-1.5 text-center text-[10px] text-notator-text-dim 2xl:table-cell">
                     {noteOnCount > 0 && !isDrums
                       ? `${midiNoteName(minNote)}-${midiNoteName(maxNote)}`
                       : ""}

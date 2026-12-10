@@ -368,6 +368,8 @@ body {
   font-family: var(--font-mono);
   font-size: 10px;
   padding: 2px 6px;
+  white-space: nowrap;
+  flex-shrink: 0;
   background: var(--color-notator-bg);
   color: var(--color-notator-text);
   border: 1px solid var(--color-notator-border);
@@ -911,8 +913,8 @@ dialog.notator-native-dialog {
     4px 4px 0 rgba(0, 0, 0, 0.55),
     inset 0 0 0 1px var(--color-notator-border);
   font-family: var(--font-mono);
-  max-width: 94vw;
-  max-height: 90vh;
+  max-width: 95vw;
+  max-height: 92dvh;
   overflow: hidden;
 }
 
@@ -924,6 +926,50 @@ dialog.notator-native-dialog::backdrop {
   background: rgba(4, 6, 24, 0.72);
   backdrop-filter: blur(2px);
   overscroll-behavior: contain;
+}
+
+/* ═══ Responsive & Form-Factor Adaptation (Modern Web Guidance) ═══ */
+
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+h1,
+h2,
+h3 {
+  text-wrap: balance;
+}
+
+html {
+  scroll-padding-bottom: calc(3rem + env(safe-area-inset-bottom, 0px));
+}
+
+.safe-pb {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+/* Touch screens: comfortably sized hit areas without breaking dense desktop tables */
+@media (pointer: coarse) {
+  .notator-menu-trigger {
+    min-height: 36px;
+    padding: 4px 12px;
+  }
+
+  .notator-menu-item {
+    min-height: 40px;
+    padding: 6px 14px;
+  }
+
+  .notator-dialog-close {
+    width: 32px;
+    height: 32px;
+    font-size: 13px;
+  }
 }
 
 /* ═══ Drag-and-Drop Feedback ═══ */

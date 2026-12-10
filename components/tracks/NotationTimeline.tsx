@@ -4,6 +4,7 @@ import { useState, useRef, useEffect, useCallback, useMemo } from "react";
 import type { SignatureChange, Track } from "@/lib/son-parser/types";
 import type { StaffMode } from "@/lib/score/engraver";
 import { ScoreView, type ScoreTheme } from "@/components/score/ScoreView";
+import { SegmentedControl } from "@/components/ui/SegmentedControl";
 
 interface NotationTimelineProps {
   tracks: Track[];
@@ -229,37 +230,17 @@ export function NotationTimeline({
   return (
     <div className="flex flex-col font-mono" id="docked-score-panel">
       {/* Compact Header Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-notator-border bg-notator-surface px-2.5 py-1 text-[10px]">
-        <div className="flex items-center gap-2">
-          {/* Score vs Matrix tabs */}
-          <div className="flex rounded border border-notator-border bg-notator-bg p-0.5 text-[9px]">
-            <button
-              type="button"
-              aria-pressed={viewMode === "score"}
-              onClick={() => setViewMode("score")}
-              className={`rounded px-2 py-0.5 font-bold ${
-                viewMode === "score"
-                  ? "bg-notator-highlight text-white"
-                  : "text-notator-text-dim hover:text-notator-text"
-              }`}
-              id="tab-docked-score"
-            >
-              𝄞 Score
-            </button>
-            <button
-              type="button"
-              aria-pressed={viewMode === "matrix"}
-              onClick={() => setViewMode("matrix")}
-              className={`rounded px-2 py-0.5 font-bold ${
-                viewMode === "matrix"
-                  ? "bg-notator-highlight text-white"
-                  : "text-notator-text-dim hover:text-notator-text"
-              }`}
-              id="tab-docked-matrix"
-            >
-              ▤ Matrix
-            </button>
-          </div>
+      <div className="flex flex-wrap items-center justify-between gap-1.5 border-b border-notator-border bg-notator-surface px-2.5 py-1 text-[10px]">
+        <div className="flex min-w-0 items-center gap-2">
+          <SegmentedControl
+            ariaLabel="Bottom panel view"
+            value={viewMode}
+            onChange={setViewMode}
+            options={[
+              { value: "score", label: "𝄞 Score", id: "tab-docked-score" },
+              { value: "matrix", label: "▤ Matrix", id: "tab-docked-matrix" },
+            ]}
+          />
 
           <span className="truncate text-notator-text-muted">
             {selectedTrack
@@ -268,7 +249,7 @@ export function NotationTimeline({
           </span>
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-1.5">
           {viewMode === "score" && (
             <>
               <select
@@ -295,23 +276,25 @@ export function NotationTimeline({
                 <option value={48}>1/16</option>
                 <option value={24}>1/32</option>
               </select>
-              <select
-                value={scoreTheme}
-                onChange={(e) => setScoreTheme(e.target.value as ScoreTheme)}
-                className="notator-piano-roll-select"
-                aria-label="Docked score theme"
-              >
-                <option value="blueprint">Blue</option>
-                <option value="atari">Atari B/W</option>
-                <option value="paper">Paper</option>
-              </select>
+              <span className="hidden shrink-0 sm:inline-flex">
+                <select
+                  value={scoreTheme}
+                  onChange={(e) => setScoreTheme(e.target.value as ScoreTheme)}
+                  className="notator-piano-roll-select"
+                  aria-label="Docked score theme"
+                >
+                  <option value="blueprint">Blue</option>
+                  <option value="atari">Atari B/W</option>
+                  <option value="paper">Paper</option>
+                </select>
+              </span>
             </>
           )}
           {onOpenFullScore && (
             <button
               type="button"
               onClick={onOpenFullScore}
-              className="notator-btn rounded border-notator-accent bg-notator-accent/15 px-2 py-0.5 text-[9px] text-notator-accent hover:bg-notator-accent hover:text-white"
+              className="notator-btn shrink-0 whitespace-nowrap rounded border-notator-accent bg-notator-accent/15 px-2 py-0.5 text-[9px] text-notator-accent hover:bg-notator-accent hover:text-white"
               id="btn-expand-full-score"
             >
               ⤢ Full Score

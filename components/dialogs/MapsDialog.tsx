@@ -3,6 +3,7 @@
 import { useState, useRef, useEffect, useCallback } from "react";
 import type { DrumMapData } from "@/lib/son-parser/types";
 import { NativeDialog } from "@/components/ui/NativeDialog";
+import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import { midiNoteName } from "@/lib/notator/format";
 
 interface MapsDialogProps {
@@ -160,31 +161,16 @@ export function MapsDialog({
       }
     >
       {/* Tabs */}
-      <div className="mb-3 flex gap-1 border-b border-notator-border pb-2">
-        <button
-          type="button"
-          aria-pressed={tab === "universal"}
-          onClick={() => setTab("universal")}
-          className={`notator-btn rounded px-3 py-1 text-[10px] ${
-            tab === "universal"
-              ? "border-notator-accent bg-notator-highlight text-white"
-              : "border-notator-border bg-notator-bg text-notator-text-dim"
-          }`}
-        >
-          Universal Maps (0–4)
-        </button>
-        <button
-          type="button"
-          aria-pressed={tab === "drum"}
-          onClick={() => setTab("drum")}
-          className={`notator-btn rounded px-3 py-1 text-[10px] ${
-            tab === "drum"
-              ? "border-notator-accent bg-notator-highlight text-white"
-              : "border-notator-border bg-notator-bg text-notator-text-dim"
-          }`}
-        >
-          Drum Map (Slot 7)
-        </button>
+      <div className="mb-3 border-b border-notator-border pb-2">
+        <SegmentedControl
+          ariaLabel="Map editor type"
+          value={tab}
+          onChange={setTab}
+          options={[
+            { value: "universal", label: "Universal Maps (0–4)" },
+            { value: "drum", label: "Drum Map (Slot 7)" },
+          ]}
+        />
       </div>
 
       {tab === "universal" ? (

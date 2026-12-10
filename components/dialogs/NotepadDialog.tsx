@@ -90,19 +90,19 @@ export function NotepadDialog({
       }
     >
       <div className="space-y-2">
-        <div className="flex items-center justify-between text-[10px] text-notator-text-muted">
-          <label className="flex items-center gap-2 cursor-pointer">
+        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[10px] text-notator-text-muted">
+          <label className="flex cursor-pointer items-center gap-2">
             <input
               type="checkbox"
               checked={autoOpen}
               onChange={(e) => setAutoOpen(e.target.checked)}
             />
             <span>
-              Auto-open on song load (<code className="text-notator-amber">!</code>{" "}
-              prefix on line 1)
+              Auto-open on load (<code className="text-notator-amber">!</code>{" "}
+              on line 1)
             </span>
           </label>
-          <span className="tabular-nums text-notator-text-dim">
+          <span className="shrink-0 whitespace-nowrap tabular-nums text-notator-text-dim">
             {lineCount}/{MAX_LINES} lines · max {MAX_COLS} cols
           </span>
         </div>

@@ -3,11 +3,15 @@
 /**
  * Event list: every event of a track (notes, controllers, program changes,
  * pitch bends, pseudo events), editable field by field like Notator's event
- * editor. Edits go straight to the document through the callbacks.
+ * editor. Built on shared NativeDialog + SegmentedControl + CommitInput.
  */
 
 import { useMemo, useState } from "react";
 import type { EventChange, EventInfo } from "@/lib/son-parser/types";
+import { NativeDialog } from "@/components/ui/NativeDialog";
+import { CommitNumberInput, CommitTextInput } from "@/components/ui/CommitInput";
+import { SegmentedControl } from "@/components/ui/SegmentedControl";
+import { midiNoteName } from "@/lib/notator/format";
 
 interface EventListEditorProps {
   trackName: string;
@@ -39,13 +43,13 @@ export interface NewSymbolInput {
   kind: number;
 }
 
-const FILTERS: { label: string; test: (e: EventInfo) => boolean }[] = [
-  { label: "All", test: () => true },
-  { label: "Notes", test: (e) => e.status === 8 || e.status === 9 },
-  { label: "Control", test: (e) => e.status === 11 },
-  { label: "Program", test: (e) => e.status === 12 },
-  { label: "Pitch / Pressure", test: (e) => [10, 13, 14].includes(e.status) },
-  { label: "Other", test: (e) => e.status < 8 || e.status === 15 },
+const FILTERS: { key: string; label: string; test: (e: EventInfo) => boolean }[] = [
+  { key: "0", label: "All", test: () => true },
+  { key: "1", label: "Notes", test: (e) => e.status === 8 || e.status === 9 },
+  { key: "2", label: "Control", test: (e) => e.status === 11 },
+  { key: "3", label: "Program", test: (e) => e.status === 12 },
+  { key: "4", label: "Pitch / Press", test: (e) => [10, 13, 14].includes(e.status) },
+  { key: "5", label: "Other", test: (e) => e.status < 8 || e.status === 15 },
 ];
 
 const INSERTABLE = [
@@ -56,8 +60,6 @@ const INSERTABLE = [
   { status: 10, label: "Poly Pressure" },
 ];
 
-/** Score symbols that can be created without the score, as in Notator's
- *  event list. Slurs and lines get a one-bar length. */
 const SYMBOLS: {
   label: string;
   subtype: number;
@@ -85,100 +87,9 @@ const SYMBOLS: {
   },
   { label: "Repeat Bar", subtype: 68, value: 1 },
 ];
-/** Subtypes whose text is edited in the INFO column. */
+
 const TEXT_SUBTYPES = [59, 60, 61];
-
-/** A text field that commits on blur or Enter. */
-function TextCell({
-  value,
-  onCommit,
-}: {
-  value: string;
-  onCommit: (v: string) => void;
-}) {
-  const [draft, setDraft] = useState<string | null>(null);
-  const commit = () => {
-    if (draft === null) return;
-    setDraft(null);
-    if (draft !== value) onCommit(draft);
-  };
-  return (
-    <input
-      type="text"
-      maxLength={80}
-      className="w-full min-w-[120px] rounded border border-notator-border bg-notator-bg px-1 py-0.5 text-notator-text"
-      value={draft ?? value}
-      onChange={(e) => setDraft(e.target.value)}
-      onBlur={commit}
-      onKeyDown={(e) => {
-        if (e.key === "Enter") (e.target as HTMLInputElement).blur();
-        e.stopPropagation();
-      }}
-    />
-  );
-}
-
 const PAGE = 200;
-const NOTE_NAMES = [
-  "C",
-  "C#",
-  "D",
-  "D#",
-  "E",
-  "F",
-  "F#",
-  "G",
-  "G#",
-  "A",
-  "A#",
-  "B",
-];
-
-function noteName(n: number): string {
-  return `${NOTE_NAMES[n % 12]}${Math.floor(n / 12) - 1}`;
-}
-
-/** A number field that commits on blur or Enter. */
-function NumCell({
-  value,
-  min,
-  max,
-  disabled,
-  onCommit,
-  width = 44,
-}: {
-  value: number;
-  min: number;
-  max: number;
-  disabled?: boolean;
-  onCommit: (v: number) => void;
-  width?: number;
-}) {
-  const [draft, setDraft] = useState<string | null>(null);
-  const commit = () => {
-    if (draft === null) return;
-    const v = Math.max(min, Math.min(max, Math.round(Number(draft))));
-    setDraft(null);
-    if (Number.isFinite(v) && v !== value) onCommit(v);
-  };
-  return (
-    <input
-      type="number"
-      className="rounded border border-notator-border bg-notator-bg px-1 py-0.5 text-right tabular-nums text-notator-text disabled:opacity-40"
-      style={{ width }}
-      value={draft ?? value}
-      min={min}
-      max={max}
-      disabled={disabled}
-      onChange={(e) => setDraft(e.target.value)}
-      onBlur={commit}
-      onKeyDown={(e) => {
-        if (e.key === "Enter") (e.target as HTMLInputElement).blur();
-        e.stopPropagation();
-      }}
-    />
-  );
-}
 
 export function EventListEditor({
   trackName,
@@ -194,11 +105,9 @@ export function EventListEditor({
 }: EventListEditorProps) {
   const [filter, setFilter] = useState(0);
   const [page, setPage] = useState(0);
-  // Negative values select a score symbol (-1 - index into SYMBOLS).
   const [newStatus, setNewStatus] = useState(11);
   const [symbolText, setSymbolText] = useState("");
   const newSymbol = newStatus < 0 ? SYMBOLS[-1 - newStatus] : null;
-  // Notes are pairs of events and are added in the note editor.
   const [newBar, setNewBar] = useState(1);
 
   const shown = useMemo(
@@ -216,180 +125,20 @@ export function EventListEditor({
   };
 
   return (
-    <div
-      className="notator-dialog-overlay"
-      onClick={onClose}
-      id="event-list-overlay"
-    >
-      <div
-        className="notator-channel-map-dialog"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="notator-dialog-titlebar">
-          <span className="flex-1 font-bold tracking-wider">
-            Event List — {trackName} ({events.length} events)
-          </span>
-          <button
-            className="notator-dialog-close"
-            onClick={onClose}
-            id="event-list-close"
-          >
-            ✕
-          </button>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2 border-b border-notator-border px-3 py-2 text-[10px]">
-          {FILTERS.map((f, i) => (
-            <button
-              key={f.label}
-              onClick={() => {
-                setFilter(i);
-                setPage(0);
-              }}
-              className={`notator-btn rounded px-2 py-1 ${
-                i === filter
-                  ? "border-notator-accent bg-notator-accent/20 text-notator-accent"
-                  : "border-notator-border text-notator-text-dim"
-              }`}
-            >
-              {f.label}
-            </button>
-          ))}
-          <span className="ml-auto flex items-center gap-1 text-notator-text-dim">
-            <button
-              className="notator-btn rounded border-notator-border px-2 py-1 disabled:opacity-30"
-              disabled={current === 0}
-              onClick={() => setPage(current - 1)}
-            >
-              ◀
-            </button>
-            {current + 1}/{pages}
-            <button
-              className="notator-btn rounded border-notator-border px-2 py-1 disabled:opacity-30"
-              disabled={current >= pages - 1}
-              onClick={() => setPage(current + 1)}
-            >
-              ▶
-            </button>
-          </span>
-        </div>
-
-        <div className="channel-map-scroll" style={{ maxHeight: "60vh" }}>
-          <table className="w-full text-[10px]" id="event-list-table">
-            <thead>
-              <tr className="text-left text-notator-text-dim">
-                <th className="px-2 py-1">POSITION</th>
-                <th className="px-2 py-1">TICK</th>
-                <th className="px-2 py-1">EVENT</th>
-                <th className="px-2 py-1">CH</th>
-                <th className="px-2 py-1">ONE</th>
-                <th className="px-2 py-1">TWO</th>
-                <th className="px-2 py-1">INFO</th>
-                <th className="px-2 py-1" />
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((e) => (
-                <tr
-                  key={e.index}
-                  className="border-t border-notator-border/40 hover:bg-notator-surface-hover"
-                >
-                  <td className="px-2 py-0.5 tabular-nums text-notator-text-dim">
-                    {position(e.tick)}
-                  </td>
-                  <td className="px-2 py-0.5">
-                    <NumCell
-                      value={e.tick}
-                      min={0}
-                      max={1040000}
-                      width={64}
-                      disabled={!e.editable || e.note}
-                      onCommit={(tick) => onUpdate(e.index, { tick })}
-                    />
-                  </td>
-                  <td className="px-2 py-0.5 font-bold text-notator-accent">
-                    {e.kind}
-                  </td>
-                  <td className="px-2 py-0.5">
-                    <NumCell
-                      value={e.channel + 1}
-                      min={1}
-                      max={16}
-                      width={36}
-                      disabled={!e.editable || e.note || e.status === 7}
-                      onCommit={(v) => onUpdate(e.index, { channel: v - 1 })}
-                    />
-                  </td>
-                  <td className="px-2 py-0.5">
-                    <NumCell
-                      value={e.data1}
-                      min={0}
-                      max={127}
-                      disabled={!e.editable || e.note || e.status === 7}
-                      onCommit={(data1) => onUpdate(e.index, { data1 })}
-                    />
-                  </td>
-                  <td className="px-2 py-0.5">
-                    <NumCell
-                      value={e.data2}
-                      min={e.note ? 1 : 0}
-                      max={127}
-                      disabled={
-                        !e.editable ||
-                        (e.note && (e.status === 8 || e.data2 === 0))
-                      }
-                      onCommit={(data2) => onUpdate(e.index, { data2 })}
-                    />
-                  </td>
-                  <td className="px-2 py-0.5 text-notator-text-dim">
-                    {e.status === 7 && TEXT_SUBTYPES.includes(e.data1) ? (
-                      <TextCell
-                        value={e.text ?? ""}
-                        onCommit={(text) => onSymbolText(e.index, text)}
-                      />
-                    ) : (
-                      (e.text ??
-                      (e.status === 8 || e.status === 9 || e.status === 10
-                        ? noteName(e.data1)
-                        : e.extRecords > 0
-                          ? `+${e.extRecords} records`
-                          : ""))
-                    )}
-                  </td>
-                  <td className="px-2 py-0.5 text-right">
-                    <button
-                      className="text-notator-red disabled:opacity-30"
-                      disabled={e.status === 4 || e.note}
-                      title={
-                        e.note
-                          ? "Notes are edited in the note editor"
-                          : "Delete event"
-                      }
-                      onClick={() => onDelete(e.index)}
-                    >
-                      ✕
-                    </button>
-                  </td>
-                </tr>
-              ))}
-              {rows.length === 0 && (
-                <tr>
-                  <td
-                    colSpan={8}
-                    className="px-2 py-4 text-center text-notator-text-dim"
-                  >
-                    No events
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-
-        <div className="flex items-center gap-2 border-t border-notator-border px-3 py-2 text-[10px]">
+    <NativeDialog
+      open
+      onClose={onClose}
+      title={`Event List — ${trackName}`}
+      subtitle={`${events.length} events`}
+      widthClass="w-[820px]"
+      bodyClassName="p-0 flex flex-col"
+      id="event-list-dialog"
+      closeButtonId="event-list-close"
+      footer={
+        <div className="flex w-full flex-wrap items-center gap-2 text-[10px]">
           <span className="text-notator-text-dim">INSERT</span>
           <select
-            className="rounded border border-notator-border bg-notator-bg px-1 py-0.5 text-notator-text"
+            className="rounded border border-notator-border bg-notator-bg px-1.5 py-1 text-notator-text"
             value={newStatus}
             onChange={(e) => setNewStatus(Number(e.target.value))}
             id="event-insert-kind"
@@ -412,17 +161,25 @@ export function EventListEditor({
               type="text"
               maxLength={80}
               placeholder={newSymbol.subtype === 65 ? "1." : "text"}
-              className="w-28 rounded border border-notator-border bg-notator-bg px-1 py-0.5 text-notator-text"
+              className="w-28 rounded border border-notator-border bg-notator-bg px-1.5 py-1 text-notator-text"
               value={symbolText}
               onChange={(e) => setSymbolText(e.target.value)}
               onKeyDown={(e) => e.stopPropagation()}
               id="event-insert-text"
             />
           )}
-          <span className="text-notator-text-dim">AT BAR</span>
-          <NumCell value={newBar} min={1} max={999} onCommit={setNewBar} />
+          <span className="text-notator-text-dim">BAR</span>
+          <CommitNumberInput
+            value={newBar}
+            min={1}
+            max={999}
+            width={48}
+            ariaLabel="Insert at bar"
+            onCommit={setNewBar}
+          />
           <button
-            className="notator-btn rounded border-notator-accent px-2 py-1 text-notator-accent disabled:opacity-30"
+            type="button"
+            className="notator-btn rounded border-notator-accent bg-notator-accent/15 px-2.5 py-1 text-notator-accent hover:bg-notator-accent hover:text-white disabled:opacity-30"
             id="event-insert"
             disabled={
               !!newSymbol?.text &&
@@ -450,8 +207,180 @@ export function EventListEditor({
           >
             Add
           </button>
+          <button
+            type="button"
+            onClick={onClose}
+            className="notator-btn ml-auto rounded border-notator-border bg-notator-bg px-3 py-1 text-notator-text-dim"
+          >
+            Done
+          </button>
         </div>
+      }
+    >
+      {/* Filter bar + Pagination */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-notator-border bg-notator-surface/60 px-3 py-2">
+        <SegmentedControl
+          ariaLabel="Event type filter"
+          value={String(filter)}
+          onChange={(v) => {
+            setFilter(Number(v));
+            setPage(0);
+          }}
+          options={FILTERS.map((f) => ({ value: f.key, label: f.label }))}
+        />
+        <span className="flex items-center gap-1 text-[10px] text-notator-text-dim">
+          <button
+            type="button"
+            className="notator-btn rounded border-notator-border px-2 py-0.5 disabled:opacity-30"
+            disabled={current === 0}
+            aria-label="Previous page"
+            onClick={() => setPage(current - 1)}
+          >
+            ◀
+          </button>
+          <span className="tabular-nums">
+            {current + 1}/{pages}
+          </span>
+          <button
+            type="button"
+            className="notator-btn rounded border-notator-border px-2 py-0.5 disabled:opacity-30"
+            disabled={current >= pages - 1}
+            aria-label="Next page"
+            onClick={() => setPage(current + 1)}
+          >
+            ▶
+          </button>
+        </span>
       </div>
-    </div>
+
+      {/* Scrollable table */}
+      <div
+        className="flex-1 overflow-x-auto"
+        role="region"
+        aria-label="Track events table"
+        tabIndex={0}
+      >
+        <table className="w-full min-w-[600px] text-[10px]" id="event-list-table">
+          <thead className="sticky top-0 bg-notator-surface text-left text-notator-text-dim">
+            <tr className="border-b border-notator-border">
+              <th className="px-2 py-1.5">POSITION</th>
+              <th className="px-2 py-1.5">TICK</th>
+              <th className="px-2 py-1.5">EVENT</th>
+              <th className="px-2 py-1.5">CH</th>
+              <th className="px-2 py-1.5">ONE</th>
+              <th className="px-2 py-1.5">TWO</th>
+              <th className="px-2 py-1.5">INFO</th>
+              <th className="px-2 py-1.5" />
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((e) => (
+              <tr
+                key={e.index}
+                className="border-t border-notator-border/40 hover:bg-notator-surface-hover"
+              >
+                <td className="px-2 py-0.5 tabular-nums text-notator-text-dim">
+                  {position(e.tick)}
+                </td>
+                <td className="px-2 py-0.5">
+                  <CommitNumberInput
+                    value={e.tick}
+                    min={0}
+                    max={1040000}
+                    width={64}
+                    disabled={!e.editable || e.note}
+                    ariaLabel={`Event ${e.index} tick`}
+                    onCommit={(tick) => onUpdate(e.index, { tick })}
+                  />
+                </td>
+                <td className="px-2 py-0.5 font-bold text-notator-accent">
+                  {e.kind}
+                </td>
+                <td className="px-2 py-0.5">
+                  <CommitNumberInput
+                    value={e.channel + 1}
+                    min={1}
+                    max={16}
+                    width={38}
+                    disabled={!e.editable || e.note || e.status === 7}
+                    ariaLabel={`Event ${e.index} channel`}
+                    onCommit={(v) => onUpdate(e.index, { channel: v - 1 })}
+                  />
+                </td>
+                <td className="px-2 py-0.5">
+                  <CommitNumberInput
+                    value={e.data1}
+                    min={0}
+                    max={127}
+                    width={44}
+                    disabled={!e.editable || e.note || e.status === 7}
+                    ariaLabel={`Event ${e.index} data1`}
+                    onCommit={(data1) => onUpdate(e.index, { data1 })}
+                  />
+                </td>
+                <td className="px-2 py-0.5">
+                  <CommitNumberInput
+                    value={e.data2}
+                    min={e.note ? 1 : 0}
+                    max={127}
+                    width={44}
+                    disabled={
+                      !e.editable ||
+                      (e.note && (e.status === 8 || e.data2 === 0))
+                    }
+                    ariaLabel={`Event ${e.index} data2`}
+                    onCommit={(data2) => onUpdate(e.index, { data2 })}
+                  />
+                </td>
+                <td className="px-2 py-0.5 text-notator-text-dim">
+                  {e.status === 7 && TEXT_SUBTYPES.includes(e.data1) ? (
+                    <CommitTextInput
+                      value={e.text ?? ""}
+                      maxLength={80}
+                      className="min-w-[120px] w-full"
+                      ariaLabel={`Event ${e.index} symbol text`}
+                      onCommit={(text) => onSymbolText(e.index, text)}
+                    />
+                  ) : (
+                    (e.text ??
+                    (e.status === 8 || e.status === 9 || e.status === 10
+                      ? midiNoteName(e.data1)
+                      : e.extRecords > 0
+                        ? `+${e.extRecords} records`
+                        : ""))
+                  )}
+                </td>
+                <td className="px-2 py-0.5 text-right">
+                  <button
+                    type="button"
+                    className="px-1 text-notator-red disabled:opacity-30"
+                    disabled={e.status === 4 || e.note}
+                    title={
+                      e.note
+                        ? "Notes are edited in the Piano Roll / Score Editor"
+                        : "Delete event"
+                    }
+                    aria-label={`Delete event ${e.index}`}
+                    onClick={() => onDelete(e.index)}
+                  >
+                    ✕
+                  </button>
+                </td>
+              </tr>
+            ))}
+            {rows.length === 0 && (
+              <tr>
+                <td
+                  colSpan={8}
+                  className="px-2 py-6 text-center text-notator-text-dim"
+                >
+                  No events match this filter
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+    </NativeDialog>
   );
 }

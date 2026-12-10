@@ -774,11 +774,11 @@ export function TransportBar({
       </NativeDialog>
 
       {/* Top GEM-style Menu Bar */}
-      <div className="flex items-center justify-between border-b border-notator-border px-1 py-0 text-[11px]">
-        <div className="min-w-0 overflow-visible">
+      <div className="flex items-center justify-between gap-2 border-b border-notator-border px-1 py-0 text-[11px]">
+        <div className="min-w-0 flex-1 overflow-hidden">
           <MenuBar menus={menus} />
         </div>
-        <div className="hidden items-center gap-2 pr-2 sm:flex">
+        <div className="hidden shrink-0 items-center gap-2 pr-2 sm:flex">
           <span className="tracking-[0.28em] text-notator-text-muted">
             NOTATOR SL
           </span>

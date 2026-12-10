@@ -7,17 +7,21 @@ interface NativeDialogProps {
   onClose: () => void;
   title: string;
   subtitle?: string;
-  /** Tailwind width class e.g. "w-[560px]" */
+  /** Tailwind max-width / width class e.g. "w-[560px]" */
   widthClass?: string;
+  /** Optional class override for body wrapper (e.g. "p-0" for full-bleed tables) */
+  bodyClassName?: string;
   children: ReactNode;
   footer?: ReactNode;
   id?: string;
+  closeButtonId?: string;
 }
 
 /**
  * Accessible Notator SL 3.21 modal built on native HTML `<dialog>` (`showModal()`).
  * Uses `overscroll-behavior: contain` on `:modal` and `::backdrop`, closes cleanly
- * on Escape (`cancel` event) or backdrop click, and returns focus automatically.
+ * on Escape (`cancel` event) or backdrop click, adapts cleanly to mobile `95vw` / `92dvh`,
+ * and restores focus automatically on close.
  */
 export function NativeDialog({
   open,
@@ -25,9 +29,11 @@ export function NativeDialog({
   title,
   subtitle,
   widthClass = "w-[540px]",
+  bodyClassName = "p-3",
   children,
   footer,
   id,
+  closeButtonId,
 }: NativeDialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
 
@@ -56,28 +62,28 @@ export function NativeDialog({
         onClose();
       }}
       onClick={(e) => {
-        // Click on the ::backdrop hits the <dialog> element itself
         if (e.target === ref.current) {
           onClose();
         }
       }}
     >
-      <div className="notator-dialog-titlebar justify-between">
-        <div className="flex items-center gap-2 min-w-0">
+      <div className="notator-dialog-titlebar justify-between gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
           <span
             id={id ? `${id}-title` : undefined}
-            className="font-bold uppercase tracking-wider truncate"
+            className="truncate font-bold uppercase tracking-wider"
           >
             {title}
           </span>
           {subtitle && (
-            <span className="text-[10px] text-white/75 truncate">
+            <span className="truncate text-[10px] text-white/75">
               {subtitle}
             </span>
           )}
         </div>
         <button
           type="button"
+          id={closeButtonId}
           onClick={onClose}
           className="notator-dialog-close"
           aria-label={`Close ${title}`}
@@ -86,10 +92,12 @@ export function NativeDialog({
         </button>
       </div>
 
-      <div className="flex-1 overflow-y-auto p-3 text-[11px]">{children}</div>
+      <div className={`min-h-0 flex-1 overflow-y-auto text-[11px] ${bodyClassName}`}>
+        {children}
+      </div>
 
       {footer && (
-        <div className="flex items-center justify-end gap-2 border-t border-notator-border bg-notator-surface px-3 py-2">
+        <div className="flex flex-wrap items-center justify-end gap-2 border-t border-notator-border bg-notator-surface px-3 py-2">
           {footer}
         </div>
       )}

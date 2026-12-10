@@ -33,6 +33,11 @@ import {
   CopyToolsDialog,
   type CopyTab,
 } from "@/components/dialogs/CopyToolsDialog";
+import { SegmentedControl } from "@/components/ui/SegmentedControl";
+import {
+  PromptConfirmDialog,
+  type PromptRequest,
+} from "@/components/ui/PromptConfirmDialog";
 import {
   newSonDocument,
   openSonDocument,
@@ -245,6 +250,9 @@ function PlayerContent() {
     null,
   );
   const [copyDialog, setCopyDialog] = useState<CopyTab | null>(null);
+  const [promptRequest, setPromptRequest] = useState<PromptRequest | null>(
+    null,
+  );
 
   // Piano roll editor state
   const [editingTrackIndex, setEditingTrackIndex] = useState<number | null>(
@@ -1700,59 +1708,137 @@ function PlayerContent() {
         return;
       }
       if (kind === "delete-short-notes") {
-        const answer = window.prompt(
-          "Delete notes shorter than (ticks, 192 = quarter note)",
-          "12",
-        );
-        const ticks = Number(answer);
-        if (answer === null || !Number.isFinite(ticks) || ticks < 1) return;
-        editDocument((doc) => {
-          doc.trackFunction(pattern, slot, kind, Math.round(ticks));
+        setPromptRequest({
+          title: "Delete Short Notes",
+          message:
+            "Remove notes shorter than this duration in ticks (192 = quarter note, 48 = sixteenth).",
+          fields: [
+            {
+              key: "ticks",
+              label: "Minimum Length (ticks)",
+              type: "number",
+              defaultValue: "12",
+              min: 1,
+              max: 7680,
+            },
+          ],
+          confirmLabel: "Delete Notes",
+          onConfirm: ({ ticks }) => {
+            const val = Number(ticks);
+            if (!Number.isFinite(val) || val < 1) return;
+            editDocument((doc) => {
+              doc.trackFunction(pattern, slot, kind, Math.round(val));
+            });
+          },
         });
         return;
       }
       if (kind === "delete-keep-events" || kind === "transform") {
-        const n = Number(window.prompt("Use which transform set (1-11)?", "1"));
-        if (!Number.isInteger(n) || n < 1 || n > 11) return;
-        editDocument((doc) => {
-          doc.trackFunction(pattern, slot, kind, n - 1);
+        setPromptRequest({
+          title:
+            kind === "transform" ? "Transform Track" : "Delete / Keep Events",
+          message: "Select which Transform Set (1–11) stored in the song to run.",
+          fields: [
+            {
+              key: "setNum",
+              label: "Transform Set (1–11)",
+              type: "number",
+              defaultValue: "1",
+              min: 1,
+              max: 11,
+            },
+          ],
+          confirmLabel: "Apply",
+          onConfirm: ({ setNum }) => {
+            const n = Number(setNum);
+            if (!Number.isInteger(n) || n < 1 || n > 11) return;
+            editDocument((doc) => {
+              doc.trackFunction(pattern, slot, kind, n - 1);
+            });
+          },
         });
         return;
       }
       if (kind === "extract-channel") {
-        const ch = Number(
-          window.prompt("Extract which MIDI channel (1-16)?", "1"),
-        );
-        if (!Number.isInteger(ch) || ch < 1 || ch > 16) return;
-        const dst = Number(
-          window.prompt(
-            "Into which empty track of this pattern (1-16)?",
-            "16",
-          ),
-        );
-        if (!Number.isInteger(dst) || dst < 1 || dst > 16) return;
-        editDocument((doc) => {
-          doc.trackFunction(pattern, slot, kind, ((dst - 1) << 8) | ch);
+        setPromptRequest({
+          title: "Extract One MIDI Channel",
+          message:
+            "Move all events on a MIDI channel into an empty track slot in this pattern.",
+          fields: [
+            {
+              key: "ch",
+              label: "MIDI Channel (1–16)",
+              type: "number",
+              defaultValue: "1",
+              min: 1,
+              max: 16,
+            },
+            {
+              key: "dst",
+              label: "Destination Empty Track (1–16)",
+              type: "number",
+              defaultValue: "16",
+              min: 1,
+              max: 16,
+            },
+          ],
+          confirmLabel: "Extract",
+          onConfirm: ({ ch: chStr, dst: dstStr }) => {
+            const ch = Number(chStr);
+            const dst = Number(dstStr);
+            if (
+              !Number.isInteger(ch) ||
+              ch < 1 ||
+              ch > 16 ||
+              !Number.isInteger(dst) ||
+              dst < 1 ||
+              dst > 16
+            )
+              return;
+            editDocument((doc) => {
+              doc.trackFunction(pattern, slot, kind, ((dst - 1) << 8) | ch);
+            });
+          },
         });
         return;
       }
       if (kind === "demix-channels") {
-        const skip = window.confirm(
-          "Channel n goes to track n of this pattern.\n" +
-            "If a track is already in use: OK = skip it, Cancel = stop there",
-        );
-        editDocument((doc) => {
-          doc.trackFunction(pattern, slot, kind, skip ? 1 : 0);
+        setPromptRequest({
+          title: "Demix All MIDI Channels",
+          message:
+            "Channel n moves to Track n of this pattern.\nHow should occupied track slots be handled?",
+          confirmLabel: "Skip Occupied",
+          secondaryLabel: "Stop on Occupied",
+          onConfirm: () => {
+            editDocument((doc) => {
+              doc.trackFunction(pattern, slot, kind, 1);
+            });
+          },
+          onSecondary: () => {
+            editDocument((doc) => {
+              doc.trackFunction(pattern, slot, kind, 0);
+            });
+          },
         });
         return;
       }
       if (kind === "overlap-correction") {
-        const del = window.confirm(
-          "Delete notes that start together with the previous note?\n" +
-            "OK = delete them, Cancel = keep them",
-        );
-        editDocument((doc) => {
-          doc.trackFunction(pattern, slot, kind, del ? 1 : 0);
+        setPromptRequest({
+          title: "Overlap Correction",
+          message:
+            "What should happen to notes that start at the exact same tick as the previous note of the same pitch?",
+          confirmLabel: "Delete Duplicates",
+          secondaryLabel: "Keep Both",
+          onConfirm: () => {
+            editDocument((doc) => {
+              doc.trackFunction(pattern, slot, kind, 1);
+            });
+          },
+          onSecondary: () => {
+            editDocument((doc) => {
+              doc.trackFunction(pattern, slot, kind, 0);
+            });
+          },
         });
         return;
       }
@@ -1768,14 +1854,6 @@ function PlayerContent() {
         });
         return;
       }
-      const answer = window.prompt(
-        kind === "humanize"
-          ? "Humanize: amount 1-100 (ticks of random shift)"
-          : "Length in ticks (192 = quarter note, 48 = sixteenth)",
-        kind === "humanize" ? "12" : "48",
-      );
-      const ticks = Number(answer);
-      if (answer === null || !Number.isFinite(ticks) || ticks < 1) return;
       const ops = [
         "length-quantize",
         "length-quantize-min",
@@ -1785,12 +1863,39 @@ function PlayerContent() {
         "length-add",
         "length-subtract",
       ];
-      editDocument((doc) => {
-        if (kind === "humanize") {
-          doc.humanizeTrack(pattern, slot, ticks);
-        } else {
-          doc.lengthTrack(pattern, slot, ops.indexOf(kind), Math.round(ticks));
-        }
+      setPromptRequest({
+        title: kind === "humanize" ? "Humanize Track" : "Adjust Note Length",
+        message:
+          kind === "humanize"
+            ? "Randomize note timing up to ±amount/2 ticks (1–100)."
+            : "Duration in view ticks (192 = quarter note, 96 = eighth, 48 = sixteenth).",
+        fields: [
+          {
+            key: "ticks",
+            label: kind === "humanize" ? "Amount (ticks)" : "Length (ticks)",
+            type: "number",
+            defaultValue: kind === "humanize" ? "12" : "48",
+            min: 1,
+            max: kind === "humanize" ? 100 : 7680,
+          },
+        ],
+        confirmLabel: "Apply",
+        onConfirm: ({ ticks: ticksStr }) => {
+          const ticks = Number(ticksStr);
+          if (!Number.isFinite(ticks) || ticks < 1) return;
+          editDocument((doc) => {
+            if (kind === "humanize") {
+              doc.humanizeTrack(pattern, slot, ticks);
+            } else {
+              doc.lengthTrack(
+                pattern,
+                slot,
+                ops.indexOf(kind),
+                Math.round(ticks),
+              );
+            }
+          });
+        },
       });
     },
     [editDocument, showNotice],
@@ -1943,7 +2048,7 @@ function PlayerContent() {
   //  Col 4: Locators, AUTODROP/CYCLE, DROP/UNDO, PUNCH/REC, STOP/START/CONT
   // ═══════════════════════════════════════════════════════════════
   return (
-    <div className="flex h-screen flex-col overflow-hidden bg-notator-bg-deep">
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-notator-bg-deep">
       <input
         ref={fileInputRef}
         type="file"
@@ -2019,20 +2124,29 @@ function PlayerContent() {
         onLoadSeq={() => triggerAuxImport("seq", ".seq,.SEQ")}
         onSaveSeq={() => handleSaveSeq()}
         onNewPattern={() => {
-          if (
-            !window.confirm(
-              `Clear all tracks in Pattern ${activePatternIndex}?`,
-            )
-          )
-            return;
-          editDocument((doc) => {
-            doc.newPattern(activePatternIndex, false);
+          setPromptRequest({
+            title: "Clear Pattern",
+            message: `Clear all tracks in Pattern ${activePatternIndex}?`,
+            confirmLabel: "Clear Pattern",
+            danger: true,
+            onConfirm: () => {
+              editDocument((doc) => {
+                doc.newPattern(activePatternIndex, false);
+              });
+            },
           });
         }}
         onNewArrange={() => {
-          if (!window.confirm("Clear the entire Arrangement list?")) return;
-          editDocument((doc) => {
-            doc.newArrange();
+          setPromptRequest({
+            title: "Clear Arrangement",
+            message: "Remove all entries from the song's Arrangement list?",
+            confirmLabel: "Clear Arrange",
+            danger: true,
+            onConfirm: () => {
+              editDocument((doc) => {
+                doc.newArrange();
+              });
+            },
           });
         }}
         midiThruEnabled={midi.midiThruEnabled}
@@ -2062,11 +2176,25 @@ function PlayerContent() {
           const current =
             song.patterns.find((p) => p.index === activePatternIndex)?.name ??
             `Pattern ${activePatternIndex}`;
-          const name = window.prompt(
-            `Name of pattern ${activePatternIndex} (8 characters)`,
-            current,
-          );
-          if (name !== null) handleRenamePatternInline(activePatternIndex, name);
+          setPromptRequest({
+            title: `Rename Pattern ${activePatternIndex}`,
+            message: "Pattern names in .SON files hold up to 8 characters.",
+            fields: [
+              {
+                key: "name",
+                label: "Pattern Name",
+                type: "text",
+                defaultValue: current.slice(0, 8),
+                maxLength: 8,
+              },
+            ],
+            confirmLabel: "Rename",
+            onConfirm: ({ name }) => {
+              if (name?.trim()) {
+                handleRenamePatternInline(activePatternIndex, name.trim());
+              }
+            },
+          });
         }}
         onToggleHiRes1536={() => {
           const cur = (song.fileTickScale ?? 1) > 1;
@@ -2103,37 +2231,28 @@ function PlayerContent() {
         onTrackFunction={(kind) => runTrackFunction(kind)}
       />
 
-      {/* Mobile panel tabs */}
-      <div className="flex border-b border-notator-border bg-notator-surface md:hidden">
-        {(
-          [
-            { key: "arrange", label: "Arrange" },
-            { key: "tracks", label: "Tracks" },
-            { key: "info", label: "Params" },
-            { key: "transport", label: "Controls" },
-          ] as const
-        ).map(({ key, label }) => (
-          <button
-            key={key}
-            type="button"
-            onClick={() => setActivePanel(key)}
-            className={`flex-1 px-2 py-2 text-xs font-bold transition-colors ${
-              activePanel === key
-                ? "border-b-2 border-notator-accent bg-notator-surface-active text-notator-accent"
-                : "text-notator-text-dim hover:text-notator-text"
-            }`}
-            id={`panel-tab-${key}`}
-          >
-            {label}
-          </button>
-        ))}
+      {/* Mobile / Tablet panel tabs (< lg) using shared accessible SegmentedControl */}
+      <div className="lg:hidden">
+        <SegmentedControl
+          variant="bar"
+          ariaLabel="Workstation panels"
+          value={activePanel}
+          onChange={setActivePanel}
+          options={[
+            { value: "arrange", label: "Arrange", id: "panel-tab-arrange" },
+            { value: "tracks", label: "Tracks", id: "panel-tab-tracks" },
+            { value: "info", label: "Params", id: "panel-tab-info" },
+            { value: "transport", label: "Controls", id: "panel-tab-transport" },
+          ]}
+        />
       </div>
 
-      {/* 4-Column Workstation Body */}
+      {/* 4-Column Workstation Body + Docked Score */}
+      <main className="flex min-h-0 flex-1 flex-col overflow-hidden">
       <div className="flex min-h-0 flex-1 overflow-hidden">
         {/* ─── COL 1: ARRANGE / PATTERN PANEL ─── */}
         <aside
-          className={`flex w-full flex-shrink-0 flex-col border-r border-notator-border-bright bg-notator-panel md:flex md:w-52 xl:w-64 ${
+          className={`flex w-full flex-shrink-0 flex-col border-r border-notator-border-bright bg-notator-panel lg:flex lg:w-52 xl:w-64 ${
             activePanel === "arrange" ? "flex" : "hidden"
           }`}
         >
@@ -2174,28 +2293,29 @@ function PlayerContent() {
         </aside>
 
         {/* ─── COL 2: 16-TRACK GRID ─── */}
-        <main
-          className={`flex min-w-0 flex-1 flex-col overflow-hidden md:flex ${
+        <section
+          aria-label="Track Grid"
+          className={`flex min-w-0 flex-1 flex-col overflow-hidden lg:flex ${
             activePanel === "tracks" ? "flex" : "hidden"
           }`}
         >
           {/* Status bar */}
-          <div className="flex items-center gap-2 border-b border-notator-border bg-notator-surface px-2.5 py-1 text-[10px]">
-            <span className="truncate font-bold text-notator-text">
+          <div className="flex items-center gap-1.5 border-b border-notator-border bg-notator-surface px-2.5 py-1 text-[10px]">
+            <span className="shrink-0 font-bold text-notator-text">
               {songName}
             </span>
-            <span className="text-notator-text-dim">·</span>
-            <span className="font-bold text-notator-accent">
+            <span className="shrink-0 text-notator-text-dim">·</span>
+            <span className="min-w-0 truncate font-bold text-notator-accent">
               P{activePatternIndex}:{" "}
               {song.patterns.find((p) => p.index === activePatternIndex)
                 ?.name || `Pattern ${activePatternIndex}`}
             </span>
-            <span className="ml-auto flex items-center gap-1.5">
+            <span className="ml-auto flex shrink-0 items-center gap-1.5">
               <button
                 type="button"
                 aria-pressed={showTimeline}
                 onClick={() => setShowTimeline((v) => !v)}
-                className={`rounded border px-2 py-0.5 text-[9px] font-bold ${
+                className={`shrink-0 whitespace-nowrap rounded border px-2 py-0.5 text-[9px] font-bold ${
                   showTimeline
                     ? "border-notator-accent bg-notator-accent/20 text-notator-accent"
                     : "border-notator-border bg-notator-bg text-notator-text-dim"
@@ -2208,7 +2328,7 @@ function PlayerContent() {
                 <button
                   type="button"
                   onClick={() => setShowPublish(true)}
-                  className="notator-btn rounded border-notator-green/50 px-2 py-0.5 text-[9px] text-notator-green hover:border-notator-green hover:bg-notator-green/10"
+                  className="notator-btn shrink-0 whitespace-nowrap rounded border-notator-green/50 px-2 py-0.5 text-[9px] text-notator-green hover:border-notator-green hover:bg-notator-green/10"
                   id="publish-song-btn"
                 >
                   Share
@@ -2217,7 +2337,7 @@ function PlayerContent() {
               <button
                 type="button"
                 onClick={() => setShowChannelMap(true)}
-                className="notator-btn rounded border-notator-accent/50 px-2 py-0.5 text-[9px] text-notator-accent hover:border-notator-accent hover:bg-notator-accent/10"
+                className="notator-btn shrink-0 whitespace-nowrap rounded border-notator-accent/50 px-2 py-0.5 text-[9px] text-notator-accent hover:border-notator-accent hover:bg-notator-accent/10"
                 id="channel-map-btn"
               >
                 MIDI Map
@@ -2250,11 +2370,11 @@ function PlayerContent() {
               onToggleMidiThru={midi.toggleMidiThru}
             />
           </div>
-        </main>
+        </section>
 
         {/* ─── COL 3: TRACK PARAMETERS ─── */}
         <aside
-          className={`flex w-full flex-shrink-0 flex-col border-l border-notator-border-bright bg-notator-panel md:flex md:w-44 xl:w-52 ${
+          className={`flex w-full flex-shrink-0 flex-col border-l border-notator-border-bright bg-notator-panel lg:flex lg:w-44 xl:w-52 ${
             activePanel === "info" ? "flex" : "hidden"
           }`}
         >
@@ -2394,7 +2514,7 @@ function PlayerContent() {
 
         {/* ─── COL 4: TRANSPORT CONTROLS ─── */}
         <aside
-          className={`flex w-full flex-shrink-0 flex-col border-l border-notator-border-bright bg-notator-panel md:flex md:w-40 xl:w-48 ${
+          className={`flex w-full flex-shrink-0 flex-col border-l border-notator-border-bright bg-notator-panel lg:flex lg:w-40 xl:w-48 ${
             activePanel === "transport" ? "flex" : "hidden"
           }`}
         >
@@ -2457,6 +2577,7 @@ function PlayerContent() {
           />
         </div>
       )}
+      </main>
 
       {/* Status Notice & Error Bar */}
       {statusNotice && (
@@ -3033,6 +3154,11 @@ function PlayerContent() {
           onClose={() => setCopyDialog(null)}
         />
       )}
+      {/* Shared Prompt / Confirm Native Dialog */}
+      <PromptConfirmDialog
+        request={promptRequest}
+        onClose={() => setPromptRequest(null)}
+      />
     </div>
   );
 }

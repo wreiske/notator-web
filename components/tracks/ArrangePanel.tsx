@@ -12,6 +12,7 @@ import {
   formatPatternLength,
   signatureAtTick,
 } from "@/lib/notator/format";
+import { SegmentedControl } from "@/components/ui/SegmentedControl";
 
 interface ArrangePanelProps {
   arrangement: ArrangementEntry[];
@@ -206,40 +207,15 @@ export function ArrangePanel({
     <div className="flex h-full flex-col font-mono text-[11px] select-none">
       {/* Header: Mode switcher & Quick tools */}
       <div className="flex items-center justify-between gap-1 border-b border-notator-border bg-notator-surface px-2 py-1">
-        <div
-          className="flex items-center rounded border border-notator-border bg-notator-bg p-0.5 text-[9px]"
-          role="tablist"
-          aria-label="Arrange or Pattern view"
-        >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={viewTab === "arrange"}
-            onClick={() => setViewTab("arrange")}
-            className={`rounded px-1.5 py-0.5 font-bold transition-colors ${
-              viewTab === "arrange"
-                ? "bg-notator-highlight text-white"
-                : "text-notator-text-dim hover:text-notator-text"
-            }`}
-            id="tab-arrange-list"
-          >
-            ARRANGE
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={viewTab === "patterns"}
-            onClick={() => setViewTab("patterns")}
-            className={`rounded px-1.5 py-0.5 font-bold transition-colors ${
-              viewTab === "patterns"
-                ? "bg-notator-highlight text-white"
-                : "text-notator-text-dim hover:text-notator-text"
-            }`}
-            id="tab-pattern-list"
-          >
-            PATTERNS
-          </button>
-        </div>
+        <SegmentedControl
+          ariaLabel="Arrange or Pattern view"
+          value={viewTab}
+          onChange={setViewTab}
+          options={[
+            { value: "arrange", label: "ARRANGE", id: "tab-arrange-list" },
+            { value: "patterns", label: "PATTERNS", id: "tab-pattern-list" },
+          ]}
+        />
 
         <div className="flex items-center gap-1">
           {viewTab === "arrange" && (

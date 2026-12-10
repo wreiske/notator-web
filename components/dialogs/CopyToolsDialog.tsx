@@ -6,6 +6,7 @@ import type {
   SegmentCopyOptions,
 } from "@/lib/son-parser/types";
 import { NativeDialog } from "@/components/ui/NativeDialog";
+import { SegmentedControl } from "@/components/ui/SegmentedControl";
 
 export type CopyTab = "track" | "segment" | "pattern" | "arrange" | "arr2pat";
 
@@ -155,30 +156,19 @@ export function CopyToolsDialog({
         </>
       }
     >
-      <div className="mb-3 flex flex-wrap gap-1 border-b border-notator-border pb-2">
-        {(
-          [
-            ["track", "Track"],
-            ["segment", "Segment"],
-            ["pattern", "Pattern"],
-            ["arrange", "Arrange"],
-            ["arr2pat", "Arr → Patt"],
-          ] as [CopyTab, string][]
-        ).map(([k, lbl]) => (
-          <button
-            key={k}
-            type="button"
-            aria-pressed={tab === k}
-            onClick={() => setTab(k)}
-            className={`notator-btn rounded px-2.5 py-1 text-[10px] ${
-              tab === k
-                ? "border-notator-accent bg-notator-highlight text-white"
-                : "border-notator-border bg-notator-bg text-notator-text-dim"
-            }`}
-          >
-            {lbl}
-          </button>
-        ))}
+      <div className="mb-3 border-b border-notator-border pb-2">
+        <SegmentedControl
+          ariaLabel="Copy operation type"
+          value={tab}
+          onChange={setTab}
+          options={[
+            { value: "track", label: "Track" },
+            { value: "segment", label: "Segment" },
+            { value: "pattern", label: "Pattern" },
+            { value: "arrange", label: "Arrange" },
+            { value: "arr2pat", label: "Arr → Patt" },
+          ]}
+        />
       </div>
 
       {tab === "track" && (

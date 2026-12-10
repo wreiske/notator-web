@@ -664,10 +664,11 @@ export function ScoreView({
   return (
     <div
       ref={scrollRef}
-      className={`relative w-full overflow-x-auto overflow-y-auto ${compact ? "" : "min-h-full"}`}
+      className={`relative w-full overflow-x-auto overflow-y-auto ${
+        compact ? "max-h-[155px] sm:max-h-[225px]" : "min-h-full"
+      }`}
       style={{
         backgroundColor: pal.bg,
-        maxHeight: compact ? "240px" : undefined,
       }}
       id="notator-score-scroll"
     >
