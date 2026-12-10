@@ -11,6 +11,7 @@ pub mod header;
 pub mod image;
 pub mod midi_export;
 pub mod patterns;
+pub mod song;
 pub mod tracks;
 pub mod types;
 

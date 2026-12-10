@@ -70,7 +70,7 @@ file offsets.
 - Track slot index for (pattern P, track T) = `P*16 + T + 0x10` (`FUN_00017cb0`).
   Slots 0–15 are special (1,2,3,6,7 seen in use — arrangement etc., to be determined).
 - **Track block** = 0x2C-byte header + 6-byte events + terminator event
-  `7F FF FF FF xx xx`. Block header byte +2 is 0x2C, byte +3 is the track number,
+  `7F FF FF FF xx xx`. Block header byte +2 is 0x2C (header length), byte +3 is channel + port (see 03-tracks-events.md),
   name is 8 bytes at +0x16. An empty track is 0x32 bytes.
 - **Event** = 6 bytes. First long: low 20 bits are the tick position
   (`and.l #0xfffff`), pattern time origin is 0x1E00 (7680). The first pass treated
