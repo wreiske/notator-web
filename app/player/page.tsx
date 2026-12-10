@@ -24,6 +24,7 @@ import { TrackContextMenu } from "@/components/tracks/TrackContextMenu";
 import { ArrangePanel } from "@/components/tracks/ArrangePanel";
 import { PianoRollEditor } from "@/components/tracks/PianoRollEditor";
 import { NotationTimeline } from "@/components/tracks/NotationTimeline";
+import { ScoreEditorModal } from "@/components/score/ScoreEditorModal";
 import {
   newSonDocument,
   openSonDocument,
@@ -226,6 +227,7 @@ function PlayerContent() {
     ArrangeEntryEdit[] | null
   >(null);
   const [showSongSettings, setShowSongSettings] = useState(false);
+  const [showScoreEditor, setShowScoreEditor] = useState(false);
 
   // Piano roll editor state
   const [editingTrackIndex, setEditingTrackIndex] = useState<number | null>(
@@ -2041,7 +2043,7 @@ function PlayerContent() {
         onMidiPanic={midi.panic}
         onOpenMidiSettings={() => setShowMidiSettings(true)}
         onOpenChannelMap={() => setShowChannelMap(true)}
-        onOpenScoreEditor={() => setShowTimeline(true)}
+        onOpenScoreEditor={() => setShowScoreEditor(true)}
         onOpenPianoRoll={() => handleOpenEditor(selectedTrackIndex)}
         onOpenEventList={() => handleOpenEventList(selectedTrackIndex)}
         onOpenArrangement={() =>
@@ -2323,7 +2325,7 @@ function PlayerContent() {
                       );
                     })
                   }
-                  onOpenScore={() => setShowTimeline(true)}
+                  onOpenScore={() => setShowScoreEditor(true)}
                   onOpenPianoRoll={() => handleOpenEditor(selectedTrackIndex)}
                   onOpenEventList={() =>
                     handleOpenEventList(selectedTrackIndex)
@@ -2436,6 +2438,7 @@ function PlayerContent() {
         <div className="flex-shrink-0 border-t-2 border-notator-border-bright bg-notator-bg">
           <NotationTimeline
             tracks={song.tracks}
+            signatures={song.signatures}
             ticksPerMeasure={song.ticksPerMeasure}
             ticksPerBeat={song.ticksPerBeat}
             totalTicks={song.totalTicks}
@@ -2443,6 +2446,8 @@ function PlayerContent() {
             selectedTrackIndex={selectedTrackIndex}
             isPlaying={playbackState === "playing"}
             onSeek={handleSeek}
+            onAuditionNote={handlePreviewNote}
+            onOpenFullScore={() => setShowScoreEditor(true)}
           />
         </div>
       )}
@@ -2498,7 +2503,10 @@ function PlayerContent() {
           }))}
           activePatternIndex={activePatternIndex}
           hasClipboard={trackClipboard}
-          onOpenScore={() => setShowTimeline(true)}
+          onOpenScore={() => {
+            setSelectedTrackIndex(contextMenu.trackIndex);
+            setShowScoreEditor(true);
+          }}
           onEdit={() => handleOpenEditor(contextMenu.trackIndex)}
           onOpenEventList={() => handleOpenEventList(contextMenu.trackIndex)}
           onNormalize={() =>
@@ -2538,6 +2546,79 @@ function PlayerContent() {
             handleMoveToPattern(contextMenu.trackIndex, patIdx)
           }
           onClose={() => setContextMenu(null)}
+        />
+      )}
+
+      {/* Full-Screen Music Score Editor */}
+      {showScoreEditor && (
+        <ScoreEditorModal
+          tracks={song.tracks}
+          selectedTrackIndex={selectedTrackIndex}
+          signatures={song.signatures}
+          totalTicks={song.totalTicks}
+          ticksPerMeasure={song.ticksPerMeasure}
+          currentTick={currentTick}
+          isPlaying={playbackState === "playing"}
+          songName={songName}
+          onSelectTrack={setSelectedTrackIndex}
+          onSeek={handleSeek}
+          onStart={handleStart}
+          onCont={handleCont}
+          onStop={handleStop}
+          onAuditionNote={handlePreviewNote}
+          onInsertNote={(trackSlot, newNote) => {
+            const target = song.tracks.find((t) => t.trackIndex === trackSlot);
+            const existing = extractEditedNotes(target ?? null);
+            const merged = [...existing, newNote].sort(
+              (a, b) => a.start - b.start,
+            );
+            editDocument((doc) => {
+              doc.setTrackNotes(activePatternIndex, trackSlot, merged);
+            });
+          }}
+          onDeleteNote={(trackSlot, tick, pitch) => {
+            const target = song.tracks.find((t) => t.trackIndex === trackSlot);
+            const existing = extractEditedNotes(target ?? null);
+            let bestIdx = -1;
+            let bestDist = Infinity;
+            existing.forEach((n, idx) => {
+              if (n.key !== pitch) return;
+              const d = Math.abs(n.start - tick);
+              if (d < bestDist && d <= 96) {
+                bestDist = d;
+                bestIdx = idx;
+              }
+            });
+            if (bestIdx < 0) return;
+            const remaining = existing.filter((_, idx) => idx !== bestIdx);
+            editDocument((doc) => {
+              doc.setTrackNotes(activePatternIndex, trackSlot, remaining);
+            });
+          }}
+          onInsertSymbol={(trackSlot, sym) => {
+            editDocument((doc) => {
+              const idx = doc.addSymbol(
+                activePatternIndex,
+                trackSlot,
+                sym.subtype,
+                sym.tick,
+                sym.value,
+                0,
+                sym.text,
+                sym.lengthTicks,
+                sym.kind,
+              );
+              if (idx < 0) {
+                setError("Could not store symbol (text must be ASCII <= 80 chars)");
+              }
+            });
+          }}
+          onDeleteSymbol={(trackSlot, symbolIndex) => {
+            editDocument((doc) => {
+              doc.deleteSymbol(activePatternIndex, trackSlot, symbolIndex);
+            });
+          }}
+          onClose={() => setShowScoreEditor(false)}
         />
       )}
 
