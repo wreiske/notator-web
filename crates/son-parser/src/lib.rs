@@ -12,6 +12,7 @@
 
 pub mod adaptive;
 pub mod edit;
+pub mod functions;
 pub mod image;
 pub mod midi_export;
 pub mod play;

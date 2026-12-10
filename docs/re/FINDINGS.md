@@ -278,3 +278,22 @@ of each new score symbol.
   Format) applies this upgrade; it reproduces 3.21's load-and-save of all
   136 corpus songs 3.21 can load (01-file-layout.md 5.1). Loading and
   saving without it keeps a file's own layout.
+
+## Functions menu
+
+`functions.rs` implements Double / Half Speed, Delete Short Notes, the
+duplicate check worker, Force Legato and Overlap Correction, with the undo
+copy and track renaming. 3.21 itself ran each one in an emulator (function
+called at the main loop, then Save Song). 151 of 151 results on 10 songs
+match the library's output content for content (09-track-functions.md).
+`tests/functions.rs` keeps 81 of these cases as fingerprints of 3.21's
+saves of the demo songs. Findings from the program's own output:
+
+* A rebuilt track is committed like engine trap 0x0b. The old block becomes
+  the undo slot 2 in place, header word 0x24 gets the slot, and the new
+  block goes to the end of the heap.
+* The sort after a function always runs. When it swaps two same-key
+  note-offs, it exchanges their quantize memories.
+* After a speed change, LOOP is recomputed from the loop marker in beats of
+  the song's time signature (doubled in 1/1536 songs).
+* Deleting chord notes in Overlap Correction leaves their note-offs behind.
