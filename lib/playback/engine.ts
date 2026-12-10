@@ -1,54 +1,78 @@
 /**
- * Playback Engine — schedules MIDI events from parsed SongData
+ * Notator SL 3.21 Playback & Recording Engine
  *
- * Uses a lookahead scheduler (setTimeout-based) to dispatch events
- * at the correct time. Outputs to either Web MIDI or the synth fallback.
- *
- * Supports arrangement-based pattern sequencing: when a pattern finishes,
- * automatically advances to the next entry in the arrangement. The same
- * pattern can appear multiple times in the arrangement (e.g. drum loops).
+ * Sample-accurate lookahead scheduler supporting:
+ * - Authentic Pattern Mode (`ARRANGE --`) vs Arrange Mode (`ARRANGE ON`)
+ * - Zero-drift Arrange row transitions & pattern looping
+ * - Live tempo scaling (`setTempo`) that rebases playback seamlessly
+ * - Song-absolute Cycle locators (works across multiple Arrange rows!)
+ * - Per-event MIDI channels for `channel == 0` (`*` original-channel) tracks
+ * - Full MIDI expression dispatch (CC7/10/11/64, Pitch Wheel, Program, SysEx)
+ * - Time-signature-aware metronome click (`CLICK`)
+ * - Authentic Notator transport (`START`, `CONT`, two-stage `STOP`, `<<`/`>>`)
+ * - Live MIDI recording (`RECORD`, `PUNCH`, `DROP`, `AUTODROP`)
  */
 
 import type {
+  ArrangementEntry,
+  EditedNote,
   Pattern,
   PlaySource,
+  SignatureChange,
   SongData,
-  TrackEvent,
-  ArrangementEntry,
   TempoChange,
+  TrackEvent,
 } from "@/lib/son-parser/types";
 import { SynthFallback } from "@/lib/midi/synth-fallback";
 import {
   type MidiOutput,
-  noteOn as midiNoteOn,
-  noteOff as midiNoteOff,
-  pitchWheel as midiPitchWheel,
-  panic as midiPanic,
-  controlChange as midiControlChange,
-  programChange as midiProgramChange,
   aftertouch as midiAftertouch,
   channelPressure as midiChannelPressure,
+  controlChange as midiControlChange,
+  noteOff as midiNoteOff,
+  noteOn as midiNoteOn,
+  panic as midiPanic,
+  pitchWheel as midiPitchWheel,
+  programChange as midiProgramChange,
   sendSysEx as midiSendSysEx,
 } from "@/lib/midi/web-midi";
 
 export type PlaybackState = "stopped" | "playing" | "paused";
 
-interface PlaybackCallbacks {
+export interface PlaybackCallbacks {
   onStateChange?: (state: PlaybackState) => void;
-  onPositionChange?: (tick: number) => void;
+  /**
+   * Fires during playback and seeks.
+   * - `entryTick`: tick relative to current arrangement row or pattern
+   * - `songTick`: song-absolute tick (equals `entryTick` in Pattern mode)
+   * - `patternTick`: live tick inside the currently active lead pattern
+   */
+  onPositionChange?: (
+    entryTick: number,
+    songTick?: number,
+    patternTick?: number,
+  ) => void;
   onTrackEvent?: (trackIndex: number, event: TrackEvent) => void;
-  /** Called when the engine advances to a new arrangement entry */
+  /** Called when the active pattern changes */
   onPatternChange?: (patternIndex: number) => void;
-  /** Called with the arrangement entry index during arrangement-mode playback */
+  /** Called when the active arrangement entry changes */
   onArrangementChange?: (
     arrangementIndex: number,
     patternIndex: number,
   ) => void;
+  /** Called when ARRANGE ON/-- mode changes */
+  onArrangeModeChange?: (arrangeMode: boolean) => void;
+  /** Called when live recording completes (on Drop or Stop) with captured notes */
+  onRecordedTake?: (notes: EditedNote[], patternIndex: number) => void;
+  /** Called when live recording active state changes (e.g. entering/leaving Autodrop window) */
+  onRecordingStateChange?: (recording: boolean) => void;
 }
 
 interface ScheduledTrack {
   /** Events to play, ticks relative to the start of the entry */
   events: TrackEvent[];
+  /** Per-event MIDI output channel (0..15) aligned 1:1 with `events` */
+  eventChannels?: number[];
   nextEventIndex: number;
   channel: number;
   /** Index in the pattern shown in the UI (activity lights), or -1 */
@@ -59,7 +83,7 @@ interface ScheduledTrack {
   key: string;
   /** Pattern tick at the start of the entry (to recognise a continuation) */
   offset: number;
-  /** Notes currently sounding from this track: note number -> count */
+  /** Active notes keyed by `(channel << 7) | note` -> refcount */
   active: Map<number, number>;
 }
 
@@ -67,6 +91,9 @@ export class PlaybackEngine {
   private state: PlaybackState = "stopped";
   private song: SongData | null = null;
   private source: PlaySource | null = null;
+
+  // Tempo
+  private baseSongTempo: number = 120;
   private tempo: number = 120;
 
   // Output
@@ -79,24 +106,43 @@ export class PlaybackEngine {
   private scheduledTracks: ScheduledTrack[] = [];
   private schedulerTimer: ReturnType<typeof setTimeout> | null = null;
 
-  // Arrangement sequencing
-  private currentArrangementIndex: number = -1; // -1 = no arrangement
+  // Mode & sequencing
+  private arrangeMode: boolean = false;
+  private currentArrangementIndex: number = -1;
   private currentPatternIndex: number = 0;
-  private currentEntryTotalTicks: number = 0; // duration of the current entry
+  private currentEntryTickPosition: number = 0;
+  private currentEntryTotalTicks: number = 0;
+  private currentLeadPatternOffset: number = 0;
+  /** User override for Pattern LENGTH in Pattern mode: null = auto, 0 = no limit, >0 = ticks */
+  private patternLengthOverride: number | null = null;
   private loopEnabled: boolean = false;
-  private useArrangement: boolean = false;
 
   // Tempo map
-  /** Tempo over the whole song, at song ticks */
   private songTempoMap: TempoChange[] = [];
-  /** Tempo for what is loaded now, at the ticks the scheduler counts in */
   private tempoMap: TempoChange[] = [];
 
-  // Loop region (for piano roll / scrubber)
-  private loopRegionStart: number = -1;
-  private loopRegionEnd: number = -1;
+  // Cycle / Loop Region
+  private cycleEnabled: boolean = false;
+  private leftLocator: number = 0;
+  private rightLocator: number = 0;
+  /** Editor-specific override loop region (Piano Roll / Score); -1 when inactive */
+  private editorLoopStart: number = -1;
+  private editorLoopEnd: number = -1;
 
-  // Mute/Solo
+  // Metronome Click
+  private clickEnabled: boolean = false;
+  private lastScheduledClickTick: number = -1;
+
+  // Live Recording (Record / Punch / Drop / Autodrop)
+  private recordArmed: boolean = false;
+  private punchActive: boolean = false;
+  private autodropEnabled: boolean = false;
+  private recordingNow: boolean = false;
+  private openRecordedNotes: Map<number, { start: number; velocity: number }> =
+    new Map();
+  private recordedNotes: EditedNote[] = [];
+
+  // Mute / Solo (by file slot)
   private mutedTracks: Set<number> = new Set();
   private soloedTracks: Set<number> = new Set();
 
@@ -105,7 +151,7 @@ export class PlaybackEngine {
 
   // Scheduling constants
   private readonly SCHEDULE_AHEAD_SECS = 0.1;
-  private readonly LOOKAHEAD_MS = 25;
+  private readonly LOOKAHEAD_MS = 20;
 
   /** Get the synth for note preview */
   getSynth(): SynthFallback {
@@ -127,88 +173,445 @@ export class PlaybackEngine {
     this.callbacks = callbacks;
   }
 
+  /** True when actively playing via the Arrangement list */
+  isUsingArrangement(): boolean {
+    return this.arrangeMode && (this.song?.arrangement.length ?? 0) > 0;
+  }
+
+  /** Current ARRANGE switch state (independent of whether arrangement is empty) */
+  getArrangeMode(): boolean {
+    return this.arrangeMode;
+  }
+
+  /** Toggle ARRANGE ON (Arrange mode) vs ARRANGE -- (Pattern mode) */
+  setArrangeMode(enabled: boolean): void {
+    if (this.arrangeMode === enabled) return;
+    const wasPlaying = this.state === "playing";
+    this.stopScheduler();
+    this.silenceAll();
+    this.lastScheduledClickTick = -1;
+
+    this.arrangeMode = enabled;
+    this.callbacks.onArrangeModeChange?.(enabled);
+
+    if (!this.song) return;
+
+    if (this.isUsingArrangement()) {
+      const idx =
+        this.currentArrangementIndex >= 0 &&
+        this.currentArrangementIndex < this.song.arrangement.length
+          ? this.currentArrangementIndex
+          : 0;
+      this.loadArrangementEntry(idx);
+    } else {
+      this.currentArrangementIndex = -1;
+      this.currentEntryTickPosition = 0;
+      this.currentLeadPatternOffset = 0;
+      const pattern =
+        this.song.patterns.find((p) => p.index === this.currentPatternIndex) ??
+        this.song.patterns[0];
+      if (pattern) {
+        this.currentPatternIndex = pattern.index;
+        this.currentEntryTotalTicks = this.resolvePatternLength(pattern);
+        this.scheduledTracks = this.patternTracks(pattern);
+        this.callbacks.onPatternChange?.(pattern.index);
+      }
+    }
+
+    this.pausePosition = 0;
+    this.emitPosition(0);
+
+    if (wasPlaying) {
+      this.startTime = performance.now() / 1000;
+      this.state = "playing";
+      this.scheduleLoop();
+    } else {
+      this.state = "stopped";
+      this.callbacks.onStateChange?.("stopped");
+    }
+  }
+
+  /** Set Pattern LENGTH override in Pattern mode (null = auto from pattern, 0 = no limit, >0 = ticks) */
+  setPatternLengthTicks(ticks: number | null): void {
+    this.patternLengthOverride = ticks;
+    if (!this.song || this.isUsingArrangement()) return;
+    const pattern = this.song.patterns.find(
+      (p) => p.index === this.currentPatternIndex,
+    );
+    if (pattern) {
+      this.currentEntryTotalTicks = this.resolvePatternLength(pattern);
+    }
+  }
+
+  getPatternLengthOverride(): number | null {
+    return this.patternLengthOverride;
+  }
+
+  getCurrentEntryTotalTicks(): number {
+    return this.currentEntryTotalTicks;
+  }
+
+  getCurrentEntryTickPosition(): number {
+    return this.currentEntryTickPosition;
+  }
+
   /** Load a song for playback */
   loadSong(song: SongData, source: PlaySource): void {
-    this.stop();
-    // Slots belong to the previous song.
+    this.stop(true);
     this.mutedTracks.clear();
     this.soloedTracks.clear();
+    this.synth.resetControllers();
+    this.patternLengthOverride = null;
+    this.editorLoopStart = -1;
+    this.editorLoopEnd = -1;
+
     this.song = song;
     this.source = source;
-    this.tempo = song.tempo || 120;
+    this.baseSongTempo = song.tempo || 120;
+    this.tempo = this.baseSongTempo;
 
-    // Store tempo map (use header-only fallback if empty)
     this.songTempoMap =
       song.tempoMap && song.tempoMap.length > 0
         ? [...song.tempoMap]
-        : [{ tick: 0, bpm: this.tempo }];
+        : [{ tick: 0, bpm: this.baseSongTempo }];
     this.tempoMap = this.songTempoMap;
 
-    // Determine if we should use arrangement-based playback
-    this.useArrangement = song.arrangement.length > 0;
+    // Transport flags stored in the .SON header
+    if (song.transport) {
+      this.cycleEnabled = song.transport.cycle;
+      this.autodropEnabled = song.transport.autodrop;
+      this.clickEnabled = song.transport.playClick;
+      this.leftLocator = song.transport.leftLocator;
+      this.rightLocator = song.transport.rightLocator;
+    }
 
-    if (this.useArrangement) {
-      // Start from the first arrangement entry
+    // Respect .SON header 0x324 (ARRANGE ON/--) when present
+    this.arrangeMode =
+      song.arrangeMode !== undefined
+        ? song.arrangeMode
+        : song.arrangement.length > 0;
+    this.callbacks.onArrangeModeChange?.(this.arrangeMode);
+
+    if (this.isUsingArrangement()) {
       this.currentArrangementIndex = 0;
       this.loadArrangementEntry(0);
     } else {
-      // Fallback: play the active pattern directly
       this.currentArrangementIndex = -1;
-      this.currentPatternIndex = song.activePatternIndex || 0;
-      this.currentEntryTotalTicks = song.totalTicks;
+      this.currentEntryTickPosition = 0;
+      this.currentLeadPatternOffset = 0;
+      const pattern =
+        song.patterns.find((p) => p.index === (song.activePatternIndex || 0)) ??
+        song.patterns[0];
+      this.currentPatternIndex = pattern?.index ?? 0;
+      this.currentEntryTotalTicks = pattern
+        ? this.resolvePatternLength(pattern)
+        : song.totalTicks || 4 * (song.ticksPerMeasure || 768);
       this.resetTrackState();
     }
 
-    // Preload all instruments referenced in the song's tracks
     this.preloadSongInstruments();
   }
 
-  /** Set playback tempo */
+  /** Set playback tempo (live-safe during playback — zero jump!) */
   setTempo(bpm: number): void {
-    if (bpm < 20 || bpm > 300) return;
-    this.tempo = bpm;
+    if (!Number.isFinite(bpm)) return;
+    const clamped = Math.max(25, Math.min(250, bpm));
+    if (this.state === "playing") {
+      const curTick = this.getCurrentTick();
+      this.tempo = clamped;
+      this.startTime = performance.now() / 1000 - this.ticksToSeconds(curTick);
+    } else {
+      this.tempo = clamped;
+    }
   }
 
-  /** Set loop mode */
+  /** Get current base tempo setting */
+  getTempo(): number {
+    return this.tempo;
+  }
+
+  /** Get instantaneous effective BPM at current tick (accounting for tempo map + live scale) */
+  getEffectiveBpm(tick?: number): number {
+    const t = tick ?? this.getCurrentTick();
+    const scale = this.getTempoScale();
+    let bpm = this.tempoMap[0]?.bpm ?? this.baseSongTempo;
+    for (const change of this.tempoMap) {
+      if (change.tick <= t) bpm = change.bpm;
+      else break;
+    }
+    return bpm * scale;
+  }
+
+  /** Set pattern/song loop mode */
   setLoop(enabled: boolean): void {
     this.loopEnabled = enabled;
   }
 
-  /** Get loop mode */
   getLoop(): boolean {
     return this.loopEnabled;
   }
 
-  /** Set loop region for scrubber (ticks). Pass -1 to clear. */
+  /** Set Cycle mode (loops between Left and Right Locators) */
+  setCycle(enabled: boolean): void {
+    this.cycleEnabled = enabled;
+  }
+
+  getCycle(): boolean {
+    return this.cycleEnabled;
+  }
+
+  /** Set Left & Right Locators (song-absolute ticks in Arrange mode, pattern ticks in Pattern mode) */
+  setLocators(leftTick: number, rightTick: number): void {
+    this.leftLocator = Math.max(0, Math.round(leftTick));
+    this.rightLocator = Math.max(0, Math.round(rightTick));
+  }
+
+  getLocators(): { left: number; right: number } {
+    return { left: this.leftLocator, right: this.rightLocator };
+  }
+
+  /** Set editor loop region (Piano Roll / Score override). Pass -1 to clear. */
   setLoopRegion(startTick: number, endTick: number): void {
-    this.loopRegionStart = startTick;
-    this.loopRegionEnd = endTick;
+    this.editorLoopStart = startTick;
+    this.editorLoopEnd = endTick;
   }
 
-  /** Get loop region */
   getLoopRegion(): { start: number; end: number } {
-    return { start: this.loopRegionStart, end: this.loopRegionEnd };
+    return { start: this.editorLoopStart, end: this.editorLoopEnd };
   }
 
-  /** Seek to a specific tick position */
+  /** Toggle metronome click */
+  setClickEnabled(enabled: boolean): void {
+    this.clickEnabled = enabled;
+    this.lastScheduledClickTick = -1;
+  }
+
+  getClickEnabled(): boolean {
+    return this.clickEnabled;
+  }
+
+  // ─── Live Recording (RECORD / PUNCH / DROP / AUTODROP) ──────────────
+
+  setRecordArmed(armed: boolean): void {
+    const wasActive = this.isRecordingActive();
+    this.recordArmed = armed;
+    if (!armed && this.punchActive) this.punchActive = false;
+    this.syncRecordingState(wasActive);
+  }
+
+  getRecordArmed(): boolean {
+    return this.recordArmed;
+  }
+
+  setPunchActive(active: boolean): void {
+    const wasActive = this.isRecordingActive();
+    this.punchActive = active;
+    this.syncRecordingState(wasActive);
+  }
+
+  getPunchActive(): boolean {
+    return this.punchActive;
+  }
+
+  setAutodropEnabled(enabled: boolean): void {
+    const wasActive = this.isRecordingActive();
+    this.autodropEnabled = enabled;
+    this.syncRecordingState(wasActive);
+  }
+
+  getAutodropEnabled(): boolean {
+    return this.autodropEnabled;
+  }
+
+  /** Toggle DROP (live punch-in / punch-out while playing) */
+  toggleDrop(): boolean {
+    const wasActive = this.isRecordingActive();
+    if (this.punchActive || this.recordArmed) {
+      this.punchActive = false;
+      this.recordArmed = false;
+    } else {
+      this.punchActive = true;
+    }
+    this.syncRecordingState(wasActive);
+    return this.punchActive;
+  }
+
+  /** Whether incoming MIDI notes are currently being captured */
+  isRecordingActive(): boolean {
+    if (this.state !== "playing") return false;
+    if (!this.recordArmed && !this.punchActive) return false;
+    if (this.autodropEnabled && this.rightLocator > this.leftLocator) {
+      const pos = this.isUsingArrangement()
+        ? this.getSongTick()
+        : this.getCurrentTick();
+      return pos >= this.leftLocator && pos < this.rightLocator;
+    }
+    return true;
+  }
+
+  /** Feed an incoming MIDI Note On (from Web MIDI or computer keyboard) */
+  recordIncomingNoteOn(note: number, velocity: number): void {
+    if (!this.isRecordingActive()) return;
+    const tick = Math.max(0, this.getPatternTick());
+    const key = note & 0x7f;
+    // Close any already-open note of same pitch
+    const existing = this.openRecordedNotes.get(key);
+    if (existing) {
+      this.recordedNotes.push({
+        start: existing.start,
+        end: Math.max(existing.start + 12, tick),
+        key,
+        velocity: existing.velocity,
+      });
+    }
+    this.openRecordedNotes.set(key, {
+      start: tick,
+      velocity: Math.max(1, Math.min(127, velocity)),
+    });
+  }
+
+  /** Feed an incoming MIDI Note Off */
+  recordIncomingNoteOff(note: number): void {
+    const key = note & 0x7f;
+    const existing = this.openRecordedNotes.get(key);
+    if (!existing) return;
+    this.openRecordedNotes.delete(key);
+    const tick = Math.max(existing.start + 12, this.getPatternTick());
+    this.recordedNotes.push({
+      start: existing.start,
+      end: tick,
+      key,
+      velocity: existing.velocity,
+    });
+  }
+
+  private flushRecordedTake(): void {
+    const endTick = Math.max(0, this.getPatternTick());
+    for (const [key, open] of this.openRecordedNotes) {
+      this.recordedNotes.push({
+        start: open.start,
+        end: Math.max(open.start + 24, endTick),
+        key,
+        velocity: open.velocity,
+      });
+    }
+    this.openRecordedNotes.clear();
+    if (this.recordedNotes.length > 0) {
+      const take = [...this.recordedNotes].sort((a, b) => a.start - b.start);
+      this.recordedNotes = [];
+      this.callbacks.onRecordedTake?.(take, this.currentPatternIndex);
+    }
+  }
+
+  private syncRecordingState(wasActive: boolean): void {
+    const nowActive = this.isRecordingActive();
+    if (wasActive && !nowActive) {
+      this.flushRecordedTake();
+    }
+    if (this.recordingNow !== nowActive) {
+      this.recordingNow = nowActive;
+      this.callbacks.onRecordingStateChange?.(nowActive);
+    }
+  }
+
+  // ─── Seeking & Navigation ───────────────────────────────────────────
+
+  /** Seek to an entry-relative tick inside the current arrangement row or pattern */
   seekTo(tick: number): void {
     if (!this.song) return;
-    const clampedTick = Math.max(
-      0,
-      Math.min(tick, this.currentEntryTotalTicks),
-    );
+    const maxTick =
+      this.currentEntryTotalTicks > 0
+        ? this.currentEntryTotalTicks
+        : Math.max(tick, 0);
+    const clampedTick = Math.max(0, Math.min(tick, maxTick));
+    this.lastScheduledClickTick = -1;
 
     if (this.state === "playing") {
-      // Rebase the start time so getCurrentTick() returns the new position
       this.startTime =
         performance.now() / 1000 - this.ticksToSeconds(clampedTick);
-      // Reset track scheduling to re-scan from the new position
       this.resetTrackStateFromTick(clampedTick);
       this.silenceAll();
+      this.emitPosition(clampedTick);
     } else {
       this.pausePosition = clampedTick;
-      this.callbacks.onPositionChange?.(clampedTick);
+      this.resetTrackStateFromTick(clampedTick);
+      this.emitPosition(clampedTick);
     }
+  }
+
+  /** Seek to a song-absolute tick (switches Arrange row automatically when in Arrange mode) */
+  seekSongTick(songTick: number): void {
+    if (!this.song) return;
+    const clamped = Math.max(0, Math.round(songTick));
+    this.lastScheduledClickTick = -1;
+
+    if (!this.isUsingArrangement()) {
+      this.seekTo(clamped);
+      return;
+    }
+
+    const arr = this.song.arrangement;
+    let targetIdx = 0;
+    for (let i = 0; i < arr.length; i++) {
+      const start = arr[i].tickPosition;
+      const len =
+        arr[i].lengthTicks > 0
+          ? arr[i].lengthTicks
+          : arr[i].length * (this.song.ticksPerMeasure || 768);
+      if (clamped >= start && clamped < start + len) {
+        targetIdx = i;
+        break;
+      }
+      if (clamped >= start) targetIdx = i;
+    }
+
+    const row = arr[targetIdx];
+    const rel = Math.max(0, clamped - row.tickPosition);
+    const wasPlaying = this.state === "playing";
+    this.stopScheduler();
+    this.silenceAll();
+
+    this.loadArrangementEntry(targetIdx);
+    const relClamped = Math.min(rel, this.currentEntryTotalTicks);
+    this.resetTrackStateFromTick(relClamped);
+
+    if (wasPlaying) {
+      this.startTime =
+        performance.now() / 1000 - this.ticksToSeconds(relClamped);
+      this.state = "playing";
+      this.emitPosition(relClamped);
+      this.scheduleLoop();
+    } else {
+      this.pausePosition = relClamped;
+      this.emitPosition(relClamped);
+    }
+  }
+
+  /** Step playback position forward/backward by `deltaBars` bars (Notator `<<<`/`>>>`) */
+  stepBars(deltaBars: number): void {
+    if (!this.song) return;
+    const cur = this.isUsingArrangement()
+      ? this.getSongTick()
+      : this.getCurrentTick();
+    const sig = this.signatureAt(cur);
+    const barTicks = sig?.barTicks || this.song.ticksPerMeasure || 768;
+    const aligned = Math.floor(cur / barTicks) * barTicks;
+    const target = Math.max(0, aligned + deltaBars * barTicks);
+    this.seekSongTick(target);
+  }
+
+  /** Step playback position forward/backward by `deltaBeats` beats (Notator `<<`/`>>`) */
+  stepBeats(deltaBeats: number): void {
+    if (!this.song) return;
+    const cur = this.isUsingArrangement()
+      ? this.getSongTick()
+      : this.getCurrentTick();
+    const sig = this.signatureAt(cur);
+    const beatTicks = sig
+      ? sig.barTicks / Math.max(1, sig.numerator)
+      : this.song.ticksPerBeat || 192;
+    const target = Math.max(0, Math.round(cur + deltaBeats * beatTicks));
+    this.seekSongTick(target);
   }
 
   /** Toggle mute for the track in file slot `slot` */
@@ -217,6 +620,10 @@ export class PlaybackEngine {
       this.mutedTracks.delete(slot);
     } else {
       this.mutedTracks.add(slot);
+      // Immediately silence any sounding notes on the newly muted track
+      for (const t of this.scheduledTracks) {
+        if (t.slot === slot) this.releaseTrack(t);
+      }
     }
   }
 
@@ -227,9 +634,12 @@ export class PlaybackEngine {
     } else {
       this.soloedTracks.add(slot);
     }
+    // Silence tracks that are no longer audible
+    for (const t of this.scheduledTracks) {
+      if (!this.isTrackAudible(t.slot)) this.releaseTrack(t);
+    }
   }
 
-  /** Check if the track in file slot `slot` should produce sound */
   private isTrackAudible(slot: number): boolean {
     if (this.mutedTracks.has(slot)) return false;
     if (this.soloedTracks.size > 0 && !this.soloedTracks.has(slot))
@@ -237,63 +647,156 @@ export class PlaybackEngine {
     return true;
   }
 
-  /** Start or resume playback */
+  // ─── Authentic Notator Transport: START / CONT / STOP ───────────────
+
+  /**
+   * Notator `START` (Numpad `0`):
+   * Always starts playback from Left Locator (when Cycle is ON) or Bar 1 / tick 0.
+   */
+  async start(): Promise<void> {
+    if (!this.song) return;
+    await this.synth.init();
+    this.stopScheduler();
+    this.silenceAll();
+    this.lastScheduledClickTick = -1;
+
+    const startTarget =
+      this.cycleEnabled && this.rightLocator > this.leftLocator
+        ? this.leftLocator
+        : 0;
+
+    if (this.isUsingArrangement()) {
+      this.state = "stopped";
+      this.seekSongTick(startTarget);
+      this.startTime =
+        performance.now() / 1000 - this.ticksToSeconds(this.pausePosition);
+    } else {
+      const clamped = Math.max(0, startTarget);
+      this.pausePosition = clamped;
+      this.resetTrackState();
+      if (clamped > 0) this.resetTrackStateFromTick(clamped);
+      this.startTime = performance.now() / 1000 - this.ticksToSeconds(clamped);
+    }
+
+    this.state = "playing";
+    this.callbacks.onStateChange?.("playing");
+    this.syncRecordingState(false);
+    this.scheduleLoop();
+  }
+
+  /**
+   * Notator `CONT` (Numpad `.`):
+   * Continues playback from the current position without rewinding; pauses if playing.
+   */
+  async cont(): Promise<void> {
+    if (this.state === "playing") {
+      this.pause();
+    } else {
+      await this.play();
+    }
+  }
+
+  /** Start or resume playback from current position */
   async play(): Promise<void> {
     if (!this.song) return;
-
     await this.synth.init();
+    this.lastScheduledClickTick = -1;
 
     if (this.state === "paused") {
-      // Resume from paused position
       this.startTime =
         performance.now() / 1000 - this.ticksToSeconds(this.pausePosition);
     } else if (this.pausePosition > 0) {
-      // Starting from a seek'd position (user clicked somewhere while stopped)
       this.startTime =
         performance.now() / 1000 - this.ticksToSeconds(this.pausePosition);
       this.resetTrackStateFromTick(this.pausePosition);
     } else {
-      // Starting from tick 0 of the CURRENT entry/pattern.
-      // If the user jumped to a specific arrangement entry (e.g. "verse"),
-      // we play from the start of THAT entry, not from entry 0.
       this.resetTrackState();
       this.startTime = performance.now() / 1000;
     }
 
     this.state = "playing";
     this.callbacks.onStateChange?.("playing");
+    this.syncRecordingState(false);
     this.scheduleLoop();
   }
 
-  /** Pause playback */
+  /** Pause playback in place */
   pause(): void {
     if (this.state !== "playing") return;
-
+    const wasRecording = this.recordingNow;
     this.pausePosition = this.getCurrentTick();
     this.state = "paused";
-    this.callbacks.onStateChange?.("paused");
     this.stopScheduler();
     this.silenceAll();
+    if (wasRecording) {
+      this.flushRecordedTake();
+      this.recordingNow = false;
+      this.callbacks.onRecordingStateChange?.(false);
+    }
+    this.callbacks.onStateChange?.("paused");
   }
 
-  /** Stop playback and reset position to beginning of current entry */
-  stop(): void {
-    this.state = "stopped";
-    this.pausePosition = 0;
-    this.callbacks.onStateChange?.("stopped");
-    this.callbacks.onPositionChange?.(0);
+  /**
+   * Notator `STOP` (Enter):
+   * - If `forceRewind === false` and currently playing: stops and holds position
+   *   (pressing Stop a second time rewinds to Left Locator / Bar 1!).
+   * - If `forceRewind === true` or already stopped/paused: rewinds to Left Locator
+   *   (if Cycle is active) or tick 0.
+   */
+  stop(forceRewind: boolean = false): void {
+    const wasPlaying = this.state === "playing";
+    const wasRecording = this.recordingNow;
+    const heldTick = wasPlaying ? this.getCurrentTick() : this.pausePosition;
+
     this.stopScheduler();
     this.silenceAll();
+    this.lastScheduledClickTick = -1;
+    this.punchActive = false;
 
-    // Reset track cursors to the beginning of the CURRENT entry/pattern.
-    // Do NOT reset to arrangement entry 0 — the user may have selected
-    // a specific entry (e.g. "verse") and expects Stop to park at its start.
-    this.resetTrackState();
+    if (wasRecording) {
+      this.flushRecordedTake();
+      this.recordingNow = false;
+      this.callbacks.onRecordingStateChange?.(false);
+    }
+
+    if (wasPlaying && !forceRewind) {
+      this.state = "stopped";
+      this.pausePosition = heldTick;
+      this.resetTrackStateFromTick(heldTick);
+      this.callbacks.onStateChange?.("stopped");
+      this.emitPosition(heldTick);
+      return;
+    }
+
+    this.state = "stopped";
+    const rewindTick =
+      !forceRewind && this.cycleEnabled && this.rightLocator > this.leftLocator
+        ? this.leftLocator
+        : 0;
+
+    if (this.isUsingArrangement() && rewindTick > 0) {
+      this.seekSongTick(rewindTick);
+    } else if (this.isUsingArrangement() && (forceRewind || heldTick === 0)) {
+      this.pausePosition = 0;
+      if (this.song && this.song.arrangement.length > 0) {
+        this.loadArrangementEntry(0);
+      } else {
+        this.resetTrackState();
+      }
+      this.emitPosition(0);
+    } else {
+      this.pausePosition = rewindTick;
+      this.resetTrackState();
+      if (rewindTick > 0) this.resetTrackStateFromTick(rewindTick);
+      this.emitPosition(rewindTick);
+    }
+
+    this.callbacks.onStateChange?.("stopped");
   }
 
   /** Jump to a specific arrangement entry (for UI clicks) */
   jumpToArrangementEntry(arrangementIndex: number): void {
-    if (!this.song || !this.useArrangement) return;
+    if (!this.song || !this.isUsingArrangement()) return;
     if (
       arrangementIndex < 0 ||
       arrangementIndex >= this.song.arrangement.length
@@ -303,6 +806,7 @@ export class PlaybackEngine {
     const wasPlaying = this.state === "playing";
     this.stopScheduler();
     this.silenceAll();
+    this.lastScheduledClickTick = -1;
 
     this.loadArrangementEntry(arrangementIndex);
     this.startTime = performance.now() / 1000;
@@ -314,33 +818,30 @@ export class PlaybackEngine {
     } else {
       this.state = "stopped";
       this.callbacks.onStateChange?.("stopped");
-      this.callbacks.onPositionChange?.(0);
+      this.emitPosition(0);
     }
   }
 
-  /**
-   * Switch to a specific pattern (for non-arrangement mode).
-   * Loads the pattern's tracks without resetting the entire engine.
-   */
+  /** Switch active pattern (in Pattern mode, or inspecting a pattern) */
   setCurrentPattern(patternIndex: number): void {
     if (!this.song) return;
-    if (patternIndex < 0 || patternIndex >= this.song.patterns.length) return;
+    const pattern = this.song.patterns.find((p) => p.index === patternIndex);
+    if (!pattern) return;
 
     const wasPlaying = this.state === "playing";
     this.stopScheduler();
     this.silenceAll();
+    this.lastScheduledClickTick = -1;
 
-    const pattern = this.song.patterns.find((p) => p.index === patternIndex);
-    if (!pattern) return;
     this.currentPatternIndex = patternIndex;
-    this.currentEntryTotalTicks = pattern.totalTicks;
-
-    // Load the pattern's tracks into the scheduler
+    this.currentEntryTickPosition = 0;
+    this.currentLeadPatternOffset = 0;
+    this.currentEntryTotalTicks = this.resolvePatternLength(pattern);
     this.scheduledTracks = this.patternTracks(pattern);
 
     this.pausePosition = 0;
     this.callbacks.onPatternChange?.(patternIndex);
-    this.callbacks.onPositionChange?.(0);
+    this.emitPosition(0);
 
     if (wasPlaying) {
       this.startTime = performance.now() / 1000;
@@ -357,48 +858,66 @@ export class PlaybackEngine {
     return this.state;
   }
 
-  /** Get current playback position in ticks */
+  /** Get current entry-relative playback position in ticks */
   getCurrentTick(): number {
-    if (this.state === "stopped") return this.pausePosition;
-    if (this.state === "paused") return this.pausePosition;
-
-    const elapsed = performance.now() / 1000 - this.startTime;
+    if (this.state !== "playing") return this.pausePosition;
+    const elapsed = Math.max(0, performance.now() / 1000 - this.startTime);
     return this.secondsToTicks(elapsed);
   }
 
-  /** Convert ticks to seconds using the tempo map for accurate timing */
-  private ticksToSeconds(ticks: number): number {
-    const tpb = this.song?.ticksPerBeat ?? 192;
+  /** Get song-absolute tick (equals `getCurrentTick()` in Pattern mode) */
+  getSongTick(): number {
+    const entryTick = this.getCurrentTick();
+    return this.isUsingArrangement()
+      ? this.currentEntryTickPosition + entryTick
+      : entryTick;
+  }
 
-    // If no tempo map or single tempo, use simple calculation
+  /** Get current tick within the active lead pattern */
+  getPatternTick(): number {
+    const entryTick = this.getCurrentTick();
+    return this.isUsingArrangement()
+      ? Math.max(0, this.currentLeadPatternOffset + entryTick)
+      : entryTick;
+  }
+
+  // ─── Tempo Conversion ───────────────────────────────────────────────
+
+  private getTempoScale(): number {
+    return this.baseSongTempo > 0 ? this.tempo / this.baseSongTempo : 1;
+  }
+
+  private ticksToSeconds(ticks: number): number {
+    if (ticks <= 0) return 0;
+    const tpb = this.song?.ticksPerBeat ?? 192;
+    const scale = this.getTempoScale();
+
     if (this.tempoMap.length <= 1) {
-      const bpm = this.tempoMap[0]?.bpm || this.tempo;
+      const bpm = (this.tempoMap[0]?.bpm || this.baseSongTempo) * scale;
       const ticksPerSecond = (bpm * tpb) / 60;
       return ticks / ticksPerSecond;
     }
 
-    // Piecewise integration across tempo changes
     let totalSeconds = 0;
     let remainingTicks = ticks;
-    let currentBpm = this.tempoMap[0].bpm;
+    let currentBpm = this.tempoMap[0].bpm * scale;
     let currentTick = this.tempoMap[0].tick;
 
     for (let i = 1; i < this.tempoMap.length && remainingTicks > 0; i++) {
       const nextChangeTick = this.tempoMap[i].tick;
       const segmentTicks = Math.min(
         remainingTicks,
-        nextChangeTick - currentTick,
+        Math.max(0, nextChangeTick - currentTick),
       );
       if (segmentTicks > 0) {
         const ticksPerSecond = (currentBpm * tpb) / 60;
         totalSeconds += segmentTicks / ticksPerSecond;
         remainingTicks -= segmentTicks;
       }
-      currentBpm = this.tempoMap[i].bpm;
+      currentBpm = this.tempoMap[i].bpm * scale;
       currentTick = nextChangeTick;
     }
 
-    // Remaining ticks at the last tempo
     if (remainingTicks > 0) {
       const ticksPerSecond = (currentBpm * tpb) / 60;
       totalSeconds += remainingTicks / ticksPerSecond;
@@ -407,26 +926,25 @@ export class PlaybackEngine {
     return totalSeconds;
   }
 
-  /** Convert seconds to ticks using the tempo map for accurate timing */
   private secondsToTicks(seconds: number): number {
+    if (seconds <= 0) return 0;
     const tpb = this.song?.ticksPerBeat ?? 192;
+    const scale = this.getTempoScale();
 
-    // If no tempo map or single tempo, use simple calculation
     if (this.tempoMap.length <= 1) {
-      const bpm = this.tempoMap[0]?.bpm || this.tempo;
+      const bpm = (this.tempoMap[0]?.bpm || this.baseSongTempo) * scale;
       const ticksPerSecond = (bpm * tpb) / 60;
       return Math.floor(seconds * ticksPerSecond);
     }
 
-    // Piecewise integration across tempo changes
     let remainingSeconds = seconds;
     let totalTicks = 0;
-    let currentBpm = this.tempoMap[0].bpm;
+    let currentBpm = this.tempoMap[0].bpm * scale;
     let currentTick = this.tempoMap[0].tick;
 
     for (let i = 1; i < this.tempoMap.length && remainingSeconds > 0; i++) {
       const nextChangeTick = this.tempoMap[i].tick;
-      const segmentTicks = nextChangeTick - currentTick;
+      const segmentTicks = Math.max(0, nextChangeTick - currentTick);
       const ticksPerSecond = (currentBpm * tpb) / 60;
       const segmentSeconds = segmentTicks / ticksPerSecond;
 
@@ -438,11 +956,10 @@ export class PlaybackEngine {
 
       totalTicks += segmentTicks;
       remainingSeconds -= segmentSeconds;
-      currentBpm = this.tempoMap[i].bpm;
+      currentBpm = this.tempoMap[i].bpm * scale;
       currentTick = nextChangeTick;
     }
 
-    // Remaining seconds at the last tempo
     if (remainingSeconds > 0) {
       const ticksPerSecond = (currentBpm * tpb) / 60;
       totalTicks += Math.floor(remainingSeconds * ticksPerSecond);
@@ -451,78 +968,146 @@ export class PlaybackEngine {
     return totalTicks;
   }
 
-  /** Main scheduler loop */
+  // ─── Scheduler Loop ─────────────────────────────────────────────────
+
   private scheduleLoop = (): void => {
     if (this.state !== "playing" || !this.song) return;
 
-    const currentTick = this.getCurrentTick();
-    const lookaheadTicks = this.secondsToTicks(this.SCHEDULE_AHEAD_SECS);
-    const scheduleUntilTick = currentTick + lookaheadTicks;
+    const engineNow = performance.now() / 1000;
+    const elapsedSecs = Math.max(0, engineNow - this.startTime);
+    const currentTick = this.secondsToTicks(elapsedSecs);
+    const scheduleUntilTick = this.secondsToTicks(
+      elapsedSecs + this.SCHEDULE_AHEAD_SECS,
+    );
 
-    this.callbacks.onPositionChange?.(currentTick);
+    // Sync Autodrop recording window state
+    const activeRec = this.isRecordingActive();
+    if (activeRec !== this.recordingNow) {
+      if (this.recordingNow && !activeRec) {
+        this.flushRecordedTake();
+      }
+      this.recordingNow = activeRec;
+      this.callbacks.onRecordingStateChange?.(activeRec);
+    }
 
-    // Check loop region first (piano roll loop)
+    this.emitPosition(currentTick);
+
+    // 1. Editor-specific loop region (Piano Roll / Score override)
     if (
       this.loopEnabled &&
-      this.loopRegionStart >= 0 &&
-      this.loopRegionEnd > this.loopRegionStart &&
-      currentTick >= this.loopRegionEnd
+      this.editorLoopStart >= 0 &&
+      this.editorLoopEnd > this.editorLoopStart &&
+      currentTick >= this.editorLoopEnd
     ) {
       this.silenceAll();
-      const loopTick = this.loopRegionStart;
-      this.startTime = performance.now() / 1000 - this.ticksToSeconds(loopTick);
-      this.resetTrackStateFromTick(loopTick);
+      const spanSecs =
+        this.ticksToSeconds(this.editorLoopEnd) -
+        this.ticksToSeconds(this.editorLoopStart);
+      this.startTime += spanSecs;
+      if (engineNow - this.startTime > 0.5) {
+        this.startTime =
+          engineNow - this.ticksToSeconds(this.editorLoopStart);
+      }
+      this.lastScheduledClickTick = -1;
+      this.resetTrackStateFromTick(this.editorLoopStart);
       this.schedulerTimer = setTimeout(this.scheduleLoop, this.LOOKAHEAD_MS);
       return;
     }
 
-    // Check if current entry/pattern is finished
-    if (currentTick >= this.currentEntryTotalTicks) {
+    // 2. Notator CYCLE loop between Left & Right Locators
+    if (
+      this.cycleEnabled &&
+      this.rightLocator > this.leftLocator &&
+      this.editorLoopStart < 0
+    ) {
+      const cyclePos = this.isUsingArrangement()
+        ? this.currentEntryTickPosition + currentTick
+        : currentTick;
+      if (cyclePos >= this.rightLocator) {
+        if (this.isUsingArrangement()) {
+          this.seekSongTick(this.leftLocator);
+          return;
+        } else {
+          this.silenceAll();
+          const spanSecs =
+            this.ticksToSeconds(this.rightLocator) -
+            this.ticksToSeconds(this.leftLocator);
+          this.startTime += spanSecs;
+          if (engineNow - this.startTime > 0.5) {
+            this.startTime =
+              engineNow - this.ticksToSeconds(this.leftLocator);
+          }
+          this.lastScheduledClickTick = -1;
+          this.resetTrackStateFromTick(this.leftLocator);
+          this.schedulerTimer = setTimeout(
+            this.scheduleLoop,
+            this.LOOKAHEAD_MS,
+          );
+          return;
+        }
+      }
+    }
+
+    // 3. Check end of current entry/pattern (skip when Pattern LENGTH is `no limit` = 0)
+    if (
+      this.currentEntryTotalTicks > 0 &&
+      currentTick >= this.currentEntryTotalTicks
+    ) {
       if (this.advanceToNextEntry()) {
-        // Successfully moved to next entry — continue playing
         return;
       }
-      // No more entries — stop
-      this.stop();
+      this.stop(true);
       return;
     }
 
-    // Get the audio context time reference for pre-scheduling
     const audioCtx = this.synth.getAudioContext();
     const audioNow = audioCtx?.currentTime ?? 0;
-    const engineNow = performance.now() / 1000;
 
+    // 4. Schedule metronome clicks if CLICK is enabled
+    if (this.clickEnabled) {
+      this.scheduleClicks(
+        currentTick,
+        scheduleUntilTick,
+        elapsedSecs,
+        audioNow,
+      );
+    }
+
+    // 5. Schedule MIDI track events
     for (let i = 0; i < this.scheduledTracks.length; i++) {
       const track = this.scheduledTracks[i];
 
       while (track.nextEventIndex < track.events.length) {
-        const event = track.events[track.nextEventIndex];
+        const idx = track.nextEventIndex;
+        const event = track.events[idx];
         const tick = event.tick;
         if (tick > scheduleUntilTick) break;
 
-        // Nothing sounds past the entry's end, except the note-offs that
-        // end notes exactly there.
         if (
-          tick > this.currentEntryTotalTicks ||
-          (tick === this.currentEntryTotalTicks && event.type !== "note_off")
-        )
+          this.currentEntryTotalTicks > 0 &&
+          (tick > this.currentEntryTotalTicks ||
+            (tick === this.currentEntryTotalTicks && event.type !== "note_off"))
+        ) {
           break;
+        }
 
         if (this.isTrackAudible(track.slot)) {
-          // Calculate precise when time: how far in the future is this event?
           const eventSecs = this.ticksToSeconds(tick);
-          const elapsedSecs = engineNow - this.startTime;
           const deltaFromNow = eventSecs - elapsedSecs;
           const whenSecs = audioNow + Math.max(0, deltaFromNow);
+          const ch = track.eventChannels?.[idx] ?? track.channel;
 
           if (event.type === "note_on") {
-            track.active.set(event.note, (track.active.get(event.note) ?? 0) + 1);
+            const key = (ch << 7) | (event.note & 0x7f);
+            track.active.set(key, (track.active.get(key) ?? 0) + 1);
           } else if (event.type === "note_off") {
-            const n = track.active.get(event.note) ?? 0;
-            if (n <= 1) track.active.delete(event.note);
-            else track.active.set(event.note, n - 1);
+            const key = (ch << 7) | (event.note & 0x7f);
+            const n = track.active.get(key) ?? 0;
+            if (n <= 1) track.active.delete(key);
+            else track.active.set(key, n - 1);
           }
-          this.dispatchEvent(track.channel, event, whenSecs);
+
+          this.dispatchEvent(ch, event, whenSecs);
           if (track.uiIndex >= 0) {
             this.callbacks.onTrackEvent?.(track.uiIndex, event);
           }
@@ -535,10 +1120,61 @@ export class PlaybackEngine {
     this.schedulerTimer = setTimeout(this.scheduleLoop, this.LOOKAHEAD_MS);
   };
 
-  /**
-   * Load an arrangement entry's pattern data for playback.
-   * Sets up tracks and calculates the entry's duration in ticks.
-   */
+  /** Schedule metronome beat clicks aligned to song time signatures */
+  private scheduleClicks(
+    entryFromTick: number,
+    entryUntilTick: number,
+    elapsedSecs: number,
+    audioNow: number,
+  ): void {
+    if (!this.song) return;
+    const baseOffset = this.isUsingArrangement()
+      ? this.currentEntryTickPosition
+      : 0;
+    const absFrom = baseOffset + entryFromTick;
+    const absUntil = baseOffset + entryUntilTick;
+    const minTick = Math.max(absFrom, this.lastScheduledClickTick + 1);
+    if (minTick > absUntil) return;
+
+    const sig = this.signatureAt(minTick);
+    const sigStart = sig?.tick ?? 0;
+    const barTicks = sig?.barTicks || this.song.ticksPerMeasure || 768;
+    const numerator = Math.max(1, sig?.numerator ?? 4);
+    const beatTicks = barTicks / numerator;
+
+    const relStart = Math.max(0, minTick - sigStart);
+    const firstBeatIdx = Math.ceil(relStart / beatTicks - 1e-6);
+
+    for (let b = firstBeatIdx; ; b++) {
+      const clickAbs = Math.round(sigStart + b * beatTicks);
+      if (clickAbs > absUntil) break;
+      const entryTick = clickAbs - baseOffset;
+      if (
+        this.currentEntryTotalTicks > 0 &&
+        entryTick >= this.currentEntryTotalTicks
+      ) {
+        break;
+      }
+      const eventSecs = this.ticksToSeconds(entryTick);
+      const whenSecs = audioNow + Math.max(0, eventSecs - elapsedSecs);
+      const isBarStart = b % numerator === 0;
+      this.synth.playClick(isBarStart, whenSecs);
+      this.lastScheduledClickTick = clickAbs;
+    }
+  }
+
+  private signatureAt(absTick: number): SignatureChange | undefined {
+    const sigs = this.song?.signatures;
+    if (!sigs || sigs.length === 0) return undefined;
+    let sig = sigs[0];
+    for (const s of sigs) {
+      if (s.tick <= absTick) sig = s;
+      else break;
+    }
+    return sig;
+  }
+
+  /** Load an arrangement entry's pattern data for playback */
   private loadArrangementEntry(
     arrangementIndex: number,
     carryFrom?: number,
@@ -553,16 +1189,24 @@ export class PlaybackEngine {
       (p) => p.index === entry.patternIndex,
     );
 
+    this.currentArrangementIndex = arrangementIndex;
+    this.currentPatternIndex = entry.patternIndex;
+    this.currentEntryTickPosition = entry.tickPosition;
+
+    const leadChain = entry.chains?.find(
+      (c) => c.pattern === entry.patternIndex,
+    );
+    this.currentLeadPatternOffset = leadChain?.offsetTicks ?? 0;
+
+    const entryDurationTicks =
+      entry.lengthTicks && entry.lengthTicks > 0
+        ? entry.lengthTicks
+        : entry.length * (this.song.ticksPerMeasure || 768);
+    this.currentEntryTotalTicks = entryDurationTicks;
+
     if (!pattern) {
-      console.warn(
-        `[Engine] Arrangement entry ${arrangementIndex} references missing pattern ${entry.patternIndex}`,
-      );
-      // Still update state so the UI responds to the click
-      this.currentArrangementIndex = arrangementIndex;
-      this.currentPatternIndex = entry.patternIndex;
-      this.currentEntryTotalTicks =
-        entry.length * (this.song.ticksPerMeasure || 768);
       this.scheduledTracks = [];
+      this.tempoMap = this.rowTempoMap(entry.tickPosition);
       this.callbacks.onPatternChange?.(entry.patternIndex);
       this.callbacks.onArrangementChange?.(
         arrangementIndex,
@@ -571,22 +1215,6 @@ export class PlaybackEngine {
       return;
     }
 
-    this.currentArrangementIndex = arrangementIndex;
-    this.currentPatternIndex = entry.patternIndex;
-
-    // Use tick-accurate duration from the arrangement table.
-    // This fixes playback gaps by using the exact tick span recorded
-    // in the original Notator arrangement rather than bar-based math.
-    const entryDurationTicks =
-      entry.lengthTicks && entry.lengthTicks > 0
-        ? entry.lengthTicks
-        : entry.length * (this.song.ticksPerMeasure || 768);
-
-    // The row lasts until the next row starts, whatever the patterns hold.
-    this.currentEntryTotalTicks = entryDurationTicks;
-
-    // Load the tracks of every chain. A chain whose pattern carries on from
-    // the previous row keeps its sounding notes; the rest are released.
     const previous = this.scheduledTracks;
     const continues =
       carryFrom !== undefined &&
@@ -603,53 +1231,23 @@ export class PlaybackEngine {
       else this.releaseTrack(old);
     }
 
-    // Notify UI
     this.callbacks.onPatternChange?.(entry.patternIndex);
     this.callbacks.onArrangementChange?.(arrangementIndex, entry.patternIndex);
   }
 
   /**
-   * Advance to the next arrangement entry (or next pattern in fallback mode).
-   * Returns true if a next entry was found and loaded.
+   * Advance to the next arrangement entry (Arrange mode) or loop the active
+   * pattern (Pattern mode) with ZERO cumulative drift.
    */
   private advanceToNextEntry(): boolean {
     if (!this.song) return false;
+    const engineNow = performance.now() / 1000;
+    const prevDurationSecs = this.ticksToSeconds(this.currentEntryTotalTicks);
 
-    if (this.useArrangement) {
-      // ── Arrangement mode ──────────────────────────────────────────
+    if (this.isUsingArrangement()) {
       let nextIndex = this.currentArrangementIndex + 1;
 
       if (nextIndex >= this.song.arrangement.length) {
-        if (this.loopEnabled) {
-          nextIndex = 0; // Loop back to first arrangement entry
-        } else {
-          return false;
-        }
-      }
-
-      // Load the next entry. When it directly follows the current one,
-      // chains that carry on keep sounding; everything else is released.
-      const follows = nextIndex === this.currentArrangementIndex + 1;
-      if (!follows) this.silenceAll();
-      this.loadArrangementEntry(
-        nextIndex,
-        follows ? this.currentEntryTotalTicks : undefined,
-      );
-
-      // Reset timing for the new entry
-      this.startTime = performance.now() / 1000;
-      this.pausePosition = 0;
-
-      this.callbacks.onPositionChange?.(0);
-
-      // Continue the scheduler loop
-      this.schedulerTimer = setTimeout(this.scheduleLoop, this.LOOKAHEAD_MS);
-      return true;
-    } else {
-      // ── Fallback: linear pattern walk ─────────────────────────────
-      let nextIndex = this.currentPatternIndex + 1;
-
-      if (nextIndex >= this.song.patterns.length) {
         if (this.loopEnabled) {
           nextIndex = 0;
         } else {
@@ -657,43 +1255,77 @@ export class PlaybackEngine {
         }
       }
 
-      const nextPattern = this.song.patterns[nextIndex];
-      if (!nextPattern || nextPattern.tracks.length === 0) {
+      const follows = nextIndex === this.currentArrangementIndex + 1;
+      if (!follows) this.silenceAll();
+      this.loadArrangementEntry(
+        nextIndex,
+        follows ? this.currentEntryTotalTicks : undefined,
+      );
+
+      // Zero-drift rebase: advance startTime by exact prior entry duration
+      this.startTime += prevDurationSecs;
+      if (engineNow - this.startTime > 0.5) {
+        this.startTime = engineNow;
+      }
+      this.pausePosition = 0;
+      if (!follows) this.lastScheduledClickTick = -1;
+
+      this.emitPosition(0);
+      this.schedulerTimer = setTimeout(this.scheduleLoop, this.LOOKAHEAD_MS);
+      return true;
+    } else {
+      // Pattern mode: Notator repeats the active pattern cleanly
+      if (!this.loopEnabled) {
         return false;
       }
 
-      // Silence current notes before switching
       this.silenceAll();
+      const pattern = this.song.patterns.find(
+        (p) => p.index === this.currentPatternIndex,
+      );
+      if (pattern) {
+        this.currentEntryTotalTicks = this.resolvePatternLength(pattern);
+        this.scheduledTracks = this.patternTracks(pattern);
+      }
 
-      // Update current pattern
-      this.currentPatternIndex = nextIndex;
-      this.currentEntryTotalTicks = nextPattern.totalTicks;
-
-      // Load the pattern's tracks
-      this.scheduledTracks = this.patternTracks(nextPattern);
-
-      // Reset timing
-      this.startTime = performance.now() / 1000;
+      this.startTime += prevDurationSecs;
+      if (engineNow - this.startTime > 0.5) {
+        this.startTime = engineNow;
+      }
       this.pausePosition = 0;
+      this.lastScheduledClickTick = -1;
 
-      // Notify UI
-      this.callbacks.onPatternChange?.(nextIndex);
-      this.callbacks.onPositionChange?.(0);
-
-      // Continue the scheduler loop
+      this.emitPosition(0);
       this.schedulerTimer = setTimeout(this.scheduleLoop, this.LOOKAHEAD_MS);
       return true;
     }
   }
 
-  /** Dispatch a single event to the output at a precise scheduled time */
+  private resolvePatternLength(pattern: Pattern): number {
+    if (this.patternLengthOverride !== null) {
+      return this.patternLengthOverride; // 0 = no limit, >0 = explicit ticks
+    }
+    if (pattern.totalTicks > 0) return pattern.totalTicks;
+    return 4 * (this.song?.ticksPerMeasure || 768);
+  }
+
+  private emitPosition(entryTick: number): void {
+    const songTick = this.isUsingArrangement()
+      ? this.currentEntryTickPosition + entryTick
+      : entryTick;
+    const patternTick = this.isUsingArrangement()
+      ? Math.max(0, this.currentLeadPatternOffset + entryTick)
+      : entryTick;
+    this.callbacks.onPositionChange?.(entryTick, songTick, patternTick);
+  }
+
+  /** Dispatch a single event to Web MIDI or the internal GM synth */
   private dispatchEvent(
     channel: number,
     event: TrackEvent,
     whenSecs?: number,
   ): void {
     if (this.midiOutput) {
-      // For Web MIDI: convert audioContext time to DOMHighResTimestamp
       const timestamp =
         whenSecs !== undefined
           ? performance.now() +
@@ -760,6 +1392,17 @@ export class PlaybackEngine {
         case "program_change":
           this.synth.programChange(channel, event.program);
           break;
+        case "control_change":
+          this.synth.controlChange(
+            channel,
+            event.controller,
+            event.value,
+            whenSecs,
+          );
+          break;
+        case "pitch_wheel":
+          this.synth.pitchWheel(channel, event.value, whenSecs);
+          break;
       }
     }
   }
@@ -770,9 +1413,11 @@ export class PlaybackEngine {
     if (this.midiOutput) {
       midiPanic(this.midiOutput);
     }
+    for (const track of this.scheduledTracks) {
+      track.active.clear();
+    }
   }
 
-  /** Stop the scheduler timer */
   private stopScheduler(): void {
     if (this.schedulerTimer) {
       clearTimeout(this.schedulerTimer);
@@ -780,18 +1425,16 @@ export class PlaybackEngine {
     }
   }
 
-  /** Reset track scheduling state — uses the current pattern's tracks */
   private resetTrackState(): void {
     if (!this.song) {
       this.scheduledTracks = [];
       return;
     }
 
-    // Use current pattern tracks if available, otherwise fall back to song.tracks
     const pattern = this.song.patterns.find(
       (p) => p.index === this.currentPatternIndex,
     );
-    const entry = this.useArrangement
+    const entry = this.isUsingArrangement()
       ? this.song.arrangement[this.currentArrangementIndex]
       : undefined;
     if (entry && entry.patternIndex === this.currentPatternIndex) {
@@ -803,14 +1446,14 @@ export class PlaybackEngine {
     }
   }
 
-  /** Tracks of a single pattern, played from its start with loops unrolled */
   private patternTracks(pattern: Pattern): ScheduledTrack[] {
     const played = this.source?.patternTracks(pattern.index) ?? [];
-    this.tempoMap = this.source?.patternTempoMap(pattern.index) ?? [
-      { tick: 0, bpm: this.tempo },
-    ];
+    const pMap = this.source?.patternTempoMap(pattern.index);
+    this.tempoMap =
+      pMap && pMap.length > 0 ? pMap : [{ tick: 0, bpm: this.baseSongTempo }];
     return played.map((t) => ({
       events: t.events,
+      eventChannels: t.eventChannels,
       nextEventIndex: 0,
       channel: t.channel,
       uiIndex: t.indexInPattern,
@@ -821,10 +1464,6 @@ export class PlaybackEngine {
     }));
   }
 
-  /**
-   * Tracks of every chain sounding in an arrangement row. Only the tracks of
-   * the pattern the UI shows are tied to rows of the track list.
-   */
   private entryTracks(entry: ArrangementEntry): ScheduledTrack[] {
     if (!this.song || !this.source) return [];
     const index = this.song.arrangement.indexOf(entry);
@@ -834,6 +1473,7 @@ export class PlaybackEngine {
     const shown = rows.find((r) => r.pattern === entry.patternIndex)?.chain;
     return rows.map((r) => ({
       events: r.events,
+      eventChannels: r.eventChannels,
       nextEventIndex: 0,
       channel: r.channel,
       uiIndex: r.chain === shown ? r.indexInPattern : -1,
@@ -844,13 +1484,9 @@ export class PlaybackEngine {
     }));
   }
 
-  /**
-   * The song's tempo map as seen from a row: the tempo in force at the row's
-   * start, then the changes after it, at ticks counted from the row's start.
-   */
   private rowTempoMap(rowTick: number): TempoChange[] {
     const map = this.songTempoMap;
-    let current = map[0]?.bpm ?? this.tempo;
+    let current = map[0]?.bpm ?? this.baseSongTempo;
     const out: TempoChange[] = [];
     for (const change of map) {
       if (change.tick <= rowTick) current = change.bpm;
@@ -859,21 +1495,21 @@ export class PlaybackEngine {
     return [{ tick: 0, bpm: current }, ...out];
   }
 
-  /** Send note-offs for whatever a track still has sounding */
+  /** Send note-offs for whatever a track still has sounding (exact per-event channel!) */
   private releaseTrack(track: ScheduledTrack): void {
-    for (const [note, count] of track.active) {
+    for (const [packed, count] of track.active) {
+      const ch = packed >> 7;
+      const note = packed & 0x7f;
       for (let i = 0; i < count; i++) {
-        this.dispatchEvent(track.channel, { type: "note_off", tick: 0, note });
+        this.dispatchEvent(ch, { type: "note_off", tick: 0, note });
       }
     }
     track.active.clear();
   }
 
-  /** Reset track scheduling state starting from a specific tick */
   private resetTrackStateFromTick(tick: number): void {
     for (const track of this.scheduledTracks) {
       track.active.clear();
-      // Binary search for the first event at or after the given tick
       let lo = 0;
       let hi = track.events.length;
       while (lo < hi) {
@@ -885,50 +1521,41 @@ export class PlaybackEngine {
     }
   }
 
-  /**
-   * Apply channel configuration changes from the Channel Map Editor.
-   * Sends program changes, updates drum channel routing, and sets volume/pan.
-   */
+  /** Apply channel configuration changes from the Channel Map Editor */
   applyChannelConfig(
     config: { programs: number[]; volumes: number[]; pans: number[] },
     drumChannels: Set<number>,
   ): void {
-    // Update drum channel routing in the synth
     this.synth.setDrumChannels(drumChannels);
 
-    // Apply program changes for each non-drum channel
     for (let ch = 0; ch < 16; ch++) {
       if (!drumChannels.has(ch)) {
         const program = config.programs[ch] ?? 0;
         this.synth.programChange(ch, program);
       }
+      const vol = config.volumes[ch] ?? 100;
+      const pan = config.pans[ch] ?? 64;
+      this.synth.setChannelMix(ch, vol, pan);
     }
 
-    // Preload any new instruments
     const programs = config.programs
       .filter((_, i) => !drumChannels.has(i))
       .filter((p) => p !== undefined);
     if (programs.length > 0) {
       this.synth.preloadForSong(programs);
     }
-
-    console.log(
-      `[Engine] Applied channel config: drums=[${[...drumChannels]}], programs=[${config.programs}]`,
-    );
   }
 
   /** Clean up all resources */
   destroy(): void {
-    this.stop();
+    this.stop(true);
     this.synth.destroy();
   }
 
-  /** Scan all patterns for program_change events and preload those instruments */
   private preloadSongInstruments(): void {
     if (!this.song) return;
 
     const programs = new Set<number>();
-    // Always include piano (program 0) as default
     programs.add(0);
 
     for (const pattern of this.song.patterns) {
@@ -941,7 +1568,6 @@ export class PlaybackEngine {
       }
     }
 
-    // Also check top-level tracks
     for (const track of this.song.tracks) {
       for (const event of [...(track.leadIn ?? []), ...track.events]) {
         if (event.type === "program_change") {
@@ -951,9 +1577,6 @@ export class PlaybackEngine {
     }
 
     if (programs.size > 0) {
-      console.log(`[Engine] Preloading ${programs.size} instruments:`, [
-        ...programs,
-      ]);
       this.synth.preloadForSong([...programs]);
     }
   }

@@ -35,6 +35,9 @@ pub struct PlayTrack {
     /// Events with ticks relative to the start of the row or pattern. Notes
     /// ended at the very end carry a note-off at tick == length.
     pub events: Vec<TrackEvent>,
+    /// Output MIDI channel (`0..=15`) for each event in `events` (preserves
+    /// per-event channels on `channel == 0` / original-channel tracks).
+    pub event_channels: Vec<u8>,
 }
 
 /// A track's DELAY in view ticks. The parameter is in file ticks, which are
@@ -72,37 +75,51 @@ const WRAP_KEEP_FILE_TICKS: i64 = 16;
 /// the track starts early (upbeat, positive delay). Notes still sounding when
 /// the track loops are ended at the loop point; notes still sounding at the
 /// end are ended there when `close_at_end`.
-fn expand_track(song: &SongData, track: &Track, offset: i64, len: i64, transpose: i8, close_at_end: bool) -> Vec<TrackEvent> {
+fn expand_track(
+    song: &SongData,
+    track: &Track,
+    offset: i64,
+    len: i64,
+    transpose: i8,
+    close_at_end: bool,
+) -> (Vec<TrackEvent>, Vec<u8>) {
     let mut out = Vec::new();
+    let mut out_ch = Vec::new();
     let lp = track.loop_ticks as i64;
     let keep = WRAP_KEEP_FILE_TICKS / song.file_tick_scale.max(1) as i64;
     let mut cycle = if lp > 0 && offset > 0 { offset / lp } else { 0 };
-    let mut open: Vec<u8> = Vec::new();
+    let mut open: Vec<(u8, u8)> = Vec::new();
     let off_mask = track.arrange_transpose_off_mask;
+    #[allow(clippy::too_many_arguments)]
     fn emit(
         ev: &TrackEvent,
-        out_ch: u8,
+        ch: u8,
         off_mask: u16,
         rel: i64,
         transpose: i8,
-        open: &mut Vec<u8>,
+        open: &mut Vec<(u8, u8)>,
         out: &mut Vec<TrackEvent>,
+        out_ch: &mut Vec<u8>,
     ) {
-        let ev = transposed(ev, transpose, out_ch, off_mask).with_tick(rel as u32);
+        let ev = transposed(ev, transpose, ch, off_mask).with_tick(rel as u32);
         match &ev {
-            TrackEvent::NoteOn(n) => open.push(n.note),
+            TrackEvent::NoteOn(n) => open.push((n.note, ch)),
             TrackEvent::NoteOff(n) => {
-                if let Some(i) = open.iter().position(|&k| k == n.note) {
+                if let Some(i) = open.iter().position(|&(k, c)| k == n.note && c == ch) {
+                    open.swap_remove(i);
+                } else if let Some(i) = open.iter().position(|&(k, _)| k == n.note) {
                     open.swap_remove(i);
                 }
             }
             _ => {}
         }
         out.push(ev);
+        out_ch.push(ch);
     }
-    let end_open = |open: &mut Vec<u8>, at: i64, out: &mut Vec<TrackEvent>| {
-        for note in open.drain(..) {
+    let end_open = |open: &mut Vec<(u8, u8)>, at: i64, out: &mut Vec<TrackEvent>, out_ch: &mut Vec<u8>| {
+        for (note, ch) in open.drain(..) {
             out.push(TrackEvent::NoteOff(NoteOffEvent { tick: at as u32, note }));
+            out_ch.push(ch);
         }
     };
     loop {
@@ -121,7 +138,7 @@ fn expand_track(song: &SongData, track: &Track, offset: i64, len: i64, transpose
             };
             if (0..len).contains(&rel) {
                 let ch = track.lead_in_channels.get(idx).copied().unwrap_or(track.channel);
-                emit(ev, ch, off_mask, rel, transpose, &mut open, &mut out);
+                emit(ev, ch, off_mask, rel, transpose, &mut open, &mut out, &mut out_ch);
             }
         }
         for (idx, ev) in track.played.iter().enumerate() {
@@ -132,21 +149,21 @@ fn expand_track(song: &SongData, track: &Track, offset: i64, len: i64, transpose
             let rel = t + base;
             if (0..len).contains(&rel) {
                 let ch = track.played_channels.get(idx).copied().unwrap_or(track.channel);
-                emit(ev, ch, off_mask, rel, transpose, &mut open, &mut out);
+                emit(ev, ch, off_mask, rel, transpose, &mut open, &mut out, &mut out_ch);
             }
         }
         if lp == 0 {
             break;
         }
         if base + lp < len {
-            end_open(&mut open, base + lp, &mut out);
+            end_open(&mut open, base + lp, &mut out, &mut out_ch);
         }
         cycle += 1;
     }
     if close_at_end {
-        end_open(&mut open, len, &mut out);
+        end_open(&mut open, len, &mut out, &mut out_ch);
     }
-    out
+    (out, out_ch)
 }
 
 /// Every audible track of arrangement row `row`: all chains at once, track
@@ -175,6 +192,7 @@ pub fn row_tracks(song: &SongData, row: usize) -> Vec<PlayTrack> {
             // Pressure transpose (`N:0x14ab6`) match Notator SL 3.21.
             let transpose = chain.transpose;
             let offset = chain.offset_ticks as i64 - track_delay(song, track);
+            let (events, event_channels) = expand_track(song, track, offset, len, transpose, !continues);
             out.push(PlayTrack {
                 slot: track.slot,
                 channel: track.channel,
@@ -184,7 +202,8 @@ pub fn row_tracks(song: &SongData, row: usize) -> Vec<PlayTrack> {
                 chain: chain.chain as i8,
                 offset_ticks: chain.offset_ticks,
                 continues,
-                events: expand_track(song, track, offset, len, transpose, !continues),
+                events,
+                event_channels,
             });
         }
     }
@@ -200,20 +219,24 @@ pub fn pattern_tracks(song: &SongData, pattern: usize) -> Vec<PlayTrack> {
     pat.tracks
         .iter()
         .enumerate()
-        .map(|(index_in_pattern, track)| PlayTrack {
-            slot: track.slot,
-            channel: track.channel,
-            name: track.name.clone(),
-            pattern: pattern as u8,
-            index_in_pattern,
-            chain: -1,
-            offset_ticks: 0,
-            continues: false,
-            events: if track.params.muted {
-                Vec::new()
+        .map(|(index_in_pattern, track)| {
+            let (events, event_channels) = if track.params.muted {
+                (Vec::new(), Vec::new())
             } else {
                 expand_track(song, track, -track_delay(song, track), len, 0, true)
-            },
+            };
+            PlayTrack {
+                slot: track.slot,
+                channel: track.channel,
+                name: track.name.clone(),
+                pattern: pattern as u8,
+                index_in_pattern,
+                chain: -1,
+                offset_ticks: 0,
+                continues: false,
+                events,
+                event_channels,
+            }
         })
         .collect()
 }

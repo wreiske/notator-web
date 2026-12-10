@@ -284,6 +284,10 @@ export class SonDocument {
      */
     segmentCopy(src_pattern: number, src_track: number, dst_pattern: number, dst_track: number, opts: any): boolean;
     /**
+     * Set `.SON` header `0x324` (`ARRANGE` switch: ON vs Pattern mode).
+     */
+    setArrangeMode(enabled: boolean): void;
+    /**
      * Write 16-bit Disable Arrange Transpose channel mask for MIDI `port` (`0..=5` = A..F).
      */
     setArrangeTransposeDisabledMask(port: number, mask: number): void;
@@ -522,6 +526,7 @@ export interface InitOutput {
     readonly sondocument_savePat: (a: number, b: number) => [number, number, number, number];
     readonly sondocument_saveSeq: (a: number, b: number, c: number) => [number, number, number, number];
     readonly sondocument_segmentCopy: (a: number, b: number, c: number, d: number, e: number, f: any) => [number, number, number];
+    readonly sondocument_setArrangeMode: (a: number, b: number) => void;
     readonly sondocument_setArrangeTransposeDisabledMask: (a: number, b: number, c: number) => void;
     readonly sondocument_setChannelName: (a: number, b: number, c: number, d: number, e: number) => void;
     readonly sondocument_setDrumMap: (a: number, b: any) => [number, number, number];

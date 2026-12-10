@@ -69,6 +69,7 @@ export const sondocument_saveArr: (a: number) => [number, number, number, number
 export const sondocument_savePat: (a: number, b: number) => [number, number, number, number];
 export const sondocument_saveSeq: (a: number, b: number, c: number) => [number, number, number, number];
 export const sondocument_segmentCopy: (a: number, b: number, c: number, d: number, e: number, f: any) => [number, number, number];
+export const sondocument_setArrangeMode: (a: number, b: number) => void;
 export const sondocument_setArrangeTransposeDisabledMask: (a: number, b: number, c: number) => void;
 export const sondocument_setChannelName: (a: number, b: number, c: number, d: number, e: number) => void;
 export const sondocument_setDrumMap: (a: number, b: any) => [number, number, number];

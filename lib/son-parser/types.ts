@@ -181,6 +181,10 @@ export interface SongData {
   transport: Transport;
   /** Time signatures in order; the first starts at tick 0 */
   signatures: SignatureChange[];
+  /** `.SON` header `0x324`: true = ARRANGE ON, false = Pattern mode (`ARRANGE --`) */
+  arrangeMode?: boolean;
+  /** File slot currently saved in Notator's Undo slot (slot 2), 0 if none */
+  undoSlot?: number;
   /** Things in this file the library does not handle yet */
   warnings: string[];
 }
@@ -284,6 +288,8 @@ export interface PlayTrack {
   /** True when the next row carries this chain on with the same pattern */
   continues: boolean;
   events: TrackEvent[];
+  /** Output MIDI channel (0-15) for each event in `events` (preserves original channels) */
+  eventChannels?: number[];
 }
 
 /** Where the playback engine gets what a row or a pattern plays. */

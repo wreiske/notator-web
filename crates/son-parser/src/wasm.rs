@@ -1207,6 +1207,13 @@ impl SonDocument {
         options::set_arrange_transpose_disabled_mask(&mut self.image, port, mask);
     }
 
+    /// Set `.SON` header `0x324` (`ARRANGE` switch: ON vs Pattern mode).
+    #[wasm_bindgen(js_name = setArrangeMode)]
+    pub fn set_arrange_mode(&mut self, enabled: bool) {
+        self.image.params[0x324] = enabled as u8;
+        self.song = None;
+    }
+
     /// Convert the entire song between `1/768` and `1/1536` resolution (`C:0x159ba`).
     /// Returns false if enabling was aborted due to event position overflow (`>= 0x7FFFD`).
     #[wasm_bindgen(js_name = setHiRes1536)]

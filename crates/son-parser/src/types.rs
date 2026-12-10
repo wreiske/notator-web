@@ -48,6 +48,10 @@ pub struct SongData {
     pub transport: crate::edit::Transport,
     /// Time signatures in order; the first starts at tick 0.
     pub signatures: Vec<crate::edit::SignatureChange>,
+    /// True when `.SON` header `0x324` (`ARRANGE` switch) is ON.
+    pub arrange_mode: bool,
+    /// Target track slot stored in header `0x024` when Undo Slot 2 exists, else 0.
+    pub undo_slot: u16,
     /// Things in this file the library does not handle yet.
     pub warnings: Vec<String>,
 }

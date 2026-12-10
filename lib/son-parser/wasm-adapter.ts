@@ -181,6 +181,8 @@ export interface SonDocument extends PlaySource {
   deleteArrangeEntry(index: number): boolean;
   setTimeSignature(numerator: number, denominator: number): boolean;
   setTransport(transport: Transport): void;
+  /** Set `.SON` header `0x324` (`ARRANGE ON` vs Pattern mode). */
+  setArrangeMode(enabled: boolean): void;
   /** Name a MIDI channel (1-16) on port A. */
   setChannelName(channel: number, name: string): void;
   /** Standard MIDI File of the whole song, with the app's channel map. */
@@ -413,6 +415,7 @@ function wrapDoc(doc: InstanceType<WasmModule["SonDocument"]>): SonDocument {
     deleteArrangeEntry: (index) => doc.deleteArrangeEntry(index),
     setTimeSignature: (n, d) => doc.setTimeSignature(n, d),
     setTransport: (t) => doc.setTransport(t),
+    setArrangeMode: (enabled) => doc.setArrangeMode(enabled),
     setChannelName: (channel, name) => doc.setChannelName(0, channel, name),
     exportMidi: (name, channels) =>
       doc.exportMidi(

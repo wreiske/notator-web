@@ -461,6 +461,12 @@ pub fn build_song_data(img: &SonImage) -> SongData {
         file_tick_scale: scale(img) as u8,
         transport,
         signatures,
+        arrange_mode: img.param_u8(0x324) != 0,
+        undo_slot: if img.block_index(SLOT_UNDO).is_some() {
+            img.param_u16(0x024)
+        } else {
+            0
+        },
         warnings,
     };
     song.tempo_map = crate::play::tempo_map(&song);
