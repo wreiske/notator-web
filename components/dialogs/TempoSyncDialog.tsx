@@ -1,0 +1,990 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import type {
+  RefTrackData,
+  SongData,
+  TempoInterpreterConfig,
+  TempoTransformOp,
+} from "@/lib/son-parser/types";
+import type { SonDocument } from "@/lib/son-parser/wasm-adapter";
+import { NativeDialog } from "@/components/ui/NativeDialog";
+import { SegmentedControl } from "@/components/ui/SegmentedControl";
+
+export type TempoSyncTab = "ref" | "transform" | "tap";
+
+interface TempoSyncDialogProps {
+  open: boolean;
+  doc: SonDocument;
+  song: SongData;
+  patternIndex: number;
+  selectedTrack: number;
+  smpteFps: number;
+  leftLocator: number;
+  rightLocator: number;
+  currentTick: number;
+  isPlaying: boolean;
+  initialTab?: TempoSyncTab;
+  onDocumentMutated: () => void;
+  onTempoLiveChange?: (bpm: number) => void;
+  onStartPlayback?: () => void;
+  onClose: () => void;
+}
+
+const FPS_OPTIONS: { code: number; label: string; fps: number }[] = [
+  { code: 0, label: "24 fps (Film)", fps: 24 },
+  { code: 1, label: "25 fps (PAL / EBU)", fps: 25 },
+  { code: 2, label: "29.97 fps (Drop)", fps: 30 },
+  { code: 3, label: "30 fps (NTSC)", fps: 30 },
+];
+
+function formatSmpte(subframes: number, fpsCode: number): string {
+  const fps = fpsCode === 0 ? 24 : fpsCode === 1 ? 25 : 30;
+  const clamped = Math.max(0, Math.round(subframes));
+  const sf = clamped % 80;
+  const totalFrames = Math.floor(clamped / 80);
+  const ff = totalFrames % fps;
+  const totalSec = Math.floor(totalFrames / fps);
+  const ss = totalSec % 60;
+  const totalMin = Math.floor(totalSec / 60);
+  const mm = totalMin % 60;
+  const hh = Math.floor(totalMin / 60);
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${p(hh)}:${p(mm)}:${p(ss)}:${p(ff)}.${p(sf)}`;
+}
+
+const DEFAULT_INTERP: TempoInterpreterConfig = {
+  active: true,
+  windowDisabled: false,
+  windowTicks: 96,
+  tapStepTicks: 192,
+  tapStepIndex: 2,
+  responseShift: 1,
+  maxStepBpm100: 1500,
+  tapClickSound: true,
+  adjustClickSound: false,
+  ctrlFlag: false,
+  audioTriggerAlways: false,
+  preTapCount: 4,
+  debounceTicks: 24,
+  recordTempo: false,
+  smoothNoSnap: false,
+  midiTriggerChannel: 0,
+  midiMinNote: 0,
+  midiMaxNote: 127,
+};
+
+export function TempoSyncDialog({
+  open,
+  doc,
+  song,
+  patternIndex,
+  selectedTrack,
+  smpteFps,
+  leftLocator,
+  rightLocator,
+  currentTick,
+  isPlaying,
+  initialTab = "ref",
+  onDocumentMutated,
+  onTempoLiveChange,
+  onStartPlayback,
+  onClose,
+}: TempoSyncDialogProps) {
+  const [tab, setTab] = useState<TempoSyncTab>(initialTab);
+  const [status, setStatus] = useState<string | null>(null);
+  const refFileInputRef = useRef<HTMLInputElement>(null);
+
+  // Sync Ref state
+  const [refData, setRefData] = useState<RefTrackData | null>(null);
+  const [fixedStart, setFixedStart] = useState(leftLocator);
+  const [fixedEnd, setFixedEnd] = useState(
+    rightLocator > leftLocator
+      ? rightLocator
+      : Math.max(768 * 16, song.totalTicks || 768 * 16),
+  );
+  const [fixedBpm, setFixedBpm] = useState(song.tempo || 120);
+  const [fixedSmpte, setFixedSmpte] = useState(0);
+  const [fixedFps, setFixedFps] = useState(smpteFps);
+  const [shiftSmpteDelta, setShiftSmpteDelta] = useState(80);
+  const [shiftTicksDelta, setShiftTicksDelta] = useState(192);
+  const [probeTick, setProbeTick] = useState(currentTick);
+  const [probeSmpte, setProbeSmpte] = useState(0);
+  const [probeResult, setProbeResult] = useState<string | null>(null);
+
+  // Tempo Transform state
+  const [xformTarget, setXformTarget] = useState<"ref" | "track">("ref");
+  const [xformStart, setXformStart] = useState(0);
+  const [xformEnd, setXformEnd] = useState(
+    Math.max(768 * 32, song.totalTicks || 768 * 32),
+  );
+  const [xformKind, setXformKind] = useState<TempoTransformOp["op"]>(
+    "linearRampByTick",
+  );
+  const [scalePct, setScalePct] = useState(105);
+  const [offsetBpm, setOffsetBpm] = useState(5);
+  const [rampStartBpm, setRampStartBpm] = useState(song.tempo || 120);
+  const [rampEndBpm, setRampEndBpm] = useState((song.tempo || 120) + 12);
+  const [rampStepBpm, setRampStepBpm] = useState(2);
+  const [constBpm, setConstBpm] = useState(song.tempo || 120);
+
+  // Tap Tempo / Interpreter state
+  const [interp, setInterp] = useState<TempoInterpreterConfig>(DEFAULT_INTERP);
+  const [lastTapBpm, setLastTapBpm] = useState<number | null>(null);
+  const [preTapsRemaining, setPreTapsRemaining] = useState<number>(0);
+  const [tapCount, setTapCount] = useState(0);
+
+  const refreshFromDoc = () => {
+    try {
+      setRefData(doc.refTrack());
+    } catch {
+      setRefData(null);
+    }
+    try {
+      setInterp(doc.tempoInterpreter() ?? DEFAULT_INTERP);
+    } catch {
+      setInterp(DEFAULT_INTERP);
+    }
+  };
+
+  useEffect(() => {
+    if (!open) return;
+    setTab(initialTab);
+    setStatus(null);
+    refreshFromDoc();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, initialTab]);
+
+  const handleLoadRef = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      doc.loadRef(bytes);
+      refreshFromDoc();
+      onDocumentMutated();
+      setStatus(`Loaded ${file.name} into Slot 5 Sync Reference Track.`);
+    } catch (err) {
+      setStatus(`Failed to load .REF: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
+
+  const handleSaveRef = () => {
+    try {
+      const bytes = doc.saveRef();
+      const copy = new Uint8Array(bytes.byteLength);
+      copy.set(bytes);
+      const blob = new Blob([copy], { type: "application/octet-stream" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      const base = (refData?.header.name || "SYNCREF").replace(/[^A-Za-z0-9_-]/g, "_");
+      a.download = `${base}.REF`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      setStatus(`Exported ${base}.REF (${bytes.byteLength} bytes).`);
+    } catch (err) {
+      setStatus(`No Sync Reference Track to save (${err instanceof Error ? err.message : String(err)}).`);
+    }
+  };
+
+  const handleCreateFixed = () => {
+    try {
+      const count = doc.createFixedRef(
+        fixedStart,
+        Math.max(fixedStart + 192, fixedEnd),
+        Math.round(fixedBpm * 10000),
+        fixedSmpte,
+        fixedFps,
+      );
+      refreshFromDoc();
+      onDocumentMutated();
+      setStatus(`Created Fixed Sync Ref (${count} events @ ${fixedBpm.toFixed(2)} BPM).`);
+    } catch (err) {
+      setStatus(`Create Fixed failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
+
+  const handleCopyTrackTempo = () => {
+    try {
+      const count = doc.copyTrackTempoToRef(
+        patternIndex,
+        selectedTrack,
+        fixedStart,
+        Math.max(fixedStart + 192, fixedEnd),
+        Math.round(fixedBpm * 10000),
+        fixedSmpte,
+        fixedFps,
+      );
+      refreshFromDoc();
+      onDocumentMutated();
+      setStatus(`Copied track tempo into Slot 5 Ref (${count} events).`);
+    } catch (err) {
+      setStatus(`Copy Track Tempo failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
+
+  const handleApplyTransform = () => {
+    let op: TempoTransformOp;
+    switch (xformKind) {
+      case "scalePercent":
+        op = { op: "scalePercent", factor10000: Math.round((scalePct / 100) * 10000) };
+        break;
+      case "offset":
+        op = { op: "offset", delta10000: Math.round(offsetBpm * 10000) };
+        break;
+      case "linearRampByTick":
+        op = {
+          op: "linearRampByTick",
+          startTick: xformStart,
+          endTick: Math.max(xformStart + 192, xformEnd),
+          start10000: Math.round(rampStartBpm * 10000),
+          end10000: Math.round(rampEndBpm * 10000),
+        };
+        break;
+      case "linearRampByEvent":
+        op = {
+          op: "linearRampByEvent",
+          start10000: Math.round(rampStartBpm * 10000),
+          step10000: Math.round(rampStepBpm * 10000),
+        };
+        break;
+      case "setConstant":
+        op = { op: "setConstant", tempo10000: Math.round(constBpm * 10000) };
+        break;
+    }
+    try {
+      const pat = xformTarget === "ref" ? 0xffff : patternIndex;
+      const trk = xformTarget === "ref" ? 0 : selectedTrack;
+      const changed = doc.transformTempoEvents(pat, trk, xformStart, xformEnd, op);
+      refreshFromDoc();
+      onDocumentMutated();
+      setStatus(`Transformed ${changed} tempo event${changed === 1 ? "" : "s"} in ${xformTarget === "ref" ? "Slot 5 Ref" : `P${patternIndex} T${selectedTrack + 1}`}.`);
+    } catch (err) {
+      setStatus(`Transform failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
+
+  const handleTap = () => {
+    try {
+      const res = doc.tapTempo(performance.now(), currentTick, isPlaying);
+      setTapCount((c) => c + 1);
+      setPreTapsRemaining(res.preTapsRemaining ?? 0);
+      if (typeof res.bpm100 === "number" && Number.isFinite(res.bpm100)) {
+        const bpm = res.bpm100 / 100;
+        setLastTapBpm(bpm);
+        onTempoLiveChange?.(bpm);
+        setStatus(`Measured ${bpm.toFixed(2)} BPM (Notator N:0x10d4a).`);
+      } else if ((res.preTapsRemaining ?? 0) > 0) {
+        setStatus(
+          `Pre-tap countdown: ${res.preTapsRemaining} more tap${res.preTapsRemaining === 1 ? "" : "s"} to lock tempo.`,
+        );
+      }
+      if (res.startPlayback) {
+        onStartPlayback?.();
+      }
+    } catch (err) {
+      setStatus(`Tap failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
+
+  return (
+    <NativeDialog
+      open={open}
+      onClose={onClose}
+      title="Sync Reference, Tempo Transform & Tap Tempo"
+      subtitle="Slot 5 (.REF) · C:0x3d0a6 · N:0x10d4a"
+      widthClass="w-[660px]"
+      id="tempo-sync-dialog"
+      footer={
+        <>
+          {status && (
+            <span className="mr-auto truncate text-[10px] text-notator-cyan">
+              {status}
+            </span>
+          )}
+          <button
+            type="button"
+            onClick={onClose}
+            className="notator-btn rounded border-notator-border bg-notator-bg px-3 py-1 text-[10px] text-notator-text-dim"
+          >
+            Close
+          </button>
+        </>
+      }
+    >
+      <div className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <SegmentedControl
+            ariaLabel="Tempo & Sync sections"
+            value={tab}
+            onChange={setTab}
+            options={[
+              { value: "ref", label: "Sync Ref", id: "tab-tempo-ref" },
+              { value: "transform", label: "Transform", id: "tab-tempo-transform" },
+              { value: "tap", label: "Tap Tempo", id: "tab-tempo-tap" },
+            ]}
+          />
+          <input
+            ref={refFileInputRef}
+            type="file"
+            accept=".ref,.REF"
+            onChange={handleLoadRef}
+            className="hidden"
+          />
+        </div>
+
+        {/* ── Tab 1: Sync Reference Track (Slot 5 / .REF) ── */}
+        {tab === "ref" && (
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-notator-border bg-notator-surface p-2">
+              <div className="text-[10px]">
+                <span className="font-bold text-notator-text">
+                  Slot 5 Sync Ref:
+                </span>{" "}
+                {refData ? (
+                  <span className="text-notator-green">
+                    {refData.header.name || "(unnamed)"} ·{" "}
+                    {FPS_OPTIONS.find((f) => f.code === refData.header.fpsCode)?.label ??
+                      `FPS ${refData.header.fpsCode}`}{" "}
+                    · {refData.events.length} tempo events
+                  </span>
+                ) : (
+                  <span className="text-notator-text-dim">Empty (not created)</span>
+                )}
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => refFileInputRef.current?.click()}
+                  className="notator-btn rounded border-notator-border bg-notator-bg px-2 py-0.5 text-[10px]"
+                >
+                  Load .REF…
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSaveRef}
+                  disabled={!refData}
+                  className="notator-btn rounded border-notator-border bg-notator-bg px-2 py-0.5 text-[10px] disabled:opacity-40"
+                >
+                  Save .REF
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    doc.smoothAndRebuildRef();
+                    refreshFromDoc();
+                    onDocumentMutated();
+                    setStatus("Smoothed and rebuilt Slot 5 Sync Ref SMPTE timestamps.");
+                  }}
+                  disabled={!refData}
+                  className="notator-btn rounded border-notator-cyan/60 bg-notator-cyan/10 px-2 py-0.5 text-[10px] text-notator-cyan disabled:opacity-40"
+                >
+                  Smooth &amp; Rebuild
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    doc.deleteRefTrack();
+                    refreshFromDoc();
+                    onDocumentMutated();
+                    setStatus("Deleted Slot 5 Sync Reference Track.");
+                  }}
+                  disabled={!refData}
+                  className="notator-btn rounded border-notator-red/60 bg-notator-red/10 px-2 py-0.5 text-[10px] text-notator-red disabled:opacity-40"
+                >
+                  Delete Ref
+                </button>
+              </div>
+            </div>
+
+            {/* Create Fixed / Copy Track Tempo */}
+            <div className="rounded border border-notator-border/70 bg-notator-surface/40 p-2.5 space-y-2">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-notator-text-dim">
+                Build / Replace Sync Reference Track
+              </div>
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+                <label className="flex flex-col gap-0.5 text-[9px] text-notator-text-dim">
+                  Start Tick
+                  <input
+                    type="number"
+                    min={0}
+                    value={fixedStart}
+                    onChange={(e) => setFixedStart(Number(e.target.value))}
+                    className="rounded border border-notator-border bg-notator-bg px-1.5 py-1 text-[10px] text-notator-text tabular-nums"
+                  />
+                </label>
+                <label className="flex flex-col gap-0.5 text-[9px] text-notator-text-dim">
+                  End Tick
+                  <input
+                    type="number"
+                    min={192}
+                    value={fixedEnd}
+                    onChange={(e) => setFixedEnd(Number(e.target.value))}
+                    className="rounded border border-notator-border bg-notator-bg px-1.5 py-1 text-[10px] text-notator-text tabular-nums"
+                  />
+                </label>
+                <label className="flex flex-col gap-0.5 text-[9px] text-notator-text-dim">
+                  Tempo (BPM)
+                  <input
+                    type="number"
+                    step="0.01"
+                    min={25}
+                    max={250}
+                    value={fixedBpm}
+                    onChange={(e) => setFixedBpm(Number(e.target.value))}
+                    className="rounded border border-notator-border bg-notator-bg px-1.5 py-1 text-[10px] text-notator-text tabular-nums"
+                  />
+                </label>
+                <label className="flex flex-col gap-0.5 text-[9px] text-notator-text-dim">
+                  Start SMPTE (sf)
+                  <input
+                    type="number"
+                    min={0}
+                    value={fixedSmpte}
+                    onChange={(e) => setFixedSmpte(Number(e.target.value))}
+                    className="rounded border border-notator-border bg-notator-bg px-1.5 py-1 text-[10px] text-notator-text tabular-nums"
+                  />
+                </label>
+                <label className="flex flex-col gap-0.5 text-[9px] text-notator-text-dim">
+                  Frame Rate
+                  <select
+                    value={fixedFps}
+                    onChange={(e) => setFixedFps(Number(e.target.value))}
+                    className="rounded border border-notator-border bg-notator-bg px-1.5 py-1 text-[10px] text-notator-text"
+                  >
+                    {FPS_OPTIONS.map((f) => (
+                      <option key={f.code} value={f.code}>
+                        {f.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  id="btn-ref-create-fixed"
+                  onClick={handleCreateFixed}
+                  className="notator-btn rounded border-notator-accent bg-notator-accent px-2.5 py-1 text-[10px] text-white"
+                >
+                  Create Fixed Ref
+                </button>
+                <button
+                  type="button"
+                  onClick={handleCopyTrackTempo}
+                  className="notator-btn rounded border-notator-border bg-notator-bg px-2.5 py-1 text-[10px] text-notator-text"
+                >
+                  Copy Track Tempo (P{patternIndex} T{selectedTrack + 1}) → Ref
+                </button>
+              </div>
+            </div>
+
+            {/* Shift & Converter */}
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <div className="rounded border border-notator-border/70 bg-notator-surface/40 p-2 space-y-1.5">
+                <div className="text-[9px] font-bold uppercase text-notator-text-dim">
+                  Shift Sync Reference
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="number"
+                    value={shiftSmpteDelta}
+                    onChange={(e) => setShiftSmpteDelta(Number(e.target.value))}
+                    className="w-24 rounded border border-notator-border bg-notator-bg px-1.5 py-0.5 text-[10px] tabular-nums"
+                  />
+                  <button
+                    type="button"
+                    disabled={!refData}
+                    onClick={() => {
+                      doc.shiftRefSmpte(shiftSmpteDelta);
+                      refreshFromDoc();
+                      onDocumentMutated();
+                      setStatus(`Shifted Ref SMPTE by ${shiftSmpteDelta} subframes.`);
+                    }}
+                    className="notator-btn rounded border-notator-border bg-notator-bg px-2 py-0.5 text-[10px] disabled:opacity-40"
+                  >
+                    Shift SMPTE (sf)
+                  </button>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="number"
+                    value={shiftTicksDelta}
+                    onChange={(e) => setShiftTicksDelta(Number(e.target.value))}
+                    className="w-24 rounded border border-notator-border bg-notator-bg px-1.5 py-0.5 text-[10px] tabular-nums"
+                  />
+                  <button
+                    type="button"
+                    disabled={!refData}
+                    onClick={() => {
+                      doc.shiftRefTicks(shiftTicksDelta);
+                      refreshFromDoc();
+                      onDocumentMutated();
+                      setStatus(`Shifted Ref ticks by ${shiftTicksDelta} ticks.`);
+                    }}
+                    className="notator-btn rounded border-notator-border bg-notator-bg px-2 py-0.5 text-[10px] disabled:opacity-40"
+                  >
+                    Shift Ticks
+                  </button>
+                </div>
+              </div>
+
+              <div className="rounded border border-notator-border/70 bg-notator-surface/40 p-2 space-y-1.5">
+                <div className="text-[9px] font-bold uppercase text-notator-text-dim">
+                  Exact Tick ↔ SMPTE Lookup
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="number"
+                    min={0}
+                    value={probeTick}
+                    onChange={(e) => setProbeTick(Number(e.target.value))}
+                    className="w-24 rounded border border-notator-border bg-notator-bg px-1.5 py-0.5 text-[10px] tabular-nums"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const sf = doc.tickToSmpte(probeTick);
+                      setProbeSmpte(sf);
+                      setProbeResult(
+                        `Tick ${probeTick} → ${formatSmpte(sf, refData?.header.fpsCode ?? smpteFps)} (${sf} sf)`,
+                      );
+                    }}
+                    className="notator-btn rounded border-notator-border bg-notator-bg px-2 py-0.5 text-[10px]"
+                  >
+                    Tick → SMPTE
+                  </button>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="number"
+                    min={0}
+                    value={probeSmpte}
+                    onChange={(e) => setProbeSmpte(Number(e.target.value))}
+                    className="w-24 rounded border border-notator-border bg-notator-bg px-1.5 py-0.5 text-[10px] tabular-nums"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const t = doc.smpteToTick(probeSmpte, false);
+                      setProbeTick(t);
+                      setProbeResult(`${probeSmpte} sf → Tick ${t}`);
+                    }}
+                    className="notator-btn rounded border-notator-border bg-notator-bg px-2 py-0.5 text-[10px]"
+                  >
+                    SMPTE → Tick
+                  </button>
+                </div>
+                {probeResult && (
+                  <div className="text-[10px] font-bold text-notator-cyan tabular-nums">
+                    {probeResult}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Event list */}
+            {refData && refData.events.length > 0 && (
+              <div className="max-h-40 overflow-y-auto rounded border border-notator-border bg-notator-bg">
+                <table className="w-full text-left text-[10px] tabular-nums">
+                  <thead className="sticky top-0 bg-notator-surface text-[9px] uppercase text-notator-text-dim">
+                    <tr>
+                      <th className="px-2 py-1">#</th>
+                      <th className="px-2 py-1">Tick</th>
+                      <th className="px-2 py-1">Tempo (BPM)</th>
+                      <th className="px-2 py-1">SMPTE</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {refData.events.slice(0, 100).map((ev, i) => (
+                      <tr
+                        key={`${ev.tick}-${i}`}
+                        className="border-t border-notator-border/30"
+                      >
+                        <td className="px-2 py-0.5 text-notator-text-dim">{i + 1}</td>
+                        <td className="px-2 py-0.5">{ev.tick}</td>
+                        <td className="px-2 py-0.5 font-bold text-notator-cyan">
+                          {(ev.tempo10000 / 10000).toFixed(4)}
+                        </td>
+                        <td className="px-2 py-0.5 text-notator-text-dim">
+                          {ev.smpteSubframes != null
+                            ? formatSmpte(ev.smpteSubframes, refData.header.fpsCode)
+                            : "—"}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ── Tab 2: Tempo Transform ── */}
+        {tab === "transform" && (
+          <div className="space-y-3 rounded border border-notator-border/70 bg-notator-surface/40 p-3">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+              <label className="flex flex-col gap-0.5 text-[9px] uppercase text-notator-text-dim">
+                Target
+                <select
+                  value={xformTarget}
+                  onChange={(e) => setXformTarget(e.target.value as "ref" | "track")}
+                  className="rounded border border-notator-border bg-notator-bg px-2 py-1 text-[10px] text-notator-text"
+                >
+                  <option value="ref">Sync Reference Track (Slot 5)</option>
+                  <option value="track">
+                    Active Track (P{patternIndex} T{selectedTrack + 1})
+                  </option>
+                </select>
+              </label>
+              <label className="flex flex-col gap-0.5 text-[9px] uppercase text-notator-text-dim">
+                Start Tick
+                <input
+                  type="number"
+                  min={0}
+                  value={xformStart}
+                  onChange={(e) => setXformStart(Number(e.target.value))}
+                  className="rounded border border-notator-border bg-notator-bg px-2 py-1 text-[10px] tabular-nums"
+                />
+              </label>
+              <label className="flex flex-col gap-0.5 text-[9px] uppercase text-notator-text-dim">
+                End Tick
+                <input
+                  type="number"
+                  min={0}
+                  value={xformEnd}
+                  onChange={(e) => setXformEnd(Number(e.target.value))}
+                  className="rounded border border-notator-border bg-notator-bg px-2 py-1 text-[10px] tabular-nums"
+                />
+              </label>
+            </div>
+
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <label className="flex flex-col gap-0.5 text-[9px] uppercase text-notator-text-dim">
+                Operation
+                <select
+                  value={xformKind}
+                  onChange={(e) =>
+                    setXformKind(e.target.value as TempoTransformOp["op"])
+                  }
+                  className="rounded border border-notator-border bg-notator-bg px-2 py-1 text-[10px] text-notator-text"
+                >
+                  <option value="linearRampByTick">Linear Ramp (by Tick)</option>
+                  <option value="linearRampByEvent">Linear Ramp (per Event)</option>
+                  <option value="scalePercent">Scale Tempo (%)</option>
+                  <option value="offset">Offset Tempo (± BPM)</option>
+                  <option value="setConstant">Set Constant Tempo</option>
+                </select>
+              </label>
+
+              {xformKind === "scalePercent" && (
+                <label className="flex flex-col gap-0.5 text-[9px] uppercase text-notator-text-dim">
+                  Scale Factor (%)
+                  <input
+                    type="number"
+                    step="0.5"
+                    min={10}
+                    max={400}
+                    value={scalePct}
+                    onChange={(e) => setScalePct(Number(e.target.value))}
+                    className="rounded border border-notator-border bg-notator-bg px-2 py-1 text-[10px] tabular-nums"
+                  />
+                </label>
+              )}
+
+              {xformKind === "offset" && (
+                <label className="flex flex-col gap-0.5 text-[9px] uppercase text-notator-text-dim">
+                  Delta BPM
+                  <input
+                    type="number"
+                    step="0.5"
+                    min={-150}
+                    max={150}
+                    value={offsetBpm}
+                    onChange={(e) => setOffsetBpm(Number(e.target.value))}
+                    className="rounded border border-notator-border bg-notator-bg px-2 py-1 text-[10px] tabular-nums"
+                  />
+                </label>
+              )}
+
+              {xformKind === "setConstant" && (
+                <label className="flex flex-col gap-0.5 text-[9px] uppercase text-notator-text-dim">
+                  Constant BPM
+                  <input
+                    type="number"
+                    step="0.01"
+                    min={25}
+                    max={250}
+                    value={constBpm}
+                    onChange={(e) => setConstBpm(Number(e.target.value))}
+                    className="rounded border border-notator-border bg-notator-bg px-2 py-1 text-[10px] tabular-nums"
+                  />
+                </label>
+              )}
+            </div>
+
+            {(xformKind === "linearRampByTick" ||
+              xformKind === "linearRampByEvent") && (
+              <div className="grid grid-cols-2 gap-2">
+                <label className="flex flex-col gap-0.5 text-[9px] uppercase text-notator-text-dim">
+                  Start BPM
+                  <input
+                    type="number"
+                    step="0.1"
+                    min={25}
+                    max={250}
+                    value={rampStartBpm}
+                    onChange={(e) => setRampStartBpm(Number(e.target.value))}
+                    className="rounded border border-notator-border bg-notator-bg px-2 py-1 text-[10px] tabular-nums"
+                  />
+                </label>
+                {xformKind === "linearRampByTick" ? (
+                  <label className="flex flex-col gap-0.5 text-[9px] uppercase text-notator-text-dim">
+                    End BPM
+                    <input
+                      type="number"
+                      step="0.1"
+                      min={25}
+                      max={250}
+                      value={rampEndBpm}
+                      onChange={(e) => setRampEndBpm(Number(e.target.value))}
+                      className="rounded border border-notator-border bg-notator-bg px-2 py-1 text-[10px] tabular-nums"
+                    />
+                  </label>
+                ) : (
+                  <label className="flex flex-col gap-0.5 text-[9px] uppercase text-notator-text-dim">
+                    Step per Event (BPM)
+                    <input
+                      type="number"
+                      step="0.1"
+                      min={-50}
+                      max={50}
+                      value={rampStepBpm}
+                      onChange={(e) => setRampStepBpm(Number(e.target.value))}
+                      className="rounded border border-notator-border bg-notator-bg px-2 py-1 text-[10px] tabular-nums"
+                    />
+                  </label>
+                )}
+              </div>
+            )}
+
+            <button
+              type="button"
+              id="btn-apply-tempo-transform"
+              onClick={handleApplyTransform}
+              className="notator-btn rounded border-notator-accent bg-notator-accent px-3 py-1.5 text-[10px] font-bold text-white"
+            >
+              Apply Tempo Transform
+            </button>
+          </div>
+        )}
+
+        {/* ── Tab 3: Tap Tempo & Tempo Interpreter ── */}
+        {tab === "tap" && (
+          <div className="space-y-3">
+            <div className="flex flex-col items-center gap-2 rounded border border-notator-border bg-notator-surface p-4 sm:flex-row sm:justify-between">
+              <div>
+                <div className="text-[9px] uppercase tracking-widest text-notator-text-dim">
+                  Measured Tap Tempo
+                </div>
+                <div
+                  id="tap-tempo-readout"
+                  className="text-2xl font-bold tabular-nums text-notator-cyan"
+                >
+                  {lastTapBpm !== null ? `${lastTapBpm.toFixed(2)} BPM` : "— BPM"}
+                </div>
+                <div className="text-[9px] text-notator-text-dim">
+                  Taps: {tapCount}
+                  {preTapsRemaining > 0
+                    ? ` · ${preTapsRemaining} pre-tap${preTapsRemaining === 1 ? "" : "s"} until start`
+                    : ""}
+                </div>
+              </div>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  id="btn-tap-tempo"
+                  onClick={handleTap}
+                  className="notator-btn rounded border-notator-accent bg-notator-accent px-6 py-3 text-sm font-bold text-white active:scale-95"
+                >
+                  TAP
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    doc.tapTempoReset();
+                    setTapCount(0);
+                    setLastTapBpm(null);
+                    setPreTapsRemaining(0);
+                    setStatus("Tap Tempo state reset.");
+                  }}
+                  className="notator-btn rounded border-notator-border bg-notator-bg px-3 py-2 text-[10px] text-notator-text-dim"
+                >
+                  Reset
+                </button>
+              </div>
+            </div>
+
+            <div className="rounded border border-notator-border/70 bg-notator-surface/40 p-2.5 space-y-2">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-notator-text-dim">
+                Tempo Interpreter Parameters (Slot 7 +0x1258)
+              </div>
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                <label className="flex flex-col gap-0.5 text-[9px] text-notator-text-dim">
+                  Tap Step (ticks)
+                  <select
+                    value={interp.tapStepTicks}
+                    onChange={(e) =>
+                      setInterp({ ...interp, tapStepTicks: Number(e.target.value) })
+                    }
+                    className="rounded border border-notator-border bg-notator-bg px-1.5 py-1 text-[10px] text-notator-text"
+                  >
+                    <option value={768}>1/1 (768)</option>
+                    <option value={384}>1/2 (384)</option>
+                    <option value={192}>1/4 (192)</option>
+                    <option value={96}>1/8 (96)</option>
+                    <option value={48}>1/16 (48)</option>
+                  </select>
+                </label>
+                <label className="flex flex-col gap-0.5 text-[9px] text-notator-text-dim">
+                  Pre-Taps
+                  <input
+                    type="number"
+                    min={0}
+                    max={16}
+                    value={interp.preTapCount}
+                    onChange={(e) =>
+                      setInterp({ ...interp, preTapCount: Number(e.target.value) })
+                    }
+                    className="rounded border border-notator-border bg-notator-bg px-1.5 py-1 text-[10px] tabular-nums"
+                  />
+                </label>
+                <label className="flex flex-col gap-0.5 text-[9px] text-notator-text-dim">
+                  Window (ticks)
+                  <input
+                    type="number"
+                    min={1}
+                    max={768}
+                    value={interp.windowTicks}
+                    onChange={(e) =>
+                      setInterp({ ...interp, windowTicks: Number(e.target.value) })
+                    }
+                    className="rounded border border-notator-border bg-notator-bg px-1.5 py-1 text-[10px] tabular-nums"
+                  />
+                </label>
+                <label className="flex flex-col gap-0.5 text-[9px] text-notator-text-dim">
+                  Max Step (BPM)
+                  <input
+                    type="number"
+                    min={1}
+                    max={100}
+                    value={Math.round(interp.maxStepBpm100 / 100)}
+                    onChange={(e) =>
+                      setInterp({
+                        ...interp,
+                        maxStepBpm100: Number(e.target.value) * 100,
+                      })
+                    }
+                    className="rounded border border-notator-border bg-notator-bg px-1.5 py-1 text-[10px] tabular-nums"
+                  />
+                </label>
+                <label className="flex flex-col gap-0.5 text-[9px] text-notator-text-dim">
+                  Smoothing (0–4)
+                  <input
+                    type="number"
+                    min={0}
+                    max={4}
+                    value={interp.responseShift}
+                    onChange={(e) =>
+                      setInterp({ ...interp, responseShift: Number(e.target.value) })
+                    }
+                    className="rounded border border-notator-border bg-notator-bg px-1.5 py-1 text-[10px] tabular-nums"
+                  />
+                </label>
+                <label className="flex flex-col gap-0.5 text-[9px] text-notator-text-dim">
+                  MIDI Trigger Ch
+                  <input
+                    type="number"
+                    min={0}
+                    max={16}
+                    value={interp.midiTriggerChannel}
+                    onChange={(e) =>
+                      setInterp({
+                        ...interp,
+                        midiTriggerChannel: Number(e.target.value),
+                      })
+                    }
+                    className="rounded border border-notator-border bg-notator-bg px-1.5 py-1 text-[10px] tabular-nums"
+                  />
+                </label>
+                <label className="flex flex-col gap-0.5 text-[9px] text-notator-text-dim">
+                  Min MIDI Note
+                  <input
+                    type="number"
+                    min={0}
+                    max={127}
+                    value={interp.midiMinNote}
+                    onChange={(e) =>
+                      setInterp({ ...interp, midiMinNote: Number(e.target.value) })
+                    }
+                    className="rounded border border-notator-border bg-notator-bg px-1.5 py-1 text-[10px] tabular-nums"
+                  />
+                </label>
+                <label className="flex flex-col gap-0.5 text-[9px] text-notator-text-dim">
+                  Max MIDI Note
+                  <input
+                    type="number"
+                    min={0}
+                    max={127}
+                    value={interp.midiMaxNote}
+                    onChange={(e) =>
+                      setInterp({ ...interp, midiMaxNote: Number(e.target.value) })
+                    }
+                    className="rounded border border-notator-border bg-notator-bg px-1.5 py-1 text-[10px] tabular-nums"
+                  />
+                </label>
+              </div>
+              <div className="flex flex-wrap gap-3 text-[10px]">
+                {(
+                  [
+                    ["active", "Active"],
+                    ["recordTempo", "Record Tempo"],
+                    ["smoothNoSnap", "Smooth (No Snap)"],
+                    ["tapClickSound", "Tap Click"],
+                    ["windowDisabled", "Window Off"],
+                  ] as const
+                ).map(([key, label]) => (
+                  <label key={key} className="flex items-center gap-1.5">
+                    <input
+                      type="checkbox"
+                      checked={interp[key]}
+                      onChange={(e) =>
+                        setInterp({ ...interp, [key]: e.target.checked })
+                      }
+                    />
+                    <span>{label}</span>
+                  </label>
+                ))}
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  doc.setTempoInterpreter(interp);
+                  onDocumentMutated();
+                  setStatus("Saved Tempo Interpreter configuration to Slot 7.");
+                }}
+                className="notator-btn rounded border-notator-cyan/60 bg-notator-cyan/15 px-3 py-1 text-[10px] text-notator-cyan"
+              >
+                Save Interpreter Config
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+    </NativeDialog>
+  );
+}

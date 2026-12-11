@@ -6,7 +6,7 @@
 
 import { useState, useEffect, useCallback, Suspense } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
-import { parseSonFileWasm } from "@/lib/son-parser/wasm-adapter";
+import { parseSongData } from "@/lib/son-parser/wasm-adapter";
 import Link from "next/link";
 
 function SharedContent() {
@@ -49,11 +49,12 @@ function SharedContent() {
       setFileBuffer(buffer);
 
       try {
-        const parsed = await parseSonFileWasm(buffer);
+        const songData = await parseSongData(buffer);
         setSongInfo({
-          tempo: parsed.songData.tempo,
-          trackCount: parsed.songData.tracks.length,
-          patternCount: parsed.songData.patterns.length,
+          tempo: Math.round(songData.tempo),
+          trackCount: songData.tracks.length,
+          patternCount: songData.patterns.filter((p) => p.tracks.length > 0)
+            .length,
         });
       } catch {
         // File may not parse — that's ok, still allow download

@@ -1,0 +1,270 @@
+//! Loop 10: SysEx Editor, Bulk Dump Handshakes (`P_USER 120, 125..=127`),
+//! Notator 3.21 Manufacturer ID Table (`C:0x2a022`), and Standard Synth Checksum Helpers.
+
+#[cfg(feature = "wasm")]
+use serde::{Deserialize, Serialize};
+
+use crate::image::*;
+use crate::record::{pack_midi_to_event, unpack_event_to_midi};
+
+/// Decoded SysEx packet from a `0xF0` lead record + extension records (`N:0x18b8c`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "wasm", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "wasm", serde(rename_all = "camelCase"))]
+pub struct SysExMessage {
+    /// Raw file tick of the `0xF0` lead record.
+    pub tick: u32,
+    /// Payload bytes EXCLUDING leading `0xF0` and trailing `0xF7` (all `< 0x80`).
+    pub data: Vec<u8>,
+    /// True if finalized by `ext[3] & 0x80` (or single lead record).
+    pub has_eox: bool,
+    /// Manufacturer name from Notator SL 3.21's lookup table (`C:0x2a022`), if known.
+    pub manufacturer: Option<String>,
+}
+
+/// Bulk-dump handshake / wait primitives (`P_USER 120, 125, 126, 127`, `N:0x14336..0x14912`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "wasm", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "wasm", serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase"))]
+pub enum SysExHandshake {
+    /// `P_USER 120` (`"ignore Bytes"`, `N:0x14546`): discard next `count` (`0..=255`) ST MIDI-IN bytes
+    /// while still decrementing WaitBytes counter `0x1a16c`.
+    IgnoreBytes { count: u8 },
+    /// `P_USER 125` (`N:0x14480`): standalone wait for incoming `0xF7` EOX on any MIDI-IN port
+    /// (`timeout_units * 1024` spin iterations).
+    WaitEox { timeout_units: u8 },
+    /// `P_USER 126` (`"E&WaitBytes&E"`, `N:0x1489c`): mid-SysEx wait for `count` (`0..=127`) ST MIDI-IN bytes
+    /// WITHOUT emitting `0xF7`/`0xF0` (next `0xF0` event continues the SAME SysEx stream!).
+    WaitBytesContinue { count: u8 },
+    /// `P_USER 127` (`"Wait Bytes"`, `N:0x1488e`): emit `0xF7`, wait for `count` (`0..=127`) ST MIDI-IN bytes,
+    /// then emit fresh `0xF0` for the next SysEx packet.
+    WaitBytesRestart { count: u8 },
+}
+
+/// One step in a track's SysEx bulk dump sequence.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "wasm", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "wasm", serde(tag = "step", rename_all = "camelCase", rename_all_fields = "camelCase"))]
+pub enum BulkDumpStep {
+    Packet {
+        event_index: usize,
+        message: SysExMessage,
+    },
+    Handshake {
+        event_index: usize,
+        tick: u32,
+        handshake: SysExHandshake,
+    },
+}
+
+/// Unpack a `0xF0` [`Event`] into a [`SysExMessage`] (`N:0x14832..0x14910`).
+pub fn unpack_sysex_event(ev: &Event) -> Option<SysExMessage> {
+    if ev.status() != 0x0F {
+        return None;
+    }
+    let full = unpack_event_to_midi(ev)?;
+    let data = if full.len() >= 2 && full[0] == 0xF0 && *full.last()? == 0xF7 {
+        full[1..full.len() - 1].to_vec()
+    } else {
+        full
+    };
+    let has_eox = ev.ext.is_empty() || ev.ext.last().is_some_and(|r| r[3] & 0x80 != 0);
+    let manufacturer = data
+        .first()
+        .and_then(|&id| notator_manufacturer_name(id))
+        .map(str::to_string);
+    Some(SysExMessage {
+        tick: ev.position(),
+        data,
+        has_eox,
+        manufacturer,
+    })
+}
+
+/// Pack payload bytes (with or without `0xF0`/`0xF7` framing) into a Notator SL 3.21 `0xF0` [`Event`]
+/// (`N:0x18b8c` — requires `>= 2` payload bytes, sets `ext[3] |= 0x80` on final extension record).
+pub fn pack_sysex_event(tick: u32, payload_or_framed: &[u8]) -> Option<Event> {
+    let mut framed = Vec::with_capacity(payload_or_framed.len() + 2);
+    if payload_or_framed.first() != Some(&0xF0) {
+        framed.push(0xF0);
+    }
+    framed.extend_from_slice(payload_or_framed);
+    if framed.last() != Some(&0xF7) {
+        framed.push(0xF7);
+    }
+    pack_midi_to_event(&framed, tick)
+}
+
+/// Decode a `P_USER 120, 125, 126, 127` bulk-dump handshake event (`N:0x14336..0x1489c`).
+pub fn decode_sysex_handshake(ev: &Event) -> Option<SysExHandshake> {
+    if ev.status() != 0x7 {
+        return None;
+    }
+    let val8 = ev.data2() | if ev.channel() & 8 != 0 { 0x80 } else { 0 };
+    match ev.data1() {
+        120 => Some(SysExHandshake::IgnoreBytes { count: val8 }),
+        125 => Some(SysExHandshake::WaitEox { timeout_units: val8 }),
+        126 => Some(SysExHandshake::WaitBytesContinue { count: ev.data2() & 0x7F }),
+        127 => Some(SysExHandshake::WaitBytesRestart { count: ev.data2() & 0x7F }),
+        _ => None,
+    }
+}
+
+/// Encode a [`SysExHandshake`] into a 6-byte Notator `P_USER` [`Event`].
+pub fn encode_sysex_handshake(tick: u32, h: SysExHandshake) -> Event {
+    let t = tick.min(0x000F_FFFE);
+    match h {
+        SysExHandshake::IgnoreBytes { count } => {
+            let ch = if count & 0x80 != 0 { 0x08 } else { 0 };
+            Event::new(0x7, 120, t, count & 0x7F, ch, 0x10)
+        }
+        SysExHandshake::WaitEox { timeout_units } => {
+            let ch = if timeout_units & 0x80 != 0 { 0x08 } else { 0 };
+            Event::new(0x7, 125, t, timeout_units & 0x7F, ch, 0x10)
+        }
+        SysExHandshake::WaitBytesContinue { count } => {
+            Event::new(0x7, 126, t, count & 0x7F, 0, 0x10)
+        }
+        SysExHandshake::WaitBytesRestart { count } => {
+            Event::new(0x7, 127, t, count & 0x7F, 0, 0x10)
+        }
+    }
+}
+
+/// Extract all SysEx packets and bulk-dump handshake steps from a track.
+pub fn extract_bulk_dump(t: &TrackBlock) -> Vec<BulkDumpStep> {
+    let mut out = Vec::new();
+    for (idx, ev) in t.events.iter().enumerate() {
+        if let Some(message) = unpack_sysex_event(ev) {
+            out.push(BulkDumpStep::Packet {
+                event_index: idx,
+                message,
+            });
+        } else if let Some(handshake) = decode_sysex_handshake(ev) {
+            out.push(BulkDumpStep::Handshake {
+                event_index: idx,
+                tick: ev.position(),
+                handshake,
+            });
+        }
+    }
+    out
+}
+
+/// Reassemble logical SysEx streams across `P_USER 126` (`WaitBytesContinue`) mid-packet splits
+/// (`N:0x1489c`: no `0xF7` or fresh `0xF0` emitted between segments), returning `(tick, framed_F0..F7)` pairs.
+pub fn reassemble_sysex_streams(t: &TrackBlock) -> Vec<(u32, Vec<u8>)> {
+    let mut streams: Vec<(u32, Vec<u8>)> = Vec::new();
+    let mut i = 0usize;
+    while i < t.events.len() {
+        let Some(first) = unpack_sysex_event(&t.events[i]) else {
+            i += 1;
+            continue;
+        };
+        let tick = first.tick;
+        let mut buf = vec![0xF0];
+        buf.extend_from_slice(&first.data);
+        i += 1;
+        // Continue concatenating while immediately followed by `P_USER 126` + another `0xF0`.
+        while i + 1 < t.events.len()
+            && matches!(
+                decode_sysex_handshake(&t.events[i]),
+                Some(SysExHandshake::WaitBytesContinue { .. })
+            )
+        {
+            if let Some(cont) = unpack_sysex_event(&t.events[i + 1]) {
+                buf.extend_from_slice(&cont.data);
+                i += 2;
+            } else {
+                break;
+            }
+        }
+        buf.push(0xF7);
+        streams.push((tick, buf));
+    }
+    streams
+}
+
+/// Exact Notator SL 3.21 MIDI Manufacturer ID lookup table (`C:0x2a022`, `C:0x44c6a..0x44f7b`,
+/// plus special-case `0x51` Fostex at `C:0x2a032`).
+pub fn notator_manufacturer_name(id: u8) -> Option<&'static str> {
+    match id {
+        // US Manufacturers (`0x01..=0x1F`, `C:0x44c6a`)
+        0x01 => Some("Sequential"),
+        0x02 => Some("IDP"),
+        0x03 => Some("Oct-Plateau"),
+        0x04 => Some("Moog"),
+        0x05 => Some("Passport"),
+        0x06 => Some("Lexicon"),
+        0x07 => Some("Kurzweil"),
+        0x08 => Some("Fender"),
+        0x09 => Some("Gulbransen"),
+        0x0A => Some("AKG"),
+        0x0B => Some("Voyce Music"),
+        0x0C => Some("Waveframe"),
+        0x0D => Some("ADA"),
+        0x0E => Some("Garfield"),
+        0x0F => Some("Ensoniq"),
+        0x10 => Some("Oberheim"),
+        0x11 => Some("Apple"),
+        0x12 => Some("Grey Matter"),
+        0x13 => Some("Digidesign"),
+        0x14 => Some("Palm Tree"),
+        0x15 => Some("JL Cooper"),
+        0x16 => Some("Lowrey"),
+        0x17 => Some("Adams-Smith"),
+        0x18 => Some("EMU Systems"),
+        0x19 => Some("Harmony"),
+        0x1A => Some("ART"),
+        0x1B => Some("Baldwin"),
+        0x1C => Some("Eventide"),
+        0x1F => Some("Clarity"),
+        // European Manufacturers (`0x20..=0x30`, `C:0x44e41`)
+        0x21 => Some("Siel"),
+        0x22 => Some("Synthaxe"),
+        0x24 => Some("Hohner"),
+        0x25 => Some("Twister"),
+        0x26 => Some("Solton"),
+        0x27 => Some("Jellinghaus"),
+        0x28 => Some("Southworth"),
+        0x29 => Some("PPG"),
+        0x2A => Some("JEN"),
+        0x2B => Some("SSL"),
+        0x2C => Some("Strueven"),
+        0x2D => Some("Neve"),
+        0x2F => Some("Elka"),
+        0x30 => Some("Dynacord"),
+        // Japanese Manufacturers (`0x40..=0x4C`, `C:0x44ede`)
+        0x40 => Some("Kawai"),
+        0x41 => Some("Roland"),
+        0x42 => Some("Korg"),
+        0x43 => Some("Yamaha"),
+        0x44 => Some("Casio"),
+        0x46 => Some("Kamiya"),
+        0x47 => Some("Akai"),
+        0x48 => Some("Japan Victor"),
+        0x49 => Some("Mesosha"),
+        // Special case (`C:0x2a02c`)
+        0x51 => Some("Fostex"),
+        _ => None,
+    }
+}
+
+/// Standard 7-bit 2's-complement MIDI synth checksum (Roland / Yamaha).
+/// Note: ergonomic synth utility (not a native `CREATOR.RSC` routine).
+pub fn roland_checksum(address_and_data: &[u8]) -> u8 {
+    let sum = address_and_data
+        .iter()
+        .fold(0u8, |acc, &b| acc.wrapping_add(b & 0x7F));
+    (128u8.wrapping_sub(sum & 0x7F)) & 0x7F
+}
+
+/// Alias for [`roland_checksum`] (Yamaha 7-bit 2's-complement checksum uses the same formula).
+pub fn yamaha_checksum(data: &[u8]) -> u8 {
+    roland_checksum(data)
+}
+
+/// Standard 7-bit XOR checksum (used by e.g. Korg / Ensoniq / Kawai formats).
+pub fn xor_checksum(data: &[u8]) -> u8 {
+    data.iter().fold(0u8, |acc, &b| acc ^ (b & 0x7F)) & 0x7F
+}

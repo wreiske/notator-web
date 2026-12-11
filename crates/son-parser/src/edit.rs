@@ -1,0 +1,809 @@
+//! Editing operations beyond notes: the event list, track loops and copies,
+//! the arrangement, and the song's transport settings.
+//!
+//! Every operation changes only the bytes it has to. New records are written
+//! with the byte patterns the program itself writes (taken from the corpus).
+
+#[cfg(feature = "wasm")]
+use serde::{Deserialize, Serialize};
+
+use crate::image::*;
+use crate::song::{ArrangeEntry, P_SIG_DENOMINATOR, P_SIG_NUMERATOR};
+use crate::view::{to_raw_position, to_view_tick};
+
+// ── Event list ──────────────────────────────────────────────────────────
+
+/// One event of a track as the event editor shows it.
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "wasm", derive(Serialize))]
+#[cfg_attr(feature = "wasm", serde(rename_all = "camelCase"))]
+pub struct EventInfo {
+    /// Index in the track's event list; valid until the next edit.
+    pub index: usize,
+    /// View tick (192 per quarter note, 0 = bar 1).
+    pub tick: u32,
+    /// Status nibble: 8 note off, 9 note, 0xA poly pressure, 0xB control,
+    /// 0xC program, 0xD channel pressure, 0xE pitch wheel, 0xF SysEx,
+    /// 7 P_USER (pseudo event), 4 P_FLAG (loop marker).
+    pub status: u8,
+    /// Human-readable kind, e.g. "Note", "Control", "Text", "abs. Tempo".
+    pub kind: String,
+    pub data1: u8,
+    pub data2: u8,
+    pub channel: u8,
+    /// Number of extension records (text, SysEx bytes, symbol geometry).
+    pub ext_records: usize,
+    /// Text carried by a text-like pseudo event.
+    pub text: Option<String>,
+    /// False for events whose fields must not be edited through
+    /// [`update_event`] (loop markers and events with undecoded extensions).
+    pub editable: bool,
+    /// True for note-ons and note-offs. Notes are pairs, so the event list
+    /// only changes a note-on's velocity; the rest is the note editor's job.
+    pub note: bool,
+}
+
+pub(crate) fn p_user_name(subtype: u8) -> &'static str {
+    match subtype {
+        1 => "abs. Tempo",
+        2 => "rel. Tempo",
+        3 => "Mute Track",
+        4 => "Demute Track",
+        5 => "RMG Fader 1",
+        6 => "RMG Fader 2",
+        7 => "RMG Fader 3",
+        8 => "RMG Fader 4",
+        9 => "RMG Knob 1",
+        10 => "RMG Knob 2",
+        11 => "RMG Knob 3",
+        12 => "RMG Knob 4",
+        16 => "HD-Volume",
+        17 => "HD-Prepare",
+        18 => "HD-Start",
+        19 => "HD-Stop",
+        20 => "Load Song",
+        21 => "HuTouch Click",
+        22 => "HuTouch HIGH",
+        23 => "HuTouch LOW",
+        25 => "Switch DIN",
+        50 => "Song Select",
+        55 => "Signature",
+        56 => "Repeat",
+        58 => "Guitar Chord",
+        59 => "Chord",
+        60 => "Text",
+        61 => "Lyrics",
+        62 => "Dynamics",
+        63 => "Segno",
+        64 => "Slur",
+        65 => "Line",
+        66 => "Trill",
+        67 => "Accent",
+        68 => "repeat Bar",
+        69 => "mult. Rest",
+        70 => "Spacing -\x0b",
+        71 => "Spacing  \x0b-",
+        72 => "Spacing -\x0b-",
+        73 => "Arpeggio",
+        74 => "Graphic Tempo",
+        75 => "Graphic Note",
+        80 => "upper Clef",
+        81 => "lower Clef",
+        82 => "upper Key",
+        83 => "lower Key",
+        84 => "Format Part",
+        85 => "Format Score",
+        100 => "Midi-Message",
+        101 => "Switch MClock",
+        120 => "ignore Bytes",
+        122 => "CopyEvntToRec",
+        125 => "Wait",
+        126 => "E&WaitBytes&E",
+        127 => "Wait Bytes",
+        _ => "P_USER",
+    }
+}
+
+pub(crate) fn kind_name(ev: &Event) -> String {
+    match ev.status() {
+        8 => "Note Off".into(),
+        9 if ev.data2() == 0 => "Note Off".into(),
+        9 => "Note".into(),
+        0xA => "Poly Pressure".into(),
+        0xB => "Control".into(),
+        0xC => "Program".into(),
+        0xD => "Channel Pressure".into(),
+        0xE => "Pitch Wheel".into(),
+        0xF => "SysEx".into(),
+        7 => p_user_name(ev.data1()).into(),
+        4 => "Track Loop".into(),
+        6 => "P_LEVEL".into(),
+        3 => "P_PATT".into(),
+        s => format!("status {s}"),
+    }
+}
+
+/// Text of a Text/Lyrics/Chord pseudo event: the records after the first
+/// extension hold up to six characters each (`C:0x27ed4` + `C:0x27e40`:
+/// 14-entry `0x4478c` table plus `[0x0A, lo]` escapes for Atari ST `0x80..=0xFF`).
+pub(crate) fn event_text(ev: &Event) -> Option<String> {
+    let label = ev.data1() == 65 && ev.ext.first().is_some_and(|r| r[5] & 7 == 3);
+    if ev.status() != 7 || !(matches!(ev.data1(), 59..=61) || label) || ev.ext.len() < 2 {
+        return None;
+    }
+    let mut raw = Vec::with_capacity((ev.ext.len() - 1) * 6);
+    let mut trailing_after_count: Option<u8> = None;
+    for i in 1..ev.ext.len() {
+        let (payload, count) = ev.ext_payload(i);
+        let n = if count == 0 || count > 6 { 6 } else { count as usize };
+        raw.extend_from_slice(&payload[..n]);
+        if i + 1 == ev.ext.len() && n < 6 {
+            trailing_after_count = Some(payload[n]);
+        }
+    }
+    // C:0x21782 copies all 6 bytes of the final record into the unpack buffer
+    // before advancing D4 by `count`, so when the last encoded char is `'á'`
+    // (`[0x0A, 0x20]`, stored with `count` stopping on `0x0A`), `C:0x27e40`
+    // reads `payload[n]` (`0x20`) immediately past `count` to decode `0xA0`.
+    let trailing_esc = raw.iter().rev().take_while(|&&b| (b & 0x7F) == 0x0A).count();
+    if trailing_esc % 2 == 1 {
+        if let Some(next_b) = trailing_after_count {
+            raw.push(next_b);
+        }
+    }
+    let s = crate::options::decode_score_text_7bit(&raw);
+    Some(s.trim_end().to_string())
+}
+
+/// All events of a track block, in file order.
+pub fn event_list(img: &SonImage, slot: u16) -> Vec<EventInfo> {
+    let Some(t) = img.track(slot) else { return Vec::new() };
+    t.events
+        .iter()
+        .enumerate()
+        .map(|(index, ev)| EventInfo {
+            index,
+            tick: to_view_tick(img, ev.position()),
+            status: ev.status(),
+            kind: kind_name(ev),
+            data1: ev.data1(),
+            data2: ev.data2(),
+            channel: ev.channel(),
+            ext_records: ev.ext.len(),
+            text: event_text(ev),
+            editable: ev.status() >= 8 || (ev.status() == 7 && ev.ext.is_empty()),
+            note: matches!(ev.status(), 8 | 9),
+        })
+        .collect()
+}
+
+/// Fields of an event to change; `None` leaves a field alone.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "wasm", derive(Deserialize))]
+#[cfg_attr(feature = "wasm", serde(rename_all = "camelCase", default))]
+pub struct EventChange {
+    pub tick: Option<u32>,
+    pub data1: Option<u8>,
+    pub data2: Option<u8>,
+    pub channel: Option<u8>,
+}
+
+/// Change fields of one event. Extension records, the quantize memory and
+/// every other bit of the record are kept. Returns the event's new index
+/// (it moves when its tick changes), or `None` if it cannot be edited.
+pub fn update_event(img: &mut SonImage, slot: u16, index: usize, change: EventChange) -> Option<usize> {
+    let position = change.tick.map(|t| to_raw_position(img, t));
+    let t = img.track_mut(slot)?;
+    let ev = t.events.get(index)?;
+    if ev.status() < 7 {
+        return None; // loop marker and friends have their own operations
+    }
+    let mut ev = ev.clone();
+    if matches!(ev.status(), 8 | 9) {
+        // A note is a pair of events: only a note-on's velocity may change
+        // here, and never to 0, which would make it a note-off.
+        if change.tick.is_some() || change.data1.is_some() || change.channel.is_some() || !ev.is_note_on() {
+            return None;
+        }
+        if let Some(v) = change.data2 {
+            ev.set_data2(v.clamp(1, 127));
+        }
+        t.events[index] = ev;
+        return Some(index);
+    }
+    if let Some(v) = change.data1 {
+        ev.set_data1(v);
+    }
+    if let Some(v) = change.data2 {
+        ev.set_data2(v);
+    }
+    if let Some(v) = change.channel {
+        ev.set_channel(v);
+    }
+    match position {
+        Some(p) if p != ev.position() => {
+            ev.set_position(p);
+            t.events.remove(index);
+            Some(t.insert_event(ev))
+        }
+        _ => {
+            t.events[index] = ev;
+            Some(index)
+        }
+    }
+}
+
+/// Insert a plain event (status 7 or 0xA-0xE, no extension records; notes
+/// are inserted as pairs by the note editor) the way the
+/// program's event editor does. Returns its index.
+pub fn insert_event(
+    img: &mut SonImage,
+    slot: u16,
+    status: u8,
+    tick: u32,
+    data1: u8,
+    data2: u8,
+    channel: u8,
+) -> Option<usize> {
+    if !(status == 7 || (0xA..=0xE).contains(&status)) {
+        return None;
+    }
+    let position = to_raw_position(img, tick);
+    let t = img.track_mut(slot)?;
+    Some(t.insert_event(Event::new(status, data1, position, data2, channel, 0x10)))
+}
+
+/// Delete one event with its extension records.
+pub fn delete_event(img: &mut SonImage, slot: u16, index: usize) -> bool {
+    match img.track_mut(slot) {
+        Some(t) if index < t.events.len() && !matches!(t.events[index].status(), 4 | 8 | 9) => {
+            t.events.remove(index);
+            true
+        }
+        _ => false,
+    }
+}
+
+// ── Track loop, copy ────────────────────────────────────────────────────
+
+fn is_loop_marker(ev: &Event) -> bool {
+    ev.status() == 4 && ev.data1() == 0 && (ev.lead[5] >> 1) & 7 == 0
+}
+
+/// Set a track's loop length in quarter notes (0 = no loop). The header
+/// field and the loop marker event are kept in step, as the program does.
+pub fn set_track_loop(img: &mut SonImage, slot: u16, beats: u16) -> bool {
+    let tpq = img.ticks_per_quarter();
+    let Some(t) = img.track_mut(slot) else { return false };
+    t.events.retain(|e| !is_loop_marker(e));
+    t.header[0x12..0x14].copy_from_slice(&beats.to_be_bytes());
+    if beats > 0 {
+        let position = (TICK_ORIGIN + beats as u32 * tpq).min(0x000F_FFFE);
+        t.insert_event(Event::new(4, 0, position, 0, 0, 0));
+    }
+    true
+}
+
+/// Copy a track block to a free slot.
+pub fn copy_track(img: &mut SonImage, from: u16, to: u16) -> bool {
+    if from == to || to < SLOT_FIRST_TRACK || img.block_index(to).is_some() {
+        return false;
+    }
+    let Some(src) = img.track(from).cloned() else { return false };
+    if !img.create_track(to) {
+        return false;
+    }
+    let Some(dst) = img.track_mut(to) else { return false };
+    dst.header = src.header;
+    dst.events = src.events;
+    true
+}
+
+// ── Arrangement ─────────────────────────────────────────────────────────
+
+/// Write the decoded fields of an arrangement entry into its records,
+/// leaving every bit that is not one of those fields as it was.
+pub fn write_arrange_fields(ev: &mut Event, e: &ArrangeEntry) {
+    ev.set_data1(e.pattern);
+    ev.set_position(e.position);
+    ev.set_data2((e.transpose as i16 + 0x3F).clamp(0, 0x7F) as u8);
+    ev.set_channel(e.chain & 3);
+    let Some([e1, e2, e3]) = ev.ext.get_mut(..3).and_then(|s| <&mut [Record; 3]>::try_from(s).ok()) else {
+        return;
+    };
+    // ext1: upbeat in the low 20 bits of the long; the mute mask in bytes
+    // 4-5 with mask bits 7 and 15 mirrored into byte 0 bits 0 and 1.
+    let long = (u32::from_be_bytes([e1[0], e1[1], e1[2], e1[3]]) & 0xFFF0_0000) | (e.upbeat & 0x000F_FFFF);
+    e1[..4].copy_from_slice(&long.to_be_bytes());
+    e1[0] = (e1[0] & !3) | ((e.mute_mask >> 7) & 1) as u8 | (((e.mute_mask >> 15) & 1) << 1) as u8;
+    let m = e.mute_mask.to_be_bytes();
+    e1[4] = (e1[4] & 0x80) | (m[0] & 0x7F);
+    e1[5] = (e1[5] & 0x80) | (m[1] & 0x7F);
+    // Name: six characters in ext2, three in ext3, 7-bit (`C:0x21700`), space padded.
+    let mut name = [b' '; 9];
+    for (dst, ch) in name.iter_mut().zip(e.name.chars()) {
+        *dst = crate::options::encode_ext_7bit_char(ch).unwrap_or(b'?');
+    }
+    for i in 0..6 {
+        e2[i] = (e2[i] & 0x80) | name[i];
+    }
+    for i in 0..3 {
+        e3[i] = (e3[i] & 0x80) | name[6 + i];
+    }
+    // ext3[4..5]: raw big-endian upper mute mask (tracks 17..32 in 32-track mode,
+    // `N:0x16b20`, `C:0x215e8`). Preserving decoded value keeps 16-track `0x80D2` intact.
+    e3[4..6].copy_from_slice(&e.mute_mask_hi.to_be_bytes());
+}
+
+/// A new arrangement entry, with the constant bytes the program writes.
+pub fn new_arrange_event(e: &ArrangeEntry) -> Event {
+    let mut ev = Event::new(3, 0, TICK_ORIGIN, 0x3F, 0, 0);
+    ev.ext = vec![
+        [0x80, 0x80, 0x1E, 0x00, 0x80, 0x00],
+        [0x80, 0x80, 0x00, 0x00, 0x80, 0x00],
+        [0x80, 0x00, 0x00, 0x00, 0x80, 0xD2],
+    ];
+    write_arrange_fields(&mut ev, e);
+    ev
+}
+
+/// An arrangement entry as an editor shows it: positions in view ticks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "wasm", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "wasm", serde(rename_all = "camelCase"))]
+pub struct ArrangeEdit {
+    /// Pattern number, 0 = stop.
+    pub pattern: u8,
+    /// Start in view ticks.
+    pub tick: u32,
+    /// 0 = a .. 3 = d.
+    pub chain: u8,
+    pub transpose: i8,
+    /// Bit n set = track n+1 muted.
+    pub mute_mask: u16,
+    /// Optional tracks 17..32 mute mask (`ext3[4..5]` in 32-track mode).
+    /// `None` preserves the existing entry's bytes (or default `0x80D2` in 16-track / `0` in 32-track).
+    #[cfg_attr(feature = "wasm", serde(default))]
+    pub mute_mask_hi: Option<u16>,
+    /// Ticks of the pattern played before its bar 1 (0 = none).
+    pub upbeat_ticks: u32,
+    pub name: String,
+}
+
+impl ArrangeEdit {
+    pub fn from_entry(img: &SonImage, e: &ArrangeEntry) -> Self {
+        let sc = img.ticks_per_quarter() / 192;
+        ArrangeEdit {
+            pattern: e.pattern,
+            tick: to_view_tick(img, e.position),
+            chain: e.chain,
+            transpose: e.transpose,
+            mute_mask: e.mute_mask,
+            mute_mask_hi: Some(e.mute_mask_hi),
+            upbeat_ticks: TICK_ORIGIN.saturating_sub(e.upbeat) / sc,
+            name: e.name.trim_end().to_string(),
+        }
+    }
+
+    /// The stored entry this edit describes. Fields the editor did not
+    /// change are taken from `old` untouched, so values the editor's units
+    /// cannot express (odd 1/1536 positions, unusual upbeats) survive.
+    pub fn to_entry(&self, img: &SonImage, old: Option<&ArrangeEntry>) -> ArrangeEntry {
+        let sc = img.ticks_per_quarter() / 192;
+        let shown = old.map(|o| ArrangeEdit::from_entry(img, o));
+        let keep = |same: fn(&ArrangeEdit, &ArrangeEdit) -> bool| shown.as_ref().is_some_and(|s| same(s, self));
+        let old_or = |f: fn(&ArrangeEntry) -> u32, new: u32, same: bool| match old {
+            Some(o) if same => f(o),
+            _ => new,
+        };
+        ArrangeEntry {
+            pattern: self.pattern.min(99),
+            position: old_or(|o| o.position, to_raw_position(img, self.tick), keep(|a, b| a.tick == b.tick)),
+            transpose: self.transpose.clamp(-63, 64),
+            chain: self.chain & 3,
+            upbeat: old_or(
+                |o| o.upbeat,
+                TICK_ORIGIN.saturating_sub(self.upbeat_ticks * sc),
+                keep(|a, b| a.upbeat_ticks == b.upbeat_ticks),
+            ),
+            mute_mask: self.mute_mask,
+            mute_mask_hi: self.mute_mask_hi.unwrap_or_else(|| {
+                old.map(|o| o.mute_mask_hi).unwrap_or_else(|| {
+                    if img.param_u8(P_OPTION_FLAGS) & 1 != 0 {
+                        0
+                    } else {
+                        0x80D2
+                    }
+                })
+            }),
+            name: match old {
+                Some(o) if keep(|a, b| a.name == b.name) => o.name.clone(),
+                _ => self.name.clone(),
+            },
+            event_index: old.map_or(0, |o| o.event_index),
+        }
+    }
+}
+
+fn arrange_track(img: &mut SonImage) -> Option<&mut TrackBlock> {
+    if img.block_index(SLOT_ARRANGE).is_none() {
+        img.create_track(SLOT_ARRANGE);
+    }
+    img.track_mut(SLOT_ARRANGE)
+}
+
+/// Add an arrangement entry. `e.event_index` is ignored. Returns the
+/// entry's index in [`SonImage::arrangement`].
+pub fn arrange_insert(img: &mut SonImage, e: &ArrangeEntry) -> Option<usize> {
+    let t = arrange_track(img)?;
+    let at = t.insert_event(new_arrange_event(e));
+    img.arrangement().iter().position(|x| x.event_index == at)
+}
+
+/// Replace the fields of arrangement entry `index` (as listed by
+/// [`SonImage::arrangement`]). Returns its new index.
+pub fn arrange_update(img: &mut SonImage, index: usize, e: &ArrangeEntry) -> Option<usize> {
+    let old = img.arrangement().get(index)?.clone();
+    let t = img.track_mut(SLOT_ARRANGE)?;
+    let mut ev = t.events[old.event_index].clone();
+    write_arrange_fields(&mut ev, e);
+    let at = if e.position != old.position {
+        t.events.remove(old.event_index);
+        t.insert_event(ev)
+    } else {
+        t.events[old.event_index] = ev;
+        old.event_index
+    };
+    img.arrangement().iter().position(|x| x.event_index == at)
+}
+
+/// Remove arrangement entry `index`.
+pub fn arrange_delete(img: &mut SonImage, index: usize) -> bool {
+    let Some(old) = img.arrangement().get(index).cloned() else { return false };
+    match img.track_mut(SLOT_ARRANGE) {
+        Some(t) => {
+            t.events.remove(old.event_index);
+            true
+        }
+        None => false,
+    }
+}
+
+// ── Song settings ───────────────────────────────────────────────────────
+
+pub const P_COUNT_IN: usize = 0x022;
+pub const P_AUTODROP: usize = 0x327;
+pub const P_CYCLE: usize = 0x328;
+pub const P_PLAY_CLICK: usize = 0x32A;
+pub const P_OPTION_FLAGS: usize = 0x32B;
+pub const P_LEFT_LOCATOR: usize = 0x388;
+pub const P_RIGHT_LOCATOR: usize = 0x3B0;
+pub const P_CHANNEL_NAMES: usize = crate::song::P_CHANNEL_NAMES;
+
+/// Transport settings stored in the song.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "wasm", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "wasm", serde(rename_all = "camelCase"))]
+pub struct Transport {
+    pub cycle: bool,
+    pub autodrop: bool,
+    pub play_click: bool,
+    pub midi_click: bool,
+    /// Count-in length in view ticks.
+    pub count_in_ticks: u32,
+    /// Locators in view ticks (0 = bar 1); the right locator is exclusive.
+    pub left_locator: u32,
+    pub right_locator: u32,
+}
+
+impl SonImage {
+    /// Locators are stored a fixed pre-roll before the displayed position
+    /// (16 ticks, 32 in 1/1536 songs); the right one additionally as end - 1.
+    fn locator_preroll(&self) -> u32 {
+        0x10 * (self.ticks_per_quarter() / 192)
+    }
+
+    pub fn transport(&self) -> Transport {
+        let sc = self.ticks_per_quarter() / 192;
+        let pre = self.locator_preroll();
+        Transport {
+            cycle: self.param_u8(P_CYCLE) != 0,
+            autodrop: self.param_u8(P_AUTODROP) != 0,
+            play_click: self.param_u8(P_PLAY_CLICK) != 0,
+            midi_click: self.param_u8(P_OPTION_FLAGS) & 0x08 == 0,
+            count_in_ticks: self.param_u16(P_COUNT_IN) as u32 / sc,
+            left_locator: to_view_tick(self, self.param_u32(P_LEFT_LOCATOR) + pre),
+            right_locator: to_view_tick(self, self.param_u32(P_RIGHT_LOCATOR) + 1 + pre),
+        }
+    }
+
+    pub fn set_transport(&mut self, t: &Transport) {
+        let sc = self.ticks_per_quarter() / 192;
+        let pre = self.locator_preroll();
+        self.set_param_u8(P_CYCLE, t.cycle as u8);
+        self.set_param_u8(P_AUTODROP, t.autodrop as u8);
+        self.set_param_u8(P_PLAY_CLICK, t.play_click as u8);
+        let flags = self.param_u8(P_OPTION_FLAGS);
+        self.set_param_u8(P_OPTION_FLAGS, if t.midi_click { flags & !0x08 } else { flags | 0x08 });
+        self.set_param_u16(P_COUNT_IN, (t.count_in_ticks * sc).min(0x7FFF) as u16);
+        let left = to_raw_position(self, t.left_locator).saturating_sub(pre);
+        let right = to_raw_position(self, t.right_locator.max(t.left_locator + 1)).saturating_sub(pre + 1);
+        self.set_param_u32(P_LEFT_LOCATOR, left);
+        self.set_param_u32(P_RIGHT_LOCATOR, right);
+    }
+
+    /// Set the time signature. Supported denominators: 4, 8, 16.
+    ///
+    /// A song with a signature track (slot 15) repeats its opening signature
+    /// there, placed before bar 1 so that whole bars lead up to it; that
+    /// entry is rewritten and later signature changes are moved to the new
+    /// bar lines and renumbered, as the program does. False only for values
+    /// the program cannot store.
+    pub fn set_time_signature(&mut self, numerator: u16, denominator: u16) -> bool {
+        let idx: u16 = match denominator {
+            4 => 0,
+            8 => 2,
+            16 => 4,
+            _ => return false,
+        };
+        if !(1..=99).contains(&numerator) {
+            return false;
+        }
+        if (self.param_u16(P_SIG_NUMERATOR), self.param_u16(P_SIG_DENOMINATOR)) == (numerator, idx) {
+            return true;
+        }
+        // The entry in force at bar 1 takes the new signature and becomes
+        // the opening one; every later entry is then re-snapped to the new
+        // bar lines and renumbered (C:2fe6e, C:300ec).
+        if let Some(t) = self.track_mut(SLOT_SIGNATURE) {
+            let sigs: Vec<usize> = (0..t.events.len()).filter(|&i| is_signature(&t.events[i]) && t.events[i].ext.len() == 1).collect();
+            let target = sigs.iter().copied().rfind(|&i| t.events[i].position() <= TICK_ORIGIN).or(sigs.first().copied());
+            if let Some(target) = target {
+                let ev = &mut t.events[target];
+                ev.set_data2(numerator as u8);
+                ev.set_channel(idx as u8);
+                ev.ext[0][1] &= 0xF0;
+                ev.ext[0][2..4].copy_from_slice(&[0, 0]);
+                for &i in sigs.iter().rev().filter(|&&i| i < target) {
+                    t.events.remove(i);
+                }
+                self.rebuild_signature_track();
+            }
+        }
+        self.set_param_u16(P_SIG_NUMERATOR, numerator);
+        self.set_param_u16(P_SIG_DENOMINATOR, idx);
+        true
+    }
+
+    /// Recompute the stored position and bar number of every signature
+    /// entry from the positions they were entered at, the way the program
+    /// does after any signature edit (C:300ec): the first entry goes
+    /// before bar 1 so whole bars lead up to it, each later one snaps to
+    /// the nearest bar line of the signature before it.
+    pub fn rebuild_signature_track(&mut self) {
+        let scale = self.ticks_per_quarter() / 192;
+        let Some(t) = self.track_mut(SLOT_SIGNATURE) else { return };
+        let nominal = |e: &Event| ((e.ext[0][1] as u32 & 0xF) << 16) | u16::from_be_bytes([e.ext[0][2], e.ext[0][3]]) as u32;
+        let bar_len = |e: &Event| (e.data2().max(1) as u32 * BEAT_TICKS[(e.channel() as usize).min(8)] * scale) as i64;
+        let mut idx: Vec<usize> = (0..t.events.len()).filter(|&i| is_signature(&t.events[i]) && t.events[i].ext.len() == 1).collect();
+        idx.sort_by_key(|&i| nominal(&t.events[i]));
+        let mut prev: Option<(i64, i64, i64)> = None; // position, bar, bar length
+        let mut drop: Vec<usize> = Vec::new();
+        for &i in &idx {
+            let l = bar_len(&t.events[i]);
+            let (pos, bar) = match prev {
+                None => (TICK_ORIGIN as i64 % l, -(TICK_ORIGIN as i64 / l)),
+                Some((ppos, pbar, pl)) => {
+                    let d3 = nominal(&t.events[i]) as i64 + pl / 2;
+                    (d3 - (d3 - ppos) % pl, pbar + (d3 - ppos) / pl)
+                }
+            };
+            if prev.is_some_and(|p| p.0 == pos) {
+                drop.push(i); // two signatures on one bar line: the earlier entry stays
+                continue;
+            }
+            let ev = &mut t.events[i];
+            ev.set_position(pos.clamp(0, 0xF_FFFE) as u32);
+            ev.ext[0][4..6].copy_from_slice(&(bar as i16).to_be_bytes());
+            prev = Some((pos, bar, l));
+        }
+        drop.sort_unstable();
+        for i in drop.into_iter().rev() {
+            t.events.remove(i);
+        }
+        if !t.events.windows(2).all(|w| w[0].position() <= w[1].position()) {
+            t.events.sort_by_key(|e| e.position());
+        }
+    }
+
+    /// The song's time signatures in order, the first at tick 0. Songs
+    /// without a signature track have just the header's.
+    pub fn signatures(&self) -> Vec<SignatureChange> {
+        let mut out: Vec<SignatureChange> = Vec::new();
+        if let Some(t) = self.track(SLOT_SIGNATURE) {
+            for ev in t.events.iter().filter(|e| is_signature(e)) {
+                let beat = BEAT_TICKS[(ev.channel() as usize).min(8)];
+                let sig = SignatureChange {
+                    tick: to_view_tick(self, ev.position()),
+                    bar: 0,
+                    numerator: ev.data2().max(1) as u16,
+                    denominator: (768 / beat) as u16,
+                    bar_ticks: ev.data2().max(1) as u32 * beat,
+                };
+                if ev.position() <= TICK_ORIGIN {
+                    out.clear(); // the opening signature, stored before bar 1
+                    out.push(SignatureChange { tick: 0, ..sig });
+                } else if out.last().is_some_and(|l| l.tick < sig.tick) {
+                    let l = out.last().unwrap();
+                    let bar = l.bar + (sig.tick - l.tick).div_ceil(l.bar_ticks);
+                    out.push(SignatureChange { bar, ..sig });
+                }
+            }
+        }
+        if out.is_empty() {
+            let (n, d) = self.time_signature();
+            let n = n.max(1);
+            let d = d.unwrap_or(4);
+            out.push(SignatureChange { tick: 0, bar: 0, numerator: n, denominator: d, bar_ticks: n as u32 * 768 / d as u32 });
+        }
+        out
+    }
+
+    /// Name of pattern `pattern` (0-99) from the setup block, if the song
+    /// has one. Pattern 0 is " STOP ".
+    pub fn pattern_name(&self, pattern: u16) -> Option<String> {
+        let raw = self.setup_block()?;
+        let off = SETUP_PATTERN_NAMES + 8 * pattern as usize;
+        (pattern < PATTERN_COUNT && raw.len() >= SETUP_PATTERN_NAMES + 800).then(|| crate::song::ascii(&raw[off..off + 8]))
+    }
+
+    /// Rename a pattern (8 characters). False if the song has no setup block.
+    pub fn set_pattern_name(&mut self, pattern: u16, name: &str) -> bool {
+        if pattern >= PATTERN_COUNT || self.pattern_name(pattern).is_none() {
+            return false;
+        }
+        if self.pattern_name(pattern).as_deref() == Some(name) {
+            return true;
+        }
+        let Some(i) = self.block_index(SLOT_SETUP) else { return false };
+        let BlockData::Raw(raw) = &mut self.blocks[i].data else { return false };
+        let off = SETUP_PATTERN_NAMES + 8 * pattern as usize;
+        let mut field = [b' '; 8];
+        crate::options::encode_atari_st(name, &mut field, b' ');
+        raw[off..off + 8].copy_from_slice(&field);
+        true
+    }
+
+    fn setup_block(&self) -> Option<&[u8]> {
+        match &self.blocks[self.block_index(SLOT_SETUP)?].data {
+            BlockData::Raw(raw) => Some(raw),
+            BlockData::Track(_) => None,
+        }
+    }
+
+    /// Set the name of channel `channel` (1-16) on port `port` (0 = A).
+    pub fn set_channel_name(&mut self, port: u8, channel: u8, name: &str) {
+        let idx = (channel as usize).clamp(1, 16) + 16 * (port as usize).min(3);
+        let off = P_CHANNEL_NAMES + idx * 9;
+        if self.channel_name(port, channel) == name {
+            return;
+        }
+        // Eight characters (Atari ST charset), space padded; the ninth byte is the terminator.
+        let mut raw = [b' '; 9];
+        crate::options::encode_atari_st(name, &mut raw[..8], b' ');
+        raw[8] = 0;
+        self.params[off..off + 9].copy_from_slice(&raw);
+    }
+}
+
+/// Pattern names in the setup block: 100 fields of 8 characters, right
+/// after the block's version byte (block offset 0x2C + 0xFF).
+const SETUP_PATTERN_NAMES: usize = 0x2C + 0x100;
+
+/// View ticks per beat for each denominator code (header 0x01E and the
+/// channel nibble of signature events): /4, -, /8, -, /16, -, /32, -, /2.
+const BEAT_TICKS: [u32; 9] = [192, 128, 96, 64, 48, 32, 24, 16, 384];
+
+fn is_signature(ev: &Event) -> bool {
+    ev.status() == 7 && ev.data1() == 55
+}
+
+/// A time signature and where it starts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "wasm", derive(Serialize))]
+#[cfg_attr(feature = "wasm", serde(rename_all = "camelCase"))]
+pub struct SignatureChange {
+    /// View tick at which it starts.
+    pub tick: u32,
+    /// Bar it starts at, 0 = bar 1.
+    pub bar: u32,
+    pub numerator: u16,
+    pub denominator: u16,
+    /// Length of one bar in view ticks.
+    pub bar_ticks: u32,
+}
+
+/// Bar (0 = bar 1) and tick within the bar for a song position.
+pub fn bar_at(signatures: &[SignatureChange], tick: u32) -> (u32, u32) {
+    let s = signatures.iter().rev().find(|s| s.tick <= tick).or(signatures.first());
+    match s {
+        Some(s) => (s.bar + (tick - s.tick.min(tick)) / s.bar_ticks, (tick - s.tick.min(tick)) % s.bar_ticks),
+        None => (tick / 768, tick % 768),
+    }
+}
+
+/// A score symbol or other pseudo event carried by a track.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "wasm", derive(Serialize))]
+#[cfg_attr(feature = "wasm", serde(rename_all = "camelCase"))]
+pub struct Symbol {
+    /// Index of the event in its track (for editing).
+    pub index: usize,
+    /// P_USER subtype.
+    pub subtype: u8,
+    pub tick: u32,
+    /// "Text", "Lyrics", "Chord", "Dynamics", "Slur", "Crescendo", ...
+    pub kind: String,
+    /// Text of Text, Lyrics and Chord symbols.
+    pub text: Option<String>,
+    /// Symbol number for Dynamics, chord root for Chord, else the raw value.
+    pub value: u8,
+    /// Length in view ticks of slurs and lines, 0 otherwise.
+    pub length_ticks: u32,
+    /// Graphic X offset (`-64..=+63`, `0` = centered `0x40`).
+    pub x_offset: i8,
+    /// Graphic Y offset (`-64..=+63`, `0` = centered `0x40`).
+    pub y_offset: i8,
+    /// Font style index (`0..=15`) for Text, Chord, Lyrics (`0` = default).
+    pub font_style: u8,
+}
+
+/// Exact 3.21 `P_USER 65` line kinds (`C:0x282a4..0x282f6`, `ext[0][5] & 7`):
+/// `0 = Crescendo`, `1 = Decrescendo`, `2 = Line`, `3 = Repeat Ending`, `4..=7 = Arrow`.
+const LINE_KINDS: [&str; 8] = [
+    "Crescendo",
+    "Decrescendo",
+    "Line",
+    "Repeat Ending",
+    "Arrow",
+    "Arrow",
+    "Arrow",
+    "Arrow",
+];
+
+/// The score symbols of a track (`P_USER 56..=75` and `80..=85`), in order.
+pub fn symbols(img: &SonImage, t: &TrackBlock) -> Vec<Symbol> {
+    let sc = img.ticks_per_quarter() / 192;
+    t.events
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| e.status() == 7 && matches!(e.data1(), 56..=75 | 80..=85))
+        .map(|(index, ev)| {
+            let spans = matches!(ev.data1(), 64 | 65) && !ev.ext.is_empty();
+            let first = spans.then(|| ev.ext_payload(0).0);
+            let kind = match (ev.data1(), first) {
+                (65, Some(p)) => LINE_KINDS.get((p[5] & 7) as usize).copied().unwrap_or("Line").to_string(),
+                _ => p_user_name(ev.data1()).to_string(),
+            };
+            let (x_offset, y_offset) = crate::score::symbol_offset(ev).unwrap_or((0, 0));
+            // `C:0x27df6..0x27e16` writes `p[2] = font_style` even when `count == 2`!
+            let font_style = if matches!(ev.data1(), 59..=61) && !ev.ext.is_empty() {
+                ev.ext_payload(0).0[2] & 0x0F
+            } else {
+                0
+            };
+            Symbol {
+                index,
+                subtype: ev.data1(),
+                tick: to_view_tick(img, ev.position()),
+                kind,
+                text: event_text(ev),
+                value: crate::score::symbol_value(ev),
+                length_ticks: first.map_or(0, |p| u16::from_be_bytes([p[2], p[3]]) as u32 / sc),
+                x_offset,
+                y_offset,
+                font_style,
+            }
+        })
+        .collect()
+}

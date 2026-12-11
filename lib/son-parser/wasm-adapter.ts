@@ -1,117 +1,1033 @@
 /**
- * WASM-powered .SON file parser adapter.
+ * Access to the Rust/WASM .SON library.
  *
- * Wraps the Rust WASM module to provide the same interface as the
- * original TypeScript parser. The WASM module is lazy-loaded on
- * first use and cached for subsequent calls.
- *
- * Falls back to the TypeScript parser if WASM fails to load.
+ * `openSonDocument` parses a file into a `SonDocument`, which owns the file's
+ * contents. The UI reads it through `songData()`, edits it through the
+ * methods below, and saves with `toBytes()`, which returns a complete .SON
+ * file. An unedited document serialises to exactly the bytes it was opened
+ * from.
  */
 
-import type { SonFile, SongData } from "./types";
+import type {
+  AdaptiveGrooveSet,
+  ArrangeEntryEdit,
+  ArrToPattOptions,
+  BulkDumpStep,
+  ChannelConfig,
+  DrumMapData,
+  EditedNote,
+  EventChange,
+  EventInfo,
+  FittimeState,
+  GlobalScoreParams,
+  HyperSet,
+  InputHandling,
+  LoadPatReport,
+  LoadSetupFlags,
+  LocateChaseResult,
+  MidiImportReport,
+  MidiMeaning,
+  MidiMixerEvent,
+  MultiTransformOptions,
+  NoteAttrParams,
+  NotepadData,
+  PlaySource,
+  PlayTrack,
+  PrintPageLayout,
+  ProcessDataParams,
+  RecordCommitResult,
+  RefTrackData,
+  RefTrackHeader,
+  RmgConfig,
+  RmgTemplate,
+  ScoreFonts,
+  ScoreFontStyles,
+  SegmentCopyOptions,
+  SingleNoteAttributes,
+  SongData,
+  SongFlags,
+  StepInputState,
+  SysExHandshake,
+  SysExStream,
+  TapTempoResult,
+  TempoChange,
+  TempoInterpreterConfig,
+  TempoTransformOp,
+  ThruOutput,
+  ThruProcessResult,
+  TrackDisplayParams,
+  TrackMidiMixerEvent,
+  TrackParams,
+  TrackScoreMetadata,
+  TrackStaffStyle,
+  Transport,
+  UpgradeReport,
+  UserGrooveEntry,
+} from "./types";
 
-// Lazy-loaded WASM module references
-let wasmParseFn: ((data: Uint8Array) => SongData) | null = null;
-let wasmExportFn: ((data: Uint8Array, name: string) => Uint8Array) | null =
-  null;
-let wasmReady = false;
-let wasmInitPromise: Promise<void> | null = null;
+type WasmModule = typeof import("@/lib/son-parser-wasm/son_parser");
 
-/**
- * Initialize the WASM module. Safe to call multiple times.
- */
-async function ensureWasm(): Promise<boolean> {
-  if (wasmReady) return true;
+let wasmModule: Promise<WasmModule> | null = null;
 
-  if (!wasmInitPromise) {
-    wasmInitPromise = (async () => {
-      try {
-        const mod = await import("@/lib/son-parser-wasm/son_parser");
-        // The default export is the init function
-        await mod.default();
-        wasmParseFn = mod.parse_son_wasm as (data: Uint8Array) => SongData;
-        wasmExportFn = mod.export_midi_wasm as (
-          data: Uint8Array,
-          name: string,
-        ) => Uint8Array;
-        wasmReady = true;
-        console.log("[son-parser] WASM module loaded successfully");
-      } catch (err) {
-        console.warn(
-          "[son-parser] WASM load failed, will use TS fallback:",
-          err,
-        );
-        wasmReady = false;
-      }
+function loadWasm(): Promise<WasmModule> {
+  if (!wasmModule) {
+    wasmModule = (async () => {
+      const mod = await import("@/lib/son-parser-wasm/son_parser");
+      await mod.default();
+      return mod;
     })();
+    // Allow a retry after a failed load.
+    wasmModule.catch(() => {
+      wasmModule = null;
+    });
   }
-
-  await wasmInitPromise;
-  return wasmReady;
+  return wasmModule;
 }
 
-/**
- * Parse a .SON file using the Rust WASM parser, with TypeScript fallback.
- *
- * Returns a SonFile with full round-trip data. The `songData` field
- * contains the playback-oriented view used by the UI.
- *
- * @param buffer - Raw .SON file bytes
- * @returns Parsed SonFile structure
- */
-export async function parseSonFileWasm(buffer: ArrayBuffer): Promise<SonFile> {
-  const ready = await ensureWasm();
+/** An open .SON file. Patterns are addressed by number (0-99), tracks 0-15. */
+export interface SonDocument extends PlaySource {
+  /** Current contents as app-facing song data. */
+  songData(): SongData;
+  /** Serialise to .SON file bytes. */
+  toBytes(): Uint8Array;
+  /**
+   * Replace the notes of a track. Unchanged notes keep their original bytes,
+   * edited notes keep everything but the edited fields, and non-note events
+   * are left alone. Creates the track if it does not exist.
+   */
+  setTrackNotes(
+    pattern: number,
+    track: number,
+    notes: EditedNote[],
+  ): { kept: number; changed: number; deleted: number; inserted: number };
+  /** Every event of a track, notes and everything else, in file order. */
+  eventList(pattern: number, track: number): EventInfo[];
+  /** Returns the event's new index. Throws if it cannot be edited. */
+  updateEvent(
+    pattern: number,
+    track: number,
+    index: number,
+    change: EventChange,
+  ): number;
+  /** Insert a plain event (status 7-14). Returns its index. */
+  insertEvent(
+    pattern: number,
+    track: number,
+    status: number,
+    tick: number,
+    data1: number,
+    data2: number,
+    channel: number,
+  ): number;
+  deleteEvent(pattern: number, track: number, index: number): boolean;
+  /** False if the song has no setup block to hold pattern names. */
+  renamePattern(pattern: number, name: string): boolean;
+  createTrack(pattern: number, track: number): boolean;
+  renameTrack(pattern: number, track: number, name: string): void;
+  /** All parameters except the loop length, which is `setTrackLoop`. */
+  setTrackParams(pattern: number, track: number, params: TrackParams): void;
+  /**
+   * QUANTIZE: 0-9 = 1/4 .. 1/96, 10 = off (original positions come back),
+   * 11-18 = the song's Adaptive Groove sets.
+   * Moves the notes and remembers how far, like the program.
+   */
+  quantizeTrack(
+    pattern: number,
+    track: number,
+    index: number,
+    /** 0 Musical I, 1 Musical II (default), 2 Capture, 3 On & Off, 4 On, 5 All */
+    mode?: number,
+  ): boolean;
+  /**
+   * Note lengths. op: 0 quantize, 1 quantize with minimum, 2 minimum,
+   * 3 maximum, 4 fixed, 5 add, 6 subtract; ticks at 192 per quarter note.
+   */
+  lengthTrack(
+    pattern: number,
+    track: number,
+    op: number,
+    ticks: number,
+  ): boolean;
+  /** Move each note at random by up to ticks / 2 either way. */
+  humanizeTrack(pattern: number, track: number, ticks: number): boolean;
+  /** Run a Functions-menu operation; false when the track is empty. */
+  trackFunction(
+    pattern: number,
+    track: number,
+    name: string,
+    arg?: number,
+  ): boolean;
+  /** Apply a user groove's DYNAMIC to velocities; notes changed, -1 if not a user groove. */
+  dynamicTrack(pattern: number, track: number, groove: number): number;
+  /** GROOVE: -1..-18 built-in, 1..16 user grooves, 0 = none. */
+  grooveTrack(pattern: number, track: number, groove: number): boolean;
+  /** Create a score symbol (P_USER 58-75); returns its event index or -1. */
+  addSymbol(
+    pattern: number,
+    track: number,
+    subtype: number,
+    tick: number,
+    value: number,
+    channel: number,
+    text: string | null,
+    lengthTicks: number,
+    kind: number,
+  ): number;
+  /** Replace a symbol's text; empty text deletes Text, Chord and Lyrics. */
+  setSymbolText(
+    pattern: number,
+    track: number,
+    index: number,
+    text: string,
+  ): boolean;
+  setSymbolValue(
+    pattern: number,
+    track: number,
+    index: number,
+    value: number,
+  ): boolean;
+  /** Returns the symbol's new index, or -1. */
+  moveSymbol(
+    pattern: number,
+    track: number,
+    index: number,
+    tick: number,
+  ): number;
+  deleteSymbol(pattern: number, track: number, index: number): boolean;
+  /** Loop length in quarter notes, 0 = no loop. */
+  setTrackLoop(pattern: number, track: number, beats: number): boolean;
+  /** Returns the copy's index in the target pattern, or -1 if it is full. */
+  copyTrackToPattern(pattern: number, track: number, target: number): number;
+  copyTrackToClipboard(pattern: number, track: number): boolean;
+  /** Replace a track with the clipboard's. */
+  pasteTrack(pattern: number, track: number): boolean;
+  /** The arrangement as stored: all chains mixed, in file order. */
+  arrangeEntries(): ArrangeEntryEdit[];
+  insertArrangeEntry(entry: ArrangeEntryEdit): number;
+  updateArrangeEntry(index: number, entry: ArrangeEntryEdit): number;
+  deleteArrangeEntry(index: number): boolean;
+  setTimeSignature(numerator: number, denominator: number): boolean;
+  setTransport(transport: Transport): void;
+  /** Set `.SON` header `0x324` (`ARRANGE ON` vs Pattern mode). */
+  setArrangeMode(enabled: boolean): void;
+  /** Name a MIDI channel (1-16) on port A. */
+  setChannelName(channel: number, name: string): void;
+  /** Standard MIDI File of the whole song, with the app's channel map. */
+  exportMidi(name: string, channels?: ChannelConfig): Uint8Array;
+  /** One track as it plays in its pattern; empty when it plays nothing. */
+  exportTrackMidi(pattern: number, track: number, name: string): Uint8Array;
+  /** Returns the track's index in the target pattern, or -1 if it is full. */
+  moveTrackToPattern(pattern: number, track: number, target: number): number;
+  deleteTrack(pattern: number, track: number): boolean;
+  setTempo(bpm: number): void;
+  tempo(): number;
+  /** Bring the song to the form Notator SL 3.21 gives it on load. */
+  upgradeTo321(): UpgradeReport;
+  /** Notator 3.21 Track Undo: swaps Undo slot 2 back; returns restored slot or -1. */
+  undoTrack(): number;
+  /** Multi-Track Transform across patterns; returns number of tracks processed. */
+  transformMulti(
+    refPattern: number,
+    refTrack: number,
+    setIndex: number,
+    opts: MultiTransformOptions,
+  ): number;
+  /** Track Copy (0xB1): onOccupied 0=Cancel, 1=Exchange, 2=Merge. */
+  copyTrack321(
+    srcPattern: number,
+    srcTrack: number,
+    dstPattern: number,
+    dstTrack: number,
+    onOccupied?: number,
+  ): boolean;
+  swapTracks(
+    srcPattern: number,
+    srcTrack: number,
+    dstPattern: number,
+    dstTrack: number,
+  ): boolean;
+  mergeTracks(
+    srcPattern: number,
+    srcTrack: number,
+    dstPattern: number,
+    dstTrack: number,
+  ): boolean;
+  deleteTrackWithUndo(pattern: number, track: number): boolean;
+  segmentCopy(
+    srcPattern: number,
+    srcTrack: number,
+    dstPattern: number,
+    dstTrack: number,
+    opts: SegmentCopyOptions,
+  ): boolean;
+  multiSegmentCopy(
+    srcPattern: number,
+    dstPattern: number,
+    excludeMask: number,
+    opts: SegmentCopyOptions,
+  ): number;
+  arrangeCopy(opts: SegmentCopyOptions): boolean;
+  copyPattern(
+    srcPattern: number,
+    dstPattern: number,
+    tracks32?: boolean,
+    abortOnConflict?: boolean,
+  ): boolean;
+  arrToPatt(opts: ArrToPattOptions): number;
+  newPattern(pattern: number, upperHalf?: boolean): number;
+  newArrange(): boolean;
+  saveArr(): Uint8Array;
+  loadArr(data: Uint8Array, repair?: boolean): boolean;
+  saveSeq(pattern: number, track: number): Uint8Array;
+  loadSeq(pattern: number, track: number, data: Uint8Array): boolean;
+  savePat(pattern: number): Uint8Array;
+  loadPat(
+    pattern: number,
+    data: Uint8Array,
+    fileStem?: string,
+  ): LoadPatReport;
+  importMidi(pattern: number, smf: Uint8Array): MidiImportReport;
+  exportPatternMidi321(pattern: number): Uint8Array;
+  processData(
+    pattern: number,
+    track: number,
+    params: ProcessDataParams,
+  ): boolean;
+  normalizeTrack(
+    pattern: number,
+    track: number,
+    againstPattern?: number,
+    againstTrack?: number,
+  ): boolean;
+  processNoteAttributes(
+    pattern: number,
+    track: number,
+    params: NoteAttrParams,
+  ): boolean;
+  extractOneLine(
+    pattern: number,
+    track: number,
+    highPriority?: boolean,
+  ): number;
+  extractAllLines(
+    pattern: number,
+    track: number,
+    highPriority?: boolean,
+  ): Uint16Array;
+  linesToChannels(
+    pattern: number,
+    track: number,
+    highPriority?: boolean,
+  ): boolean;
+  notepad(): NotepadData | null;
+  setNotepad(lines: string[]): boolean;
+  universalMap(mapIndex: number): number[] | null;
+  setUniversalMap(mapIndex: number, values: Uint8Array | number[]): boolean;
+  /** 0=Invert, 1=Reverse, 2=Initialize, 3=Smooth, 4=SmoothPreserveExtrema */
+  editUniversalMap(mapIndex: number, op: number): boolean;
+  drumMap(): DrumMapData | null;
+  setDrumMap(map: DrumMapData): boolean;
+  midiMeaning(): MidiMeaning | null;
+  setMidiMeaning(mm: MidiMeaning): boolean;
+  inputHandling(): InputHandling | null;
+  setInputHandling(ih: InputHandling): boolean;
+  songFlags(): SongFlags;
+  setSongFlags(flags: SongFlags): void;
+  globalScoreParams(): GlobalScoreParams;
+  setGlobalScoreParams(params: GlobalScoreParams): void;
+  trackDisplayParams(pattern: number, track: number): TrackDisplayParams | null;
+  setTrackDisplayParams(
+    pattern: number,
+    track: number,
+    params: TrackDisplayParams,
+  ): boolean;
+  arrangeTransposeDisabledMask(port: number): number;
+  setArrangeTransposeDisabledMask(port: number, mask: number): void;
+  setHiRes1536(enable: boolean): boolean;
+  smpteFps(): number;
+  setSmpteFps(code: number): boolean;
+  fittimeComputeEndTick(state: FittimeState): FittimeState;
+  fittimeComputeTempo(state: FittimeState, editedSmpte: boolean): FittimeState;
+  fittimeInsertTempoEvent(
+    state: FittimeState,
+    pattern: number,
+    track: number,
+  ): FittimeState | null;
+  fittimeSetSongTempo(state: FittimeState): void;
 
-  if (ready && wasmParseFn) {
-    const data = new Uint8Array(buffer);
-    const songData = wasmParseFn(data);
+  // ── Loop 7: Locate Chasing, Real-Time Recording, Live Thru & Step Input ──
+  locateChase(
+    targetViewTick: number,
+    arrangeMode: boolean,
+    activePattern: number,
+    silent?: boolean,
+  ): LocateChaseResult;
+  cycleWrapsAt(currentViewTick: number): number;
+  recordStartTick(
+    useCountIn: boolean,
+    arrangeMode: boolean,
+    currentViewTick: number,
+  ): number;
+  recordStart(
+    mode: "fresh" | "overdub" | "punch" | "tempo",
+    pattern: number,
+    track: number,
+    channelize?: boolean,
+    arrangeTranspose?: number,
+  ): void;
+  recordIngestMidi(
+    inputPort: number,
+    viewTick: number,
+    bytes: Uint8Array | number[],
+  ): ThruProcessResult;
+  recordNotePlayback(isOn: boolean, pitch: number, ch: number): void;
+  recordPunchIn(viewTick: number): ThruOutput[];
+  recordPunchOut(viewTick: number): ThruOutput[];
+  recordCycleWrap(): { rewindViewTick: number; noteOffs: ThruOutput[] };
+  recordCommit(): RecordCommitResult;
+  recordCancel(): void;
+  thruProcessMidi(
+    pattern: number,
+    track: number,
+    inputPort: number,
+    bytes: Uint8Array | number[],
+    arrangeTranspose?: number,
+  ): ThruProcessResult;
+  stepInputConfigure(
+    active: boolean,
+    nominalViewTicks: number,
+    gatePercent: number,
+    cursorViewTick?: number,
+  ): StepInputState;
+  stepInputInsertRest(): number;
+  stepInputMidi(
+    pattern: number,
+    track: number,
+    status: number,
+    data1: number,
+    data2: number,
+  ): number;
+  stepInputState(): StepInputState;
 
-    // Wrap into a SonFile-compatible object.
-    // The WASM parser serializes SongData (the playback view).
-    // For full round-trip editing, use the TS parser instead.
-    return {
-      rawHeader: new Uint8Array(buffer.slice(0, 0x5ac8)),
-      header: {
-        magic: 0x3b9e,
-        tempo: songData.tempo,
-        ticksPerMeasure: songData.ticksPerMeasure,
-        ticksPerBeat: songData.ticksPerBeat,
-        instrumentNames: songData.instrumentNames,
-        channelConfig: songData.channelConfig,
-        headerConfig: songData.headerConfig,
-        trackGroups: songData.trackGroups,
+  // ── Loop 8: Sync Reference (Slot 5 / .REF), Tempo Transform & Tap Tempo ──
+  refTrack(): RefTrackData | null;
+  saveRef(): Uint8Array;
+  loadRef(bytes: Uint8Array): RefTrackHeader;
+  createFixedRef(
+    startViewTick: number,
+    endViewTick: number,
+    tempo10000: number,
+    startSmpte: number,
+    fpsCode: number,
+  ): number;
+  copyTrackTempoToRef(
+    pattern: number,
+    track: number,
+    startViewTick: number,
+    endViewTick: number,
+    initialTempo10000: number,
+    startSmpte: number,
+    fpsCode: number,
+  ): number;
+  shiftRefSmpte(deltaSubframes: number): boolean;
+  shiftRefTicks(deltaViewTicks: number): boolean;
+  deleteRefTrack(): boolean;
+  smoothAndRebuildRef(): number;
+  tickToSmpte(viewTick: number): number;
+  smpteToTick(smpteSubframes: number, snapToFrame?: boolean): number;
+  transformTempoEvents(
+    pattern: number,
+    track: number,
+    startViewTick: number,
+    endViewTick: number,
+    op: TempoTransformOp,
+  ): number;
+  tempoInterpreter(): TempoInterpreterConfig | null;
+  setTempoInterpreter(cfg: TempoInterpreterConfig): boolean;
+  tapTempo(
+    timestampMs: number,
+    curViewTick: number,
+    playing: boolean,
+  ): TapTempoResult;
+  tapTempoReset(): void;
+
+  // ── Loop 9: Score Print/Page Layout, Fonts, Staff Styles & Note Attrs ──
+  scoreFonts(): ScoreFonts | null;
+  setScoreFonts(fonts: ScoreFonts): boolean;
+  scoreFontStyles(): ScoreFontStyles | null;
+  setScoreFontStyles(styles: ScoreFontStyles): boolean;
+  printPageLayout(): PrintPageLayout;
+  setPrintPageLayout(layout: PrintPageLayout): void;
+  trackStaffStyle(pattern: number, track: number): TrackStaffStyle | null;
+  setTrackStaffStyle(
+    pattern: number,
+    track: number,
+    style: TrackStaffStyle,
+  ): boolean;
+  noteAttributes(
+    pattern: number,
+    track: number,
+    eventIndex: number,
+  ): SingleNoteAttributes | null;
+  setNoteAttributes(
+    pattern: number,
+    track: number,
+    eventIndex: number,
+    attrs: SingleNoteAttributes,
+  ): boolean;
+  setSymbolOffset(
+    pattern: number,
+    track: number,
+    index: number,
+    xOffset: number,
+    yOffset: number,
+  ): boolean;
+  setSymbolFontStyle(
+    pattern: number,
+    track: number,
+    index: number,
+    fontStyle: number,
+  ): boolean;
+
+  // ── Loop 10: RMG, Hyper Edit, Load Setup & SysEx Editor ──
+  rmgConfig(): RmgConfig | null;
+  setRmgConfig(cfg: RmgConfig): boolean;
+  rmgEvaluate(bank: number, channel: number, value: number): number[] | null;
+  rmgMidiLearn(
+    pass1: Uint8Array | number[],
+    pass2: Uint8Array | number[],
+  ): RmgTemplate | null;
+  hyperSets(): HyperSet[] | null;
+  setHyperSets(sets: HyperSet[]): boolean;
+  hyperDrawEvent(
+    pattern: number,
+    track: number,
+    setIndex: number,
+    laneIndex: number,
+    viewTick: number,
+    value: number,
+  ): boolean;
+  hyperOffsetLane(
+    pattern: number,
+    track: number,
+    setIndex: number,
+    laneIndex: number,
+    delta: number,
+  ): number;
+  loadSetupFromBytes(srcSon: Uint8Array, flags: LoadSetupFlags): boolean;
+  extractBulkDump(pattern: number, track: number): BulkDumpStep[];
+  addSysexPacket(
+    pattern: number,
+    track: number,
+    viewTick: number,
+    bytes: Uint8Array | number[],
+  ): number;
+  updateSysexPacket(
+    pattern: number,
+    track: number,
+    eventIndex: number,
+    bytes: Uint8Array | number[],
+  ): boolean;
+  addSysexHandshake(
+    pattern: number,
+    track: number,
+    viewTick: number,
+    handshake: SysExHandshake,
+  ): number;
+  reassembleSysexStreams(pattern: number, track: number): SysExStream[];
+
+  // ── Loop 12: Batch Score Metadata, Groove Design & MIDI Mixer ──
+  trackScoreMetadata(pattern: number, track: number): TrackScoreMetadata;
+  userGrooves(): UserGrooveEntry[];
+  setUserGroove(index: number, entry: UserGrooveEntry): boolean;
+  adaptiveGrooveSets(): AdaptiveGrooveSet[] | null;
+  setAdaptiveGrooveSet(setIndex: number, set: AdaptiveGrooveSet): boolean;
+  midiMixerEvents(pattern: number, track: number): TrackMidiMixerEvent[];
+  addMidiMixerEvent(
+    pattern: number,
+    track: number,
+    viewTick: number,
+    event: MidiMixerEvent,
+  ): number;
+
+  /** Release the WASM memory held by this document. */
+  close(): void;
+}
+
+function wrapDoc(doc: InstanceType<WasmModule["SonDocument"]>): SonDocument {
+  return {
+    songData: () => doc.songData() as SongData,
+    toBytes: () => doc.toBytes(),
+    setTrackNotes: (pattern, track, notes) => {
+      const [kept, changed, deleted, inserted] = doc.setTrackNotes(
+        pattern,
+        track,
+        notes,
+      );
+      return { kept, changed, deleted, inserted };
+    },
+    rowTracks: (row) => doc.rowTracks(row) as PlayTrack[],
+    patternTracks: (pattern) => doc.patternTracks(pattern) as PlayTrack[],
+    patternTempoMap: (pattern) => doc.patternTempoMap(pattern) as TempoChange[],
+    renamePattern: (pattern, name) => doc.renamePattern(pattern, name),
+    eventList: (pattern, track) => doc.eventList(pattern, track) as EventInfo[],
+    updateEvent: (pattern, track, index, change) =>
+      doc.updateEvent(pattern, track, index, change),
+    insertEvent: (pattern, track, status, tick, data1, data2, channel) =>
+      doc.insertEvent(pattern, track, status, tick, data1, data2, channel),
+    deleteEvent: (pattern, track, index) =>
+      doc.deleteEvent(pattern, track, index),
+    createTrack: (pattern, track) => doc.createTrack(pattern, track),
+    quantizeTrack: (pattern, track, index, mode = 1) =>
+      doc.quantizeTrack(pattern, track, index, mode),
+    lengthTrack: (pattern, track, op, ticks) =>
+      doc.lengthTrack(pattern, track, op, ticks),
+    trackFunction: (pattern, track, name, arg = 0) =>
+      doc.trackFunction(pattern, track, name, arg),
+    humanizeTrack: (pattern, track, ticks) =>
+      doc.humanizeTrack(
+        pattern,
+        track,
+        ticks,
+        Math.floor(Math.random() * 0xffffffff),
+      ),
+    dynamicTrack: (pattern, track, groove) =>
+      doc.dynamicTrack(pattern, track, groove),
+    grooveTrack: (pattern, track, groove) =>
+      doc.grooveTrack(pattern, track, groove),
+    addSymbol: (
+      pattern,
+      track,
+      subtype,
+      tick,
+      value,
+      channel,
+      text,
+      lengthTicks,
+      kind,
+    ) =>
+      doc.addSymbol(
+        pattern,
+        track,
+        subtype,
+        tick,
+        value,
+        channel,
+        text ?? undefined,
+        lengthTicks,
+        kind,
+      ),
+    setSymbolText: (pattern, track, index, text) =>
+      doc.setSymbolText(pattern, track, index, text),
+    setSymbolValue: (pattern, track, index, value) =>
+      doc.setSymbolValue(pattern, track, index, value),
+    moveSymbol: (pattern, track, index, tick) =>
+      doc.moveSymbol(pattern, track, index, tick),
+    deleteSymbol: (pattern, track, index) =>
+      doc.deleteSymbol(pattern, track, index),
+    setTrackLoop: (pattern, track, beats) =>
+      doc.setTrackLoop(pattern, track, beats),
+    copyTrackToPattern: (pattern, track, target) =>
+      doc.copyTrackToPattern(pattern, track, target),
+    copyTrackToClipboard: (pattern, track) =>
+      doc.copyTrackToClipboard(pattern, track),
+    pasteTrack: (pattern, track) => doc.pasteTrack(pattern, track),
+    arrangeEntries: () => doc.arrangeEntries() as ArrangeEntryEdit[],
+    insertArrangeEntry: (entry) => doc.insertArrangeEntry(entry),
+    updateArrangeEntry: (index, entry) => doc.updateArrangeEntry(index, entry),
+    deleteArrangeEntry: (index) => doc.deleteArrangeEntry(index),
+    setTimeSignature: (n, d) => doc.setTimeSignature(n, d),
+    setTransport: (t) => doc.setTransport(t),
+    setArrangeMode: (enabled) => doc.setArrangeMode(enabled),
+    setChannelName: (channel, name) => doc.setChannelName(0, channel, name),
+    exportMidi: (name, channels) =>
+      doc.exportMidi(
+        name,
+        new Uint8Array(channels?.programs ?? []),
+        new Uint8Array(channels?.volumes ?? []),
+        new Uint8Array(channels?.pans ?? []),
+      ),
+    exportTrackMidi: (pattern, track, name) =>
+      doc.exportTrackMidi(pattern, track, name),
+    renameTrack: (pattern, track, name) =>
+      doc.renameTrack(pattern, track, name),
+    setTrackParams: (pattern, track, params) =>
+      doc.setTrackParams(pattern, track, params),
+    moveTrackToPattern: (pattern, track, target) =>
+      doc.moveTrackToPattern(pattern, track, target),
+    deleteTrack: (pattern, track) => doc.deleteTrack(pattern, track),
+    setTempo: (bpm) => doc.setTempo(bpm),
+    tempo: () => doc.tempo(),
+    upgradeTo321: () => doc.upgradeTo321() as UpgradeReport,
+    undoTrack: () => doc.undoTrack(),
+    transformMulti: (refPattern, refTrack, setIndex, opts) =>
+      doc.transformMulti(refPattern, refTrack, setIndex, opts),
+    copyTrack321: (srcPattern, srcTrack, dstPattern, dstTrack, onOccupied = 0) =>
+      doc.copyTrack321(srcPattern, srcTrack, dstPattern, dstTrack, onOccupied),
+    swapTracks: (srcPattern, srcTrack, dstPattern, dstTrack) =>
+      doc.swapTracks(srcPattern, srcTrack, dstPattern, dstTrack),
+    mergeTracks: (srcPattern, srcTrack, dstPattern, dstTrack) =>
+      doc.mergeTracks(srcPattern, srcTrack, dstPattern, dstTrack),
+    deleteTrackWithUndo: (pattern, track) =>
+      doc.deleteTrackWithUndo(pattern, track),
+    segmentCopy: (srcPattern, srcTrack, dstPattern, dstTrack, opts) =>
+      doc.segmentCopy(srcPattern, srcTrack, dstPattern, dstTrack, opts),
+    multiSegmentCopy: (srcPattern, dstPattern, excludeMask, opts) =>
+      doc.multiSegmentCopy(srcPattern, dstPattern, excludeMask, opts),
+    arrangeCopy: (opts) => doc.arrangeCopy(opts),
+    copyPattern: (
+      srcPattern,
+      dstPattern,
+      tracks32 = false,
+      abortOnConflict = false,
+    ) => doc.copyPattern(srcPattern, dstPattern, tracks32, abortOnConflict),
+    arrToPatt: (opts) => doc.arrToPatt(opts),
+    newPattern: (pattern, upperHalf = false) =>
+      doc.newPattern(pattern, upperHalf),
+    newArrange: () => doc.newArrange(),
+    saveArr: () => doc.saveArr(),
+    loadArr: (data, repair = false) => doc.loadArr(data, repair),
+    saveSeq: (pattern, track) => doc.saveSeq(pattern, track),
+    loadSeq: (pattern, track, data) => doc.loadSeq(pattern, track, data),
+    savePat: (pattern) => doc.savePat(pattern),
+    loadPat: (pattern, data, fileStem) =>
+      doc.loadPat(pattern, data, fileStem) as LoadPatReport,
+    importMidi: (pattern, smf) =>
+      doc.importMidi(pattern, smf) as MidiImportReport,
+    exportPatternMidi321: (pattern) => doc.exportPatternMidi321(pattern),
+    processData: (pattern, track, params) =>
+      doc.processData(pattern, track, params),
+    normalizeTrack: (pattern, track, againstPattern, againstTrack) =>
+      doc.normalizeTrack(pattern, track, againstPattern, againstTrack),
+    processNoteAttributes: (pattern, track, params) =>
+      doc.processNoteAttributes(pattern, track, params),
+    extractOneLine: (pattern, track, highPriority = false) =>
+      doc.extractOneLine(pattern, track, highPriority),
+    extractAllLines: (pattern, track, highPriority = false) =>
+      doc.extractAllLines(pattern, track, highPriority),
+    linesToChannels: (pattern, track, highPriority = false) =>
+      doc.linesToChannels(pattern, track, highPriority),
+    notepad: () => doc.notepad() as NotepadData | null,
+    setNotepad: (lines) => doc.setNotepad(lines),
+    universalMap: (mapIndex) => doc.universalMap(mapIndex) as number[] | null,
+    setUniversalMap: (mapIndex, values) =>
+      doc.setUniversalMap(
+        mapIndex,
+        values instanceof Uint8Array ? values : new Uint8Array(values),
+      ),
+    editUniversalMap: (mapIndex, op) => doc.editUniversalMap(mapIndex, op),
+    drumMap: () => doc.drumMap() as DrumMapData | null,
+    setDrumMap: (map) => doc.setDrumMap(map),
+    midiMeaning: () => doc.midiMeaning() as MidiMeaning | null,
+    setMidiMeaning: (mm) => doc.setMidiMeaning(mm),
+    inputHandling: () => doc.inputHandling() as InputHandling | null,
+    setInputHandling: (ih) => doc.setInputHandling(ih),
+    songFlags: () => doc.songFlags() as SongFlags,
+    setSongFlags: (flags) => doc.setSongFlags(flags),
+    globalScoreParams: () => doc.globalScoreParams() as GlobalScoreParams,
+    setGlobalScoreParams: (params) => doc.setGlobalScoreParams(params),
+    trackDisplayParams: (pattern, track) =>
+      doc.trackDisplayParams(pattern, track) as TrackDisplayParams | null,
+    setTrackDisplayParams: (pattern, track, params) =>
+      doc.setTrackDisplayParams(pattern, track, params),
+    arrangeTransposeDisabledMask: (port) =>
+      doc.arrangeTransposeDisabledMask(port),
+    setArrangeTransposeDisabledMask: (port, mask) =>
+      doc.setArrangeTransposeDisabledMask(port, mask),
+    setHiRes1536: (enable) => doc.setHiRes1536(enable),
+    smpteFps: () => doc.smpteFps(),
+    setSmpteFps: (code) => doc.setSmpteFps(code),
+    fittimeComputeEndTick: (state) =>
+      doc.fittimeComputeEndTick(state) as FittimeState,
+    fittimeComputeTempo: (state, editedSmpte) =>
+      doc.fittimeComputeTempo(state, editedSmpte) as FittimeState,
+    fittimeInsertTempoEvent: (state, pattern, track) =>
+      doc.fittimeInsertTempoEvent(state, pattern, track) as FittimeState | null,
+    fittimeSetSongTempo: (state) => doc.fittimeSetSongTempo(state),
+
+    // Loop 7
+    locateChase: (targetViewTick, arrangeMode, activePattern, silent = false) =>
+      doc.locateChase(
+        targetViewTick,
+        arrangeMode,
+        activePattern,
+        silent,
+      ) as LocateChaseResult,
+    cycleWrapsAt: (currentViewTick) => doc.cycleWrapsAt(currentViewTick),
+    recordStartTick: (useCountIn, arrangeMode, currentViewTick) =>
+      doc.recordStartTick(useCountIn, arrangeMode, currentViewTick),
+    recordStart: (
+      mode,
+      pattern,
+      track,
+      channelize = false,
+      arrangeTranspose = 0,
+    ) =>
+      doc.recordStart(mode, pattern, track, channelize, arrangeTranspose),
+    recordIngestMidi: (inputPort, viewTick, bytes) =>
+      doc.recordIngestMidi(
+        inputPort,
+        viewTick,
+        bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes),
+      ) as ThruProcessResult,
+    recordNotePlayback: (isOn, pitch, ch) =>
+      doc.recordNotePlayback(isOn, pitch, ch),
+    recordPunchIn: (viewTick) => doc.recordPunchIn(viewTick) as ThruOutput[],
+    recordPunchOut: (viewTick) => doc.recordPunchOut(viewTick) as ThruOutput[],
+    recordCycleWrap: () =>
+      doc.recordCycleWrap() as {
+        rewindViewTick: number;
+        noteOffs: ThruOutput[];
       },
-      trackSlots: [],
-      boundaries: [],
-      preBoundaryPadding: new Uint8Array(0),
-      patternNames: [],
-      songData,
-    };
-  }
+    recordCommit: () => doc.recordCommit() as RecordCommitResult,
+    recordCancel: () => doc.recordCancel(),
+    thruProcessMidi: (
+      pattern,
+      track,
+      inputPort,
+      bytes,
+      arrangeTranspose = 0,
+    ) =>
+      doc.thruProcessMidi(
+        pattern,
+        track,
+        inputPort,
+        bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes),
+        arrangeTranspose,
+      ) as ThruProcessResult,
+    stepInputConfigure: (
+      active,
+      nominalViewTicks,
+      gatePercent,
+      cursorViewTick = -1,
+    ) =>
+      doc.stepInputConfigure(
+        active,
+        nominalViewTicks,
+        gatePercent,
+        cursorViewTick,
+      ) as StepInputState,
+    stepInputInsertRest: () => doc.stepInputInsertRest(),
+    stepInputMidi: (pattern, track, status, data1, data2) =>
+      doc.stepInputMidi(pattern, track, status, data1, data2),
+    stepInputState: () => doc.stepInputState() as StepInputState,
 
-  // Fallback to TypeScript parser
-  const { parseSonFile } = await import("@/lib/son-parser");
-  return parseSonFile(buffer);
+    // Loop 8
+    refTrack: () => doc.refTrack() as RefTrackData | null,
+    saveRef: () => doc.saveRef(),
+    loadRef: (bytes) => doc.loadRef(bytes) as RefTrackHeader,
+    createFixedRef: (
+      startViewTick,
+      endViewTick,
+      tempo10000,
+      startSmpte,
+      fpsCode,
+    ) =>
+      doc.createFixedRef(
+        startViewTick,
+        endViewTick,
+        tempo10000,
+        startSmpte,
+        fpsCode,
+      ),
+    copyTrackTempoToRef: (
+      pattern,
+      track,
+      startViewTick,
+      endViewTick,
+      initialTempo10000,
+      startSmpte,
+      fpsCode,
+    ) =>
+      doc.copyTrackTempoToRef(
+        pattern,
+        track,
+        startViewTick,
+        endViewTick,
+        initialTempo10000,
+        startSmpte,
+        fpsCode,
+      ),
+    shiftRefSmpte: (deltaSubframes) => doc.shiftRefSmpte(deltaSubframes),
+    shiftRefTicks: (deltaViewTicks) => doc.shiftRefTicks(deltaViewTicks),
+    deleteRefTrack: () => doc.deleteRefTrack(),
+    smoothAndRebuildRef: () => doc.smoothAndRebuildRef(),
+    tickToSmpte: (viewTick) => doc.tickToSmpte(viewTick),
+    smpteToTick: (smpteSubframes, snapToFrame = false) =>
+      doc.smpteToTick(smpteSubframes, snapToFrame),
+    transformTempoEvents: (pattern, track, startViewTick, endViewTick, op) =>
+      doc.transformTempoEvents(pattern, track, startViewTick, endViewTick, op),
+    tempoInterpreter: () =>
+      doc.tempoInterpreter() as TempoInterpreterConfig | null,
+    setTempoInterpreter: (cfg) => doc.setTempoInterpreter(cfg),
+    tapTempo: (timestampMs, curViewTick, playing) =>
+      doc.tapTempo(timestampMs, curViewTick, playing) as TapTempoResult,
+    tapTempoReset: () => doc.tapTempoReset(),
+
+    // Loop 9
+    scoreFonts: () => doc.scoreFonts() as ScoreFonts | null,
+    setScoreFonts: (fonts) => doc.setScoreFonts(fonts),
+    scoreFontStyles: () => doc.scoreFontStyles() as ScoreFontStyles | null,
+    setScoreFontStyles: (styles) => doc.setScoreFontStyles(styles),
+    printPageLayout: () => doc.printPageLayout() as PrintPageLayout,
+    setPrintPageLayout: (layout) => doc.setPrintPageLayout(layout),
+    trackStaffStyle: (pattern, track) =>
+      doc.trackStaffStyle(pattern, track) as TrackStaffStyle | null,
+    setTrackStaffStyle: (pattern, track, style) =>
+      doc.setTrackStaffStyle(pattern, track, style),
+    noteAttributes: (pattern, track, eventIndex) =>
+      doc.noteAttributes(
+        pattern,
+        track,
+        eventIndex,
+      ) as SingleNoteAttributes | null,
+    setNoteAttributes: (pattern, track, eventIndex, attrs) =>
+      doc.setNoteAttributes(pattern, track, eventIndex, attrs),
+    setSymbolOffset: (pattern, track, index, xOffset, yOffset) =>
+      doc.setSymbolOffset(pattern, track, index, xOffset, yOffset),
+    setSymbolFontStyle: (pattern, track, index, fontStyle) =>
+      doc.setSymbolFontStyle(pattern, track, index, fontStyle),
+
+    // Loop 10
+    rmgConfig: () => doc.rmgConfig() as RmgConfig | null,
+    setRmgConfig: (cfg) => doc.setRmgConfig(cfg),
+    rmgEvaluate: (bank, channel, value) =>
+      doc.rmgEvaluate(bank, channel, value) as number[] | null,
+    rmgMidiLearn: (pass1, pass2) =>
+      doc.rmgMidiLearn(
+        pass1 instanceof Uint8Array ? pass1 : new Uint8Array(pass1),
+        pass2 instanceof Uint8Array ? pass2 : new Uint8Array(pass2),
+      ) as RmgTemplate | null,
+    hyperSets: () => doc.hyperSets() as HyperSet[] | null,
+    setHyperSets: (sets) => doc.setHyperSets(sets),
+    hyperDrawEvent: (pattern, track, setIndex, laneIndex, viewTick, value) =>
+      doc.hyperDrawEvent(
+        pattern,
+        track,
+        setIndex,
+        laneIndex,
+        viewTick,
+        value,
+      ),
+    hyperOffsetLane: (pattern, track, setIndex, laneIndex, delta) =>
+      doc.hyperOffsetLane(pattern, track, setIndex, laneIndex, delta),
+    loadSetupFromBytes: (srcSon, flags) =>
+      doc.loadSetupFromBytes(srcSon, flags),
+    extractBulkDump: (pattern, track) =>
+      doc.extractBulkDump(pattern, track) as BulkDumpStep[],
+    addSysexPacket: (pattern, track, viewTick, bytes) =>
+      doc.addSysexPacket(
+        pattern,
+        track,
+        viewTick,
+        bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes),
+      ),
+    updateSysexPacket: (pattern, track, eventIndex, bytes) =>
+      doc.updateSysexPacket(
+        pattern,
+        track,
+        eventIndex,
+        bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes),
+      ),
+    addSysexHandshake: (pattern, track, viewTick, handshake) =>
+      doc.addSysexHandshake(pattern, track, viewTick, handshake),
+    reassembleSysexStreams: (pattern, track) =>
+      doc.reassembleSysexStreams(pattern, track) as SysExStream[],
+
+    // Loop 12
+    trackScoreMetadata: (pattern, track) =>
+      doc.trackScoreMetadata(pattern, track) as TrackScoreMetadata,
+    userGrooves: () => doc.userGrooves() as UserGrooveEntry[],
+    setUserGroove: (index, entry) => doc.setUserGroove(index, entry),
+    adaptiveGrooveSets: () =>
+      (doc.adaptiveGrooveSets() as AdaptiveGrooveSet[] | null) ?? null,
+    setAdaptiveGrooveSet: (setIndex, set) =>
+      doc.setAdaptiveGrooveSet(setIndex, set),
+    midiMixerEvents: (pattern, track) =>
+      doc.midiMixerEvents(pattern, track) as TrackMidiMixerEvent[],
+    addMidiMixerEvent: (pattern, track, viewTick, event) =>
+      doc.addMidiMixerEvent(pattern, track, viewTick, event),
+
+    close: () => doc.free(),
+  };
 }
 
-/**
- * Export a .SON file to MIDI bytes using the Rust WASM exporter.
- * Falls back to the TypeScript MIDI exporter if WASM is not available.
- */
-export async function exportToMidiWasm(
+/** Create a fresh Notator SL 3.21 empty song (`File -> New Song`). */
+export async function newSonDocument(): Promise<SonDocument> {
+  const mod = await loadWasm();
+  return wrapDoc(mod.SonDocument.newSong());
+}
+
+/** Parse .SON bytes into an editable document. Throws on invalid files. */
+export async function openSonDocument(
+  buffer: ArrayBuffer,
+): Promise<SonDocument> {
+  const mod = await loadWasm();
+  return wrapDoc(new mod.SonDocument(new Uint8Array(buffer)));
+}
+
+/** Convert a track delay in file ticks to 0.1 ms units (`C:0x38a4a`). */
+export async function delayTicksToTenthsMs(
+  ticks: number,
+  bpm100: number,
+  hiRes1536: boolean,
+): Promise<number> {
+  const mod = await loadWasm();
+  return mod.delayTicksToTenthsMs(ticks, bpm100, hiRes1536);
+}
+
+/** Parse a .SON file for playback only. */
+export async function parseSongData(buffer: ArrayBuffer): Promise<SongData> {
+  const mod = await loadWasm();
+  return mod.parse_son_wasm(new Uint8Array(buffer)) as SongData;
+}
+
+/** Export a .SON file to Standard MIDI File bytes using the Rust exporter. */
+export async function exportMidiWasm(
   buffer: ArrayBuffer,
   songName: string,
 ): Promise<Uint8Array> {
-  const ready = await ensureWasm();
+  const mod = await loadWasm();
+  return mod.export_midi_wasm(new Uint8Array(buffer), songName);
+}
 
-  if (ready && wasmExportFn) {
-    const data = new Uint8Array(buffer);
-    return wasmExportFn(data, songName);
-  }
+/** Exact Notator SL 3.21 MIDI Manufacturer ID lookup (`C:0x2a022`). */
+export async function sysexManufacturerName(
+  id: number,
+): Promise<string | null> {
+  const mod = await loadWasm();
+  return mod.sysexManufacturerName(id) ?? null;
+}
 
-  // Fallback: parse with TS, export with TS
-  const { parseSonFile } = await import("@/lib/son-parser");
-  const { exportSongToMidi } = await import("@/lib/midi/midi-file-export");
-  const sonFile = parseSonFile(buffer);
-  return exportSongToMidi(sonFile.songData, songName);
+/** Standard 7-bit 2's-complement Roland / Yamaha SysEx checksum. */
+export async function rolandChecksum(
+  bytes: Uint8Array | number[],
+): Promise<number> {
+  const mod = await loadWasm();
+  return mod.rolandChecksum(
+    bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes),
+  );
+}
+
+/** Standard 7-bit XOR SysEx checksum. */
+export async function xorChecksum(
+  bytes: Uint8Array | number[],
+): Promise<number> {
+  const mod = await loadWasm();
+  return mod.xorChecksum(
+    bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes),
+  );
+}
+
+/** Convert a Notator MidiMixerEvent to exact 3-byte hardware Pitch Bend (`N:0x115f0`). */
+export async function midiMixerToPitchBend(
+  event: MidiMixerEvent,
+  muted: boolean,
+  restoredLevel?: number,
+): Promise<number[] | null> {
+  const mod = await loadWasm();
+  return (
+    (mod.midiMixerToPitchBend(event, muted, restoredLevel) as number[] | null) ??
+    null
+  );
 }

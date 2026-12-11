@@ -52,6 +52,8 @@ next-env.d.ts
 /tools/*
 # But allow the notator-floppy companion tool
 !/tools/notator-floppy/
+!/tools/re/
+!/tools/oracle/
 # Ignore floppy disk archives (raw .st images and extracted files)
 /tools/notator-floppy/floppy_archive/
 /tools/notator-floppy/__pycache__/
@@ -65,3 +67,6 @@ crates/*/target/
 
 # Electron build output
 /dist-electron/
+
+# Local MCP server config (machine-specific paths)
+.mcp.json

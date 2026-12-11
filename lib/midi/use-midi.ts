@@ -27,10 +27,16 @@ export interface UseMidiResult {
   selectedInputId: string | null;
   /** Currently selected output device ID (null = built-in synth) */
   selectedOutputId: string | null;
+  /** Per-port (0..5 = Ports A..F) output overrides */
+  portOutputIds: (string | null)[];
   /** Select a MIDI input device */
   selectInput: (id: string | null) => void;
   /** Select a MIDI output device */
   selectOutput: (id: string | null) => void;
+  /** Select a per-port output override (port 0..5 = A..F, null = Default) */
+  selectPortOutput: (portIndex: number, id: string | null) => void;
+  /** Send raw MIDI bytes to a port (or default output) */
+  sendRaw: (bytes: number[], portIndex?: number) => boolean;
   /** Whether MIDI Thru is enabled (input → output forwarding) */
   midiThruEnabled: boolean;
   /** Toggle MIDI Thru on/off */
@@ -60,6 +66,9 @@ export function useMidi(): UseMidiResult {
   const [selectedOutputId, setSelectedOutputId] = useState<string | null>(
     manager.selectedOutputId,
   );
+  const [portOutputIds, setPortOutputIds] = useState<(string | null)[]>(
+    manager.portOutputIds,
+  );
   const [midiThruEnabled, setMidiThruEnabled] = useState(
     manager.midiThruEnabled,
   );
@@ -82,6 +91,7 @@ export function useMidi(): UseMidiResult {
       setOutputs([...m.outputs]);
       setSelectedInputId(m.selectedInputId);
       setSelectedOutputId(m.selectedOutputId);
+      setPortOutputIds(m.portOutputIds);
       setMidiThruEnabled(m.midiThruEnabled);
       setSysexEnabled(m.sysexEnabled);
     };
@@ -113,6 +123,19 @@ export function useMidi(): UseMidiResult {
       manager.selectOutput(id);
       setSelectedOutputId(id);
     },
+    [manager],
+  );
+
+  const selectPortOutput = useCallback(
+    (portIndex: number, id: string | null) => {
+      manager.selectPortOutput(portIndex, id);
+      setPortOutputIds(manager.portOutputIds);
+    },
+    [manager],
+  );
+
+  const sendRaw = useCallback(
+    (bytes: number[], portIndex?: number) => manager.sendRaw(bytes, portIndex),
     [manager],
   );
 
@@ -149,8 +172,11 @@ export function useMidi(): UseMidiResult {
     outputs,
     selectedInputId,
     selectedOutputId,
+    portOutputIds,
     selectInput,
     selectOutput,
+    selectPortOutput,
+    sendRaw,
     midiThruEnabled,
     toggleMidiThru,
     sysexEnabled,

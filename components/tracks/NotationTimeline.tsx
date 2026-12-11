@@ -1,438 +1,337 @@
 "use client";
 
-import { useMemo, useRef, useEffect, useState, useCallback } from "react";
-import type { Track } from "@/lib/son-parser/types";
-
-/** Resolved note with start, end, and duration in ticks */
-interface ResolvedNote {
-  trackIndex: number;
-  note: number;
-  velocity: number;
-  startTick: number;
-  endTick: number;
-  channel: number;
-}
-
-/** Track color palette — matches the Notator blue theme */
-const TRACK_COLORS = [
-  "#4488ff", // blue primary
-  "#44cc88", // green
-  "#ff5566", // red
-  "#ffbb44", // amber
-  "#44ddff", // cyan
-  "#aa66ff", // purple
-  "#ff8844", // orange
-  "#88cc44", // lime
-  "#ff44aa", // pink
-  "#44aaff", // light blue
-  "#cccc44", // yellow
-  "#ff6644", // coral
-  "#44ffcc", // teal
-  "#8888ff", // periwinkle
-  "#ff88cc", // rose
-  "#66cccc", // sage
-];
+import { useState, useRef, useEffect, useCallback, useMemo } from "react";
+import type {
+  SignatureChange,
+  Track,
+  TrackScoreMetadata,
+} from "@/lib/son-parser/types";
+import { extractRawNotes, type StaffMode } from "@/lib/score/engraver";
+import { ScoreView, type ScoreTheme } from "@/components/score/ScoreView";
+import { SegmentedControl } from "@/components/ui/SegmentedControl";
 
 interface NotationTimelineProps {
   tracks: Track[];
+  signatures?: SignatureChange[];
   ticksPerMeasure: number;
   ticksPerBeat: number;
   totalTicks: number;
   currentTick: number;
   selectedTrackIndex: number;
   isPlaying: boolean;
+  fileTickScale?: number;
+  arrangeTranspose?: number;
+  trackMetaBySlot?: Record<number, TrackScoreMetadata>;
   onSeek?: (tick: number) => void;
+  onAuditionNote?: (pitch: number, velocity: number) => void;
+  onOpenFullScore?: () => void;
 }
 
-/** Piano key labels for the left gutter */
-const NOTE_NAMES = [
-  "C",
-  "C#",
-  "D",
-  "D#",
-  "E",
-  "F",
-  "F#",
-  "G",
-  "G#",
-  "A",
-  "A#",
-  "B",
-];
-function noteName(n: number): string {
-  return `${NOTE_NAMES[n % 12]}${Math.floor(n / 12) - 1}`;
-}
-function isBlackKey(n: number): boolean {
-  return [1, 3, 6, 8, 10].includes(n % 12);
+interface ParsedNote {
+  note: number;
+  startTick: number;
+  endTick: number;
+  velocity: number;
+  trackIndex: number;
 }
 
+const MATRIX_HEIGHT = 128;
+const PADDING_X = 12;
+const PADDING_Y = 12;
+
+/**
+ * Docked bottom panel combining:
+ * 1. Real Engraved Music Score (`𝄞 Score`, default!) with Grand/Treble/Bass/Drums staves
+ * 2. Classic Matrix / Piano-Roll overview (`▤ Matrix`) for quick multi-track scrubbing
+ * Plus a one-click `⤢ Full Score` button launching the full-screen Score Editor.
+ */
 export function NotationTimeline({
   tracks,
+  signatures,
   ticksPerMeasure,
-  ticksPerBeat,
   totalTicks,
   currentTick,
   selectedTrackIndex,
   isPlaying,
+  fileTickScale = 1,
+  arrangeTranspose = 0,
+  trackMetaBySlot,
   onSeek,
+  onAuditionNote,
+  onOpenFullScore,
 }: NotationTimelineProps) {
+  const [viewMode, setViewMode] = useState<"score" | "matrix">("score");
+  const [staffMode, setStaffMode] = useState<StaffMode>("auto");
+  const [displayQuantize, setDisplayQuantize] = useState<number>(48);
+  const [scoreTheme, setScoreTheme] = useState<ScoreTheme>("blueprint");
+
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
-  const [showAllTracks, setShowAllTracks] = useState(true);
 
-  // ─── Resolve note_on/note_off pairs into ResolvedNote[] ──────────
-  const { resolvedNotes, minNote, maxNote, minTick, maxTick } = useMemo(() => {
-    const notes: ResolvedNote[] = [];
-    let mn = 127;
-    let mx = 0;
-    let mt = Infinity;
-    let xt = 0;
+  const selectedTrack = tracks[selectedTrackIndex] ?? tracks[0] ?? null;
 
-    const tracksToProcess = showAllTracks
-      ? tracks
-      : [tracks[selectedTrackIndex]].filter(Boolean);
+  // Matrix canvas notes (only computed when Matrix tab is active)
+  const { notes, minNote, maxNote } = useMemo(() => {
+    if (viewMode !== "matrix") {
+      return { notes: [] as ParsedNote[], minNote: 48, maxNote: 84 };
+    }
+    const result: ParsedNote[] = [];
+    let min = 127;
+    let max = 0;
 
-    const trackStartIndex = showAllTracks ? 0 : selectedTrackIndex;
-
-    tracksToProcess.forEach((track, i) => {
-      const realIndex = showAllTracks ? i : trackStartIndex;
-      const pending = new Map<number, { velocity: number; tick: number }>();
-
-      for (const event of track.events) {
-        if (event.type === "note_on") {
-          pending.set(event.note, {
-            velocity: event.velocity,
-            tick: event.tick,
-          });
-        } else if (event.type === "note_off") {
-          const start = pending.get(event.note);
-          if (start) {
-            notes.push({
-              trackIndex: realIndex,
-              note: event.note,
-              velocity: start.velocity,
-              startTick: start.tick,
-              endTick: event.tick,
-              channel: track.channel,
-            });
-            if (event.note < mn) mn = event.note;
-            if (event.note > mx) mx = event.note;
-            if (start.tick < mt) mt = start.tick;
-            if (event.tick > xt) xt = event.tick;
-            pending.delete(event.note);
-          }
-        }
-      }
-
-      // Close any unclosed notes at the end of the pattern
-      for (const [noteNum, start] of pending) {
-        notes.push({
-          trackIndex: realIndex,
-          note: noteNum,
-          velocity: start.velocity,
-          startTick: start.tick,
-          endTick: totalTicks,
-          channel: track.channel,
+    tracks.forEach((track, trackIdx) => {
+      const raw = extractRawNotes(
+        track,
+        track.trackIndex,
+        totalTicks,
+        fileTickScale,
+        arrangeTranspose,
+      );
+      for (const n of raw) {
+        if (n.pitch < min) min = n.pitch;
+        if (n.pitch > max) max = n.pitch;
+        result.push({
+          note: n.pitch,
+          startTick: n.start,
+          endTick: Math.max(n.end, n.start + 24),
+          velocity: n.velocity,
+          trackIndex: trackIdx,
         });
-        if (noteNum < mn) mn = noteNum;
-        if (noteNum > mx) mx = noteNum;
-        if (start.tick < mt) mt = start.tick;
-        if (totalTicks > xt) xt = totalTicks;
       }
     });
 
-    // Add a 2-note margin on each side for readability
-    return {
-      resolvedNotes: notes,
-      minNote: Math.max(0, mn - 2),
-      maxNote: Math.min(127, mx + 2),
-      minTick: mt === Infinity ? 0 : mt,
-      maxTick: xt,
-    };
-  }, [tracks, selectedTrackIndex, showAllTracks, totalTicks]);
-
-  // ─── Canvas dimensions ───────────────────────────────────────────
-  const GUTTER_WIDTH = 44; // Left note labels
-  const NOTE_HEIGHT = 10; // Pixel height per MIDI note row
-  const PIXELS_PER_BEAT = 24; // Horizontal scale
-
-  // Snap the display start to one measure before the first note
-  const displayStartTick = Math.max(
-    0,
-    Math.floor(minTick / ticksPerMeasure) * ticksPerMeasure - ticksPerMeasure,
-  );
-  // Display ends one measure after the last note (or totalTicks)
-  const displayEndTick = Math.min(
-    totalTicks,
-    Math.ceil(maxTick / ticksPerMeasure) * ticksPerMeasure + ticksPerMeasure,
-  );
-  const displayTicks = displayEndTick - displayStartTick;
-
-  const noteRange = maxNote - minNote + 1;
-  const canvasHeight = Math.max(120, noteRange * NOTE_HEIGHT + 2);
-  const displayBeats = displayTicks / ticksPerBeat;
-  const canvasWidth = Math.max(
-    600,
-    GUTTER_WIDTH + displayBeats * PIXELS_PER_BEAT + 20,
-  );
-
-  /** Convert a tick position to an X pixel coordinate */
-  const tickToX = useCallback(
-    (tick: number) =>
-      GUTTER_WIDTH +
-      ((tick - displayStartTick) / ticksPerBeat) * PIXELS_PER_BEAT,
-    [displayStartTick, ticksPerBeat],
-  );
-
-  /** Convert an X pixel coordinate back to a tick */
-  const xToTick = useCallback(
-    (x: number) =>
-      displayStartTick + ((x - GUTTER_WIDTH) / PIXELS_PER_BEAT) * ticksPerBeat,
-    [displayStartTick, ticksPerBeat],
-  );
-
-  // ── Click-to-seek on the canvas ──────────────────────────────────
-  const handleCanvasClick = useCallback(
-    (e: React.MouseEvent) => {
-      if (!onSeek) return;
-      const canvas = canvasRef.current;
-      if (!canvas) return;
-      const rect = canvas.getBoundingClientRect();
-      const scaleX = canvasWidth / rect.width;
-      const x = (e.clientX - rect.left) * scaleX;
-      if (x < GUTTER_WIDTH) return;
-
-      const tick = xToTick(x);
-      // Snap to the nearest beat
-      const snappedTick = Math.round(tick / ticksPerBeat) * ticksPerBeat;
-      const clampedTick = Math.max(0, Math.min(snappedTick, totalTicks));
-      onSeek(clampedTick);
-    },
-    [onSeek, canvasWidth, xToTick, ticksPerBeat, totalTicks],
-  );
-
-  // Auto-scroll during playback
-  useEffect(() => {
-    if (!isPlaying || !containerRef.current) return;
-    const cursorX = tickToX(currentTick);
-    const container = containerRef.current;
-    const viewWidth = container.clientWidth;
-    const targetScroll = cursorX - viewWidth / 3;
-    if (Math.abs(container.scrollLeft - targetScroll) > viewWidth / 4) {
-      container.scrollLeft = Math.max(0, targetScroll);
+    if (min > max) {
+      min = 48;
+      max = 84;
+    } else {
+      min = Math.max(0, min - 3);
+      max = Math.min(127, max + 3);
     }
-  }, [currentTick, isPlaying, tickToX]);
+    return { notes: result, minNote: min, maxNote: max };
+  }, [tracks, totalTicks, fileTickScale, arrangeTranspose, viewMode]);
 
-  // ─── Draw the canvas ────────────────────────────────────────────
-  const draw = useCallback(() => {
+  const drawMatrix = useCallback(() => {
     const canvas = canvasRef.current;
-    if (!canvas) return;
+    const container = containerRef.current;
+    if (!canvas || !container) return;
+
+    const dpr = window.devicePixelRatio || 1;
+    const width = container.clientWidth;
+    const height = MATRIX_HEIGHT;
+
+    if (canvas.width !== width * dpr || canvas.height !== height * dpr) {
+      canvas.width = width * dpr;
+      canvas.height = height * dpr;
+      canvas.style.width = `${width}px`;
+      canvas.style.height = `${height}px`;
+    }
+
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
-    const dpr = window.devicePixelRatio || 1;
-    canvas.width = canvasWidth * dpr;
-    canvas.height = canvasHeight * dpr;
-    canvas.style.width = `${canvasWidth}px`;
-    canvas.style.height = `${canvasHeight}px`;
+    ctx.save();
     ctx.scale(dpr, dpr);
 
-    // Clear
-    ctx.fillStyle = "#080828";
-    ctx.fillRect(0, 0, canvasWidth, canvasHeight);
+    ctx.fillStyle = "#060922";
+    ctx.fillRect(0, 0, width, height);
 
-    // ─── Piano key gutter (left side) ─────────────────────────────
-    for (let n = maxNote; n >= minNote; n--) {
-      const y = (maxNote - n) * NOTE_HEIGHT;
-      const black = isBlackKey(n);
-      ctx.fillStyle = black ? "#0a0a30" : "#0e1647";
-      ctx.fillRect(0, y, GUTTER_WIDTH - 1, NOTE_HEIGHT);
+    const drawWidth = width - PADDING_X * 2;
+    const drawHeight = height - PADDING_Y * 2;
+    const safeTotalTicks = Math.max(totalTicks, ticksPerMeasure);
 
-      // Note label
-      if (n % 12 === 0 || n === minNote || n === maxNote) {
-        ctx.fillStyle = "#6678aa";
-        ctx.font = "8px 'IBM Plex Mono', monospace";
-        ctx.fillText(noteName(n), 2, y + NOTE_HEIGHT - 2);
-      }
+    const tickToX = (t: number) => PADDING_X + (t / safeTotalTicks) * drawWidth;
+    const noteRange = Math.max(12, maxNote - minNote);
+    const noteToY = (n: number) =>
+      PADDING_Y + (1 - (n - minNote) / noteRange) * drawHeight;
 
-      // Horizontal grid line
-      ctx.strokeStyle = n % 12 === 0 ? "#2a3f9944" : "#2a3f9922";
+    const totalBars = Math.ceil(safeTotalTicks / ticksPerMeasure);
+    const labelStep = Math.max(1, Math.ceil(totalBars / 16));
+    ctx.font = "9px 'IBM Plex Mono', monospace";
+    for (let bar = 0; bar <= totalBars; bar++) {
+      const x = tickToX(bar * ticksPerMeasure);
+      ctx.strokeStyle = "rgba(68, 102, 204, 0.25)";
+      ctx.lineWidth = 1;
       ctx.beginPath();
-      ctx.moveTo(GUTTER_WIDTH, y);
-      ctx.lineTo(canvasWidth, y);
+      ctx.moveTo(x, PADDING_Y);
+      ctx.lineTo(x, height - PADDING_Y);
       ctx.stroke();
+
+      if (bar < totalBars && bar % labelStep === 0) {
+        ctx.fillStyle = "#6678aa";
+        ctx.fillText(String(bar + 1), x + 2, 10);
+      }
     }
 
-    // Gutter separator
-    ctx.strokeStyle = "#4466cc";
+    const noteH = Math.max(2, Math.min(5, drawHeight / noteRange));
+    for (const n of notes) {
+      if (n.trackIndex === selectedTrackIndex) continue;
+      const x = tickToX(n.startTick);
+      const w = Math.max(2, tickToX(n.endTick) - x);
+      const y = noteToY(n.note) - noteH / 2;
+      ctx.fillStyle = "rgba(80, 120, 220, 0.35)";
+      ctx.fillRect(x, y, w, noteH);
+    }
+    for (const n of notes) {
+      if (n.trackIndex !== selectedTrackIndex) continue;
+      const x = tickToX(n.startTick);
+      const w = Math.max(3, tickToX(n.endTick) - x);
+      const y = noteToY(n.note) - noteH / 2;
+      const alpha = 0.55 + (n.velocity / 127) * 0.45;
+      ctx.fillStyle = `rgba(68, 221, 255, ${alpha})`;
+      ctx.fillRect(x, y, w, noteH + 1);
+    }
+
+    const playX = tickToX(currentTick);
+    ctx.strokeStyle = "#ff5566";
+    ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.moveTo(GUTTER_WIDTH - 1, 0);
-    ctx.lineTo(GUTTER_WIDTH - 1, canvasHeight);
+    ctx.moveTo(playX, 0);
+    ctx.lineTo(playX, height);
     ctx.stroke();
-
-    // ─── Beat / bar grid lines ──────────────────────────────────
-    const beatsPerMeasure = ticksPerMeasure / ticksPerBeat;
-    // Start at the first full measure at or after displayStartTick
-    const firstMeasure = Math.floor(displayStartTick / ticksPerMeasure);
-    const lastMeasure = Math.ceil(displayEndTick / ticksPerMeasure);
-
-    for (let m = firstMeasure; m <= lastMeasure; m++) {
-      for (let b = 0; b < beatsPerMeasure; b++) {
-        const absTick = m * ticksPerMeasure + b * ticksPerBeat;
-        if (absTick < displayStartTick || absTick > displayEndTick) continue;
-        const x = tickToX(absTick);
-        if (x > canvasWidth) break;
-
-        ctx.strokeStyle = b === 0 ? "#4466cc88" : "#2a3f9933";
-        ctx.lineWidth = b === 0 ? 1 : 0.5;
-        ctx.beginPath();
-        ctx.moveTo(x, 0);
-        ctx.lineTo(x, canvasHeight);
-        ctx.stroke();
-
-        // Bar numbers at beat 0
-        if (b === 0) {
-          ctx.fillStyle = "#6678aa";
-          ctx.font = "8px 'IBM Plex Mono', monospace";
-          ctx.fillText(String(m + 1), x + 2, 8);
-        }
-      }
-    }
-    ctx.lineWidth = 1;
-
-    // ─── Note rectangles ──────────────────────────────────────────
-    for (const rn of resolvedNotes) {
-      const y = (maxNote - rn.note) * NOTE_HEIGHT + 1;
-      const x = tickToX(rn.startTick);
-      const w = Math.max(
-        2,
-        ((rn.endTick - rn.startTick) / ticksPerBeat) * PIXELS_PER_BEAT,
-      );
-
-      const color = TRACK_COLORS[rn.trackIndex % TRACK_COLORS.length];
-      const alpha =
-        !showAllTracks || rn.trackIndex === selectedTrackIndex ? "cc" : "55";
-
-      ctx.fillStyle = color + alpha;
-      ctx.fillRect(x, y, w, NOTE_HEIGHT - 2);
-
-      // Subtle border on top/bottom
-      ctx.strokeStyle = color + "88";
-      ctx.strokeRect(x, y, w, NOTE_HEIGHT - 2);
-    }
-
-    // ─── Playback cursor ──────────────────────────────────────────
-    if (currentTick > 0) {
-      const cursorX = tickToX(currentTick);
-      if (cursorX >= GUTTER_WIDTH && cursorX <= canvasWidth) {
-        ctx.strokeStyle = "#ff5566";
-        ctx.lineWidth = 1.5;
-        ctx.beginPath();
-        ctx.moveTo(cursorX, 0);
-        ctx.lineTo(cursorX, canvasHeight);
-        ctx.stroke();
-        ctx.lineWidth = 1;
-      }
-    }
+    ctx.restore();
   }, [
-    resolvedNotes,
+    notes,
     minNote,
     maxNote,
-    canvasWidth,
-    canvasHeight,
+    totalTicks,
     ticksPerMeasure,
-    ticksPerBeat,
     currentTick,
-    showAllTracks,
     selectedTrackIndex,
-    displayStartTick,
-    displayEndTick,
-    tickToX,
   ]);
 
-  // Redraw on changes
   useEffect(() => {
-    draw();
-  }, [draw]);
+    if (viewMode === "matrix") drawMatrix();
+  }, [drawMatrix, viewMode]);
 
-  // Compute display bar range for the toolbar
-  const displayStartBar = Math.floor(displayStartTick / ticksPerMeasure) + 1;
+  useEffect(() => {
+    if (viewMode !== "matrix") return;
+    const onResize = () => drawMatrix();
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, [drawMatrix, viewMode]);
 
-  if (resolvedNotes.length === 0) {
-    return (
-      <div className="flex items-center justify-center p-4 text-[11px] text-notator-text-dim">
-        No notes in this pattern
-      </div>
-    );
-  }
+  const handleMatrixClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    if (!onSeek || !canvasRef.current) return;
+    const rect = canvasRef.current.getBoundingClientRect();
+    const clickX = e.clientX - rect.left;
+    const drawWidth = rect.width - PADDING_X * 2;
+    const fraction = Math.max(0, Math.min(1, (clickX - PADDING_X) / drawWidth));
+    onSeek(Math.floor(fraction * Math.max(totalTicks, ticksPerMeasure)));
+  };
 
   return (
-    <div className="flex flex-col">
-      {/* Toolbar */}
-      <div className="flex items-center gap-3 border-b border-notator-border bg-notator-surface px-3 py-1 text-[10px]">
-        <span className="font-bold uppercase tracking-widest text-notator-text-dim">
-          Score
-        </span>
-        <button
-          onClick={() => setShowAllTracks((v) => !v)}
-          className={`rounded px-2 py-0.5 text-[9px] font-bold ${
-            showAllTracks
-              ? "bg-notator-accent/20 text-notator-accent"
-              : "bg-notator-bg/50 text-notator-text-dim"
-          }`}
-          id="timeline-toggle-all"
-        >
-          {showAllTracks ? "ALL TRACKS" : `TRACK ${selectedTrackIndex + 1}`}
-        </button>
-        <span className="text-notator-text-dim">
-          {resolvedNotes.length} notes
-        </span>
-        <span className="text-notator-text-dim">·</span>
-        <span className="text-notator-text-dim">
-          {noteName(minNote)}–{noteName(maxNote)}
-        </span>
-        {displayStartBar > 1 && (
-          <>
-            <span className="text-notator-text-dim">·</span>
-            <span className="text-notator-text-dim">
-              from bar {displayStartBar}
-            </span>
-          </>
-        )}
-        {/* Track color legend (when showing all) */}
-        {showAllTracks && (
-          <div className="ml-auto flex gap-1">
-            {tracks.slice(0, 8).map((t, i) => (
-              <span
-                key={i}
-                className="flex items-center gap-0.5 text-[8px]"
-                style={{ color: TRACK_COLORS[i % TRACK_COLORS.length] }}
+    <div className="flex flex-col font-mono" id="docked-score-panel">
+      {/* Compact Header Toolbar */}
+      <div className="flex flex-wrap items-center justify-between gap-1.5 border-b border-notator-border bg-notator-surface px-2.5 py-1 text-[10px]">
+        <div className="flex min-w-0 items-center gap-2">
+          <SegmentedControl
+            ariaLabel="Bottom panel view"
+            value={viewMode}
+            onChange={setViewMode}
+            options={[
+              { value: "score", label: "𝄞 Score", id: "tab-docked-score" },
+              { value: "matrix", label: "▤ Matrix", id: "tab-docked-matrix" },
+            ]}
+          />
+
+          <span className="truncate text-notator-text-muted">
+            {selectedTrack
+              ? `T${selectedTrack.trackIndex + 1}: ${selectedTrack.name || `Track ${selectedTrack.trackIndex + 1}`}`
+              : "No track"}
+          </span>
+        </div>
+
+        <div className="flex shrink-0 items-center gap-1.5">
+          {viewMode === "score" && (
+            <>
+              <select
+                value={staffMode}
+                onChange={(e) => setStaffMode(e.target.value as StaffMode)}
+                className="notator-piano-roll-select"
+                aria-label="Docked score staff mode"
               >
-                <span
-                  className="inline-block h-1.5 w-1.5 rounded-sm"
-                  style={{
-                    backgroundColor: TRACK_COLORS[i % TRACK_COLORS.length],
-                  }}
-                />
-                {t.name || i + 1}
+                <option value="auto">Auto Staff</option>
+                <option value="grand">Grand</option>
+                <option value="treble">Treble</option>
+                <option value="bass">Bass</option>
+                <option value="drums">Drums</option>
+              </select>
+              <select
+                value={displayQuantize}
+                onChange={(e) => setDisplayQuantize(Number(e.target.value))}
+                className="notator-piano-roll-select"
+                aria-label="Docked score quantize"
+              >
+                <option value={192}>1/4</option>
+                <option value={96}>1/8</option>
+                <option value={64}>1/12</option>
+                <option value={48}>1/16</option>
+                <option value={24}>1/32</option>
+              </select>
+              <span className="hidden shrink-0 sm:inline-flex">
+                <select
+                  value={scoreTheme}
+                  onChange={(e) => setScoreTheme(e.target.value as ScoreTheme)}
+                  className="notator-piano-roll-select"
+                  aria-label="Docked score theme"
+                >
+                  <option value="blueprint">Blue</option>
+                  <option value="atari">Atari B/W</option>
+                  <option value="paper">Paper</option>
+                </select>
               </span>
-            ))}
-          </div>
-        )}
+            </>
+          )}
+          {onOpenFullScore && (
+            <button
+              type="button"
+              onClick={onOpenFullScore}
+              className="notator-btn shrink-0 whitespace-nowrap rounded border-notator-accent bg-notator-accent/15 px-2 py-0.5 text-[9px] text-notator-accent hover:bg-notator-accent hover:text-white"
+              id="btn-expand-full-score"
+            >
+              ⤢ Full Score
+            </button>
+          )}
+        </div>
       </div>
 
-      {/* Scrollable canvas */}
-      <div
-        ref={containerRef}
-        className="overflow-x-auto overflow-y-hidden"
-        style={{ maxHeight: `${Math.min(canvasHeight, 240)}px` }}
-      >
-        <canvas
-          ref={canvasRef}
-          onClick={handleCanvasClick}
-          style={{ cursor: onSeek ? "pointer" : "default" }}
+      {/* Body */}
+      {viewMode === "score" ? (
+        <ScoreView
+          tracks={selectedTrack ? [selectedTrack] : []}
+          signatures={signatures}
+          totalTicks={totalTicks}
+          ticksPerMeasure={ticksPerMeasure}
+          currentTick={currentTick}
+          isPlaying={isPlaying}
+          options={{
+            staffMode,
+            displayQuantize,
+            keyFifths: null,
+            fileTickScale,
+            arrangeTranspose,
+          }}
+          theme={scoreTheme}
+          zoom={0.95}
+          compact
+          trackMetaBySlot={trackMetaBySlot}
+          onSeek={onSeek}
+          onAuditionNote={onAuditionNote}
         />
-      </div>
+      ) : (
+        <div
+          ref={containerRef}
+          className="relative w-full"
+          style={{ height: MATRIX_HEIGHT }}
+        >
+          <canvas
+            ref={canvasRef}
+            onClick={handleMatrixClick}
+            className="block h-full w-full cursor-pointer"
+            id="notation-timeline-canvas"
+          />
+        </div>
+      )}
     </div>
   );
 }

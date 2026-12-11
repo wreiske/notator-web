@@ -3,6 +3,7 @@
 import {
   useState,
   useCallback,
+  useMemo,
   useRef,
   useEffect,
   Suspense,
@@ -10,26 +11,83 @@ import {
 } from "react";
 import { useSearchParams } from "next/navigation";
 import { FileDropZone } from "@/components/ui/FileDropZone";
-import { TransportBar } from "@/components/transport/TransportBar";
+import {
+  TransportBar,
+  type TrackFunction,
+} from "@/components/transport/TransportBar";
 import { TransportControlsPanel } from "@/components/transport/TransportControlsPanel";
-import { MemoizedTrackList as TrackList } from "@/components/tracks/TrackList";
+import {
+  MemoizedTrackList as TrackList,
+  type TrackDropAction,
+} from "@/components/tracks/TrackList";
 import { TrackContextMenu } from "@/components/tracks/TrackContextMenu";
+import { ArrangePanel } from "@/components/tracks/ArrangePanel";
 import { PianoRollEditor } from "@/components/tracks/PianoRollEditor";
 import { NotationTimeline } from "@/components/tracks/NotationTimeline";
-import { parseSonFileWasm } from "@/lib/son-parser/wasm-adapter";
+import { ScoreEditorModal } from "@/components/score/ScoreEditorModal";
+import { NotepadDialog } from "@/components/dialogs/NotepadDialog";
+import { ProcessDataDialog } from "@/components/dialogs/ProcessDataDialog";
+import { FittimeDialog } from "@/components/dialogs/FittimeDialog";
+import { MapsDialog } from "@/components/dialogs/MapsDialog";
+import {
+  CopyToolsDialog,
+  type CopyTab,
+} from "@/components/dialogs/CopyToolsDialog";
+import {
+  TempoSyncDialog,
+  type TempoSyncTab,
+} from "@/components/dialogs/TempoSyncDialog";
+import {
+  RmgHyperDialog,
+  type RmgHyperTab,
+} from "@/components/dialogs/RmgHyperDialog";
+import { SysexEditorDialog } from "@/components/dialogs/SysexEditorDialog";
+import {
+  ScoreLayoutDialog,
+  type ScoreLayoutTab,
+} from "@/components/dialogs/ScoreLayoutDialog";
+import {
+  MidiOptionsDialog,
+  type MidiOptionsTab,
+} from "@/components/dialogs/MidiOptionsDialog";
+import {
+  GrooveDesignDialog,
+  type GrooveDesignTab,
+} from "@/components/dialogs/GrooveDesignDialog";
+import { MidiMixerDialog } from "@/components/dialogs/MidiMixerDialog";
+import { SegmentedControl } from "@/components/ui/SegmentedControl";
+import {
+  PromptConfirmDialog,
+  type PromptRequest,
+} from "@/components/ui/PromptConfirmDialog";
+import {
+  newSonDocument,
+  openSonDocument,
+  type SonDocument,
+} from "@/lib/son-parser/wasm-adapter";
 import type {
-  SonFile,
+  ArrangeEntryEdit,
+  EditedNote,
+  EventInfo,
+  PrintPageLayout,
   SongData,
+  SongFlags,
   Track,
   TrackEvent as SonTrackEvent,
+  TrackParams,
+  TrackScoreMetadata,
 } from "@/lib/son-parser/types";
-import { PlaybackEngine } from "@/lib/playback/engine";
-import type { PlaybackState } from "@/lib/playback/engine";
 import {
-  exportSongToMidi,
-  exportTrackToMidi,
-  downloadMidi,
-} from "@/lib/midi/midi-file-export";
+  PlaybackEngine,
+  type PlaybackState,
+  type RecordMode,
+  type SyncMode,
+} from "@/lib/playback/engine";
+import { EventListEditor } from "@/components/tracks/EventListEditor";
+import { ArrangementEditor } from "@/components/tracks/ArrangementEditor";
+import { SongSettingsDialog } from "@/components/tracks/SongSettingsDialog";
+import { TrackParamsEditor } from "@/components/tracks/TrackParamsEditor";
+import { downloadMidi } from "@/lib/midi/midi-file-export";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { LoginModal } from "@/components/auth/LoginModal";
 import { UserMenu } from "@/components/auth/UserMenu";
@@ -39,6 +97,7 @@ import { downloadUserFile } from "@/lib/auth/api";
 import { useMidi } from "@/lib/midi/use-midi";
 import { getMidiManager } from "@/lib/midi/midi-manager";
 import { MidiSettingsPanel } from "@/components/midi/MidiSettingsPanel";
+import { midiNoteName, portLetter } from "@/lib/notator/format";
 
 /** Demo .SON files bundled from the /st directory */
 const DEMO_FILES = [
@@ -48,42 +107,121 @@ const DEMO_FILES = [
   { name: "DRUMMAP.SON", path: "/demos/DRUMMAP.SON", desc: "Drum map" },
   { name: "POLYPHON.SON", path: "/demos/POLYPHON.SON", desc: "Polyphonic" },
   { name: "N_TUPLET.SON", path: "/demos/N_TUPLET.SON", desc: "N-tuplet" },
+  { name: "SAVING02.SON", path: "/demos/SAVING02.SON", desc: "Saving 02" },
+  { name: "SAVINGRC.SON", path: "/demos/SAVINGRC.SON", desc: "Saving RC" },
 ];
 
-/** Map MIDI note number to name */
-function midiNoteName(note: number): string {
-  const names = [
-    "C",
-    "C#",
-    "D",
-    "D#",
-    "E",
-    "F",
-    "F#",
-    "G",
-    "G#",
-    "A",
-    "A#",
-    "B",
+/** QWERTY-to-MIDI mapping (C4 = 60 .. C5 = 72) when Record/Punch is armed */
+const QWERTY_MIDI: Record<string, number> = {
+  a: 60,
+  w: 61,
+  s: 62,
+  e: 63,
+  d: 64,
+  f: 65,
+  t: 66,
+  g: 67,
+  y: 68,
+  h: 69,
+  u: 70,
+  j: 71,
+  k: 72,
+};
+
+function resolveTrackTarget(
+  basePattern: number,
+  virtualTrackIndex: number,
+): { pattern: number; track: number } {
+  if (virtualTrackIndex >= 16) {
+    return {
+      pattern: Math.min(99, basePattern + 1),
+      track: virtualTrackIndex - 16,
+    };
+  }
+  return { pattern: basePattern, track: virtualTrackIndex };
+}
+
+function buildPatternTracksView(
+  data: SongData,
+  patternIndex: number,
+  tracks32: boolean,
+): Track[] {
+  const base =
+    data.patterns.find((p) => p.index === patternIndex)?.tracks ?? [];
+  if (!tracks32 || patternIndex >= 99) return base;
+  const upper =
+    data.patterns.find((p) => p.index === patternIndex + 1)?.tracks ?? [];
+  return [
+    ...base,
+    ...upper.map((t) => ({ ...t, trackIndex: t.trackIndex + 16 })),
   ];
-  return `${names[note % 12]}${Math.floor(note / 12) - 1}`;
+}
+
+function triggerDownload(bytes: Uint8Array, filename: string) {
+  const blob = new Blob([bytes.slice().buffer], {
+    type: "application/octet-stream",
+  });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+/** Extract EditedNote[] from a track's raw events (for merging live recordings). */
+function extractEditedNotes(track: Track | null): EditedNote[] {
+  if (!track) return [];
+  const open = new Map<number, { start: number; velocity: number }[]>();
+  const out: EditedNote[] = [];
+  for (const ev of track.events) {
+    if (ev.type === "note_on" && ev.velocity > 0) {
+      const list = open.get(ev.note) ?? [];
+      list.push({ start: ev.tick, velocity: ev.velocity });
+      open.set(ev.note, list);
+    } else if (
+      ev.type === "note_off" ||
+      (ev.type === "note_on" && ev.velocity === 0)
+    ) {
+      const list = open.get(ev.note);
+      const started = list?.shift();
+      if (started) {
+        out.push({
+          start: started.start,
+          end: Math.max(started.start + 12, ev.tick),
+          key: ev.note,
+          velocity: started.velocity,
+        });
+      }
+    }
+  }
+  return out;
 }
 
 function PlayerContent() {
   const { isAuthenticated } = useAuth();
   const searchParams = useSearchParams();
 
-  // Song state (sonFile preserved for future write-back/export)
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  const [sonFile, setSonFile] = useState<SonFile | null>(null);
+  // The open .SON file. `song` is a view of it, rebuilt after every edit.
+  const docRef = useRef<SonDocument | null>(null);
+  const [dirty, setDirty] = useState(false);
   const [song, setSong] = useState<SongData | null>(null);
   const [songName, setSongName] = useState("");
   const [songBuffer, setSongBuffer] = useState<ArrayBuffer | null>(null);
   const [songFileName, setSongFileName] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [statusNotice, setStatusNotice] = useState<string | null>(null);
   const [loadingFile, setLoadingFile] = useState(false);
 
-  // Auth / Community UI state
+  // Document metadata cached on load/refresh
+  const [rawArrangeEntries, setRawArrangeEntries] = useState<
+    ArrangeEntryEdit[]
+  >([]);
+  const [songFlags, setSongFlags] = useState<SongFlags | null>(null);
+  const [smpteFps, setSmpteFps] = useState(1);
+  const [hasNotepad, setHasNotepad] = useState(false);
+
+  // Auth / Community / Settings modals
   const [showLogin, setShowLogin] = useState(false);
   const [showPublish, setShowPublish] = useState(false);
   const [showChannelMap, setShowChannelMap] = useState(false);
@@ -93,34 +231,54 @@ function PlayerContent() {
   // MIDI state
   const midi = useMidi();
 
-  // Playback state
+  // Playback & Transport state
   const [playbackState, setPlaybackState] = useState<PlaybackState>("stopped");
-  const [currentTick, setCurrentTick] = useState(0);
+  const [songTick, setSongTick] = useState(0);
+  const [patternTick, setPatternTick] = useState(0);
   const [tempo, setTempo] = useState(120);
+  const [arrangeMode, setArrangeMode] = useState(false);
+  const [clickEnabled, setClickEnabled] = useState(false);
+  const [patternLengthOverride, setPatternLengthOverride] = useState<
+    number | null
+  >(null);
 
-  // Track state
-  const [mutedTracks, setMutedTracks] = useState<Set<number>>(new Set());
-  const [soloedTracks, setSoloedTracks] = useState<Set<number>>(new Set());
+  // Recording, Sync & Step-Time Input state
+  const [recordArmed, setRecordArmed] = useState(false);
+  const [punchActive, setPunchActive] = useState(false);
+  const [recordingActive, setRecordingActive] = useState(false);
+  const [recordMode, setRecordMode] = useState<RecordMode>("overdub");
+  const [countInBars, setCountInBars] = useState(0);
+  const [countInBeatsRemaining, setCountInBeatsRemaining] = useState(0);
+  const [syncMode, setSyncMode] = useState<SyncMode>("internal");
+  const [stepInputActive, setStepInputActive] = useState(false);
+  const [stepInputTicks, setStepInputTicks] = useState(192);
+  const stepInputActiveRef = useRef(false);
+  const songFlagsRef = useRef<SongFlags | null>(null);
+
+  // Track mute/solo/activity (slot-based)
+  const [mutedSlots, setMutedSlots] = useState<Set<number>>(new Set());
+  const [soloedSlots, setSoloedSlots] = useState<Set<number>>(new Set());
   const [activeTrackIndices, setActiveTrackIndices] = useState<Set<number>>(
     new Set(),
   );
 
-  // ── Performance: high-frequency refs (avoid React re-renders) ──
-  // The engine fires onPositionChange every 25ms. Instead of calling
-  // setState each time (which re-renders the entire 1300-line component),
-  // we write to refs and update React state at a throttled rate.
+  // High-frequency refs (avoid React re-renders on every 20ms scheduler tick)
   const tickRef = useRef(0);
+  const songTickRef = useRef(0);
+  const patternTickRef = useRef(0);
   const activeTracksRef = useRef<Set<number>>(new Set());
   const activeTrackTimers = useRef<Map<number, number>>(new Map());
   const rafIdRef = useRef(0);
   const lastDisplayUpdateRef = useRef(0);
+
   const [activePatternIndex, setActivePatternIndex] = useState(0);
   const [currentArrangementIndex, setCurrentArrangementIndex] = useState(0);
+  const [quantizeMode, setQuantizeMode] = useState(1);
   const [selectedTrackIndex, setSelectedTrackIndex] = useState(0);
   const [loopEnabled, setLoopEnabled] = useState(false);
   const [showTimeline, setShowTimeline] = useState(true);
 
-  // Locator state (tick positions) — from original Notator right panel
+  // Locator state (song-absolute in Arrange mode, pattern-relative in Pattern mode)
   const [leftLocator, setLeftLocator] = useState(0);
   const [rightLocator, setRightLocator] = useState(0);
   const [cycleEnabled, setCycleEnabled] = useState(false);
@@ -131,13 +289,49 @@ function PlayerContent() {
     "arrange" | "tracks" | "info" | "transport"
   >("tracks");
 
-  // Context menu state
+  // Context menu & editors
   const [contextMenu, setContextMenu] = useState<{
     x: number;
     y: number;
     trackIndex: number;
   } | null>(null);
-  const [trackClipboard, setTrackClipboard] = useState<Track | null>(null);
+  const [trackClipboard, setTrackClipboard] = useState(false);
+  const [eventList, setEventList] = useState<{
+    track: number;
+    name: string;
+    events: EventInfo[];
+  } | null>(null);
+  const [arrangeEntries, setArrangeEntries] = useState<
+    ArrangeEntryEdit[] | null
+  >(null);
+  const [showSongSettings, setShowSongSettings] = useState(false);
+  const [showScoreEditor, setShowScoreEditor] = useState(false);
+  const [showNotepad, setShowNotepad] = useState(false);
+  const [showFittime, setShowFittime] = useState(false);
+  const [processDialog, setProcessDialog] = useState<"data" | "attrs" | null>(
+    null,
+  );
+  const [mapsDialog, setMapsDialog] = useState<"universal" | "drum" | null>(
+    null,
+  );
+  const [copyDialog, setCopyDialog] = useState<CopyTab | null>(null);
+  const [tempoSyncDialog, setTempoSyncDialog] = useState<TempoSyncTab | null>(
+    null,
+  );
+  const [rmgHyperDialog, setRmgHyperDialog] = useState<RmgHyperTab | null>(
+    null,
+  );
+  const [showSysexEditor, setShowSysexEditor] = useState(false);
+  const [scoreLayoutDialog, setScoreLayoutDialog] =
+    useState<ScoreLayoutTab | null>(null);
+  const [midiOptionsDialog, setMidiOptionsDialog] =
+    useState<MidiOptionsTab | null>(null);
+  const [grooveDesignDialog, setGrooveDesignDialog] =
+    useState<GrooveDesignTab | null>(null);
+  const [showMidiMixer, setShowMidiMixer] = useState(false);
+  const [promptRequest, setPromptRequest] = useState<PromptRequest | null>(
+    null,
+  );
 
   // Piano roll editor state
   const [editingTrackIndex, setEditingTrackIndex] = useState<number | null>(
@@ -156,27 +350,147 @@ function PlayerContent() {
   // Refs
   const engineRef = useRef<PlaybackEngine | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const auxFileInputRef = useRef<HTMLInputElement>(null);
+  const auxImportKindRef = useRef<"mid" | "arr" | "pat" | "seq">("mid");
+  const songRef = useRef<SongData | null>(null);
+  const activePatternRef = useRef(0);
+  const selectedTrackIdxRef = useRef(0);
+  const arrangementIndexRef = useRef(0);
+  const arrangeModeRef = useRef(false);
+  const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const heldQwertyNotesRef = useRef<Map<string, number>>(new Map());
 
-  // ── rAF display loop: reads refs and updates React state at ~15fps ──
+  useEffect(() => {
+    songRef.current = song;
+  }, [song]);
+  useEffect(() => {
+    activePatternRef.current = activePatternIndex;
+  }, [activePatternIndex]);
+  useEffect(() => {
+    selectedTrackIdxRef.current = selectedTrackIndex;
+  }, [selectedTrackIndex]);
+  useEffect(() => {
+    arrangementIndexRef.current = currentArrangementIndex;
+  }, [currentArrangementIndex]);
+  useEffect(() => {
+    arrangeModeRef.current = arrangeMode;
+  }, [arrangeMode]);
+  useEffect(() => {
+    stepInputActiveRef.current = stepInputActive;
+  }, [stepInputActive]);
+  useEffect(() => {
+    songFlagsRef.current = songFlags;
+  }, [songFlags]);
+
+  const showNotice = useCallback((msg: string) => {
+    setStatusNotice(msg);
+    if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
+    noticeTimerRef.current = setTimeout(() => setStatusNotice(null), 3500);
+  }, []);
+
+  const syncDocMeta = useCallback((doc: SonDocument) => {
+    setRawArrangeEntries(doc.arrangeEntries());
+    setSongFlags(doc.songFlags());
+    setSmpteFps(doc.smpteFps());
+    const np = doc.notepad();
+    setHasNotepad(
+      !!(np && np.lines.some((line) => line.trim().length > 0)),
+    );
+  }, []);
+
+  // Re-read the document after an edit and hand the result to the UI and engine.
+  const refreshFromDocument = useCallback(
+    (patternIndex: number, keepDirty: boolean = true) => {
+      const doc = docRef.current;
+      if (!doc) return;
+      const data = doc.songData();
+      const flags = doc.songFlags();
+      const pattern =
+        data.patterns.find((p) => p.index === patternIndex) ?? data.patterns[0];
+      const combinedTracks = buildPatternTracksView(
+        data,
+        pattern.index,
+        flags.tracks32PerPattern,
+      );
+      const next: SongData = {
+        ...data,
+        tracks: combinedTracks,
+        totalTicks: pattern.totalTicks,
+        activePatternIndex: pattern.index,
+        channelConfig: songRef.current?.channelConfig ?? data.channelConfig,
+      };
+      setSong(next);
+      syncDocMeta(doc);
+      setSongBuffer(doc.toBytes().slice().buffer);
+
+      const engine = engineRef.current;
+      if (engine) {
+        const prevArrange = engine.getArrangeMode();
+        const prevLoop = engine.getLoop();
+        const prevClick = engine.getClickEnabled();
+        const prevCycle = engine.getCycle();
+        const prevLocs = engine.getLocators();
+        const prevPatLen = engine.getPatternLengthOverride();
+
+        engine.loadSong(next, doc);
+        engine.setTempo(data.tempo);
+        engine.setArrangeMode(prevArrange);
+        engine.setLoop(prevLoop);
+        engine.setClickEnabled(prevClick);
+        engine.setCycle(prevCycle);
+        engine.setLocators(prevLocs.left, prevLocs.right);
+        engine.setPatternLengthTicks(prevPatLen);
+
+        const row = arrangementIndexRef.current;
+        if (
+          prevArrange &&
+          data.arrangement.length > 0 &&
+          data.arrangement[row]
+        ) {
+          engine.jumpToArrangementEntry(row);
+        } else {
+          engine.setCurrentPattern(pattern.index);
+        }
+      }
+      if (keepDirty) setDirty(true);
+    },
+    [syncDocMeta],
+  );
+
+  // rAF display loop (smooth 60fps direct live clock while playing; ~18fps idle)
   useEffect(() => {
     let running = true;
-    const DISPLAY_INTERVAL_MS = 66; // ~15fps for transport text
+    const IDLE_INTERVAL_MS = 55;
 
     const displayLoop = () => {
       if (!running) return;
       const now = performance.now();
-      if (now - lastDisplayUpdateRef.current >= DISPLAY_INTERVAL_MS) {
+      const engine = engineRef.current;
+      const playing = engine?.getState() === "playing";
+      if (playing && engine) {
+        const liveEntry = engine.getCurrentTick();
+        const liveSong = engine.getSongTick();
+        const livePat = engine.getPatternTick();
+        tickRef.current = liveEntry;
+        songTickRef.current = liveSong;
+        patternTickRef.current = livePat;
+        editorTickRef.current = liveEntry;
+        setSongTick(liveSong);
+        setPatternTick(livePat);
+        setEditorCurrentTick(liveEntry);
+      }
+      if (now - lastDisplayUpdateRef.current >= IDLE_INTERVAL_MS) {
         lastDisplayUpdateRef.current = now;
-        const t = tickRef.current;
-        setCurrentTick(t);
-        setEditorCurrentTick(t);
+        if (!playing) {
+          setSongTick(songTickRef.current);
+          setPatternTick(patternTickRef.current);
+          setEditorCurrentTick(tickRef.current);
+        }
 
-        // Sync active track indices to React state for TrackList highlighting
         setActiveTrackIndices((prev) => {
-          // Only update if the set actually changed
           const ref = activeTracksRef.current;
           if (prev.size === ref.size && [...prev].every((v) => ref.has(v))) {
-            return prev; // same — skip re-render
+            return prev;
           }
           return new Set(ref);
         });
@@ -191,29 +505,22 @@ function PlayerContent() {
     };
   }, []);
 
-  // Initialize engine
+  // Initialize playback engine
   useEffect(() => {
     const engine = new PlaybackEngine();
     engine.setCallbacks({
       onStateChange: (state: PlaybackState) => {
         setPlaybackState(state);
-        // Keep editor state in sync
-        if (state === "stopped") setEditorPlaybackState("stopped");
-        else if (state === "playing") setEditorPlaybackState("playing");
-        else if (state === "paused") setEditorPlaybackState("paused");
+        setEditorPlaybackState(state);
       },
-      onPositionChange: (tick: number) => {
-        // HOT PATH — write to ref only, NO React setState here.
-        // The rAF display loop reads this ref at ~15fps.
-        tickRef.current = tick;
-        editorTickRef.current = tick;
+      onPositionChange: (entryTick, sTick, pTick) => {
+        tickRef.current = entryTick;
+        songTickRef.current = sTick ?? entryTick;
+        patternTickRef.current = pTick ?? entryTick;
+        editorTickRef.current = entryTick;
       },
       onTrackEvent: (trackIndex: number) => {
-        // HOT PATH — mutate ref in-place, no React setState.
-        // Direct DOM update for track row highlighting.
         activeTracksRef.current.add(trackIndex);
-
-        // Schedule removal after 100ms via lightweight timer
         const prev = activeTrackTimers.current.get(trackIndex);
         if (prev) clearTimeout(prev);
         activeTrackTimers.current.set(
@@ -225,18 +532,21 @@ function PlayerContent() {
         );
       },
       onPatternChange: (patternIndex: number) => {
+        const changed = patternIndex !== activePatternRef.current;
         setActivePatternIndex(patternIndex);
-        setSelectedTrackIndex(0);
+        if (changed) {
+          setSelectedTrackIndex(0);
+        }
         activeTracksRef.current.clear();
         setActiveTrackIndices(new Set());
-        // Update the displayed song to show the new pattern's tracks
         setSong((prev) => {
           if (!prev) return prev;
           const pattern = prev.patterns.find((p) => p.index === patternIndex);
           if (!pattern) return prev;
+          const tracks32 = !!songFlagsRef.current?.tracks32PerPattern;
           return {
             ...prev,
-            tracks: pattern.tracks,
+            tracks: buildPatternTracksView(prev, patternIndex, tracks32),
             totalTicks: pattern.totalTicks,
             activePatternIndex: patternIndex,
           };
@@ -246,83 +556,203 @@ function PlayerContent() {
         setCurrentArrangementIndex(arrangementIndex);
         setActivePatternIndex(patternIndex);
       },
+      onArrangeModeChange: (enabled: boolean) => {
+        setArrangeMode(enabled);
+      },
+      onRecordingStateChange: (active: boolean) => {
+        setRecordingActive(active);
+      },
+      onCountInChange: (beatsRemaining: number) => {
+        setCountInBeatsRemaining(beatsRemaining);
+      },
+      onExternalTempoChange: (bpm: number) => {
+        setTempo(bpm);
+      },
+      onRecordedTake: (takeNotes: EditedNote[], patIdx: number) => {
+        const doc = docRef.current;
+        const curSong = songRef.current;
+        if (!doc || !curSong || takeNotes.length === 0) return;
+        const curTrack =
+          curSong.tracks[selectedTrackIdxRef.current] ?? curSong.tracks[0];
+        const targetSlot = curTrack ? curTrack.trackIndex : 0;
+        const existing = extractEditedNotes(curTrack ?? null);
+        const merged = [...existing, ...takeNotes].sort(
+          (a, b) => a.start - b.start,
+        );
+        const target = resolveTrackTarget(patIdx, targetSlot);
+        try {
+          doc.setTrackNotes(target.pattern, target.track, merged);
+          refreshFromDocument(patIdx);
+          showNotice(
+            `Recorded ${takeNotes.length} note${takeNotes.length === 1 ? "" : "s"} into Track ${targetSlot + 1}`,
+          );
+        } catch (err) {
+          setError(
+            err instanceof Error ? err.message : "Failed to commit recording",
+          );
+        }
+      },
     });
     engineRef.current = engine;
-    // Capture ref value before cleanup (React hooks lint rule)
     const timers = activeTrackTimers.current;
     return () => {
       engine.destroy();
-      // Clear all active track timers
-      for (const timer of timers.values()) {
-        clearTimeout(timer);
-      }
+      for (const timer of timers.values()) clearTimeout(timer);
     };
-  }, []);
+  }, [refreshFromDocument, showNotice]);
 
-  // Wire selected MIDI output to the PlaybackEngine
+  // Wire selected MIDI output, 6-port routing, MIDI Clock TX, and Locate Chase to engine
   useEffect(() => {
     const engine = engineRef.current;
     if (!engine) return;
-
     const manager = getMidiManager();
-    const midiOut = manager.getMidiOutputForEngine();
-    engine.setMidiOutput(midiOut);
-  }, [midi.selectedOutputId, midi.initialized]);
-
-  // Global keyboard shortcuts (spacebar play/pause, etc.)
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      // Don't intercept if piano roll editor is open (it has its own handler)
-      if (editingTrackIndex !== null) return;
-      // Don't intercept if user is typing in an input/textarea
-      const tag = (e.target as HTMLElement)?.tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
-
-      if (e.key === " " || e.code === "Space") {
-        e.preventDefault();
-        const engine = engineRef.current;
-        if (!engine) return;
-        const state = engine.getState();
-        if (state === "playing") {
-          engine.pause();
-        } else {
-          engine.play();
+    engine.setMidiOutput(manager.getMidiOutputForEngine());
+    engine.setPortOutputResolver((port) => manager.getMidiOutputForPort(port));
+    engine.setMidiClockTransport({
+      sendRealtime: (b, ts) => manager.sendRealtime(b, ts),
+      sendSpp: (s, ts) => manager.sendSpp(s, ts),
+    });
+    engine.setLocateChaseProvider((tick, isArr, pat) => {
+      const doc = docRef.current;
+      if (!doc) return null;
+      return doc.locateChase(tick, isArr, pat, false);
+    });
+    engine.setRecordingBackend({
+      start: (mode, patIdx) => {
+        const doc = docRef.current;
+        if (!doc) return;
+        const curTrack = songRef.current?.tracks[selectedTrackIdxRef.current];
+        const target = resolveTrackTarget(patIdx, curTrack?.trackIndex ?? 0);
+        doc.recordStart(mode, target.pattern, target.track, false, 0);
+      },
+      ingestMidi: (viewTick, bytes) => {
+        const doc = docRef.current;
+        if (!doc) return;
+        doc.recordIngestMidi(0, viewTick, bytes);
+      },
+      punchIn: (viewTick) => {
+        docRef.current?.recordPunchIn(viewTick);
+      },
+      punchOut: (viewTick) => {
+        docRef.current?.recordPunchOut(viewTick);
+      },
+      cycleWrap: () => {
+        docRef.current?.recordCycleWrap();
+      },
+      commit: (patIdx) => {
+        const doc = docRef.current;
+        if (!doc) return 0;
+        const res = doc.recordCommit();
+        if (res.eventsWritten > 0) {
+          refreshFromDocument(patIdx);
+          showNotice(
+            `Committed ${res.eventsWritten} MIDI event${res.eventsWritten === 1 ? "" : "s"} to Slot ${res.committedSlot} (UNDO saved)`,
+          );
         }
-      }
-    };
+        return res.eventsWritten;
+      },
+      cancel: () => {
+        docRef.current?.recordCancel();
+      },
+    });
+  }, [
+    midi.selectedOutputId,
+    midi.portOutputIds,
+    midi.initialized,
+    refreshFromDocument,
+    showNotice,
+  ]);
 
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [editingTrackIndex]);
+  // Sync MIDI Clock TX flag from songFlags
+  useEffect(() => {
+    engineRef.current?.setMidiClockEnabled(!(songFlags?.midiClockTxOff ?? false));
+  }, [songFlags]);
+
+  // Open an already-created SonDocument into app state
+  const mountDocument = useCallback(
+    (doc: SonDocument, fileName: string, initialBytes?: ArrayBuffer) => {
+      const previous = docRef.current;
+      docRef.current = doc;
+      setDirty(false);
+      setError(null);
+      setTrackClipboard(false);
+      setEventList(null);
+      setArrangeEntries(null);
+      setPatternLengthOverride(null);
+      setRecordArmed(false);
+      setPunchActive(false);
+      setRecordingActive(false);
+      setStepInputActive(false);
+
+      const data = doc.songData();
+      const flags = doc.songFlags();
+      const initialTracks = buildPatternTracksView(
+        data,
+        data.activePatternIndex,
+        flags.tracks32PerPattern,
+      );
+      setSong({ ...data, tracks: initialTracks });
+      syncDocMeta(doc);
+      setSongName(fileName.replace(/\.son$/i, ""));
+      setSongBuffer(
+        initialBytes ? initialBytes.slice(0) : doc.toBytes().slice().buffer,
+      );
+      setSongFileName(fileName);
+      setMutedSlots(new Set());
+      setSoloedSlots(new Set());
+      setActiveTrackIndices(new Set());
+      setActivePatternIndex(data.activePatternIndex);
+      setCurrentArrangementIndex(0);
+      setSelectedTrackIndex(0);
+      setTempo(data.tempo);
+
+      const initialArrange =
+        data.arrangeMode !== undefined
+          ? data.arrangeMode
+          : data.arrangement.length > 0;
+      setArrangeMode(initialArrange);
+
+      const t = data.transport;
+      const fileLoop =
+        data.headerConfig.loopEnabled || (!initialArrange && !t?.cycle);
+      setLoopEnabled(fileLoop);
+      setCycleEnabled(!!t?.cycle);
+      setAutodropEnabled(!!t?.autodrop);
+      setClickEnabled(!!t?.playClick);
+      setLeftLocator(t?.leftLocator ?? 0);
+      setRightLocator(t?.rightLocator ?? 0);
+      const ciTicks = t?.countInTicks ?? 0;
+      const ciBars =
+        ciTicks > 0 ? Math.max(1, Math.round(ciTicks / (data.ticksPerMeasure || 768))) : 0;
+      setCountInBars(ciBars);
+      setCountInBeatsRemaining(0);
+
+      if (engineRef.current) {
+        engineRef.current.loadSong(data, doc);
+        engineRef.current.setTempo(data.tempo);
+        engineRef.current.setLoop(fileLoop);
+        engineRef.current.setClickEnabled(!!t?.playClick);
+      }
+      previous?.close();
+
+      if (data.warnings.length > 0) {
+        setError(data.warnings.join(" "));
+      }
+      const np = doc.notepad();
+      if (np?.autoOpen && np.lines.some((l) => l.trim().length > 0)) {
+        showNotice("This song has a Notepad note (Options → Notepad)");
+      }
+    },
+    [syncDocMeta, showNotice],
+  );
 
   // Load a .SON file
   const handleFileLoad = useCallback(
     async (buffer: ArrayBuffer, fileName: string) => {
       try {
         setError(null);
-        const parsed = await parseSonFileWasm(buffer);
-        setSonFile(parsed);
-        setSong(parsed.songData);
-        setSongName(fileName.replace(/\.son$/i, ""));
-        setSongBuffer(buffer.slice(0)); // Store a copy for publishing
-        setSongFileName(fileName);
-        setMutedTracks(new Set());
-        setSoloedTracks(new Set());
-        setActiveTrackIndices(new Set());
-        setActivePatternIndex(0);
-        setCurrentArrangementIndex(0);
-        setSelectedTrackIndex(0);
-
-        if (engineRef.current) {
-          engineRef.current.loadSong(parsed.songData);
-          engineRef.current.setTempo(parsed.songData.tempo);
-        }
-        setTempo(parsed.songData.tempo);
-
-        // Apply loop setting from SON file header
-        const fileLoop = parsed.songData.headerConfig.loopEnabled;
-        setLoopEnabled(fileLoop);
-        engineRef.current?.setLoop(fileLoop);
+        const doc = await openSonDocument(buffer);
+        mountDocument(doc, fileName, buffer);
       } catch (err) {
         setError(
           err instanceof Error ? err.message : "Failed to parse .SON file",
@@ -330,27 +760,36 @@ function PlayerContent() {
         setSong(null);
       }
     },
-    [],
+    [mountDocument],
   );
 
-  // ── Auto-load file from query params ──
+  // Create a blank Notator SL 3.21 song
+  const handleNewSong = useCallback(async () => {
+    try {
+      const doc = await newSonDocument();
+      mountDocument(doc, "UNTITLED.SON");
+      showNotice("Created new Notator SL 3.21 song");
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Failed to create new song",
+      );
+    }
+  }, [mountDocument, showNotice]);
+
+  // Auto-load file from query params
   useEffect(() => {
     const fileId = searchParams.get("file");
     const source = searchParams.get("source");
 
     if (fileId && !song && !loadingFile) {
-      // Load user's file by ID
       setLoadingFile(true);
       downloadUserFile(fileId)
-        .then(({ buffer, filename }) => {
-          handleFileLoad(buffer, filename);
-        })
-        .catch((err) => {
-          setError(err instanceof Error ? err.message : "Failed to load file");
-        })
+        .then(({ buffer, filename }) => handleFileLoad(buffer, filename))
+        .catch((err) =>
+          setError(err instanceof Error ? err.message : "Failed to load file"),
+        )
         .finally(() => setLoadingFile(false));
     } else if (source === "shared" && !song && !loadingFile) {
-      // Load shared file from sessionStorage
       const base64 = sessionStorage.getItem("notator_shared_file");
       const filename =
         sessionStorage.getItem("notator_shared_filename") || "Shared.SON";
@@ -358,9 +797,7 @@ function PlayerContent() {
         try {
           const binary = atob(base64);
           const bytes = new Uint8Array(binary.length);
-          for (let i = 0; i < binary.length; i++) {
-            bytes[i] = binary.charCodeAt(i);
-          }
+          for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
           handleFileLoad(bytes.buffer, filename);
           sessionStorage.removeItem("notator_shared_file");
           sessionStorage.removeItem("notator_shared_filename");
@@ -392,21 +829,16 @@ function PlayerContent() {
     [handleFileLoad],
   );
 
-  // File menu: trigger hidden file input (or native dialog in Electron)
   const handleLoadFileClick = useCallback(() => {
-    // Use native Electron file dialog when available
     if (window.electronAPI?.isElectron) {
       window.electronAPI.openFileDialog().then((result) => {
-        if (result) {
-          handleFileLoad(result.buffer, result.filename);
-        }
+        if (result) handleFileLoad(result.buffer, result.filename);
       });
       return;
     }
     fileInputRef.current?.click();
   }, [handleFileLoad]);
 
-  // File menu: handle selected file
   const handleFileInputChange = useCallback(
     (e: ChangeEvent<HTMLInputElement>) => {
       const file = e.target.files?.[0];
@@ -418,141 +850,928 @@ function PlayerContent() {
         }
       };
       reader.readAsArrayBuffer(file);
-      // Reset so the same file can be re-selected
       e.target.value = "";
     },
     [handleFileLoad],
   );
 
-  // Transport controls
-  const handlePlay = useCallback(() => engineRef.current?.play(), []);
-  const handlePause = useCallback(() => engineRef.current?.pause(), []);
-  const handleStop = useCallback(() => engineRef.current?.stop(), []);
-  const handleSeek = useCallback((tick: number) => {
-    engineRef.current?.seekTo(tick);
-    tickRef.current = tick;
-  }, []);
-  const handleTempoChange = useCallback((bpm: number) => {
-    setTempo(bpm);
-    engineRef.current?.setTempo(bpm);
-  }, []);
-
-  // Toggle loop mode
-  const handleToggleLoop = useCallback(() => {
-    setLoopEnabled((prev) => {
-      const next = !prev;
-      engineRef.current?.setLoop(next);
-      return next;
-    });
-  }, []);
-
-  // Toggle cycle mode (loop between locators)
-  const handleToggleCycle = useCallback(() => {
-    setCycleEnabled((prev) => {
-      const next = !prev;
-      if (next && rightLocator > leftLocator) {
-        engineRef.current?.setLoop(true);
-        engineRef.current?.setLoopRegion(leftLocator, rightLocator);
-        setLoopEnabled(true);
-      } else if (!next) {
-        engineRef.current?.setLoopRegion(-1, -1);
+  // Run an edit on the document, then refresh UI & engine
+  const editDocument = useCallback(
+    (edit: (doc: SonDocument) => void) => {
+      const doc = docRef.current;
+      if (!doc) return;
+      try {
+        edit(doc);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
       }
-      return next;
-    });
-  }, [leftLocator, rightLocator]);
+      refreshFromDocument(activePatternRef.current);
+    },
+    [refreshFromDocument],
+  );
 
-  // Toggle autodrop
-  const handleToggleAutodrop = useCallback(() => {
-    setAutodropEnabled((prev) => !prev);
+  // Auxiliary file import (.MID, .ARR, .PAT, .SEQ)
+  const triggerAuxImport = useCallback(
+    (kind: "mid" | "arr" | "pat" | "seq", accept: string) => {
+      auxImportKindRef.current = kind;
+      if (auxFileInputRef.current) {
+        auxFileInputRef.current.accept = accept;
+        auxFileInputRef.current.click();
+      }
+    },
+    [],
+  );
+
+  const handleAuxFileChange = useCallback(
+    (e: ChangeEvent<HTMLInputElement>) => {
+      const file = e.target.files?.[0];
+      if (!file || !docRef.current) return;
+      const kind = auxImportKindRef.current;
+      const reader = new FileReader();
+      reader.onload = () => {
+        if (!(reader.result instanceof ArrayBuffer) || !docRef.current) return;
+        const bytes = new Uint8Array(reader.result);
+        const stem = file.name.replace(/\.[^.]+$/, "").slice(0, 8);
+        editDocument((doc) => {
+          if (kind === "mid") {
+            const rep = doc.importMidi(activePatternRef.current, bytes);
+            showNotice(
+              `Imported SMF format ${rep.format} (${rep.importedSlots.length} track(s))`,
+            );
+          } else if (kind === "arr") {
+            if (!doc.loadArr(bytes, true)) {
+              setError("Invalid .ARR file");
+            } else {
+              showNotice(`Loaded arrangement ${file.name}`);
+            }
+          } else if (kind === "pat") {
+            const rep = doc.loadPat(activePatternRef.current, bytes, stem);
+            showNotice(
+              `Loaded .PAT (${rep.loadedSlots.length} tracks, ${rep.skippedOccupied.length} skipped)`,
+            );
+          } else if (kind === "seq") {
+            const curTrack = songRef.current?.tracks[selectedTrackIdxRef.current];
+            const slot = curTrack?.trackIndex ?? 0;
+            const target = resolveTrackTarget(activePatternRef.current, slot);
+            if (!doc.loadSeq(target.pattern, target.track, bytes)) {
+              setError("Invalid .SEQ track file");
+            } else {
+              showNotice(`Loaded .SEQ into Track ${slot + 1}`);
+            }
+          }
+        });
+      };
+      reader.readAsArrayBuffer(file);
+      e.target.value = "";
+    },
+    [editDocument, showNotice],
+  );
+
+  // ─── Transport & Mode Controls ──────────────────────────────────────
+
+  const handleStart = useCallback(() => {
+    engineRef.current?.start();
+  }, []);
+  const handleCont = useCallback(() => {
+    engineRef.current?.cont();
+  }, []);
+  const handleStop = useCallback(() => {
+    engineRef.current?.stop(false);
+  }, []);
+  const handleSeekPattern = useCallback((patTick: number) => {
+    engineRef.current?.seekPatternTick(patTick);
+    patternTickRef.current = patTick;
+  }, []);
+  const handleSeekSong = useCallback((absTick: number) => {
+    engineRef.current?.seekSongTick(absTick);
+  }, []);
+  const handleStepBars = useCallback((delta: number) => {
+    engineRef.current?.stepBars(delta);
+  }, []);
+  const handleStepBeats = useCallback((delta: number) => {
+    engineRef.current?.stepBeats(delta);
   }, []);
 
-  // Set left locator and update loop region if cycle is active
+  const handleTempoChange = useCallback((bpm: number) => {
+    const clamped = Math.max(25, Math.min(250, bpm));
+    setTempo(clamped);
+    if (docRef.current) {
+      docRef.current.setTempo(clamped);
+      setDirty(true);
+    }
+    engineRef.current?.setTempo(clamped);
+  }, []);
+
+  const handleToggleArrangeMode = useCallback(() => {
+    const next = !arrangeMode;
+    setArrangeMode(next);
+    if (docRef.current) {
+      docRef.current.setArrangeMode(next);
+      setDirty(true);
+    }
+    engineRef.current?.setArrangeMode(next);
+  }, [arrangeMode]);
+
+  const handleToggleLoop = useCallback(() => {
+    const next = !loopEnabled;
+    setLoopEnabled(next);
+    engineRef.current?.setLoop(next);
+  }, [loopEnabled]);
+
+  const persistTransport = useCallback(
+    (patch: {
+      cycle?: boolean;
+      autodrop?: boolean;
+      playClick?: boolean;
+      leftLocator?: number;
+      rightLocator?: number;
+    }) => {
+      const doc = docRef.current;
+      const cur = songRef.current?.transport;
+      if (!doc || !cur) return;
+      doc.setTransport({
+        ...cur,
+        ...patch,
+      });
+      setDirty(true);
+    },
+    [],
+  );
+
+  const handleToggleCycle = useCallback(() => {
+    const next = !cycleEnabled;
+    setCycleEnabled(next);
+    engineRef.current?.setCycle(next);
+    persistTransport({ cycle: next });
+  }, [cycleEnabled, persistTransport]);
+
+  const handleToggleAutodrop = useCallback(() => {
+    const next = !autodropEnabled;
+    setAutodropEnabled(next);
+    engineRef.current?.setAutodropEnabled(next);
+    persistTransport({ autodrop: next });
+  }, [autodropEnabled, persistTransport]);
+
+  const handleToggleClick = useCallback(() => {
+    const next = !clickEnabled;
+    setClickEnabled(next);
+    engineRef.current?.setClickEnabled(next);
+    persistTransport({ playClick: next });
+  }, [clickEnabled, persistTransport]);
+
   const handleSetLeftLocator = useCallback(
     (tick: number) => {
       setLeftLocator(tick);
-      if (cycleEnabled && rightLocator > tick) {
-        engineRef.current?.setLoopRegion(tick, rightLocator);
-      }
+      engineRef.current?.setLocators(tick, rightLocator);
+      persistTransport({ leftLocator: tick });
     },
-    [cycleEnabled, rightLocator],
+    [rightLocator, persistTransport],
   );
 
-  // Set right locator and update loop region if cycle is active
   const handleSetRightLocator = useCallback(
     (tick: number) => {
       setRightLocator(tick);
-      if (cycleEnabled && tick > leftLocator) {
-        engineRef.current?.setLoopRegion(leftLocator, tick);
-      }
+      engineRef.current?.setLocators(leftLocator, tick);
+      persistTransport({ rightLocator: tick });
     },
-    [cycleEnabled, leftLocator],
+    [leftLocator, persistTransport],
   );
 
-  // Export as MIDI
+  const handleSetPatternLength = useCallback((ticks: number | null) => {
+    setPatternLengthOverride(ticks);
+    engineRef.current?.setPatternLengthTicks(ticks);
+  }, []);
+
+  const handleToggleSyncMode = useCallback(() => {
+    const next: SyncMode = syncMode === "internal" ? "midiClock" : "internal";
+    setSyncMode(next);
+    engineRef.current?.setSyncMode(next);
+    showNotice(
+      next === "midiClock"
+        ? "External MIDI Clock Slave enabled (listening for 0xF8/0xFA/0xFB/0xFC/SPP)"
+        : "Switched back to Internal Clock",
+    );
+  }, [syncMode, showNotice]);
+
+  const handleChangeRecordMode = useCallback((mode: RecordMode) => {
+    setRecordMode(mode);
+    engineRef.current?.setRecordMode(mode);
+  }, []);
+
+  const handleChangeCountInBars = useCallback(
+    (bars: number) => {
+      setCountInBars(bars);
+      const barTicks = songRef.current?.ticksPerMeasure || 768;
+      const ticks = Math.max(0, bars) * barTicks;
+      engineRef.current?.setCountInTicks(ticks);
+      const doc = docRef.current;
+      const cur = songRef.current?.transport;
+      if (doc && cur) {
+        doc.setTransport({ ...cur, countInTicks: ticks });
+        setDirty(true);
+      }
+    },
+    [],
+  );
+
+  const handleToggleRecord = useCallback(() => {
+    const next = !recordArmed;
+    setRecordArmed(next);
+    engineRef.current?.setRecordArmed(next);
+    if (next) {
+      engineRef.current?.initSynth();
+    }
+  }, [recordArmed]);
+
+  const handleTogglePunch = useCallback(() => {
+    const next = !punchActive;
+    setPunchActive(next);
+    engineRef.current?.setPunchActive(next);
+    if (next) engineRef.current?.initSynth();
+  }, [punchActive]);
+
+  const handleDrop = useCallback(() => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    if (engine.getState() !== "playing") {
+      // Arm & start playback for immediate recording
+      setPunchActive(true);
+      engine.setPunchActive(true);
+      engine.play();
+      return;
+    }
+    const nowPunch = engine.toggleDrop();
+    setPunchActive(nowPunch);
+    if (!nowPunch) setRecordArmed(false);
+  }, []);
+
+  const handleUndoTrack = useCallback(() => {
+    const doc = docRef.current;
+    if (!doc) return;
+    const restored = doc.undoTrack();
+    if (restored < 0) {
+      showNotice("Nothing in Notator Undo Slot 2");
+      return;
+    }
+    refreshFromDocument(activePatternRef.current);
+    showNotice(`Undo swapped track slot ${restored}`);
+  }, [refreshFromDocument, showNotice]);
+
+  // Step-Time Input (`IN` — C:0x1d1ba)
+  const handleToggleStepInput = useCallback(() => {
+    const doc = docRef.current;
+    if (!doc) return;
+    const next = !stepInputActive;
+    const cursor = engineRef.current?.getPatternTick() ?? 0;
+    doc.stepInputConfigure(next, stepInputTicks, 85, cursor);
+    setStepInputActive(next);
+    if (next) {
+      engineRef.current?.initSynth();
+      showNotice("Step-Time Input (IN) enabled — play MIDI or keys A–K (Tab = Rest)");
+    } else {
+      showNotice("Step-Time Input disabled");
+    }
+  }, [stepInputActive, stepInputTicks, showNotice]);
+
+  const handleChangeStepTicks = useCallback(
+    (ticks: number) => {
+      setStepInputTicks(ticks);
+      const doc = docRef.current;
+      if (!doc || !stepInputActive) return;
+      const cur = doc.stepInputState().cursorTick;
+      doc.stepInputConfigure(true, ticks, 85, cur);
+    },
+    [stepInputActive],
+  );
+
+  const handleStepInputRest = useCallback(() => {
+    const doc = docRef.current;
+    if (!doc || !stepInputActiveRef.current) return;
+    const nextCursor = doc.stepInputInsertRest();
+    engineRef.current?.seekTo(nextCursor);
+    tickRef.current = nextCursor;
+    showNotice(`Step Rest → tick ${nextCursor}`);
+  }, [showNotice]);
+
+  const handleSendRawMidi = useCallback(
+    (bytes: number[]): boolean => {
+      if (bytes.length === 0) return false;
+      const sentHw = midi.sendRaw(bytes);
+      if (sentHw) return true;
+      // Audible built-in GM Synth fallback for channel messages when no hardware output is attached
+      const engine = engineRef.current;
+      const status = bytes[0];
+      if (!engine || status >= 0xf0) return false;
+      const kind = status & 0xf0;
+      const ch = status & 0x0f;
+      if (kind === 0x90 && bytes.length >= 3) {
+        engine.initSynth().then(() =>
+          engine.getSynth().noteOn(ch, bytes[1], bytes[2]),
+        );
+        return true;
+      }
+      if (kind === 0x80 && bytes.length >= 2) {
+        engine.getSynth().noteOff(ch, bytes[1]);
+        return true;
+      }
+      if (kind === 0xb0 && bytes.length >= 3) {
+        engine.getSynth().controlChange(ch, bytes[1], bytes[2]);
+        return true;
+      }
+      if (kind === 0xc0 && bytes.length >= 2) {
+        engine.getSynth().programChange(ch, bytes[1]);
+        return true;
+      }
+      if (kind === 0xe0 && bytes.length >= 3) {
+        engine.getSynth().pitchWheel(ch, ((bytes[2] << 7) | bytes[1]) - 8192);
+        return true;
+      }
+      return false;
+    },
+    [midi],
+  );
+
+  // Save .SON
+  const handleSaveSon = useCallback(() => {
+    const doc = docRef.current;
+    if (!doc) return;
+    const bytes = doc.toBytes();
+    const base = (songFileName || songName || "SONG").replace(/\.son$/i, "");
+    triggerDownload(bytes, `${base}.SON`);
+    setSongBuffer(bytes.slice().buffer);
+    setDirty(false);
+    showNotice(`Saved ${base}.SON`);
+  }, [songFileName, songName, showNotice]);
+
+  // Export MIDI
   const handleExportMidi = useCallback(() => {
-    if (!song) return;
-    const midiData = exportSongToMidi(song, songName || undefined);
+    const doc = docRef.current;
+    if (!song || !doc) return;
+    const midiData = doc.exportMidi(songName || "", song.channelConfig);
     const filename = (songName || "export").replace(/\s+/g, "_") + ".mid";
     downloadMidi(midiData, filename);
   }, [song, songName]);
 
-  // Switch active pattern (from pattern list fallback)
+  const handleExportPatternMidi321 = useCallback(() => {
+    const doc = docRef.current;
+    if (!doc) return;
+    const bytes = doc.exportPatternMidi321(activePatternRef.current);
+    const base = (songName || "pattern").replace(/\s+/g, "_");
+    downloadMidi(bytes, `${base}_P${activePatternRef.current}.mid`);
+  }, [songName]);
+
+  // Global keyboard shortcuts (Notator transport + Undo + Save + QWERTY recording)
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (editingTrackIndex !== null) return;
+      const tag = (e.target as HTMLElement)?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        handleSaveSon();
+        return;
+      }
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
+        e.preventDefault();
+        handleUndoTrack();
+        return;
+      }
+
+      // Tab inserts a Step-Time Rest when Step Input (IN) is active
+      if (stepInputActive && e.key === "Tab") {
+        e.preventDefault();
+        handleStepInputRest();
+        return;
+      }
+
+      // QWERTY MIDI keyboard when Record, Punch, or Step Input (IN) is armed
+      const lower = e.key.toLowerCase();
+      if (
+        (recordArmed || punchActive || stepInputActive) &&
+        !e.metaKey &&
+        !e.ctrlKey &&
+        !e.altKey &&
+        QWERTY_MIDI[lower] !== undefined
+      ) {
+        if (e.repeat) return;
+        e.preventDefault();
+        const note = QWERTY_MIDI[lower];
+        const engine = engineRef.current;
+        if (!engine) return;
+        const curTrack = songRef.current?.tracks[selectedTrackIdxRef.current];
+        const ch = curTrack?.channel ?? 0;
+        engine.initSynth().then(() => {
+          engine.getSynth().noteOn(ch, note, 100);
+        });
+        if (stepInputActive && docRef.current) {
+          const target = resolveTrackTarget(
+            activePatternRef.current,
+            curTrack?.trackIndex ?? 0,
+          );
+          docRef.current.stepInputMidi(
+            target.pattern,
+            target.track,
+            0x90 | (ch & 0x0f),
+            note,
+            100,
+          );
+        } else {
+          engine.recordIncomingNoteOn(note, 100, ch);
+        }
+        heldQwertyNotesRef.current.set(lower, note);
+        return;
+      }
+
+      const engine = engineRef.current;
+      if (!engine || !songRef.current) return;
+
+      if (e.code === "Space") {
+        e.preventDefault();
+        if (
+          (recordArmed || punchActive) &&
+          engine.getState() === "playing"
+        ) {
+          handleDrop();
+        } else {
+          engine.cont();
+        }
+      } else if (e.key === "0" || e.code === "Numpad0") {
+        e.preventDefault();
+        engine.start();
+      } else if (e.key === "." || e.code === "NumpadDecimal") {
+        e.preventDefault();
+        engine.cont();
+      } else if (e.key === "Enter" || e.code === "NumpadEnter") {
+        e.preventDefault();
+        engine.stop(false);
+      } else if (e.key === "*" || e.code === "NumpadMultiply") {
+        e.preventDefault();
+        handleToggleRecord();
+      } else if (e.key === "/" || e.code === "NumpadDivide") {
+        e.preventDefault();
+        handleTogglePunch();
+      } else if (e.key === "[") {
+        e.preventDefault();
+        engine.stepBars(-1);
+      } else if (e.key === "]") {
+        e.preventDefault();
+        engine.stepBars(1);
+      }
+    };
+
+    const handleKeyUp = (e: KeyboardEvent) => {
+      const lower = e.key.toLowerCase();
+      const note = heldQwertyNotesRef.current.get(lower);
+      if (note === undefined) return;
+      heldQwertyNotesRef.current.delete(lower);
+      const engine = engineRef.current;
+      if (!engine) return;
+      const curTrack = songRef.current?.tracks[selectedTrackIdxRef.current];
+      const ch = curTrack?.channel ?? 0;
+      engine.getSynth().noteOff(ch, note);
+      if (stepInputActiveRef.current && docRef.current) {
+        const target = resolveTrackTarget(
+          activePatternRef.current,
+          curTrack?.trackIndex ?? 0,
+        );
+        const nextCursor = docRef.current.stepInputMidi(
+          target.pattern,
+          target.track,
+          0x80 | (ch & 0x0f),
+          note,
+          0,
+        );
+        const st = docRef.current.stepInputState();
+        if (st.heldChordCount === 0) {
+          refreshFromDocument(activePatternRef.current);
+          engine.seekTo(nextCursor);
+          tickRef.current = nextCursor;
+        }
+      } else {
+        engine.recordIncomingNoteOff(note, ch);
+      }
+    };
+
+    window.addEventListener("keydown", handleKeyDown);
+    window.addEventListener("keyup", handleKeyUp);
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+      window.removeEventListener("keyup", handleKeyUp);
+    };
+  }, [
+    editingTrackIndex,
+    recordArmed,
+    punchActive,
+    stepInputActive,
+    handleSaveSon,
+    handleUndoTrack,
+    handleDrop,
+    handleToggleRecord,
+    handleTogglePunch,
+    handleStepInputRest,
+    refreshFromDocument,
+  ]);
+
+  // Wire hardware Web MIDI input into External Clock Slave, MIDI Remote, Step-In, Live Thru & Slot-1 Recording
+  useEffect(() => {
+    const manager = getMidiManager();
+    const handleMidiIn = (...args: unknown[]) => {
+      const msg = args[0] as import("@/lib/midi/midi-manager").MidiInputMessage;
+      const engine = engineRef.current;
+      const doc = docRef.current;
+      if (!engine || !msg.data || msg.data.length === 0) return;
+
+      const status = msg.data[0];
+
+      // 1. External MIDI Clock Slave (0xF8/0xFA/0xFB/0xFC) & Song Position Pointer (0xF2)
+      if (
+        status === 0xf8 ||
+        status === 0xfa ||
+        status === 0xfb ||
+        status === 0xfc
+      ) {
+        engine.onExternalMidiRealtime(status, msg.timestamp);
+        return;
+      }
+      if (status === 0xf2 && msg.data.length >= 3) {
+        engine.onExternalMidiSpp((msg.data[2] << 7) | msg.data[1]);
+        return;
+      }
+
+      // 2. MIDI Remote Control (`hdr 0x32B bit 7`: bottom-octave transport triggers C-1..F#-1)
+      if (
+        songFlagsRef.current?.midiRemoteControl &&
+        msg.type === "note_on" &&
+        msg.note !== undefined &&
+        (msg.velocity ?? 0) > 0 &&
+        msg.note <= 6
+      ) {
+        switch (msg.note) {
+          case 0:
+            engine.stop(false);
+            return;
+          case 1:
+            void engine.start();
+            return;
+          case 2:
+            void engine.cont();
+            return;
+          case 3:
+            handleToggleRecord();
+            return;
+          case 4:
+            handleToggleCycle();
+            return;
+          case 5:
+            engine.stepBars(-1);
+            return;
+          case 6:
+            engine.stepBars(1);
+            return;
+        }
+      }
+
+      const curTrack = songRef.current?.tracks[selectedTrackIdxRef.current];
+      const target = resolveTrackTarget(
+        activePatternRef.current,
+        curTrack?.trackIndex ?? 0,
+      );
+
+      // 3. Notator Live MIDI Thru routing (3-state ThruMode + input filters)
+      if (doc && !manager.midiThruEnabled) {
+        try {
+          const res = doc.thruProcessMidi(
+            target.pattern,
+            target.track,
+            0,
+            msg.data,
+            0,
+          );
+          for (const out of res.thru) {
+            manager.sendRaw(out.bytes, out.port);
+          }
+          if (!res.recordable) return;
+        } catch {
+          // Non-fatal
+        }
+      }
+
+      // 4. Step-Time Input (`IN`)
+      if (stepInputActiveRef.current && doc && msg.data.length >= 2) {
+        const d1 = msg.data[1] ?? 0;
+        const d2 = msg.data[2] ?? 0;
+        if ((status & 0xf0) === 0x90 || (status & 0xf0) === 0x80) {
+          const nextCursor = doc.stepInputMidi(
+            target.pattern,
+            target.track,
+            status,
+            d1,
+            d2,
+          );
+          const st = doc.stepInputState();
+          if (
+            st.heldChordCount === 0 &&
+            ((status & 0xf0) === 0x80 || d2 === 0)
+          ) {
+            refreshFromDocument(activePatternRef.current);
+            engine.seekTo(nextCursor);
+            tickRef.current = nextCursor;
+          }
+          return;
+        }
+      }
+
+      // 5. Real-Time Slot-1 Recording (ALL MIDI messages: Notes, CC, PB, PC, AT, SysEx)
+      if (engine.isRecordingActive()) {
+        engine.recordIncomingMidi(msg.data);
+      }
+    };
+    manager.on("midiMessage", handleMidiIn);
+    return () => {
+      manager.off("midiMessage", handleMidiIn);
+    };
+  }, [refreshFromDocument, handleToggleRecord, handleToggleCycle]);
+
+  // ─── Pattern & Arrangement Actions ──────────────────────────────────
+
   const handlePatternChange = useCallback(
     (patternIndex: number) => {
-      if (!song || patternIndex < 0 || patternIndex >= song.patterns.length)
-        return;
-
-      // Use the engine's setCurrentPattern to properly switch without full stop/reload
+      if (!song) return;
+      const pattern = song.patterns.find((p) => p.index === patternIndex);
+      if (!pattern) return;
       engineRef.current?.setCurrentPattern(patternIndex);
-
-      // Update UI state
-      const pattern = song.patterns[patternIndex];
       setSong((prev) => {
         if (!prev) return prev;
         return {
           ...prev,
-          tracks: pattern.tracks,
+          tracks: buildPatternTracksView(
+            prev,
+            patternIndex,
+            !!songFlagsRef.current?.tracks32PerPattern,
+          ),
           totalTicks: pattern.totalTicks,
           activePatternIndex: patternIndex,
         };
       });
       setActivePatternIndex(patternIndex);
       setSelectedTrackIndex(0);
-      setMutedTracks(new Set());
-      setSoloedTracks(new Set());
       setActiveTrackIndices(new Set());
     },
     [song],
   );
 
-  // Jump to a specific arrangement entry
   const handleArrangementJump = useCallback((arrangementIndex: number) => {
-    if (!engineRef.current) return;
-    engineRef.current.jumpToArrangementEntry(arrangementIndex);
+    const engine = engineRef.current;
+    if (!engine) return;
+    if (!engine.getArrangeMode()) {
+      setArrangeMode(true);
+      docRef.current?.setArrangeMode(true);
+      engine.setArrangeMode(true);
+    }
+    engine.jumpToArrangementEntry(arrangementIndex);
   }, []);
 
-  // Track controls
-  const handleToggleMute = useCallback((index: number) => {
-    engineRef.current?.toggleMute(index);
-    setMutedTracks((prev) => {
-      const next = new Set(prev);
-      if (next.has(index)) next.delete(index);
-      else next.add(index);
-      return next;
-    });
-  }, []);
+  const findRawEntryIndex = useCallback(
+    (rowIndex: number): number => {
+      const row = songRef.current?.arrangement[rowIndex];
+      const entries = docRef.current?.arrangeEntries() ?? [];
+      if (!row) return -1;
+      const exact = entries.findIndex(
+        (e) => e.tick === row.tickPosition && e.pattern === row.patternIndex,
+      );
+      if (exact >= 0) return exact;
+      return entries.findIndex((e) => e.tick === row.tickPosition);
+    },
+    [],
+  );
 
-  const handleToggleSolo = useCallback((index: number) => {
-    engineRef.current?.toggleSolo(index);
-    setSoloedTracks((prev) => {
-      const next = new Set(prev);
-      if (next.has(index)) next.delete(index);
-      else next.add(index);
-      return next;
-    });
-  }, []);
+  const handleUpdateRowMuteMask = useCallback(
+    (rowIndex: number, muteMask: number) => {
+      const rawIdx = findRawEntryIndex(rowIndex);
+      if (rawIdx < 0) return;
+      editDocument((doc) => {
+        const list = doc.arrangeEntries();
+        const item = list[rawIdx];
+        if (item) doc.updateArrangeEntry(rawIdx, { ...item, muteMask });
+      });
+    },
+    [findRawEntryIndex, editDocument],
+  );
 
-  // Context menu trigger
+  const handleUpdateRowMuteMaskHi = useCallback(
+    (rowIndex: number, muteMaskHi: number) => {
+      const rawIdx = findRawEntryIndex(rowIndex);
+      if (rawIdx < 0) return;
+      editDocument((doc) => {
+        const list = doc.arrangeEntries();
+        const item = list[rawIdx];
+        if (item) doc.updateArrangeEntry(rawIdx, { ...item, muteMaskHi });
+      });
+    },
+    [findRawEntryIndex, editDocument],
+  );
+
+  const handleUpdateRowParams = useCallback(
+    (rowIndex: number, patch: { transpose?: number; upbeatTicks?: number }) => {
+      const rawIdx = findRawEntryIndex(rowIndex);
+      if (rawIdx < 0) return;
+      editDocument((doc) => {
+        const list = doc.arrangeEntries();
+        const item = list[rawIdx];
+        if (item) doc.updateArrangeEntry(rawIdx, { ...item, ...patch });
+      });
+    },
+    [findRawEntryIndex, editDocument],
+  );
+
+  const handleDuplicateRow = useCallback(
+    (rowIndex: number) => {
+      const row = songRef.current?.arrangement[rowIndex];
+      const rawIdx = findRawEntryIndex(rowIndex);
+      if (!row || rawIdx < 0) return;
+      editDocument((doc) => {
+        const list = doc.arrangeEntries();
+        const item = list[rawIdx];
+        if (!item) return;
+        const nextTick =
+          row.tickPosition +
+          (row.lengthTicks || (songRef.current?.ticksPerMeasure ?? 768));
+        doc.insertArrangeEntry({ ...item, tick: nextTick });
+      });
+    },
+    [findRawEntryIndex, editDocument],
+  );
+
+  const handleInsertRow = useCallback(
+    (afterRowIndex: number) => {
+      const curSong = songRef.current;
+      if (!curSong) return;
+      const refRow =
+        afterRowIndex >= 0 ? curSong.arrangement[afterRowIndex] : undefined;
+      const tick = refRow
+        ? refRow.tickPosition +
+          (refRow.lengthTicks || curSong.ticksPerMeasure || 768)
+        : 0;
+      const pat = curSong.patterns.find(
+        (p) => p.index === activePatternRef.current,
+      );
+      editDocument((doc) => {
+        doc.insertArrangeEntry({
+          pattern: activePatternRef.current || 1,
+          tick,
+          chain: 0,
+          transpose: 0,
+          muteMask: 0,
+          upbeatTicks: 0,
+          name: (pat?.name || `Pat ${activePatternRef.current || 1}`).slice(
+            0,
+            8,
+          ),
+        });
+      });
+    },
+    [editDocument],
+  );
+
+  const handleDeleteRow = useCallback(
+    (rowIndex: number) => {
+      const rawIdx = findRawEntryIndex(rowIndex);
+      if (rawIdx < 0) return;
+      editDocument((doc) => {
+        doc.deleteArrangeEntry(rawIdx);
+      });
+    },
+    [findRawEntryIndex, editDocument],
+  );
+
+  const handleReorderRow = useCallback(
+    (fromIndex: number, toIndex: number) => {
+      const fromRaw = findRawEntryIndex(fromIndex);
+      const toRaw = findRawEntryIndex(toIndex);
+      if (fromRaw < 0 || toRaw < 0 || fromRaw === toRaw) return;
+      editDocument((doc) => {
+        const entries = doc.arrangeEntries();
+        const a = entries[fromRaw];
+        const b = entries[toRaw];
+        if (!a || !b) return;
+        // Swap the two rows' positions cleanly
+        doc.updateArrangeEntry(fromRaw, { ...a, tick: b.tick });
+        const refreshed = doc.arrangeEntries();
+        const bNow = refreshed.findIndex(
+          (e, i) => i !== fromRaw && e.tick === b.tick && e.pattern === b.pattern,
+        );
+        if (bNow >= 0) {
+          doc.updateArrangeEntry(bNow, { ...b, tick: a.tick });
+        }
+      });
+    },
+    [findRawEntryIndex, editDocument],
+  );
+
+  // ─── Track Operations ───────────────────────────────────────────────
+
+  const slotOf = useCallback(
+    (index: number): number | null => song?.tracks[index]?.slot ?? null,
+    [song],
+  );
+
+  const handleToggleMute = useCallback(
+    (index: number) => {
+      const slot = slotOf(index);
+      if (slot === null) return;
+      engineRef.current?.toggleMute(slot);
+      setMutedSlots((prev) => {
+        const next = new Set(prev);
+        if (next.has(slot)) next.delete(slot);
+        else next.add(slot);
+        return next;
+      });
+    },
+    [slotOf],
+  );
+
+  const handleToggleSolo = useCallback(
+    (index: number) => {
+      const slot = slotOf(index);
+      if (slot === null) return;
+      engineRef.current?.toggleSolo(slot);
+      setSoloedSlots((prev) => {
+        const next = new Set(prev);
+        if (next.has(slot)) next.delete(slot);
+        else next.add(slot);
+        return next;
+      });
+    },
+    [slotOf],
+  );
+
+  const mutedTracks = useMemo(
+    () =>
+      new Set(
+        (song?.tracks ?? []).flatMap((t, i) =>
+          mutedSlots.has(t.slot) ? [i] : [],
+        ),
+      ),
+    [song, mutedSlots],
+  );
+  const soloedTracks = useMemo(
+    () =>
+      new Set(
+        (song?.tracks ?? []).flatMap((t, i) =>
+          soloedSlots.has(t.slot) ? [i] : [],
+        ),
+      ),
+    [song, soloedSlots],
+  );
+
+  const handleCreateTrackAtSlot = useCallback(
+    (slotIndex: number) => {
+      const doc = docRef.current;
+      if (!doc) return;
+      const target = resolveTrackTarget(activePatternRef.current, slotIndex);
+      editDocument((d) => {
+        if (d.createTrack(target.pattern, target.track)) {
+          showNotice(`Created Track ${slotIndex + 1}`);
+        }
+      });
+      const updated = doc.songData();
+      const merged = buildPatternTracksView(
+        updated,
+        activePatternRef.current,
+        !!songFlagsRef.current?.tracks32PerPattern,
+      );
+      const arrIdx = merged.findIndex((t) => t.trackIndex === slotIndex);
+      if (arrIdx >= 0) setSelectedTrackIndex(arrIdx);
+    },
+    [editDocument, showNotice],
+  );
+
+  const handleDropTrackSlot = useCallback(
+    (srcSlot: number, dstSlot: number, action: TrackDropAction) => {
+      const s = resolveTrackTarget(activePatternRef.current, srcSlot);
+      const d = resolveTrackTarget(activePatternRef.current, dstSlot);
+      editDocument((doc) => {
+        if (action === "swap") {
+          doc.swapTracks(s.pattern, s.track, d.pattern, d.track);
+          showNotice(`Swapped Track ${srcSlot + 1} ⇄ Track ${dstSlot + 1}`);
+        } else if (action === "merge") {
+          doc.mergeTracks(s.pattern, s.track, d.pattern, d.track);
+          showNotice(`Merged Track ${srcSlot + 1} → Track ${dstSlot + 1}`);
+        } else if (action === "copy") {
+          doc.copyTrack321(s.pattern, s.track, d.pattern, d.track, 1);
+          showNotice(`Copied Track ${srcSlot + 1} → Track ${dstSlot + 1}`);
+        } else if (action === "move") {
+          if (doc.copyTrack321(s.pattern, s.track, d.pattern, d.track, 0)) {
+            doc.deleteTrackWithUndo(s.pattern, s.track);
+            showNotice(`Moved Track ${srcSlot + 1} → Track ${dstSlot + 1}`);
+          }
+        }
+      });
+    },
+    [editDocument, showNotice],
+  );
+
   const handleTrackContextMenu = useCallback(
     (trackIndex: number, x: number, y: number) => {
       setContextMenu({ x, y, trackIndex });
@@ -560,35 +1779,33 @@ function PlayerContent() {
     [],
   );
 
-  const handleCloseContextMenu = useCallback(() => {
-    setContextMenu(null);
-  }, []);
-
-  // Open piano roll editor
   const handleOpenEditor = useCallback((trackIndex: number) => {
     setContextMenu(null);
     setEditingTrackIndex(trackIndex);
   }, []);
 
-  // Save edited track from piano roll
   const handleSaveEditor = useCallback(
-    (trackIndex: number, events: SonTrackEvent[]) => {
-      setSong((prev) => {
-        if (!prev) return prev;
-        const newTracks = [...prev.tracks];
-        newTracks[trackIndex] = { ...newTracks[trackIndex], events };
-        return { ...prev, tracks: newTracks };
-      });
+    (trackIndex: number, _events: SonTrackEvent[], notes: EditedNote[]) => {
+      const track = song?.tracks[trackIndex];
+      const doc = docRef.current;
+      if (track && doc) {
+        const target = resolveTrackTarget(activePatternIndex, track.trackIndex);
+        try {
+          doc.setTrackNotes(target.pattern, target.track, notes);
+          refreshFromDocument(activePatternIndex);
+        } catch (err) {
+          setError(err instanceof Error ? err.message : "Could not save track");
+        }
+      }
       setEditingTrackIndex(null);
     },
-    [],
+    [song, activePatternIndex, refreshFromDocument],
   );
 
   const handleCloseEditor = useCallback(() => {
-    // Stop any editor playback
     const engine = engineRef.current;
     if (engine && editorPlaybackState !== "stopped") {
-      engine.stop();
+      engine.stop(true);
       engine.setLoopRegion(-1, -1);
     }
     setEditorPlaybackState("stopped");
@@ -596,15 +1813,14 @@ function PlayerContent() {
     setEditorLoopEnabled(false);
     setEditorLoopStart(-1);
     setEditorLoopEnd(-1);
-    // Un-solo the track if it was soloed
     if (editorSoloed && editingTrackIndex !== null) {
-      engineRef.current?.toggleSolo(editingTrackIndex);
+      const slot = slotOf(editingTrackIndex);
+      if (slot !== null) engineRef.current?.toggleSolo(slot);
     }
     setEditorSoloed(false);
     setEditingTrackIndex(null);
-  }, [editorPlaybackState, editorSoloed, editingTrackIndex]);
+  }, [editorPlaybackState, editorSoloed, editingTrackIndex, slotOf]);
 
-  // Editor note preview (supports chord: multiple notes at once)
   const activePreviewsRef = useRef<Map<number, ReturnType<typeof setTimeout>>>(
     new Map(),
   );
@@ -615,18 +1831,14 @@ function PlayerContent() {
       if (!engine) return;
       const synth = engine.getSynth();
       engine.initSynth().then(() => {
-        const channel = song?.tracks[editingTrackIndex ?? 0]?.channel ?? 0;
-
-        // If this note is already previewing, stop it first
+        const channel =
+          song?.tracks[editingTrackIndex ?? selectedTrackIndex]?.channel ?? 0;
         const existingTimer = activePreviewsRef.current.get(note);
         if (existingTimer) {
           clearTimeout(existingTimer);
           synth.noteOff(channel, note);
         }
-
         synth.noteOn(channel, note, velocity);
-
-        // Auto-stop after 250ms
         const timer = setTimeout(() => {
           synth.noteOff(channel, note);
           activePreviewsRef.current.delete(note);
@@ -634,252 +1846,606 @@ function PlayerContent() {
         activePreviewsRef.current.set(note, timer);
       });
     },
-    [song, editingTrackIndex],
+    [song, editingTrackIndex, selectedTrackIndex],
   );
 
   // Wire MIDI input to piano roll note preview
   useEffect(() => {
     if (editingTrackIndex === null) return;
-
     const manager = getMidiManager();
     const handleMidiInput = (...args: unknown[]) => {
       const msg = args[0] as import("@/lib/midi/midi-manager").MidiInputMessage;
       if (
         msg.type === "note_on" &&
         msg.note !== undefined &&
-        msg.velocity !== undefined
+        msg.velocity !== undefined &&
+        msg.velocity > 0
       ) {
         handlePreviewNote(msg.note, msg.velocity);
       }
     };
-
     manager.on("midiMessage", handleMidiInput);
     return () => {
       manager.off("midiMessage", handleMidiInput);
     };
   }, [editingTrackIndex, handlePreviewNote]);
 
-  // Editor playback controls
-  const handleEditorPlay = useCallback(() => {
-    engineRef.current?.play();
-    setEditorPlaybackState("playing");
-  }, []);
+  const handleExportTrackMidi = useCallback(
+    (trackIndex: number) => {
+      const doc = docRef.current;
+      const track = song?.tracks[trackIndex];
+      if (!song || !doc || !track) return;
+      const trackLabel = track.name || `Track ${trackIndex + 1}`;
+      const target = resolveTrackTarget(activePatternIndex, track.trackIndex);
+      const midiData = doc.exportTrackMidi(
+        target.pattern,
+        target.track,
+        songName || "",
+      );
+      if (midiData.length === 0) {
+        setError("This track plays nothing, so there is nothing to export");
+        return;
+      }
+      const filename = `${(songName || "export").replace(/\s+/g, "_")}_${trackLabel.replace(/\s+/g, "_")}.mid`;
+      downloadMidi(midiData, filename);
+    },
+    [song, songName, activePatternIndex],
+  );
 
-  const handleEditorPause = useCallback(() => {
-    engineRef.current?.pause();
-    setEditorPlaybackState("paused");
-  }, []);
-
-  const handleEditorStop = useCallback(() => {
-    engineRef.current?.stop();
-    setEditorPlaybackState("stopped");
-    setEditorCurrentTick(0);
-  }, []);
-
-  const handleEditorSeek = useCallback((tick: number) => {
-    engineRef.current?.seekTo(tick);
-    // Set tickRef AFTER seekTo — seekTo clamps to pattern length via
-    // onPositionChange, but the piano roll may display a wider range.
-    // This prevents the rAF loop from snapping the cursor back.
-    tickRef.current = tick;
-    setEditorCurrentTick(tick);
-  }, []);
-
-  const handleEditorToggleLoop = useCallback(() => {
-    setEditorLoopEnabled((prev) => {
-      const next = !prev;
-      engineRef.current?.setLoop(next);
-      return next;
-    });
-  }, []);
-
-  const handleEditorSetLoopRegion = useCallback(
-    (start: number, end: number) => {
-      setEditorLoopStart(start);
-      setEditorLoopEnd(end);
-      engineRef.current?.setLoopRegion(start, end);
+  const handleSaveSeq = useCallback(
+    (trackIndex?: number) => {
+      const doc = docRef.current;
+      const idx = trackIndex ?? selectedTrackIdxRef.current;
+      const track = songRef.current?.tracks[idx];
+      if (!doc || !track) return;
+      const target = resolveTrackTarget(activePatternRef.current, track.trackIndex);
+      const bytes = doc.saveSeq(target.pattern, target.track);
+      const label = (track.name || `T${track.trackIndex + 1}`).replace(
+        /\s+/g,
+        "_",
+      );
+      triggerDownload(bytes, `${label}.SEQ`);
     },
     [],
   );
 
-  const handleEditorToggleSolo = useCallback(() => {
-    if (editingTrackIndex === null) return;
-    engineRef.current?.toggleSolo(editingTrackIndex);
-    setEditorSoloed((prev) => !prev);
-  }, [editingTrackIndex]);
-
-  // Export single track as MIDI
-  const handleExportTrackMidi = useCallback(
-    (trackIndex: number) => {
-      if (!song) return;
-      const track = song.tracks[trackIndex];
-      const trackLabel = track?.name || `Track ${trackIndex + 1}`;
-      const midiData = exportTrackToMidi(
-        song,
-        trackIndex,
-        songName || undefined,
+  const handleUpgradeSon = useCallback(() => {
+    editDocument((doc) => {
+      const report = doc.upgradeTo321();
+      showNotice(
+        report.changed
+          ? `Upgraded to 3.21 (${report.steps.join(", ")})`
+          : "Song is already in Notator SL 3.21 format",
       );
-      const filename = `${(songName || "export").replace(/\s+/g, "_")}_${trackLabel.replace(/\s+/g, "_")}.mid`;
-      downloadMidi(midiData, filename);
-    },
-    [song, songName],
-  );
+    });
+  }, [editDocument, showNotice]);
 
-  // Copy track to clipboard
   const handleCopyTrack = useCallback(
     (trackIndex: number) => {
-      if (!song) return;
-      const track = song.tracks[trackIndex];
-      if (track) setTrackClipboard({ ...track, events: [...track.events] });
+      const track = song?.tracks[trackIndex];
+      const doc = docRef.current;
+      if (!track || !doc) return;
+      const target = resolveTrackTarget(activePatternIndex, track.trackIndex);
+      setTrackClipboard(
+        doc.copyTrackToClipboard(target.pattern, target.track),
+      );
+      showNotice(`Copied Track ${track.trackIndex + 1} to clipboard`);
     },
-    [song],
+    [song, activePatternIndex, showNotice],
   );
 
-  // Paste clipboard track onto target
   const handlePasteTrack = useCallback(
     (trackIndex: number) => {
-      if (!song || !trackClipboard) return;
-      setSong((prev) => {
-        if (!prev) return prev;
-        const newTracks = [...prev.tracks];
-        newTracks[trackIndex] = {
-          ...trackClipboard,
-          events: [...trackClipboard.events],
-        };
-        return { ...prev, tracks: newTracks };
+      const track = song?.tracks[trackIndex];
+      if (!track || !trackClipboard) return;
+      const target = resolveTrackTarget(activePatternIndex, track.trackIndex);
+      editDocument((doc) => {
+        doc.pasteTrack(target.pattern, target.track);
       });
     },
-    [song, trackClipboard],
+    [song, trackClipboard, activePatternIndex, editDocument],
   );
 
-  // Delete track
   const handleDeleteTrack = useCallback(
     (trackIndex: number) => {
-      if (!song || song.tracks.length <= 1) return;
-      setSong((prev) => {
-        if (!prev) return prev;
-        const newTracks = prev.tracks.filter((_, i) => i !== trackIndex);
-        return { ...prev, tracks: newTracks };
+      const track = song?.tracks[trackIndex];
+      if (!song || !track) return;
+      const target = resolveTrackTarget(activePatternIndex, track.trackIndex);
+      editDocument((doc) => {
+        doc.deleteTrackWithUndo(target.pattern, target.track);
       });
+      showNotice(`Deleted Track ${track.trackIndex + 1} (UNDO available)`);
       if (selectedTrackIndex >= song.tracks.length - 1) {
         setSelectedTrackIndex(Math.max(0, song.tracks.length - 2));
       }
     },
-    [song, selectedTrackIndex],
+    [song, selectedTrackIndex, activePatternIndex, editDocument, showNotice],
   );
 
-  // Cut track (copy + delete)
   const handleCutTrack = useCallback(
     (trackIndex: number) => {
-      if (!song) return;
-      const track = song.tracks[trackIndex];
-      if (track) setTrackClipboard({ ...track, events: [...track.events] });
+      handleCopyTrack(trackIndex);
       handleDeleteTrack(trackIndex);
     },
-    [song, handleDeleteTrack],
+    [handleCopyTrack, handleDeleteTrack],
   );
 
-  // Duplicate track (insert copy below with " 2" suffix)
   const handleDuplicateTrack = useCallback(
     (trackIndex: number) => {
-      if (!song) return;
-      const track = song.tracks[trackIndex];
+      const track = song?.tracks[trackIndex];
       if (!track) return;
-
-      // Determine suffix number
-      const baseName = track.name || `Track ${trackIndex + 1}`;
-      const match = baseName.match(/^(.+?)\s+(\d+)$/);
-      let newName: string;
-      if (match) {
-        newName = `${match[1]} ${parseInt(match[2]) + 1}`;
-      } else {
-        newName = `${baseName} 2`;
-      }
-
-      const duplicate: Track = {
-        ...track,
-        name: newName,
-        events: [...track.events],
-      };
-
-      setSong((prev) => {
-        if (!prev) return prev;
-        const newTracks = [...prev.tracks];
-        newTracks.splice(trackIndex + 1, 0, duplicate);
-        return { ...prev, tracks: newTracks };
+      const target = resolveTrackTarget(activePatternIndex, track.trackIndex);
+      editDocument((doc) => {
+        const copy = doc.copyTrackToPattern(
+          target.pattern,
+          target.track,
+          target.pattern,
+        );
+        if (copy < 0)
+          setError(`Pattern ${target.pattern} has no free track`);
       });
     },
-    [song],
+    [song, activePatternIndex, editDocument],
   );
 
-  // Rename track (8 char max enforced by TrackList)
+  const handleParamsChange = useCallback(
+    (trackIndex: number, params: TrackParams) => {
+      const track = song?.tracks[trackIndex];
+      if (!track) return;
+      const target = resolveTrackTarget(activePatternIndex, track.trackIndex);
+      editDocument((doc) =>
+        doc.setTrackParams(target.pattern, target.track, params),
+      );
+    },
+    [song, activePatternIndex, editDocument],
+  );
+
+  const handleLoopChange = useCallback(
+    (trackIndex: number, beats: number) => {
+      const track = song?.tracks[trackIndex];
+      if (!track) return;
+      const target = resolveTrackTarget(activePatternIndex, track.trackIndex);
+      editDocument((doc) => {
+        doc.setTrackLoop(target.pattern, target.track, beats);
+      });
+    },
+    [song, activePatternIndex, editDocument],
+  );
+
+  const handleOpenEventList = useCallback(
+    (trackIndex: number) => {
+      const track = song?.tracks[trackIndex];
+      const doc = docRef.current;
+      if (!track || !doc) return;
+      const target = resolveTrackTarget(activePatternIndex, track.trackIndex);
+      setEventList({
+        track: track.trackIndex,
+        name: track.name || `Track ${track.trackIndex + 1}`,
+        events: doc.eventList(target.pattern, target.track),
+      });
+    },
+    [song, activePatternIndex],
+  );
+
+  const editEvents = useCallback(
+    (edit: (doc: SonDocument, pattern: number, track: number) => void) => {
+      if (!eventList) return;
+      const target = resolveTrackTarget(activePatternIndex, eventList.track);
+      editDocument((doc) => edit(doc, target.pattern, target.track));
+      const doc = docRef.current;
+      if (doc) {
+        setEventList({
+          ...eventList,
+          events: doc.eventList(target.pattern, target.track),
+        });
+      }
+    },
+    [eventList, activePatternIndex, editDocument],
+  );
+
+  const editArrangement = useCallback(
+    (edit: (doc: SonDocument) => void) => {
+      editDocument(edit);
+      if (docRef.current) setArrangeEntries(docRef.current.arrangeEntries());
+    },
+    [editDocument],
+  );
+
   const handleRenameTrack = useCallback(
     (trackIndex: number, newName: string) => {
-      setSong((prev) => {
-        if (!prev) return prev;
-        const newTracks = [...prev.tracks];
-        newTracks[trackIndex] = { ...newTracks[trackIndex], name: newName };
-        return { ...prev, tracks: newTracks };
-      });
+      const track = song?.tracks[trackIndex];
+      const doc = docRef.current;
+      if (!track || !doc) return;
+      const target = resolveTrackTarget(activePatternIndex, track.trackIndex);
+      doc.renameTrack(target.pattern, target.track, newName);
+      refreshFromDocument(activePatternIndex);
     },
-    [],
+    [song, activePatternIndex, refreshFromDocument],
   );
 
-  // Move track to another pattern
+  const handleRenamePatternInline = useCallback(
+    (patternIndex: number, name: string) => {
+      editDocument((doc) => {
+        if (!doc.renamePattern(patternIndex, name.slice(0, 8))) {
+          setError("This song has no setup block to hold pattern names");
+        }
+      });
+    },
+    [editDocument],
+  );
+
   const handleMoveToPattern = useCallback(
     (trackIndex: number, targetPatternIndex: number) => {
       if (!song) return;
       const track = song.tracks[trackIndex];
-      if (!track) return;
-
-      setSong((prev) => {
-        if (!prev) return prev;
-        // Remove from current tracks
-        const newTracks = prev.tracks.filter((_, i) => i !== trackIndex);
-        // Add to target pattern
-        const newPatterns = prev.patterns.map((pat, i) => {
-          if (i === targetPatternIndex) {
-            return {
-              ...pat,
-              tracks: [...pat.tracks, { ...track, events: [...track.events] }],
-            };
-          }
-          if (i === activePatternIndex) {
-            return {
-              ...pat,
-              tracks: newTracks,
-            };
-          }
-          return pat;
-        });
-        return {
-          ...prev,
-          tracks: newTracks,
-          patterns: newPatterns,
-        };
-      });
-
-      // Adjust selected track index if needed
+      const doc = docRef.current;
+      if (!track || !doc) return;
+      const target = resolveTrackTarget(activePatternIndex, track.trackIndex);
+      const moved = doc.moveTrackToPattern(
+        target.pattern,
+        target.track,
+        targetPatternIndex,
+      );
+      if (moved < 0) {
+        setError(`Pattern ${targetPatternIndex} has no free track`);
+        return;
+      }
+      refreshFromDocument(activePatternIndex);
       if (selectedTrackIndex >= song.tracks.length - 1) {
         setSelectedTrackIndex(Math.max(0, song.tracks.length - 2));
       }
     },
-    [song, activePatternIndex, selectedTrackIndex],
+    [song, activePatternIndex, selectedTrackIndex, refreshFromDocument],
   );
 
-  // Get selected track info
+  // Unified track function runner (Functions + Quantize + Context Menu)
+  const runTrackFunction = useCallback(
+    (kind: TrackFunction, overrideTrackIdx?: number) => {
+      if (
+        kind === "cut-and-move-pattern" ||
+        kind === "insert-and-move-pattern"
+      ) {
+        editDocument((doc) => {
+          doc.trackFunction(activePatternRef.current, 0, kind);
+        });
+        return;
+      }
+      const idx = overrideTrackIdx ?? selectedTrackIdxRef.current;
+      const track = songRef.current?.tracks[idx];
+      if (!track) {
+        setError("Select a track first");
+        return;
+      }
+      const target = resolveTrackTarget(
+        activePatternRef.current,
+        track.trackIndex,
+      );
+      const pattern = target.pattern;
+      const slot = target.track;
+      const displayTrackNum = track.trackIndex + 1;
+
+      if (kind === "normalize") {
+        editDocument((doc) => {
+          if (doc.normalizeTrack(pattern, slot)) {
+            showNotice(`Normalized Track ${displayTrackNum} (Do Quantize)`);
+          }
+        });
+        return;
+      }
+      if (kind === "extract-one-line") {
+        editDocument((doc) => {
+          const dst = doc.extractOneLine(pattern, slot, false);
+          showNotice(
+            dst >= 0
+              ? `Extracted voice line into slot ${dst}`
+              : "No polyphonic voice line to extract",
+          );
+        });
+        return;
+      }
+      if (kind === "extract-all-lines") {
+        editDocument((doc) => {
+          const slots = doc.extractAllLines(pattern, slot, false);
+          showNotice(`Extracted ${slots.length} voice line(s)`);
+        });
+        return;
+      }
+      if (kind === "lines-to-channels") {
+        editDocument((doc) => {
+          if (doc.linesToChannels(pattern, slot, false)) {
+            showNotice(`Assigned polyphonic lines to channels on Track ${displayTrackNum}`);
+          }
+        });
+        return;
+      }
+
+      const simple = [
+        "double-speed",
+        "half-speed",
+        "force-legato",
+        "cut-inside-locators",
+        "cut-outside-locators",
+        "reverse-inside-locators",
+        "mixdown",
+        "check-duplicated",
+      ];
+      if (simple.includes(kind)) {
+        editDocument((doc) => {
+          doc.trackFunction(pattern, slot, kind);
+        });
+        return;
+      }
+      if (kind === "delete-short-notes") {
+        setPromptRequest({
+          title: "Delete Short Notes",
+          message:
+            "Remove notes shorter than this duration in ticks (192 = quarter note, 48 = sixteenth).",
+          fields: [
+            {
+              key: "ticks",
+              label: "Minimum Length (ticks)",
+              type: "number",
+              defaultValue: "12",
+              min: 1,
+              max: 7680,
+            },
+          ],
+          confirmLabel: "Delete Notes",
+          onConfirm: ({ ticks }) => {
+            const val = Number(ticks);
+            if (!Number.isFinite(val) || val < 1) return;
+            editDocument((doc) => {
+              doc.trackFunction(pattern, slot, kind, Math.round(val));
+            });
+          },
+        });
+        return;
+      }
+      if (kind === "delete-keep-events" || kind === "transform") {
+        setPromptRequest({
+          title:
+            kind === "transform" ? "Transform Track" : "Delete / Keep Events",
+          message: "Select which Transform Set (1–11) stored in the song to run.",
+          fields: [
+            {
+              key: "setNum",
+              label: "Transform Set (1–11)",
+              type: "number",
+              defaultValue: "1",
+              min: 1,
+              max: 11,
+            },
+          ],
+          confirmLabel: "Apply",
+          onConfirm: ({ setNum }) => {
+            const n = Number(setNum);
+            if (!Number.isInteger(n) || n < 1 || n > 11) return;
+            editDocument((doc) => {
+              doc.trackFunction(pattern, slot, kind, n - 1);
+            });
+          },
+        });
+        return;
+      }
+      if (kind === "extract-channel") {
+        setPromptRequest({
+          title: "Extract One MIDI Channel",
+          message:
+            "Move all events on a MIDI channel into an empty track slot in this pattern.",
+          fields: [
+            {
+              key: "ch",
+              label: "MIDI Channel (1–16)",
+              type: "number",
+              defaultValue: "1",
+              min: 1,
+              max: 16,
+            },
+            {
+              key: "dst",
+              label: "Destination Empty Track (1–16)",
+              type: "number",
+              defaultValue: "16",
+              min: 1,
+              max: 16,
+            },
+          ],
+          confirmLabel: "Extract",
+          onConfirm: ({ ch: chStr, dst: dstStr }) => {
+            const ch = Number(chStr);
+            const dst = Number(dstStr);
+            if (
+              !Number.isInteger(ch) ||
+              ch < 1 ||
+              ch > 16 ||
+              !Number.isInteger(dst) ||
+              dst < 1 ||
+              dst > 16
+            )
+              return;
+            editDocument((doc) => {
+              doc.trackFunction(pattern, slot, kind, ((dst - 1) << 8) | ch);
+            });
+          },
+        });
+        return;
+      }
+      if (kind === "demix-channels") {
+        setPromptRequest({
+          title: "Demix All MIDI Channels",
+          message:
+            "Channel n moves to Track n of this pattern.\nHow should occupied track slots be handled?",
+          confirmLabel: "Skip Occupied",
+          secondaryLabel: "Stop on Occupied",
+          onConfirm: () => {
+            editDocument((doc) => {
+              doc.trackFunction(pattern, slot, kind, 1);
+            });
+          },
+          onSecondary: () => {
+            editDocument((doc) => {
+              doc.trackFunction(pattern, slot, kind, 0);
+            });
+          },
+        });
+        return;
+      }
+      if (kind === "overlap-correction") {
+        setPromptRequest({
+          title: "Overlap Correction",
+          message:
+            "What should happen to notes that start at the exact same tick as the previous note of the same pitch?",
+          confirmLabel: "Delete Duplicates",
+          secondaryLabel: "Keep Both",
+          onConfirm: () => {
+            editDocument((doc) => {
+              doc.trackFunction(pattern, slot, kind, 1);
+            });
+          },
+          onSecondary: () => {
+            editDocument((doc) => {
+              doc.trackFunction(pattern, slot, kind, 0);
+            });
+          },
+        });
+        return;
+      }
+      if (kind === "dynamic") {
+        const g = track.params.groove;
+        const groove = g > 127 ? g - 256 : g;
+        if (groove < 1 || groove > 16) {
+          setError("Dynamic needs a user groove (1-16) on the track");
+          return;
+        }
+        editDocument((doc) => {
+          doc.dynamicTrack(pattern, slot, groove);
+        });
+        return;
+      }
+      const ops = [
+        "length-quantize",
+        "length-quantize-min",
+        "length-min",
+        "length-max",
+        "length-fixed",
+        "length-add",
+        "length-subtract",
+      ];
+      setPromptRequest({
+        title: kind === "humanize" ? "Humanize Track" : "Adjust Note Length",
+        message:
+          kind === "humanize"
+            ? "Randomize note timing up to ±amount/2 ticks (1–100)."
+            : "Duration in view ticks (192 = quarter note, 96 = eighth, 48 = sixteenth).",
+        fields: [
+          {
+            key: "ticks",
+            label: kind === "humanize" ? "Amount (ticks)" : "Length (ticks)",
+            type: "number",
+            defaultValue: kind === "humanize" ? "12" : "48",
+            min: 1,
+            max: kind === "humanize" ? 100 : 7680,
+          },
+        ],
+        confirmLabel: "Apply",
+        onConfirm: ({ ticks: ticksStr }) => {
+          const ticks = Number(ticksStr);
+          if (!Number.isFinite(ticks) || ticks < 1) return;
+          editDocument((doc) => {
+            if (kind === "humanize") {
+              doc.humanizeTrack(pattern, slot, ticks);
+            } else {
+              doc.lengthTrack(
+                pattern,
+                slot,
+                ops.indexOf(kind),
+                Math.round(ticks),
+              );
+            }
+          });
+        },
+      });
+    },
+    [editDocument, showNotice],
+  );
+
+  // Selected track summary
   const selectedTrack: Track | null = song?.tracks[selectedTrackIndex] ?? null;
+  const selectedTrackTarget = resolveTrackTarget(
+    activePatternIndex,
+    selectedTrack?.trackIndex ?? 0,
+  );
+
+  // Batch `.SON` Staff Style + SUP16.RSC Single-Note Attributes & PrintPageLayout for the SVG Score Engraver
+  const { trackMetaBySlot, printLayout } = useMemo(() => {
+    const doc = docRef.current;
+    const map: Record<number, TrackScoreMetadata> = {};
+    let layout: PrintPageLayout | null = null;
+    if (doc && song) {
+      for (const tr of song.tracks) {
+        const tgt = resolveTrackTarget(activePatternIndex, tr.trackIndex);
+        try {
+          map[tr.trackIndex] = doc.trackScoreMetadata(tgt.pattern, tgt.track);
+        } catch {
+          // Non-fatal
+        }
+      }
+      try {
+        layout = doc.printPageLayout();
+      } catch {
+        layout = null;
+      }
+    }
+    return { trackMetaBySlot: map, printLayout: layout };
+  }, [song, activePatternIndex]);
   const noteOns =
     selectedTrack?.events.filter((e) => e.type === "note_on") ?? [];
-  const noteOffs =
-    selectedTrack?.events.filter((e) => e.type === "note_off") ?? [];
   const notes = noteOns.map((e) => (e as { note: number }).note);
   const minNote = notes.length ? Math.min(...notes) : 0;
   const maxNote = notes.length ? Math.max(...notes) : 0;
 
-  // ═══════════════════════════════════════════════════════════════
-  // Loading file from query param
-  // ═══════════════════════════════════════════════════════════════
+  // Total song ticks (entire arrangement span in Arrange mode, active pattern in Pattern mode)
+  const songTotalTicks = useMemo(() => {
+    if (!song) return 0;
+    if (arrangeMode && song.arrangement.length > 0) {
+      const last = song.arrangement[song.arrangement.length - 1];
+      return last.tickPosition + (last.lengthTicks || song.ticksPerMeasure);
+    }
+    return patternLengthOverride !== null && patternLengthOverride > 0
+      ? patternLengthOverride
+      : song.totalTicks;
+  }, [song, arrangeMode, patternLengthOverride]);
+
+  // Active score span & Arrange row transpose so looped/extended Arrange rows match playback 1:1
+  const { scoreTotalTicks, activeArrangeTranspose } = useMemo(() => {
+    if (!song) return { scoreTotalTicks: 0, activeArrangeTranspose: 0 };
+    if (arrangeMode && song.arrangement.length > 0) {
+      const row = song.arrangement[currentArrangementIndex];
+      const leadChain = row?.chains?.find(
+        (c) => c.pattern === activePatternIndex,
+      );
+      const rowSpan = row
+        ? Math.max(0, leadChain?.offsetTicks ?? 0) +
+          (row.lengthTicks || song.ticksPerMeasure)
+        : 0;
+      return {
+        scoreTotalTicks: Math.max(song.totalTicks, rowSpan),
+        activeArrangeTranspose: leadChain?.transpose ?? 0,
+      };
+    }
+    const patLen =
+      patternLengthOverride !== null && patternLengthOverride > 0
+        ? patternLengthOverride
+        : song.totalTicks;
+    return { scoreTotalTicks: patLen, activeArrangeTranspose: 0 };
+  }, [
+    song,
+    arrangeMode,
+    currentArrangementIndex,
+    activePatternIndex,
+    patternLengthOverride,
+  ]);
+
   if (loadingFile) {
     return (
       <div className="flex min-h-screen flex-col items-center justify-center bg-notator-bg-deep">
@@ -892,12 +2458,11 @@ function PlayerContent() {
   }
 
   // ═══════════════════════════════════════════════════════════════
-  // Loading state — show file upload
+  // Empty / Load Song Landing View
   // ═══════════════════════════════════════════════════════════════
   if (!song) {
     return (
       <div className="flex min-h-screen flex-col bg-notator-bg-deep">
-        {/* Hidden file input for File > Load menu item */}
         <input
           ref={fileInputRef}
           type="file"
@@ -907,20 +2472,28 @@ function PlayerContent() {
         />
         <TransportBar
           state={playbackState}
-          currentTick={0}
+          songTick={0}
           totalTicks={0}
           tempo={tempo}
           songName=""
-          ticksPerMeasure={768}
+          arrangeMode={false}
           loopEnabled={loopEnabled}
-          onPlay={handlePlay}
-          onPause={handlePause}
+          cycleEnabled={false}
+          autodropEnabled={false}
+          clickEnabled={false}
+          hasSong={false}
+          onStart={handleStart}
+          onCont={handleCont}
           onStop={handleStop}
           onTempoChange={handleTempoChange}
+          onToggleArrangeMode={handleToggleArrangeMode}
           onToggleLoop={handleToggleLoop}
+          onToggleCycle={handleToggleCycle}
+          onToggleAutodrop={handleToggleAutodrop}
+          onToggleClick={handleToggleClick}
+          onNewSong={handleNewSong}
           onLoadFileClick={handleLoadFileClick}
           onDemoLoad={handleDemoLoad}
-          onExportMidi={undefined}
           midiThruEnabled={midi.midiThruEnabled}
           midiOutputName={
             midi.selectedOutputId
@@ -935,22 +2508,34 @@ function PlayerContent() {
         <main className="mx-auto w-full max-w-3xl flex-1 px-4 py-8">
           <div className="space-y-8">
             <div>
-              <h1 className="mb-2 text-2xl font-bold text-notator-text">
-                Load a Song
-              </h1>
+              <div className="mb-2 flex items-center justify-between">
+                <h1 className="text-2xl font-bold text-notator-text">
+                  Notator SL 3.21 Web
+                </h1>
+                <button
+                  type="button"
+                  onClick={handleNewSong}
+                  className="notator-btn rounded border-notator-accent bg-notator-accent/15 px-3 py-1.5 text-xs text-notator-accent hover:bg-notator-accent hover:text-white"
+                  id="landing-new-song-btn"
+                >
+                  + New Blank Song
+                </button>
+              </div>
               <p className="mb-6 text-notator-text-muted">
-                Open a Notator SL / Creator .SON file to begin playback
+                Open a C-Lab Notator SL / Creator .SON file or start a fresh
+                3.21 song
               </p>
               <FileDropZone onFileLoad={handleFileLoad} />
             </div>
             <div>
               <h2 className="mb-4 text-sm font-semibold uppercase tracking-wider text-notator-text-dim">
-                Or try a demo
+                Original Atari ST Demo Songs
               </h2>
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
                 {DEMO_FILES.map(({ name, path, desc }) => (
                   <button
                     key={name}
+                    type="button"
                     onClick={() => handleDemoLoad(path, name)}
                     className="group rounded-lg border border-notator-border bg-notator-surface p-4 text-left transition-all hover:border-notator-accent/50 hover:bg-notator-surface-hover"
                     id={`demo-${name.replace(/\./g, "-")}`}
@@ -970,21 +2555,25 @@ function PlayerContent() {
             )}
           </div>
         </main>
+        {showMidiSettings && (
+          <MidiSettingsPanel
+            midi={midi}
+            onClose={() => setShowMidiSettings(false)}
+          />
+        )}
       </div>
     );
   }
 
   // ═══════════════════════════════════════════════════════════════
-  // Main 3-panel layout (like the original Notator SL)
-  //
-  //  ┌─────────────┬────────────────────────┬──────────────┐
-  //  │  ARRANGE    │  16-TRACK GRID         │  TRACK INFO  │
-  //  │  (patterns) │  (name, status, ch)    │  (details)   │
-  //  └─────────────┴────────────────────────┴──────────────┘
+  // Main 4-Column Authentic Notator SL 3.21 Workstation
+  //  Col 1: Arrange / Pattern + MUTE strip + Pattern LENGTH/POS
+  //  Col 2: 16-Track Grid (drag-and-drop, context menu, LEDs)
+  //  Col 3: Track Params + SCORE / EDIT / DO QUANT / MUTE / SOLO
+  //  Col 4: Locators, AUTODROP/CYCLE, DROP/UNDO, PUNCH/REC, STOP/START/CONT
   // ═══════════════════════════════════════════════════════════════
   return (
-    <div className="flex min-h-screen flex-col bg-notator-bg-deep">
-      {/* Hidden file input for File > Load menu item */}
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-notator-bg-deep">
       <input
         ref={fileInputRef}
         type="file"
@@ -992,23 +2581,99 @@ function PlayerContent() {
         className="hidden"
         onChange={handleFileInputChange}
       />
-      {/* Transport Bar (top) */}
+      <input
+        ref={auxFileInputRef}
+        type="file"
+        className="hidden"
+        onChange={handleAuxFileChange}
+      />
+
+      {/* Top GEM Menu Bar + Authentic LCD Status & Transport Strip */}
       <TransportBar
         state={playbackState}
-        currentTick={currentTick}
-        totalTicks={song.totalTicks}
+        songTick={songTick}
+        signatures={song.signatures}
+        timeSignature={song.timeSignature}
+        tempoMap={song.tempoMap}
+        baseTempo={song.tempo}
+        totalTicks={songTotalTicks}
         tempo={tempo}
-        songName={songName}
-        ticksPerMeasure={song.ticksPerMeasure}
+        songName={dirty ? `${songName} *` : songName}
+        fileTickScale={song.fileTickScale}
+        smpteFps={smpteFps}
+        arrangeMode={arrangeMode}
         loopEnabled={loopEnabled}
-        onPlay={handlePlay}
-        onPause={handlePause}
+        cycleEnabled={cycleEnabled}
+        autodropEnabled={autodropEnabled}
+        clickEnabled={clickEnabled}
+        recordingActive={recordingActive}
+        recordArmed={recordArmed}
+        hasUndo={(song.undoSlot ?? 0) > 0}
+        hasNotepad={hasNotepad}
+        songFlags={songFlags}
+        hasSong
+        onStart={handleStart}
+        onCont={handleCont}
         onStop={handleStop}
         onTempoChange={handleTempoChange}
+        onToggleArrangeMode={handleToggleArrangeMode}
         onToggleLoop={handleToggleLoop}
+        onToggleCycle={handleToggleCycle}
+        onToggleAutodrop={handleToggleAutodrop}
+        onToggleClick={handleToggleClick}
+        onUndoTrack={handleUndoTrack}
+        onNewSong={handleNewSong}
         onLoadFileClick={handleLoadFileClick}
         onDemoLoad={handleDemoLoad}
+        onSaveSon={handleSaveSon}
+        onUpgradeSon={handleUpgradeSon}
+        onImportMidi={() => triggerAuxImport("mid", ".mid,.MID,.midi")}
         onExportMidi={handleExportMidi}
+        onExportPatternMidi321={handleExportPatternMidi321}
+        onLoadArr={() => triggerAuxImport("arr", ".arr,.ARR")}
+        onSaveArr={() => {
+          if (!docRef.current) return;
+          triggerDownload(
+            docRef.current.saveArr(),
+            `${(songName || "SONG").replace(/\s+/g, "_")}.ARR`,
+          );
+        }}
+        onLoadPat={() => triggerAuxImport("pat", ".pat,.PAT")}
+        onSavePat={() => {
+          if (!docRef.current) return;
+          triggerDownload(
+            docRef.current.savePat(activePatternIndex),
+            `${(songName || "SONG").replace(/\s+/g, "_")}_P${activePatternIndex}.PAT`,
+          );
+        }}
+        onLoadSeq={() => triggerAuxImport("seq", ".seq,.SEQ")}
+        onSaveSeq={() => handleSaveSeq()}
+        onNewPattern={() => {
+          setPromptRequest({
+            title: "Clear Pattern",
+            message: `Clear all tracks in Pattern ${activePatternIndex}?`,
+            confirmLabel: "Clear Pattern",
+            danger: true,
+            onConfirm: () => {
+              editDocument((doc) => {
+                doc.newPattern(activePatternIndex, false);
+              });
+            },
+          });
+        }}
+        onNewArrange={() => {
+          setPromptRequest({
+            title: "Clear Arrangement",
+            message: "Remove all entries from the song's Arrangement list?",
+            confirmLabel: "Clear Arrange",
+            danger: true,
+            onConfirm: () => {
+              editDocument((doc) => {
+                doc.newArrange();
+              });
+            },
+          });
+        }}
         midiThruEnabled={midi.midiThruEnabled}
         midiOutputName={
           midi.selectedOutputId
@@ -1019,280 +2684,334 @@ function PlayerContent() {
         onToggleMidiThru={midi.toggleMidiThru}
         onMidiPanic={midi.panic}
         onOpenMidiSettings={() => setShowMidiSettings(true)}
+        onOpenChannelMap={() => setShowChannelMap(true)}
+        onOpenScoreEditor={() => setShowScoreEditor(true)}
+        onOpenPianoRoll={() => handleOpenEditor(selectedTrackIndex)}
+        onOpenEventList={() => handleOpenEventList(selectedTrackIndex)}
+        onOpenArrangement={() =>
+          setArrangeEntries(docRef.current?.arrangeEntries() ?? [])
+        }
+        onOpenSongSettings={() => setShowSongSettings(true)}
+        onOpenProcessData={(tab) => setProcessDialog(tab ?? "data")}
+        onOpenNotepad={() => setShowNotepad(true)}
+        onOpenFittime={() => setShowFittime(true)}
+        onOpenMaps={(tab) => setMapsDialog(tab ?? "universal")}
+        onOpenCopyTools={(tab) => setCopyDialog(tab ?? "track")}
+        onOpenTempoSync={(tab) => setTempoSyncDialog(tab ?? "ref")}
+        onOpenRmgHyper={(tab) => setRmgHyperDialog(tab ?? "rmg")}
+        onOpenSysexEditor={() => setShowSysexEditor(true)}
+        onOpenScoreLayout={(tab) => setScoreLayoutDialog(tab ?? "print")}
+        onOpenMidiOptions={(tab) => setMidiOptionsDialog(tab ?? "thru")}
+        onOpenGrooveDesign={(tab) => setGrooveDesignDialog(tab ?? "user")}
+        onOpenMidiMixer={() => setShowMidiMixer(true)}
+        syncMode={syncMode}
+        onToggleSyncMode={handleToggleSyncMode}
+        onRenamePattern={() => {
+          const current =
+            song.patterns.find((p) => p.index === activePatternIndex)?.name ??
+            `Pattern ${activePatternIndex}`;
+          setPromptRequest({
+            title: `Rename Pattern ${activePatternIndex}`,
+            message: "Pattern names in .SON files hold up to 8 characters.",
+            fields: [
+              {
+                key: "name",
+                label: "Pattern Name",
+                type: "text",
+                defaultValue: current.slice(0, 8),
+                maxLength: 8,
+              },
+            ],
+            confirmLabel: "Rename",
+            onConfirm: ({ name }) => {
+              if (name?.trim()) {
+                handleRenamePatternInline(activePatternIndex, name.trim());
+              }
+            },
+          });
+        }}
+        onToggleHiRes1536={() => {
+          const cur = (song.fileTickScale ?? 1) > 1;
+          editDocument((doc) => {
+            if (!doc.setHiRes1536(!cur)) {
+              setError("Cannot enable 1/1536: song length would overflow");
+            } else {
+              showNotice(
+                !cur ? "Switched to 1/1536 Hi-Res ticks" : "Switched to 1/768 ticks",
+              );
+            }
+          });
+        }}
+        onToggleDelayInMs={() => {
+          editDocument((doc) => {
+            const flags = doc.songFlags();
+            doc.setSongFlags({
+              ...flags,
+              delayInMsDisplay: !flags.delayInMsDisplay,
+            });
+          });
+        }}
+        onToggleTracks32={() => {
+          editDocument((doc) => {
+            const flags = doc.songFlags();
+            doc.setSongFlags({
+              ...flags,
+              tracks32PerPattern: !flags.tracks32PerPattern,
+            });
+          });
+        }}
+        quantizeMode={quantizeMode}
+        onQuantizeMode={setQuantizeMode}
+        onTrackFunction={(kind) => runTrackFunction(kind)}
       />
 
-      {/* Mobile panel tabs — visible only below sm */}
-      <div className="flex border-b border-notator-border bg-notator-surface sm:hidden">
-        {(
-          [
-            { key: "arrange", label: "📋 Arrange" },
-            { key: "tracks", label: "🎵 Tracks" },
-            { key: "info", label: "ℹ️ Info" },
-            { key: "transport", label: "🎛️ Controls" },
-          ] as const
-        ).map(({ key, label }) => (
-          <button
-            key={key}
-            onClick={() => setActivePanel(key)}
-            className={`flex-1 px-3 py-2.5 text-xs font-bold transition-colors ${
-              activePanel === key
-                ? "border-b-2 border-notator-accent bg-notator-surface-active text-notator-accent"
-                : "text-notator-text-dim hover:text-notator-text"
-            }`}
-            id={`panel-tab-${key}`}
-          >
-            {label}
-          </button>
-        ))}
+      {/* Mobile / Tablet panel tabs (< lg) using shared accessible SegmentedControl */}
+      <div className="lg:hidden">
+        <SegmentedControl
+          variant="bar"
+          ariaLabel="Workstation panels"
+          value={activePanel}
+          onChange={setActivePanel}
+          options={[
+            { value: "arrange", label: "Arrange", id: "panel-tab-arrange" },
+            { value: "tracks", label: "Tracks", id: "panel-tab-tracks" },
+            { value: "info", label: "Params", id: "panel-tab-info" },
+            { value: "transport", label: "Controls", id: "panel-tab-transport" },
+          ]}
+        />
       </div>
 
-      {/* 3-Panel body */}
-      <div className="flex flex-1 overflow-hidden">
-        {/* ─── LEFT PANEL: ARRANGE (Arrangement List) ─── */}
+      {/* 4-Column Workstation Body + Docked Score */}
+      <main className="flex min-h-0 flex-1 flex-col overflow-hidden">
+      <div className="flex min-h-0 flex-1 overflow-hidden">
+        {/* ─── COL 1: ARRANGE / PATTERN PANEL ─── */}
         <aside
-          className={`flex w-full flex-shrink-0 flex-col border-r border-notator-border-bright bg-notator-panel sm:flex sm:w-72 ${
+          className={`flex w-full flex-shrink-0 flex-col border-r border-notator-border-bright bg-notator-panel lg:flex lg:w-52 xl:w-64 ${
             activePanel === "arrange" ? "flex" : "hidden"
           }`}
         >
-          {/* Panel header */}
-          <div className="flex items-center justify-end border-b border-notator-border px-3 py-1.5">
-            <button
-              onClick={() => {
-                engineRef.current?.stop();
-                setSong(null);
-                setSongName("");
-              }}
-              className="text-[10px] text-notator-text-dim hover:text-notator-accent"
-              id="load-another-btn"
-            >
-              ✕
-            </button>
-          </div>
-
-          {/* Arrangement list */}
-          <div className="flex-1 overflow-y-auto">
-            <table className="w-full font-mono text-[11px]">
-              <thead className="sticky top-0 bg-notator-panel text-[10px] font-bold uppercase tracking-widest text-notator-text-dim">
-                <tr className="border-b border-notator-border">
-                  <th className="w-8 px-2 py-1 text-right font-bold">Bar</th>
-                  <th className="px-2 py-1 text-left font-bold">Arrange</th>
-                  <th className="w-5 py-1 text-center font-bold">a</th>
-                  <th className="w-5 py-1 text-center font-bold">b</th>
-                  <th className="w-5 py-1 text-center font-bold">c</th>
-                  <th className="w-5 py-1 text-center font-bold">d</th>
-                </tr>
-              </thead>
-              <tbody>
-                {song.arrangement.length > 0
-                  ? song.arrangement.map((entry, idx) => (
-                      <tr
-                        key={idx}
-                        onClick={() => handleArrangementJump(idx)}
-                        className={`cursor-pointer transition-colors ${
-                          idx === currentArrangementIndex
-                            ? "bg-notator-highlight text-white"
-                            : entry.patternIndex === activePatternIndex
-                              ? "bg-notator-surface-active text-notator-accent"
-                              : "text-notator-text hover:bg-notator-surface-hover"
-                        }`}
-                        id={`arrange-row-${idx}`}
-                      >
-                        <td className="w-8 px-2 py-2.5 text-right text-notator-text-muted sm:py-1.5">
-                          {entry.bar}
-                        </td>
-                        <td className="px-2 py-2.5 font-bold sm:py-1.5">
-                          {entry.name}
-                        </td>
-                        <td className="w-5 py-2.5 text-center text-notator-text-dim sm:py-1.5">
-                          {entry.columns.a || ""}
-                        </td>
-                        <td className="w-5 py-2.5 text-center text-notator-text-dim sm:py-1.5">
-                          {entry.columns.b || ""}
-                        </td>
-                        <td className="w-5 py-2.5 text-center text-notator-text-dim sm:py-1.5">
-                          {entry.columns.c || ""}
-                        </td>
-                        <td className="w-5 py-2.5 text-center text-notator-text-dim sm:py-1.5">
-                          {entry.columns.d || ""}
-                        </td>
-                      </tr>
-                    ))
-                  : /* Fallback: show patterns directly if no arrangement */
-                    song.patterns.map((pat, idx) => (
-                      <tr
-                        key={idx}
-                        onClick={() => handlePatternChange(idx)}
-                        className={`cursor-pointer transition-colors ${
-                          idx === activePatternIndex
-                            ? "bg-notator-highlight text-white"
-                            : "text-notator-text hover:bg-notator-surface-hover"
-                        }`}
-                        id={`pattern-row-${idx}`}
-                      >
-                        <td className="w-8 px-2 py-2.5 text-right text-notator-text-muted sm:py-1.5">
-                          {idx + 1}
-                        </td>
-                        <td className="px-2 py-2.5 font-bold sm:py-1.5">
-                          {pat.name}
-                        </td>
-                        <td className="w-6 px-2 py-2.5 text-right text-notator-text-dim sm:py-1.5">
-                          {pat.tracks.length}
-                        </td>
-                      </tr>
-                    ))}
-              </tbody>
-            </table>
-          </div>
-
-          {/* Bottom info */}
-          <div className="border-t border-notator-border px-3 py-2 text-[10px] text-notator-text-dim">
-            <div className="flex justify-between">
-              <span>Patterns</span>
-              <span className="text-notator-text-muted">
-                {song.patterns.length}
-              </span>
-            </div>
-            <div className="flex justify-between">
-              <span>Entries</span>
-              <span className="text-notator-text-muted">
-                {song.arrangement.length}
-              </span>
-            </div>
-            <div className="flex justify-between">
-              <span>Bars</span>
-              <span className="text-notator-text-muted">
-                {song.arrangement.length > 0
-                  ? song.arrangement[song.arrangement.length - 1].bar +
-                    song.arrangement[song.arrangement.length - 1].length -
-                    1
-                  : Math.ceil(song.totalTicks / song.ticksPerMeasure)}
-              </span>
-            </div>
-          </div>
+          <ArrangePanel
+            arrangement={song.arrangement}
+            rawEntries={rawArrangeEntries}
+            patterns={song.patterns}
+            signatures={song.signatures}
+            ticksPerMeasure={song.ticksPerMeasure}
+            fileTickScale={song.fileTickScale}
+            arrangeMode={arrangeMode}
+            currentArrangementIndex={currentArrangementIndex}
+            activePatternIndex={activePatternIndex}
+            patternTick={patternTick}
+            patternLengthTicks={song.totalTicks}
+            patternLengthOverride={patternLengthOverride}
+            tracks32Enabled={!!songFlags?.tracks32PerPattern}
+            onToggleArrangeMode={handleToggleArrangeMode}
+            onJumpArrangement={handleArrangementJump}
+            onSelectPattern={handlePatternChange}
+            onRenamePattern={handleRenamePatternInline}
+            onSetPatternLength={handleSetPatternLength}
+            onOpenArrangementEditor={() =>
+              setArrangeEntries(docRef.current?.arrangeEntries() ?? [])
+            }
+            onUpdateRowMuteMask={handleUpdateRowMuteMask}
+            onUpdateRowMuteMaskHi={handleUpdateRowMuteMaskHi}
+            onUpdateRowParams={handleUpdateRowParams}
+            onDuplicateRow={handleDuplicateRow}
+            onInsertRow={handleInsertRow}
+            onDeleteRow={handleDeleteRow}
+            onReorderRow={handleReorderRow}
+            onOpenArrToPatt={() => setCopyDialog("arr2pat")}
+            onCloseSong={() => {
+              engineRef.current?.stop(true);
+              setSong(null);
+              setSongName("");
+            }}
+          />
         </aside>
 
-        {/* ─── CENTER PANEL: TRACK GRID ─── */}
-        <main
-          className={`flex flex-1 flex-col overflow-hidden sm:flex ${
+        {/* ─── COL 2: 16-TRACK GRID ─── */}
+        <section
+          aria-label="Track Grid"
+          className={`flex min-w-0 flex-1 flex-col overflow-hidden lg:flex ${
             activePanel === "tracks" ? "flex" : "hidden"
           }`}
         >
           {/* Status bar */}
-          <div className="flex items-center gap-2 border-b border-notator-border bg-notator-surface px-3 py-1 text-[10px] sm:gap-3">
-            <span className="hidden font-bold uppercase tracking-widest text-notator-text-dim sm:inline">
-              Status
-            </span>
-            <span className="truncate font-bold text-notator-text">
+          <div className="flex items-center gap-1.5 border-b border-notator-border bg-notator-surface px-2.5 py-1 text-[10px]">
+            <span className="shrink-0 font-bold text-notator-text">
               {songName}
             </span>
-            <span className="hidden text-notator-text-dim sm:inline">
-              {song.tracks.length} tracks
-            </span>
-            <span className="hidden text-notator-text-dim sm:inline">·</span>
-            <span className="text-notator-accent">
+            <span className="shrink-0 text-notator-text-dim">·</span>
+            <span className="min-w-0 truncate font-bold text-notator-accent">
+              P{activePatternIndex}:{" "}
               {song.patterns.find((p) => p.index === activePatternIndex)
-                ?.name || `P${activePatternIndex + 1}`}
+                ?.name || `Pattern ${activePatternIndex}`}
             </span>
-            <span className="ml-auto flex items-center gap-2">
+            <span className="ml-auto flex shrink-0 items-center gap-1.5">
               <button
+                type="button"
+                aria-pressed={showTimeline}
                 onClick={() => setShowTimeline((v) => !v)}
-                className={`rounded px-2 py-0.5 text-[9px] font-bold ${
+                className={`shrink-0 whitespace-nowrap rounded border px-2 py-0.5 text-[9px] font-bold ${
                   showTimeline
-                    ? "bg-notator-accent/20 text-notator-accent"
-                    : "bg-notator-bg/50 text-notator-text-dim"
+                    ? "border-notator-accent bg-notator-accent/20 text-notator-accent"
+                    : "border-notator-border bg-notator-bg text-notator-text-dim"
                 }`}
                 id="toggle-timeline-btn"
               >
                 {showTimeline ? "▼ SCORE" : "▶ SCORE"}
               </button>
-              {song && isAuthenticated && (
+              {isAuthenticated && (
                 <button
+                  type="button"
                   onClick={() => setShowPublish(true)}
-                  className="notator-btn rounded border-notator-green/50 px-2 py-0.5 text-[9px] text-notator-green transition-colors hover:border-notator-green hover:bg-notator-green/10"
+                  className="notator-btn shrink-0 whitespace-nowrap rounded border-notator-green/50 px-2 py-0.5 text-[9px] text-notator-green hover:border-notator-green hover:bg-notator-green/10"
                   id="publish-song-btn"
                 >
-                  🌍 Share
+                  Share
                 </button>
               )}
               <button
+                type="button"
                 onClick={() => setShowChannelMap(true)}
-                className="notator-btn rounded border-notator-accent/50 px-2 py-0.5 text-[9px] text-notator-accent transition-colors hover:border-notator-accent hover:bg-notator-accent/10"
+                className="notator-btn shrink-0 whitespace-nowrap rounded border-notator-accent/50 px-2 py-0.5 text-[9px] text-notator-accent hover:border-notator-accent hover:bg-notator-accent/10"
                 id="channel-map-btn"
               >
-                🎹 MIDI Map
+                MIDI Map
               </button>
               <UserMenu onLoginClick={() => setShowLogin(true)} />
             </span>
           </div>
 
-          {/* Track grid */}
-          <div className="flex-1 overflow-y-auto p-1 sm:p-2">
+          <div className="min-h-0 flex-1 overflow-hidden p-1.5">
             <TrackList
               tracks={song.tracks}
+              instrumentNames={song.instrumentNames}
               mutedTracks={mutedTracks}
               soloedTracks={soloedTracks}
               activeTrackIndices={activeTrackIndices}
               selectedTrackIndex={selectedTrackIndex}
+              recordArmed={recordArmed}
+              recordingActive={recordingActive}
+              tracks32Enabled={!!songFlags?.tracks32PerPattern}
+              midiThruEnabled={midi.midiThruEnabled}
+              fileTickScale={song.fileTickScale}
               onToggleMute={handleToggleMute}
               onToggleSolo={handleToggleSolo}
               onSelectTrack={setSelectedTrackIndex}
+              onCreateTrackAtSlot={handleCreateTrackAtSlot}
               onTrackContextMenu={handleTrackContextMenu}
               onTrackDoubleClick={handleOpenEditor}
               onRenameTrack={handleRenameTrack}
+              onDropTrackSlot={handleDropTrackSlot}
+              onToggleMidiThru={midi.toggleMidiThru}
             />
           </div>
-        </main>
+        </section>
 
-        {/* ─── RIGHT PANEL: TRACK INFO ─── */}
+        {/* ─── COL 3: TRACK PARAMETERS ─── */}
         <aside
-          className={`flex w-full flex-shrink-0 flex-col border-l border-notator-border-bright bg-notator-panel sm:flex sm:w-48 ${
+          className={`flex w-full flex-shrink-0 flex-col border-l border-notator-border-bright bg-notator-panel lg:flex lg:w-44 xl:w-52 ${
             activePanel === "info" ? "flex" : "hidden"
           }`}
         >
-          {/* Panel header */}
-          <div className="border-b border-notator-border px-3 py-1.5">
-            <span className="text-[10px] font-bold uppercase tracking-widest text-notator-text-dim">
-              Track: {selectedTrackIndex + 1}
+          <div className="flex items-center justify-between border-b border-notator-border bg-notator-surface px-2.5 py-1">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-notator-text">
+              Track {selectedTrack ? selectedTrack.trackIndex + 1 : "—"}
             </span>
+            {selectedTrack && (
+              <span className="truncate text-[10px] font-bold text-notator-accent">
+                {selectedTrack.name || "---"}
+              </span>
+            )}
           </div>
 
-          {/* Track details */}
           <div className="flex-1 overflow-y-auto">
             {selectedTrack ? (
-              <div className="space-y-0 text-[11px]">
-                {/* Track properties — styled like the original's right panel */}
-                {[{ label: "NAME", value: selectedTrack.name || "---" }].map(
-                  ({ label, value }) => (
-                    <div
-                      key={label}
-                      className="flex items-center justify-between border-b border-notator-border/30 px-3 py-1.5"
-                    >
-                      <span className="text-notator-text-dim">{label}</span>
-                      <span className="font-bold tabular-nums text-notator-text">
-                        {value}
-                      </span>
-                    </div>
-                  ),
-                )}
-
-                {/* CHANNEL — clickable to open MIDI Map */}
+              <div className="text-[11px]">
+                {/* Port / Channel link */}
                 <div
-                  className="flex cursor-pointer items-center justify-between border-b border-notator-border/30 px-3 py-1.5 transition-colors hover:bg-notator-surface-hover"
+                  className="flex cursor-pointer items-center justify-between px-2.5 py-1 text-[10px] hover:bg-notator-surface-hover"
                   onClick={() => setShowChannelMap(true)}
                   title="Click to open MIDI Channel Map"
                   id="track-info-channel-link"
                 >
-                  <span className="text-notator-text-dim">CHANNEL</span>
+                  <span className="text-notator-text-dim">MIDI OUT</span>
                   <span className="font-bold tabular-nums text-notator-accent hover:underline">
-                    {`${String.fromCharCode(65 + Math.floor(selectedTrack.channel / 16))} ${(selectedTrack.channel % 16) + 1}`}
+                    {portLetter(selectedTrack.params.port ?? 0)}{" "}
+                    {selectedTrack.params.channel === 0
+                      ? "* (orig)"
+                      : (selectedTrack.channel % 16) + 1}
                     <span className="ml-1 text-[9px] text-notator-text-dim">
                       ✎
                     </span>
                   </span>
                 </div>
 
+                <TrackParamsEditor
+                  key={`${activePatternIndex}:${selectedTrack.trackIndex}`}
+                  params={selectedTrack.params}
+                  loopBeats={selectedTrack.params.loopLen}
+                  tempo={tempo}
+                  hiRes1536={(song.fileTickScale ?? 1) > 1}
+                  delayInMs={!!songFlags?.delayInMsDisplay}
+                  isMuted={mutedTracks.has(selectedTrackIndex)}
+                  isSoloed={soloedTracks.has(selectedTrackIndex)}
+                  disabled={selectedTrack.params.ghostOf !== 0}
+                  onChange={(params) =>
+                    handleParamsChange(selectedTrackIndex, params)
+                  }
+                  onLoopChange={(beats) =>
+                    handleLoopChange(selectedTrackIndex, beats)
+                  }
+                  onQuantize={(index) =>
+                    editDocument((doc) => {
+                      const done = doc.quantizeTrack(
+                        selectedTrackTarget.pattern,
+                        selectedTrackTarget.track,
+                        index,
+                        quantizeMode,
+                      );
+                      if (!done) {
+                        setError(
+                          "This song has no Adaptive Groove sets to quantize with",
+                        );
+                      }
+                    })
+                  }
+                  onGroove={(groove) =>
+                    editDocument((doc) => {
+                      doc.grooveTrack(
+                        selectedTrackTarget.pattern,
+                        selectedTrackTarget.track,
+                        groove,
+                      );
+                    })
+                  }
+                  onOpenScore={() => setShowScoreEditor(true)}
+                  onOpenPianoRoll={() => handleOpenEditor(selectedTrackIndex)}
+                  onOpenEventList={() =>
+                    handleOpenEventList(selectedTrackIndex)
+                  }
+                  onDoQuantize={() =>
+                    runTrackFunction("normalize", selectedTrackIndex)
+                  }
+                  onToggleMute={() => handleToggleMute(selectedTrackIndex)}
+                  onToggleSolo={() => handleToggleSolo(selectedTrackIndex)}
+                />
+
+                {/* Compact Track Stats */}
+                <div className="border-t border-notator-border px-2.5 py-1 text-[9px] font-bold uppercase tracking-wider text-notator-text-dim">
+                  Stats
+                </div>
                 {[
-                  { label: "QUANTIZE", value: String(song.ticksPerMeasure) },
+                  ...(selectedTrack.params.ghostOf
+                    ? [
+                        {
+                          label: "GHOST OF",
+                          value: `P${Math.floor(selectedTrack.params.ghostOf / 16) - 1} T${(selectedTrack.params.ghostOf % 16) + 1}`,
+                        },
+                      ]
+                    : []),
                   { label: "NOTES", value: String(noteOns.length) },
                   {
                     label: "RANGE",
@@ -1302,22 +3021,17 @@ function PlayerContent() {
                         : "---",
                   },
                   {
-                    label: "VELOCITY",
-                    value:
-                      notes.length > 0
-                        ? `${Math.min(...noteOns.map((e) => (e as { velocity: number }).velocity))}-${Math.max(...noteOns.map((e) => (e as { velocity: number }).velocity))}`
-                        : "---",
+                    label: "SYMBOLS",
+                    value: String(selectedTrack.symbols.length),
                   },
                   {
                     label: "EVENTS",
                     value: String(selectedTrack.events.length),
                   },
-                  { label: "NOTE ON", value: String(noteOns.length) },
-                  { label: "NOTE OFF", value: String(noteOffs.length) },
                 ].map(({ label, value }) => (
                   <div
                     key={label}
-                    className="flex items-center justify-between border-b border-notator-border/30 px-3 py-1.5"
+                    className="flex items-center justify-between border-t border-notator-border/30 px-2.5 py-0.5 text-[10px]"
                   >
                     <span className="text-notator-text-dim">{label}</span>
                     <span className="font-bold tabular-nums text-notator-text">
@@ -1325,318 +3039,179 @@ function PlayerContent() {
                     </span>
                   </div>
                 ))}
-
-                {/* Track config details (MIDI port, filters, note range) */}
-                {selectedTrack.trackConfig && (
-                  <>
-                    <div className="border-t border-notator-border px-3 py-1.5">
-                      <span className="text-[9px] font-bold uppercase tracking-widest text-notator-text-dim">
-                        Config
-                      </span>
-                    </div>
-                    {[
-                      {
-                        label: "PORT",
-                        value:
-                          selectedTrack.trackConfig.midiPort > 0
-                            ? String(selectedTrack.trackConfig.midiPort)
-                            : "---",
-                      },
-                      {
-                        label: "NOTE FILT",
-                        value: `${selectedTrack.trackConfig.noteRangeLow || "---"}-${selectedTrack.trackConfig.noteRangeHigh || "---"}`,
-                      },
-                    ].map(({ label, value }) => (
-                      <div
-                        key={label}
-                        className="flex items-center justify-between border-b border-notator-border/30 px-3 py-1"
-                      >
-                        <span className="text-notator-text-dim text-[10px]">
-                          {label}
-                        </span>
-                        <span className="font-bold tabular-nums text-notator-text text-[10px]">
-                          {value}
-                        </span>
-                      </div>
-                    ))}
-                    {/* Event type filters */}
-                    <div className="px-3 py-1">
-                      <div className="flex flex-wrap gap-1">
-                        {(
-                          [
-                            [
-                              "NOTE",
-                              !selectedTrack.trackConfig.filters.noteFilter,
-                            ],
-                            [
-                              "AT",
-                              !selectedTrack.trackConfig.filters
-                                .aftertouchFilter,
-                            ],
-                            ["CC", !selectedTrack.trackConfig.filters.ccFilter],
-                            [
-                              "PC",
-                              !selectedTrack.trackConfig.filters.programFilter,
-                            ],
-                            [
-                              "CP",
-                              !selectedTrack.trackConfig.filters
-                                .channelPressureFilter,
-                            ],
-                            [
-                              "PW",
-                              !selectedTrack.trackConfig.filters
-                                .pitchWheelFilter,
-                            ],
-                            [
-                              "SX",
-                              !selectedTrack.trackConfig.filters.sysexFilter,
-                            ],
-                          ] as [string, boolean][]
-                        ).map(([label, enabled]) => (
-                          <span
-                            key={label}
-                            className={`rounded px-1 py-0.5 text-[8px] font-bold ${
-                              enabled
-                                ? "bg-notator-accent/20 text-notator-accent"
-                                : "bg-notator-bg/50 text-notator-text-dim line-through"
-                            }`}
-                          >
-                            {label}
-                          </span>
-                        ))}
-                      </div>
-                    </div>
-                  </>
-                )}
-
-                {/* Mute / Solo controls */}
-                <div className="border-t border-notator-border px-3 py-3">
-                  <div className="flex gap-2">
-                    <button
-                      onClick={() => handleToggleMute(selectedTrackIndex)}
-                      className={`notator-btn flex-1 rounded px-2 py-1.5 text-[10px] ${
-                        mutedTracks.has(selectedTrackIndex)
-                          ? "border-notator-red bg-notator-red/20 text-notator-red"
-                          : "border-notator-border text-notator-text-dim hover:text-notator-text"
-                      }`}
-                      id="detail-mute"
-                    >
-                      MUTE
-                    </button>
-                    <button
-                      onClick={() => handleToggleSolo(selectedTrackIndex)}
-                      className={`notator-btn flex-1 rounded px-2 py-1.5 text-[10px] ${
-                        soloedTracks.has(selectedTrackIndex)
-                          ? "border-notator-amber bg-notator-amber/20 text-notator-amber"
-                          : "border-notator-border text-notator-text-dim hover:text-notator-text"
-                      }`}
-                      id="detail-solo"
-                    >
-                      SOLO
-                    </button>
-                  </div>
-                </div>
-
-                {/* Channel config overview — clickable to open MIDI Map */}
-                <div
-                  className="cursor-pointer border-t border-notator-border px-3 py-1.5 transition-colors hover:bg-notator-surface-hover"
-                  onClick={() => setShowChannelMap(true)}
-                  title="Click to edit MIDI Channel Map"
-                  id="channel-config-header-link"
-                >
-                  <span className="text-[9px] font-bold uppercase tracking-widest text-notator-accent">
-                    Channel {(selectedTrack.channel % 16) + 1}
-                    <span className="ml-1 text-notator-text-dim">✎</span>
-                  </span>
-                </div>
-                {[
-                  {
-                    label: "PROGRAM",
-                    value:
-                      song.channelConfig.programs[
-                        selectedTrack.channel % 16
-                      ] !== undefined
-                        ? String(
-                            song.channelConfig.programs[
-                              selectedTrack.channel % 16
-                            ],
-                          )
-                        : "---",
-                  },
-                  {
-                    label: "VOLUME",
-                    value:
-                      song.channelConfig.volumes[selectedTrack.channel % 16] !==
-                      undefined
-                        ? String(
-                            song.channelConfig.volumes[
-                              selectedTrack.channel % 16
-                            ],
-                          )
-                        : "---",
-                  },
-                  {
-                    label: "PAN",
-                    value:
-                      song.channelConfig.pans[selectedTrack.channel % 16] !==
-                      undefined
-                        ? String(
-                            song.channelConfig.pans[selectedTrack.channel % 16],
-                          )
-                        : "---",
-                  },
-                ].map(({ label, value }) => (
-                  <div
-                    key={label}
-                    className="flex items-center justify-between border-b border-notator-border/30 px-3 py-1"
-                  >
-                    <span className="text-notator-text-dim text-[10px]">
-                      {label}
-                    </span>
-                    <span className="font-bold tabular-nums text-notator-text text-[10px]">
-                      {value}
-                    </span>
-                  </div>
-                ))}
-
-                {/* Song config (from extended header) */}
-                <div className="border-t border-notator-border px-3 py-1.5">
-                  <span className="text-[9px] font-bold uppercase tracking-widest text-notator-text-dim">
-                    Song Config
-                  </span>
-                </div>
-                {[
-                  {
-                    label: "QUANTIZE",
-                    value: String(
-                      song.headerConfig.quantizeValue || song.ticksPerMeasure,
-                    ),
-                  },
-                  {
-                    label: "LOOP",
-                    value: song.headerConfig.loopEnabled ? "ON" : "OFF",
-                  },
-                  {
-                    label: "CLICK",
-                    value: song.headerConfig.clickTrack ? "ON" : "OFF",
-                  },
-                  {
-                    label: "PRECOUNT",
-                    value:
-                      song.headerConfig.precountBars > 0
-                        ? String(song.headerConfig.precountBars)
-                        : "---",
-                  },
-                  {
-                    label: "GROUP",
-                    value: (() => {
-                      const g = song.trackGroups.groups[selectedTrackIndex];
-                      return g !== undefined && g > 0 ? String(g) : "---";
-                    })(),
-                  },
-                ].map(({ label, value }) => (
-                  <div
-                    key={label}
-                    className="flex items-center justify-between border-b border-notator-border/30 px-3 py-1"
-                  >
-                    <span className="text-notator-text-dim text-[10px]">
-                      {label}
-                    </span>
-                    <span className="font-bold tabular-nums text-notator-text text-[10px]">
-                      {value}
-                    </span>
-                  </div>
-                ))}
               </div>
             ) : (
               <div className="p-3 text-[11px] text-notator-text-dim">
-                No track selected
+                Click any slot in the Track Grid to create or select a track.
               </div>
             )}
           </div>
         </aside>
 
-        {/* ─── 4TH COLUMN: TRANSPORT CONTROLS (original Notator right panel) ─── */}
+        {/* ─── COL 4: TRANSPORT CONTROLS ─── */}
         <aside
-          className={`flex w-full flex-shrink-0 flex-col border-l border-notator-border-bright bg-notator-panel lg:flex lg:w-44 ${
+          className={`flex w-full flex-shrink-0 flex-col border-l border-notator-border-bright bg-notator-panel lg:flex lg:w-40 xl:w-48 ${
             activePanel === "transport" ? "flex" : "hidden"
           }`}
         >
-          <div className="border-b border-notator-border px-3 py-1.5">
-            <span className="text-[10px] font-bold uppercase tracking-widest text-notator-text-dim">
-              Controls
+          <div className="border-b border-notator-border bg-notator-surface px-2.5 py-1">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-notator-text-dim">
+              Transport
             </span>
           </div>
           <div className="flex-1 overflow-y-auto">
             <TransportControlsPanel
-              currentTick={currentTick}
-              ticksPerMeasure={song.ticksPerMeasure}
-              ticksPerBeat={song.ticksPerBeat}
-              totalTicks={song.totalTicks}
+              songTick={songTick}
+              signatures={song.signatures}
+              fileTickScale={song.fileTickScale}
               leftLocator={leftLocator}
               rightLocator={rightLocator}
               cycleEnabled={cycleEnabled}
               autodropEnabled={autodropEnabled}
+              recordArmed={recordArmed}
+              punchActive={punchActive}
+              recordingActive={recordingActive}
+              recordMode={recordMode}
+              countInBars={countInBars}
+              countInBeatsRemaining={countInBeatsRemaining}
+              stepInputActive={stepInputActive}
+              stepInputTicks={stepInputTicks}
+              hasUndo={(song.undoSlot ?? 0) > 0}
+              undoLabel={
+                song.undoSlot ? `Restore Slot ${song.undoSlot}` : undefined
+              }
               playbackState={playbackState}
-              selectedTrackIndex={selectedTrackIndex}
               onSetLeftLocator={handleSetLeftLocator}
               onSetRightLocator={handleSetRightLocator}
+              onGotoLocator={handleSeekSong}
               onToggleCycle={handleToggleCycle}
               onToggleAutodrop={handleToggleAutodrop}
-              onSeek={handleSeek}
-              onPlay={handlePlay}
-              onPause={handlePause}
+              onDrop={handleDrop}
+              onUndo={handleUndoTrack}
+              onTogglePunch={handleTogglePunch}
+              onToggleRecord={handleToggleRecord}
+              onChangeRecordMode={handleChangeRecordMode}
+              onChangeCountInBars={handleChangeCountInBars}
+              onToggleStepInput={handleToggleStepInput}
+              onChangeStepTicks={handleChangeStepTicks}
+              onStepInputRest={handleStepInputRest}
+              onStepBars={handleStepBars}
+              onStepBeats={handleStepBeats}
+              onStart={handleStart}
+              onCont={handleCont}
               onStop={handleStop}
-              onEdit={handleOpenEditor}
             />
           </div>
         </aside>
       </div>
 
-      {/* ─── BOTTOM PANEL: NOTATION TIMELINE ─── */}
+      {/* ─── BOTTOM PANEL: SCORE / NOTATION TIMELINE ─── */}
       {showTimeline && (
-        <div className="border-t border-notator-border-bright bg-notator-bg">
+        <div className="flex-shrink-0 border-t-2 border-notator-border-bright bg-notator-bg">
           <NotationTimeline
             tracks={song.tracks}
+            signatures={song.signatures}
             ticksPerMeasure={song.ticksPerMeasure}
             ticksPerBeat={song.ticksPerBeat}
-            totalTicks={song.totalTicks}
-            currentTick={currentTick}
+            totalTicks={scoreTotalTicks}
+            currentTick={patternTick}
             selectedTrackIndex={selectedTrackIndex}
             isPlaying={playbackState === "playing"}
-            onSeek={handleSeek}
+            fileTickScale={song.fileTickScale}
+            arrangeTranspose={activeArrangeTranspose}
+            trackMetaBySlot={trackMetaBySlot}
+            onSeek={handleSeekPattern}
+            onAuditionNote={handlePreviewNote}
+            onOpenFullScore={() => setShowScoreEditor(true)}
           />
         </div>
       )}
+      </main>
 
-      {/* Error */}
+      {/* Status Notice & Error Bar */}
+      {statusNotice && (
+        <div
+          role="status"
+          className="flex items-center justify-between border-t border-notator-cyan/40 bg-notator-cyan/10 px-4 py-1 text-xs text-notator-cyan"
+        >
+          <span>{statusNotice}</span>
+          <button
+            type="button"
+            onClick={() => setStatusNotice(null)}
+            className="text-[10px] hover:underline"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
       {error && (
-        <div className="border-t border-notator-red/30 bg-notator-red/10 px-4 py-2 text-sm text-notator-red">
-          {error}
+        <div
+          role="alert"
+          className="flex items-center justify-between border-t border-notator-red/40 bg-notator-red/10 px-4 py-1 text-xs text-notator-red"
+        >
+          <span>{error}</span>
+          <button
+            type="button"
+            onClick={() => setError(null)}
+            className="text-[10px] hover:underline"
+          >
+            Dismiss
+          </button>
         </div>
       )}
 
-      {/* Track Context Menu */}
-      {contextMenu && (
+      {/* Accessible Track Context Menu */}
+      {contextMenu && song.tracks[contextMenu.trackIndex] && (
         <TrackContextMenu
           x={contextMenu.x}
           y={contextMenu.y}
           trackIndex={contextMenu.trackIndex}
+          trackSlotNum={song.tracks[contextMenu.trackIndex].trackIndex + 1}
           trackName={
             song.tracks[contextMenu.trackIndex]?.name ||
-            `Track ${contextMenu.trackIndex + 1}`
+            `Track ${song.tracks[contextMenu.trackIndex].trackIndex + 1}`
           }
           isMuted={mutedTracks.has(contextMenu.trackIndex)}
           isSoloed={soloedTracks.has(contextMenu.trackIndex)}
-          patterns={song.patterns.map((p, i) => ({
-            index: i,
-            name: p.name || `Pattern ${i + 1}`,
+          patterns={song.patterns.map((p) => ({
+            index: p.index,
+            name: p.name || `Pattern ${p.index}`,
           }))}
           activePatternIndex={activePatternIndex}
-          hasClipboard={trackClipboard !== null}
+          hasClipboard={trackClipboard}
+          onOpenScore={() => {
+            setSelectedTrackIndex(contextMenu.trackIndex);
+            setShowScoreEditor(true);
+          }}
           onEdit={() => handleOpenEditor(contextMenu.trackIndex)}
+          onOpenEventList={() => handleOpenEventList(contextMenu.trackIndex)}
+          onNormalize={() =>
+            runTrackFunction("normalize", contextMenu.trackIndex)
+          }
+          onOpenProcessData={() => {
+            setSelectedTrackIndex(contextMenu.trackIndex);
+            setProcessDialog("data");
+          }}
+          onDoubleSpeed={() =>
+            runTrackFunction("double-speed", contextMenu.trackIndex)
+          }
+          onHalfSpeed={() =>
+            runTrackFunction("half-speed", contextMenu.trackIndex)
+          }
+          onForceLegato={() =>
+            runTrackFunction("force-legato", contextMenu.trackIndex)
+          }
+          onExtractOneLine={() =>
+            runTrackFunction("extract-one-line", contextMenu.trackIndex)
+          }
+          onExtractAllLines={() =>
+            runTrackFunction("extract-all-lines", contextMenu.trackIndex)
+          }
+          onLinesToChannels={() =>
+            runTrackFunction("lines-to-channels", contextMenu.trackIndex)
+          }
           onExportMidi={() => handleExportTrackMidi(contextMenu.trackIndex)}
+          onSaveSeq={() => handleSaveSeq(contextMenu.trackIndex)}
           onToggleMute={() => handleToggleMute(contextMenu.trackIndex)}
           onToggleSolo={() => handleToggleSolo(contextMenu.trackIndex)}
           onCopy={() => handleCopyTrack(contextMenu.trackIndex)}
@@ -1647,7 +3222,89 @@ function PlayerContent() {
           onMoveToPattern={(patIdx) =>
             handleMoveToPattern(contextMenu.trackIndex, patIdx)
           }
-          onClose={handleCloseContextMenu}
+          onClose={() => setContextMenu(null)}
+        />
+      )}
+
+      {/* Full-Screen Music Score Editor */}
+      {showScoreEditor && (
+        <ScoreEditorModal
+          tracks={song.tracks}
+          selectedTrackIndex={selectedTrackIndex}
+          signatures={song.signatures}
+          totalTicks={scoreTotalTicks}
+          ticksPerMeasure={song.ticksPerMeasure}
+          currentTick={patternTick}
+          isPlaying={playbackState === "playing"}
+          songName={songName}
+          fileTickScale={song.fileTickScale}
+          arrangeTranspose={activeArrangeTranspose}
+          trackMetaBySlot={trackMetaBySlot}
+          printLayout={printLayout}
+          onSelectTrack={setSelectedTrackIndex}
+          onSeek={handleSeekPattern}
+          onStart={handleStart}
+          onCont={handleCont}
+          onStop={handleStop}
+          onAuditionNote={handlePreviewNote}
+          onInsertNote={(trackSlot, newNote) => {
+            const target = song.tracks.find((t) => t.trackIndex === trackSlot);
+            const existing = extractEditedNotes(target ?? null);
+            const merged = [...existing, newNote].sort(
+              (a, b) => a.start - b.start,
+            );
+            const tgt = resolveTrackTarget(activePatternIndex, trackSlot);
+            editDocument((doc) => {
+              doc.setTrackNotes(tgt.pattern, tgt.track, merged);
+            });
+          }}
+          onDeleteNote={(trackSlot, tick, pitch) => {
+            const target = song.tracks.find((t) => t.trackIndex === trackSlot);
+            const existing = extractEditedNotes(target ?? null);
+            let bestIdx = -1;
+            let bestDist = Infinity;
+            existing.forEach((n, idx) => {
+              if (n.key !== pitch) return;
+              const d = Math.abs(n.start - tick);
+              if (d < bestDist && d <= 96) {
+                bestDist = d;
+                bestIdx = idx;
+              }
+            });
+            if (bestIdx < 0) return;
+            const remaining = existing.filter((_, idx) => idx !== bestIdx);
+            const tgt = resolveTrackTarget(activePatternIndex, trackSlot);
+            editDocument((doc) => {
+              doc.setTrackNotes(tgt.pattern, tgt.track, remaining);
+            });
+          }}
+          onInsertSymbol={(trackSlot, sym) => {
+            const tgt = resolveTrackTarget(activePatternIndex, trackSlot);
+            editDocument((doc) => {
+              const idx = doc.addSymbol(
+                tgt.pattern,
+                tgt.track,
+                sym.subtype,
+                sym.tick,
+                sym.value,
+                0,
+                sym.text,
+                sym.lengthTicks,
+                sym.kind,
+              );
+              if (idx < 0) {
+                setError("Could not store symbol (text must be ASCII <= 80 chars)");
+              }
+            });
+          }}
+          onDeleteSymbol={(trackSlot, symbolIndex) => {
+            const tgt = resolveTrackTarget(activePatternIndex, trackSlot);
+            editDocument((doc) => {
+              doc.deleteSymbol(tgt.pattern, tgt.track, symbolIndex);
+            });
+          }}
+          onOpenScoreLayout={() => setScoreLayoutDialog("staff")}
+          onClose={() => setShowScoreEditor(false)}
         />
       )}
 
@@ -1667,14 +3324,44 @@ function PlayerContent() {
           onSave={handleSaveEditor}
           onClose={handleCloseEditor}
           onPreviewNote={handlePreviewNote}
-          onSeek={handleEditorSeek}
-          onPlay={handleEditorPlay}
-          onPause={handleEditorPause}
-          onStop={handleEditorStop}
-          onToggleLoop={handleEditorToggleLoop}
-          onSetLoopRegion={handleEditorSetLoopRegion}
+          onSeek={(t) => {
+            engineRef.current?.seekTo(t);
+            tickRef.current = t;
+            setEditorCurrentTick(t);
+          }}
+          onPlay={() => {
+            engineRef.current?.play();
+            setEditorPlaybackState("playing");
+          }}
+          onPause={() => {
+            engineRef.current?.pause();
+            setEditorPlaybackState("paused");
+          }}
+          onStop={() => {
+            engineRef.current?.stop(true);
+            setEditorPlaybackState("stopped");
+            setEditorCurrentTick(0);
+          }}
+          onToggleLoop={() =>
+            setEditorLoopEnabled((prev) => {
+              const next = !prev;
+              engineRef.current?.setLoop(next);
+              return next;
+            })
+          }
+          onSetLoopRegion={(s, e) => {
+            setEditorLoopStart(s);
+            setEditorLoopEnd(e);
+            engineRef.current?.setLoopRegion(s, e);
+          }}
           isSoloed={editorSoloed}
-          onToggleSolo={handleEditorToggleSolo}
+          onToggleSolo={() => {
+            if (editingTrackIndex === null) return;
+            const slot = slotOf(editingTrackIndex);
+            if (slot === null) return;
+            engineRef.current?.toggleSolo(slot);
+            setEditorSoloed((prev) => !prev);
+          }}
         />
       )}
 
@@ -1687,24 +3374,135 @@ function PlayerContent() {
         songFileName={songFileName}
       />
 
+      {/* Event List */}
+      {eventList && (
+        <EventListEditor
+          trackName={eventList.name}
+          events={eventList.events}
+          ticksPerBeat={song.ticksPerBeat}
+          ticksPerMeasure={song.ticksPerMeasure}
+          onUpdate={(index, change) =>
+            editEvents((doc, pat, track) => {
+              doc.updateEvent(pat, track, index, change);
+            })
+          }
+          onInsert={(status, tick, data1, data2, channel) =>
+            editEvents((doc, pat, track) => {
+              doc.insertEvent(
+                pat,
+                track,
+                status,
+                tick,
+                data1,
+                data2,
+                channel,
+              );
+            })
+          }
+          onDelete={(index) =>
+            editEvents((doc, pat, track) => {
+              doc.deleteEvent(pat, track, index);
+            })
+          }
+          onInsertSymbol={(sym) =>
+            editEvents((doc, pat, track) => {
+              const at = doc.addSymbol(
+                pat,
+                track,
+                sym.subtype,
+                sym.tick,
+                sym.value,
+                0,
+                sym.text,
+                sym.lengthTicks,
+                sym.kind,
+              );
+              if (at < 0)
+                setError(
+                  "That symbol cannot be stored (text must be plain ASCII, at most 80 characters)",
+                );
+            })
+          }
+          onSymbolText={(index, text) =>
+            editEvents((doc, pat, track) => {
+              if (!doc.setSymbolText(pat, track, index, text))
+                setError(
+                  "Symbol text must be plain ASCII, at most 80 characters",
+                );
+            })
+          }
+          onClose={() => setEventList(null)}
+        />
+      )}
+
+      {/* Arrangement Editor */}
+      {arrangeEntries && (
+        <ArrangementEditor
+          entries={arrangeEntries}
+          ticksPerMeasure={song.ticksPerMeasure}
+          onUpdate={(index, entry) =>
+            editArrangement((doc) => {
+              doc.updateArrangeEntry(index, entry);
+            })
+          }
+          onInsert={(entry) =>
+            editArrangement((doc) => {
+              doc.insertArrangeEntry(entry);
+            })
+          }
+          onDelete={(index) =>
+            editArrangement((doc) => {
+              doc.deleteArrangeEntry(index);
+            })
+          }
+          onClose={() => setArrangeEntries(null)}
+        />
+      )}
+
+      {/* Song Settings */}
+      {showSongSettings && (
+        <SongSettingsDialog
+          timeSignature={song.timeSignature}
+          transport={song.transport}
+          ticksPerMeasure={song.ticksPerMeasure}
+          onApply={(signature, transport) => {
+            editDocument((doc) => {
+              if (!doc.setTimeSignature(signature[0], signature[1])) {
+                setError(
+                  "Time signature not changed: the song format cannot store that value",
+                );
+              }
+              doc.setTransport(transport);
+            });
+            setCycleEnabled(transport.cycle);
+            setAutodropEnabled(transport.autodrop);
+            setClickEnabled(transport.playClick);
+            setLeftLocator(transport.leftLocator);
+            setRightLocator(transport.rightLocator);
+            engineRef.current?.setCycle(transport.cycle);
+            engineRef.current?.setAutodropEnabled(transport.autodrop);
+            engineRef.current?.setClickEnabled(transport.playClick);
+            engineRef.current?.setLocators(
+              transport.leftLocator,
+              transport.rightLocator,
+            );
+            setShowSongSettings(false);
+          }}
+          onClose={() => setShowSongSettings(false)}
+        />
+      )}
+
       {/* Channel Map Editor */}
-      {showChannelMap && song && (
+      {showChannelMap && (
         <ChannelMapEditor
           channelConfig={song.channelConfig}
           instrumentNames={song.instrumentNames}
           drumChannels={drumChannels}
           onApply={(config, newDrumChannels) => {
-            // Update song state with new channel config
             setSong((prev) =>
-              prev
-                ? {
-                    ...prev,
-                    channelConfig: config,
-                  }
-                : prev,
+              prev ? { ...prev, channelConfig: config } : prev,
             );
             setDrumChannels(newDrumChannels);
-            // Apply to the playback engine
             engineRef.current?.applyChannelConfig(config, newDrumChannels);
             setShowChannelMap(false);
           }}
@@ -1719,6 +3517,306 @@ function PlayerContent() {
           onClose={() => setShowMidiSettings(false)}
         />
       )}
+
+      {/* Power-Tool Native <dialog> Modals */}
+      {showNotepad && (
+        <NotepadDialog
+          open
+          initialData={docRef.current?.notepad() ?? null}
+          onSave={(lines) =>
+            editDocument((doc) => {
+              if (!doc.setNotepad(lines)) {
+                setError(
+                  "This song has no setup block to store Notepad (run File → Upgrade to 3.21 Format first)",
+                );
+              } else {
+                showNotice("Saved Notepad into .SON");
+              }
+            })
+          }
+          onClose={() => setShowNotepad(false)}
+        />
+      )}
+
+      {processDialog && (
+        <ProcessDataDialog
+          open
+          initialTab={processDialog}
+          track={selectedTrack}
+          leftLocator={leftLocator}
+          rightLocator={rightLocator}
+          onApplyProcessData={(params) => {
+            if (!selectedTrack) return;
+            editDocument((doc) => {
+              if (
+                doc.processData(
+                  selectedTrackTarget.pattern,
+                  selectedTrackTarget.track,
+                  params,
+                )
+              ) {
+                showNotice(`Processed Track ${selectedTrack.trackIndex + 1}`);
+              }
+            });
+          }}
+          onApplyNoteAttrs={(params) => {
+            if (!selectedTrack) return;
+            editDocument((doc) => {
+              if (
+                doc.processNoteAttributes(
+                  selectedTrackTarget.pattern,
+                  selectedTrackTarget.track,
+                  params,
+                )
+              ) {
+                showNotice(
+                  `Updated note attributes on Track ${selectedTrack.trackIndex + 1}`,
+                );
+              }
+            });
+          }}
+          onClose={() => setProcessDialog(null)}
+        />
+      )}
+
+      {showFittime && (
+        <FittimeDialog
+          open
+          initialTempo={tempo}
+          leftLocator={leftLocator}
+          rightLocator={rightLocator}
+          smpteFps={smpteFps}
+          onChangeFps={(code) => {
+            editDocument((doc) => {
+              doc.setSmpteFps(code);
+            });
+          }}
+          onComputeEndTick={(st) =>
+            docRef.current?.fittimeComputeEndTick(st) ?? st
+          }
+          onComputeTempo={(st, editedSmpte) =>
+            docRef.current?.fittimeComputeTempo(st, editedSmpte) ?? st
+          }
+          onInsertTempoEvent={(st) => {
+            if (!docRef.current || !selectedTrack) return null;
+            const res = docRef.current.fittimeInsertTempoEvent(
+              st,
+              selectedTrackTarget.pattern,
+              selectedTrackTarget.track,
+            );
+            refreshFromDocument(activePatternIndex);
+            return res;
+          }}
+          onSetSongTempo={(st) => {
+            editDocument((doc) => {
+              doc.fittimeSetSongTempo(st);
+            });
+            const nextBpm = st.tempo10000 / 10000;
+            setTempo(nextBpm);
+            engineRef.current?.setTempo(nextBpm);
+          }}
+          onClose={() => setShowFittime(false)}
+        />
+      )}
+
+      {mapsDialog && (
+        <MapsDialog
+          open
+          initialTab={mapsDialog}
+          getUniversalMap={(idx) => docRef.current?.universalMap(idx) ?? null}
+          onSetUniversalMap={(idx, values) =>
+            editDocument((doc) => {
+              if (!doc.setUniversalMap(idx, values)) {
+                setError(
+                  "No setup block for Universal Maps (run File → Upgrade to 3.21 Format first)",
+                );
+              } else {
+                showNotice(`Saved Universal Map ${idx}`);
+              }
+            })
+          }
+          onEditUniversalMap={(idx, op) => {
+            const doc = docRef.current;
+            if (!doc) return null;
+            doc.editUniversalMap(idx, op);
+            refreshFromDocument(activePatternIndex);
+            return doc.universalMap(idx);
+          }}
+          initialDrumMap={docRef.current?.drumMap() ?? null}
+          onSaveDrumMap={(dm) =>
+            editDocument((doc) => {
+              if (!doc.setDrumMap(dm)) {
+                setError("Could not save Drum Map");
+              } else {
+                showNotice("Saved Drum Map into Slot 7");
+              }
+            })
+          }
+          onClose={() => setMapsDialog(null)}
+        />
+      )}
+
+      {copyDialog && (
+        <CopyToolsDialog
+          open
+          initialTab={copyDialog}
+          activePatternIndex={selectedTrackTarget.pattern}
+          selectedTrackSlot={selectedTrackTarget.track}
+          leftLocator={leftLocator}
+          rightLocator={rightLocator}
+          ticksPerMeasure={song.ticksPerMeasure}
+          onTrackOp={(op, sPat, sTrk, dPat, dTrk) =>
+            editDocument((doc) => {
+              if (op === "copy") doc.copyTrack321(sPat, sTrk, dPat, dTrk, 1);
+              else if (op === "swap") doc.swapTracks(sPat, sTrk, dPat, dTrk);
+              else doc.mergeTracks(sPat, sTrk, dPat, dTrk);
+              showNotice(
+                `${op.toUpperCase()}: P${sPat} T${sTrk + 1} → P${dPat} T${dTrk + 1}`,
+              );
+            })
+          }
+          onSegmentCopy={(sPat, sTrk, dPat, dTrk, opts, allTracks) =>
+            editDocument((doc) => {
+              if (allTracks) {
+                const count = doc.multiSegmentCopy(sPat, dPat, 0, opts);
+                showNotice(`Multi-Segment copied ${count} track(s)`);
+              } else {
+                doc.segmentCopy(sPat, sTrk, dPat, dTrk, opts);
+                showNotice("Segment copied");
+              }
+            })
+          }
+          onPatternCopy={(sPat, dPat, t32, abort) =>
+            editDocument((doc) => {
+              if (!doc.copyPattern(sPat, dPat, t32, abort)) {
+                setError("Pattern copy aborted (destination occupied)");
+              } else {
+                showNotice(`Copied Pattern ${sPat} → Pattern ${dPat}`);
+              }
+            })
+          }
+          onArrangeCopy={(opts) =>
+            editDocument((doc) => {
+              doc.arrangeCopy(opts);
+              showNotice("Copied Arrange segment");
+            })
+          }
+          onArrToPatt={(opts) =>
+            editDocument((doc) => {
+              const count = doc.arrToPatt(opts);
+              showNotice(
+                `Arr → Patt created ${count} track(s) in Pattern ${opts.dstPat}`,
+              );
+            })
+          }
+          onClose={() => setCopyDialog(null)}
+        />
+      )}
+
+      {tempoSyncDialog && docRef.current && (
+        <TempoSyncDialog
+          open
+          doc={docRef.current}
+          song={song}
+          patternIndex={selectedTrackTarget.pattern}
+          selectedTrack={selectedTrackTarget.track}
+          smpteFps={smpteFps}
+          leftLocator={leftLocator}
+          rightLocator={rightLocator}
+          currentTick={songTick}
+          isPlaying={playbackState === "playing"}
+          initialTab={tempoSyncDialog}
+          onDocumentMutated={() => refreshFromDocument(activePatternIndex)}
+          onTempoLiveChange={handleTempoChange}
+          onStartPlayback={handleStart}
+          onClose={() => setTempoSyncDialog(null)}
+        />
+      )}
+
+      {rmgHyperDialog && docRef.current && (
+        <RmgHyperDialog
+          open
+          doc={docRef.current}
+          song={song}
+          patternIndex={selectedTrackTarget.pattern}
+          selectedTrack={selectedTrackTarget.track}
+          initialTab={rmgHyperDialog}
+          lastMidiMessage={midi.lastInputMessage}
+          onSendMidi={handleSendRawMidi}
+          onDocumentMutated={() => refreshFromDocument(activePatternIndex)}
+          onClose={() => setRmgHyperDialog(null)}
+        />
+      )}
+
+      {showSysexEditor && docRef.current && (
+        <SysexEditorDialog
+          open
+          doc={docRef.current}
+          song={song}
+          patternIndex={selectedTrackTarget.pattern}
+          selectedTrack={selectedTrackTarget.track}
+          sysexEnabled={midi.sysexEnabled}
+          onEnableSysex={midi.toggleSysex}
+          onSendMidi={handleSendRawMidi}
+          onDocumentMutated={() => refreshFromDocument(activePatternIndex)}
+          onClose={() => setShowSysexEditor(false)}
+        />
+      )}
+
+      {scoreLayoutDialog && docRef.current && (
+        <ScoreLayoutDialog
+          open
+          doc={docRef.current}
+          song={song}
+          patternIndex={selectedTrackTarget.pattern}
+          selectedTrack={selectedTrackTarget.track}
+          initialTab={scoreLayoutDialog}
+          onDocumentMutated={() => refreshFromDocument(activePatternIndex)}
+          onClose={() => setScoreLayoutDialog(null)}
+        />
+      )}
+
+      {midiOptionsDialog && docRef.current && (
+        <MidiOptionsDialog
+          open
+          doc={docRef.current}
+          initialTab={midiOptionsDialog}
+          onDocumentMutated={() => refreshFromDocument(activePatternIndex)}
+          onClose={() => setMidiOptionsDialog(null)}
+        />
+      )}
+
+      {grooveDesignDialog && docRef.current && (
+        <GrooveDesignDialog
+          open
+          doc={docRef.current}
+          song={song}
+          patternIndex={selectedTrackTarget.pattern}
+          selectedTrack={selectedTrackTarget.track}
+          initialTab={grooveDesignDialog}
+          onDocumentMutated={() => refreshFromDocument(activePatternIndex)}
+          onClose={() => setGrooveDesignDialog(null)}
+        />
+      )}
+
+      {showMidiMixer && docRef.current && (
+        <MidiMixerDialog
+          open
+          doc={docRef.current}
+          patternIndex={selectedTrackTarget.pattern}
+          selectedTrack={selectedTrackTarget.track}
+          currentTick={patternTick}
+          onSendMidi={handleSendRawMidi}
+          onDocumentMutated={() => refreshFromDocument(activePatternIndex)}
+          onClose={() => setShowMidiMixer(false)}
+        />
+      )}
+
+      {/* Shared Prompt / Confirm Native Dialog */}
+      <PromptConfirmDialog
+        request={promptRequest}
+        onClose={() => setPromptRequest(null)}
+      />
     </div>
   );
 }
@@ -1728,7 +3826,7 @@ export default function PlayerPage() {
     <Suspense
       fallback={
         <div className="flex min-h-screen items-center justify-center bg-notator-bg-deep">
-          <div className="animate-pulse text-notator-text-muted text-sm">
+          <div className="animate-pulse text-sm text-notator-text-muted">
             Loading…
           </div>
         </div>

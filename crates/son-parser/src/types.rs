@@ -1,63 +1,81 @@
-//! Notator SL .SON file data types
+//! App-facing song data: the shape the web player and MIDI exporter consume.
 //!
-//! These types represent the structure of a Notator SL .SON file.
-//! All types derive Debug and Clone. When the `wasm` feature is enabled,
-//! they also derive Serialize for JSON transport to JavaScript.
-//!
-//! All serialized field names use camelCase to match the existing
-//! TypeScript types in the web app.
+//! These types are a *view* built from a [`crate::image::SonImage`] by
+//! [`crate::view::build_song_data`]. Ticks are relative to the start of
+//! bar 1 and normalised to 192 per quarter note. With the `wasm` feature the
+//! types serialise to camelCase JSON matching `lib/son-parser/types.ts`.
 
 #[cfg(feature = "wasm")]
 use serde::Serialize;
 
-// ═══════════════════════════════════════════════════════════════════════
-// TOP-LEVEL FILE STRUCTURE
-// ═══════════════════════════════════════════════════════════════════════
+use crate::song::TrackParams;
 
-/// Complete .SON file — preserves everything for round-trip serialization.
-#[derive(Debug, Clone)]
-pub struct SonFile {
-    /// Raw header bytes (0x0000–0x5AC7)
-    pub raw_header: Vec<u8>,
-    /// Parsed header fields
-    pub header: SonHeader,
-    /// All track slots (including empty ones)
-    pub track_slots: Vec<TrackSlot>,
-    /// Boundary marker info for each slot
-    pub boundaries: Vec<BoundaryInfo>,
-    /// Pre-boundary padding
-    pub pre_boundary_padding: Vec<u8>,
-    /// Pattern names from the header name table at 0x21BE
-    pub pattern_names: Vec<String>,
-    /// Convenience: derived SongData for playback/UI
-    pub song_data: SongData,
+/// A tempo change at an absolute song position.
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "wasm", derive(Serialize))]
+pub struct TempoChange {
+    pub tick: u32,
+    pub bpm: f64,
 }
 
-/// Parsed header fields from the raw header.
+/// Top-level song data for playback and the UI.
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "wasm", derive(Serialize))]
 #[cfg_attr(feature = "wasm", serde(rename_all = "camelCase"))]
-pub struct SonHeader {
-    /// Bytes at 0x0000-0x0001 (typically 0x3B9E)
-    pub magic: u16,
-    /// Tempo in BPM (offset 0x0006)
-    pub tempo: u16,
-    /// Ticks per measure (offset 0x0022, 768 = 4/4, 576 = 3/4)
-    pub ticks_per_measure: u16,
-    /// Ticks per beat (derived: ticks_per_measure / 4)
+pub struct SongData {
+    /// Tracks of the active pattern.
+    pub tracks: Vec<Track>,
+    /// Patterns 0..=highest used; `patterns[n]` is pattern number n.
+    pub patterns: Vec<Pattern>,
+    pub active_pattern_index: usize,
+    pub arrangement: Vec<ArrangementEntry>,
     pub ticks_per_beat: u16,
-    /// Instrument names from header (16 × 9 bytes at 0x0064)
+    pub ticks_per_measure: u16,
+    pub total_ticks: u32,
+    /// Names of channels 1-16 on port A.
     pub instrument_names: Vec<String>,
-    /// MIDI channel configuration
+    pub tempo: f64,
     pub channel_config: ChannelConfig,
-    /// Extended header config (0x0008–0x0021)
     pub header_config: HeaderConfig,
-    /// Track group mapping (0x0330–0x036F)
     pub track_groups: TrackGroupMapping,
+    pub tempo_map: Vec<TempoChange>,
+    /// Time signature numerator and denominator.
+    pub time_signature: (u16, u16),
+    /// File ticks per view tick: 1, or 2 for songs in 1/1536 resolution.
+    /// Tick-valued track parameters (delay) are in file ticks.
+    pub file_tick_scale: u8,
+    /// Cycle, click, count-in and locators as stored in the song.
+    pub transport: crate::edit::Transport,
+    /// Time signatures in order; the first starts at tick 0.
+    pub signatures: Vec<crate::edit::SignatureChange>,
+    /// True when `.SON` header `0x324` (`ARRANGE` switch) is ON.
+    pub arrange_mode: bool,
+    /// True when `.SON` header `0x32B` bit 0 (`32 Track/Pattern`) is ON.
+    pub tracks_32_mode: bool,
+    /// True when `.SON` header `0x32B` bit 5 (`TRUE Program` locate chase) is ON.
+    pub true_program: bool,
+    /// True when `.SON` header `0x32B` bit 6 (`TRUE Volume` CC7 locate chase) is ON.
+    pub true_volume: bool,
+    /// Target track slot stored in header `0x024` when Undo Slot 2 exists, else 0.
+    pub undo_slot: u16,
+    /// Things in this file the library does not handle yet.
+    pub warnings: Vec<String>,
 }
 
-/// Extended header config parsed from 0x0008–0x0021.
+/// Per-channel playback defaults. The `.SON` header has no such table; the
+/// programs are taken from the first Program event on each channel and the
+/// rest are General MIDI defaults.
 #[derive(Debug, Clone)]
+#[cfg_attr(feature = "wasm", derive(Serialize))]
+pub struct ChannelConfig {
+    pub channels: Vec<u8>,
+    pub programs: Vec<u8>,
+    pub volumes: Vec<u8>,
+    pub pans: Vec<u8>,
+}
+
+/// Transport settings shown in the UI.
+#[derive(Debug, Clone, Default)]
 #[cfg_attr(feature = "wasm", derive(Serialize))]
 #[cfg_attr(feature = "wasm", serde(rename_all = "camelCase"))]
 pub struct HeaderConfig {
@@ -72,52 +90,20 @@ pub struct HeaderConfig {
     pub display_mode: u8,
 }
 
-/// Track-to-group mapping parsed from 0x0330–0x036F.
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "wasm", derive(Serialize))]
 pub struct TrackGroupMapping {
-    /// 16-element array: groups[track_index] = group number
     pub groups: Vec<u8>,
 }
 
-/// MIDI channel configuration from the header.
-#[derive(Debug, Clone)]
-#[cfg_attr(feature = "wasm", derive(Serialize))]
-pub struct ChannelConfig {
-    pub channels: Vec<u8>,
-    pub programs: Vec<u8>,
-    pub volumes: Vec<u8>,
-    pub pans: Vec<u8>,
-}
-
-// ═══════════════════════════════════════════════════════════════════════
-// TRACK STRUCTURES
-// ═══════════════════════════════════════════════════════════════════════
-
-/// A track slot (may be empty — preserves structure for round-trip).
-#[derive(Debug, Clone)]
-pub struct TrackSlot {
-    /// Raw 24-byte track header
-    pub raw_header: Vec<u8>,
-    /// Track name (8 bytes, ASCII, space-padded)
-    pub name: String,
-    /// Raw 8-byte name field
-    pub raw_name: Vec<u8>,
-    /// Raw 14-byte track config
-    pub raw_config: Vec<u8>,
-    /// Parsed track config
-    pub config: TrackConfig,
-    /// ALL events — both MIDI and non-MIDI
-    pub events: Vec<SonEvent>,
-    /// Whether this slot has any playable MIDI events
-    pub has_playable_events: bool,
-}
-
-/// Event filter flags (nested to match TypeScript interface).
-#[derive(Debug, Clone)]
+/// Event-type filters of a track (header +1).
+#[derive(Debug, Clone, Default)]
 #[cfg_attr(feature = "wasm", derive(Serialize))]
 #[cfg_attr(feature = "wasm", serde(rename_all = "camelCase"))]
 pub struct TrackFilters {
+    /// Header +0 bit 1 (`N:0x1466a`): drop events whose channel != track channel.
+    #[cfg_attr(feature = "wasm", serde(default))]
+    pub channel_filter: bool,
     pub note_filter: bool,
     pub aftertouch_filter: bool,
     pub cc_filter: bool,
@@ -127,125 +113,78 @@ pub struct TrackFilters {
     pub sysex_filter: bool,
 }
 
-impl Default for TrackFilters {
-    fn default() -> Self {
-        Self {
-            note_filter: false,
-            aftertouch_filter: false,
-            cc_filter: false,
-            program_filter: false,
-            channel_pressure_filter: false,
-            pitch_wheel_filter: false,
-            sysex_filter: false,
-        }
-    }
-}
-
-/// Parsed track config (14 bytes).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 #[cfg_attr(feature = "wasm", derive(Serialize))]
 #[cfg_attr(feature = "wasm", serde(rename_all = "camelCase"))]
 pub struct TrackConfig {
     pub filters: TrackFilters,
-    /// MIDI channel (byte +3 & 0x1F, 5 bits) — 0 = use slot index
+    /// 0 = events keep their own channel, 1-16 = forced channel.
     pub midi_channel: u8,
-    /// MIDI port (byte +5, lo nibble)
+    /// 0 = port A .. 5 = port F.
     pub midi_port: u8,
-    /// Note range low (byte +9, 0 = no filter)
     pub note_range_low: u8,
-    /// Note range high (byte +10, 0 = no filter)
     pub note_range_high: u8,
 }
 
-impl Default for TrackConfig {
-    fn default() -> Self {
-        Self {
-            filters: TrackFilters::default(),
-            midi_channel: 0,
-            midi_port: 0,
-            note_range_low: 0,
-            note_range_high: 0,
-        }
-    }
-}
-
-/// Boundary marker metadata.
-#[derive(Debug, Clone)]
-pub struct BoundaryInfo {
-    /// Type A = 7FFFFFFF, Type B = 000FFFFF
-    pub boundary_type: BoundaryType,
-    /// Absolute offset in the file where this boundary starts
-    pub file_offset: usize,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BoundaryType {
-    A,
-    B,
-}
-
-// ═══════════════════════════════════════════════════════════════════════
-// PLAYBACK-ORIENTED TYPES
-// ═══════════════════════════════════════════════════════════════════════
-
-/// A tempo change event extracted from pattern data.
-#[derive(Debug, Clone)]
-#[cfg_attr(feature = "wasm", derive(Serialize))]
-pub struct TempoChange {
-    /// Absolute tick position of this tempo change
-    pub tick: u32,
-    /// New tempo in BPM
-    pub bpm: u16,
-}
-
-/// Top-level song data for playback/UI (derived from SonFile).
-#[derive(Debug, Clone)]
-#[cfg_attr(feature = "wasm", derive(Serialize))]
-#[cfg_attr(feature = "wasm", serde(rename_all = "camelCase"))]
-pub struct SongData {
-    pub tracks: Vec<Track>,
-    pub patterns: Vec<Pattern>,
-    pub active_pattern_index: usize,
-    pub arrangement: Vec<ArrangementEntry>,
-    pub ticks_per_beat: u16,
-    pub ticks_per_measure: u16,
-    pub total_ticks: u32,
-    pub instrument_names: Vec<String>,
-    pub tempo: u16,
-    pub channel_config: ChannelConfig,
-    pub header_config: HeaderConfig,
-    pub track_groups: TrackGroupMapping,
-    /// Tempo map: list of tempo changes across the song, sorted by tick
-    pub tempo_map: Vec<TempoChange>,
-}
-
-/// A playable track (derived from TrackSlot for playback).
+/// A track of a pattern.
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "wasm", derive(Serialize))]
 #[cfg_attr(feature = "wasm", serde(rename_all = "camelCase"))]
 pub struct Track {
     pub name: String,
+    /// Effective MIDI channel, 0-15.
     pub channel: u8,
-    /// Original 0-indexed position within the pattern (0–15)
+    /// Position within the pattern, 0-15.
     pub track_index: u8,
-    /// Parsed track config
+    /// Slot in the file's slot table.
+    pub slot: u16,
     pub track_config: Option<TrackConfig>,
+    /// Length of the track's loop in ticks (position of its loop marker);
+    /// 0 = the track plays once. Events at or after this point never sound.
+    pub loop_ticks: u32,
+    /// False when the song disables arrangement transpose for this track's
+    /// effective channel (header 0x42, one channel mask per port).
+    pub arrange_transpose: bool,
+    /// Full 16-bit Disable Arrange Transpose mask for this track's port
+    /// (`hdr 0x042 + 4 * port`, `N:0x17b62`) used per-event during playback.
+    #[cfg_attr(feature = "wasm", serde(skip))]
+    pub arrange_transpose_off_mask: u16,
+    /// `events` as the program plays them: the track's event filters, channel
+    /// filter, note range, transpose, compress and velocity applied. Mute,
+    /// delay and loop are not applied here; see [`crate::view::row_events`].
+    pub played: Vec<TrackEvent>,
+    /// Final output channel (0..=15) for each event in `played` (`N:0x1464c`).
+    #[cfg_attr(feature = "wasm", serde(skip))]
+    pub played_channels: Vec<u8>,
+    /// Playback parameters from the track header (not applied to `events`).
+    /// Played events stored before bar 1 of the pattern, in order; `tick` is
+    /// the distance before bar 1. They sound only when the pattern starts
+    /// early enough (an arrangement entry with an upbeat, or a track delay).
+    pub lead_in: Vec<TrackEvent>,
+    /// Final output channel (0..=15) for each event in `lead_in` (`N:0x1464c`).
+    #[cfg_attr(feature = "wasm", serde(skip))]
+    pub lead_in_channels: Vec<u8>,
+    pub params: TrackParams,
     pub events: Vec<TrackEvent>,
+    /// Tempo events of the track, at pattern ticks.
+    pub tempo_events: Vec<TempoChange>,
+    /// Score symbols (text, lyrics, chords, dynamics, slurs, lines).
+    pub symbols: Vec<crate::edit::Symbol>,
 }
 
-/// A pattern containing up to 16 tracks.
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "wasm", derive(Serialize))]
 #[cfg_attr(feature = "wasm", serde(rename_all = "camelCase"))]
 pub struct Pattern {
+    /// Pattern number, 0-99 (0 is the stop pattern).
     pub index: usize,
     pub name: String,
     pub tracks: Vec<Track>,
     pub total_ticks: u32,
 }
 
-/// Arrangement entry columns (matches TS interface {a, b, c, d}).
-#[derive(Debug, Clone)]
+/// Pattern numbers playing in chains a-d (0 = stopped).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "wasm", derive(Serialize))]
 pub struct ArrangementColumns {
     pub a: u8,
@@ -254,51 +193,50 @@ pub struct ArrangementColumns {
     pub d: u8,
 }
 
-/// An entry in the arrangement table.
+/// A pattern sounding in one chain during an arrangement row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "wasm", derive(Serialize))]
+#[cfg_attr(feature = "wasm", serde(rename_all = "camelCase"))]
+pub struct ChainPlay {
+    /// 0 = chain a .. 3 = chain d.
+    pub chain: u8,
+    /// Pattern number.
+    pub pattern: u8,
+    /// Pattern tick that falls on the start of the row: 0 if the pattern
+    /// starts with this row, positive if the chain has been playing it since
+    /// an earlier row, negative while an upbeat is still running.
+    pub offset_ticks: i32,
+    /// Bit n set = track n+1 of the pattern is muted in this entry.
+    pub mute_mask: u16,
+    /// Tracks 17..32 mute mask in 32-track mode (`ext3[4..5]`, `N:0x16b20`).
+    pub mute_mask_hi: u16,
+    /// True when 32-track mode is active and this chain (`0..=2`, `pattern <= 98`)
+    /// still owns its upper bank (`chain + 1`) for tracks 17..32 (`N:0x16b5e`).
+    pub upper_active: bool,
+    /// Transpose of the entry in semitones.
+    pub transpose: i8,
+}
+
+/// One row of the arrangement: everything that starts at one position.
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "wasm", derive(Serialize))]
 #[cfg_attr(feature = "wasm", serde(rename_all = "camelCase"))]
 pub struct ArrangementEntry {
-    /// 0-based pattern index
+    /// Number of the pattern the player follows for this row.
     pub pattern_index: usize,
-    /// Starting bar number (1-based)
+    /// 1-based bar number.
     pub bar: u32,
-    /// Length in bars
+    /// Length in bars (rounded up).
     pub length: u32,
-    /// Absolute tick position from the arrangement table (20-bit)
     pub tick_position: u32,
-    /// Duration in ticks (derived from consecutive entry tick positions)
     pub length_ticks: u32,
-    /// Display name
     pub name: String,
-    /// Pattern columns a/b/c/d (1-based, 0 = unused)
     pub columns: ArrangementColumns,
+    /// Every chain sounding during this row, chain a first.
+    pub chains: Vec<ChainPlay>,
 }
 
-// ═══════════════════════════════════════════════════════════════════════
-// EVENT TYPES — ALL 14 STATUS CATEGORIES
-// ═══════════════════════════════════════════════════════════════════════
-
-/// Complete event union — all event types from the .SON format.
-#[derive(Debug, Clone)]
-pub enum SonEvent {
-    NoteOn(NoteOnEvent),
-    NoteOff(NoteOffEvent),
-    Aftertouch(AftertouchEvent),
-    ControlChange(ControlChangeEvent),
-    ProgramChange(ProgramChangeEvent),
-    ChannelPressure(ChannelPressureEvent),
-    PitchWheel(PitchWheelEvent),
-    Meta(MetaEvent),
-    BarMarker(BarMarkerEvent),
-    TrackSetup(TrackSetupEvent),
-    TrackConfigChange(TrackConfigChangeEvent),
-    Notation(NotationEvent),
-    SysEx(SysExEvent),
-    Raw(RawEvent),
-}
-
-/// Subset of events relevant for MIDI playback.
+/// Playable MIDI events.
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "wasm", derive(Serialize))]
 #[cfg_attr(feature = "wasm", serde(tag = "type"))]
@@ -322,7 +260,7 @@ pub enum TrackEvent {
 }
 
 impl TrackEvent {
-    pub fn tick(&self) -> u16 {
+    pub fn tick(&self) -> u32 {
         match self {
             TrackEvent::NoteOn(e) => e.tick,
             TrackEvent::NoteOff(e) => e.tick,
@@ -335,241 +273,86 @@ impl TrackEvent {
         }
     }
 
-    /// Return a copy of this event with a new tick value.
-    pub fn with_tick(self, new_tick: u16) -> TrackEvent {
+    fn tick_mut(&mut self) -> &mut u32 {
         match self {
-            TrackEvent::NoteOn(mut e) => {
-                e.tick = new_tick;
-                TrackEvent::NoteOn(e)
-            }
-            TrackEvent::NoteOff(mut e) => {
-                e.tick = new_tick;
-                TrackEvent::NoteOff(e)
-            }
-            TrackEvent::Aftertouch(mut e) => {
-                e.tick = new_tick;
-                TrackEvent::Aftertouch(e)
-            }
-            TrackEvent::ControlChange(mut e) => {
-                e.tick = new_tick;
-                TrackEvent::ControlChange(e)
-            }
-            TrackEvent::ProgramChange(mut e) => {
-                e.tick = new_tick;
-                TrackEvent::ProgramChange(e)
-            }
-            TrackEvent::ChannelPressure(mut e) => {
-                e.tick = new_tick;
-                TrackEvent::ChannelPressure(e)
-            }
-            TrackEvent::PitchWheel(mut e) => {
-                e.tick = new_tick;
-                TrackEvent::PitchWheel(e)
-            }
-            TrackEvent::SysEx(mut e) => {
-                e.tick = new_tick;
-                TrackEvent::SysEx(e)
-            }
+            TrackEvent::NoteOn(e) => &mut e.tick,
+            TrackEvent::NoteOff(e) => &mut e.tick,
+            TrackEvent::Aftertouch(e) => &mut e.tick,
+            TrackEvent::ControlChange(e) => &mut e.tick,
+            TrackEvent::ProgramChange(e) => &mut e.tick,
+            TrackEvent::ChannelPressure(e) => &mut e.tick,
+            TrackEvent::PitchWheel(e) => &mut e.tick,
+            TrackEvent::SysEx(e) => &mut e.tick,
         }
+    }
+
+    /// A copy of this event at a different tick.
+    pub fn with_tick(mut self, new_tick: u32) -> TrackEvent {
+        *self.tick_mut() = new_tick;
+        self
     }
 }
-
-impl SonEvent {
-    pub fn tick(&self) -> u16 {
-        match self {
-            SonEvent::NoteOn(e) => e.tick,
-            SonEvent::NoteOff(e) => e.tick,
-            SonEvent::Aftertouch(e) => e.tick,
-            SonEvent::ControlChange(e) => e.tick,
-            SonEvent::ProgramChange(e) => e.tick,
-            SonEvent::ChannelPressure(e) => e.tick,
-            SonEvent::PitchWheel(e) => e.tick,
-            SonEvent::Meta(e) => e.tick,
-            SonEvent::BarMarker(e) => e.tick,
-            SonEvent::TrackSetup(e) => e.tick,
-            SonEvent::TrackConfigChange(e) => e.tick,
-            SonEvent::Notation(e) => e.tick,
-            SonEvent::SysEx(e) => e.tick,
-            SonEvent::Raw(e) => e.tick,
-        }
-    }
-
-    /// Returns true if this is a playable MIDI event.
-    pub fn is_playable(&self) -> bool {
-        matches!(
-            self,
-            SonEvent::NoteOn(_)
-                | SonEvent::NoteOff(_)
-                | SonEvent::Aftertouch(_)
-                | SonEvent::ControlChange(_)
-                | SonEvent::ProgramChange(_)
-                | SonEvent::ChannelPressure(_)
-                | SonEvent::PitchWheel(_)
-                | SonEvent::SysEx(_)
-        )
-    }
-
-    /// Convert to a TrackEvent if this is a playable MIDI event.
-    pub fn to_track_event(&self) -> Option<TrackEvent> {
-        match self {
-            SonEvent::NoteOn(e) => Some(TrackEvent::NoteOn(e.clone())),
-            SonEvent::NoteOff(e) => Some(TrackEvent::NoteOff(e.clone())),
-            SonEvent::Aftertouch(e) => Some(TrackEvent::Aftertouch(e.clone())),
-            SonEvent::ControlChange(e) => Some(TrackEvent::ControlChange(e.clone())),
-            SonEvent::ProgramChange(e) => Some(TrackEvent::ProgramChange(e.clone())),
-            SonEvent::ChannelPressure(e) => Some(TrackEvent::ChannelPressure(e.clone())),
-            SonEvent::PitchWheel(e) => Some(TrackEvent::PitchWheel(e.clone())),
-            SonEvent::SysEx(e) => Some(TrackEvent::SysEx(e.clone())),
-            _ => None,
-        }
-    }
-}
-
-// ─── MIDI Events ──────────────────────────────────────────────────────
 
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "wasm", derive(Serialize))]
 pub struct NoteOnEvent {
-    pub tick: u16,
+    pub tick: u32,
     pub note: u8,
     pub velocity: u8,
-    #[cfg_attr(feature = "wasm", serde(skip))]
-    pub raw: Vec<u8>,
 }
 
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "wasm", derive(Serialize))]
 pub struct NoteOffEvent {
-    pub tick: u16,
+    pub tick: u32,
     pub note: u8,
-    #[cfg_attr(feature = "wasm", serde(skip))]
-    pub raw: Vec<u8>,
 }
 
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "wasm", derive(Serialize))]
 pub struct AftertouchEvent {
-    pub tick: u16,
+    pub tick: u32,
     pub note: u8,
     pub pressure: u8,
-    #[cfg_attr(feature = "wasm", serde(skip))]
-    pub raw: Vec<u8>,
 }
 
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "wasm", derive(Serialize))]
 pub struct ControlChangeEvent {
-    pub tick: u16,
+    pub tick: u32,
     pub controller: u8,
     pub value: u8,
-    #[cfg_attr(feature = "wasm", serde(skip))]
-    pub raw: Vec<u8>,
 }
 
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "wasm", derive(Serialize))]
 pub struct ProgramChangeEvent {
-    pub tick: u16,
+    pub tick: u32,
     pub program: u8,
-    #[cfg_attr(feature = "wasm", serde(skip))]
-    pub raw: Vec<u8>,
 }
 
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "wasm", derive(Serialize))]
 pub struct ChannelPressureEvent {
-    pub tick: u16,
+    pub tick: u32,
     pub pressure: u8,
-    #[cfg_attr(feature = "wasm", serde(skip))]
-    pub raw: Vec<u8>,
 }
 
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "wasm", derive(Serialize))]
 pub struct PitchWheelEvent {
-    pub tick: u16,
+    pub tick: u32,
+    /// -8192..=8191, 0 = centre.
     pub value: i16,
-    #[cfg_attr(feature = "wasm", serde(skip))]
-    pub raw: Vec<u8>,
-}
-
-// ─── Non-MIDI Events ──────────────────────────────────────────────────
-
-#[derive(Debug, Clone)]
-pub struct MetaEvent {
-    pub tick: u16,
-    pub sub_type: u8,
-    pub raw: Vec<u8>,
-}
-
-#[derive(Debug, Clone)]
-pub struct BarMarkerEvent {
-    pub tick: u16,
-    pub raw: Vec<u8>,
-}
-
-#[derive(Debug, Clone)]
-pub struct TrackSetupEvent {
-    pub tick: u16,
-    pub sub_type: u8,
-    pub raw: Vec<u8>,
-}
-
-#[derive(Debug, Clone)]
-pub struct TrackConfigChangeEvent {
-    pub tick: u16,
-    pub sub_type: u8,
-    pub raw: Vec<u8>,
-}
-
-#[derive(Debug, Clone)]
-pub struct NotationEvent {
-    pub tick: u16,
-    pub sub_type: u8,
-    pub raw: Vec<u8>,
 }
 
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "wasm", derive(Serialize))]
 pub struct SysExEvent {
-    pub tick: u16,
-    /// Reconstructed SysEx data (starts with 0xF0, ends with 0xF7)
+    pub tick: u32,
+    /// Complete message, starting with 0xF0 and ending with 0xF7.
     pub data: Vec<u8>,
-    /// All raw 6-byte records in the chain
-    #[cfg_attr(feature = "wasm", serde(skip))]
-    pub raw_records: Vec<Vec<u8>>,
 }
 
-#[derive(Debug, Clone)]
-pub struct RawEvent {
-    pub tick: u16,
-    pub status: u8,
-    pub raw: Vec<u8>,
-}
-
-// ═══════════════════════════════════════════════════════════════════════
-// ERROR TYPE
-// ═══════════════════════════════════════════════════════════════════════
-
-#[derive(Debug, Clone)]
-pub enum ParseError {
-    FileTooSmall { size: usize, minimum: usize },
-    BadMagic { got: u16, expected: u16 },
-    NoPatterns,
-}
-
-impl std::fmt::Display for ParseError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            ParseError::FileTooSmall { size, minimum } => {
-                write!(f, "File too small ({size} bytes, need at least {minimum})")
-            }
-            ParseError::BadMagic { got, expected } => {
-                write!(f, "Bad magic: 0x{got:04X} (expected 0x{expected:04X})")
-            }
-            ParseError::NoPatterns => write!(f, "No patterns found"),
-        }
-    }
-}
-
-impl std::error::Error for ParseError {}
+/// Why a file could not be loaded.
+pub type ParseError = crate::image::ImageError;
