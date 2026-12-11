@@ -12,6 +12,7 @@ import {
   BASS_SHARP_POS,
   TREBLE_FLAT_POS,
   TREBLE_SHARP_POS,
+  alignEngravedTracks,
   beamLevelForDuration,
   engraveTrack,
   scoreXToTick,
@@ -19,7 +20,6 @@ import {
   tickToScoreX,
   type AccidentalKind,
   type EngravedChord,
-  type EngravedMeasure,
   type EngravedRest,
   type EngravedTrackScore,
   type ScoreOptions,
@@ -481,7 +481,7 @@ export function ScoreView({
 
   const pal = THEME_PALETTE[theme];
 
-  // Engrave all tracks and synchronize measure widths across tracks for Full Score alignment
+  // Engrave all tracks and align multi-track beats, barlines, and tickAnchors identically
   const engravedTracks: EngravedTrackScore[] = useMemo(() => {
     if (tracks.length === 0) return [];
     const list = tracks.map((t) =>
@@ -494,62 +494,7 @@ export function ScoreView({
         trackMetaBySlot?.[t.trackIndex] ?? null,
       ),
     );
-    if (list.length <= 1) return list;
-
-    // Align measure widths across all tracks so vertical barlines match perfectly
-    const maxMeasures = Math.max(...list.map((s) => s.measures.length));
-    const unifiedWidths: number[] = [];
-    for (let m = 0; m < maxMeasures; m++) {
-      let w = 130;
-      for (const sc of list) {
-        if (sc.measures[m]) w = Math.max(w, sc.measures[m].width);
-      }
-      unifiedWidths.push(w);
-    }
-
-    return list.map((sc) => {
-      let cx = 0;
-      const aligned: EngravedMeasure[] = sc.measures.map((m, idx) => {
-        const targetW = unifiedWidths[idx] ?? m.width;
-        const scale = m.width > 0 ? targetW / m.width : 1;
-        const scaledStaves: EngravedMeasure["staves"] = {
-          treble: {
-            items: m.staves.treble.items.map((it) => ({
-              ...it,
-              x: it.x * scale,
-            })),
-            beams: m.staves.treble.beams,
-            tuplets: m.staves.treble.tuplets,
-          },
-          bass: {
-            items: m.staves.bass.items.map((it) => ({
-              ...it,
-              x: it.x * scale,
-            })),
-            beams: m.staves.bass.beams,
-            tuplets: m.staves.bass.tuplets,
-          },
-          drums: {
-            items: m.staves.drums.items.map((it) => ({
-              ...it,
-              x: it.x * scale,
-            })),
-            beams: m.staves.drums.beams,
-            tuplets: m.staves.drums.tuplets,
-          },
-        };
-        const out: EngravedMeasure = {
-          ...m,
-          x: cx,
-          width: targetW,
-          staves: scaledStaves,
-          symbols: m.symbols.map((s) => ({ ...s, xInMeasure: s.xInMeasure * scale })),
-        };
-        cx += targetW;
-        return out;
-      });
-      return { ...sc, measures: aligned, totalWidth: cx };
-    });
+    return alignEngravedTracks(list);
   }, [tracks, signatures, totalTicks, ticksPerMeasure, options, trackMetaBySlot]);
 
   // Vertical layout per track (adds extra top headroom if a measure has stacked text symbols)
@@ -1184,7 +1129,10 @@ export function ScoreView({
                                 : mEndX + 10;
 
                             return (
-                              <g key={`c-${itemIdx}`}>
+                              <g
+                                key={`c-${itemIdx}`}
+                                opacity={chord.isLoopRepeat ? 0.78 : 1}
+                              >
                                 {/* Ledger lines */}
                                 {ledgers.map((lp) => (
                                   <line
@@ -1230,14 +1178,21 @@ export function ScoreView({
                                       (chord.stemDir === 1 ? 8.5 : -8.5);
                                   const hy = sBottomY - head.staffPos * STEP_PX;
                                   const isSel = selectedNoteId === head.id;
-                                  const headColor = isSel
-                                    ? pal.accent
-                                    : pal.ink;
+                                  const isSounding =
+                                    isPlaying &&
+                                    currentTick >= head.playStartTick &&
+                                    currentTick < head.playEndTick;
+                                  const headColor = isSounding
+                                    ? pal.playhead
+                                    : isSel
+                                      ? pal.accent
+                                      : pal.ink;
                                   const sc = head.miniature ? 0.72 : 1;
 
                                   return (
                                     <g
                                       key={head.id}
+                                      data-sounding={isSounding ? "true" : undefined}
                                       onClick={(ev) => {
                                         if (
                                           isInsertNoteTool ||
@@ -1250,8 +1205,14 @@ export function ScoreView({
                                           activeTool === "erase" &&
                                           onDeleteNote
                                         ) {
+                                          const targetTick =
+                                            head.isLoopRepeat &&
+                                            score.loopTicks &&
+                                            score.loopTicks > 0
+                                              ? chord.absTick % score.loopTicks
+                                              : chord.absTick;
                                           onDeleteNote(
-                                            chord.absTick,
+                                            targetTick,
                                             head.pitch,
                                             score.trackSlot,
                                           );
@@ -1264,6 +1225,17 @@ export function ScoreView({
                                         );
                                       }}
                                     >
+                                      {/* Live sounding highlight halo */}
+                                      {isSounding && (
+                                        <circle
+                                          cx={hx}
+                                          cy={hy}
+                                          r={7.5}
+                                          fill={pal.playhead}
+                                          opacity={0.28}
+                                          pointerEvents="none"
+                                        />
+                                      )}
                                       {/* Accidental (supports double-sharp, double-flat & courtesy parens) */}
                                       {head.accidental && (
                                         <AccidentalGlyph
@@ -1620,6 +1592,36 @@ export function ScoreView({
                   </g>
                 );
               })}
+
+              {/* Subtle track loop boundary marker when looped track unrolls into later bars */}
+              {score.loopTicks &&
+                score.loopTicks > 0 &&
+                score.loopTicks < score.totalTicks && (() => {
+                  const lx = TRACK_LABEL_W + tickToScoreX(score, score.loopTicks);
+                  return (
+                    <g pointerEvents="none" opacity={0.7}>
+                      <line
+                        x1={lx}
+                        y1={firstTopY - 6}
+                        x2={lx}
+                        y2={lastBottomY + 6}
+                        stroke={pal.accent}
+                        strokeWidth="1.2"
+                        strokeDasharray="3 2"
+                      />
+                      <text
+                        x={lx + 3}
+                        y={firstTopY - 8}
+                        fontSize="7.5"
+                        fontWeight="700"
+                        fontFamily="IBM Plex Mono, monospace"
+                        fill={pal.accent}
+                      >
+                        ↻ LOOP
+                      </text>
+                    </g>
+                  );
+                })()}
 
               {/* Spanning .SON Score Symbols (Slurs, Hairpins, Repeat Endings, Trills) */}
               {score.spanningSymbols.map((sym) => {

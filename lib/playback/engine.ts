@@ -818,6 +818,14 @@ export class PlaybackEngine {
 
   // ─── Seeking & Navigation ───────────────────────────────────────────
 
+  /** Seek to a pattern-relative tick inside the currently active pattern (accounts for Arrange continuation offset) */
+  seekPatternTick(patternTick: number): void {
+    const target = this.isUsingArrangement()
+      ? Math.max(0, Math.round(patternTick) - this.currentLeadPatternOffset)
+      : Math.max(0, Math.round(patternTick));
+    this.seekTo(target);
+  }
+
   /** Seek to an entry-relative tick inside the current arrangement row or pattern */
   seekTo(tick: number): void {
     if (!this.song) return;

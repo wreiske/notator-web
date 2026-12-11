@@ -27,6 +27,8 @@ interface ScoreEditorModalProps {
   currentTick: number;
   isPlaying: boolean;
   songName: string;
+  fileTickScale?: number;
+  arrangeTranspose?: number;
   trackMetaBySlot?: Record<number, TrackScoreMetadata>;
   printLayout?: PrintPageLayout | null;
   onSelectTrack: (index: number) => void;
@@ -88,6 +90,8 @@ export function ScoreEditorModal({
   currentTick,
   isPlaying,
   songName,
+  fileTickScale = 1,
+  arrangeTranspose = 0,
   trackMetaBySlot,
   printLayout,
   onSelectTrack,
@@ -155,8 +159,10 @@ export function ScoreEditorModal({
       staffMode,
       displayQuantize,
       keyFifths,
+      fileTickScale,
+      arrangeTranspose,
     }),
-    [staffMode, displayQuantize, keyFifths],
+    [staffMode, displayQuantize, keyFifths, fileTickScale, arrangeTranspose],
   );
 
   // Compact event list for the classic Notator split pane

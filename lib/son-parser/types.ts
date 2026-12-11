@@ -95,12 +95,16 @@ export interface Track {
   loopTicks: number;
   /** False when the song disables arrangement transpose for this channel */
   arrangeTranspose: boolean;
+  /** Per-channel Arrange Transpose OFF bitmask (`hdr 0x042 + 4*port`) */
+  arrangeTransposeOffMask?: number;
   /**
    * `events` as Notator plays them: the track's event filters, note range,
    * transpose, compress and velocity applied. Mute, delay and loop are applied
    * by the library's `rowTracks` / `patternTracks`.
    */
   played: TrackEvent[];
+  /** Per-event output MIDI channel (`0..15`) aligned 1:1 with `played` */
+  playedChannels?: number[];
   /**
    * Played events stored before bar 1 of the pattern; `tick` is the distance
    * before bar 1. They sound only when the pattern starts early (upbeat).

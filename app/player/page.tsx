@@ -233,7 +233,6 @@ function PlayerContent() {
 
   // Playback & Transport state
   const [playbackState, setPlaybackState] = useState<PlaybackState>("stopped");
-  const [currentTick, setCurrentTick] = useState(0);
   const [songTick, setSongTick] = useState(0);
   const [patternTick, setPatternTick] = useState(0);
   const [tempo, setTempo] = useState(120);
@@ -458,20 +457,35 @@ function PlayerContent() {
     [syncDocMeta],
   );
 
-  // rAF display loop (~18fps for LCD & track activity)
+  // rAF display loop (smooth 60fps direct live clock while playing; ~18fps idle)
   useEffect(() => {
     let running = true;
-    const DISPLAY_INTERVAL_MS = 55;
+    const IDLE_INTERVAL_MS = 55;
 
     const displayLoop = () => {
       if (!running) return;
       const now = performance.now();
-      if (now - lastDisplayUpdateRef.current >= DISPLAY_INTERVAL_MS) {
+      const engine = engineRef.current;
+      const playing = engine?.getState() === "playing";
+      if (playing && engine) {
+        const liveEntry = engine.getCurrentTick();
+        const liveSong = engine.getSongTick();
+        const livePat = engine.getPatternTick();
+        tickRef.current = liveEntry;
+        songTickRef.current = liveSong;
+        patternTickRef.current = livePat;
+        editorTickRef.current = liveEntry;
+        setSongTick(liveSong);
+        setPatternTick(livePat);
+        setEditorCurrentTick(liveEntry);
+      }
+      if (now - lastDisplayUpdateRef.current >= IDLE_INTERVAL_MS) {
         lastDisplayUpdateRef.current = now;
-        setCurrentTick(tickRef.current);
-        setSongTick(songTickRef.current);
-        setPatternTick(patternTickRef.current);
-        setEditorCurrentTick(tickRef.current);
+        if (!playing) {
+          setSongTick(songTickRef.current);
+          setPatternTick(patternTickRef.current);
+          setEditorCurrentTick(tickRef.current);
+        }
 
         setActiveTrackIndices((prev) => {
           const ref = activeTracksRef.current;
@@ -924,9 +938,9 @@ function PlayerContent() {
   const handleStop = useCallback(() => {
     engineRef.current?.stop(false);
   }, []);
-  const handleSeek = useCallback((tick: number) => {
-    engineRef.current?.seekTo(tick);
-    tickRef.current = tick;
+  const handleSeekPattern = useCallback((patTick: number) => {
+    engineRef.current?.seekPatternTick(patTick);
+    patternTickRef.current = patTick;
   }, []);
   const handleSeekSong = useCallback((absTick: number) => {
     engineRef.current?.seekSongTick(absTick);
@@ -2402,6 +2416,36 @@ function PlayerContent() {
       : song.totalTicks;
   }, [song, arrangeMode, patternLengthOverride]);
 
+  // Active score span & Arrange row transpose so looped/extended Arrange rows match playback 1:1
+  const { scoreTotalTicks, activeArrangeTranspose } = useMemo(() => {
+    if (!song) return { scoreTotalTicks: 0, activeArrangeTranspose: 0 };
+    if (arrangeMode && song.arrangement.length > 0) {
+      const row = song.arrangement[currentArrangementIndex];
+      const leadChain = row?.chains?.find(
+        (c) => c.pattern === activePatternIndex,
+      );
+      const rowSpan = row
+        ? Math.max(0, leadChain?.offsetTicks ?? 0) +
+          (row.lengthTicks || song.ticksPerMeasure)
+        : 0;
+      return {
+        scoreTotalTicks: Math.max(song.totalTicks, rowSpan),
+        activeArrangeTranspose: leadChain?.transpose ?? 0,
+      };
+    }
+    const patLen =
+      patternLengthOverride !== null && patternLengthOverride > 0
+        ? patternLengthOverride
+        : song.totalTicks;
+    return { scoreTotalTicks: patLen, activeArrangeTranspose: 0 };
+  }, [
+    song,
+    arrangeMode,
+    currentArrangementIndex,
+    activePatternIndex,
+    patternLengthOverride,
+  ]);
+
   if (loadingFile) {
     return (
       <div className="flex min-h-screen flex-col items-center justify-center bg-notator-bg-deep">
@@ -3069,12 +3113,14 @@ function PlayerContent() {
             signatures={song.signatures}
             ticksPerMeasure={song.ticksPerMeasure}
             ticksPerBeat={song.ticksPerBeat}
-            totalTicks={song.totalTicks}
-            currentTick={currentTick}
+            totalTicks={scoreTotalTicks}
+            currentTick={patternTick}
             selectedTrackIndex={selectedTrackIndex}
             isPlaying={playbackState === "playing"}
+            fileTickScale={song.fileTickScale}
+            arrangeTranspose={activeArrangeTranspose}
             trackMetaBySlot={trackMetaBySlot}
-            onSeek={handleSeek}
+            onSeek={handleSeekPattern}
             onAuditionNote={handlePreviewNote}
             onOpenFullScore={() => setShowScoreEditor(true)}
           />
@@ -3186,15 +3232,17 @@ function PlayerContent() {
           tracks={song.tracks}
           selectedTrackIndex={selectedTrackIndex}
           signatures={song.signatures}
-          totalTicks={song.totalTicks}
+          totalTicks={scoreTotalTicks}
           ticksPerMeasure={song.ticksPerMeasure}
-          currentTick={currentTick}
+          currentTick={patternTick}
           isPlaying={playbackState === "playing"}
           songName={songName}
+          fileTickScale={song.fileTickScale}
+          arrangeTranspose={activeArrangeTranspose}
           trackMetaBySlot={trackMetaBySlot}
           printLayout={printLayout}
           onSelectTrack={setSelectedTrackIndex}
-          onSeek={handleSeek}
+          onSeek={handleSeekPattern}
           onStart={handleStart}
           onCont={handleCont}
           onStop={handleStop}

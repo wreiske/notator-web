@@ -6,7 +6,7 @@ import type {
   Track,
   TrackScoreMetadata,
 } from "@/lib/son-parser/types";
-import type { StaffMode } from "@/lib/score/engraver";
+import { extractRawNotes, type StaffMode } from "@/lib/score/engraver";
 import { ScoreView, type ScoreTheme } from "@/components/score/ScoreView";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
 
@@ -19,6 +19,8 @@ interface NotationTimelineProps {
   currentTick: number;
   selectedTrackIndex: number;
   isPlaying: boolean;
+  fileTickScale?: number;
+  arrangeTranspose?: number;
   trackMetaBySlot?: Record<number, TrackScoreMetadata>;
   onSeek?: (tick: number) => void;
   onAuditionNote?: (pitch: number, velocity: number) => void;
@@ -47,11 +49,12 @@ export function NotationTimeline({
   tracks,
   signatures,
   ticksPerMeasure,
-  ticksPerBeat,
   totalTicks,
   currentTick,
   selectedTrackIndex,
   isPlaying,
+  fileTickScale = 1,
+  arrangeTranspose = 0,
   trackMetaBySlot,
   onSeek,
   onAuditionNote,
@@ -77,38 +80,21 @@ export function NotationTimeline({
     let max = 0;
 
     tracks.forEach((track, trackIdx) => {
-      const openNotes = new Map<number, { startTick: number; velocity: number }>();
-      for (const event of track.events) {
-        if (event.type === "note_on" && event.velocity > 0) {
-          openNotes.set(event.note, {
-            startTick: event.tick,
-            velocity: event.velocity,
-          });
-          if (event.note < min) min = event.note;
-          if (event.note > max) max = event.note;
-        } else if (
-          event.type === "note_off" ||
-          (event.type === "note_on" && event.velocity === 0)
-        ) {
-          const open = openNotes.get(event.note);
-          if (open) {
-            result.push({
-              note: event.note,
-              startTick: open.startTick,
-              endTick: Math.max(event.tick, open.startTick + 24),
-              velocity: open.velocity,
-              trackIndex: trackIdx,
-            });
-            openNotes.delete(event.note);
-          }
-        }
-      }
-      for (const [note, open] of openNotes) {
+      const raw = extractRawNotes(
+        track,
+        track.trackIndex,
+        totalTicks,
+        fileTickScale,
+        arrangeTranspose,
+      );
+      for (const n of raw) {
+        if (n.pitch < min) min = n.pitch;
+        if (n.pitch > max) max = n.pitch;
         result.push({
-          note,
-          startTick: open.startTick,
-          endTick: Math.min(open.startTick + ticksPerBeat, totalTicks),
-          velocity: open.velocity,
+          note: n.pitch,
+          startTick: n.start,
+          endTick: Math.max(n.end, n.start + 24),
+          velocity: n.velocity,
           trackIndex: trackIdx,
         });
       }
@@ -122,7 +108,7 @@ export function NotationTimeline({
       max = Math.min(127, max + 3);
     }
     return { notes: result, minNote: min, maxNote: max };
-  }, [tracks, ticksPerBeat, totalTicks, viewMode]);
+  }, [tracks, totalTicks, fileTickScale, arrangeTranspose, viewMode]);
 
   const drawMatrix = useCallback(() => {
     const canvas = canvasRef.current;
@@ -322,6 +308,8 @@ export function NotationTimeline({
             staffMode,
             displayQuantize,
             keyFifths: null,
+            fileTickScale,
+            arrangeTranspose,
           }}
           theme={scoreTheme}
           zoom={0.95}
