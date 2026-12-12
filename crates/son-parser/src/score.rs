@@ -255,7 +255,7 @@ pub fn insert_symbol(img: &mut SonImage, slot: u16, s: &NewSymbol) -> Option<usi
     insert_event(img.track_mut(slot)?, ev)
 }
 
-fn insert_event(t: &mut TrackBlock, ev: Event) -> Option<usize> {
+pub(crate) fn insert_event(t: &mut TrackBlock, ev: Event) -> Option<usize> {
     if ev.data1() == LYRICS {
         let at = t.events.iter().position(|e| e.position() >= ev.position()).unwrap_or(t.events.len());
         t.events.insert(at, ev);

@@ -12,6 +12,7 @@
 
 pub mod adaptive;
 pub mod edit;
+pub mod event_editor;
 pub mod file_ops;
 pub mod functions;
 pub mod gdos;

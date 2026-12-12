@@ -407,6 +407,11 @@ export interface EventInfo {
   /** Index in the track's event list; valid until the next edit */
   index: number;
   tick: number;
+  /** Source coordinates, including pickups and every 384 PPQN tick. */
+  fileTick: number;
+  partner?: number | null;
+  commandValue?: number | null;
+  movable: boolean;
   /** Status nibble: 8/9 note, 10 poly pressure, 11 control, 12 program,
    *  13 channel pressure, 14 pitch wheel, 15 SysEx, 7 pseudo event, 4 loop */
   status: number;
@@ -420,6 +425,32 @@ export interface EventInfo {
   /** Note-on or note-off: only a note-on's velocity is editable here */
   note: boolean;
 }
+
+export interface EventSnapshot {
+  sourceSlot: number;
+  fileTickScale: number;
+  revision: string;
+  events: EventInfo[];
+  canUndo: boolean;
+}
+
+export type InsertRecord =
+  | { kind: "note"; key: number; velocity: number; channel: number; length: number }
+  | { kind: "midi"; status: number; data1: number; data2: number; channel: number }
+  | { kind: "command"; subtype: number; value: number; channel: number }
+  | { kind: "symbol"; symbol: NewScoreSymbol };
+
+export type EventField =
+  | "fileTick" | "channel" | "data1" | "data2" | "length" | "command"
+  | "bend" | "viaNoteOn";
+
+export type EventEdit =
+  | { kind: "insert"; fileTick: number; record: InsertRecord }
+  | { kind: "set"; index: number; field: EventField; value: number }
+  | { kind: "text"; index: number; text: string }
+  | { kind: "delete"; indices: number[] }
+  | { kind: "shift"; indices: number[]; delta: number; copy: boolean }
+  | { kind: "undo" };
 
 /** Fields of an event to change; omitted fields are left alone. */
 export interface EventChange {

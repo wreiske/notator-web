@@ -31,6 +31,7 @@ export class SonDocument {
      * Insert a SysEx packet (`0xF0..0xF7` or unframed payload, >= 2 data bytes) at `viewTick`.
      */
     addSysexPacket(pattern: number, track: number, view_tick: number, bytes: Uint8Array): number;
+    applyEventEdit(pattern: number, track: number, source_slot: number, revision: string, edit: any): number;
     applyPianoRoll(pattern: number, track: number, source: number, revision: string, notes: any): Uint32Array;
     /**
      * Arr-to-Patt (`0xB6`, `C:0x324d0`): returns number of tracks flattened.
@@ -138,6 +139,10 @@ export class SonDocument {
      * array of EventInfo objects.
      */
     eventList(pattern: number, track: number): any;
+    /**
+     * Source event indices and signed file ticks tied to a single track revision.
+     */
+    eventSnapshot(pattern: number, track: number): any;
     /**
      * Export with General MIDI routing, mixer defaults and pinned source
      * programs. This leaves both the source file and cached song unchanged.
@@ -818,6 +823,7 @@ export interface InitOutput {
     readonly sondocument_addSymbol: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => [number, number, number];
     readonly sondocument_addSysexHandshake: (a: number, b: number, c: number, d: number, e: any) => [number, number, number];
     readonly sondocument_addSysexPacket: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number];
+    readonly sondocument_applyEventEdit: (a: number, b: number, c: number, d: number, e: number, f: number, g: any) => [number, number, number];
     readonly sondocument_applyPianoRoll: (a: number, b: number, c: number, d: number, e: number, f: number, g: any) => [number, number, number, number];
     readonly sondocument_arrToPatt: (a: number, b: any) => [number, number, number];
     readonly sondocument_arrangeCopy: (a: number, b: any) => [number, number, number];
@@ -844,6 +850,7 @@ export interface InitOutput {
     readonly sondocument_editScoreSymbol: (a: number, b: number, c: number, d: any) => [number, number, number];
     readonly sondocument_editUniversalMap: (a: number, b: number, c: number) => [number, number, number];
     readonly sondocument_eventList: (a: number, b: number, c: number) => [number, number, number];
+    readonly sondocument_eventSnapshot: (a: number, b: number, c: number) => [number, number, number];
     readonly sondocument_exportMappedMidi: (a: number, b: number, c: number, d: any, e: number, f: number) => [number, number, number, number];
     readonly sondocument_exportMidi: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => [number, number];
     readonly sondocument_exportPatternMidi321: (a: number, b: number) => [number, number, number, number];

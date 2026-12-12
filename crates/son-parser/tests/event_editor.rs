@@ -1,0 +1,260 @@
+use son_parser::event_editor::{apply, snapshot, EventEdit as E, Field as F, Insert};
+use son_parser::file_ops::new_song;
+use son_parser::image::{track_slot, Event, SonImage, TICK_ORIGIN as T};
+use son_parser::options::P_HI_RES_1536;
+
+fn edit(img: &mut SonImage, slot: u16, e: E) -> Option<usize> {
+    let old = snapshot(img, slot).unwrap();
+    apply(img, slot, old.source_slot, &old.revision, e).unwrap()
+}
+fn set(img: &mut SonImage, slot: u16, index: usize, field: F, value: i32) {
+    edit(
+        img,
+        slot,
+        E::Set {
+            index,
+            field,
+            value,
+        },
+    );
+}
+fn add(img: &mut SonImage, slot: u16, tick: i32, record: Insert) -> usize {
+    edit(
+        img,
+        slot,
+        E::Insert {
+            file_tick: tick,
+            record,
+        },
+    )
+    .unwrap()
+}
+fn check_reopen(img: &SonImage, slot: u16) {
+    let before = snapshot(img, slot).unwrap();
+    let saved = img.to_bytes();
+    let other = SonImage::parse(&saved).unwrap();
+    let reopened = snapshot(&other, slot).unwrap();
+    assert_eq!(before.events, reopened.events);
+    assert_eq!(before.revision, reopened.revision);
+    assert_eq!(before.source_slot, reopened.source_slot);
+    assert_eq!(other.to_bytes(), saved);
+}
+
+#[test]
+fn event_edits_keep_both_ends_and_their_extensions_even_in_a_pickup_on_a_linked_track() {
+    let mut img = new_song();
+    img.set_param_u8(P_HI_RES_1536, 1);
+    let (src, ghost) = (track_slot(1, 0), track_slot(2, 4));
+    img.create_track(src);
+    img.create_track(ghost);
+    img.track_mut(ghost).unwrap().header[0x14..0x16].copy_from_slice(&src.to_be_bytes());
+    let mut on = Event::new(9, 60, T - 5, 100, 7, 13);
+    on.ext.push(Event::pack_ext([1, 3, 7, 9, 8, 4], 6));
+    img.track_mut(src).unwrap().events = vec![
+        on.clone(),
+        Event::new(11, 64, T + 1, 127, 1, 19),
+        Event::new(8, 60, T + 5, 73, 7, 18),
+    ];
+    let orig = img.track(src).unwrap().clone();
+    let header = img.track(ghost).unwrap().clone();
+    let ss = snapshot(&img, ghost).unwrap();
+    assert_eq!(ss.file_tick_scale, 2);
+    assert_eq!(ss.events[0].file_tick, -5);
+    assert_eq!(ss.events[2].partner, Some(0));
+    set(&mut img, ghost, 0, F::FileTick, 3);
+    assert_eq!(
+        snapshot(&img, ghost)
+            .unwrap()
+            .events
+            .iter()
+            .map(|e| e.file_tick)
+            .collect::<Vec<_>>(),
+        [1, 3, 13]
+    );
+    assert_eq!(img.track(src).unwrap().events[1].ext, on.ext);
+    assert_eq!(img.track(src).unwrap().events[2].data2(), 73);
+    assert_eq!(img.track(src).unwrap().events[0], orig.events[1]);
+    check_reopen(&img, ghost);
+    let stale = img.to_bytes();
+    assert!(apply(
+        &mut img,
+        ghost,
+        src,
+        &ss.revision,
+        E::Delete { indices: vec![1] }
+    )
+    .is_err());
+    assert_eq!(img.to_bytes(), stale);
+    edit(&mut img, ghost, E::Undo);
+    assert_eq!(img.track(src).unwrap(), &orig);
+    edit(&mut img, ghost, E::Undo);
+    set(&mut img, ghost, 2, F::FileTick, 17);
+    set(&mut img, ghost, 2, F::Channel, 15);
+    set(&mut img, ghost, 1, F::Data1, 48);
+    for ev in &img.track(src).unwrap().events[1..] {
+        assert_eq!((ev.channel(), ev.data1()), (15, 48));
+    }
+    set(&mut img, ghost, 1, F::Length, 1);
+    set(&mut img, ghost, 2, F::ViaNoteOn, 1);
+    let off = &img.track(src).unwrap().events[2];
+    assert_eq!((off.position(), off.status(), off.data2()), (T + 4, 9, 0));
+    set(&mut img, ghost, 2, F::Data2, 111);
+    assert_eq!(img.track(src).unwrap().events[2].status(), 8);
+    assert_eq!(img.track(ghost).unwrap(), &header);
+    check_reopen(&img, ghost);
+}
+
+#[test]
+fn multi_selection_copies_and_deletes_paired_events_only_once_and_turns_into_one_undo() {
+    let mut img = new_song();
+    let slot = track_slot(2, 7);
+    let insert = Insert::Note {
+        channel: 2,
+        key: 60,
+        velocity: 80,
+        length: 31,
+    };
+    add(&mut img, slot, 0, insert);
+    let orig = img.track(slot).unwrap().clone();
+    edit(
+        &mut img,
+        slot,
+        E::Shift {
+            indices: vec![1, 0, 1],
+            delta: 57,
+            copy: true,
+        },
+    );
+    let both = img.track(slot).unwrap().clone();
+    assert_eq!(both.events.len(), 4);
+    assert_eq!(both.events[3].position(), T + 88);
+    edit(&mut img, slot, E::Delete { indices: vec![3] });
+    assert_eq!(img.track(slot).unwrap(), &orig);
+    edit(&mut img, slot, E::Undo);
+    assert_eq!(img.track(slot).unwrap(), &both);
+    check_reopen(&img, slot);
+    let events = snapshot(&img, slot).unwrap();
+    let saved = img.to_bytes();
+    for bad in [
+        E::Set {
+            index: 1,
+            field: F::FileTick,
+            value: -1,
+        },
+        E::Set {
+            index: 0,
+            field: F::Length,
+            value: i32::MAX,
+        },
+        E::Set {
+            index: 0,
+            field: F::Data2,
+            value: 0,
+        },
+        E::Set {
+            index: 0,
+            field: F::Data1,
+            value: 128,
+        },
+        E::Shift {
+            indices: vec![0, 2],
+            delta: -8000,
+            copy: false,
+        },
+        E::Delete {
+            indices: vec![0, 9],
+        },
+    ] {
+        assert!(apply(&mut img, slot, slot, &events.revision, bad).is_err());
+        assert_eq!(img.to_bytes(), saved);
+    }
+}
+
+#[test]
+fn command_values_round_trip_the_eighth_bit_precise_bpm_and_signed_relative_tempo() {
+    let mut img = new_song();
+    let slot = track_slot(1, 3);
+    let commands = [
+        (1, 1_283_456),
+        (2, -37),
+        (2, 115),
+        (3, 8),
+        (4, 11),
+        (6, 94),
+        (50, 17),
+        (100, 250),
+        (101, 1),
+    ];
+    for (i, (subtype, value)) in commands.iter().copied().enumerate() {
+        add(
+            &mut img,
+            slot,
+            1 + i as i32,
+            Insert::Command {
+                subtype,
+                value,
+                channel: 11,
+            },
+        );
+    }
+    let before = snapshot(&img, slot).unwrap();
+    for (event, (sub, value)) in before.events.iter().zip(commands) {
+        assert_eq!(event.command_value, Some(value));
+        assert_eq!(event.data1, sub);
+    }
+    assert_eq!(before.events[0].ext_records, 1);
+    assert_eq!((before.events[7].channel, before.events[7].data2), (8, 122));
+    assert_eq!(before.events[5].channel, 11);
+    let bytes = img.to_bytes();
+    for (index, value) in [(0, 249999), (1, 128), (2, -129), (3, 0), (7, 0xf0), (8, 2)] {
+        assert!(apply(
+            &mut img,
+            slot,
+            slot,
+            &before.revision,
+            E::Set {
+                index,
+                field: F::Command,
+                value
+            }
+        )
+        .is_err());
+        assert_eq!(img.to_bytes(), bytes);
+    }
+    check_reopen(&img, slot);
+    set(&mut img, slot, 0, F::Command, 1_200_000);
+    set(&mut img, slot, 7, F::Command, 252);
+    let after = snapshot(&img, slot).unwrap();
+    assert_eq!(after.events[0].ext_records, 1);
+    assert_eq!(after.events[7].data2, 124);
+    check_reopen(&img, slot);
+}
+
+#[test]
+fn the_list_keeps_split_sysex_and_loop_markers_together() {
+    let mut img = new_song();
+    let slot = track_slot(2, 2);
+    img.create_track(slot);
+    img.track_mut(slot).unwrap().events = vec![
+        Event::new(11, 7, T, 41, 6, 16),
+        son_parser::sysex::pack_sysex_event(T + 1, &[0x7d, 1, 2, 3]).unwrap(),
+        Event::new(7, 126, T + 2, 3, 0, 16),
+        Event::new(4, 0, T + 384, 0, 0, 16),
+    ];
+    let snap = snapshot(&img, slot).unwrap();
+    let bytes = img.to_bytes();
+    for i in 1..=3 {
+        assert!(!snap.events[i].movable);
+        assert!(apply(
+            &mut img,
+            slot,
+            slot,
+            &snap.revision,
+            E::Delete {
+                indices: vec![0, i]
+            }
+        )
+        .is_err());
+        assert_eq!(img.to_bytes(), bytes);
+    }
+}

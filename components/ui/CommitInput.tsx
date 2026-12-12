@@ -35,6 +35,7 @@ interface CommitNumberInputProps {
   value: number;
   min: number;
   max: number;
+  step?: number;
   disabled?: boolean;
   width?: number | string;
   className?: string;
@@ -47,6 +48,7 @@ export function CommitNumberInput({
   value,
   min,
   max,
+  step = 1,
   disabled,
   width,
   className = "w-14",
@@ -58,7 +60,8 @@ export function CommitNumberInput({
     if (!draft.trim()) return;
     const number = Number(draft);
     if (!Number.isFinite(number)) return;
-    const next = Math.max(min, Math.min(max, Math.round(number)));
+    const snapped = Number((Math.round(number / step) * step).toFixed(8));
+    const next = Math.max(min, Math.min(max, snapped));
     if (next !== value) onCommit(next);
   });
 
@@ -66,12 +69,13 @@ export function CommitNumberInput({
     <input
       id={id}
       type="number"
-      inputMode={min >= 0 ? "numeric" : undefined}
+      inputMode={step < 1 ? "decimal" : min >= 0 ? "numeric" : undefined}
       aria-label={ariaLabel}
       className={`notator-commit-number rounded border border-notator-border bg-notator-bg px-1 py-0.5 text-right text-[10px] tabular-nums text-notator-text hover:enabled:border-notator-border-bright disabled:opacity-60 ${className}`}
       style={width !== undefined ? { width } : undefined}
       min={min}
       max={max}
+      step={step}
       disabled={disabled}
       {...input}
     />

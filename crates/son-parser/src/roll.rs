@@ -95,7 +95,7 @@ fn read_note(t: &TrackBlock, n: &Note) -> RollNote {
 }
 
 /// Read an empty destination without materializing a track or overwriting Undo.
-fn source(img: &SonImage, slot: u16) -> Option<(u16, Cow<'_, TrackBlock>, String)> {
+pub(crate) fn source(img: &SonImage, slot: u16) -> Option<(u16, Cow<'_, TrackBlock>, String)> {
     if (SLOT_FIRST_TRACK..crate::image::SLOT_COUNT as u16).contains(&slot)
         && img.block_index(slot).is_none()
     {

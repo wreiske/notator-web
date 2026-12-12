@@ -13,6 +13,7 @@ export const sondocument_addMidiMixerEvent: (a: number, b: number, c: number, d:
 export const sondocument_addSymbol: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => [number, number, number];
 export const sondocument_addSysexHandshake: (a: number, b: number, c: number, d: number, e: any) => [number, number, number];
 export const sondocument_addSysexPacket: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number];
+export const sondocument_applyEventEdit: (a: number, b: number, c: number, d: number, e: number, f: number, g: any) => [number, number, number];
 export const sondocument_applyPianoRoll: (a: number, b: number, c: number, d: number, e: number, f: number, g: any) => [number, number, number, number];
 export const sondocument_arrToPatt: (a: number, b: any) => [number, number, number];
 export const sondocument_arrangeCopy: (a: number, b: any) => [number, number, number];
@@ -39,6 +40,7 @@ export const sondocument_dynamicTrack: (a: number, b: number, c: number, d: numb
 export const sondocument_editScoreSymbol: (a: number, b: number, c: number, d: any) => [number, number, number];
 export const sondocument_editUniversalMap: (a: number, b: number, c: number) => [number, number, number];
 export const sondocument_eventList: (a: number, b: number, c: number) => [number, number, number];
+export const sondocument_eventSnapshot: (a: number, b: number, c: number) => [number, number, number];
 export const sondocument_exportMappedMidi: (a: number, b: number, c: number, d: any, e: number, f: number) => [number, number, number, number];
 export const sondocument_exportMidi: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => [number, number];
 export const sondocument_exportPatternMidi321: (a: number, b: number) => [number, number, number, number];

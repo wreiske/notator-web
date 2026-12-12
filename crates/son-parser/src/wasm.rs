@@ -380,6 +380,31 @@ impl SonDocument {
 
     // ── Notes and events ────────────────────────────────────────────────
 
+    /// Source event indices and signed file ticks tied to a single track revision.
+    #[wasm_bindgen(js_name = eventSnapshot)]
+    pub fn event_snapshot(&self, pattern: u16, track: u16) -> Result<JsValue, JsError> {
+        let slot = self.slot(pattern, track)?;
+        let snapshot = crate::event_editor::snapshot(&self.image, slot)
+            .ok_or_else(|| err("Missing track or broken source link."))?;
+        to_js(&snapshot)
+    }
+
+    #[wasm_bindgen(js_name = applyEventEdit)]
+    pub fn apply_event_edit(
+        &mut self,
+        pattern: u16,
+        track: u16,
+        source_slot: u16,
+        revision: &str,
+        edit: JsValue,
+    ) -> Result<i32, JsError> {
+        let slot = self.slot(pattern, track)?;
+        let at = crate::event_editor::apply(&mut self.image, slot, source_slot, revision, from_js(edit)?)
+            .map_err(JsError::new)?;
+        self.song = None;
+        Ok(at.map_or(-1, |i| i as i32))
+    }
+
     /// Editable pairs in exact file ticks, resolving a linked track to its owner.
     #[wasm_bindgen(js_name = pianoRoll)]
     pub fn piano_roll(&self, pattern: u16, track: u16) -> Result<JsValue, JsError> {

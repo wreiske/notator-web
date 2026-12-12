@@ -77,7 +77,8 @@ import type {
   EditedNote,
   RollNote,
   TimingEdit,
-  EventInfo,
+  EventEdit,
+  EventSnapshot,
   GdosFont,
   PrintPageLayout,
   SongData,
@@ -275,9 +276,9 @@ function PlayerContent() {
   const [eventList, setEventList] = useState<{
     pattern: number;
     track: number;
-    drumNames?:string[];
+    drumNames?: string[];
     name: string;
-    events: EventInfo[];
+    snapshot: EventSnapshot;
   } | null>(null);
   const [arrangeEntries, setArrangeEntries] = useState<
     ArrangeEntryEdit[] | null
@@ -2134,34 +2135,52 @@ function PlayerContent() {
       const doc = docRef.current;
       if (!track || !doc) return;
       const target = resolveTrackTarget(activePatternIndex, track.trackIndex);
-      const ghost=track.params?.ghostOf??0;
-      const source=ghost>=16 ? {pattern:Math.floor(ghost/16)-1,track:ghost%16}:target;
-      if(source.pattern>=100 || (ghost && ghost<16))return;
-      setEventList({
-        ...source,
-        name: (track.name || `Track ${track.trackIndex + 1}`) + (ghost?" · linked source":""),
-        drumNames:doc.trackStaffStyle(target.pattern,target.track)?.drumStaff?doc.drumMap()?.names:undefined,
-        events: doc.eventList(source.pattern, source.track),
-      });
+      try {
+        const snapshot = doc.eventSnapshot(target.pattern, target.track);
+        const name = track.name || `Track ${track.trackIndex + 1}`;
+        setEventList({
+          ...target,
+          name: track.params.ghostOf ? `${name} · linked source` : name,
+          drumNames: doc.trackStaffStyle(target.pattern, target.track)?.drumStaff
+            ? doc.drumMap()?.names : undefined,
+          snapshot,
+        });
+      } catch (err) {
+        showNotice(err instanceof Error ? err.message : "Could not open the event list.");
+      }
     },
-    [song, activePatternIndex],
+    [song, activePatternIndex, showNotice],
   );
 
   const editEvents = useCallback(
-    (edit: (doc: SonDocument, pattern: number, track: number) => void) => {
-      if (!eventList) return;
-      const target = eventList;
-      editDocument((doc) => edit(doc, target.pattern, target.track));
+    (edit: EventEdit) => {
       const doc = docRef.current;
-      if (doc) {
-        setEventList({
-          ...eventList,
-          events: doc.eventList(target.pattern, target.track),
-        });
+      if (!doc || !eventList) throw new Error("This track has closed.");
+      const { pattern, track, snapshot: before } = eventList;
+      const index = doc.applyEventEdit(pattern, track, before, edit);
+      const snapshot = doc.eventSnapshot(pattern, track);
+      if (snapshot.revision !== before.revision) {
+        setEventList({ ...eventList, snapshot });
+        refreshFromDocument(activePatternRef.current);
       }
+      return { snapshot, index };
     },
-    [eventList, editDocument],
+    [eventList, refreshFromDocument],
   );
+
+  const reloadEvents = useCallback(() => {
+    const doc = docRef.current;
+    if (!doc || !eventList) return;
+    try {
+      setEventList({
+        ...eventList,
+        snapshot: doc.eventSnapshot(eventList.pattern, eventList.track),
+      });
+    } catch {
+      setEventList(null);
+      showNotice("The event source is no longer available.");
+    }
+  }, [eventList, showNotice]);
 
   const editArrangement = useCallback(
     (edit: (doc: SonDocument) => void) => {
@@ -3587,59 +3606,11 @@ function PlayerContent() {
         <EventListEditor
           trackName={eventList.name}
           drumNames={eventList.drumNames}
-          events={eventList.events}
-          ticksPerBeat={song.ticksPerBeat}
-          ticksPerMeasure={song.ticksPerMeasure}
-          onUpdate={(index, change) =>
-            editEvents((doc, pat, track) => {
-              doc.updateEvent(pat, track, index, change);
-            })
-          }
-          onInsert={(status, tick, data1, data2, channel) =>
-            editEvents((doc, pat, track) => {
-              doc.insertEvent(
-                pat,
-                track,
-                status,
-                tick,
-                data1,
-                data2,
-                channel,
-              );
-            })
-          }
-          onDelete={(index) =>
-            editEvents((doc, pat, track) => {
-              doc.deleteEvent(pat, track, index);
-            })
-          }
-          onInsertSymbol={(sym) =>
-            editEvents((doc, pat, track) => {
-              const at = doc.addSymbol(
-                pat,
-                track,
-                sym.subtype,
-                sym.tick,
-                sym.value,
-                0,
-                sym.text,
-                sym.lengthTicks,
-                sym.kind,
-              );
-              if (at < 0)
-                setError(
-                  "That symbol cannot be stored (text must be plain ASCII, at most 80 characters)",
-                );
-            })
-          }
-          onSymbolText={(index, text) =>
-            editEvents((doc, pat, track) => {
-              if (!doc.setSymbolText(pat, track, index, text))
-                setError(
-                  "Symbol text must be plain ASCII, at most 80 characters",
-                );
-            })
-          }
+          snapshot={eventList.snapshot}
+          signatures={song.signatures ?? []}
+          cursor={engineRef.current?.getPatternTick() ?? 0}
+          onApply={editEvents}
+          onReload={reloadEvents}
           onClose={() => setEventList(null)}
         />
       )}

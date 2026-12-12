@@ -17,7 +17,9 @@ import type {
   DrumMapData,
   EditedNote,
   EventChange,
+  EventEdit,
   EventInfo,
+  EventSnapshot,
   FittimeState,
   GlobalScoreParams,
   HyperSet,
@@ -118,6 +120,8 @@ export interface SonDocument extends PlaySource {
   ): { kept: number; changed: number; deleted: number; inserted: number };
   /** Every event of a track, notes and everything else, in file order. */
   eventList(pattern: number, track: number): EventInfo[];
+  eventSnapshot(pattern: number, track: number): EventSnapshot;
+  applyEventEdit(pattern: number, track: number, snapshot: EventSnapshot, edit: EventEdit): number;
   /** Returns the event's new index. Throws if it cannot be edited. */
   updateEvent(
     pattern: number,
@@ -632,7 +636,9 @@ export function livePlaybackSource(current: () => SonDocument | null): Required<
 }
 
 function wrapDoc(doc: InstanceType<WasmModule["SonDocument"]>, mod: WasmModule): SonDocument {
-  let scale = 1;
+  // A consumer can open an editor or export a pattern without first
+  // building the entire SongData view.
+  let scale = doc.songFlags().hiRes1536 ? 2 : 1;
   return {
     mixerBytes: (event, muted, level) => mod.midiMixerToPitchBend(event, muted, level) ?? null,
     songData: () => {
@@ -679,6 +685,9 @@ function wrapDoc(doc: InstanceType<WasmModule["SonDocument"]>, mod: WasmModule):
     patternTempoMap: (pattern) => tempoChanges(doc.patternTempoMap(pattern) as TempoChange[], scale),
     renamePattern: (pattern, name) => doc.renamePattern(pattern, name),
     eventList: (pattern, track) => doc.eventList(pattern, track) as EventInfo[],
+    eventSnapshot: (pattern, track) => doc.eventSnapshot(pattern, track) as EventSnapshot,
+    applyEventEdit: (pattern, track, snapshot, edit) =>
+      doc.applyEventEdit(pattern, track, snapshot.sourceSlot, snapshot.revision, edit),
     updateEvent: (pattern, track, index, change) =>
       doc.updateEvent(pattern, track, index, change),
     insertEvent: (pattern, track, status, tick, data1, data2, channel) =>
@@ -839,7 +848,10 @@ function wrapDoc(doc: InstanceType<WasmModule["SonDocument"]>, mod: WasmModule):
     inputHandling: () => doc.inputHandling() as InputHandling | null,
     setInputHandling: (ih) => doc.setInputHandling(ih),
     songFlags: () => doc.songFlags() as SongFlags,
-    setSongFlags: (flags) => doc.setSongFlags(flags),
+    setSongFlags: (flags) => {
+      doc.setSongFlags(flags);
+      scale = flags.hiRes1536 ? 2 : 1;
+    },
     globalScoreParams: () => doc.globalScoreParams() as GlobalScoreParams,
     setGlobalScoreParams: (params) => doc.setGlobalScoreParams(params),
     trackDisplayParams: (pattern, track) =>
@@ -850,7 +862,11 @@ function wrapDoc(doc: InstanceType<WasmModule["SonDocument"]>, mod: WasmModule):
       doc.arrangeTransposeDisabledMask(port),
     setArrangeTransposeDisabledMask: (port, mask) =>
       doc.setArrangeTransposeDisabledMask(port, mask),
-    setHiRes1536: (enable) => doc.setHiRes1536(enable),
+    setHiRes1536: (enable) => {
+      const changed = doc.setHiRes1536(enable);
+      if (changed) scale = enable ? 2 : 1;
+      return changed;
+    },
     smpteFps: () => doc.smpteFps(),
     setSmpteFps: (code) => doc.setSmpteFps(code),
     fittimeComputeEndTick: (state) =>

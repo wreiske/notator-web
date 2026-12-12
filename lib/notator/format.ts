@@ -71,10 +71,11 @@ export function formatNotatorPos(
   signatures?: SignatureChange[],
   fileTickScale: number = 1,
 ): NotatorPosition {
-  const safeTick = Math.max(0, Math.floor(tick));
-  const pos = songPosition(signatures, safeTick);
+  const safeTick = Math.max(0, tick);
+  const pos = songPosition(signatures, Math.floor(safeTick));
   const sixteenth = Math.floor(pos.tick / 48) + 1;
-  const subtick = Math.floor((pos.tick % 48) * Math.max(1, fileTickScale)) + 1;
+  const fraction = safeTick - Math.floor(safeTick);
+  const subtick = Math.floor(((pos.tick % 48) + fraction) * Math.max(1, fileTickScale)) + 1;
   const bar = pos.bar + 1;
   const beat = pos.beat + 1;
   const formatted = `${String(bar).padStart(3, " ")} ${String(beat).padStart(2, " ")} ${String(sixteenth).padStart(2, " ")} ${String(subtick).padStart(2, " ")}`;

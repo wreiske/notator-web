@@ -1,0 +1,442 @@
+//! The event list works on the original track, including pickups and odd
+//! file ticks. Commands are validated before touching the document or Undo.
+use crate::edit::{track_events, with_optional_track, with_track_undo, EventInfo};
+use crate::image::{Event, SonImage, TrackBlock, TICK_ORIGIN};
+use crate::roll::{source, LAST_TICK};
+use crate::score::{build_symbol, set_symbol_text, NewSymbol};
+use crate::tempo::{
+    decode_relative_tempo_event, decode_tempo_event, encode_tempo_event, TempoEvent,
+};
+use std::collections::BTreeSet;
+
+const STALE: &str = "This track has changed. Reload its events before editing.";
+const INVALID: &str = "That value cannot be stored in this event.";
+const READ_ONLY: &str = "Use the dedicated editor for this event.";
+type EditResult<T> = Result<T, &'static str>;
+
+#[derive(Debug)]
+#[cfg_attr(
+    feature = "wasm",
+    derive(serde::Serialize),
+    serde(rename_all = "camelCase")
+)]
+pub struct EventSnapshot {
+    pub source_slot: u16,
+    pub file_tick_scale: u32,
+    pub revision: String,
+    pub events: Vec<EventInfo>,
+    pub can_undo: bool,
+}
+
+pub fn snapshot(img: &SonImage, slot: u16) -> Option<EventSnapshot> {
+    let (source_slot, t, revision) = source(img, slot)?;
+    Some(EventSnapshot {
+        source_slot,
+        revision,
+        file_tick_scale: img.ticks_per_quarter() / 192,
+        events: track_events(img, &t),
+        can_undo: img.param_u16(0x24) == source_slot,
+    })
+}
+
+pub(crate) fn partners(track: &TrackBlock) -> Vec<Option<usize>> {
+    let mut links = vec![None; track.events.len()];
+    for note in track.notes() {
+        if let Some(off) = note.off_index {
+            links[note.on_index] = Some(off);
+            links[off] = Some(note.on_index);
+        }
+    }
+    links
+}
+
+pub(crate) fn command_value(ev: &Event) -> Option<i32> {
+    if ev.status() != 7 {
+        return None;
+    }
+    match ev.data1() {
+        1 if ev.ext.len() <= 1 => Some(decode_tempo_event(ev)?.tempo_10000 as i32),
+        2 if ev.ext.is_empty() => Some(i32::from(decode_relative_tempo_event(ev)?.bpm_offset)),
+        3..=12 | 50 | 101 if ev.ext.is_empty() => Some(ev.data2().into()),
+        100 if ev.ext.is_empty() => Some(i32::from(ev.data2() | ((ev.channel() & 8) << 4))),
+        _ => None,
+    }
+}
+
+/// Split SysEx, handshakes and raw loop markers stay together in their own editors.
+pub(crate) fn movable(ev: &Event) -> bool {
+    matches!(ev.status(), 8..=14)
+        || ev.status() == 7 && (command_value(ev).is_some() || matches!(ev.data1(),58..=75|80..=85))
+}
+
+#[derive(Debug, Clone)]
+#[cfg_attr(
+    feature = "wasm",
+    derive(serde::Deserialize),
+    serde(
+        tag = "kind",
+        rename_all = "camelCase",
+        rename_all_fields = "camelCase"
+    )
+)]
+pub enum Insert {
+    Note {
+        key: u8,
+        velocity: u8,
+        channel: u8,
+        length: u32,
+    },
+    Midi {
+        status: u8,
+        data1: u8,
+        data2: u8,
+        channel: u8,
+    },
+    Command {
+        subtype: u8,
+        value: i32,
+        channel: u8,
+    },
+    Symbol {
+        symbol: NewSymbol,
+    },
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "wasm",
+    derive(serde::Deserialize),
+    serde(rename_all = "camelCase")
+)]
+pub enum Field {
+    FileTick,
+    Channel,
+    Data1,
+    Data2,
+    Length,
+    Command,
+    Bend,
+    ViaNoteOn,
+}
+
+#[derive(Debug, Clone)]
+#[cfg_attr(
+    feature = "wasm",
+    derive(serde::Deserialize),
+    serde(
+        tag = "kind",
+        rename_all = "camelCase",
+        rename_all_fields = "camelCase"
+    )
+)]
+pub enum EventEdit {
+    Insert {
+        file_tick: i32,
+        record: Insert,
+    },
+    Set {
+        index: usize,
+        field: Field,
+        value: i32,
+    },
+    Text {
+        index: usize,
+        text: String,
+    },
+    Shift {
+        indices: Vec<usize>,
+        delta: i32,
+        copy: bool,
+    },
+    Delete {
+        indices: Vec<usize>,
+    },
+    Undo,
+}
+
+fn position(tick: i64) -> EditResult<u32> {
+    if !(-(TICK_ORIGIN as i64)..=i64::from(LAST_TICK)).contains(&tick) {
+        return Err("Position falls outside the song.");
+    }
+    Ok((tick + i64::from(TICK_ORIGIN)) as u32)
+}
+
+fn set_command(ev: &mut Event, value: i32) -> EditResult<()> {
+    if ev.status() != 7 {
+        return Err(INVALID);
+    }
+    let byte = match ev.data1() {
+        1 if ev.ext.len() <= 1 && (250_000..=2_500_000).contains(&value) => {
+            let precise = encode_tempo_event(&TempoEvent {
+                tick: ev.position(),
+                tempo_10000: value as u32,
+                smpte_subframes: decode_tempo_event(ev).and_then(|t| t.smpte_subframes),
+                legacy_6byte: ev.ext.is_empty() && value % 10_000 == 0,
+                quant: ev.quant(),
+            });
+            ev.set_data2(precise.data2());
+            ev.set_channel((ev.channel() & 7) | (precise.channel() & 8));
+            ev.ext = precise.ext;
+            return Ok(());
+        }
+        2 if (-128..=127).contains(&value) => value + 128,
+        3 | 4 if (1..=16).contains(&value) => value,
+        5..=12 | 50 if (0..=127).contains(&value) => value,
+        100 if matches!(value, 0xf8 | 0xfa | 0xfb | 0xfc) => value,
+        101 if matches!(value, 0 | 1) => value,
+        _ => return Err(INVALID),
+    } as u8;
+    if !ev.ext.is_empty() {
+        return Err(READ_ONLY);
+    }
+    if matches!(ev.data1(), 2 | 100) {
+        ev.set_channel((ev.channel() & 7) | ((byte >> 4) & 8));
+    }
+    ev.set_data2(byte);
+    Ok(())
+}
+
+fn insert(img: &SonImage, t: &mut TrackBlock, at: u32, record: Insert) -> EditResult<usize> {
+    let event = match record {
+        Insert::Note {
+            key,
+            velocity,
+            channel,
+            length,
+        } if key < 128 && channel < 16 && (1..=127).contains(&velocity) && length > 0 => {
+            let end = position(i64::from(at) - i64::from(TICK_ORIGIN) + i64::from(length))?;
+            t.insert_event(Event::new(9, key, end, 0, channel, 16));
+            Event::new(9, key, at, velocity, channel, 16)
+        }
+        Insert::Midi {
+            status,
+            data1,
+            data2,
+            channel,
+        } if (10..=14).contains(&status) && channel < 16 && data1 < 128 && data2 < 128 => {
+            Event::new(status, data1, at, data2, channel, 16)
+        }
+        Insert::Command {
+            subtype,
+            value,
+            channel,
+        } if channel < 16 && subtype < 128 => {
+            let mut e = Event::new(
+                7,
+                subtype,
+                at,
+                0,
+                if (5..=12).contains(&subtype) {
+                    channel
+                } else {
+                    0
+                },
+                16,
+            );
+            set_command(&mut e, value)?;
+            e
+        }
+        Insert::Symbol { symbol } if matches!(symbol.subtype,58..=75|80..=85) => {
+            let mut e = build_symbol(img, &symbol)
+                .ok_or("The symbol or text does not fit the Atari format.")?;
+            e.set_position(at);
+            return crate::score::insert_event(t, e).ok_or(INVALID);
+        }
+        _ => return Err(INVALID),
+    };
+    Ok(t.insert_event(event))
+}
+
+fn shift(
+    t: &mut TrackBlock,
+    indices: &[usize],
+    delta: Option<i32>,
+    copy: bool,
+) -> EditResult<Option<usize>> {
+    if indices.is_empty() {
+        return Err("Select at least one event.");
+    }
+    let mut selected = BTreeSet::new();
+    let links = partners(t);
+    for &i in indices {
+        let e = t.events.get(i).ok_or(STALE)?;
+        if !movable(e) {
+            return Err(READ_ONLY);
+        }
+        selected.insert(i);
+        if let Some(pair) = links[i] {
+            selected.insert(pair);
+        }
+    }
+    if delta == Some(0) && !copy {
+        return Ok(selected.first().copied());
+    }
+    let mut added = Vec::new();
+    if let Some(offset) = delta {
+        for &i in &selected {
+            let mut event = t.events[i].clone();
+            let target = i64::from(event.position()) - i64::from(TICK_ORIGIN) + i64::from(offset);
+            event.set_position(position(target)?);
+            if offset != 0 && matches!(event.status(), 8..=14) {
+                crate::quantize::set_quant(&mut event, 16);
+            }
+            added.push(event);
+        }
+    }
+    let mut first = selected.first().copied().unwrap();
+    if !copy {
+        let mut i = 0;
+        t.events.retain(|_| {
+            let keep = !selected.contains(&i);
+            i += 1;
+            keep
+        });
+    }
+    if !added.is_empty() {
+        // Merge once for long controller lanes. The editor's insertion
+        // rule still handles ties without sorting untouched records.
+        added.sort_by_key(Event::position);
+        first = usize::MAX;
+        let mut old = std::mem::take(&mut t.events).into_iter().peekable();
+        t.events.reserve(old.len() + added.len());
+        for ev in added {
+            while let Some(before) = old.next_if(|e| e.position() <= ev.position()) {
+                t.events.push(before);
+            }
+            first = first.min(t.insert_event(ev));
+        }
+        t.events.extend(old);
+    }
+    Ok((!t.events.is_empty()).then(|| first.min(t.events.len() - 1)))
+}
+
+fn set(t: &mut TrackBlock, index: usize, field: Field, value: i32) -> EditResult<Option<usize>> {
+    let ev = t.events.get(index).ok_or(STALE)?;
+    if !movable(ev) {
+        return Err(READ_ONLY);
+    }
+    let midi = matches!(ev.status(), 8..=14);
+    let linked = matches!(ev.status(), 8 | 9);
+    let pair = if linked { partners(t)[index] } else { None };
+    match field {
+        Field::FileTick => {
+            let at = position(value.into())?;
+            if ev.position() == at {
+                return Ok(Some(index));
+            }
+            if ev.is_note_off() {
+                if pair.is_some_and(|on| at < t.events[on].position()) {
+                    return Err("A release cannot precede its attack.");
+                }
+                let mut moved = t.events.remove(index);
+                moved.set_position(at);
+                crate::quantize::set_quant(&mut moved, 16);
+                return Ok(Some(t.insert_event(moved)));
+            }
+            return shift(t, &[index], Some(at as i32 - ev.position() as i32), false);
+        }
+        Field::Length if ev.is_note_on() && value >= 0 => {
+            let end =
+                position(i64::from(ev.position()) - i64::from(TICK_ORIGIN) + i64::from(value))?;
+            let mut off = if let Some(i) = pair {
+                if t.events[i].position() == end {
+                    return Ok(Some(index));
+                }
+                t.events.remove(i)
+            } else {
+                Event::new(9, ev.data1(), end, 0, ev.channel(), 16)
+            };
+            off.set_position(end);
+            crate::quantize::set_quant(&mut off, 16);
+            t.insert_event(off);
+        }
+        Field::Command => set_command(&mut t.events[index], value)?,
+        Field::Channel
+            if (midi || ev.status() == 7 && (5..=12).contains(&ev.data1()))
+                && (0..16).contains(&value) =>
+        {
+            t.events[index].set_channel(value as u8);
+            if let Some(i) = pair {
+                t.events[i].set_channel(value as u8);
+            }
+        }
+        Field::Data1 if midi && (0..128).contains(&value) => {
+            t.events[index].set_data1(value as u8);
+            if let Some(i) = pair {
+                t.events[i].set_data1(value as u8);
+            }
+        }
+        Field::Data2 if midi && !matches!(ev.status(), 12 | 13) && (0..128).contains(&value) => {
+            if ev.is_note_on() && value == 0 {
+                return Err("An attack needs a velocity of at least 1.");
+            }
+            if ev.is_note_off() && value > 0 {
+                t.events[index].set_status(8);
+            }
+            t.events[index].set_data2(value as u8);
+        }
+        Field::Bend if ev.status() == 14 && (-8192..=8191).contains(&value) => {
+            let bend = value + 8192;
+            t.events[index].set_data1((bend & 127) as u8);
+            t.events[index].set_data2((bend >> 7) as u8);
+        }
+        Field::ViaNoteOn if ev.is_note_off() && matches!(value, 0 | 1) => {
+            if value == 1 {
+                t.events[index].set_data2(0);
+            }
+            t.events[index].set_status(if value == 1 { 9 } else { 8 });
+        }
+        _ => return Err(INVALID),
+    }
+    Ok(Some(index))
+}
+
+/// Return the first affected index (if any) after sorting. The UI refreshes
+/// from the actual saved bytes, including the new revision and paired indices.
+pub fn apply(
+    img: &mut SonImage,
+    slot: u16,
+    expected_source: u16,
+    revision: &str,
+    edit: EventEdit,
+) -> EditResult<Option<usize>> {
+    let (src, data, actual) = source(img, slot).ok_or(STALE)?;
+    if expected_source != src || revision != actual {
+        return Err(STALE);
+    }
+    let mut t = data.into_owned();
+    let selected = match edit {
+        EventEdit::Undo => {
+            if img.param_u16(0x24) != src {
+                return Err("Undo belongs to another track.");
+            }
+            return crate::functions::undo_track(img)
+                .map(|_| None)
+                .ok_or("No event edit to undo.");
+        }
+        EventEdit::Text { index, text } => {
+            return with_track_undo(img, src, |img, slot| {
+                set_symbol_text(img, slot, index, &text).then_some(Some(index))
+            })
+            .ok_or("Text must fit 80 encoded Atari bytes.");
+        }
+        EventEdit::Insert { file_tick, record } => {
+            Some(insert(img, &mut t, position(file_tick.into())?, record)?)
+        }
+        EventEdit::Set {
+            index,
+            field,
+            value,
+        } => set(&mut t, index, field, value)?,
+        EventEdit::Shift {
+            indices,
+            delta,
+            copy,
+        } => shift(&mut t, &indices, Some(delta), copy)?,
+        EventEdit::Delete { indices } => shift(&mut t, &indices, None, false)?,
+    };
+    with_optional_track(img, src, |img, slot| {
+        img.track_mut(slot)?.events = t.events;
+        Some(selected)
+    })
+    .ok_or("Cannot save this track.")
+}

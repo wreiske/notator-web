@@ -22,6 +22,12 @@ pub struct EventInfo {
     pub index: usize,
     /// View tick (192 per quarter note, 0 = bar 1).
     pub tick: u32,
+    /// Exact signed source position. Negative values precede bar one.
+    pub file_tick: i32,
+    pub partner: Option<usize>,
+    /// Absolute tempo in 1/10000 BPM, signed relative BPM, or command value.
+    pub command_value: Option<i32>,
+    pub movable: bool,
     /// Status nibble: 8 note off, 9 note, 0xA poly pressure, 0xB control,
     /// 0xC program, 0xD channel pressure, 0xE pitch wheel, 0xF SysEx,
     /// 7 P_USER (pseudo event), 4 P_FLAG (loop marker).
@@ -81,9 +87,9 @@ pub(crate) fn p_user_name(subtype: u8) -> &'static str {
         67 => "Accent",
         68 => "repeat Bar",
         69 => "mult. Rest",
-        70 => "Spacing -\x0b",
-        71 => "Spacing  \x0b-",
-        72 => "Spacing -\x0b-",
+        70 => "Spacing left",
+        71 => "Spacing right",
+        72 => "Spacing both",
         73 => "Arpeggio",
         74 => "Graphic Tempo",
         75 => "Graphic Note",
@@ -158,12 +164,21 @@ pub(crate) fn event_text(ev: &Event) -> Option<String> {
 /// All events of a track block, in file order.
 pub fn event_list(img: &SonImage, slot: u16) -> Vec<EventInfo> {
     let Some(t) = img.track(slot) else { return Vec::new() };
+    track_events(img, t)
+}
+
+pub(crate) fn track_events(img: &SonImage, t: &TrackBlock) -> Vec<EventInfo> {
+    let links = crate::event_editor::partners(t);
     t.events
         .iter()
         .enumerate()
         .map(|(index, ev)| EventInfo {
             index,
             tick: to_view_tick(img, ev.position()),
+            file_tick: ev.position() as i32 - TICK_ORIGIN as i32,
+            partner: links[index],
+            command_value: crate::event_editor::command_value(ev),
+            movable: crate::event_editor::movable(ev),
             status: ev.status(),
             kind: kind_name(ev),
             data1: ev.data1(),
