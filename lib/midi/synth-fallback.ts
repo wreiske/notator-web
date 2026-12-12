@@ -133,6 +133,13 @@ interface Attack {
   state: Channel;
 }
 
+interface HeldLayer {
+  key: number;
+  velocity: number;
+  slot?: number;
+  strike: number;
+}
+
 interface Voice {
   source: AudioBufferSourceNode | OscillatorNode;
   gain: AudioParam;
@@ -152,6 +159,8 @@ interface Voice {
   sostenuto?: boolean;
   /** File slot, or undefined for live preview and keyboard input. */
   slot?: number;
+  /** A delayed sound reserves its voice on key down. */
+  pressed?: number;
   start: number;
   end: number;
   state: "held" | "sustained" | "released";
@@ -174,6 +183,9 @@ export class SynthFallback {
   // it started. Silent presses in velocity gaps still consume a release.
   private strikes = Array.from({ length: 16 * PORTS }, () => new Map<number, number[]>());
 
+  // Solo is per instrument section. A second note can temporarily
+  // replace a still-held key on the same section, even on another track.
+  private soloKeys = new Map<number, Map<VoiceLayer, HeldLayer[]>>();
   private pads = new Map<number, Map<number, DrumTrigger>>();
   private padPanners = new Map<number, StereoPannerNode>();
   private channelPanners: (StereoPannerNode | null)[] = [];
@@ -296,6 +308,7 @@ export class SynthFallback {
       // A fader move must not reselect the opening tone or cut sounding
       // keys on an unchanged part. Discard pending bends on a replaced one.
       this.strikes[ch].clear();
+      this.soloKeys.delete(ch);
       const now = this.time();
       for (const voice of this.voices[ch]) this.releaseVoice(voice, now, true);
       if (old?.gs || profile?.gs) this.replaceChannel(ch, defaultChannel());
@@ -564,7 +577,7 @@ export class SynthFallback {
         if (state.sostenuto === (val >= 64)) break;
         state.sostenuto = val >= 64;
         for (const voice of this.voices[ch]) {
-          voice.sostenuto = state.sostenuto && voice.start <= t &&
+          voice.sostenuto = state.sostenuto && (voice.pressed ?? voice.start) <= t &&
             voice.end > t && voice.state === "held";
         }
         if (!state.sostenuto && !state.sustain) this.releaseSustained(ch, t);
@@ -597,6 +610,7 @@ export class SynthFallback {
       case 120: // All sound off
       case 123: // All notes off
         this.strikes[ch].clear();
+        this.soloKeys.delete(ch);
         state.sostenuto = false;
         state.sustain = false;
         for (const voice of this.voices[ch]) {
@@ -655,7 +669,7 @@ export class SynthFallback {
     for (const voice of this.voices[lane(channel)]) {
       if (
         voice.note !== key ||
-        voice.start > t ||
+        (voice.pressed ?? voice.start) > t ||
         voice.end <= t ||
         voice.state === "released"
       )
@@ -695,7 +709,7 @@ export class SynthFallback {
   private retune(voice:Voice, state:Channel, t:number) {
     if (voice.state !== "released") {
       voice.source.detune?.setValueAtTime(pitchOffset(state,voice.layer) +
-        (voice.tuning ?? 0) + (voice.keyBend ?? 0),t);
+        (voice.tuning ?? 0) + (voice.keyBend ?? 0),Math.max(t,voice.start));
     }
   }
 
@@ -772,16 +786,7 @@ export class SynthFallback {
       for (const layer of profile.layers) {
         if (key < layer.low || key > layer.high || velocity < layer.minVelocity ||
             velocity > layer.maxVelocity || layer.level <= 0) continue;
-        const nn = layer.drumKey ?? layer.fixed ?? (key + layer.shift);
-        if (nn < 0 || nn > 127) continue;
-        if (layer.poly) {
-          const sounding = [...this.voices[ch]].filter(v => v.layer === layer &&
-            v.state !== "released" && v.start <= t && v.end > t);
-          if (sounding.length >= layer.poly) this.releaseVoice(sounding[0], t);
-        }
-        const drum = layer.drumKey !== undefined;
-        this.startVoice(attack, nn, drum, drum ? drumKey(nn) : layer.gm, layer.cents,
-          undefined, layer, strike);
+        this.startLayer(attack, layer, strike!);
       }
       return;
     }
@@ -812,11 +817,64 @@ export class SynthFallback {
     this.startVoice(attack, nn, drum, id, tuning, pad, undefined, strike);
   }
 
+  private startLayer(attack: Attack, layer: VoiceLayer, strike: number, returning = false) {
+    const { ch, t, key, velocity, slot } = attack;
+    const nn = layer.drumKey ?? layer.fixed ?? (key + layer.shift);
+    if (nn < 0 || nn > 127) return;
+    const solo = layer.assignment === "solo";
+    if (solo && !returning) {
+      const stacks = this.soloKeys.get(ch) ?? new Map<VoiceLayer, HeldLayer[]>();
+      const down = stacks.get(layer) ?? [];
+      if (down.length >= 512) down.shift();
+      down.push({ key, velocity, slot, strike });
+      stacks.set(layer, down);
+      this.soloKeys.set(ch, stacks);
+    }
+    if (layer.poly || solo || layer.assignment === "poly1") {
+      let first: Voice | undefined;
+      let active = 0;
+      for (const v of this.voices[ch]) {
+        if (v.layer !== layer || (v.pressed ?? v.start) > t || v.end <= t) continue;
+        if (solo || (layer.assignment === "poly1" && v.note === key)) {
+          this.releaseVoice(v, t, true);
+        } else if (v.state !== "released") {
+          first ??= v;
+          active++;
+        }
+      }
+      if (first && layer.poly && active >= layer.poly) this.releaseVoice(first, t);
+    }
+    const drum = layer.drumKey !== undefined;
+    this.startVoice(attack, nn, drum, drum ? drumKey(nn) : layer.gm,
+      layer.cents, undefined, layer, strike);
+  }
+
+  private liftSoloKey(ch: number, strike: number, t: number) {
+    const stacks = this.soloKeys.get(ch);
+    const ctx = this.audioContext;
+    if (!stacks || !ctx) return;
+    for (const [layer, down] of stacks) {
+      const i = down.findIndex(v => v.strike === strike);
+      if (i < 0) continue;
+      down.splice(i, 1);
+      const previous = down.at(-1);
+      if (!previous) stacks.delete(layer);
+      else if (i === down.length) {
+        this.startLayer({ ...previous, ctx, ch, t, state:this.channelAt(ch, t) },
+          layer, previous.strike, true);
+      }
+    }
+    if (!stacks.size) this.soloKeys.delete(ch);
+  }
+
   private startVoice(
-    { ctx, ch, key, velocity, t, slot, state }: Attack,
+    { ctx, ch, key, velocity, t: pressed, slot, state }: Attack,
     nn: number, drum: boolean, id: number, tuning: number,
     pad?: DrumTrigger, layer?: VoiceLayer, strike?: number,
   ) {
+    // Schedule directly on the audio clock so delayed hits retain their
+    // spacing under UI load and remain cancellable by mute, stop or release.
+    const t = pressed + (layer?.delayMs ?? 0) / 1000;
     const pan = layer?.pan ?? pad?.pan;
     const level = layer?.level ?? pad?.level ?? 127;
     const group = pad?.group;
@@ -886,6 +944,7 @@ export class SynthFallback {
     // A tuned hardware pad can receive a channel bend before or after
     // the strike. Its sample key remains independent of that pitch.
     const bend = pitchOffset(state, layer);
+    if (layer?.delayMs) voice.pressed = pressed;
     voice.layer = layer;
     voice.strike = strike;
     voice.drum = drum;
@@ -971,12 +1030,21 @@ export class SynthFallback {
       }
       if (strike === undefined) break;
     }
+    if (strike !== undefined) this.liftSoloKey(ch, strike, t);
   }
 
   /** Mute includes notes already queued ahead of the playhead, even if
    * their corresponding note-off is also queued. Keep other slots audible. */
   silenceTrack(slot: number): void {
     const now = this.time();
+    for (const [ch, stacks] of this.soloKeys) {
+      for (const [layer, down] of stacks) {
+        const other = down.filter(v => v.slot !== slot);
+        if (other.length) stacks.set(layer, other);
+        else stacks.delete(layer);
+      }
+      if (!stacks.size) this.soloKeys.delete(ch);
+    }
     for (const queue of this.strikes) {
       for (const owner of queue.keys()) if (Math.floor(owner / 128) === slot) queue.delete(owner);
     }
@@ -1005,7 +1073,10 @@ export class SynthFallback {
     if (gain.cancelAndHoldAtTime) gain.cancelAndHoldAtTime(when);
     else gain.cancelScheduledValues(when);
     gain.setTargetAtTime(0.0001, when, silence ? 0.002 : 0.012);
-    const tail = silence ? (when <= voice.start ? 0 : 0.012) : 0.065;
+    // Key up during the delay must cancel the source before it starts.
+    // A release ramp here could make a short, unintended hit audible.
+    const tail = voice.pressed !== undefined && when <= voice.start
+      ? 0 : silence ? (when <= voice.start ? 0 : 0.012) : 0.065;
     voice.end = Math.min(end, when + tail);
     source.stop(voice.end);
     if (envelope) envelope.duration = Math.max(0, voice.end - envelope.when);
@@ -1042,6 +1113,7 @@ export class SynthFallback {
   panic(): void {
     this.cancelClicks();
     this.cancelPortVolumes(false);
+    this.soloKeys.clear();
     for (const queue of this.strikes) queue.clear();
     const now = this.time();
     for (let ch = 0; ch < this.channels.length; ch++) {

@@ -201,27 +201,54 @@ export function k1Sound(p: K1Single) {
   if (drums.size === 1) return { gm: 0, drumKey: [...drums][0] };
 }
 
+// Approximate attack offsets. The three interior points are elapsed
+// times from the K1m "1 Key Beat" demonstration (see device-setup.md).
+// The range and end point come from the instrument manual and review.
+// Keep 0 exact and interpolate the long end on a log time axis.
+export function k1DelayMs(delay: number) {
+  const n = Math.max(0, Math.min(100, delay));
+  if (n <= 39) return Math.round((226 * n) / 39);
+  if (n <= 55) return Math.round(226 + ((480 - 226) * (n - 39)) / 16);
+  if (n <= 61) return Math.round(480 + ((703 - 480) * (n - 55)) / 6);
+  return Math.round(703 * (15000 / 703) ** ((n - 61) / 39));
+}
+
+type Zone = {
+  low: number;
+  high: number;
+  drumKey?: number;
+  gm: number;
+  delayMs?: number;
+  sourceLevel?: number;
+};
+
 // Curve 5 jumps from F3 to F#3 in the K1's C-2 = 0 convention.
-// Keep the actual Multi section limits. A patch may be reused on each
-// side of the split. Sources with delayed beats need temporal synthesis.
-export function k1DrumZones(p: K1Single) {
-  if (
-    p.keyCurve !== 5 ||
-    p.sources.some((s) => !s.muted && s.delay && percussion[s.wave])
-  )
-    return [];
-  const zones = new Map<
-    string,
-    { low: number; high: number; drumKey: number; gm: number }
-  >();
-  for (const s of p.sources) {
+// Keep both hits when a patch triggers the same wave at distinct times.
+// Collapse simultaneous layers of a drum to the strongest GM surrogate.
+export function k1DrumZones(p: K1Single): Zone[] {
+  const split = p.keyCurve === 5;
+  const sources = p.sources.filter((s) => !s.muted && s.level > 0);
+  if (!split && sources.some((s) => !percussion[s.wave])) return [];
+  const zones = new Map<string, Zone>();
+  for (const s of sources) {
     const key = percussion[s.wave];
-    if (!key || s.muted || !s.level) continue;
-    const low = s.keyLevel === 50 ? 66 : 0;
-    const high = s.keyLevel === -50 ? 65 : 127;
-    zones.set([key, low, high].join("/"), { low, high, drumKey: key, gm: 0 });
+    if (!key) continue;
+    const low = split && s.keyLevel === 50 ? 66 : 0;
+    const high = split && s.keyLevel === -50 ? 65 : 127;
+    const id = [key, low, high, s.delay].join("/");
+    if ((zones.get(id)?.sourceLevel ?? 0) >= s.level) continue;
+    zones.set(id, {
+      low,
+      high,
+      drumKey: key,
+      gm: 0,
+      delayMs: k1DelayMs(s.delay),
+      sourceLevel: s.level,
+    });
   }
-  return [...zones.values()];
+  return [...zones.values()].sort(
+    (a, b) => (a.delayMs ?? 0) - (b.delayMs ?? 0),
+  );
 }
 
 export const k1SectionOn = (s: K1Section) =>
@@ -231,12 +258,12 @@ export function k1Parts(lib: K1Memory, patch: K1Patch, channel = lib.channel) {
   const groups = new Map<number, VoiceLayer[]>(),
     missing = new Set<number>();
   function add(ch: number, p?: K1Single, s?: K1Section) {
-    if (!p) {
+    if (!p?.level) {
       missing.add(ch);
       return;
     }
     const sound = k1Sound(p);
-    const zones =
+    const zones: Zone[] =
       sound && !sound.drumKey
         ? [{ ...sound, low: 0, high: 127 }]
         : k1DrumZones(p);
@@ -250,20 +277,26 @@ export function k1Parts(lib: K1Memory, patch: K1Patch, channel = lib.channel) {
       const low = Math.max(s?.low ?? 0, zone.low),
         high = Math.min(s?.high ?? 127, zone.high);
       if (low > high) continue;
+      const { sourceLevel = 100, ...voice } = zone;
       voices.push({
-        ...zone,
+        ...voice,
         name: p.name || k1Slot(p.number),
         low,
         high,
         minVelocity: s?.velocity === 2 ? 64 : 1,
         maxVelocity: s?.velocity === 1 ? 63 : 127,
         level: Math.round(
-          ((127 * p.level) / 100) * (s ? (patch.level * s.level) / 10000 : 1),
+          ((127 * p.level * sourceLevel) / 10000) *
+            (s ? (patch.level * s.level) / 10000 : 1),
         ),
         shift: s?.transpose ?? 0,
         cents: s?.tune ?? 0,
         pan: s ? [127, 64, 1][s.output] : 64,
-        poly: s?.poly ? s.poly - 1 : undefined,
+        poly: s?.poly ? s.poly - 1 : p.sources.length === 4 ? 8 : 16,
+        assignment: p.poly === 2 ? "solo" : p.poly === 0 ? "poly1" : "poly2",
+        bendUp: p.bend,
+        bendDown: -p.bend,
+        gate: zone.delayMs ? true : undefined,
       });
     }
     if (!voices.length) return;

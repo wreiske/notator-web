@@ -564,3 +564,62 @@ test("a held M1 pad and a new strike share the wheel range without losing kit tu
   assert.deepEqual(sources.map(x=>x.detune.events.at(-1)[1]),[55,55]);
   assert.ok([...synth.voices[5]].every(x=>x.sounding===36&&x.note===47));
 });
+
+test("delayed K1 attacks belong to one key across release, damper, retrigger and mute",async t=>{
+  const {synth,sources}=fixture(t);
+  await synth.preloadForSong([],[42]);
+  await synth.init();
+  const hat={drumKey:42,low:0,high:127,minVelocity:1,maxVelocity:127,level:99,gm:0,pan:64,cents:0,
+    delayMs:226,gate:true,bendUp:3,bendDown:-3,assignment:"poly1"};
+  synth.setProfiles([{channel:2,port:0,layers:[hat]}]);
+  synth.noteOn(2,60,90,1.01,3);
+  synth.pitchWheel(2,4096,1.1);
+  assert.equal(sources[0].startTime,1.01+.226);
+  assert.deepEqual(sources[0].detune.events.at(-1),["set",150,sources[0].startTime]);
+  synth.noteOff(2,60,1.22,3);
+  assert.equal(sources[0].stopTime,1.22);
+  synth.noteOn(2,60,94,1.3,3);
+  synth.controlChange(2,64,127,1.31);
+  synth.noteOff(2,60,1.32,3);
+  assert.ok(sources[1].stopTime>1.7);
+  synth.controlChange(2,64,0,1.61);
+  assert.equal(sources[1].stopTime,1.61+.065);
+  synth.noteOn(2,60,100,1.7,5);
+  synth.noteOn(2,60,100,1.74,6);
+  assert.equal(sources[2].stopTime,1.74);
+  synth.noteOff(2,60,1.8,5);
+  assert.ok(sources[3].stopTime>1.97);
+  synth.silenceTrack(6);
+  assert.equal(sources[3].stopTime,1);
+});
+
+test("K1 Solo resumes the previous key with its own release, Poly 2 overlaps keys and no stale solo survives panic",async t=>{
+  const {synth,sources}=fixture(t);
+  await synth.preloadForSong([0]);
+  await synth.init();
+  const layer={gm:0,low:0,high:127,minVelocity:1,maxVelocity:127,level:127,pan:64,shift:0,cents:0};
+  const solo={...layer,assignment:"solo"};
+  synth.setProfiles([{channel:0,port:0,layers:[solo]},{channel:1,port:0,layers:[{...layer,assignment:"poly2",poly:2}]}]);
+  synth.noteOn(0,60,90,1,3);
+  synth.noteOn(0,64,90,1.03,4);
+  synth.noteOff(0,64,1.07,4);
+  assert.deepEqual([...synth.voices[0]].map(v=>[v.note,v.slot,v.state]),[
+    [60,3,"released"],[64,4,"released"],[60,3,"held"]
+  ]);
+  synth.noteOff(0,60,1.1,3);
+  assert.equal(sources[2].stopTime,1.1+.065);
+  synth.noteOn(1,60,88,1.12,5);
+  synth.noteOn(1,60,85,1.16,5);
+  assert.ok(sources[3].stopTime>2);
+  synth.noteOff(1,60,1.21,5);
+  assert.equal(sources[3].stopTime,1.21+.065);
+  assert.ok(sources[4].stopTime>2);
+  synth.noteOn(0,60,90,1.24,3);
+  synth.noteOn(0,64,90,1.28,4);
+  synth.silenceTrack(3);
+  synth.noteOff(0,64,1.33,4);
+  assert.equal(sources.length,7);
+  synth.noteOn(0,61,80,1.4,3);
+  synth.panic();
+  assert.equal(synth.soloKeys.size,0);
+})

@@ -18,7 +18,12 @@ const {
   K1BankPanel,
   CompanionBank,
 } = require("../components/tracks/K1BankPanel.tsx");
-const { k1Slot, k1Libraries, k1Parts } = require("../lib/midi/kawai-k1.ts");
+const {
+  k1Slot,
+  k1Libraries,
+  k1Parts,
+  k1DelayMs,
+} = require("../lib/midi/kawai-k1.ts");
 const { analyzeDeviceSetup } = require("../lib/midi/device-setup.ts");
 const {
   localVoice,
@@ -247,7 +252,93 @@ test(
       bank.singles
         .filter((p) => !k1Parts(bank, p).parts.length)
         .map((p) => p.number),
-      [7],
+      [],
+    );
+    const beat = k1Parts(bank, bank.singles[7]).parts[0].profile.layers;
+    assert.deepEqual(
+      beat.map((l) => [l.drumKey, l.delayMs, l.level, l.bendUp, l.assignment]),
+      [
+        [36, 0, 99, 3, "poly1"],
+        [42, 226, 126, 3, "poly1"],
+        [38, 480, 126, 3, "poly1"],
+        [42, 703, 126, 3, "poly1"],
+      ],
+    );
+    assert.equal(
+      bank.multis.flatMap((p) => k1Parts(bank, p).missing).length,
+      0,
     );
   },
 );
+
+test("Delayed percussion • preserve both strikes and hold preview through the last active layer", () => {
+  const { auditionLayers } = require("../lib/midi/device-profile.ts");
+  const delays = Array.from({ length: 101 }, (_, i) => k1DelayMs(i));
+  assert.deepEqual(
+    [delays[0], delays[39], delays[55], delays[61], delays[100]],
+    [0, 226, 480, 703, 15000],
+  );
+  assert.equal(
+    delays.every((v, i) => !i || v > delays[i - 1]),
+    true,
+  );
+  const source = (wave, delay, level = 100) => ({
+    wave,
+    delay,
+    level,
+    sustain: 0,
+    muted: false,
+  });
+  const p = {
+    name: "Drum roll",
+    number: 5,
+    poly: 1,
+    bend: 2,
+    level: 100,
+    keyCurve: 1,
+    sources: [
+      source(206, 61),
+      source(206, 0),
+      source(206, 0, 20),
+      { ...source(207, 100), muted: true },
+    ],
+  };
+  const { parts } = k1Parts({ channel: 2 }, p);
+  const layers = parts[0].profile.layers;
+  assert.deepEqual(
+    layers.map((l) => [l.drumKey, l.delayMs, l.level]),
+    [
+      [38, 0, 127],
+      [38, 703, 127],
+    ],
+  );
+  const presses = auditionLayers([
+    ...layers,
+    { ...layers[0], delayMs: 4000, low: 67 },
+  ]);
+  assert.deepEqual(
+    presses.map((v) => [
+      v.note,
+      Math.round(v.offset * 1000),
+      Math.round(v.duration * 1000),
+    ]),
+    [
+      [60, 0, 1013],
+      [67, 1063, 4310],
+    ],
+  );
+  const text = renderToStaticMarkup(
+    createElement(K1BankPanel, {
+      library: { singles: [p], multis: [], channel: 2, port: 0 },
+      listen() {},
+      stage() {},
+    }),
+  );
+  assert.match(text, /703 ms/);
+  assert.match(text, /Snare/);
+  assert.match(text, /Poly 2/);
+  assert.equal(
+    k1Parts({ channel: 0 }, { ...p, sources: [source(249, 61)] }).parts.length,
+    0,
+  );
+});

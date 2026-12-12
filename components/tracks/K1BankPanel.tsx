@@ -15,6 +15,7 @@ import { U20, u20Patch, type U20Library } from "@/lib/midi/roland-u20";
 import { SoundCanvasPanel } from "./SoundCanvasPanel";
 import type { GsLibrary } from "@/lib/midi/sound-canvas";
 import { U20BankPanel } from "./U20BankPanel";
+import { gsPad } from "@/lib/midi/gs-tones";
 import { getInstrumentName } from "@/lib/midi/gm-instruments";
 
 type Actions = {
@@ -181,7 +182,7 @@ export function K1BankPanel({
                 {"sources" in current && (
                   <span>
                     {current.sources.length} sources · Bend ±{current.bend} ·
-                    Key curve {current.keyCurve}
+                    Key curve {current.keyCurve} · {["Poly 1", "Poly 2", "Solo"][current.poly] ?? "Unknown mode"}
                   </span>
                 )}
               </div>
@@ -358,20 +359,18 @@ export function K1BankPanel({
                   >
                     ▶ Ch {part.channel + 1}
                   </button>
-                  <span className="min-w-36 flex-1">
-                    {part.layers
-                      ?.map(
-                        (v) =>
-                          (v.drumKey !== undefined
-                            ? "Drum " + v.drumKey
-                            : getInstrumentName(v.gm)) +
-                          " " +
-                          v.low +
-                          "–" +
-                          v.high,
-                      )
-                      .join(" + ")}
-                  </span>
+                  <ul aria-label="Preview sounds" className="flex min-w-36 flex-1 flex-wrap gap-1 tabular-nums">
+                    {part.layers?.map((layer,i)=>(
+                      <li key={i} className="rounded border border-notator-border bg-notator-bg px-1.5 py-0.5">
+                        {layer.drumKey !== undefined
+                           ? gsPad(0,layer.drumKey)?.label ?? "Drum "+layer.drumKey
+                           : getInstrumentName(layer.gm)}
+                        {(layer.low!==0 || layer.high!==127) &&
+                          <span className="text-notator-text-muted"> {layer.low}–{layer.high}</span>}
+                        {!!layer.delayMs && <span className="text-notator-cyan"> ≈{layer.delayMs} ms</span>}
+                      </li>
+                    ))}
+                  </ul>
                   <button
                     className={control}
                     type="button"

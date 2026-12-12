@@ -6,7 +6,7 @@ import { GM_INSTRUMENTS, GM_FAMILIES } from "@/lib/midi/gm-instruments";
 import { SoundCanvasPanel } from "./SoundCanvasPanel";
 import { U20BankPanel } from "./U20BankPanel";
 import { K1BankPanel, CompanionBank } from "./K1BankPanel";
-import type { RoutedProfile } from "@/lib/midi/device-profile";
+import { auditionLayers, type RoutedProfile } from "@/lib/midi/device-profile";
 import { DeviceSetupPanel } from "./DeviceSetupPanel";
 import { analyzeDeviceSetup } from "@/lib/midi/device-setup";
 import { suggestChannelMap } from "@/lib/midi/auto-map";
@@ -175,18 +175,10 @@ export function ChannelMapEditor({
         if (id !== previewId.current) return;
         synth.setProfiles([{ ...profile, channel: 0, port: 0 }]);
         const now = synth.getAudioContext()!.currentTime;
-        const played = new Set<string>();
-        for (const layer of layers) {
-          // Audition a few representative strikes, even for a 64-key kit.
-          if (played.size >= 8) break;
-          const note = Math.max(layer.low, Math.min(layer.high, 60));
-          const velocity = Math.max(layer.minVelocity, Math.min(layer.maxVelocity, 94));
-          const key = note + "/" + velocity;
-          if (played.has(key)) continue;
-          const start = now + 0.03 + played.size * 0.36;
-          played.add(key);
+        for (const { note, velocity, offset, duration } of auditionLayers(layers)) {
+          const start = now + 0.03 + offset;
           synth.noteOn(0, note, velocity, start);
-          synth.noteOff(0, note, start + 0.31);
+          synth.noteOff(0, note, start + duration);
         }
         return;
       }

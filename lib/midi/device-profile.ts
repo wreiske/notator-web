@@ -34,6 +34,9 @@ export interface VoiceLayer {
   fixed?: number;
   drumKey?: number;
   poly?: number;
+  /** Delay between the source key and the sample attack. */
+  delayMs?: number;
+  assignment?: "poly1" | "poly2" | "solo";
   receiveHold?: boolean;
   bendUp?: number;
   bendDown?: number;
@@ -41,6 +44,32 @@ export interface VoiceLayer {
   muteKey?: number;
   rhythm?: boolean;
   gate?: boolean;
+}
+
+/** A few representative key presses. Keep each one held through the
+ * latest active layer so a delayed source also gets heard in Preview. */
+export function auditionLayers(layers: readonly VoiceLayer[]) {
+  const played = new Set<string>();
+  const sequence: {note: number; velocity: number; offset: number; duration: number}[] = [];
+  let offset = 0;
+  for (const layer of layers) {
+    if (played.size >= 8) break;
+    const note = Math.max(layer.low, Math.min(layer.high, 60));
+    const velocity = Math.max(layer.minVelocity, Math.min(layer.maxVelocity, 94));
+    const key = note + "/" + velocity;
+    if (played.has(key)) continue;
+    played.add(key);
+    let delay = 0;
+    for (const l of layers) {
+      if (note >= l.low && note <= l.high && velocity >= l.minVelocity &&
+          velocity <= l.maxVelocity && l.level > 0)
+        delay = Math.max(delay, l.delayMs ?? 0);
+    }
+    const duration = 0.31 + delay / 1000;
+    sequence.push({note, velocity, offset, duration});
+    offset += duration + 0.05;
+  }
+  return sequence;
 }
 
 export interface PartProfile {

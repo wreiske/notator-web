@@ -46,7 +46,7 @@ async function signal(opts = {}) {
       {
         keyRangeLow: 0,
         keyRangeHigh: 127,
-        originalPitch: 6000,
+        originalPitch: opts.originalPitch ?? 6000,
         coarseTune: 0,
         fineTune: 0,
         loopStart: 0,
@@ -234,15 +234,84 @@ test("repeated starts, pending controller changes and patch swaps retire stale s
   assert.ok(rms(out) > 0.0001);
 });
 
+if (process.env.SON_GS_PAIRS || process.env.SON_K1_FACTORY)
+  require("../../lib/son-parser-wasm/son_parser.js").initSync({
+    module: fs.readFileSync(
+      require.resolve("../../lib/son-parser-wasm/son_parser_bg.wasm"),
+    ),
+  });
+
+if (process.env.SON_K1_FACTORY)
+  test("K1 • play every factory part, check the four attacks and cancel pending layers", async (t) => {
+    const { readSetupFile } = require("../../lib/midi/setup-file.ts");
+    const { k1Parts } = require("../../lib/midi/kawai-k1.ts");
+    const { auditionLayers } = require("../../lib/midi/device-profile.ts");
+    const {
+      k1: [lib],
+    } = await readSetupFile(fs.readFileSync(process.env.SON_K1_FACTORY));
+    const parts = [...lib.singles, ...lib.multis].flatMap((p) => {
+      const { parts, missing } = k1Parts(lib, p);
+      assert.ok(parts.length);
+      assert.deepEqual(missing, []);
+      return parts.map((v) => ({ ...v.profile, port: 0, channel: 0 }));
+    });
+    let peak = 0;
+    for (const part of parts) {
+      const out = await signal({
+        sequence: (s) => {
+          s.setProfiles([part]);
+          for (const { note, velocity, offset, duration } of auditionLayers(
+            part.layers,
+          )) {
+            s.noteOn(0, note, velocity, 0.03 + offset, 11);
+            s.noteOff(0, note, 0.03 + offset + duration, 11);
+          }
+        },
+      });
+      const [energy, max] = power(out, 0, 2);
+      assert.ok(Number.isFinite(energy) && max > 0, part.name);
+      peak = Math.max(peak, max);
+    }
+    const part = parts[7];
+    const times = [0.1, 0.326, 0.58, 0.803];
+    for (const [gate, n] of [
+      [1, 4],
+      [0.69, 3],
+      [0.44, 2],
+      [0.12, 1],
+      [0, 0],
+    ]) {
+      const out = await signal({
+        // Keep the 80 ms test burst at or above its recorded speed.
+        // Playing it two octaves down would mask the next attack.
+        originalPitch: 3600,
+        sequence: (s) => {
+          s.setProfiles([part]);
+          s.noteOn(0, 65, 96, 0.1, 7);
+          if (gate) s.noteOff(0, 65, 0.1 + gate, 7);
+          else s.silenceTrack(7);
+        },
+      });
+      for (const [i, at] of times.entries()) {
+        assert.ok(
+          rms(out, at - 0.009, at - 0.001) < 1e-7,
+          "early hit at " + at,
+        );
+        assert.equal(
+          rms(out, at, at + 0.012) > 0.001,
+          i < n,
+          "gate " + gate + " at " + at,
+        );
+      }
+      assert.ok(rms(out, 0.99, 1.9) < 1e-7);
+    }
+    t.diagnostic(JSON.stringify({ parts: parts.length, peak }));
+  });
+
 if (process.env.SON_GS_PAIRS)
   test("archived part mixes and every enabled drum key render finite output", async (t) => {
     const { join, delimiter } = require("node:path");
     const { gsKitPart } = require("../../lib/midi/sound-canvas.ts");
-    require("../../lib/son-parser-wasm/son_parser.js").initSync({
-      module: fs.readFileSync(
-        require.resolve("../../lib/son-parser-wasm/son_parser_bg.wasm"),
-      ),
-    });
     const { openSonDocument } = require("../../lib/son-parser/wasm-adapter.ts");
     let banks = 0,
       parts = 0,
