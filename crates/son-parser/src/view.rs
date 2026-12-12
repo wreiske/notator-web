@@ -836,8 +836,14 @@ pub fn apply_notes(img: &mut SonImage, slot: u16, edited: &[EditedNote]) -> Opti
     // were, and edited notes with no original. Pair them up where an edit
     // plausibly turned one into the other, so the note keeps its records.
     let mut fresh: Vec<EditedNote> = Vec::new();
-    for (n, count) in wanted {
-        fresh.extend(std::iter::repeat_n(n, count));
+    // Follow the caller's order for ties, including layered notes
+    // differing only in velocity. HashMap iteration made exported song
+    // bytes and the choice of which note inherited an edit unstable.
+    for n in edited {
+        if let Some(count) = wanted.get_mut(n).filter(|c| **c != 0) {
+            fresh.push(*n);
+            *count -= 1;
+        }
     }
     fresh.sort_by_key(|n| (n.start, n.key, n.end));
     let as_view = |n: &Note| EditedNote {

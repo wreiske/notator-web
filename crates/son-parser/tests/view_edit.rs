@@ -385,3 +385,24 @@ fn lead_in_events_play_only_with_an_upbeat() {
     eprintln!("{with_lead_in} track plays with events before bar 1, {heard} of them heard through an upbeat or delay");
     assert!(with_lead_in > 0);
 }
+
+#[test]
+fn coincident_new_notes_keep_the_supplied_order_across_documents() {
+    let m = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let data = std::fs::read(m.join("tests/fixtures/EXAMPLE.SON")).unwrap();
+    let mut song = SonImage::parse(&data).unwrap();
+    let slot = (SLOT_FIRST_TRACK..SLOT_COUNT as u16)
+        .find(|&s| song.block_index(s).is_none()).unwrap();
+    assert!(song.create_track(slot));
+    let velocities = [66, 49, 107, 66, 51, 22, 86, 94];
+    for _ in 0..12 {
+        let mut img = song.clone();
+        let notes = velocities.map(|velocity| EditedNote { start: 45, end: 75, key: 36, velocity });
+        assert_eq!(apply_notes(&mut img, slot, &notes).unwrap().inserted, notes.len());
+        let saved: Vec<_> = img.track(slot).unwrap().notes().iter().map(|n| n.velocity).collect();
+        assert_eq!(saved, velocities);
+        let original = img.to_bytes();
+        assert_eq!(apply_notes(&mut img, slot, &notes).unwrap().kept, notes.len());
+        assert_eq!(img.to_bytes(), original);
+    }
+}
