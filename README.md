@@ -18,7 +18,9 @@ A browser-based player and parser for **Notator SL 3.21** `.SON` files, built wi
 - **SysEx chain support** — multi-record System Exclusive messages via continuation bit
 - **Transport controls** — play, pause, stop, tempo adjustment
 - **Track mute/solo** — per-track audio control
-- **Demo files included** — 4 bundled `.SON` files from Notator tutorials
+- **Demo files included** — 8 bundled `.SON` files from Notator tutorials
+- **My Files** — email code sign-in, 20 MB of free song storage, revocable links and optional Stripe subscriptions
+- **Community** — publish songs with original year, description, hardware and tags, then search and listen without an account
 
 ## 🛠 Tech Stack
 
@@ -27,8 +29,8 @@ A browser-based player and parser for **Notator SL 3.21** `.SON` files, built wi
 | Framework | **Next.js 16** (App Router, static export)         |
 | UI        | **React 19** + **Tailwind CSS 4**                  |
 | Audio     | **WebAudioFont** (GM SoundFont) + **Web MIDI API** |
-| Parser    | TypeScript — complete round-trip `.SON` format     |
-| Hosting   | **Cloudflare Pages** (static)                      |
+| Parser    | Rust compiled to WebAssembly with a TypeScript adapter |
+| Hosting   | **Cloudflare Pages** with Pages Functions, D1 and R2 |
 
 ## 📁 Project Structure
 
@@ -52,6 +54,8 @@ notator-web/
 │   │   └── synth-fallback.ts      # WebAudioFont GM synth engine
 │   └── playback/
 │       └── engine.ts              # Lookahead scheduler + pattern sequencing
+├── functions/                     # Pages APIs for accounts, songs, storage and billing
+├── migrations/                    # D1 migrations in application order
 ├── public/
 │   ├── demos/                     # Bundled .SON demo files
 │   └── webaudiofont/              # Vendored WebAudioFont player
@@ -123,16 +127,36 @@ npx serve out
 
 Open [http://localhost:3000](http://localhost:3000) to see the app, or visit the live version at [notator.online](https://notator.online).
 
+For accounts, uploads, sharing and billing, run the exported site with Pages Functions. The [community setup and release checklist](docs/community.md) covers local D1 and R2, Mailgun, Stripe and production migrations.
+
+## Playback checks
+
+Run the browser engine tests with Node 22.13 or newer and the parser tests with Rust.
+
+```bash
+npm test
+cargo test --manifest-path crates/son-parser/Cargo.toml --features wasm
+```
+
+The engine schedules 150 ms ahead on the audio clock. The tests run the production WASM on four complete demo arrangements with simulated timer delays up to 131 ms. They check note and controller order, metronome clicks, and MIDI clock times against the song tempo map. For an audible check, open `/player?demo=alexa`, press Start and listen across bars 9 and 10. Repeat with a connected MIDI device to check its output latency.
+
 ## 🎹 Usage
 
 1. Open the player at [notator.online/player](https://notator.online/player) (or `/player` locally)
 2. Drag & drop a `.SON` file or click one of the demo files
-3. Press **Start** — audio plays through:
-   - **WebAudioFont GM synth** — realistic instrument sounds (default)
-   - **Connected MIDI devices** — via Web MIDI API (if available)
+3. Press **Start** to play through the browser synth or a connected Web MIDI device. A local tone covers notes whose GM samples are still loading or unavailable.
 4. Songs automatically advance through patterns in the arrangement
 5. Use **Mute (M)** and **Solo (S)** buttons on individual tracks
 6. Adjust tempo with the tempo input field
+7. Use **Pause** and **Cont** to resume in place. Press **Stop** twice to rewind.
+
+### Choosing General MIDI sounds
+
+Open **MIDI Map → Device setup** to inspect hardware names, original program changes, SysEx settings and per-channel suggestions. Read the [device mapping notes](docs/device-setup.md) for supported dumps, confidence levels and the DEADNITE example.
+
+Open **MIDI Map → Auto Map** to match track names across the song. Tracks sharing a source channel share a sound. For example, DEADNITE's kick, snare, toms and hats use channel 9. The map sends their original notes to GM percussion on channel 10. Mixed or unrecognized names keep the song's settings.
+
+Use **▶** to audition a sound, search the 128 GM instruments by name or number, or toggle **Kit** for drums. Manual selections survive another scan. Use **↶** to restore one channel or **Reset** to restore all channels, then **Apply**. The map controls playback and full-song MIDI export until you close the song. Saving a `.SON` keeps the original assignments.
 
 ## 📄 .SON File Format
 

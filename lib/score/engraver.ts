@@ -640,7 +640,7 @@ function resolveStaffMode(
   notes: RawScoreNote[],
 ): ResolvedStaffMode {
   if (mode !== "auto") return mode;
-  if (track.channel === 9) return "drums";
+  if (track.isDrum ?? (track.channel === 9)) return "drums";
   if (notes.length === 0) return "treble";
 
   let low = 127;

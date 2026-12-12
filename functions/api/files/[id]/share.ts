@@ -1,55 +1,32 @@
-/**
- * File sharing API
- *
- * POST /api/files/:id/share — generate share link
- * GET  /api/files/shared/:token — access shared file (public, no auth)
- */
-
 import { generateId } from "../../../lib/auth";
-import type { Env, UserRecord, UserFileRecord } from "../../../lib/types";
-import { jsonResponse, errorResponse } from "../../../lib/types";
+import { readJson } from "../../../lib/storage";
+import { errorResponse, jsonResponse, type Env, type UserRecord } from "../../../lib/types";
 
-// POST /api/files/:id/share — toggle sharing and get share link
-export const onRequestPost: PagesFunction<Env> = async (context) => {
-  const { env, params } = context;
-  const user = context.data.user as UserRecord | null;
-  const fileId = params.id as string;
-
-  if (!user) {
-    return errorResponse("Authentication required", 401);
+export const onRequestPost: PagesFunction<Env> = async ({ env, params, request, data }) => {
+  const user = data.user as UserRecord | null;
+  if (!user) return errorResponse("Authentication required", 401);
+  // Older clients send an empty POST to toggle. Current clients specify a
+  // desired state so retrying a revocation can never create another link.
+  let shared: number | null = null;
+  if (request.body) {
+    const body = await readJson(request);
+    if (body instanceof Response) return body;
+    if (typeof body.shared !== "boolean") return errorResponse("Expected a sharing preference");
+    shared = Number(body.shared);
   }
+  const file = await env.DB.prepare(`
+    UPDATE user_files SET
+      is_shared = COALESCE(?1, 1 - is_shared),
+      share_token = CASE
+        WHEN COALESCE(?1, 1 - is_shared) = 0 THEN NULL
+        WHEN is_shared = 1 AND share_token IS NOT NULL THEN share_token
+        ELSE ?2 END
+    WHERE id = ?3 AND user_id = ?4 RETURNING share_token
+  `).bind(shared, generateId(), params.id, user.id).first<{ share_token: string | null }>();
+  if (!file) return errorResponse("File not found", 404);
+  if (!file.share_token) return jsonResponse({ shared: false });
 
-  const file = await env.DB.prepare(
-    "SELECT * FROM user_files WHERE id = ? AND user_id = ?",
-  )
-    .bind(fileId, user.id)
-    .first<UserFileRecord>();
-
-  if (!file) {
-    return errorResponse("File not found", 404);
-  }
-
-  if (file.is_shared && file.share_token) {
-    // Unshare
-    await env.DB.prepare(
-      "UPDATE user_files SET is_shared = 0, share_token = NULL WHERE id = ?",
-    )
-      .bind(fileId)
-      .run();
-    return jsonResponse({ shared: false });
-  }
-
-  // Share — generate token
-  const token = generateId();
-  await env.DB.prepare(
-    "UPDATE user_files SET is_shared = 1, share_token = ? WHERE id = ?",
-  )
-    .bind(token, fileId)
-    .run();
-
-  return jsonResponse({
-    shared: true,
-    shareUrl: `https://notator.online/shared?token=${token}`,
-    token,
-  });
+  const url = new URL("/shared", env.APP_ORIGIN || request.url);
+  url.searchParams.set("token", file.share_token);
+  return jsonResponse({ shared: true, shareUrl: url.href, token: file.share_token });
 };

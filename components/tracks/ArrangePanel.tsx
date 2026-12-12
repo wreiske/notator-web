@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useRef, useMemo } from "react";
+import { memo, useState, useEffect, useRef, useMemo } from "react";
 import type {
   ArrangeEntryEdit,
   ArrangementEntry,
@@ -52,17 +52,39 @@ interface ArrangePanelProps {
   onCloseSong: () => void;
 }
 
-export function ArrangePanel({
+// Keep the live position readout independent of both potentially long tables.
+export function ArrangePanel({ patternTick, fileTickScale = 1, ...props }: ArrangePanelProps) {
+  const pos = formatNotatorPos(patternTick, props.signatures, fileTickScale);
+  return (
+    <div className="flex h-full min-h-0 flex-col overflow-y-auto font-mono text-[11px] select-none">
+      <ArrangeWorkspace {...props} />
+      <div className="flex items-center gap-2 bg-notator-bg px-2 pt-1 pb-2">
+        <span className="w-16 text-[10px] font-bold uppercase tracking-wide text-notator-text-muted">
+          Position
+        </span>
+        <output
+          aria-label="Pattern position"
+          aria-live="off"
+          className="notator-lcd flex-1 rounded px-1 py-0.5 text-center text-xs font-bold whitespace-pre text-notator-cyan"
+          title="Pattern position in bars, beats, sixteenths and ticks"
+          id="pattern-position-display"
+        >
+          {pos.formatted}
+        </output>
+      </div>
+    </div>
+  );
+}
+
+const ArrangeWorkspace = memo(function ArrangeWorkspace({
   arrangement,
   rawEntries,
   patterns,
   signatures,
   ticksPerMeasure,
-  fileTickScale = 1,
   arrangeMode,
   currentArrangementIndex,
   activePatternIndex,
-  patternTick,
   patternLengthTicks,
   patternLengthOverride,
   tracks32Enabled = false,
@@ -81,7 +103,7 @@ export function ArrangePanel({
   onReorderRow,
   onOpenArrToPatt,
   onCloseSong,
-}: ArrangePanelProps) {
+}: Omit<ArrangePanelProps, "patternTick" | "fileTickScale">) {
   const defaultTab: "arrange" | "patterns" =
     arrangeMode && arrangement.length > 0 ? "arrange" : "patterns";
   const [tabOverride, setTabOverride] = useState<{
@@ -110,21 +132,26 @@ export function ArrangePanel({
   const [showAllPatterns, setShowAllPatterns] = useState(false);
 
   const activeRowRef = useRef<HTMLTableRowElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
   const rowMenuRef = useRef<HTMLDivElement>(null);
 
   // CATCH: auto-scroll active Arrange row into view
   useEffect(() => {
-    if (catchEnabled && viewTab === "arrange") {
-      activeRowRef.current?.scrollIntoView({
-        block: "nearest",
-        behavior: "smooth",
-      });
-    }
+    const list = listRef.current;
+    const row = activeRowRef.current;
+    if (!catchEnabled || viewTab !== "arrange" || !list || !row) return;
+    // scrollIntoView can move the entire workstation on touch devices.
+    const bounds = list.getBoundingClientRect();
+    const visibleTop = bounds.top + (list.querySelector("thead")?.offsetHeight ?? 0);
+    const target = row.getBoundingClientRect();
+    if (target.top < visibleTop) list.scrollTop += target.top - visibleTop;
+    else if (target.bottom > bounds.bottom) list.scrollTop += target.bottom - bounds.bottom;
   }, [currentArrangementIndex, catchEnabled, viewTab]);
 
   // Close Arrange row context menu on outside click or Escape
   useEffect(() => {
     if (!rowMenu) return;
+    rowMenuRef.current?.querySelector("button")?.focus();
     const onDown = (e: MouseEvent) => {
       if (
         rowMenuRef.current &&
@@ -187,50 +214,54 @@ export function ArrangePanel({
     return populated.length > 0 ? populated : patterns.slice(0, 16);
   }, [patterns, showAllPatterns, activePatternIndex]);
 
-  const patPos = formatNotatorPos(patternTick, signatures, fileTickScale);
   const effectivePatLen =
     patternLengthOverride !== null ? patternLengthOverride : patternLengthTicks;
   const barTicks =
     signatureAtTick(signatures, 0).barTicks || ticksPerMeasure || 768;
+  const displayedBars = effectivePatLen <= 0 ? "0" : String(effectivePatLen / barTicks);
 
   const commitPatternLength = () => {
     setEditingLen(false);
     const trimmed = lenDraft.trim().toLowerCase();
+    if (trimmed === displayedBars) return;
     if (!trimmed || trimmed === "auto") {
       onSetPatternLength(null);
       return;
     }
-    if (trimmed === "0" || trimmed.startsWith("no") || trimmed === "inf") {
+    if (trimmed === "0" || trimmed === "no limit" || trimmed === "inf") {
       onSetPatternLength(0);
       return;
     }
-    const bars = parseFloat(trimmed);
-    if (Number.isFinite(bars) && bars > 0) {
-      onSetPatternLength(Math.round(bars * barTicks));
+    const bars = Number(trimmed);
+    const ticks = Math.round(bars * barTicks);
+    if (Number.isSafeInteger(ticks) && ticks > 0) {
+      onSetPatternLength(ticks);
     }
   };
 
   return (
-    <div className="flex h-full flex-col font-mono text-[11px] select-none">
+    <>
       {/* Header: Mode switcher & Quick tools */}
-      <div className="flex items-center justify-between gap-1 border-b border-notator-border bg-notator-surface px-2 py-1">
+      <div className="flex flex-wrap items-center justify-between gap-1 border-b border-notator-border bg-notator-surface px-1 py-1">
         <SegmentedControl
           ariaLabel="Arrange or Pattern view"
+          className="[&_button]:px-1"
           value={viewTab}
           onChange={setViewTab}
           options={[
-            { value: "arrange", label: "ARRANGE", id: "tab-arrange-list" },
-            { value: "patterns", label: "PATTERNS", id: "tab-pattern-list" },
+            { value: "arrange", label: "Arrange", id: "tab-arrange-list" },
+            { value: "patterns", label: "Patterns", id: "tab-pattern-list" },
           ]}
         />
 
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-0.5">
           {viewTab === "arrange" && (
             <>
               <button
                 type="button"
                 onClick={() => onInsertRow(currentArrangementIndex)}
-                className="rounded border border-notator-border bg-notator-bg px-1.5 py-0.5 text-[9px] font-bold text-notator-accent hover:border-notator-accent"
+                className="size-6 rounded border border-notator-border bg-notator-bg text-sm font-bold text-notator-cyan hover:border-notator-accent"
+                aria-label="Insert arrangement row"
                 title="Insert Arrange row"
                 id="btn-insert-arrange-row"
               >
@@ -239,7 +270,8 @@ export function ArrangePanel({
               <button
                 type="button"
                 onClick={onOpenArrangementEditor}
-                className="rounded border border-notator-border bg-notator-bg px-1.5 py-0.5 text-[9px] text-notator-text-muted hover:border-notator-accent hover:text-notator-text"
+                className="size-6 rounded border border-notator-border bg-notator-bg text-sm text-notator-text-muted hover:border-notator-accent hover:text-notator-text"
+                aria-label="Edit arrangement"
                 title="Open full Arrangement Editor"
                 id="btn-open-arrange-editor"
               >
@@ -250,7 +282,8 @@ export function ArrangePanel({
           <button
             type="button"
             onClick={onCloseSong}
-            className="rounded px-1 py-0.5 text-[10px] text-notator-text-dim hover:text-notator-red"
+            className="size-6 rounded text-xs text-notator-text-muted hover:bg-notator-red/10 hover:text-notator-red"
+            aria-label="Close song"
             title="Close song and load another"
             id="load-another-btn"
           >
@@ -275,18 +308,18 @@ export function ArrangePanel({
 
       {/* ─── VIEW 1: ARRANGE TABLE ─── */}
       {viewTab === "arrange" ? (
-        <div className="flex-1 overflow-y-auto">
+        <div ref={listRef} className="min-h-24 flex-1 overflow-y-auto overscroll-contain">
           {arrangement.length > 0 ? (
-            <table className="w-full border-collapse font-mono text-[11px]">
-              <thead className="sticky top-0 z-10 bg-notator-panel text-[9px] font-bold uppercase tracking-wider text-notator-text-dim">
+            <table aria-label="Arrangement" className="w-full table-fixed border-collapse font-mono text-xs">
+              <thead className="sticky top-0 z-10 bg-notator-surface-active text-[10px] font-bold uppercase tracking-wide text-notator-text">
                 <tr className="border-b border-notator-border">
-                  <th className="w-8 px-1.5 py-1 text-right">Bar</th>
+                  <th className="w-8 py-1 text-right">Bar</th>
                   <th className="px-1.5 py-1 text-left">Arrange</th>
                   <th className="w-4 py-1 text-center">a</th>
                   <th className="w-4 py-1 text-center">b</th>
                   <th className="w-4 py-1 text-center">c</th>
                   <th className="w-4 py-1 text-center">d</th>
-                  <th className="w-5 py-1 text-center" aria-label="Row menu" />
+                  <th className="w-6 py-1 text-center" aria-label="Row menu" />
                 </tr>
               </thead>
               <tbody className="divide-y divide-notator-border/20">
@@ -325,54 +358,55 @@ export function ArrangePanel({
                         setDropIndex(null);
                       }}
                       onClick={() => onJumpArrangement(idx)}
+                      aria-current={isCurrent ? "step" : undefined}
                       onContextMenu={(e) => {
                         e.preventDefault();
-                        onJumpArrangement(idx);
                         setRowMenu({
                           x: e.clientX,
                           y: e.clientY,
                           rowIndex: idx,
                         });
                       }}
-                      className={`group cursor-pointer transition-colors ${
+                      className={`group h-7 cursor-pointer pointer-coarse:h-10 ${
                         dragIndex === idx ? "notator-dragging" : ""
                       } ${dropIndex === idx ? "notator-drop-target" : ""} ${
                         isCurrent
-                          ? "bg-notator-highlight text-white"
+                          ? "bg-notator-highlight text-white [&_td]:text-white"
                           : isSamePat
-                            ? "bg-notator-surface-active text-notator-accent"
+                            ? "bg-notator-surface text-notator-cyan hover:bg-notator-surface-hover"
                             : "text-notator-text hover:bg-notator-surface-hover"
                       }`}
                       id={`arrange-row-${idx}`}
                     >
-                      <td className="px-1.5 py-1 text-right tabular-nums text-notator-text-muted">
+                      <td className="text-right tabular-nums text-notator-text-muted">
                         {entry.bar}
                       </td>
-                      <td className="max-w-[100px] truncate px-1.5 py-1 font-bold">
-                        {entry.name}
+                      <td className="px-1.5 font-bold">
+                        <button
+                          type="button"
+                          className="block min-h-6 w-full truncate text-left hover:underline"
+                          aria-label={`Jump to bar ${entry.bar}, ${entry.name || "pattern " + entry.patternIndex}`}
+                          title={`Bar ${entry.bar} · ${entry.name || "Pattern " + entry.patternIndex}`}
+                        >
+                          {entry.name || (entry.patternIndex ? `P${entry.patternIndex}` : "Stop")}
+                        </button>
                       </td>
-                      <td className="py-1 text-center text-[10px] tabular-nums opacity-80">
-                        {entry.columns.a || ""}
-                      </td>
-                      <td className="py-1 text-center text-[10px] tabular-nums opacity-80">
-                        {entry.columns.b || ""}
-                      </td>
-                      <td className="py-1 text-center text-[10px] tabular-nums opacity-80">
-                        {entry.columns.c || ""}
-                      </td>
-                      <td className="py-1 text-center text-[10px] tabular-nums opacity-80">
-                        {entry.columns.d || ""}
-                      </td>
-                      <td className="py-1 text-center">
+                      {(["a", "b", "c", "d"] as const).map((chain) => (
+                        <td key={chain} className="border-l border-dotted border-notator-border text-center text-[11px] tabular-nums text-notator-text-muted">
+                          {entry.columns[chain] || ""}
+                        </td>
+                      ))}
+                      <td className="text-center">
                         <button
                           type="button"
                           onClick={(e) => {
                             e.stopPropagation();
                             const r = e.currentTarget.getBoundingClientRect();
-                            onJumpArrangement(idx);
                             setRowMenu({ x: r.right, y: r.bottom, rowIndex: idx });
                           }}
-                          className="px-0.5 text-[10px] opacity-40 hover:opacity-100"
+                          className="size-6 rounded text-sm hover:bg-notator-surface-active"
+                          aria-haspopup="menu"
+                          aria-expanded={rowMenu?.rowIndex === idx}
                           aria-label={`Actions for Arrange bar ${entry.bar}`}
                         >
                           ⋮
@@ -384,7 +418,7 @@ export function ArrangePanel({
               </tbody>
             </table>
           ) : (
-            <div className="flex flex-col items-center justify-center gap-2 p-6 text-center text-[10px] text-notator-text-dim">
+            <div className="flex flex-col items-center justify-center gap-2 p-6 text-center text-[10px] text-notator-text-muted">
               <p>No arrangement entries yet.</p>
               <button
                 type="button"
@@ -398,42 +432,46 @@ export function ArrangePanel({
         </div>
       ) : (
         /* ─── VIEW 2: PATTERN SWITCHER (Pattern Mode) ─── */
-        <div className="flex flex-1 flex-col overflow-hidden">
-          <div className="flex items-center justify-between border-b border-notator-border/40 px-2 py-1 text-[9px] text-notator-text-dim">
+        <div className="flex min-h-32 flex-1 flex-col overflow-hidden">
+          <div className="flex items-center justify-between border-b border-notator-border/40 px-2 py-1 text-[10px] text-notator-text-muted">
             <span>Active: P{activePatternIndex}</span>
             <button
               type="button"
               onClick={() => setShowAllPatterns((v) => !v)}
-              className="text-notator-accent hover:underline"
+              className="min-h-6 text-notator-cyan hover:underline"
               id="btn-toggle-all-patterns"
             >
               {showAllPatterns ? "Used Only" : `All (${patterns.length})`}
             </button>
           </div>
           <div className="flex-1 overflow-y-auto">
-            <table className="w-full border-collapse font-mono text-[11px]">
-              <thead className="sticky top-0 bg-notator-panel text-[9px] font-bold uppercase tracking-wider text-notator-text-dim">
+            <table className="w-full table-fixed border-collapse font-mono text-xs" aria-label="Patterns">
+              <thead className="sticky top-0 bg-notator-surface-active text-[10px] font-bold uppercase tracking-wide text-notator-text">
                 <tr className="border-b border-notator-border">
                   <th className="w-8 px-2 py-1 text-right">#</th>
                   <th className="px-2 py-1 text-left">Pattern</th>
-                  <th className="w-10 px-2 py-1 text-right">Trk</th>
+                  <th className="w-10 px-2 py-1 text-right" aria-label="Tracks">Trk</th>
+                  <th className="w-7" aria-label="Rename" />
                 </tr>
               </thead>
               <tbody className="divide-y divide-notator-border/20">
                 {visiblePatterns.map((pat) => {
                   const isActive = pat.index === activePatternIndex;
                   const isRenaming = renamingPat === pat.index;
+                  const rename = () => {
+                    if (isRenaming) return;
+                    setRenamingPat(pat.index);
+                    setPatNameDraft(pat.name || "");
+                  };
                   return (
                     <tr
                       key={pat.index}
                       onClick={() => onSelectPattern(pat.index)}
-                      onDoubleClick={() => {
-                        setRenamingPat(pat.index);
-                        setPatNameDraft(pat.name || "");
-                      }}
-                      className={`cursor-pointer transition-colors ${
+                      onDoubleClick={rename}
+                      aria-current={isActive ? "true" : undefined}
+                      className={`group h-7 cursor-pointer pointer-coarse:h-10 ${
                         isActive
-                          ? "bg-notator-highlight text-white"
+                          ? "bg-notator-highlight text-white [&_td]:text-white"
                           : "text-notator-text hover:bg-notator-surface-hover"
                       }`}
                       id={`pattern-row-${pat.index}`}
@@ -441,11 +479,12 @@ export function ArrangePanel({
                       <td className="px-2 py-1 text-right tabular-nums text-notator-text-muted">
                         {pat.index}
                       </td>
-                      <td className="px-2 py-1 font-bold">
+                      <td className="px-2 font-bold">
                         {isRenaming ? (
                           <input
                             type="text"
                             autoFocus
+                            aria-label={`Rename pattern ${pat.index}`}
                             maxLength={8}
                             value={patNameDraft}
                             onChange={(e) =>
@@ -453,7 +492,7 @@ export function ArrangePanel({
                             }
                             onBlur={() => {
                               setRenamingPat(null);
-                              if (patNameDraft.trim()) {
+                              if (patNameDraft.trim() && patNameDraft.trim() !== pat.name) {
                                 onRenamePattern(pat.index, patNameDraft.trim());
                               }
                             }}
@@ -469,13 +508,30 @@ export function ArrangePanel({
                             className="w-full rounded border border-notator-accent bg-notator-bg px-1 text-[11px] text-notator-text outline-none"
                           />
                         ) : (
-                          <span className="truncate block">
+                          <button
+                            type="button"
+                            className="block min-h-6 w-full truncate text-left hover:underline"
+                            aria-label={`Select pattern ${pat.index}, ${pat.name}`}
+                          >
                             {pat.name || `Pattern ${pat.index}`}
-                          </span>
+                          </button>
                         )}
                       </td>
-                      <td className="px-2 py-1 text-right tabular-nums text-notator-text-dim">
+                      <td className="px-2 py-1 text-right tabular-nums text-notator-text-muted">
                         {pat.tracks.length || ""}
+                      </td>
+                      <td>
+                        <button
+                          type="button"
+                          aria-label={`Rename pattern ${pat.index}`}
+                          className="size-6 rounded opacity-60 hover:bg-notator-surface-active group-hover:opacity-100 focus-visible:opacity-100"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            rename();
+                          }}
+                        >
+                          ✎
+                        </button>
                       </td>
                     </tr>
                   );
@@ -488,20 +544,20 @@ export function ArrangePanel({
 
       {/* ─── ARRANGE ROW MUTE STRIP & QUICK CONTROLS (Notator bottom-left) ─── */}
       {selectedRow && viewTab === "arrange" && (
-        <div className="border-t border-notator-border bg-notator-surface/60 px-2 py-1.5 text-[9px]">
+        <div className="border-t border-notator-border bg-notator-surface/60 px-2 py-1.5 text-[10px]">
           <div className="mb-1 flex items-center justify-between">
-            <span className="font-bold uppercase tracking-wider text-notator-text-dim">
-              Row Mute (1–16)
+            <span className="font-bold uppercase tracking-wider text-notator-text-muted">
+              Row mute
             </span>
             <div className="flex items-center gap-1">
               <button
                 type="button"
                 aria-pressed={catchEnabled}
                 onClick={() => setCatchEnabled((v) => !v)}
-                className={`rounded border px-1.5 py-0.5 text-[8px] font-bold ${
+                className={`h-6 rounded border px-1.5 text-[10px] font-bold ${
                   catchEnabled
-                    ? "border-notator-accent bg-notator-accent/20 text-notator-accent"
-                    : "border-notator-border text-notator-text-dim"
+                    ? "border-notator-accent bg-notator-highlight text-white"
+                    : "border-notator-border text-notator-text-muted"
                 }`}
                 title="CATCH — Auto-scroll to playing Arrange row"
                 id="btn-arrange-catch"
@@ -514,7 +570,7 @@ export function ArrangePanel({
                 onClick={() =>
                   onJumpArrangement(Math.max(0, currentArrangementIndex - 1))
                 }
-                className="rounded border border-notator-border bg-notator-bg px-1 py-0.5 text-[9px] text-notator-text-muted hover:text-white disabled:opacity-30"
+                className="size-6 rounded border border-notator-border bg-notator-bg text-sm text-notator-text-muted hover:text-white disabled:opacity-30"
                 aria-label="Previous Arrange row"
               >
                 ↑
@@ -530,7 +586,7 @@ export function ArrangePanel({
                     ),
                   )
                 }
-                className="rounded border border-notator-border bg-notator-bg px-1 py-0.5 text-[9px] text-notator-text-muted hover:text-white disabled:opacity-30"
+                className="size-6 rounded border border-notator-border bg-notator-bg text-sm text-notator-text-muted hover:text-white disabled:opacity-30"
                 aria-label="Next Arrange row"
               >
                 ↓
@@ -538,128 +594,69 @@ export function ArrangePanel({
             </div>
           </div>
 
-          {/* 16 clickable per-row mute flags */}
-          <div className="grid grid-cols-8 gap-0.5 mb-1.5">
-            {Array.from({ length: 16 }, (_, t) => {
-              const muted = ((currentMuteMask >> t) & 1) !== 0;
+          <div className="mb-1.5 grid grid-cols-8 gap-0.5">
+            {Array.from({ length: tracks32Enabled && onUpdateRowMuteMaskHi ? 32 : 16 }, (_, i) => {
+              const mask = i < 16 ? currentMuteMask : currentMuteMaskHi;
+              const update = i < 16 ? onUpdateRowMuteMask : onUpdateRowMuteMaskHi;
+              const bit = 1 << (i % 16);
+              const muted = (mask & bit) !== 0;
               return (
                 <button
-                  key={t}
+                  key={i}
                   type="button"
                   aria-pressed={muted}
-                  onClick={() =>
-                    onUpdateRowMuteMask(
-                      currentArrangementIndex,
-                      currentMuteMask ^ (1 << t),
-                    )
-                  }
-                  className={`rounded border py-0.5 text-center text-[8px] font-bold tabular-nums transition-colors ${
+                  aria-label={`Mute track ${i + 1} at bar ${selectedRow.bar}`}
+                  onClick={() => update?.(currentArrangementIndex, mask ^ bit)}
+                  className={`h-6 rounded-sm border text-center text-[11px] font-bold tabular-nums pointer-coarse:h-8 ${
                     muted
-                      ? "border-notator-red bg-notator-red/25 text-notator-red"
-                      : "border-notator-border/60 bg-notator-bg text-notator-text-dim hover:border-notator-accent hover:text-notator-text"
+                      ? "border-notator-red bg-notator-red text-notator-bg"
+                      : "border-notator-border bg-notator-bg text-notator-text-muted hover:border-notator-accent hover:text-notator-text"
                   }`}
-                  title={`Track ${t + 1}: ${muted ? "Muted in this Arrange row" : "Active"}`}
+                  title={`Track ${i + 1} · ${muted ? "Muted in this row" : "Active in this row"}`}
                 >
-                  {t + 1}
+                  {i + 1}
                 </button>
               );
             })}
           </div>
 
-          {/* Tracks 17–32 mute flags when 32-Track Mode is active */}
-          {tracks32Enabled && onUpdateRowMuteMaskHi && (
-            <div className="mb-1.5">
-              <div className="mb-0.5 text-[8px] font-bold uppercase text-notator-cyan">
-                Tracks 17–32 Mute (Upper Bank)
-              </div>
-              <div className="grid grid-cols-8 gap-0.5">
-                {Array.from({ length: 16 }, (_, t) => {
-                  const muted = ((currentMuteMaskHi >> t) & 1) !== 0;
-                  return (
-                    <button
-                      key={t}
-                      type="button"
-                      aria-pressed={muted}
-                      onClick={() =>
-                        onUpdateRowMuteMaskHi(
-                          currentArrangementIndex,
-                          currentMuteMaskHi ^ (1 << t),
-                        )
-                      }
-                      className={`rounded border py-0.5 text-center text-[8px] font-bold tabular-nums transition-colors ${
-                        muted
-                          ? "border-notator-red bg-notator-red/25 text-notator-red"
-                          : "border-notator-border/60 bg-notator-bg text-notator-text-dim hover:border-notator-cyan hover:text-notator-text"
-                      }`}
-                      title={`Track ${t + 17}: ${muted ? "Muted in this Arrange row" : "Active"}`}
-                    >
-                      {t + 17}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
-          {/* UP BEAT- & TRANSPOSE for selected row */}
-          <div className="grid grid-cols-2 gap-1.5">
-            <label className="flex items-center justify-between rounded border border-notator-border/60 bg-notator-bg px-1.5 py-0.5">
-              <span className="text-[8px] text-notator-text-dim">UPBEAT</span>
-              <input
-                type="number"
-                value={currentUpbeat}
-                min={0}
-                max={3072}
-                step={48}
-                onChange={(e) => {
-                  const v = parseInt(e.target.value, 10);
-                  if (Number.isFinite(v) && v >= 0) {
-                    onUpdateRowParams(currentArrangementIndex, {
-                      upbeatTicks: v,
-                    });
-                  }
-                }}
-                onKeyDown={(e) => e.stopPropagation()}
-                className="w-11 bg-transparent text-right text-[10px] font-bold tabular-nums text-notator-text outline-none"
-              />
-            </label>
-            <label className="flex items-center justify-between rounded border border-notator-border/60 bg-notator-bg px-1.5 py-0.5">
-              <span className="text-[8px] text-notator-text-dim">TRANSP</span>
-              <input
-                type="number"
-                value={currentTranspose}
-                min={-48}
-                max={48}
-                onChange={(e) => {
-                  const v = parseInt(e.target.value, 10);
-                  if (Number.isFinite(v)) {
-                    onUpdateRowParams(currentArrangementIndex, {
-                      transpose: Math.max(-48, Math.min(48, v)),
-                    });
-                  }
-                }}
-                onKeyDown={(e) => e.stopPropagation()}
-                className="w-10 bg-transparent text-right text-[10px] font-bold tabular-nums text-notator-accent outline-none"
-              />
-            </label>
+          {/* Key by row so a draft cannot spill into the next playing row. */}
+          <div key={currentArrangementIndex} className="grid grid-cols-2 gap-1">
+            <RowParameter
+              label="Upbeat"
+              title="Upbeat in ticks"
+              value={currentUpbeat}
+              min={0}
+              max={3072}
+              step={48}
+              onCommit={(upbeatTicks) => onUpdateRowParams(currentArrangementIndex, { upbeatTicks })}
+            />
+            <RowParameter
+              label="Transp"
+              title="Transpose in semitones"
+              value={currentTranspose}
+              min={-48}
+              max={48}
+              onCommit={(transpose) => onUpdateRowParams(currentArrangementIndex, { transpose })}
+            />
           </div>
         </div>
       )}
 
-      {/* ─── AUTHENTIC NOTATOR PATTERN LENGTH & PATTERN POSITION ─── */}
-      <div className="border-t-2 border-notator-border-bright bg-notator-bg px-2.5 py-2 text-[10px]">
-        <div className="mb-1 flex items-center justify-between">
-          <span className="text-[9px] font-bold uppercase tracking-wider text-notator-text-dim">
-            Pattern LENGTH
+      <div className="flex items-center gap-2 border-t border-notator-border-bright bg-notator-bg px-2 pt-2">
+        <div className="flex w-16 items-center justify-between">
+          <span className="text-[10px] font-bold uppercase tracking-wide text-notator-text-muted">
+            Length
           </span>
           {patternLengthOverride !== null && (
             <button
               type="button"
               onClick={() => onSetPatternLength(null)}
-              className="text-[8px] text-notator-accent hover:underline"
+              className="size-6 text-sm text-notator-cyan hover:underline"
+              aria-label="Reset pattern length to auto"
               title="Reset to automatic pattern length"
             >
-              AUTO
+              ↺
             </button>
           )}
         </div>
@@ -668,45 +665,34 @@ export function ArrangePanel({
             type="text"
             autoFocus
             value={lenDraft}
+            aria-label="Pattern length in bars, 0 for no limit"
+            onFocus={(e) => e.currentTarget.select()}
             onChange={(e) => setLenDraft(e.target.value)}
             onBlur={commitPatternLength}
             onKeyDown={(e) => {
-              if (e.key === "Enter") commitPatternLength();
+              if (e.key === "Enter") e.currentTarget.blur();
               if (e.key === "Escape") setEditingLen(false);
               e.stopPropagation();
             }}
-            placeholder="bars (or 0 = no limit)"
-            className="mb-2 w-full rounded border border-notator-accent bg-notator-panel px-1.5 py-0.5 text-center text-xs font-bold text-notator-text outline-none"
+            placeholder="Bars or auto"
+            className="min-w-0 flex-1 rounded border border-notator-accent bg-notator-panel px-1 py-0.5 text-center text-xs font-bold text-notator-text"
             id="pattern-length-input"
           />
         ) : (
           <button
             type="button"
             onClick={() => {
-              setLenDraft(
-                effectivePatLen <= 0
-                  ? "0"
-                  : String(Math.round((effectivePatLen / barTicks) * 100) / 100),
-              );
+              setLenDraft(displayedBars);
               setEditingLen(true);
             }}
-            className="notator-lcd mb-2 w-full rounded px-2 py-0.5 text-center text-xs font-bold text-notator-text hover:border-notator-accent"
-            title="Click to edit Pattern LENGTH in bars (0 = no limit)"
+            className="notator-lcd flex-1 rounded px-1 py-0.5 text-center text-xs font-bold text-notator-text hover:border-notator-accent"
+            title="Edit pattern length in bars (0 = no limit, auto = original length)"
+            aria-label={`Pattern length ${formatPatternLength(effectivePatLen, signatures)}. Edit length in bars`}
             id="pattern-length-display"
           >
             {formatPatternLength(effectivePatLen, signatures)}
           </button>
         )}
-
-        <div className="mb-0.5 text-[9px] font-bold uppercase tracking-wider text-notator-text-dim">
-          Pattern POSITION
-        </div>
-        <div
-          className="notator-lcd rounded px-2 py-0.5 text-center text-xs font-bold tracking-wider text-notator-accent"
-          id="pattern-position-display"
-        >
-          <span className="whitespace-pre">{patPos.formatted}</span>
-        </div>
       </div>
 
       {/* Right-click context menu for Arrange rows */}
@@ -716,14 +702,10 @@ export function ArrangePanel({
           role="menu"
           className="notator-context-menu"
           style={{
-            left: Math.min(
-              rowMenu.x,
-              (typeof window !== "undefined" ? window.innerWidth : 1200) - 210,
-            ),
-            top: Math.min(
-              rowMenu.y,
-              (typeof window !== "undefined" ? window.innerHeight : 800) - 240,
-            ),
+            left: Math.max(4, Math.min(rowMenu.x, window.innerWidth - 218)),
+            top: Math.max(4, Math.min(rowMenu.y, window.innerHeight - 300)),
+            maxHeight: "calc(100dvh - 8px)",
+            overflowY: "auto",
           }}
         >
           <div className="notator-context-menu-header">
@@ -799,6 +781,53 @@ export function ArrangePanel({
           </button>
         </div>
       )}
-    </div>
+    </>
+  );
+});
+
+// A document edit reloads playback. Buffer the number while typing, including
+// an initial minus sign, then commit one change on blur or Enter.
+function RowParameter({
+  label,
+  title,
+  value,
+  min,
+  max,
+  step = 1,
+  onCommit,
+}: {
+  label: string;
+  title: string;
+  value: number;
+  min: number;
+  max: number;
+  step?: number;
+  onCommit: (n: number) => void;
+}) {
+  return (
+    <label title={title} className="flex items-center justify-between gap-1 rounded border border-notator-border bg-notator-bg px-1 py-0.5 focus-within:border-notator-accent">
+      <span className="text-[10px] uppercase text-notator-text-muted">{label}</span>
+      <input
+        key={value}
+        type="number"
+        aria-label={title}
+        defaultValue={value}
+        min={min}
+        max={max}
+        step={step}
+        onBlur={(e) => {
+          const raw = e.currentTarget.valueAsNumber;
+          const next = Number.isFinite(raw) ? Math.max(min, Math.min(max, Math.round(raw))) : value;
+          e.currentTarget.value = String(next);
+          if (next !== value) onCommit(next);
+        }}
+        onKeyDown={(e) => {
+          e.stopPropagation();
+          if (e.key === "Escape") e.currentTarget.value = String(value);
+          if (e.key === "Escape" || e.key === "Enter") e.currentTarget.blur();
+        }}
+        className="min-w-0 flex-1 bg-transparent text-right text-[11px] font-bold tabular-nums text-notator-text [&::-webkit-inner-spin-button]:appearance-none"
+      />
+    </label>
   );
 }

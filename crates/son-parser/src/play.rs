@@ -82,11 +82,15 @@ fn expand_track(
     track: &Track,
     offset: i64,
     len: i64,
+    prior_ticks: i64,
     transpose: i8,
     close_at_end: bool,
 ) -> (Vec<TrackEvent>, Vec<u8>) {
     let mut out = Vec::new();
     let mut out_ch = Vec::new();
+    if track.played.is_empty() && track.lead_in.is_empty() {
+        return (out, out_ch);
+    }
     let lp = track.loop_ticks as i64;
     let keep = WRAP_KEEP_FILE_TICKS / song.file_tick_scale.max(1) as i64;
     let mut cycle = if lp > 0 && offset > 0 { offset / lp } else { 0 };
@@ -103,20 +107,23 @@ fn expand_track(
         out: &mut Vec<TrackEvent>,
         out_ch: &mut Vec<u8>,
     ) {
-        let ev = transposed(ev, transpose, ch, off_mask).with_tick(rel as u32);
+        if rel < 0 && !matches!(ev, TrackEvent::NoteOn(_) | TrackEvent::NoteOff(_)) {
+            return;
+        }
+        let ev = transposed(ev, transpose, ch, off_mask);
         match &ev {
             TrackEvent::NoteOn(n) => open.push((n.note, ch)),
             TrackEvent::NoteOff(n) => {
                 if let Some(i) = open.iter().position(|&(k, c)| k == n.note && c == ch) {
                     open.swap_remove(i);
-                } else if let Some(i) = open.iter().position(|&(k, _)| k == n.note) {
-                    open.swap_remove(i);
                 }
             }
             _ => {}
         }
-        out.push(ev);
-        out_ch.push(ch);
+        if rel >= 0 {
+            out.push(ev.with_tick(rel as u32));
+            out_ch.push(ch);
+        }
     }
     let end_open = |open: &mut Vec<(u8, u8)>, at: i64, out: &mut Vec<TrackEvent>, out_ch: &mut Vec<u8>| {
         for (note, ch) in open.drain(..) {
@@ -131,33 +138,37 @@ fn expand_track(
         if base - reach >= len {
             break;
         }
+        // A row can start halfway through a sounding track. At the first
+        // loop/track end, account for still-held notes from preceding rows
+        // of this chain without replaying them. Earlier loops ended cleanly.
+        let wraps = lp > 0 && base + lp <= len;
+        let from = if wraps || close_at_end { -prior_ticks } else { 0 };
         for (idx, ev) in track.lead_in.iter().enumerate() {
             let before = ev.tick() as i64;
             let rel = match cycle {
                 0 => base - before,
-                _ if before <= keep => base.max(0),
+                _ if before <= keep => base,
                 _ => continue,
             };
-            if (0..len).contains(&rel) {
+            if (from..len).contains(&rel) {
                 let ch = track.lead_in_channels.get(idx).copied().unwrap_or(track.channel);
                 emit(ev, ch, off_mask, rel, transpose, &mut open, &mut out, &mut out_ch);
             }
         }
-        for (idx, ev) in track.played.iter().enumerate() {
+        let first = track.played.partition_point(|e| e.tick() as i64 + base < from);
+        for (idx, ev) in track.played.iter().enumerate().skip(first) {
             let t = ev.tick() as i64;
-            if lp > 0 && t >= lp {
+            if t + base >= len || (lp > 0 && t >= lp) {
                 break;
             }
             let rel = t + base;
-            if (0..len).contains(&rel) {
-                let ch = track.played_channels.get(idx).copied().unwrap_or(track.channel);
-                emit(ev, ch, off_mask, rel, transpose, &mut open, &mut out, &mut out_ch);
-            }
+            let ch = track.played_channels.get(idx).copied().unwrap_or(track.channel);
+            emit(ev, ch, off_mask, rel, transpose, &mut open, &mut out, &mut out_ch);
         }
         if lp == 0 {
             break;
         }
-        if base + lp < len {
+        if wraps {
             end_open(&mut open, base + lp, &mut out, &mut out_ch);
         }
         cycle += 1;
@@ -178,18 +189,18 @@ pub fn row_tracks(song: &SongData, row: usize) -> Vec<PlayTrack> {
     let mut out = Vec::new();
     for chain in &entry.chains {
         let Some(pattern) = song.patterns.get(chain.pattern as usize) else { continue };
-        let continues = next.is_some_and(|n| {
-            n.tick_position == entry.tick_position + entry.length_ticks
-                && n.chains.iter().any(|c| {
-                    (c.chain, c.pattern) == (chain.chain, chain.pattern)
-                        && c.offset_ticks as i64 == chain.offset_ticks as i64 + len
-                })
-        });
+        let prior = entry.tick_position.saturating_sub(chain.start_tick) as i64;
+        let continuation = next
+            .filter(|n| n.tick_position == entry.tick_position + entry.length_ticks)
+            .and_then(|n| n.chains.iter().find(|c| {
+                (c.chain, c.pattern, c.start_tick) == (chain.chain, chain.pattern, chain.start_tick)
+            }));
         let push_pattern_half = |pattern: &Pattern,
                                  pat_num: u8,
                                  index_offset: usize,
                                  mute_mask: u16,
                                  out: &mut Vec<PlayTrack>| {
+            let continues = continuation.is_some_and(|c| index_offset == 0 || c.upper_active);
             for (i, track) in pattern.tracks.iter().enumerate() {
                 if track.params.muted || mute_mask >> track.track_index & 1 != 0 {
                     continue;
@@ -200,7 +211,7 @@ pub fn row_tracks(song: &SongData, row: usize) -> Vec<PlayTrack> {
                 let transpose = chain.transpose;
                 let offset = chain.offset_ticks as i64 - track_delay(song, track);
                 let (events, event_channels) =
-                    expand_track(song, track, offset, len, transpose, !continues);
+                    expand_track(song, track, offset, len, prior, transpose, !continues);
                 out.push(PlayTrack {
                     slot: track.slot,
                     channel: track.channel,
@@ -252,7 +263,7 @@ pub fn pattern_tracks(song: &SongData, pattern: usize) -> Vec<PlayTrack> {
             let (events, event_channels) = if track.params.muted {
                 (Vec::new(), Vec::new())
             } else {
-                expand_track(song, track, -track_delay(song, track), len, 0, true)
+                expand_track(song, track, -track_delay(song, track), len, 0, 0, true)
             };
             PlayTrack {
                 slot: track.slot,
@@ -273,7 +284,7 @@ pub fn pattern_tracks(song: &SongData, pattern: usize) -> Vec<PlayTrack> {
             let (events, event_channels) = if track.params.muted {
                 (Vec::new(), Vec::new())
             } else {
-                expand_track(song, track, -track_delay(song, track), len, 0, true)
+                expand_track(song, track, -track_delay(song, track), len, 0, 0, true)
             };
             out.push(PlayTrack {
                 slot: track.slot,
@@ -305,6 +316,9 @@ fn tidy(mut map: Vec<TempoChange>) -> Vec<TempoChange> {
 /// Place one track's tempo events over `len` ticks starting `offset` ticks
 /// into the track, repeating with the track's loop.
 fn place_tempo(track: &Track, offset: i64, len: i64, at: u32, out: &mut Vec<TempoChange>) {
+    if track.tempo_events.is_empty() {
+        return;
+    }
     let lp = track.loop_ticks as i64;
     let mut cycle = if lp > 0 && offset > 0 { offset / lp } else { 0 };
     loop {

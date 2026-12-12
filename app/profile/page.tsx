@@ -8,6 +8,7 @@ import { useState, useEffect, useCallback, Suspense } from "react";
 import { useSearchParams } from "next/navigation";
 import {
   getUserProfile,
+  communityDate,
   updateProfile,
   type UserPublic,
   type SongPublic,
@@ -21,7 +22,7 @@ import { LoginModal } from "@/components/auth/LoginModal";
 function ProfileContent() {
   const searchParams = useSearchParams();
   const id = searchParams.get("id") || "";
-  const { user: currentUser, isAuthenticated } = useAuth();
+  const { user: currentUser, isAuthenticated, refreshUser } = useAuth();
 
   const [user, setUser] = useState<UserPublic | null>(null);
   const [songs, setSongs] = useState<SongPublic[]>([]);
@@ -38,9 +39,11 @@ function ProfileContent() {
   const [editName, setEditName] = useState("");
   const [editBio, setEditBio] = useState("");
   const [saving, setSaving] = useState(false);
+  const [editError,setEditError]=useState("");
 
   const loadProfile = useCallback(async () => {
     if (!id) return;
+    if(!/^[a-zA-Z0-9_-]+$/.test(id)){setLoading(false);setError("Invalid artist link.");return;}
     setLoading(true);
     setError(null);
     try {
@@ -69,27 +72,23 @@ function ProfileContent() {
   const handleSaveEdit = async () => {
     if (!user) return;
     setSaving(true);
+    setEditError("");
     try {
       const result = await updateProfile(id, {
         display_name: editName,
         bio: editBio,
       });
       setUser(result.user);
+      await refreshUser();
       setEditing(false);
     } catch (err) {
-      console.error("Save failed:", err);
+      setEditError(err instanceof Error ? err.message : "Could not save your profile.");
     } finally {
       setSaving(false);
     }
   };
 
-  const joinDate = user
-    ? new Date(user.created_at).toLocaleDateString("en-US", {
-        year: "numeric",
-        month: "long",
-        day: "numeric",
-      })
-    : "";
+  const joinDate = user ? communityDate(user.created_at) : "";
 
   const initials = (user?.display_name || "?").substring(0, 2).toUpperCase();
 
@@ -173,6 +172,7 @@ function ProfileContent() {
                     value={editName}
                     onChange={(e) => setEditName(e.target.value)}
                     maxLength={50}
+                    aria-label="Public display name"
                     placeholder="Display name"
                     className="w-full rounded border border-notator-border bg-notator-bg px-3 py-2 font-mono text-sm text-notator-text focus:border-notator-accent focus:outline-none"
                     id="profile-edit-name"
@@ -182,14 +182,17 @@ function ProfileContent() {
                     onChange={(e) => setEditBio(e.target.value)}
                     maxLength={500}
                     rows={3}
+                    aria-label="Public biography"
                     placeholder="Tell us about yourself..."
                     className="w-full resize-none rounded border border-notator-border bg-notator-bg px-3 py-2 font-mono text-xs text-notator-text focus:border-notator-accent focus:outline-none"
                     id="profile-edit-bio"
                   />
+                  <p className="text-xs text-notator-text-muted">Your display name and bio are public. Your sign-in email stays private.</p>
+                  {editError&&<p role="alert" className="text-notator-red">{editError}</p>}
                   <div className="flex gap-2">
                     <button
                       onClick={handleSaveEdit}
-                      disabled={saving}
+                      disabled={saving || !editName.trim()}
                       className="notator-btn rounded border-notator-accent bg-notator-accent px-4 py-1.5 text-xs text-white hover:bg-notator-accent-hover disabled:opacity-50"
                       id="profile-save-btn"
                     >

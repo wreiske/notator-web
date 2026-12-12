@@ -8,6 +8,12 @@ export interface Env {
   MAILGUN_API_KEY: string;
   MAILGUN_DOMAIN: string;
   JWT_SECRET: string;
+  STRIPE_SECRET_KEY?: string;
+  STRIPE_WEBHOOK_SECRET?: string;
+  STRIPE_PRICE_ID?: string;
+  STRIPE_LEGACY_PRICE_IDS?: string;
+  UPGRADED_STORAGE_MB?: string;
+  APP_ORIGIN?: string;
 }
 
 // Extend the PagesFunction context
@@ -45,6 +51,7 @@ export interface SongRecord {
   description: string | null;
   year: string | null;
   tags: string | null;
+  hardware: string | null;
   r2_key: string;
   file_size: number | null;
   is_public: number;
@@ -109,6 +116,7 @@ export interface PublishSongBody {
   description?: string;
   year?: string;
   tags?: string[];
+  hardware?: string[];
   isPublic?: boolean;
   parentSongId?: string;
 }

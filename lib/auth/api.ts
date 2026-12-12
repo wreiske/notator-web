@@ -6,8 +6,7 @@
 
 const API_BASE = (() => {
   if (typeof window === "undefined") return "/api";
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const electronAPI = (window as any).electronAPI;
+  const { electronAPI } = window;
   return electronAPI?.isElectron ? "https://notator.online/api" : "/api";
 })();
 const TOKEN_KEY = "notator_token";
@@ -15,30 +14,45 @@ const TOKEN_KEY = "notator_token";
 // ─── Token Management ───
 
 export function getToken(): string | null {
-  if (
-    typeof window === "undefined" ||
-    typeof window.localStorage?.getItem !== "function"
-  )
+  try {
+    return typeof window !== "undefined"
+      ? (window.localStorage?.getItem?.(TOKEN_KEY) ?? null)
+      : null;
+  } catch {
     return null;
-  return window.localStorage.getItem(TOKEN_KEY);
+  }
 }
 
-export function setToken(token: string): void {
-  if (
-    typeof window === "undefined" ||
-    typeof window.localStorage?.setItem !== "function"
-  )
-    return;
-  window.localStorage.setItem(TOKEN_KEY, token);
+export function setToken(token: string) {
+  try {
+    window.localStorage.setItem(TOKEN_KEY, token);
+  } catch {
+    throw new Error("Allow site storage to stay signed in.");
+  }
 }
 
-export function removeToken(): void {
-  if (
-    typeof window === "undefined" ||
-    typeof window.localStorage?.removeItem !== "function"
-  )
-    return;
-  window.localStorage.removeItem(TOKEN_KEY);
+export function removeToken() {
+  try {
+    window.localStorage?.removeItem(TOKEN_KEY);
+  } catch {
+    /* Storage is disabled. */
+  }
+}
+
+function expireSession(status: number, token: string | null) {
+  if (status === 401 && token && token === getToken()) {
+    removeToken();
+    window.dispatchEvent(new Event("notator:session-expired"));
+  }
+}
+
+export function siteLink(path: string) {
+  return new URL(
+    path,
+    window.electronAPI?.isElectron
+      ? "https://notator.online"
+      : window.location.origin,
+  ).href;
 }
 
 // ─── Fetch Wrapper ───
@@ -52,7 +66,7 @@ async function apiFetch<T>(
     ...(options.headers as Record<string, string>),
   };
 
-  if (token) {
+  if (token && (!path.startsWith("/auth/") || path === "/auth/session")) {
     headers.Authorization = `Bearer ${token}`;
   }
 
@@ -67,11 +81,13 @@ async function apiFetch<T>(
   });
 
   if (!response.ok) {
+    if (headers.Authorization) expireSession(response.status, token);
     const data = await response.json().catch(() => ({}));
     throw new ApiError(
       (data as { error?: string }).error ||
         `Request failed: ${response.status}`,
       response.status,
+      Number(response.headers.get("Retry-After")) || undefined,
     );
   }
 
@@ -82,6 +98,7 @@ export class ApiError extends Error {
   constructor(
     message: string,
     public status: number,
+    public retryAfter?: number,
   ) {
     super(message);
     this.name = "ApiError";
@@ -139,8 +156,10 @@ export async function listSongs(params?: {
   sort?: string;
   tag?: string;
   q?: string;
+  mine?: boolean;
 }) {
   const searchParams = new URLSearchParams();
+  if (params?.mine) searchParams.set("mine", "1");
   if (params?.page) searchParams.set("page", String(params.page));
   if (params?.limit) searchParams.set("limit", String(params.limit));
   if (params?.sort) searchParams.set("sort", params.sort);
@@ -167,18 +186,20 @@ export async function getSong(songId: string) {
 }
 
 export async function publishSong(
-  file: File,
+  file: File | string,
   metadata: {
     title: string;
     description?: string;
     year?: string;
     tags?: string[];
+    hardware?: string[];
     isPublic?: boolean;
     parentSongId?: string;
   },
 ) {
   const formData = new FormData();
-  formData.append("file", file);
+  if (typeof file === "string") formData.append("fileId", file);
+  else formData.append("file", file);
   formData.append("metadata", JSON.stringify(metadata));
 
   return apiFetch<{ song: SongPublic }>("/songs", {
@@ -194,6 +215,7 @@ export async function updateSong(
     description: string;
     year: string;
     tags: string[];
+    hardware: string[];
     isPublic: boolean;
   }>,
 ) {
@@ -248,9 +270,11 @@ export async function rateSong(songId: string, score: number) {
 
 export async function listFiles(folder?: string) {
   const params = folder ? `?folder=${encodeURIComponent(folder)}` : "";
-  return apiFetch<{ files: FileRecord[]; folders: string[] }>(
-    `/files${params}`,
-  );
+  return apiFetch<{
+    files: FileRecord[];
+    folders: string[];
+    storage: { usedBytes: number; limitBytes: number };
+  }>(`/files${params}`);
 }
 
 export async function uploadFile(file: File, folder?: string) {
@@ -270,12 +294,15 @@ export async function deleteFile(fileId: string) {
   });
 }
 
-export async function toggleFileShare(fileId: string) {
+export async function setFileSharing(fileId: string, shared: boolean) {
   return apiFetch<{
     shared: boolean;
     shareUrl?: string;
     token?: string;
-  }>(`/files/${fileId}/share`, { method: "POST" });
+  }>(`/files/${fileId}/share`, {
+    method: "POST",
+    body: JSON.stringify({ shared }),
+  });
 }
 
 export function uploadFileWithProgress(
@@ -304,6 +331,7 @@ export function uploadFileWithProgress(
         }
       } else {
         try {
+          expireSession(xhr.status, token);
           const data = JSON.parse(xhr.responseText);
           reject(
             new ApiError(
@@ -330,25 +358,41 @@ export function uploadFileWithProgress(
   });
 }
 
-export async function downloadUserFile(
-  fileId: string,
+export function downloadUserFile(id: string) {
+  return downloadFile("files", id);
+}
+
+export function downloadPublicSong(id: string) {
+  return downloadFile("songs", id);
+}
+
+async function downloadFile(
+  collection: "files" | "songs" | "shared",
+  id: string,
 ): Promise<{ buffer: ArrayBuffer; filename: string }> {
-  const token = getToken();
+  if (!/^[a-zA-Z0-9_-]+$/.test(id)) throw new Error("Invalid song link");
+  const token = collection === "shared" ? null : getToken();
   const headers: Record<string, string> = {};
   if (token) {
     headers.Authorization = `Bearer ${token}`;
   }
 
-  const response = await fetch(`${API_BASE}/files/${fileId}/download`, {
+  const path =
+    collection === "shared"
+      ? `files/shared/${id}`
+      : `${collection}/${id}/download`;
+  const response = await fetch(`${API_BASE}/${path}`, {
     headers,
   });
 
   if (!response.ok) {
+    if (headers.Authorization) expireSession(response.status, token);
     const data = await response.json().catch(() => ({}));
     throw new ApiError(
       (data as { error?: string }).error ||
         `Download failed: ${response.status}`,
       response.status,
+      Number(response.headers.get("Retry-After")) || undefined,
     );
   }
 
@@ -358,6 +402,14 @@ export async function downloadUserFile(
   if (disposition) {
     const match = disposition.match(/filename="?([^";\n]+)"?/);
     if (match) filename = match[1];
+    const extended = disposition.match(/filename\*=UTF-8''([^;]+)/i);
+    if (extended) {
+      try {
+        filename = decodeURIComponent(extended[1]);
+      } catch {
+        /* Keep ASCII fallback. */
+      }
+    }
   }
 
   const buffer = await response.arrayBuffer();
@@ -393,6 +445,7 @@ export interface SongPublic {
   description: string | null;
   year: string | null;
   tags: string | null;
+  hardware: string | null;
   file_size: number | null;
   is_public: number;
   version: number;
@@ -423,9 +476,59 @@ export interface FileRecord {
   user_id: string;
   filename: string;
   folder: string;
-  r2_key: string;
   file_size: number | null;
   is_shared: number;
   share_token: string | null;
   created_at: string;
+}
+
+export function downloadSharedFile(token: string) {
+  return downloadFile("shared", token);
+}
+
+export function getBilling() {
+  return apiFetch<{
+    available: boolean;
+    manage: boolean;
+    upgraded: boolean;
+    upgradedBytes: number;
+  }>("/billing");
+}
+
+export function refreshBilling() {
+  return apiFetch<{ success: boolean }>("/billing?refresh=1", {
+    method: "POST",
+  });
+}
+
+export function openBilling() {
+  return apiFetch<{ url: string }>("/billing", { method: "POST" });
+}
+
+const localDate = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
+
+/** D1 datetime('now') is UTC even though the value carries no zone. */
+export function communityDate(value: string) {
+  const utc = /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(value)
+    ? value.replace(" ", "T") + "Z"
+    : value;
+  const date = new Date(utc);
+  return Number.isFinite(date.getTime()) ? localDate.format(date) : "";
+}
+
+export function labels(value: string | null | undefined): string[] {
+  try {
+    const list: unknown = JSON.parse(value || "[]");
+    if (!Array.isArray(list)) return [];
+    return [
+      ...new Set(
+        list
+          .filter((v): v is string => typeof v === "string")
+          .map((v) => v.trim())
+          .filter(Boolean),
+      ),
+    ];
+  } catch {
+    return [];
+  }
 }

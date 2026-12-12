@@ -29,7 +29,7 @@ export function UploadProgressOverlay({
   const errorCount = items.filter((i) => i.status === "error").length;
 
   return (
-    <div className="fixed bottom-4 right-4 z-50 w-80 rounded-lg border border-notator-border-bright bg-notator-panel shadow-xl font-mono animate-[notator-scale-in_0.2s_ease]">
+    <div className="fixed bottom-4 right-4 z-50 w-80 max-w-[calc(100vw-2rem)] rounded-lg border border-notator-border-bright bg-notator-panel shadow-xl font-mono animate-[notator-scale-in_0.2s_ease]">
       {/* Header */}
       <div className="flex items-center justify-between border-b border-notator-border px-4 py-2.5">
         <div className="flex items-center gap-2">
@@ -48,7 +48,7 @@ export function UploadProgressOverlay({
           <button
             onClick={onClose}
             className="flex h-5 w-5 items-center justify-center rounded text-[10px] text-notator-text-dim hover:bg-notator-surface-hover hover:text-notator-text"
-            id="upload-progress-close"
+            aria-label="Dismiss uploads" id="upload-progress-close"
           >
             ✕
           </button>
@@ -96,7 +96,7 @@ export function UploadProgressOverlay({
             </div>
 
             {item.error && (
-              <p className="mt-0.5 text-[9px] text-notator-red">{item.error}</p>
+              <p className="mt-0.5 text-xs text-notator-red">{item.error}</p>
             )}
           </div>
         ))}

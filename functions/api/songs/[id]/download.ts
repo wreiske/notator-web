@@ -1,40 +1,19 @@
-/**
- * Song download endpoint
- *
- * GET /api/songs/:id/download — stream .SON file from R2
- */
+import { downloadSon } from "../../../lib/storage";
+import { errorResponse, type Env, type SongRecord, type UserRecord } from "../../../lib/types";
 
-import type { Env, SongRecord } from "../../../lib/types";
-import { errorResponse } from "../../../lib/types";
+export const onRequestGet: PagesFunction<Env> = async ({ env, params, data, request }) => {
+  const user = data.user as UserRecord | null;
+  const song = await env.DB.prepare(`SELECT title, user_id, r2_key FROM songs
+    WHERE id = ? AND (is_public = 1 OR user_id = ?)`)
+    .bind(params.id, user?.id ?? null).first<SongRecord>();
+  if (!song) return errorResponse("Song not found", 404);
 
-export const onRequestGet: PagesFunction<Env> = async (context) => {
-  const { env, params } = context;
-  const songId = params.id as string;
-
-  const song = await env.DB.prepare(
-    "SELECT * FROM songs WHERE id = ? AND is_public = 1",
-  )
-    .bind(songId)
-    .first<SongRecord>();
-
-  if (!song) {
-    return errorResponse("Song not found", 404);
+  // Use the published title. The library filename can contain private information.
+  const name = song.title.replace(/\.son$/i, "") + ".son";
+  const response = await downloadSon(env, song.r2_key, name);
+  if (response.ok && request.method === "GET" && song.user_id !== user?.id) {
+    await env.DB.prepare("UPDATE songs SET play_count = play_count + 1 WHERE id = ? AND is_public = 1")
+      .bind(params.id).run();
   }
-
-  const object = await env.R2.get(song.r2_key);
-  if (!object) {
-    return errorResponse("File not found in storage", 404);
-  }
-
-  // Extract original filename from R2 key and sanitize for headers
-  const rawFilename = song.r2_key.split("/").pop() || "download.son";
-  const filename = rawFilename.replace(/["\r\n\x00-\x1f]/g, "_");
-
-  return new Response(object.body, {
-    headers: {
-      "Content-Type": "application/octet-stream",
-      "Content-Disposition": `attachment; filename="${filename}"`,
-      "Content-Length": String(object.size),
-    },
-  });
+  return response;
 };

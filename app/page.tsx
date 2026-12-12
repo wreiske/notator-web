@@ -1,312 +1,296 @@
 "use client";
 
 import Link from "next/link";
-import { useState, useEffect } from "react";
+import { useEffect, useState } from "react";
 import { getCommunityStats, listSongs, type SongPublic } from "@/lib/auth/api";
 import { SongCard } from "@/components/songs/SongCard";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { LoginModal } from "@/components/auth/LoginModal";
 import { MobileNav } from "@/components/ui/MobileNav";
+import { DEMO_FILES } from "@/lib/notator/demos";
+import type { PlayTrack } from "@/lib/son-parser/types";
+
+const colors = [
+  "#75a2ff",
+  "#60dfb2",
+  "#b399ff",
+  "#f8c873",
+  "#67d9f1",
+  "#ff939c",
+];
+
+// Four bars of the first playing row, after Notator's setup bar. The preview
+// uses the same Rust-generated notes as the player, including track loops.
+function lane(track: PlayTrack) {
+  const width = 384;
+  const notes: { start: number; length: number; pitch: number }[] = [];
+  const held = new Map<number, number>();
+  for (const event of track.events) {
+    if (event.tick >= 4 * 768) break;
+    if (event.type === "note_on") {
+      held.set(event.note, notes.length);
+      notes.push({
+        start: event.tick / 8,
+        length: width - event.tick / 8,
+        pitch: event.note,
+      });
+    } else if (event.type === "note_off") {
+      const index = held.get(event.note);
+      if (index === undefined) continue;
+      notes[index].length = event.tick / 8 - notes[index].start;
+      held.delete(event.note);
+    }
+  }
+  const pitches = notes.map((n) => n.pitch);
+  const bottom = Math.min(...pitches);
+  const range = Math.max(1, Math.max(...pitches) - bottom);
+  return {
+    name: track.name,
+    path: notes
+      .map((n) => {
+        const y = 23 - Math.round((20 * (n.pitch - bottom)) / range);
+        return `M${n.start} ${y}h${Math.max(2, n.length - 1)}`;
+      })
+      .join(""),
+  };
+}
+
+function DemoMatrix() {
+  const [lanes, setLanes] = useState<ReturnType<typeof lane>[]>([]);
+  const [failed, setFailed] = useState(false);
+  const demo = DEMO_FILES[0];
+  useEffect(() => {
+    const request = new AbortController();
+    async function load() {
+      const [{ openSonDocument }, response] = await Promise.all([
+        import("@/lib/son-parser/wasm-adapter"),
+        fetch(demo.path, { signal: request.signal }),
+      ]);
+      if (!response.ok) throw new Error("Preview unavailable");
+      const doc = await openSonDocument(await response.arrayBuffer());
+      try {
+        if (!request.signal.aborted) {
+          setLanes(
+            doc
+              .rowTracks(1)
+              .map(lane)
+              .filter((row) => row.path)
+              .slice(0, 6),
+          );
+        }
+      } finally {
+        doc.close();
+      }
+    }
+    load().catch(() => {
+      if (!request.signal.aborted) setFailed(true);
+    });
+    return () => request.abort();
+  }, [demo]);
+
+  return (
+    <Link
+      href={`/player?demo=${demo.id}`}
+      aria-label="Open Alexa’s Song in the player"
+      className="group block overflow-hidden rounded-lg border border-notator-border-bright bg-notator-panel font-mono shadow-2xl transition-colors hover:border-notator-accent"
+    >
+      <div className="flex items-center justify-between border-b border-notator-border bg-notator-surface px-4 py-3 text-xs font-bold">
+        <span>{demo.name}</span>
+        <span className="text-notator-text-muted">{demo.bpm} BPM · 4/4</span>
+      </div>
+      <div className="flex min-h-60 flex-col bg-notator-bg" aria-hidden="true">
+        {lanes.length ? (
+          <>
+            <div className="flex border-b border-notator-border text-[10px] text-notator-text-dim">
+              <span className="w-24 px-3 py-1">TRACK</span>
+              {[2, 3, 4, 5].map((bar) => (
+                <span
+                  key={bar}
+                  className="flex-1 border-l border-notator-border py-1 pl-1"
+                >
+                  {bar}
+                </span>
+              ))}
+            </div>
+            {lanes.map(({ name, path }, i) => (
+              <div
+                key={i}
+                className="flex flex-1 items-stretch border-b border-notator-border/70"
+                style={{ color: colors[i] }}
+              >
+                <div className="flex w-24 shrink-0 items-center gap-2 px-3 text-[11px]">
+                  <span className="h-3 w-1 shrink-0 bg-current" />
+                  {name}
+                </div>
+                <svg
+                  className="min-w-0 flex-1"
+                  viewBox="0 0 384 27"
+                  preserveAspectRatio="none"
+                  fill="none"
+                >
+                  {Array.from({ length: 16 }, (_, x) => (
+                    <path
+                      key={x}
+                      d={`M${24 * x} 0v27`}
+                      stroke="var(--color-notator-border-bright)"
+                      opacity={x % 4 ? 0.2 : 0.65}
+                    />
+                  ))}
+                  <path d={path} stroke="currentColor" strokeWidth="2.5" />
+                </svg>
+              </div>
+            ))}
+          </>
+        ) : (
+          <div className="m-auto text-xs text-notator-text-muted">
+            {failed ? "Preview unavailable" : "Reading demo…"}
+          </div>
+        )}
+      </div>
+      <div className="flex items-center justify-between px-4 py-3 text-xs font-bold text-notator-green">
+        <span>Open demo</span>
+        <span aria-hidden="true">↗</span>
+      </div>
+    </Link>
+  );
+}
 
 export default function HomePage() {
   const { isAuthenticated } = useAuth();
-  const [stats, setStats] = useState({
-    users: 0,
-    songs: 0,
-    plays: 0,
-    comments: 0,
-  });
-  const [featuredSongs, setFeaturedSongs] = useState<SongPublic[]>([]);
+  const [stats, setStats] = useState<Awaited<
+    ReturnType<typeof getCommunityStats>
+  > | null>(null);
+  const [featured, setFeatured] = useState<SongPublic[]>([]);
   const [showLogin, setShowLogin] = useState(false);
-
   useEffect(() => {
     getCommunityStats()
       .then(setStats)
       .catch(() => {});
     listSongs({ sort: "top-rated", limit: 6 })
-      .then((data) => setFeaturedSongs(data.songs))
+      .then((data) => setFeatured(data.songs))
       .catch(() => {});
   }, []);
 
   return (
-    <div className="flex min-h-screen flex-col bg-notator-bg-deep font-mono">
+    <div className="flex min-h-screen flex-col bg-notator-bg-deep">
       <MobileNav onLoginClick={() => setShowLogin(true)} activePage="home" />
-
-      <main className="flex flex-1 flex-col">
-        {/* Hero */}
-        <section className="flex flex-col items-center justify-center px-4 py-12 sm:py-20">
-          <div className="max-w-2xl text-center">
-            <div className="mb-6 inline-flex items-center gap-3 rounded border border-notator-border-bright bg-notator-surface px-5 py-2.5 sm:mb-8 sm:px-6 sm:py-3">
-              <div className="flex h-10 w-10 items-center justify-center rounded bg-notator-highlight/20 text-2xl">
-                🎹
-              </div>
-              <div className="text-left">
-                <h1 className="text-base font-bold tracking-tight text-notator-text sm:text-lg">
-                  Notator Online
-                </h1>
-                <p className="text-[9px] uppercase tracking-widest text-notator-text-dim sm:text-[10px]">
-                  Community Edition
-                </p>
-              </div>
-            </div>
-
-            <h2 className="mb-4 text-3xl font-bold tracking-tight text-notator-text sm:text-4xl md:text-5xl">
-              Archive, Play &amp; Share{" "}
-              <span className="text-notator-accent">Atari ST Music</span>
-            </h2>
-
-            <p className="mx-auto mb-6 max-w-lg text-sm text-notator-text-muted sm:mb-8 sm:text-base">
-              The home for Notator SL{" "}
-              <code className="rounded border border-notator-border bg-notator-surface px-1.5 py-0.5 text-xs text-notator-accent sm:text-sm">
-                .SON
-              </code>{" "}
-              files. Play in your browser, upload your collection, and share
-              with the community.
+      <main className="mx-auto w-full max-w-5xl flex-1 px-5 sm:px-6">
+        <section className="grid items-center gap-9 py-12 md:grid-cols-[.93fr_1.07fr] md:py-20 lg:gap-14">
+          <div>
+            <p className="mb-4 text-xs font-bold uppercase tracking-[.18em] text-notator-green">
+              Notator SL · Creator
             </p>
-
-            <div className="flex flex-col items-center gap-3 sm:flex-row sm:justify-center sm:gap-3">
+            <h1 className="font-sans text-[2.7rem] font-semibold leading-[1.05] tracking-[-.045em] sm:text-5xl md:text-[2.55rem] lg:text-[3.16rem]">
+              Play your{" "}
+              <span className="whitespace-nowrap text-notator-accent">
+                Atari ST
+              </span>{" "}
+              songs again.
+            </h1>
+            <p className="mt-5 max-w-md font-sans text-base leading-relaxed text-notator-text-muted">
+              Open an original .SON file, edit the score and hear it with the
+              built-in synth or your own MIDI gear.
+            </p>
+            <div className="mt-7 flex flex-wrap gap-3 text-sm font-bold">
               <Link
                 href="/player"
-                className="inline-flex h-11 w-full items-center justify-center gap-2 whitespace-nowrap rounded-md bg-notator-accent px-6 text-sm font-bold text-white transition-all hover:bg-notator-accent-hover hover:scale-105 active:scale-95 sm:w-auto"
                 id="cta-open-player"
+                className="rounded bg-notator-green px-5 py-3 text-notator-bg-deep hover:brightness-110"
               >
-                <svg
-                  width="16"
-                  height="16"
-                  viewBox="0 0 18 18"
-                  fill="currentColor"
-                >
-                  <path d="M5 3.5L14.5 9L5 14.5V3.5Z" />
-                </svg>
-                Open Player
+                ▶ Open player
               </Link>
               <Link
                 href="/community"
-                className="inline-flex h-11 w-full items-center justify-center gap-2 whitespace-nowrap rounded-md border border-notator-border bg-notator-surface px-6 text-sm font-bold text-notator-text-muted transition-colors hover:border-notator-accent hover:text-notator-text sm:w-auto"
                 id="cta-community"
+                className="rounded border border-notator-border-bright px-4 py-3 hover:border-notator-accent"
               >
-                🎵 Browse Songs
+                Browse songs
               </Link>
-              {!isAuthenticated && (
-                <button
-                  onClick={() => setShowLogin(true)}
-                  className="inline-flex h-11 w-full items-center justify-center gap-2 whitespace-nowrap rounded-md border border-notator-green/30 bg-notator-green/5 px-6 text-sm font-bold text-notator-green transition-colors hover:border-notator-green hover:bg-notator-green/10 sm:w-auto"
-                  id="cta-join"
-                >
-                  ✨ Join the Community
-                </button>
-              )}
             </div>
+            <p className="mt-4 text-xs text-notator-text-dim">
+              Local files stay in your browser. No sign-in required.
+            </p>
           </div>
+          <DemoMatrix />
         </section>
-
-        {/* Community Stats */}
-        <section className="border-y border-notator-border bg-notator-surface/30 px-4 py-6 sm:py-8">
-          <div className="mx-auto grid max-w-3xl grid-cols-2 gap-4 sm:grid-cols-4">
-            {[
-              { value: stats.users, label: "Members", icon: "👤" },
-              { value: stats.songs, label: "Songs Shared", icon: "🎵" },
-              { value: stats.plays, label: "Total Plays", icon: "▶" },
-              { value: stats.comments, label: "Comments", icon: "💬" },
-            ].map(({ value, label, icon }) => (
-              <div key={label} className="text-center">
-                <div className="text-lg">{icon}</div>
-                <div className="text-xl font-bold text-notator-accent sm:text-2xl">
-                  {value.toLocaleString()}
+        <section className="border-t border-notator-border py-8">
+          <div className="mb-5 flex items-center justify-between gap-3">
+            <h2 className="font-sans text-2xl font-semibold tracking-tight">
+              Explore the sequencer
+            </h2>
+            <Link
+              href="/player"
+              className="text-xs text-notator-accent hover:underline"
+            >
+              All demos →
+            </Link>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-3">
+            {[DEMO_FILES[1], DEMO_FILES[2], DEMO_FILES[4]].map((demo) => (
+              <Link
+                key={demo.id}
+                href={`/player?demo=${demo.id}`}
+                className="rounded border border-notator-border bg-notator-panel p-4 hover:border-notator-accent"
+              >
+                <div className="mb-3 flex justify-between text-xs text-notator-accent">
+                  {demo.name}
+                  <span>↗</span>
                 </div>
-                <div className="text-[9px] uppercase tracking-widest text-notator-text-dim sm:text-[10px]">
-                  {label}
+                <div className="flex items-center justify-between gap-1 text-sm font-bold">
+                  {demo.desc}
+                  <span className="text-[10px] font-normal text-notator-text-muted">
+                    {demo.bpm} BPM
+                  </span>
                 </div>
-              </div>
+              </Link>
             ))}
           </div>
         </section>
-
-        {/* How It Works */}
-        <section className="px-4 py-12 sm:py-16">
-          <div className="mx-auto max-w-3xl">
-            <h3 className="mb-6 text-center text-xs font-bold uppercase tracking-widest text-notator-text-dim sm:mb-8">
-              How It Works
-            </h3>
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-              {[
-                {
-                  step: "1",
-                  icon: "📂",
-                  title: "Open or Upload",
-                  desc: "Load .SON files from your computer or upload them to your personal drive for cloud storage.",
-                },
-                {
-                  step: "2",
-                  icon: "🎵",
-                  title: "Play & Explore",
-                  desc: "Full playback with GM synthesis or Web MIDI output. Edit tracks, view notation, export to MIDI.",
-                },
-                {
-                  step: "3",
-                  icon: "🌍",
-                  title: "Share & Archive",
-                  desc: "Publish songs to the community. Rate, comment, and help preserve Atari ST music history.",
-                },
-              ].map(({ step, icon, title, desc }) => (
-                <div
-                  key={step}
-                  className="rounded border border-notator-border bg-notator-surface p-4 transition-colors hover:border-notator-border-bright sm:p-5"
-                >
-                  <div className="mb-1 text-[10px] font-bold text-notator-accent">
-                    STEP {step}
-                  </div>
-                  <div className="mb-2 text-2xl sm:mb-3">{icon}</div>
-                  <h4 className="mb-1 text-sm font-bold text-notator-text">
-                    {title}
-                  </h4>
-                  <p className="text-xs leading-relaxed text-notator-text-dim">
-                    {desc}
-                  </p>
-                </div>
+        {featured.length > 0 && (
+          <section className="border-t border-notator-border py-8">
+            <h2 className="mb-5 font-sans text-2xl font-semibold">
+              Community favorites
+            </h2>
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              {featured.map((song) => (
+                <SongCard key={song.id} song={song} />
               ))}
-            </div>
-          </div>
-        </section>
-
-        {/* Feature Cards */}
-        <section className="border-t border-notator-border bg-notator-surface/20 px-4 py-12 sm:py-16">
-          <div className="mx-auto max-w-3xl">
-            <h3 className="mb-6 text-center text-xs font-bold uppercase tracking-widest text-notator-text-dim sm:mb-8">
-              Features
-            </h3>
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3">
-              {[
-                {
-                  icon: "📂",
-                  title: ".SON File Support",
-                  desc: "Parse and play original Notator SL & Creator song files directly in the browser.",
-                },
-                {
-                  icon: "🎵",
-                  title: "Web MIDI Output",
-                  desc: "Send MIDI to connected devices via Web MIDI API, with built-in synth fallback.",
-                },
-                {
-                  icon: "☁️",
-                  title: "Cloud Storage",
-                  desc: "Upload and organize your .SON files. Access them from any device, share with a link.",
-                },
-                {
-                  icon: "👥",
-                  title: "Community",
-                  desc: "Share songs, discover music from other Notator users, rate, comment, and connect.",
-                },
-                {
-                  icon: "🎼",
-                  title: "MIDI Export",
-                  desc: "Export any song or individual track to Standard MIDI File format.",
-                },
-                {
-                  icon: "🔒",
-                  title: "No Account Required",
-                  desc: "All playback features work without signing up. Create an account only when you want to share.",
-                },
-              ].map(({ icon, title, desc }) => (
-                <div
-                  key={title}
-                  className="rounded border border-notator-border bg-notator-surface p-4 transition-colors hover:border-notator-border-bright sm:p-5"
-                >
-                  <div className="mb-2 text-2xl sm:mb-3">{icon}</div>
-                  <h4 className="mb-1 text-sm font-bold text-notator-text">
-                    {title}
-                  </h4>
-                  <p className="text-xs leading-relaxed text-notator-text-dim">
-                    {desc}
-                  </p>
-                </div>
-              ))}
-            </div>
-          </div>
-        </section>
-
-        {/* Featured Songs */}
-        {featuredSongs.length > 0 && (
-          <section className="border-t border-notator-border px-4 py-12 sm:py-16">
-            <div className="mx-auto max-w-5xl">
-              <div className="mb-6 flex items-center justify-between sm:mb-8">
-                <h3 className="text-xs font-bold uppercase tracking-widest text-notator-text-dim">
-                  Featured Songs
-                </h3>
-                <Link
-                  href="/community"
-                  className="text-xs text-notator-accent hover:underline"
-                >
-                  View all →
-                </Link>
-              </div>
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                {featuredSongs.map((song) => (
-                  <SongCard key={song.id} song={song} />
-                ))}
-              </div>
             </div>
           </section>
         )}
-
-        {/* Join CTA */}
-        {!isAuthenticated && (
-          <section className="border-t border-notator-border bg-notator-surface/30 px-4 py-12 sm:py-16">
-            <div className="mx-auto max-w-xl text-center">
-              <span className="text-4xl">🎹</span>
-              <h3 className="mt-4 text-xl font-bold text-notator-text sm:text-2xl">
-                Join the Notator Community
-              </h3>
-              <p className="mt-2 text-sm text-notator-text-muted">
-                Help us archive and preserve Atari ST music. Share your .SON
-                files, discover songs from other users, and keep the Notator
-                legacy alive.
+        <section className="flex flex-wrap items-center justify-between gap-5 border-t border-notator-border py-8">
+          <div>
+            <h2 className="font-sans text-2xl font-semibold tracking-tight">
+              Archive your collection
+            </h2>
+            <p className="mt-2 font-sans text-sm text-notator-text-muted">
+              Get 20 MB free with your email. Keep songs private, share a link or publish your music and studio setup.
+            </p>
+            {stats && (
+              <p className="mt-3 text-xs text-notator-text-dim">
+                {stats.users} members · {stats.songs} songs · {stats.plays}{" "}
+                plays · {stats.comments} comments
               </p>
-              <button
-                onClick={() => setShowLogin(true)}
-                className="notator-btn mt-6 inline-flex h-12 w-full items-center justify-center gap-2 rounded border-notator-accent bg-notator-accent px-8 text-sm text-white transition-all hover:bg-notator-accent-hover hover:scale-105 sm:w-auto sm:text-base"
-                id="cta-join-bottom"
-              >
-                ✨ Sign Up with Email
-              </button>
-              <p className="mt-2 text-xs text-notator-text-dim">
-                No password needed — we&apos;ll send you a verification code
-              </p>
-            </div>
-          </section>
-        )}
-      </main>
-
-      {/* Footer */}
-      <footer className="border-t border-notator-border px-4 py-6 text-center text-xs text-notator-text-dim">
-        <div className="mx-auto max-w-3xl space-y-2">
-          <div className="flex items-center justify-center gap-4">
-            <Link href="/player" className="hover:text-notator-accent">
-              Player
+            )}
+          </div>
+          {isAuthenticated ? (
+            <Link href="/files" className="text-notator-accent">
+              My files →
             </Link>
-            <Link href="/community" className="hover:text-notator-accent">
-              Community
-            </Link>
-            <a
-              href="https://github.com/wreiske/notator-web"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="hover:text-notator-accent"
+          ) : (
+            <button
+              id="cta-join"
+              onClick={() => setShowLogin(true)}
+              className="rounded border border-notator-border-bright px-4 py-3 text-sm font-bold hover:border-notator-accent"
             >
-              GitHub
-            </a>
-          </div>
-          <p>
-            Notator Online — A modern tribute to{" "}
-            <span className="text-notator-text-muted">Notator SL</span> by
-            C-Lab/eMagic for the Atari ST
-          </p>
-          <p className="text-[10px]">
-            Built with Next.js, React 19, Tailwind CSS 4
-          </p>
-        </div>
+              Join the community
+            </button>
+          )}
+        </section>
+      </main>
+      <footer className="border-t border-notator-border px-5 py-5 text-center text-xs text-notator-text-dim">
+        Notator Online · A tribute to C-Lab and eMagic
       </footer>
-
       <LoginModal isOpen={showLogin} onClose={() => setShowLogin(false)} />
     </div>
   );

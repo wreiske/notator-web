@@ -53,7 +53,7 @@ export interface UseMidiResult {
   requestAccess: () => Promise<boolean>;
 }
 
-export function useMidi(): UseMidiResult {
+export function useMidi(monitorInput = true): UseMidiResult {
   const manager = getMidiManager();
 
   const [supported] = useState(() => manager.supported);
@@ -98,17 +98,17 @@ export function useMidi(): UseMidiResult {
 
     const handleMidiMessage = (...args: unknown[]) => {
       const msg = args[0] as MidiInputMessage;
-      setLastInputMessage(msg);
+      if (msg.data[0] < 0xf8) setLastInputMessage(msg);
     };
 
     manager.on("deviceChange", handleDeviceChange);
-    manager.on("midiMessage", handleMidiMessage);
+    if (monitorInput) manager.on("midiMessage", handleMidiMessage);
 
     return () => {
       manager.off("deviceChange", handleDeviceChange);
       manager.off("midiMessage", handleMidiMessage);
     };
-  }, [manager]);
+  }, [manager, monitorInput]);
 
   const selectInput = useCallback(
     (id: string | null) => {

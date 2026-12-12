@@ -10,6 +10,7 @@
 import { useState, useEffect } from "react";
 import Link from "next/link";
 import { useAuth } from "@/lib/auth/AuthContext";
+import { NotatorMark } from "./NotatorMark";
 import { UserMenu } from "@/components/auth/UserMenu";
 
 interface MobileNavProps {
@@ -48,19 +49,10 @@ export function MobileNav({ onLoginClick, activePage }: MobileNavProps) {
     {
       href: "/community",
       label: "Community",
-      icon: "🎵",
+      icon: "♫",
       page: "community" as const,
     },
-    ...(isAuthenticated
-      ? [
-          {
-            href: "/files",
-            label: "My Files",
-            icon: "📁",
-            page: "files" as const,
-          },
-        ]
-      : []),
+    { href: "/files", label: "My Files", icon: "▤", page: "files" as const },
     {
       href: "https://github.com/wreiske/notator-web",
       label: "GitHub",
@@ -75,19 +67,19 @@ export function MobileNav({ onLoginClick, activePage }: MobileNavProps) {
       <div className="mx-auto flex max-w-5xl items-center justify-between">
         {/* Logo */}
         <Link href="/" className="flex items-center gap-2">
-          <span className="text-xl">🎹</span>
+          <NotatorMark />
           <span className="text-sm font-bold text-notator-text">
             Notator Online
           </span>
         </Link>
 
         {/* Desktop nav */}
-        <div className="hidden items-center gap-4 sm:flex">
+        <div className="flex items-center gap-3 sm:gap-4">
           {navLinks.map((link) => (
             <Link
               key={link.href}
               href={link.href}
-              className={`text-xs transition-colors hover:text-notator-accent ${
+              className={`hidden sm:inline text-xs transition-colors hover:text-notator-accent ${
                 activePage === link.page
                   ? "text-notator-accent"
                   : "text-notator-text-dim"
@@ -100,14 +92,9 @@ export function MobileNav({ onLoginClick, activePage }: MobileNavProps) {
             </Link>
           ))}
           <UserMenu onLoginClick={onLoginClick} />
-        </div>
-
-        {/* Mobile hamburger */}
-        <div className="flex items-center gap-3 sm:hidden">
-          <UserMenu onLoginClick={onLoginClick} />
           <button
             onClick={() => setIsOpen(!isOpen)}
-            className="flex h-10 w-10 items-center justify-center rounded border border-notator-border text-notator-text-dim transition-colors hover:border-notator-accent hover:text-notator-text"
+            className="flex h-10 w-10 sm:hidden items-center justify-center rounded border border-notator-border text-notator-text-dim transition-colors hover:border-notator-accent hover:text-notator-text"
             aria-label="Toggle menu"
             id="mobile-menu-toggle"
           >
@@ -178,7 +165,7 @@ export function MobileNav({ onLoginClick, activePage }: MobileNavProps) {
                     className="notator-btn flex items-center justify-center gap-2 rounded border-notator-accent bg-notator-accent px-4 py-3 text-sm text-white transition-all hover:bg-notator-accent-hover"
                     id="mobile-nav-signin"
                   >
-                    ✨ Sign In / Register
+                    Continue with email
                   </button>
                 </>
               )}

@@ -1,12 +1,18 @@
 "use client";
 
-import { useState, useRef, useEffect, useMemo, memo } from "react";
+import { createContext, useContext, useState, useRef, useEffect, useMemo, memo } from "react";
 import type { Track } from "@/lib/son-parser/types";
 import { midiNoteName, portLetter } from "@/lib/notator/format";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
 
 /** Notator SL track name limit: 8 ASCII characters */
 const MAX_TRACK_NAME_LENGTH = 8;
+
+// All rows must expose the same number of cells at every container width.
+// Each new column leaves room for the full eight-character track name.
+const notesColumn = "hidden @min-[364px]:table-cell";
+const instrumentColumn = "hidden @min-[456px]:table-cell";
+const rangeColumn = "hidden @min-[546px]:table-cell";
 
 export type TrackDropAction = "move" | "swap" | "merge" | "copy";
 
@@ -40,12 +46,65 @@ interface TrackListProps {
   onToggleMidiThru?: () => void;
 }
 
-export function TrackList({
+// Only the status column consumes activity. A MIDI burst shouldn't have to
+// reconcile the whole table or flash the selection on every note.
+const ActivityContext = createContext<ReadonlySet<number>>(new Set());
+
+function TrackStatus({
+  index,
+  record,
+  muted,
+  fileMuted,
+  solo,
+  ghost,
+}: {
+  index: number;
+  record: boolean;
+  muted: boolean;
+  fileMuted: boolean;
+  solo: boolean;
+  ghost: boolean;
+}) {
+  const playing = useContext(ActivityContext).has(index);
+  const [label, color] = record
+    ? ["Record target", "bg-notator-red"]
+    : fileMuted
+      ? ["File mute is on in Track Parameters", "text-notator-red"]
+      : muted
+        ? ["Muted", "border border-notator-red"]
+        : playing
+          ? ["Playing", "bg-notator-green"]
+          : solo
+            ? ["Solo", "bg-notator-amber"]
+            : ghost
+              ? ["Ghost track", "bg-notator-cyan/50"]
+              : ["Ready", "bg-notator-text-muted/30"];
+
+  return (
+    <span
+      role="img"
+      title={label}
+      aria-label={label}
+      className={`inline-block w-4 align-middle font-bold ${fileMuted && !record ? "text-[11px]" : "h-2 rounded-[1px]"} ${color}`}
+    >
+      {fileMuted && !record ? "F" : null}
+    </span>
+  );
+}
+
+export function TrackList({ activeTrackIndices, ...props }: TrackListProps) {
+  return (
+    <ActivityContext.Provider value={activeTrackIndices}>
+      <TrackGrid {...props} />
+    </ActivityContext.Provider>
+  );
+}
+
+const TrackGrid = memo(function TrackGrid({
   tracks,
   instrumentNames = [],
   mutedTracks,
   soloedTracks,
-  activeTrackIndices,
   selectedTrackIndex,
   recordArmed = false,
   recordingActive = false,
@@ -61,7 +120,7 @@ export function TrackList({
   onRenameTrack,
   onDropTrackSlot,
   onToggleMidiThru,
-}: TrackListProps) {
+}: Omit<TrackListProps, "activeTrackIndices">) {
   const [renamingIndex, setRenamingIndex] = useState<number | null>(null);
   const [renameValue, setRenameValue] = useState("");
   const [showAllSlots, setShowAllSlots] = useState(true);
@@ -90,6 +149,7 @@ export function TrackList({
   // Dismiss drop action popover on outside click or Escape
   useEffect(() => {
     if (!pendingDrop) return;
+    dropPopoverRef.current?.querySelector("button")?.focus();
     const onDown = (e: MouseEvent) => {
       if (
         dropPopoverRef.current &&
@@ -117,7 +177,7 @@ export function TrackList({
   const commitRename = () => {
     if (renamingIndex !== null && onRenameTrack) {
       const trimmed = renameValue.trim();
-      if (trimmed.length > 0) {
+      if (trimmed.length > 0 && trimmed !== tracks[renamingIndex]?.name) {
         onRenameTrack(renamingIndex, trimmed);
       }
     }
@@ -138,7 +198,7 @@ export function TrackList({
         let minNote = 127;
         let maxNote = 0;
         for (const ev of track.events) {
-          if (ev.type === "note_on") {
+          if (ev.type === "note_on" && ev.velocity > 0) {
             noteOnCount++;
             if (ev.note < minNote) minNote = ev.note;
             if (ev.note > maxNote) maxNote = ev.note;
@@ -189,6 +249,7 @@ export function TrackList({
           (r.slotIndex >= bankOffset && r.slotIndex < bankOffset + 16),
       );
   }, [showAllSlots, bankOffset, slotToArrayIndex, tracks, tracks32Enabled]);
+  const firstEmpty = rows.find((row) => !row.track)?.slotIndex;
 
   const handleDropOnSlot = (
     e: React.DragEvent,
@@ -221,14 +282,14 @@ export function TrackList({
   };
 
   return (
-    <div className="flex h-full flex-col gap-1.5 font-mono select-none">
+    <div className="@container flex h-full flex-col gap-1.5 font-mono select-none">
       {/* Compact view controls bar */}
-      <div className="flex items-center justify-between gap-2 px-0.5 text-[9px] text-notator-text-dim">
-        <span className="min-w-0 truncate">
-          <span className="hidden sm:inline">
-            Drag tracks to move/swap/merge · Right-click for menu
+      <div className="flex items-center justify-between gap-2 px-0.5 text-[10px] text-notator-text-muted">
+        <span className="min-w-0 truncate font-bold uppercase tracking-wider">
+          Tracks
+          <span className="ml-2 hidden font-normal tracking-normal normal-case @min-[510px]:inline">
+            Drag to move · Double-click a row to edit
           </span>
-          <span className="sm:hidden">Tap slot to add · ⋮ for menu</span>
         </span>
         <div className="flex shrink-0 items-center gap-1.5">
           {tracks32Enabled && (
@@ -244,52 +305,53 @@ export function TrackList({
           )}
           <button
             type="button"
-            aria-pressed={showAllSlots}
+            aria-pressed={!showAllSlots}
+            title="Hide unused track slots"
             onClick={() => setShowAllSlots((v) => !v)}
-            className="shrink-0 whitespace-nowrap rounded border border-notator-border bg-notator-bg px-2 py-0.5 font-bold text-notator-text-muted hover:border-notator-accent hover:text-notator-text"
+            className="min-h-6 shrink-0 whitespace-nowrap rounded border border-notator-border bg-notator-bg px-2 py-0.5 font-bold text-notator-text-muted hover:border-notator-accent hover:text-notator-text aria-pressed:border-notator-accent aria-pressed:bg-notator-highlight aria-pressed:text-white"
             id="btn-toggle-empty-slots"
           >
-            {showAllSlots ? "16 Slots" : "Used Only"}
+            Used only
           </button>
         </div>
       </div>
 
       {/* Classic 16-Slot Track Grid */}
-      <div className="min-h-0 flex-1 overflow-y-auto overflow-x-auto rounded border border-notator-border-bright bg-notator-surface/40">
-        <table className="w-full border-collapse font-mono">
+      <div className="min-h-0 flex-1 overflow-auto overscroll-contain rounded border border-notator-border-bright bg-notator-surface/40">
+        <table aria-label="Pattern tracks" className="w-full min-w-[280px] table-fixed border-collapse font-mono">
           <thead className="sticky top-0 z-10">
-            <tr className="border-b border-notator-border-bright bg-notator-surface-active text-[9px] font-bold uppercase tracking-wider text-notator-text-muted">
+            <tr className="border-b border-notator-border-bright bg-notator-surface-active text-[10px] font-bold uppercase tracking-wider text-notator-text">
               <th className="w-7 border-r border-notator-border/50 px-1 py-1 text-center">
                 #
               </th>
-              <th className="w-7 border-r border-notator-border/50 px-1 py-1 text-center">
+              <th className="w-7 border-r border-notator-border/50 px-1 py-1 text-center" aria-label="Status" title="Track activity and record status">
                 St
               </th>
               <th className="border-r border-notator-border/50 px-2 py-1 text-left">
                 Track
               </th>
-              <th className="hidden border-r border-notator-border/50 px-2 py-1 text-left xl:table-cell">
+              <th className={`${instrumentColumn} border-r border-notator-border/50 px-2 py-1 text-left`}>
                 Instrument
               </th>
               <th className="w-12 border-r border-notator-border/50 px-1 py-1 text-center">
                 CH
               </th>
-              <th className="hidden w-12 border-r border-notator-border/50 px-1.5 py-1 text-right sm:table-cell">
+              <th className={`${notesColumn} w-14 border-r border-notator-border/50 px-1.5 py-1 text-right`}>
                 Notes
               </th>
-              <th className="hidden w-20 border-r border-notator-border/50 px-1.5 py-1 text-center 2xl:table-cell">
+              <th className={`${rangeColumn} w-20 border-r border-notator-border/50 px-1.5 py-1 text-center`}>
                 Range
               </th>
-              <th className="w-7 border-r border-notator-border/50 px-0.5 py-1 text-center">
+              <th className="w-8 border-r border-notator-border/50 px-0.5 text-center" aria-label="Mute" title="Mute">
                 M
               </th>
-              <th className="w-7 border-r border-notator-border/50 px-0.5 py-1 text-center">
+              <th className="w-8 border-r border-notator-border/50 px-0.5 text-center" aria-label="Solo" title="Solo">
                 S
               </th>
-              <th className="w-6 px-0.5 py-1 text-center" aria-label="Menu" />
+              <th className="w-7 px-0.5 text-center" aria-label="Menu" />
             </tr>
           </thead>
-          <tbody className="divide-y divide-notator-border/30">
+          <tbody className="divide-y divide-notator-border/50">
             {rows.map(({ slotIndex, arrayIndex, track }) => {
               const trackNum = slotIndex + 1;
               const isDropTarget = dropTargetSlot === slotIndex;
@@ -310,35 +372,46 @@ export function TrackList({
                     }}
                     onDrop={(e) => handleDropOnSlot(e, slotIndex, null)}
                     onClick={() => onCreateTrackAtSlot?.(slotIndex)}
-                    className={`group cursor-pointer text-[11px] text-notator-text-dim/45 transition-colors hover:bg-notator-surface-hover/50 hover:text-notator-text-muted ${
+                    className={`group h-7 cursor-pointer text-xs text-notator-text-muted hover:bg-notator-surface-hover pointer-coarse:h-10 ${
                       isDropTarget ? "notator-drop-target" : ""
                     }`}
                     title={`Click to create Track ${trackNum}, or drop a track here`}
                     id={`track-slot-empty-${slotIndex}`}
                   >
-                    <td className="border-r border-notator-border/40 px-1 py-1.5 text-center font-bold tabular-nums">
+                    <td className="border-r border-notator-border/40 text-center tabular-nums">
                       {trackNum}
                     </td>
-                    <td className="border-r border-notator-border/40 px-1 py-1.5 text-center">
-                      <span className="notator-status-pill border-notator-border/50 bg-transparent opacity-30" />
+                    <td className="border-r border-notator-border/40 text-center">
+                      <span aria-hidden className="inline-block h-2 w-4 rounded-[1px] border border-notator-border/70 align-middle" />
                     </td>
-                    <td
-                      colSpan={8}
-                      className="px-2 py-1.5 text-[10px] italic text-notator-text-dim/40 group-hover:text-notator-accent/80"
-                    >
-                      {isDropTarget
-                        ? `Drop here to move to Track ${trackNum}`
-                        : `--- (click to add track ${trackNum})`}
+                    <td colSpan={5} className="px-2 text-[11px]">
+                      <button
+                        className="min-h-6 w-full text-left group-hover:text-notator-cyan focus-visible:text-notator-cyan"
+                        type="button"
+                        disabled={!onCreateTrackAtSlot}
+                        aria-label={`Create track ${trackNum}`}
+                      >
+                        {isDropTarget ? "Drop here" : (
+                          <>
+                            <span aria-hidden>+</span>
+                            <span className={slotIndex === firstEmpty ? "" : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"}>
+                              {" "}Add track
+                            </span>
+                          </>
+                        )}
+                      </button>
                     </td>
+                    <td className={notesColumn} />
+                    <td className={instrumentColumn} />
+                    <td className={rangeColumn} />
                   </tr>
                 );
               }
 
               const { noteOnCount, minNote, maxNote } = trackStats[arrayIndex];
-              const isDrums = track.channel === 9;
-              const isMuted = mutedTracks.has(arrayIndex) || track.params.muted;
+              const isDrums = track.isDrum ?? (track.channel === 9);
+              const isMuted = mutedTracks.has(arrayIndex);
               const isSoloed = soloedTracks.has(arrayIndex);
-              const isActive = activeTrackIndices.has(arrayIndex);
               const isSelected = arrayIndex === selectedTrackIndex;
               const isRenaming = renamingIndex === arrayIndex;
               const isOriginalCh = track.params.channel === 0;
@@ -351,7 +424,8 @@ export function TrackList({
               return (
                 <tr
                   key={`slot-${slotIndex}`}
-                  draggable={!isRenaming}
+                  draggable={!isRenaming && !!onDropTrackSlot}
+                  aria-current={isSelected ? "true" : undefined}
                   onDragStart={(e) => {
                     setDraggingSlot(slotIndex);
                     e.dataTransfer.effectAllowed = "copyMove";
@@ -377,62 +451,50 @@ export function TrackList({
                     onSelectTrack(arrayIndex);
                     onTrackContextMenu?.(arrayIndex, e.clientX, e.clientY);
                   }}
-                  onDoubleClick={() => onTrackDoubleClick?.(arrayIndex)}
-                  className={`group cursor-pointer text-[11px] transition-colors ${
+                  onDoubleClick={(e) => {
+                    if (!(e.target as HTMLElement).closest("button, input")) onTrackDoubleClick?.(arrayIndex);
+                  }}
+                  className={`group h-7 cursor-pointer text-xs pointer-coarse:h-10 ${
                     isDragging ? "notator-dragging" : ""
                   } ${isDropTarget ? "notator-drop-target" : ""} ${
                     isSelected
-                      ? "bg-notator-highlight text-white"
-                      : isActive
-                        ? "bg-notator-selection text-white"
-                        : isMuted
-                          ? "bg-notator-bg/50 text-notator-text-dim"
-                          : "text-notator-text hover:bg-notator-surface-hover"
+                      ? "bg-notator-highlight text-white [&_td]:text-white"
+                      : isMuted || track.params.muted
+                        ? "bg-notator-bg text-notator-text-muted"
+                        : "text-notator-text hover:bg-notator-surface-hover"
                   }`}
                   id={`track-row-${arrayIndex}`}
                 >
                   {/* Track # */}
-                  <td className="border-r border-notator-border/40 px-1 py-1.5 text-center font-bold tabular-nums text-notator-text-muted">
-                    {trackNum}
+                  <td className="border-r border-notator-border/40 text-center font-bold tabular-nums text-notator-text-muted">
+                    <button
+                      type="button"
+                      aria-label={`Select track ${trackNum}, ${displayName}`}
+                      aria-pressed={isSelected}
+                      title={`Select track ${trackNum}`}
+                      className="min-h-6 w-full hover:underline"
+                    >
+                      {trackNum}
+                    </button>
                   </td>
 
-                  {/* Classic Notator STATUS bar indicator */}
-                  <td className="border-r border-notator-border/40 px-1 py-1.5 text-center">
-                    <span
-                      className={`notator-status-pill ${
-                        isRecTarget
-                          ? "border-notator-red bg-notator-red animate-pulse"
-                          : isActive
-                            ? "border-notator-green bg-notator-green shadow-[0_0_6px_rgba(68,204,136,0.9)]"
-                            : isMuted
-                              ? "border-notator-text-dim bg-transparent"
-                              : isSoloed
-                                ? "border-notator-amber bg-notator-amber"
-                                : track.params.ghostOf
-                                  ? "border-notator-cyan bg-notator-cyan/40"
-                                  : "border-notator-accent bg-notator-accent/70"
-                      }`}
-                      title={
-                        isRecTarget
-                          ? "Record Target"
-                          : isMuted
-                            ? "Muted"
-                            : isSoloed
-                              ? "Soloed"
-                              : track.params.ghostOf
-                                ? "Ghost Track"
-                                : isActive
-                                  ? "Playing"
-                                  : "Active"
-                      }
+                  <td className="border-r border-notator-border/40 text-center">
+                    <TrackStatus
+                      index={arrayIndex}
+                      record={isRecTarget}
+                      muted={isMuted}
+                      fileMuted={track.params.muted}
+                      solo={isSoloed}
+                      ghost={!!track.params.ghostOf}
                     />
                   </td>
 
                   {/* Track Name (8-char Atari inline rename) */}
-                  <td className="max-w-[140px] border-r border-notator-border/40 px-2 py-1.5 font-bold">
+                  <td className="border-r border-notator-border/40 px-2 font-bold">
                     {isRenaming ? (
                       <input
                         ref={renameInputRef}
+                        aria-label={`Rename track ${trackNum}`}
                         type="text"
                         value={renameValue}
                         onChange={(e) =>
@@ -458,8 +520,10 @@ export function TrackList({
                       />
                     ) : (
                       <div className="flex items-center gap-1 min-w-0">
-                        <span
-                          className="block cursor-text truncate hover:underline"
+                        <button
+                          type="button"
+                          aria-label={onRenameTrack ? `Rename track ${trackNum}, ${displayName}` : undefined}
+                          className="min-h-6 cursor-text truncate hover:underline"
                           onClick={(e) => {
                             e.stopPropagation();
                             onSelectTrack(arrayIndex);
@@ -470,7 +534,7 @@ export function TrackList({
                           title="Click name to rename (max 8 chars)"
                         >
                           {displayName}
-                        </span>
+                        </button>
                         {track.params.ghostOf !== 0 && (
                           <span
                             className="rounded bg-notator-cyan/20 px-1 text-[8px] text-notator-cyan"
@@ -492,60 +556,61 @@ export function TrackList({
                   </td>
 
                   {/* Instrument Name / Type */}
-                  <td className="hidden max-w-[110px] truncate border-r border-notator-border/40 px-2 py-1.5 text-[10px] text-notator-text-muted xl:table-cell">
+                  <td title={instName} className={`${instrumentColumn} truncate border-r border-notator-border/40 px-2 text-[11px] text-notator-text-muted`}>
                     {isDrums ? (
                       <span className="font-bold text-notator-amber">
                         {instName || "DRUMS"}
                       </span>
                     ) : instName ? (
                       instName
-                    ) : noteOnCount > 0 ? (
-                      <span className="text-notator-text-dim">NOTE</span>
                     ) : (
-                      <span className="text-notator-text-dim/50">----</span>
+                      "—"
                     )}
                   </td>
 
                   {/* Port & Channel (`A 1`..`F 16`, or `A *` when original channels) */}
                   <td
-                    className="border-r border-notator-border/40 px-1 py-1.5 text-center tabular-nums"
+                    className="border-r border-notator-border/40 px-1 text-center tabular-nums"
                     title={
                       isOriginalCh
                         ? `Port ${port}, Original event channels (*)`
                         : `Port ${port}, MIDI Channel ${(track.channel % 16) + 1}`
                     }
                   >
-                    <span className="text-notator-accent">{port}</span>
-                    <span className="ml-0.5 text-notator-text-muted">
+                    <span className={isSelected ? "text-white" : "text-notator-cyan"}>{port}</span>
+                    <span className="ml-1">
                       {isOriginalCh ? "*" : (track.channel % 16) + 1}
                     </span>
                   </td>
 
                   {/* Note count */}
-                  <td className="hidden border-r border-notator-border/40 px-1.5 py-1.5 text-right tabular-nums text-notator-text-muted sm:table-cell">
+                  <td className={`${notesColumn} border-r border-notator-border/40 px-1.5 text-right tabular-nums text-notator-text-muted`}>
                     {noteOnCount > 0 ? noteOnCount : ""}
                   </td>
 
                   {/* Pitch range */}
-                  <td className="hidden border-r border-notator-border/40 px-1.5 py-1.5 text-center text-[10px] text-notator-text-dim 2xl:table-cell">
+                  <td className={`${rangeColumn} border-r border-notator-border/40 text-center text-[11px] text-notator-text-muted`}>
                     {noteOnCount > 0 && !isDrums
                       ? `${midiNoteName(minNote)}-${midiNoteName(maxNote)}`
                       : ""}
                   </td>
 
                   {/* Mute button */}
-                  <td className="border-r border-notator-border/40 px-0.5 py-1 text-center">
+                  <td className="border-r border-notator-border/40 px-0.5 text-center">
                     <button
                       type="button"
                       aria-pressed={isMuted}
+                      aria-label={`Mute track ${trackNum}, ${displayName}`}
                       onClick={(e) => {
                         e.stopPropagation();
                         onToggleMute(arrayIndex);
                       }}
-                      className={`notator-btn rounded px-1 text-[10px] ${
+                      className={`h-6 w-full rounded-sm border text-[11px] font-bold pointer-coarse:h-9 ${
                         isMuted
-                          ? "border-notator-red bg-notator-red/20 text-notator-red"
-                          : "border-transparent text-notator-text-dim hover:text-notator-text"
+                          ? "border-notator-red bg-notator-red text-notator-bg"
+                          : isSelected
+                            ? "border-white/40 text-white hover:bg-white/20"
+                            : "border-transparent text-notator-text-muted hover:border-notator-border-bright hover:text-white"
                       }`}
                       title={isMuted ? "Unmute" : "Mute"}
                       id={`track-mute-${arrayIndex}`}
@@ -555,18 +620,21 @@ export function TrackList({
                   </td>
 
                   {/* Solo button */}
-                  <td className="border-r border-notator-border/40 px-0.5 py-1 text-center">
+                  <td className="border-r border-notator-border/40 px-0.5 text-center">
                     <button
                       type="button"
                       aria-pressed={isSoloed}
+                      aria-label={`Solo track ${trackNum}, ${displayName}`}
                       onClick={(e) => {
                         e.stopPropagation();
                         onToggleSolo(arrayIndex);
                       }}
-                      className={`notator-btn rounded px-1 text-[10px] ${
+                      className={`h-6 w-full rounded-sm border text-[11px] font-bold pointer-coarse:h-9 ${
                         isSoloed
-                          ? "border-notator-amber bg-notator-amber/20 text-notator-amber"
-                          : "border-transparent text-notator-text-dim hover:text-notator-text"
+                          ? "border-notator-amber bg-notator-amber text-notator-bg"
+                          : isSelected
+                            ? "border-white/40 text-white hover:bg-white/20"
+                            : "border-transparent text-notator-text-muted hover:border-notator-border-bright hover:text-white"
                       }`}
                       title={isSoloed ? "Unsolo" : "Solo"}
                       id={`track-solo-${arrayIndex}`}
@@ -576,7 +644,7 @@ export function TrackList({
                   </td>
 
                   {/* Accessible context-menu button (Modern Web Guidance) */}
-                  <td className="px-0.5 py-1 text-center">
+                  <td className="px-0.5 text-center">
                     <button
                       type="button"
                       onClick={(e) => {
@@ -589,7 +657,7 @@ export function TrackList({
                           rect.bottom,
                         );
                       }}
-                      className="rounded px-1 text-[11px] opacity-45 hover:bg-notator-surface-active hover:opacity-100"
+                      className="h-6 w-full rounded text-sm hover:bg-notator-surface-active pointer-coarse:h-9"
                       aria-label={`Open actions for Track ${trackNum}`}
                       id={`track-menu-btn-${arrayIndex}`}
                     >
@@ -601,43 +669,51 @@ export function TrackList({
             })}
           </tbody>
         </table>
+        {rows.length === 0 && (
+          <div className="py-5 text-center text-xs text-notator-text-muted">
+            No tracks in this bank.
+            <button type="button" className="ml-2 text-notator-cyan underline" onClick={() => setShowAllSlots(true)}>
+              Show slots
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Authentic Notator bottom 3-LED status bar */}
-      <div className="grid grid-cols-3 gap-1.5 text-[9px] font-bold">
+      <div className="grid grid-cols-3 gap-1 text-[10px] font-bold tabular-nums">
         <button
           type="button"
           aria-pressed={midiThruEnabled}
           onClick={onToggleMidiThru}
-          className={`notator-lcd rounded py-1 text-center uppercase tracking-wider transition-colors ${
+          className={`notator-lcd rounded py-1 text-center uppercase transition-colors ${
             midiThruEnabled
               ? "border-notator-accent bg-notator-accent/15 text-notator-accent"
-              : "text-notator-text-dim hover:text-notator-text"
+              : "text-notator-text-muted hover:text-notator-text"
           }`}
         >
-          MIDI THRU: {midiThruEnabled ? "ON" : "OFF"}
+          MIDI THRU {midiThruEnabled ? "ON" : "OFF"}
         </button>
         <div
-          className={`notator-lcd rounded py-1 text-center uppercase tracking-wider ${
+          className={`notator-lcd rounded py-1 text-center uppercase ${
             recordingActive
               ? "border-notator-red bg-notator-red/20 text-notator-red animate-pulse"
               : recordArmed
                 ? "border-notator-red/60 text-notator-red"
-                : "text-notator-text-dim"
+                : "text-notator-text-muted"
           }`}
         >
           {recordingActive
             ? "● RECORDING"
             : recordArmed
               ? "● REC ARMED"
-              : `TRACKS: ${tracks.length}/${tracks32Enabled ? 32 : 16}`}
+              : `TRACKS ${tracks.length}/${tracks32Enabled ? 32 : 16}`}
         </div>
         <div
-          className={`notator-lcd rounded py-1 text-center uppercase tracking-wider ${
-            fileTickScale > 1 ? "text-notator-cyan" : "text-notator-text-dim"
+          className={`notator-lcd rounded py-1 text-center uppercase ${
+            fileTickScale > 1 ? "text-notator-cyan" : "text-notator-text-muted"
           }`}
         >
-          RES: 1/{fileTickScale > 1 ? "1536" : "768"}
+          RES 1/{fileTickScale > 1 ? "1536" : "768"}
         </div>
       </div>
 
@@ -648,14 +724,10 @@ export function TrackList({
           role="menu"
           className="notator-context-menu"
           style={{
-            left: Math.min(
-              pendingDrop.x,
-              (typeof window !== "undefined" ? window.innerWidth : 1200) - 230,
-            ),
-            top: Math.min(
-              pendingDrop.y,
-              (typeof window !== "undefined" ? window.innerHeight : 800) - 180,
-            ),
+            left: Math.max(4, Math.min(pendingDrop.x, window.innerWidth - 230)),
+            top: Math.max(4, Math.min(pendingDrop.y, window.innerHeight - 220)),
+            maxHeight: "calc(100dvh - 8px)",
+            overflowY: "auto",
           }}
           id="track-drop-popover"
         >
@@ -707,7 +779,7 @@ export function TrackList({
           <button
             type="button"
             role="menuitem"
-            className="notator-menu-item text-notator-text-dim"
+            className="notator-menu-item text-notator-text-muted"
             onClick={() => setPendingDrop(null)}
           >
             Cancel
@@ -716,6 +788,6 @@ export function TrackList({
       )}
     </div>
   );
-}
+});
 
 export const MemoizedTrackList = memo(TrackList);

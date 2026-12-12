@@ -1,81 +1,85 @@
 "use client";
 
-import { useCallback, useRef, useState } from "react";
+import { useRef, useState } from "react";
 
 interface FileDropZoneProps {
   onFileLoad: (buffer: ArrayBuffer, fileName: string) => void;
+  onError: (message: string) => void;
 }
 
-export function FileDropZone({ onFileLoad }: FileDropZoneProps) {
-  const [isDragging, setIsDragging] = useState(false);
-  const inputRef = useRef<HTMLInputElement>(null);
+export function FileDropZone({ onFileLoad, onError }: FileDropZoneProps) {
+  const [dragging, setDragging] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
 
-  const handleFile = useCallback(
-    (file: File) => {
-      if (!file.name.toLowerCase().endsWith(".son")) {
-        return;
-      }
-      const reader = new FileReader();
-      reader.onload = () => {
-        if (reader.result instanceof ArrayBuffer) {
-          onFileLoad(reader.result, file.name);
-        }
-      };
-      reader.readAsArrayBuffer(file);
-    },
-    [onFileLoad],
-  );
+  async function open(file: File) {
+    if (!/\.son$/i.test(file.name)) {
+      onError("Choose a Notator or Creator song with the .SON extension.");
+      return;
+    }
+    try {
+      onFileLoad(await file.arrayBuffer(), file.name);
+    } catch {
+      onError("Could not read this file. Try opening another .SON file.");
+    }
+  }
 
   return (
-    <div
-      className={`
-        group relative flex cursor-pointer flex-col items-center justify-center
-        rounded border-2 border-dashed p-12 transition-all
-        ${
-          isDragging
-            ? "border-notator-accent bg-notator-accent/10"
-            : "border-notator-border hover:border-notator-border-bright hover:bg-notator-surface/50"
-        }
-      `}
-      onDragOver={(e) => {
-        e.preventDefault();
-        setIsDragging(true);
-      }}
-      onDragLeave={() => setIsDragging(false)}
-      onDrop={(e) => {
-        e.preventDefault();
-        setIsDragging(false);
-        const file = e.dataTransfer.files[0];
-        if (file) handleFile(file);
-      }}
-      onClick={() => inputRef.current?.click()}
-      id="file-drop-zone"
-    >
+    <>
       <input
-        ref={inputRef}
+        ref={input}
         type="file"
         accept=".son,.SON"
-        className="hidden"
+        hidden
         onChange={(e) => {
           const file = e.target.files?.[0];
-          if (file) handleFile(file);
+          e.target.value = "";
+          if (file) void open(file);
         }}
       />
-
-      {/* Floppy disk icon */}
-      <div className="mb-3 text-3xl text-notator-text-dim group-hover:text-notator-accent transition-colors">
-        💾
-      </div>
-
-      <p className="text-sm font-bold text-notator-text">
-        {isDragging ? "Drop .SON file here" : "Load a .SON file"}
-      </p>
-      <p className="mt-1 text-[11px] text-notator-text-dim">
-        Drag & drop or click to browse
-      </p>
-      <p className="mt-0.5 text-[10px] text-notator-text-dim/60">
-        Notator SL / Creator .SON format
-      </p>
-    </div>
+      <button
+        type="button"
+        id="file-drop-zone"
+        onClick={() => input.current?.click()}
+        onDragOver={(e) => {
+          e.preventDefault();
+          setDragging(true);
+        }}
+        onDragLeave={() => setDragging(false)}
+        onDrop={(e) => {
+          e.preventDefault();
+          setDragging(false);
+          const file = e.dataTransfer.files[0];
+          if (file) void open(file);
+        }}
+        className={`song-drop flex w-full flex-col items-center justify-center gap-2 rounded-lg border border-dashed px-4 py-7 text-center transition-colors sm:py-10 [&>*]:pointer-events-none ${
+          dragging
+            ? "border-notator-green bg-notator-green/10"
+            : "border-notator-border-bright bg-notator-surface/50 hover:border-notator-accent hover:bg-notator-surface"
+        }`}
+      >
+        <svg
+          width="44"
+          height="44"
+          viewBox="0 0 44 44"
+          aria-hidden="true"
+          fill="none"
+          strokeWidth="2"
+          stroke="currentColor"
+          className="mb-1 text-notator-accent"
+        >
+          <path d="M5 4h28l6 6v30H5z" fill="currentColor" fillOpacity=".14" />
+          <path d="M12 4v13h19V4M11 40V24h22v16M25 8v5M16 30h12M16 35h8" />
+        </svg>
+        <span className="text-base font-bold">
+          {dragging ? "Drop to open" : "Open a .SON file"}
+        </span>
+        <span className="text-xs text-notator-text-muted">
+          Drop a file here or click to browse
+        </span>
+        <span className="mt-2 rounded bg-notator-highlight px-5 py-2 text-sm font-bold text-white">
+          Choose file
+        </span>
+      </button>
+    </>
   );
 }

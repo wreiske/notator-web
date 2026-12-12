@@ -40,6 +40,36 @@ struct JsDrumMap {
     names: Vec<String>,
 }
 
+/// The browser positions the playhead at the next insertion point, in
+/// 192-tpq view ticks. The engine stores the previous chord in file ticks.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct JsStepInput {
+    active: bool,
+    cursor_tick: u32,
+    step_ticks: u32,
+    gate_ticks: u32,
+    pending_rest_ticks: i32,
+    held_chord_count: u16,
+    suppress_next_advance: bool,
+}
+
+impl JsStepInput {
+    fn from_state(img: &SonImage, st: &record::StepInputState) -> Self {
+        let sc = (img.ticks_per_quarter() / view::VIEW_TPQ).max(1);
+        let cursor = if st.held_chord_count > 0 { st.cursor_tick } else { st.next_step_tick() };
+        Self {
+            active: st.active,
+            cursor_tick: view::to_view_tick(img, cursor),
+            step_ticks: record::step_advance(st.gate_len, st.display_grid, st.hi_res_1536) / sc,
+            gate_ticks: st.gate_len / sc,
+            pending_rest_ticks: st.pending_rest_ticks / sc as i32,
+            held_chord_count: st.held_chord_count,
+            suppress_next_advance: st.suppress_next_advance,
+        }
+    }
+}
+
 fn to_js<T: serde::Serialize>(v: &T) -> Result<JsValue, JsError> {
     serde_wasm_bindgen::to_value(v).map_err(|e| JsError::new(&e.to_string()))
 }
@@ -231,6 +261,33 @@ impl SonDocument {
             }
         }
         crate::export_to_midi(&song, name)
+    }
+
+    /// Export with General MIDI routing, mixer defaults and pinned source
+    /// programs. This leaves both the source file and cached song unchanged.
+    #[wasm_bindgen(js_name = exportMappedMidi)]
+    pub fn export_mapped_midi(
+        &mut self,
+        name: &str,
+        config: JsValue,
+        program_overrides: &[u8],
+    ) -> Result<Vec<u8>, JsError> {
+        let config: crate::types::ChannelConfig = from_js(config)?;
+        // A mixer-only edit still needs GM setup to preserve zero volume
+        // and hard-left pan. Keep ordinary exports byte-compatible otherwise.
+        let original = &self.song().channel_config;
+        if program_overrides.is_empty()
+            && config.channels == original.channels
+            && config.volumes == original.volumes
+            && config.pans == original.pans
+        {
+            if config.programs == original.programs {
+                return Ok(crate::export_to_midi(self.song(), name));
+            }
+            return Ok(self.export_midi(name, &config.programs, &config.volumes, &config.pans));
+        }
+        midi_export::export_mapped_song_to_midi(self.song(), name, &config, program_overrides)
+            .map_err(err)
     }
 
     /// Standard MIDI File of one track as it plays in its pattern. Empty
@@ -1539,7 +1596,6 @@ impl SonDocument {
         gate_percent: u8,
         cursor_view_tick: i32,
     ) -> Result<JsValue, JsError> {
-        let sc = (self.image.ticks_per_quarter() / 192).max(1);
         let st = self
             .step_input
             .get_or_insert_with(|| record::StepInputState::from_image(&self.image));
@@ -1553,22 +1609,21 @@ impl SonDocument {
             st.pending_rest_ticks = 0;
             st.held_chord_count = 0;
         }
-        let _ = sc;
-        to_js(st)
+        to_js(&JsStepInput::from_state(&self.image, st))
     }
 
-    /// Step-Time Input `TAB` rest (`C:0x207fe`): returns advance in view ticks.
+    /// Step-Time Input `TAB` rest (`C:0x207fe`): returns the cursor in view ticks.
     #[wasm_bindgen(js_name = stepInputInsertRest)]
     pub fn step_input_insert_rest(&mut self) -> u32 {
-        let sc = (self.image.ticks_per_quarter() / 192).max(1);
         let st = self
             .step_input
             .get_or_insert_with(|| record::StepInputState::from_image(&self.image));
-        st.insert_rest() / sc
+        st.insert_rest();
+        JsStepInput::from_state(&self.image, st).cursor_tick
     }
 
     /// Feed a MIDI NoteOn / NoteOff to Step-Time Input (`C:0x1d32c`, `C:0x1fc0e`).
-    /// Returns inserted view tick, or `-1` if NoteOff / inactive.
+    /// Returns the cursor in view ticks, advancing on NoteOff.
     #[wasm_bindgen(js_name = stepInputMidi)]
     pub fn step_input_midi(
         &mut self,
@@ -1582,13 +1637,10 @@ impl SonDocument {
         let st = self
             .step_input
             .get_or_insert_with(|| record::StepInputState::from_image(&self.image));
-        match st.on_midi_event(&mut self.image, slot, status, data1, data2) {
-            Some(raw_tick) => {
-                self.song = None;
-                Ok(view::to_view_tick(&self.image, raw_tick) as i32)
-            }
-            None => Ok(-1),
+        if st.on_midi_event(&mut self.image, slot, status, data1, data2).is_some() {
+            self.song = None;
         }
+        Ok(JsStepInput::from_state(&self.image, st).cursor_tick as i32)
     }
 
     /// Current Step-Time Input state snapshot.
@@ -1597,7 +1649,7 @@ impl SonDocument {
         let st = self
             .step_input
             .get_or_insert_with(|| record::StepInputState::from_image(&self.image));
-        to_js(st)
+        to_js(&JsStepInput::from_state(&self.image, st))
     }
 
     // ── Loop 8: Tempo / Reference Track (`Slot 5`), `.REF`, Tempo Ops & Tap Tempo ──

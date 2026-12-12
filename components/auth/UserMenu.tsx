@@ -1,121 +1,128 @@
 "use client";
 
-/**
- * UserMenu — Dropdown menu showing logged-in user info and navigation links
- */
-
-import { useState, useRef, useEffect } from "react";
-import { useAuth } from "@/lib/auth/AuthContext";
+import { useState, useRef, useEffect, useId } from "react";
 import Link from "next/link";
+import { useAuth } from "@/lib/auth/AuthContext";
+import type { UserPublic } from "@/lib/auth/api";
 
-interface UserMenuProps {
-  onLoginClick: () => void;
-}
+const itemClass =
+  "flex min-h-10 w-full cursor-pointer items-center rounded px-3 text-left text-sm font-medium hover:bg-notator-surface-hover focus-visible:bg-notator-surface-hover";
 
-export function UserMenu({ onLoginClick }: UserMenuProps) {
-  const { user, isAuthenticated, isLoading, logout } = useAuth();
+function AccountMenu({ user }: { user: UserPublic }) {
+  const { logout } = useAuth();
   const [isOpen, setIsOpen] = useState(false);
-  const menuRef = useRef<HTMLDivElement>(null);
+  const container = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const menuId = useId();
 
-  // Close on outside click
   useEffect(() => {
-    const handleClick = (e: MouseEvent) => {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
-        setIsOpen(false);
-      }
-    };
-    if (isOpen) document.addEventListener("mousedown", handleClick);
-    return () => document.removeEventListener("mousedown", handleClick);
+    if (!isOpen) return;
+    function outside(event: PointerEvent) {
+      if (!container.current?.contains(event.target as Node)) setIsOpen(false);
+    }
+    document.addEventListener("pointerdown", outside);
+    return () => document.removeEventListener("pointerdown", outside);
   }, [isOpen]);
 
-  if (isLoading) {
-    return (
-      <div className="h-7 w-7 animate-pulse rounded-full bg-notator-surface" />
-    );
-  }
-
-  if (!isAuthenticated) {
-    return (
-      <button
-        onClick={onLoginClick}
-        className="notator-btn rounded border-notator-border px-3 py-1 text-[10px] text-notator-text-muted transition-colors hover:border-notator-accent hover:text-notator-text"
-        id="login-trigger-btn"
-      >
-        Sign In
-      </button>
-    );
-  }
-
-  const initials = (user?.display_name || user?.email || "?")
-    .substring(0, 2)
-    .toUpperCase();
+  const name = user.display_name || "Notator member";
+  const initials = name.slice(0, 2).toUpperCase();
+  const links = [
+    { href: "/files", title: "My files", id: "user-menu-files" },
+    {
+      href: `/profile?id=${encodeURIComponent(user.id)}`,
+      title: "My profile",
+      id: "user-menu-profile",
+    },
+    { href: "/community", title: "Community", id: "user-menu-community" },
+  ];
 
   return (
-    <div ref={menuRef} className="relative" id="user-menu">
+    <div
+      ref={container}
+      className="relative"
+      id="user-menu"
+      onBlur={(e) => {
+        if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget))
+          setIsOpen(false);
+      }}
+      onKeyDown={(e) => {
+        e.stopPropagation();
+        if (isOpen && e.key === "Escape") {
+          setIsOpen(false);
+          trigger.current?.focus();
+        }
+      }}
+    >
       <button
-        onClick={() => setIsOpen(!isOpen)}
-        className="flex h-7 w-7 items-center justify-center rounded-full border border-notator-border bg-notator-accent/20 text-[10px] font-bold text-notator-accent transition-colors hover:bg-notator-accent/30"
+        ref={trigger}
+        type="button"
+        onClick={() => setIsOpen((open) => !open)}
+        className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border border-notator-accent/60 bg-notator-accent/15 text-xs font-bold text-notator-accent hover:bg-notator-accent/25"
         id="user-menu-trigger"
-        title={user?.display_name || user?.email || "Account"}
+        title={name}
+        aria-label="Account menu"
+        aria-controls={isOpen ? menuId : undefined}
+        aria-expanded={isOpen}
       >
         {initials}
       </button>
-
       {isOpen && (
         <div
-          className="notator-menu-dropdown"
-          style={{ right: 0, left: "auto", minWidth: 220 }}
+          id={menuId}
+          className="absolute right-0 top-full z-100 mt-1 w-60 max-w-[calc(100vw-5rem)] rounded-lg border border-notator-border-bright bg-notator-panel p-1 font-sans text-notator-text shadow-xl"
         >
-          {/* User info */}
-          <div className="border-b border-notator-border px-4 py-3">
-            <div className="text-xs font-bold text-notator-text">
-              {user?.display_name || "Notator User"}
-            </div>
-            <div className="text-[10px] text-notator-text-dim">
-              {user?.email}
+          <div className="mb-1 border-b border-notator-border px-3 py-2.5">
+            <div className="truncate text-sm font-semibold">{name}</div>
+            <div className="truncate text-xs text-notator-text-muted">
+              {user.email}
             </div>
           </div>
-
-          {/* Menu items */}
-          <Link
-            href={`/profile?id=${user?.id}`}
-            className="notator-menu-item"
-            onClick={() => setIsOpen(false)}
-            id="user-menu-profile"
-          >
-            <span className="mr-2">👤</span> My Profile
-          </Link>
-          <Link
-            href="/files"
-            className="notator-menu-item"
-            onClick={() => setIsOpen(false)}
-            id="user-menu-files"
-          >
-            <span className="mr-2">📁</span> My Files
-          </Link>
-          <Link
-            href="/community"
-            className="notator-menu-item"
-            onClick={() => setIsOpen(false)}
-            id="user-menu-community"
-          >
-            <span className="mr-2">🎵</span> Community
-          </Link>
-
-          <div className="notator-menu-separator" />
-
+          {links.map((link) => (
+            <Link
+              key={link.id}
+              href={link.href}
+              className={itemClass}
+              onClick={() => setIsOpen(false)}
+              id={link.id}
+            >
+              {link.title}
+            </Link>
+          ))}
+          <div className="my-1 border-t border-notator-border" />
           <button
-            className="notator-menu-item text-notator-red"
-            onClick={() => {
-              logout();
-              setIsOpen(false);
-            }}
+            type="button"
+            className={`${itemClass} text-notator-red`}
+            onClick={logout}
             id="user-menu-logout"
           >
-            <span className="mr-2">🚪</span> Sign Out
+            Sign out
           </button>
         </div>
       )}
     </div>
+  );
+}
+
+export function UserMenu({ onLoginClick }: { onLoginClick: () => void }) {
+  const { user, isLoading } = useAuth();
+  if (isLoading)
+    return (
+      <span
+        aria-label="Checking sign-in"
+        role="status"
+        className="h-8 w-8 animate-pulse rounded-full bg-notator-surface"
+      />
+    );
+  if (user) return <AccountMenu user={user} />;
+  return (
+    <button
+      type="button"
+      onClick={onLoginClick}
+      className="min-h-8 cursor-pointer whitespace-nowrap rounded-md border border-notator-accent/60 bg-notator-accent/10 px-2.5 text-xs font-semibold text-notator-accent hover:bg-notator-accent/20"
+      id="login-trigger-btn"
+      title="Sign in or create a free account"
+    >
+      Sign in
+    </button>
   );
 }

@@ -6,6 +6,8 @@
  * MIDI Thru functionality, and parses incoming MIDI messages.
  */
 
+import { clearPending } from "./web-midi";
+
 // ─── Types ────────────────────────────────────────────────────────────
 
 export interface MidiDeviceInfo {
@@ -297,30 +299,28 @@ export class MidiManager {
    * from the currently selected hardware output.
    */
   getMidiOutputForEngine(): import("./web-midi").MidiOutput | null {
-    const port = this.getSelectedOutput();
-    if (!port) return null;
-
-    return {
-      name: port.name || "MIDI Output",
-      id: port.id,
-      send: (data: number[], timestamp?: number) => {
-        port.send(data, timestamp);
-        this.emit("outputActivity");
-      },
-    };
+    return this.wrapOutput(this.getSelectedOutput());
   }
 
   /** Build a PlaybackEngine-compatible MidiOutput for Notator Port A..F (0..5) */
-  getMidiOutputForPort(
-    portIndex: number,
-  ): import("./web-midi").MidiOutput | null {
-    const port = this.getOutputForPort(portIndex);
+  getMidiOutputForPort(portIndex: number): import("./web-midi").MidiOutput | null {
+    return this.wrapOutput(this.getOutputForPort(portIndex));
+  }
+
+  private wrapOutput(port: MIDIOutput | null): import("./web-midi").MidiOutput | null {
     if (!port) return null;
     return {
       name: port.name || "MIDI Output",
       id: port.id,
+      clear: () => clearPending(port),
       send: (data: number[], timestamp?: number) => {
-        port.send(data, timestamp);
+        if (data[0] === 0xf0 && !this.sysexEnabled) return;
+        try {
+          port.send(data, timestamp);
+        } catch {
+          // Disconnected or malformed messages must not stop the scheduler.
+          return;
+        }
         this.emit("outputActivity");
       },
     };
@@ -590,11 +590,15 @@ export class MidiManager {
   panic(): void {
     const outputs = this.getDistinctActiveOutputs();
     for (const output of outputs) {
+      clearPending(output);
       for (let ch = 0; ch < 16; ch++) {
-        // CC 123 = All Notes Off
-        output.send([0xb0 | ch, 123, 0]);
-        // CC 120 = All Sound Off (more aggressive)
-        output.send([0xb0 | ch, 120, 0]);
+        try {
+          output.send([0xb0 | ch, 64, 0]); // Sustain off
+          output.send([0xb0 | ch, 123, 0]); // All notes off
+          output.send([0xb0 | ch, 120, 0]); // All sound off
+        } catch {
+          break; // A disconnected device must not prevent clearing other ports.
+        }
       }
     }
   }

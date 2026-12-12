@@ -6,12 +6,16 @@
 
 import { useState, useEffect, useCallback, Suspense } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
+import { downloadSharedFile } from "@/lib/auth/api";
 import { parseSongData } from "@/lib/son-parser/wasm-adapter";
 import Link from "next/link";
 
 function SharedContent() {
-  const searchParams = useSearchParams();
-  const token = searchParams.get("token") || "";
+  const token = useSearchParams().get("token") || "";
+  return <SharedSong token={token} key={token}/>;
+}
+
+function SharedSong({token}:{token:string}) {
   const router = useRouter();
 
   const [loading, setLoading] = useState(true);
@@ -29,23 +33,8 @@ function SharedContent() {
     setLoading(true);
     setError(null);
     try {
-      const response = await fetch(`/api/files/shared/${token}`);
-      if (!response.ok) {
-        if (response.status === 404) {
-          setError("This shared file was not found or is no longer shared.");
-        } else {
-          setError("Failed to load shared file.");
-        }
-        return;
-      }
-
-      const disposition = response.headers.get("Content-Disposition");
-      if (disposition) {
-        const match = disposition.match(/filename="?([^";\n]+)"?/);
-        if (match) setFilename(match[1]);
-      }
-
-      const buffer = await response.arrayBuffer();
+      const {buffer,filename}=await downloadSharedFile(token);
+      setFilename(filename);
       setFileBuffer(buffer);
 
       try {
@@ -60,7 +49,7 @@ function SharedContent() {
         // File may not parse — that's ok, still allow download
       }
     } catch {
-      setError("Network error — could not fetch file.");
+      setError("This file is unavailable. The link may have been revoked.");
     } finally {
       setLoading(false);
     }
@@ -85,11 +74,7 @@ function SharedContent() {
 
   const handleOpenInPlayer = () => {
     if (!fileBuffer) return;
-    const uint8 = new Uint8Array(fileBuffer);
-    const base64 = btoa(String.fromCharCode(...uint8));
-    sessionStorage.setItem("notator_shared_file", base64);
-    sessionStorage.setItem("notator_shared_filename", filename);
-    router.push("/player?source=shared");
+    router.push("/player?shared="+encodeURIComponent(token));
   };
 
   if (!token) {

@@ -6,7 +6,7 @@ import { formatNotatorPos, parseNotatorPos } from "@/lib/notator/format";
 
 interface TransportControlsPanelProps {
   /** Song-absolute tick in Arrange mode, or pattern tick in Pattern mode */
-  songTick: number;
+  getSongTick: () => number;
   signatures?: SignatureChange[];
   fileTickScale?: number;
   leftLocator: number;
@@ -147,7 +147,7 @@ function LocatorBox({
 }
 
 export function TransportControlsPanel({
-  songTick,
+  getSongTick,
   signatures,
   fileTickScale = 1,
   leftLocator,
@@ -199,7 +199,7 @@ export function TransportControlsPanel({
         active={cycleEnabled || autodropEnabled}
         signatures={signatures}
         fileTickScale={fileTickScale}
-        onSetCurrent={() => onSetLeftLocator(songTick)}
+        onSetCurrent={() => onSetLeftLocator(getSongTick())}
         onGoto={() => onGotoLocator(leftLocator)}
         onCommit={onSetLeftLocator}
       />
@@ -211,7 +211,7 @@ export function TransportControlsPanel({
         active={cycleEnabled || autodropEnabled}
         signatures={signatures}
         fileTickScale={fileTickScale}
-        onSetCurrent={() => onSetRightLocator(songTick)}
+        onSetCurrent={() => onSetRightLocator(getSongTick())}
         onGoto={() => onGotoLocator(rightLocator)}
         onCommit={onSetRightLocator}
       />
@@ -502,7 +502,7 @@ export function TransportControlsPanel({
             title="CONT (.) — Continue from current position / Pause"
             id="panel-transport-cont"
           >
-            CONT
+            {playbackState === "playing" ? "PAUSE" : "CONT"}
           </button>
         </div>
       </div>

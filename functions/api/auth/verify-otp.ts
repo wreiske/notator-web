@@ -1,126 +1,90 @@
-/**
- * POST /api/auth/verify-otp
- *
- * Accepts { email, code }. Verifies the OTP, creates user if needed,
- * and returns a JWT session token.
- */
-
-import { createToken, generateId } from "../../lib/auth";
-import type {
-  Env,
-  OtpRecord,
-  UserRecord,
-  VerifyOtpBody,
+import {
+  createToken,
+  generateId,
+  hasSigningSecret,
+  readAuthBody,
+  sessionUser,
+  throttleKey,
+  verifyOtp,
+} from "../../lib/auth";
+import {
+  errorResponse,
+  jsonResponse,
+  type Env,
+  type OtpRecord,
+  type UserRecord,
 } from "../../lib/types";
-import { jsonResponse, errorResponse } from "../../lib/types";
 
 const MAX_ATTEMPTS = 5;
+const invalidCode = () =>
+  errorResponse(
+    "That code is invalid or expired. Check your latest email or request a new code.",
+  );
 
-export const onRequestPost: PagesFunction<Env> = async (context) => {
-  const { env, request } = context;
-
-  let body: VerifyOtpBody;
-  try {
-    body = await request.json();
-  } catch {
-    return errorResponse("Invalid JSON body", 400);
+export const onRequestPost: PagesFunction<Env> = async ({ env, request }) => {
+  if (!hasSigningSecret(env.JWT_SECRET)) {
+    return errorResponse("Email sign-in is temporarily unavailable.", 503);
   }
+  const body = await readAuthBody(request);
+  if (body instanceof Response) return body;
+  const { email, code } = body;
+  if (!/^[0-9]{6}$/.test(code))
+    return errorResponse("Enter the six-digit code.");
 
-  const email = body.email?.trim().toLowerCase();
-  const code = body.code?.trim();
-
-  if (!email || !code) {
-    return errorResponse("Email and code are required", 400);
-  }
-
-  // Find the latest unused, unexpired OTP for this email
+  const emailKey = await throttleKey(env.JWT_SECRET, "email", email);
   const otp = await env.DB.prepare(
-    "SELECT * FROM otp_codes WHERE email = ? AND used = 0 AND expires_at > datetime('now') ORDER BY created_at DESC LIMIT 1",
+    `
+    SELECT id, code FROM otp_codes
+    WHERE email = ? AND used = 0 AND datetime(expires_at) > datetime('now')
+    ORDER BY created_at DESC LIMIT 1
+  `,
   )
-    .bind(email)
-    .first<OtpRecord>();
+    .bind(emailKey)
+    .first<Pick<OtpRecord, "id" | "code">>();
+  if (!otp) return invalidCode();
+  const matches = await verifyOtp(
+    env.JWT_SECRET,
+    otp.id,
+    emailKey,
+    code,
+    otp.code,
+  );
 
-  if (!otp) {
-    return errorResponse(
-      "No valid verification code found. Please request a new one.",
-      400,
-    );
-  }
-
-  // Check attempts
-  if (otp.attempts >= MAX_ATTEMPTS) {
-    // Mark as used to prevent further attempts
-    await env.DB.prepare("UPDATE otp_codes SET used = 1 WHERE id = ?")
-      .bind(otp.id)
-      .run();
-    return errorResponse("Too many attempts. Please request a new code.", 429);
-  }
-
-  // Increment attempt counter
-  await env.DB.prepare(
-    "UPDATE otp_codes SET attempts = attempts + 1 WHERE id = ?",
+  // Only the request that atomically claims an active, unexpired challenge
+  // can issue a token. A concurrent resend or last failed attempt wins too.
+  const claim = await env.DB.prepare(
+    `
+    UPDATE otp_codes SET attempts = attempts + 1,
+      used = CASE WHEN ?1 = 1 OR attempts + 1 >= ?2 THEN 1 ELSE 0 END
+    WHERE id = ?3 AND used = 0 AND attempts < ?2 AND datetime(expires_at) > datetime('now')
+    RETURNING attempts
+  `,
   )
-    .bind(otp.id)
-    .run();
-
-  // Constant-time comparison to prevent timing attacks
-  if (!timingSafeEqual(otp.code, code)) {
-    const remaining = MAX_ATTEMPTS - otp.attempts - 1;
-    return errorResponse(
-      `Invalid code. ${remaining} attempt${remaining !== 1 ? "s" : ""} remaining.`,
-      400,
-    );
+    .bind(matches ? 1 : 0, MAX_ATTEMPTS, otp.id)
+    .first<{ attempts: number }>();
+  if (!claim) return invalidCode();
+  if (!matches) {
+    if (claim.attempts >= MAX_ATTEMPTS) {
+      return errorResponse(
+        "Too many incorrect attempts. Request a new code.",
+        429,
+      );
+    }
+    return invalidCode();
   }
 
-  // Mark OTP as used
-  await env.DB.prepare("UPDATE otp_codes SET used = 1 WHERE id = ?")
-    .bind(otp.id)
-    .run();
-
-  // Find or create user
-  let user = await env.DB.prepare("SELECT * FROM users WHERE email = ?")
-    .bind(email)
-    .first<UserRecord>();
-
-  if (!user) {
-    const userId = generateId();
-    const displayName = email.split("@")[0]; // Default display name from email prefix
-    await env.DB.prepare(
-      "INSERT INTO users (id, email, display_name) VALUES (?, ?, ?)",
-    )
-      .bind(userId, email, displayName)
-      .run();
-
-    user = await env.DB.prepare("SELECT * FROM users WHERE id = ?")
-      .bind(userId)
-      .first<UserRecord>();
-  }
-
-  if (!user) {
-    return errorResponse("Failed to create user account", 500);
-  }
-
-  // Create JWT
+  const id = generateId();
+  const [, result] = await env.DB.batch<UserRecord>([
+    env.DB.prepare(
+      `
+      INSERT INTO users (id, email, display_name) VALUES (?, ?, ?)
+      ON CONFLICT(email) DO NOTHING
+    `,
+    ).bind(id, email, `Member ${id.slice(0, 8)}`),
+    env.DB.prepare("SELECT * FROM users WHERE email = ?").bind(email),
+  ]);
+  const user = result.results[0];
+  if (!user) return errorResponse("Sign-in is temporarily unavailable.", 503);
   const token = await createToken(user, env.JWT_SECRET);
-
-  return jsonResponse({
-    token,
-    user: {
-      id: user.id,
-      email: user.email,
-      display_name: user.display_name,
-      bio: user.bio,
-      avatar_url: user.avatar_url,
-      created_at: user.created_at,
-    },
-  });
+  return jsonResponse({ token, user: sessionUser(user) });
 };
-
-function timingSafeEqual(a: string, b: string): boolean {
-  if (a.length !== b.length) return false;
-  let result = 0;
-  for (let i = 0; i < a.length; i++) {
-    result |= a.charCodeAt(i) ^ b.charCodeAt(i);
-  }
-  return result === 0;
-}

@@ -71,14 +71,14 @@ export function MidiOptionsDialog({
 
   const thruByte = inputHandling?.thruModeByte ?? 0xff;
   const thruKind: "off" | "autoOff" | "allOn" =
-    thruByte === 0 ? "off" : thruByte === 0xff ? "allOn" : "autoOff";
+    thruByte === 0 ? "off" : thruByte > 16 ? "allOn" : "autoOff";
 
   return (
     <NativeDialog
       open={open}
       onClose={onClose}
-      title="MIDI Options, Thru, Chase Flags & Meaning"
-      subtitle="Header 0x329 / 0x32B / 0x34A · Slot 7"
+      title="MIDI Options"
+      subtitle="Set up MIDI Thru, input filters and playback for this song."
       widthClass="w-[680px]"
       id="midi-options-dialog"
       footer={
@@ -112,34 +112,42 @@ export function MidiOptionsDialog({
         />
 
         {/* ── Tab 1: Input Handling & 3-State Thru ── */}
+        {tab === "thru" && !inputHandling && (
+          <p className="text-xs text-notator-text-dim">
+            This song has no MIDI setup data. Load a setup to edit input filters and MIDI Thru.
+          </p>
+        )}
         {tab === "thru" && inputHandling && (
           <div className="space-y-3 rounded border border-notator-border/70 bg-notator-surface/40 p-3">
             <div className="space-y-1.5">
               <div className="text-[10px] font-bold uppercase text-notator-text-dim">
-                Notator 3-State MIDI Thru (Header 0x329)
+                MIDI Thru
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 {(
                   [
-                    ["off", "Off (0x00)", 0x00],
-                    ["autoOff", "Auto-Off Ch 1..16", 1],
-                    ["allOn", "All On (0xFF)", 0xff],
+                    ["off", "Off", 0x00],
+                    ["autoOff", "Auto-Off", 1],
+                    ["allOn", "All On", 0xff],
                   ] as const
                 ).map(([mode, label, byteVal]) => (
                   <button
                     key={mode}
                     type="button"
                     id={`btn-thru-${mode}`}
+                    aria-pressed={thruKind === mode}
                     onClick={() =>
                       setInputHandling({
                         ...inputHandling,
+                        // Both fields represent the same .SON byte (0x329).
+                        sysexThru: mode !== "off",
                         thruModeByte:
                           mode === "autoOff" && thruByte >= 1 && thruByte <= 16
                             ? thruByte
                             : byteVal,
                       })
                     }
-                    className={`rounded border px-2.5 py-1 text-[10px] font-bold ${
+                    className={`rounded border px-3 py-1.5 text-xs font-bold ${
                       thruKind === mode
                         ? "border-notator-accent bg-notator-accent text-white"
                         : "border-notator-border bg-notator-bg text-notator-text-dim"
@@ -150,68 +158,63 @@ export function MidiOptionsDialog({
                 ))}
                 {thruKind === "autoOff" && (
                   <label className="flex items-center gap-1.5 text-[10px]">
-                    <span>Auto-Off Ch</span>
-                    <input
-                      type="number"
-                      min={1}
-                      max={16}
+                    <span>Skip channel</span>
+                    <select
                       value={thruByte}
                       onChange={(e) =>
                         setInputHandling({
                           ...inputHandling,
-                          thruModeByte: Math.max(
-                            1,
-                            Math.min(16, Number(e.target.value)),
-                          ),
+                          thruModeByte: Number(e.target.value),
                         })
                       }
-                      className="w-12 rounded border border-notator-border bg-notator-bg px-1.5 py-0.5 text-[10px] tabular-nums"
-                    />
+                      className="rounded border border-notator-border bg-notator-bg px-1.5 py-1 text-xs tabular-nums"
+                    >
+                      {Array.from({ length: 16 }, (_, i) => (
+                        <option key={i} value={i + 1}>{i + 1}</option>
+                      ))}
+                    </select>
                   </label>
                 )}
               </div>
-              <label className="flex items-center gap-1.5 pt-1 text-[10px]">
-                <input
-                  type="checkbox"
-                  checked={inputHandling.sysexThru}
-                  onChange={(e) =>
-                    setInputHandling({
-                      ...inputHandling,
-                      sysexThru: e.target.checked,
-                    })
-                  }
-                />
-                SysEx Thru (forward incoming SysEx to output)
-              </label>
+              <p aria-live="polite" className="pt-1 text-xs text-notator-text-dim">
+                {thruKind === "off"
+                  ? "Recording stays enabled. MIDI Thru forwards no messages."
+                  : thruKind === "autoOff"
+                    ? `Forward SysEx and all channels except output channel ${thruByte}.`
+                    : "Forward all channels and SysEx."}
+              </p>
             </div>
 
             <div className="space-y-1.5 border-t border-notator-border/40 pt-2">
               <div className="text-[10px] font-bold uppercase text-notator-text-dim">
-                Input Port Filters (Bitmask — checked bits filter events)
+                Block incoming messages for recording and Thru
               </div>
               {inputHandling.ports.map((port, idx) => (
                 <div
                   key={idx}
-                  className="flex flex-wrap items-center justify-between gap-2 rounded border border-notator-border/40 bg-notator-bg/60 px-2.5 py-1.5 text-[10px]"
+                  role="group"
+                  aria-label={`Input port ${idx + 1}`}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded border border-notator-border/40 bg-notator-bg/60 px-2.5 py-1.5 text-xs"
                 >
                   <span className="font-bold text-notator-cyan w-20">
                     Input Port {idx + 1}
                   </span>
                   <div className="flex flex-wrap items-center gap-2">
+                    {/* Bit 0 (note-off) is mirrored from bit 1 by the Rust writer. */}
                     {(
                       [
-                        [0, "Notes"],
-                        [1, "PolyAT"],
-                        [2, "CC"],
-                        [3, "Prog"],
-                        [4, "ChAT"],
-                        [5, "PBend"],
-                        [6, "SysEx"],
+                        [1, "Notes"],
+                        [2, "Poly AT"],
+                        [3, "CC"],
+                        [4, "Program"],
+                        [5, "Ch AT"],
+                        [6, "Bend"],
+                        [7, "SysEx"],
                       ] as const
                     ).map(([bit, label]) => {
                       const checked = ((port.filterMask >> bit) & 1) === 1;
                       return (
-                        <label key={bit} className="flex items-center gap-1 text-[9px]">
+                        <label key={bit} className="flex items-center gap-1 py-1 text-[11px]">
                           <input
                             type="checkbox"
                             checked={checked}
@@ -236,9 +239,12 @@ export function MidiOptionsDialog({
               type="button"
               id="btn-save-input-handling"
               onClick={() => {
-                doc.setInputHandling(inputHandling);
+                if (!doc.setInputHandling(inputHandling)) {
+                  setStatus("Unable to save MIDI input settings.");
+                  return;
+                }
                 onDocumentMutated();
-                setStatus("Saved MIDI Input Handling & 3-State Thru.");
+                setStatus("Applied MIDI input and Thru settings.");
               }}
               className="notator-btn rounded border-notator-accent bg-notator-accent px-3 py-1 text-[10px] font-bold text-white"
             >
@@ -297,7 +303,16 @@ export function MidiOptionsDialog({
               type="button"
               id="btn-save-song-flags"
               onClick={() => {
-                doc.setSongFlags(flags);
+                const current = doc.songFlags();
+                if (
+                  current.hiRes1536 !== flags.hiRes1536 &&
+                  !doc.setHiRes1536(flags.hiRes1536)
+                ) {
+                  setStatus("This song is too long for high-resolution timing.");
+                  return;
+                }
+                // Preserve the Thru mode saved on the other tab.
+                doc.setSongFlags({ ...flags, sysexThru: current.sysexThru });
                 onDocumentMutated();
                 setStatus("Saved Song & Locate Chase Flags.");
               }}

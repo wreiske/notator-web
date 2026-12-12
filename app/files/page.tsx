@@ -1,385 +1,735 @@
 "use client";
 
-/**
- * File Manager — Drive-style interface for managing .SON files
- */
-
-import { useState, useEffect, useCallback } from "react";
-import { useAuth } from "@/lib/auth/AuthContext";
-import { LoginModal } from "@/components/auth/LoginModal";
-import {
-  listFiles,
-  uploadFileWithProgress,
-  deleteFile,
-  toggleFileShare,
-  type FileRecord,
-} from "@/lib/auth/api";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
+import { useEffect, useRef, useState } from "react";
+import { useAuth } from "@/lib/auth/AuthContext";
+import {
+  deleteFile,
+  communityDate,
+  deleteSong,
+  downloadUserFile,
+  getBilling,
+  listFiles,
+  listSongs,
+  openBilling,
+  refreshBilling,
+  siteLink,
+  setFileSharing,
+  uploadFileWithProgress,
+  type FileRecord,
+  type SongPublic,
+} from "@/lib/auth/api";
 import { MobileNav } from "@/components/ui/MobileNav";
+import { NativeDialog } from "@/components/ui/NativeDialog";
+import { LoginModal } from "@/components/auth/LoginModal";
+import { PublishModal } from "@/components/songs/PublishModal";
 import {
   UploadProgressOverlay,
   type UploadItem,
 } from "@/components/ui/UploadProgressOverlay";
 
-export default function FilesPage() {
-  const { isAuthenticated, isLoading } = useAuth();
-  const [files, setFiles] = useState<FileRecord[]>([]);
-  const [folders, setFolders] = useState<string[]>([]);
-  const [currentFolder, setCurrentFolder] = useState("/");
-  const [loading, setLoading] = useState(true);
-  const [uploading, setUploading] = useState(false);
-  const [uploadItems, setUploadItems] = useState<UploadItem[]>([]);
-  const [showLogin, setShowLogin] = useState(false);
-  const [dragOver, setDragOver] = useState(false);
-  const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
+const button =
+  "inline-flex items-center justify-center rounded-md border border-notator-border-bright bg-notator-surface px-3 py-2 text-sm font-medium hover:border-notator-accent disabled:opacity-50";
+const primary =
+  "inline-flex items-center justify-center rounded-md bg-notator-green px-4 py-2.5 text-sm font-semibold text-notator-bg-deep hover:brightness-110 disabled:opacity-50";
+const small =
+  "rounded px-2 py-1.5 text-sm text-notator-accent hover:bg-notator-surface-hover hover:text-white disabled:opacity-50";
+const input =
+  "w-full rounded border border-notator-border-bright bg-notator-bg px-3 py-2 text-sm";
+const MB = 1024 * 1024;
+const formatSize = (n: number | null) =>
+  !n
+    ? "0 MB"
+    : n < 1024
+      ? n + " B"
+      : n < MB
+        ? Math.ceil(n / 1024) + " KB"
+        : Number((n / MB).toFixed(2)) + " MB";
+const message = (err: unknown) =>
+  err instanceof Error ? err.message : "Please try again.";
+type Library = Awaited<ReturnType<typeof listFiles>>;
+type Plan = Awaited<ReturnType<typeof getBilling>>;
+type Songs = Awaited<ReturnType<typeof listSongs>>;
 
-  const loadFiles = useCallback(async () => {
-    setLoading(true);
-    try {
-      const data = await listFiles(currentFolder);
-      setFiles(data.files);
-      setFolders(data.folders);
-    } catch {
-      // Not logged in or error
-    } finally {
-      setLoading(false);
-    }
-  }, [currentFolder]);
+function LibraryView() {
+  const { user } = useAuth();
+  const [folder, setFolder] = useState("/");
+  const [page, setPage] = useState(1);
+  // Publish confirmation links and back/forward navigation also change tabs.
+  const tab = useSearchParams().get("tab") === "songs" ? "songs" : "files";
+  const setTab = (value: "files" | "songs") =>
+    window.history.replaceState(
+      null,
+      "",
+      value === "songs" ? "/files?tab=songs" : "/files",
+    );
+  const [view, setView] = useState<"list" | "grid">("list");
+  const [library, setLibrary] = useState<Library | null>(null);
+  const [songs, setSongs] = useState<Songs | null>(null);
+  const [billing, setBilling] = useState<Plan | null>(null);
+
+  const [publish, setPublish] = useState<FileRecord | SongPublic | null>(null);
+  const [share, setShare] = useState<{ url: string; name: string } | null>(
+    null,
+  );
+  const [copied, setCopied] = useState(false);
+  const [uploads, setUploads] = useState<UploadItem[]>([]);
+  const [working, setWorking] = useState(false);
+  const [drag, setDrag] = useState(false);
+  const [error, setError] = useState("");
+  const [refresh, setRefresh] = useState(0);
+  const [notice, setNotice] = useState("");
+  const [filter, setFilter] = useState("");
+  const chooser = useRef<HTMLInputElement>(null);
+  const reload = () => setRefresh((v) => v + 1);
+  const uploading = uploads.some(
+    (u) => u.status === "pending" || u.status === "uploading",
+  );
 
   useEffect(() => {
-    if (isAuthenticated) loadFiles();
-    else setLoading(false);
-  }, [isAuthenticated, loadFiles]);
+    if (!uploads.length || uploads.some((u) => u.status !== "done")) return;
+    const timer = window.setTimeout(() => setUploads([]), 5000);
+    return () => window.clearTimeout(timer);
+  }, [uploads]);
 
-  const handleUpload = async (fileList: FileList) => {
-    const files = Array.from(fileList);
-    const items: UploadItem[] = files.map((f) => ({
-      name: f.name,
-      progress: 0,
-      status: "pending" as const,
-    }));
-    setUploadItems(items);
-    setUploading(true);
-
-    for (let i = 0; i < files.length; i++) {
-      setUploadItems((prev) => {
-        const next = [...prev];
-        next[i] = { ...next[i], status: "uploading" };
-        return next;
-      });
-
-      try {
-        await uploadFileWithProgress(
-          files[i],
-          currentFolder,
-          (loaded, total) => {
-            const pct = Math.round((loaded / total) * 100);
-            setUploadItems((prev) => {
-              const next = [...prev];
-              next[i] = { ...next[i], progress: pct };
-              return next;
-            });
-          },
+  useEffect(() => {
+    let active = true;
+    async function load() {
+      const query = new URLSearchParams(window.location.search);
+      const returning = query.get("billing");
+      if (returning === "success" || returning === "return") {
+        await refreshBilling().catch(() => {});
+        if (!active) return;
+        window.history.replaceState(null, "", "/files");
+      }
+      const [files, posts, plan] = await Promise.all([
+        listFiles(folder),
+        listSongs({ mine: true, page, limit: 12 }),
+        getBilling().catch(() => null),
+      ]);
+      if (!active) return;
+      setLibrary(files);
+      setSongs(posts);
+      setBilling(plan);
+      if (page > Math.max(1, posts.pagination.totalPages))
+        setPage(Math.max(1, posts.pagination.totalPages));
+      if (returning === "success")
+        setNotice(
+          plan?.upgraded
+            ? "Your new storage is ready."
+            : "Waiting for Stripe confirmation. Refresh to check your storage.",
         );
-        setUploadItems((prev) => {
-          const next = [...prev];
-          next[i] = { ...next[i], status: "done", progress: 100 };
-          return next;
-        });
-      } catch (err) {
-        setUploadItems((prev) => {
-          const next = [...prev];
-          next[i] = {
-            ...next[i],
-            status: "error",
-            error: err instanceof Error ? err.message : "Upload failed",
-          };
-          return next;
-        });
-      }
     }
-
-    await loadFiles();
-    setUploading(false);
-  };
-
-  const handleDelete = async (fileId: string) => {
-    if (!confirm("Delete this file?")) return;
-    try {
-      await deleteFile(fileId);
-      await loadFiles();
-    } catch (err) {
-      console.error("Delete failed:", err);
-    }
-  };
-
-  const handleShare = async (fileId: string) => {
-    try {
-      const result = await toggleFileShare(fileId);
-      if (result.shareUrl) {
-        await navigator.clipboard.writeText(result.shareUrl);
-        alert(`Share link copied to clipboard!\n${result.shareUrl}`);
-      }
-      await loadFiles();
-    } catch (err) {
-      console.error("Share failed:", err);
-    }
-  };
-
-  const formatSize = (bytes: number | null) => {
-    if (!bytes) return "—";
-    if (bytes < 1024) return `${bytes} B`;
-    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-  };
-
-  const formatDate = (dateStr: string) =>
-    new Date(dateStr).toLocaleDateString("en-US", {
-      year: "numeric",
-      month: "short",
-      day: "numeric",
+    load().catch((err) => {
+      if (active) setError(message(err));
     });
+    return () => {
+      active = false;
+    };
+  }, [folder, page, refresh]);
 
-  // Require login
-  if (!isLoading && !isAuthenticated) {
-    return (
-      <div className="flex min-h-screen flex-col items-center justify-center bg-notator-bg-deep font-mono px-4">
-        <span className="text-5xl">📁</span>
-        <h1 className="mt-4 text-xl font-bold text-notator-text sm:text-2xl">
-          My Files
-        </h1>
-        <p className="mt-2 text-sm text-notator-text-muted">
-          Sign in to manage your .SON file collection
-        </p>
-        <button
-          onClick={() => setShowLogin(true)}
-          className="notator-btn mt-6 rounded border-notator-accent bg-notator-accent px-6 py-2.5 text-sm text-white hover:bg-notator-accent-hover"
-          id="files-login-btn"
-        >
-          Sign In
-        </button>
-        <LoginModal isOpen={showLogin} onClose={() => setShowLogin(false)} />
-      </div>
-    );
+  async function act(fn: () => Promise<void>) {
+    if (working) return;
+    setWorking(true);
+    setError("");
+    setNotice("");
+    try {
+      await fn();
+    } catch (err) {
+      setError(message(err));
+    } finally {
+      setWorking(false);
+    }
   }
-
-  return (
-    <div className="flex min-h-screen flex-col bg-notator-bg-deep font-mono">
-      {/* Header */}
-      <MobileNav onLoginClick={() => setShowLogin(true)} activePage="files" />
-
-      {/* Toolbar */}
-      <div className="border-b border-notator-border bg-notator-panel px-4 py-2 sm:px-6">
-        <div className="mx-auto flex max-w-6xl items-center gap-3">
-          {/* Folder breadcrumb */}
-          <div className="min-w-0 flex-1 truncate text-xs text-notator-text-dim sm:text-[10px]">
-            📂{" "}
-            {currentFolder === "/"
-              ? "Root"
-              : currentFolder.split("/").filter(Boolean).join(" / ")}
-          </div>
-
-          {/* View toggle */}
+  const storage = library?.storage;
+  async function upload(list: FileList) {
+    if (uploading || !list.length) return;
+    const batch = Array.from(list);
+    setTab("files");
+    setFilter("");
+    setError("");
+    setNotice("");
+    setUploads(
+      batch.map((file) => ({
+        name: file.name,
+        progress: 0,
+        status: "pending",
+      })),
+    );
+    let remaining = storage
+      ? Math.max(0, storage.limitBytes - storage.usedBytes)
+      : Infinity;
+    for (const [i, file] of batch.entries()) {
+      const change = (patch: Partial<UploadItem>) =>
+        setUploads((prev) =>
+          prev.map((item, n) => (i === n ? { ...item, ...patch } : item)),
+        );
+      try {
+        if (!/\.son$/i.test(file.name) || !file.size)
+          throw Error("Select a nonempty .SON file.");
+        if (file.size > 20 * MB)
+          throw Error("A single file must fit within 20 MB.");
+        if (file.size > remaining)
+          throw Error("Not enough storage. Free space or upgrade your plan.");
+        change({ status: "uploading" });
+        await uploadFileWithProgress(file, folder, (loaded, total) =>
+          change({ progress: Math.round((loaded * 100) / total) }),
+        );
+        remaining -= file.size;
+        change({ status: "done", progress: 100 });
+      } catch (err) {
+        change({ status: "error", error: message(err) });
+      }
+    }
+    reload();
+  }
+  const upgrade = () =>
+    act(async () => {
+      const { url } = await openBilling();
+      const target = new URL(url);
+      if (
+        target.protocol !== "https:" ||
+        !["checkout.stripe.com", "billing.stripe.com"].includes(target.hostname)
+      )
+        throw Error("Invalid billing link.");
+      window.location.assign(url);
+    });
+  const files = library?.files.filter((f) =>
+    f.filename.toLowerCase().includes(filter.trim().toLowerCase()),
+  );
+  const folders = [...new Set(["/", folder, ...(library?.folders ?? [])])];
+  const grid = view === "grid" && tab === "files";
+  const ready = library && songs;
+  const bar = storage
+    ? Math.min(100, (storage.usedBytes / storage.limitBytes) * 100)
+    : 0;
+  const showLink = (name: string, url: string) => {
+    setCopied(false);
+    setShare({ name, url });
+  };
+  const options = (file: FileRecord) => (
+    <div className="flex min-w-0 flex-wrap items-center gap-x-1">
+      <button className={small} onClick={() => setPublish(file)}>
+        Publish
+      </button>
+      {file.is_shared && file.share_token ? (
+        <>
           <button
-            onClick={() => setViewMode(viewMode === "grid" ? "list" : "grid")}
-            className="flex-shrink-0 rounded border border-notator-border px-3 py-2 text-xs text-notator-text-dim hover:border-notator-accent sm:px-2 sm:py-1 sm:text-[10px]"
+            className={small}
+            onClick={() =>
+              showLink(
+                file.filename,
+                siteLink(
+                  "/shared?token=" + encodeURIComponent(file.share_token!),
+                ),
+              )
+            }
           >
-            {viewMode === "grid" ? "☰ List" : "⊞ Grid"}
+            View link
           </button>
-
-          {/* Upload button */}
-          <label className="notator-btn flex-shrink-0 cursor-pointer rounded border-notator-accent bg-notator-accent px-3 py-2 text-xs text-white hover:bg-notator-accent-hover sm:px-3 sm:py-1 sm:text-[10px]">
-            {uploading ? "Uploading..." : "📤 Upload"}
-            <input
-              type="file"
-              accept=".son,.SON"
-              multiple
-              className="hidden"
-              onChange={(e) => e.target.files && handleUpload(e.target.files)}
-              disabled={uploading}
-              id="file-upload-input"
-            />
-          </label>
-        </div>
-      </div>
-
-      {/* Drop zone + file list */}
-      <main
-        className={`flex-1 px-4 py-4 sm:px-6 ${dragOver ? "ring-2 ring-inset ring-notator-accent/50" : ""}`}
-        onDragOver={(e) => {
-          e.preventDefault();
-          setDragOver(true);
-        }}
-        onDragLeave={() => setDragOver(false)}
-        onDrop={(e) => {
-          e.preventDefault();
-          setDragOver(false);
-          if (e.dataTransfer.files.length) handleUpload(e.dataTransfer.files);
-        }}
+          <button
+            disabled={working}
+            className={small}
+            onClick={() =>
+              act(async () => {
+                if (
+                  !confirm(
+                    "Revoke this file link? Anyone using it will lose access.",
+                  )
+                )
+                  return;
+                await setFileSharing(file.id, false);
+                setNotice("Link revoked.");
+                reload();
+              })
+            }
+          >
+            Revoke
+          </button>
+        </>
+      ) : (
+        <button
+          disabled={working}
+          className={small}
+          title="Anyone with the link can download this file"
+          onClick={() =>
+            act(async () => {
+              const res = await setFileSharing(file.id, true);
+              if (res.token)
+                showLink(
+                  file.filename,
+                  siteLink("/shared?token=" + encodeURIComponent(res.token)),
+                );
+              reload();
+            })
+          }
+        >
+          Create link
+        </button>
+      )}
+      <button
+        disabled={working}
+        className={small}
+        onClick={() =>
+          act(async () => {
+            const { buffer, filename } = await downloadUserFile(file.id);
+            const a = document.createElement("a");
+            a.href = URL.createObjectURL(new Blob([buffer]));
+            a.download = filename;
+            a.click();
+            window.setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+          })
+        }
       >
-        <div className="mx-auto max-w-6xl">
-          {loading ? (
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-6">
-              {Array.from({ length: 6 }).map((_, i) => (
-                <div
-                  key={i}
-                  className="h-28 animate-pulse rounded border border-notator-border bg-notator-surface"
-                />
-              ))}
-            </div>
-          ) : files.length === 0 ? (
-            <div className="py-20 text-center">
-              <span className="text-5xl">📂</span>
-              <h2 className="mt-4 text-lg font-bold text-notator-text">
-                No files yet
-              </h2>
-              <p className="mt-2 text-sm text-notator-text-muted">
-                Drag and drop .SON files here, or click Upload
-              </p>
-            </div>
-          ) : viewMode === "grid" ? (
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-6">
-              {files.map((file) => (
-                <div
-                  key={file.id}
-                  className="group rounded-lg border border-notator-border bg-notator-surface p-3 transition-all hover:border-notator-accent/50"
-                  id={`file-${file.id}`}
-                >
-                  <div className="mb-2 text-center text-3xl">🎵</div>
-                  <div className="truncate text-[11px] font-bold text-notator-text">
-                    {file.filename}
-                  </div>
-                  <div className="text-[9px] text-notator-text-dim">
-                    {formatSize(file.file_size)} · {formatDate(file.created_at)}
-                  </div>
-                  {file.is_shared ? (
-                    <div className="mt-1 text-[9px] text-notator-green">
-                      🔗 Shared
-                    </div>
-                  ) : null}
-                  {/* Actions — always visible on mobile, hover on desktop */}
-                  <div className="mt-2 flex gap-1 opacity-100 sm:opacity-0 sm:transition-opacity sm:group-hover:opacity-100">
-                    <Link
-                      href={`/player?file=${file.id}`}
-                      className="rounded bg-notator-accent/20 px-1.5 py-0.5 text-[9px] text-notator-accent hover:bg-notator-accent/30"
-                    >
-                      ▶ Play
-                    </Link>
-                    <button
-                      onClick={() => handleShare(file.id)}
-                      className="rounded bg-notator-surface-hover px-1.5 py-0.5 text-[9px] text-notator-text-dim hover:text-notator-text"
-                    >
-                      🔗
-                    </button>
-                    <button
-                      onClick={() => handleDelete(file.id)}
-                      className="rounded bg-notator-red/10 px-1.5 py-0.5 text-[9px] text-notator-red hover:bg-notator-red/20"
-                    >
-                      ✕
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <div className="overflow-x-auto rounded border border-notator-border">
-              <table className="w-full text-[11px]">
-                <thead>
-                  <tr className="border-b border-notator-border bg-notator-surface text-left text-[10px] font-bold uppercase tracking-wider text-notator-text-dim">
-                    <th className="px-3 py-2">Name</th>
-                    <th className="hidden px-3 py-2 sm:table-cell">Size</th>
-                    <th className="hidden px-3 py-2 sm:table-cell">Date</th>
-                    <th className="px-3 py-2">Status</th>
-                    <th className="px-3 py-2">Actions</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {files.map((file) => (
-                    <tr
-                      key={file.id}
-                      className="border-b border-notator-border last:border-0 hover:bg-notator-surface-hover"
-                    >
-                      <td className="px-3 py-2 text-notator-text">
-                        🎵 {file.filename}
-                      </td>
-                      <td className="hidden px-3 py-2 text-notator-text-dim sm:table-cell">
-                        {formatSize(file.file_size)}
-                      </td>
-                      <td className="hidden px-3 py-2 text-notator-text-dim sm:table-cell">
-                        {formatDate(file.created_at)}
-                      </td>
-                      <td className="px-3 py-2">
-                        {file.is_shared ? (
-                          <span className="text-notator-green">🔗 Shared</span>
-                        ) : (
-                          <span className="text-notator-text-dim">Private</span>
-                        )}
-                      </td>
-                      <td className="px-3 py-2">
-                        <div className="flex gap-2">
-                          <Link
-                            href={`/player?file=${file.id}`}
-                            className="text-notator-accent hover:underline"
-                          >
-                            Play
-                          </Link>
-                          <button
-                            onClick={() => handleShare(file.id)}
-                            className="text-notator-text-dim hover:text-notator-accent"
-                          >
-                            Share
-                          </button>
-                          <button
-                            onClick={() => handleDelete(file.id)}
-                            className="text-notator-red hover:underline"
-                          >
-                            Delete
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-
-          {/* Folder navigation */}
-          {folders.length > 1 && (
-            <div className="mt-6 border-t border-notator-border pt-4">
-              <h3 className="mb-2 text-[10px] font-bold uppercase tracking-widest text-notator-text-dim">
-                Folders
-              </h3>
-              <div className="flex flex-wrap gap-2">
-                {folders.map((folder) => (
-                  <button
-                    key={folder}
-                    onClick={() => setCurrentFolder(folder)}
-                    className={`rounded border px-3 py-1 text-[10px] transition-colors ${
-                      currentFolder === folder
-                        ? "border-notator-accent bg-notator-accent/10 text-notator-accent"
-                        : "border-notator-border text-notator-text-dim hover:border-notator-accent"
-                    }`}
-                  >
-                    📁 {folder === "/" ? "Root" : folder}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
+        Download
+      </button>
+      <button
+        disabled={working}
+        className={small + " text-notator-red"}
+        onClick={() =>
+          act(async () => {
+            if (
+              !confirm(
+                "Delete " +
+                  file.filename +
+                  " and revoke its file link? Any published songs stay available until removed separately.",
+              )
+            )
+              return;
+            await deleteFile(file.id);
+            reload();
+          })
+        }
+      >
+        Delete
+      </button>
+    </div>
+  );
+  return (
+    <main
+      className="mx-auto w-full max-w-5xl px-4 py-8 font-sans sm:px-6 sm:py-11"
+      onDragOver={(e) => {
+        e.preventDefault();
+        setDrag(true);
+      }}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null))
+          setDrag(false);
+      }}
+      onDrop={(e) => {
+        e.preventDefault();
+        setDrag(false);
+        void upload(e.dataTransfer.files);
+      }}
+    >
+      <header className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h1 className="text-3xl font-semibold tracking-tight">My Files</h1>
+          <Link
+            href={"/profile?id=" + user?.id}
+            className="mt-2 inline-block text-sm text-notator-accent hover:underline"
+          >
+            {user?.display_name} · Public profile ↗
+          </Link>
         </div>
-      </main>
+        <input
+          hidden
+          type="file"
+          multiple
+          ref={chooser}
+          id="file-upload-input"
+          accept=".son,.SON"
+          onChange={(e) => {
+            if (e.target.files) void upload(e.target.files);
+            e.currentTarget.value = "";
+          }}
+        />
+        <button
+          disabled={uploading || !library}
+          className={primary}
+          onClick={() => chooser.current?.click()}
+        >
+          {uploading ? "Uploading…" : "↑  Upload songs"}
+        </button>
+      </header>
+      {storage && (
+        <section
+          aria-label="Storage"
+          className="my-6 flex flex-wrap items-center gap-x-8 gap-y-4 rounded-lg border border-notator-border bg-notator-panel p-5"
+        >
+          <div className="min-w-[200px] flex-1">
+            <div className="mb-2.5 flex flex-wrap items-baseline justify-between gap-2 text-sm">
+              <b>{billing?.upgraded ? "Upgraded storage" : "Free storage"}</b>
+              <span className="font-mono text-xs text-notator-text-muted">
+                {formatSize(storage.usedBytes)} of{" "}
+                {formatSize(storage.limitBytes)}
+              </span>
+            </div>
+            <div
+              role="meter"
+              aria-label="Storage used"
+              aria-valuenow={bar}
+              aria-valuetext={formatSize(storage.usedBytes) + " used"}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              className="h-2 overflow-hidden rounded bg-notator-surface-hover"
+            >
+              <div
+                className={
+                  "h-full rounded " +
+                  (bar >= 90 ? "bg-notator-amber" : "bg-notator-cyan")
+                }
+                style={{ width: bar + "%" }}
+              />
+            </div>
+            <p className="mt-2 text-xs text-notator-text-dim">
+              {bar >= 100
+                ? "Storage full. Your files are safe. Free up space to upload more."
+                : "Publishing a library file uses no extra space."}
+            </p>
+          </div>
+          {billing?.available && (
+            <div>
+              <button className={button} disabled={working} onClick={upgrade}>
+                {billing.manage
+                  ? "Manage subscription ↗"
+                  : "Upgrade to " + formatSize(billing.upgradedBytes) + " ↗"}
+              </button>
+              {!billing.manage && (
+                <p className="mt-2 text-xs text-notator-text-dim">
+                  Review subscription pricing on Stripe.
+                </p>
+              )}
+            </div>
+          )}
+        </section>
+      )}
+      {error && (
+        <div role="alert" className="my-4 text-sm text-notator-red">
+          {error}{" "}
+          <button
+            className={small}
+            onClick={() => {
+              setError("");
+              reload();
+            }}
+          >
+            Retry
+          </button>
+        </div>
+      )}
+      {notice && (
+        <p role="status" className="mb-3 text-sm text-notator-green">
+          {notice}
+        </p>
+      )}
+      <div className="mb-4 flex flex-wrap items-center gap-2 border-b border-notator-border pb-3">
+        {(["files", "songs"] as const).map((value) => (
+          <button
+            key={value}
+            className="rounded-md px-3 py-2 text-sm font-medium text-notator-text-muted hover:bg-notator-surface aria-pressed:bg-notator-surface-active aria-pressed:text-notator-cyan"
+            aria-pressed={tab === value}
+            onClick={() => setTab(value)}
+          >
+            {value === "files" ? "Library" : "My songs"}{" "}
+            {value === "files"
+              ? library?.files.length
+              : songs?.pagination.total}
+          </button>
+        ))}
+        {tab === "files" && (
+          <>
+            <div className="ml-auto flex items-center gap-2">
+              {folders.length > 1 && (
+                <select
+                  value={folder}
+                  aria-label="Folder"
+                  className={button}
+                  onChange={(e) => {
+                    setFolder(e.target.value);
+                    setFilter("");
+                  }}
+                >
+                  {folders.map((f) => (
+                    <option key={f}>{f}</option>
+                  ))}
+                </select>
+              )}
+              <input
+                type="search"
+                aria-label="Filter files"
+                placeholder="Find a file"
+                className={input + " max-w-44"}
+                value={filter}
+                onChange={(e) => setFilter(e.target.value)}
+              />
+              <button
+                className={button}
+                onClick={() => setView(grid ? "list" : "grid")}
+              >
+                {grid ? "List" : "Grid"}
+              </button>
+            </div>
+          </>
+        )}
+      </div>
+      {!ready ? (
+        !error && <p role="status">Loading your music…</p>
+      ) : tab === "files" ? (
+        <>
+          <button
+            disabled={uploading}
+            onClick={() => chooser.current?.click()}
+            className={
+              "mb-4 w-full rounded-lg border border-dashed px-5 text-sm text-notator-text-muted hover:border-notator-accent " +
+              (drag
+                ? "border-notator-green bg-notator-surface-active "
+                : "border-notator-border-bright ") +
+              (library.files.length ? "py-4" : "py-16")
+            }
+          >
+            <span className="font-semibold text-notator-accent">
+              Choose .SON files
+            </span>{" "}
+            or drop them here
+            {!library.files.length && (
+              <span className="mt-2 block text-xs">
+                Uploads start private. Share by link or publish to the community
+                when ready.
+              </span>
+            )}
+          </button>
+          {files?.length === 0 && filter && <p>No matching files.</p>}
+          <div
+            className={
+              grid
+                ? "grid gap-3 sm:grid-cols-2 lg:grid-cols-3"
+                : "divide-y divide-notator-border"
+            }
+          >
+            {files?.map((file) => (
+              <article
+                key={file.id}
+                id={"file-" + file.id}
+                className={
+                  grid
+                    ? "flex flex-col justify-between gap-4 rounded-lg border border-notator-border bg-notator-panel p-4"
+                    : "flex flex-wrap items-center justify-between gap-3 py-4"
+                }
+              >
+                <div className="min-w-0">
+                  <Link
+                    href={"/player?file=" + file.id}
+                    className="font-mono text-sm font-semibold wrap-anywhere hover:text-notator-cyan"
+                  >
+                    <span className="mr-2 text-notator-green">▶</span>
+                    {file.filename}
+                  </Link>
+                  <p className="mt-1 text-xs text-notator-text-dim">
+                    {file.is_shared ? "Link active" : "No file link"} ·{" "}
+                    {formatSize(file.file_size)} ·{" "}
+                    {communityDate(file.created_at)}
+                  </p>
+                </div>
+                {options(file)}
+              </article>
+            ))}
+          </div>
+        </>
+      ) : (
+        <>
+          <p className="mb-4 text-sm text-notator-text-muted">
+            Manage public and private songs here. File links in your library are
+            managed separately.
+          </p>
+          {!songs.songs.length && (
+            <button className={button} onClick={() => setTab("files")}>
+              Choose a library file to publish
+            </button>
+          )}
+          {songs.songs.map((song) => (
+            <article
+              key={song.id}
+              className="flex flex-wrap items-center justify-between gap-3 border-b border-notator-border py-4"
+            >
+              <div>
+                <Link
+                  href={"/player?song=" + song.id}
+                  className="font-semibold wrap-anywhere hover:text-notator-accent"
+                >
+                  ▶ {song.title}
+                </Link>
+                <p className="mt-1 text-xs text-notator-text-muted">
+                  {song.is_public ? "Public" : "Only me"} ·{" "}
+                  {formatSize(song.file_size)} · {song.play_count}{" "}
+                  {song.play_count === 1 ? "play" : "plays"}
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center">
+                {!!song.is_public && (
+                  <Link className={small} href={"/community?song=" + song.id}>
+                    Public page ↗
+                  </Link>
+                )}
+                <button className={small} onClick={() => setPublish(song)}>
+                  Edit &amp; visibility
+                </button>
+                <button
+                  className={small + " text-notator-red"}
+                  disabled={working}
+                  onClick={() =>
+                    act(async () => {
+                      if (
+                        !confirm(
+                          "Delete " +
+                            song.title +
+                            " and its comments permanently? Any separate library file stays available.",
+                        )
+                      )
+                        return;
+                      await deleteSong(song.id);
+                      reload();
+                    })
+                  }
+                >
+                  Delete
+                </button>
+              </div>
+            </article>
+          ))}
+          {songs.pagination.totalPages > 1 && (
+            <div className="mt-4 flex justify-center gap-3">
+              <button
+                disabled={page === 1}
+                className={button}
+                onClick={() => setPage(page - 1)}
+              >
+                Previous
+              </button>
+              <button
+                disabled={page >= songs.pagination.totalPages}
+                className={button}
+                onClick={() => setPage(page + 1)}
+              >
+                Next
+              </button>
+            </div>
+          )}
+        </>
+      )}
 
-      {/* Footer */}
-      <footer className="border-t border-notator-border py-4 text-center text-xs text-notator-text-dim">
-        <p>Drag &amp; drop .SON files to upload · 10MB max per file</p>
-      </footer>
+      {publish && (
+        <PublishModal
+          isOpen
+          onClose={() => setPublish(null)}
+          songFileName={
+            "filename" in publish ? publish.filename : publish.title
+          }
+          fileId={"filename" in publish ? publish.id : undefined}
+          existing={"title" in publish ? publish : undefined}
+          onPublished={reload}
+        />
+      )}
+      {share && (
+        <NativeDialog
+          open
+          onClose={() => setShare(null)}
+          title="File link"
+          id="file-link"
+          widthClass="w-[440px]"
+          bodyClassName="p-5"
+        >
+          <p className="mb-3 text-sm wrap-anywhere">
+            Anyone with this link can download {share.name}. Revoke it from your
+            library at any time.
+          </p>
+          <input
+            className={input}
+            readOnly
+            aria-label="File link"
+            onFocus={(e) => e.target.select()}
+            value={share.url}
+          />
+          <button
+            className={primary + " mt-3"}
+            onClick={async () => {
+              try {
+                await navigator.clipboard.writeText(share.url);
+                setCopied(true);
+              } catch {
+                setError("Select and copy the link manually.");
+              }
+            }}
+          >
+            {copied ? "Copied" : "Copy link"}
+          </button>
+        </NativeDialog>
+      )}
+      <UploadProgressOverlay items={uploads} onClose={() => setUploads([])} />
+    </main>
+  );
+}
 
-      <LoginModal isOpen={showLogin} onClose={() => setShowLogin(false)} />
-      <UploadProgressOverlay
-        items={uploadItems}
-        onClose={() => setUploadItems([])}
-      />
+export default function FilesPage() {
+  const { user, isLoading } = useAuth();
+  const [login, setLogin] = useState(false);
+  return (
+    <div className="min-h-dvh bg-notator-bg-deep">
+      <MobileNav activePage="files" onLoginClick={() => setLogin(true)} />
+      {user ? (
+        <LibraryView key={user.id} />
+      ) : isLoading ? (
+        <p className="p-12 text-center">Loading…</p>
+      ) : (
+        <main className="mx-auto max-w-xl px-6 py-20 text-center font-sans">
+          <svg
+            aria-hidden="true"
+            width="100"
+            height="74"
+            viewBox="0 0 100 74"
+            fill="none"
+            className="mx-auto mb-6"
+          >
+            <path
+              d="M9 62V11h29l8 8h45v43z"
+              fill="#213764"
+              stroke="#88afff"
+              strokeWidth="2"
+            />
+            <path
+              d="M3 26h94l-6 38H9z"
+              fill="#18243a"
+              stroke="#88afff"
+              strokeWidth="2"
+            />
+            <path
+              d="M24 47h9m4-6h12m7 11h6m4-7h10"
+              stroke="#60dfb2"
+              strokeWidth="5"
+            />
+          </svg>
+          <h1 className="text-4xl font-semibold tracking-tight">
+            Your song library
+          </h1>
+          <p className="mx-auto mt-4 max-w-sm leading-relaxed text-notator-text-muted">
+            Get <strong className="text-notator-green">20 MB free</strong> for
+            your .SON files. Keep recordings private, send a link to a friend or
+            share your setup with the community.
+          </p>
+          <button
+            className={primary + " mt-7 px-6"}
+            id="files-login-btn"
+            onClick={() => setLogin(true)}
+          >
+            Continue with email
+          </button>
+          <p className="mt-3 text-sm text-notator-text-dim">
+            We’ll email you a one-time code. No password needed.
+          </p>
+        </main>
+      )}
+      <LoginModal isOpen={login} onClose={() => setLogin(false)} />
     </div>
   );
 }

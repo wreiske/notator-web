@@ -1,62 +1,49 @@
-/**
- * Email sending via Mailgun HTTP API
- *
- * Uses the Mailgun REST API (no SDK needed) for edge compatibility.
- */
-
 import type { Env } from "./types";
+import { OTP_MINUTES } from "./auth";
 
-const OTP_EMAIL_HTML = (code: string) => `
-<div style="font-family: 'Courier New', monospace; max-width: 480px; margin: 0 auto; background: #080828; color: #e8ecff; padding: 32px; border: 2px solid #4466cc;">
-  <div style="text-align: center; margin-bottom: 24px;">
-    <span style="font-size: 32px;">🎹</span>
-    <h1 style="color: #4488ff; margin: 8px 0 0; font-size: 20px;">Notator Online</h1>
-  </div>
-  <p style="color: #a0b0dd; font-size: 14px;">Your verification code is:</p>
-  <div style="text-align: center; margin: 24px 0;">
-    <span style="font-size: 36px; font-weight: bold; letter-spacing: 8px; color: #4488ff; background: #0e1647; padding: 12px 24px; border: 1px solid #2a3f99; display: inline-block;">${code}</span>
-  </div>
-  <p style="color: #6678aa; font-size: 12px; text-align: center;">This code expires in 5 minutes.</p>
-  <hr style="border: none; border-top: 1px solid #2a3f99; margin: 24px 0;" />
-  <p style="color: #6678aa; font-size: 11px; text-align: center;">
-    The Atari ST Sequencer Community — <a href="https://notator.online" style="color: #4488ff;">notator.online</a>
-  </p>
-</div>
-`;
+export function mailConfigured(env: Env) {
+  return (
+    !!env.MAILGUN_API_KEY?.trim() &&
+    /^[a-z0-9.-]+\.[a-z]{2,}$/i.test(env.MAILGUN_DOMAIN ?? "")
+  );
+}
 
 export async function sendOtpEmail(
   email: string,
   code: string,
   env: Env,
 ): Promise<void> {
+  if (!mailConfigured(env)) throw new Error("Email service unavailable");
   const domain = env.MAILGUN_DOMAIN;
-  const apiKey = env.MAILGUN_API_KEY;
-
-  if (!domain || !apiKey) {
-    throw new Error(
-      "Mailgun configuration missing (MAILGUN_DOMAIN, MAILGUN_API_KEY)",
-    );
-  }
-
   const form = new FormData();
-  form.append("from", `Notator Online <noreply@${domain}>`);
-  form.append("to", email);
-  form.append("subject", `Your Notator login code: ${code}`);
-  form.append("html", OTP_EMAIL_HTML(code));
-
+  form.set("from", `Notator Online <noreply@${domain}>`);
+  form.set("to", email);
+  form.set("subject", "Your Notator sign-in code");
+  form.set(
+    "text",
+    `Your Notator sign-in code is ${code}. It expires in ${OTP_MINUTES} minutes. Do not share this code. If you didn't request it, ignore this email.`,
+  );
+  form.set(
+    "html",
+    `
+    <div style="font:16px/1.5 system-ui,sans-serif;max-width:440px;margin:auto;color:#13213a;padding:24px">
+      <h1 style="font-size:20px;margin:0">Notator Online</h1>
+      <p>Use this code to sign in to Notator.</p>
+      <p style="background:#edf3ff;color:#183e92;padding:18px;font:700 32px monospace;letter-spacing:6px;text-align:center">${code}</p>
+      <p>Your code expires in ${OTP_MINUTES} minutes. Do not share it with anyone.</p>
+      <p style="color:#52637b;font-size:14px">If you didn't request this code, you can ignore this email.</p>
+    </div>`,
+  );
   const response = await fetch(
     `https://api.mailgun.net/v3/${domain}/messages`,
     {
       method: "POST",
-      headers: {
-        Authorization: `Basic ${btoa(`api:${apiKey}`)}`,
-      },
+      headers: { Authorization: `Basic ${btoa(`api:${env.MAILGUN_API_KEY}`)}` },
+      redirect: "error",
+      signal: AbortSignal.timeout(10_000),
       body: form,
     },
   );
-
-  if (!response.ok) {
-    const text = await response.text();
-    throw new Error(`Mailgun API error: ${response.status} ${text}`);
-  }
+  await response.body?.cancel();
+  if (!response.ok) throw new Error("Email delivery failed");
 }

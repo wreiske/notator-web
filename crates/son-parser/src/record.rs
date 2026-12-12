@@ -1153,6 +1153,21 @@ impl StepInputState {
         adv
     }
 
+    /// The next insertion point, including pending rests. The stored cursor
+    /// stays on the last inserted note until the following chord begins.
+    pub fn next_step_tick(&self) -> u32 {
+        let start = if self.cursor_tick == 0 {
+            TICK_ORIGIN
+        } else if self.suppress_next_advance {
+            self.cursor_tick
+        } else {
+            self.cursor_tick.saturating_add(step_advance(
+                self.prev_gate_len, self.display_grid, self.hi_res_1536,
+            ))
+        };
+        start.saturating_add_signed(self.pending_rest_ticks).min(MAX_EVENT_TICK)
+    }
+
     /// Process a live MIDI NoteOn/NoteOff in Step Input mode (`C:0x1d32c`, `C:0x1fc0e`).
     /// Returns `Some(inserted_raw_tick)` when a note pair was inserted into `slot`.
     pub fn on_midi_event(
@@ -1176,20 +1191,9 @@ impl StepInputState {
 
         self.held_chord_count = self.held_chord_count.saturating_add(1);
         if self.held_chord_count == 1 {
-            let adv = if self.suppress_next_advance {
-                self.suppress_next_advance = false;
-                0
-            } else {
-                step_advance(self.prev_gate_len, self.display_grid, self.hi_res_1536)
-            };
+            self.cursor_tick = self.next_step_tick();
+            self.suppress_next_advance = false;
             self.prev_gate_len = self.gate_len;
-            if self.cursor_tick != 0 {
-                let next = self.cursor_tick as i64 + adv as i64 + self.pending_rest_ticks as i64;
-                self.cursor_tick = next.clamp(0, MAX_EVENT_TICK as i64) as u32;
-            } else {
-                let next = TICK_ORIGIN as i64 + self.pending_rest_ticks as i64;
-                self.cursor_tick = next.clamp(0, MAX_EVENT_TICK as i64) as u32;
-            }
             self.pending_rest_ticks = 0;
         }
 

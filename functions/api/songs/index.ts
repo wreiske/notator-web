@@ -1,242 +1,119 @@
-/**
- * Song API endpoints
- *
- * GET  /api/songs         — list public songs (pagination, sort, filter)
- * POST /api/songs         — publish a song (auth required, JSON + file upload)
- */
-
 import { generateId } from "../../lib/auth";
-import type {
-  Env,
-  UserRecord,
-  SongRecord,
-  PublishSongBody,
-} from "../../lib/types";
-import { jsonResponse, errorResponse } from "../../lib/types";
+import { SONG_SELECT, songMetadata } from "../../lib/songs";
+import { librarySource, readUpload, uploadSon, type StorageSource } from "../../lib/storage";
+import { errorResponse, jsonResponse, type Env, type UserRecord } from "../../lib/types";
 
-const MAX_SONG_FILE_SIZE = 10 * 1024 * 1024; // 10MB
-const ALLOWED_EXTENSIONS = [".son"];
-
-function sanitizeFilename(name: string): string {
-  return name.replace(/["\r\n\x00-\x1f]/g, "_");
+function positiveInteger(value: string | null, fallback: number, max: number) {
+  const n = Number(value);
+  return Number.isSafeInteger(n) && n > 0 ? Math.min(n, max) : fallback;
 }
 
-function escapeLike(str: string): string {
-  return str.replace(/%/g, "\\%").replace(/_/g, "\\_");
-}
-
-// ─── GET /api/songs ───
-
-export const onRequestGet: PagesFunction<Env> = async (context) => {
-  const { env, request } = context;
-  const url = new URL(request.url);
-
-  const page = Math.max(1, parseInt(url.searchParams.get("page") || "1"));
-  const limit = Math.min(
-    50,
-    Math.max(1, parseInt(url.searchParams.get("limit") || "20")),
-  );
-  const sort = url.searchParams.get("sort") || "newest";
-  const tag = url.searchParams.get("tag");
-  const search = url.searchParams.get("q");
-  const offset = (page - 1) * limit;
-
-  // Use explicit column list to avoid leaking internal fields like r2_key
-  let query = `
-    SELECT s.id, s.user_id, s.title, s.description, s.year, s.tags,
-      s.file_size, s.is_public, s.version, s.play_count, s.created_at, s.updated_at,
-      u.display_name as author_name,
-      u.avatar_url as author_avatar,
-      COALESCE(AVG(r.score), 0) as avg_rating,
-      COUNT(DISTINCT r.user_id) as rating_count,
-      COUNT(DISTINCT l.user_id) as like_count
-    FROM songs s
-    LEFT JOIN users u ON s.user_id = u.id
-    LEFT JOIN ratings r ON s.id = r.song_id
-    LEFT JOIN likes l ON s.id = l.song_id
-    WHERE s.is_public = 1
-  `;
-  const params: unknown[] = [];
-
+export const onRequestGet: PagesFunction<Env> = async ({ env, request, data }) => {
+  const query = new URL(request.url).searchParams;
+  const page = positiveInteger(query.get("page"), 1, 1_000_000);
+  const limit = positiveInteger(query.get("limit"), 20, 50);
+  const tag = query.get("tag")?.trim();
+  const search = query.get("q")?.trim();
+  const params: string[] = [];
+  let where = "WHERE s.is_public = 1";
+  if (query.get("mine") === "1") {
+    const user = data.user as UserRecord | null;
+    if (!user) return errorResponse("Authentication required", 401);
+    where = "WHERE s.user_id = ?";
+    params.push(user.id);
+  }
   if (tag) {
-    query += " AND s.tags LIKE ?";
-    params.push(`%${escapeLike(tag)}%`);
-  }
-
-  if (search) {
-    const safeSearch = escapeLike(search);
-    query += " AND (s.title LIKE ? OR s.description LIKE ?)";
-    params.push(`%${safeSearch}%`, `%${safeSearch}%`);
-  }
-
-  query += " GROUP BY s.id";
-
-  // Sorting — use allowlist to prevent injection
-  switch (sort) {
-    case "top-rated":
-      query += " ORDER BY avg_rating DESC, s.created_at DESC";
-      break;
-    case "most-liked":
-      query += " ORDER BY like_count DESC, s.created_at DESC";
-      break;
-    case "most-played":
-      query += " ORDER BY s.play_count DESC, s.created_at DESC";
-      break;
-    default: // newest
-      query += " ORDER BY s.created_at DESC";
-  }
-
-  query += " LIMIT ? OFFSET ?";
-  params.push(limit, offset);
-
-  const { results } = await env.DB.prepare(query)
-    .bind(...params)
-    .all();
-
-  // Get total count
-  let countQuery = "SELECT COUNT(*) as total FROM songs WHERE is_public = 1";
-  const countParams: unknown[] = [];
-  if (tag) {
-    countQuery += " AND tags LIKE ?";
-    countParams.push(`%${escapeLike(tag)}%`);
+    where += ` AND EXISTS (SELECT 1 FROM json_each(
+      CASE WHEN json_valid(s.tags) THEN s.tags ELSE '[]' END
+    ) WHERE lower(value) = lower(?))`;
+    params.push(tag);
   }
   if (search) {
-    const safeSearch = escapeLike(search);
-    countQuery += " AND (title LIKE ? OR description LIKE ?)";
-    countParams.push(`%${safeSearch}%`, `%${safeSearch}%`);
+    if (search.length > 256) return errorResponse("Search must be up to 256 characters");
+    // Literal substring match, including '%' and '_' in artist or hardware names.
+    where += ` AND instr(lower(s.title || ' ' || COALESCE(s.description, '') || ' ' ||
+      COALESCE(s.year, '') || ' ' || COALESCE(s.hardware, '') || ' ' ||
+      COALESCE(s.tags, '') || ' ' || COALESCE(u.display_name, '')), lower(?)) > 0`;
+    params.push(search);
   }
 
-  const countResult = await env.DB.prepare(countQuery)
-    .bind(...countParams)
-    .first<{ total: number }>();
-
+  let order = "s.created_at DESC, s.id DESC";
+  switch (query.get("sort")) {
+    case "top-rated": order = "avg_rating DESC, " + order; break;
+    case "most-liked": order = "like_count DESC, " + order; break;
+    case "most-played": order = "s.play_count DESC, " + order; break;
+  }
+  const [list, count] = await env.DB.batch<Record<string, unknown>>([
+    env.DB.prepare(`${SONG_SELECT} ${where} ORDER BY ${order} LIMIT ? OFFSET ?`)
+      .bind(...params, limit, (page - 1) * limit),
+    env.DB.prepare(`SELECT COUNT(*) AS total FROM songs s
+      LEFT JOIN users u ON u.id = s.user_id ${where}`).bind(...params),
+  ]);
+  const total = Number(count.results[0].total);
   return jsonResponse({
-    songs: results,
-    pagination: {
-      page,
-      limit,
-      total: countResult?.total || 0,
-      totalPages: Math.ceil((countResult?.total || 0) / limit),
-    },
+    songs: list.results,
+    pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
   });
 };
 
-// ─── POST /api/songs ───
-
-export const onRequestPost: PagesFunction<Env> = async (context) => {
-  const { env, request } = context;
-  const user = context.data.user as UserRecord | null;
-
-  if (!user) {
-    return errorResponse("Authentication required", 401);
+export const onRequestPost: PagesFunction<Env> = async ({ env, request, data }) => {
+  const user = data.user as UserRecord | null;
+  if (!user) return errorResponse("Authentication required", 401);
+  const form = await readUpload(request);
+  if (form instanceof Response) return form;
+  const file = form.get("file");
+  const fileId = form.get("fileId");
+  if ((file === null) === (fileId === null)) {
+    return errorResponse("Provide either a .SON file or a library file ID");
   }
-
-  // Expect multipart/form-data with "file" and "metadata" fields
-  const contentType = request.headers.get("Content-Type") || "";
-  if (!contentType.includes("multipart/form-data")) {
-    return errorResponse("Expected multipart/form-data", 400);
+  const json = form.get("metadata");
+  if (typeof json !== "string" || json.length > 32 * 1024) {
+    return errorResponse("Missing or oversized song metadata");
   }
-
-  const formData = await request.formData();
-  const file = formData.get("file") as File | null;
-  const metadataStr = formData.get("metadata") as string | null;
-
-  if (!file) {
-    return errorResponse("A .SON file is required", 400);
-  }
-
-  // Validate file size
-  if (file.size > MAX_SONG_FILE_SIZE) {
-    return errorResponse("File size must be under 10MB", 400);
-  }
-
-  // Validate file extension
-  const ext = file.name.toLowerCase().slice(file.name.lastIndexOf("."));
-  if (!ALLOWED_EXTENSIONS.includes(ext)) {
-    return errorResponse("Only .SON files are accepted", 400);
-  }
-
-  let metadata: PublishSongBody;
+  let input: unknown;
   try {
-    metadata = metadataStr ? JSON.parse(metadataStr) : {};
+    input = JSON.parse(json);
   } catch {
-    return errorResponse("Invalid metadata JSON", 400);
+    return errorResponse("Invalid metadata JSON");
+  }
+  const fields = songMetadata(input);
+  if (fields instanceof Response) return fields;
+
+  const id = generateId();
+  const parent = fields.parent_song_id ?? null;
+  if (parent && !await env.DB.prepare("SELECT 1 FROM songs WHERE id = ? AND user_id = ?")
+    .bind(parent, user.id).first()) {
+    return errorResponse("Parent song not found", 404);
+  }
+  // Re-check both references in the INSERT. Concurrent deletion of either
+  // source must fail cleanly, without reattaching an unreferenced R2 key.
+  const create = (source: StorageSource) => env.DB.prepare(`
+    INSERT INTO songs (id, user_id, title, description, year, tags, hardware,
+      r2_key, file_size, is_public, version, parent_song_id)
+    SELECT ?, src.user_id, ?, ?, ?, ?, ?, src.r2_key, src.file_size, ?,
+      COALESCE(parent.version + 1, 1), parent.id
+    FROM (${source.sql}) src
+    LEFT JOIN songs parent ON parent.id = ? AND parent.user_id = src.user_id
+    WHERE ? IS NULL OR parent.id IS NOT NULL
+  `).bind(
+    id, fields.title, fields.description ?? null, fields.year ?? null,
+    fields.tags ?? null, fields.hardware ?? null, fields.is_public ?? 1,
+    ...source.values, parent, parent,
+  );
+
+  if (fileId !== null) {
+    if (typeof fileId !== "string" || !fileId || fileId.length > 128) {
+      return errorResponse("Invalid library file ID");
+    }
+    const source = await librarySource(env, user.id, fileId);
+    if (source instanceof Response) return source;
+    const result = await create(source).run();
+    if (!result.meta.changes) return errorResponse("Source no longer available", 404);
+  } else {
+    const error = await uploadSon(env, user.id, file, `songs/${user.id}/${id}.son`, create);
+    if (error) return error;
   }
 
-  if (!metadata.title?.trim()) {
-    return errorResponse("Song title is required", 400);
-  }
-
-  if (metadata.title.trim().length > 100) {
-    return errorResponse("Song title must be under 100 characters", 400);
-  }
-
-  if (metadata.description && metadata.description.length > 1000) {
-    return errorResponse("Description must be under 1000 characters", 400);
-  }
-
-  if (metadata.year && !/^\d{4}$/.test(metadata.year)) {
-    return errorResponse("Year must be a 4-digit number", 400);
-  }
-
-  if (
-    metadata.tags &&
-    (!Array.isArray(metadata.tags) || metadata.tags.length > 10)
-  ) {
-    return errorResponse("Tags must be an array of up to 10 items", 400);
-  }
-
-  // Upload file to R2
-  const songId = generateId();
-  const safeName = sanitizeFilename(file.name);
-  const r2Key = `songs/${user.id}/${songId}/${safeName}`;
-
-  await env.R2.put(r2Key, file.stream(), {
-    httpMetadata: { contentType: "application/octet-stream" },
-    customMetadata: { originalName: safeName, userId: user.id },
-  });
-
-  // Determine version
-  let version = 1;
-  if (metadata.parentSongId) {
-    const parent = await env.DB.prepare(
-      "SELECT version FROM songs WHERE id = ? AND user_id = ?",
-    )
-      .bind(metadata.parentSongId, user.id)
-      .first<{ version: number }>();
-    if (parent) version = parent.version + 1;
-  }
-
-  // Sanitize tags
-  const sanitizedTags = metadata.tags
-    ? JSON.stringify(metadata.tags.map((t) => String(t).trim().slice(0, 30)))
-    : null;
-
-  // Insert song record
-  await env.DB.prepare(
-    `INSERT INTO songs (id, user_id, title, description, year, tags, r2_key, file_size, is_public, version, parent_song_id)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-  )
-    .bind(
-      songId,
-      user.id,
-      metadata.title.trim().slice(0, 100),
-      metadata.description?.trim().slice(0, 1000) || null,
-      metadata.year || null,
-      sanitizedTags,
-      r2Key,
-      file.size,
-      metadata.isPublic !== false ? 1 : 0,
-      version,
-      metadata.parentSongId || null,
-    )
-    .run();
-
-  const song = await env.DB.prepare(
-    "SELECT id, user_id, title, description, year, tags, file_size, is_public, version, parent_song_id, play_count, created_at, updated_at FROM songs WHERE id = ?",
-  )
-    .bind(songId)
-    .first<SongRecord>();
-
+  const song = await env.DB.prepare(`${SONG_SELECT} WHERE s.id = ?`).bind(id).first();
   return jsonResponse({ song }, 201);
 };

@@ -275,6 +275,29 @@ fn load_setup_selective_copy_and_sysex_bulk_dump() {
 }
 
 #[test]
+fn song_view_preserves_sysex_device_id_marker_byte_and_zero_checksum() {
+    let mut img = SonImage::parse(&read_demo("AUTOLOAD.SON")).unwrap();
+    let slot = track_slot(1, 0);
+    img.create_track(slot);
+    let packets = [
+        vec![0xf0, 0x41, 0x02, 0x42, 0x12, 0x40, 0x01, 0x00, 0x3f, 0x00, 0xf7],
+        vec![0xf0, 0x00, 0x00, 0x0e, 0x01, 0x00, 0x00, 0xf7],
+        vec![0xf0, 0x7d, 0x00, 0xf7],
+    ];
+    img.track_mut(slot).unwrap().events = packets
+        .iter()
+        .map(|bytes| pack_sysex_event(TICK_ORIGIN, bytes).unwrap())
+        .collect();
+    let song = son_parser::view::build_song_data(&img);
+    let events = &song.patterns[1].tracks[0].events;
+    assert_eq!(events.len(), packets.len());
+    for (event, packet) in events.iter().zip(packets) {
+        let son_parser::types::TrackEvent::SysEx(sysex) = event else { panic!("expected SysEx") };
+        assert_eq!(sysex.data, packet);
+    }
+}
+
+#[test]
 fn loop10_corpus_rmg_hyper_zero_diff_and_v1_load_setup_gating() {
     // 1. Verify v1 Slot 7 (`src_body[0xFF] == 1`) gating in `load_setup_from` (`C:0x17e1a`).
     let raw = read_demo("AUTOLOAD.SON");

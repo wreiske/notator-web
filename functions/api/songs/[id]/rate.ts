@@ -1,59 +1,23 @@
-/**
- * Rating API
- *
- * POST /api/songs/:id/rate — submit or update rating 1-5 (auth required)
- */
+import { readJson } from "../../../lib/storage";
+import { errorResponse, jsonResponse, type Env, type UserRecord } from "../../../lib/types";
 
-import type { Env, UserRecord } from "../../../lib/types";
-import { jsonResponse, errorResponse } from "../../../lib/types";
-
-export const onRequestPost: PagesFunction<Env> = async (context) => {
-  const { env, params, request } = context;
-  const user = context.data.user as UserRecord | null;
-  const songId = params.id as string;
-
-  if (!user) {
-    return errorResponse("Authentication required", 401);
-  }
-
-  const body = (await request.json()) as { score?: number };
+export const onRequestPost: PagesFunction<Env> = async ({ env, params, request, data }) => {
+  const user = data.user as UserRecord | null;
+  if (!user) return errorResponse("Authentication required", 401);
+  const body = await readJson(request);
+  if (body instanceof Response) return body;
   const score = body.score;
-
-  if (!score || !Number.isInteger(score) || score < 1 || score > 5) {
-    return errorResponse("Score must be an integer between 1 and 5", 400);
+  if (typeof score !== "number" || !Number.isInteger(score) || score < 1 || score > 5) {
+    return errorResponse("Score must be an integer between 1 and 5");
   }
-
-  // Upsert rating
-  const existing = await env.DB.prepare(
-    "SELECT 1 FROM ratings WHERE song_id = ? AND user_id = ?",
-  )
-    .bind(songId, user.id)
-    .first();
-
-  if (existing) {
-    await env.DB.prepare(
-      "UPDATE ratings SET score = ? WHERE song_id = ? AND user_id = ?",
-    )
-      .bind(score, songId, user.id)
-      .run();
-  } else {
-    await env.DB.prepare(
-      "INSERT INTO ratings (song_id, user_id, score) VALUES (?, ?, ?)",
-    )
-      .bind(songId, user.id, score)
-      .run();
-  }
-
-  // Get updated average
-  const avg = await env.DB.prepare(
-    "SELECT AVG(score) as avg_rating, COUNT(*) as count FROM ratings WHERE song_id = ?",
-  )
-    .bind(songId)
-    .first<{ avg_rating: number; count: number }>();
-
-  return jsonResponse({
-    userRating: score,
-    avgRating: Math.round((avg?.avg_rating || 0) * 10) / 10,
-    ratingCount: avg?.count || 0,
-  });
+  const [update, summary] = await env.DB.batch<{ avgRating: number; ratingCount: number }>([
+    env.DB.prepare(`INSERT INTO ratings (song_id, user_id, score)
+      SELECT id, ?, ? FROM songs WHERE id = ? AND is_public = 1
+      ON CONFLICT(song_id, user_id) DO UPDATE SET score = excluded.score`)
+      .bind(user.id, score, params.id),
+    env.DB.prepare(`SELECT ROUND(AVG(score), 1) AS avgRating, COUNT(*) AS ratingCount
+      FROM ratings WHERE song_id = ?`).bind(params.id),
+  ]);
+  if (!update.meta.changes) return errorResponse("Song not found", 404);
+  return jsonResponse({ userRating: score, ...summary.results[0] });
 };

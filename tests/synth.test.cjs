@@ -1,0 +1,214 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const vm = require("node:vm");
+require("./register.cjs");
+const { SynthFallback } = require("../lib/midi/synth-fallback.ts");
+
+// Exercise the actual vendored player's async decode and envelope pooling
+// against a controllable clock, without requiring speakers or the CDN.
+const playerScript = fs.readFileSync(require.resolve("../public/webaudiofont/WebAudioFontPlayer.js"), "utf8");
+
+function param() {
+  return {
+    events: [],
+    setValueAtTime(...args) { this.events.push(["set", ...args]); },
+    setTargetAtTime(...args) { this.events.push(["target", ...args]); },
+    cancelScheduledValues(t) { this.events = this.events.filter(e => e[2] < t); },
+    linearRampToValueAtTime() {},
+    exponentialRampToValueAtTime() {},
+  };
+}
+
+function fixture(t) {
+  const zone = () => ({ keyRangeLow: 0, keyRangeHigh: 127, originalPitch: 6000,
+    coarseTune: 0, fineTune: 0, loopStart: 1, loopEnd: 100, sampleRate: 44100,
+    buffer: { duration: 1 } });
+  const piano = { zones: [zone()] };
+  const other = { zones: [zone()] };
+  const kit = { zones: [zone()] };
+  const sources = [], decodes = [], requests = [];
+  const globals = {
+    atob,
+    _tone_0000_FluidR3_GM_sf2_file: piano,
+    _tone_0010_FluidR3_GM_sf2_file: other,
+    _drum_36_0_SBLive_sf2: kit,
+    _drum_38_0_SBLive_sf2: kit,
+    _drum_42_0_SBLive_sf2: kit,
+    _drum_44_0_SBLive_sf2: kit,
+    _drum_46_0_SBLive_sf2: kit,
+  };
+  vm.runInNewContext(playerScript, globals);
+  class Context {
+    currentTime = 1;
+    state = "suspended";
+    resume() { this.state = "running"; }
+    close() { this.state = "closed"; }
+    createGain() { return { gain: param(), connect() {} }; }
+    createStereoPanner() { return { pan: param(), connect() {} }; }
+    createBuffer() {}
+    decodeAudioData() {
+      return new Promise(resolve => decodes.push(() => resolve({ duration: 1 })));
+    }
+    createBufferSource() {
+      const node = {
+        detune: param(), playbackRate: param(), connect() {}, disconnect() {},
+        start(time) { this.startTime = time; }, stop(time) { this.stopTime = time; },
+      };
+      sources.push(node);
+      return node;
+    }
+    createOscillator() { return Object.assign(this.createBufferSource(), { frequency: param() }); }
+  }
+  global.AudioContext = global.OfflineAudioContext = Context;
+  global.window = globals;
+  global.document = {
+    createElement() { return {}; },
+    head: { appendChild(script) { requests.push(script.src); script.onerror(); } },
+  };
+  const synth = new SynthFallback();
+  t.after(() => {
+    synth.destroy();
+    delete global.AudioContext;
+    delete global.OfflineAudioContext;
+    delete global.window;
+    delete global.document;
+  });
+  return { synth, piano, other, kit, sources, decodes, requests };
+}
+
+test("preloading before init waits for a single decode and never replays late notes", async t => {
+  const { synth, piano, sources, decodes } = fixture(t);
+  delete piano.zones[0].buffer;
+  piano.zones[0].file = "AQID";
+  const preload = Promise.all([synth.preloadForSong([0]), synth.preloadForSong([0])]);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(decodes.length, 1);
+  assert.equal(synth.getAudioContext(), null);
+  await synth.init();
+  synth.noteOn(0, 60, 90, 1.02);
+  synth.noteOff(0, 60, 1.08);
+  assert.equal(sources[0].type, "triangle");
+  assert.equal(sources[0].startTime, 1.02);
+  assert.equal(sources[0].stopTime, 1.08 + 0.065);
+  decodes[0]();
+  await preload;
+  assert.equal(sources.length, 1);
+  synth.noteOn(0, 60, 90, 1.1);
+  assert.equal(sources[1].buffer, piano.zones[0].buffer);
+});
+
+test("mapped drum hits survive one-tick gates and closed hats damp only their own kit", async t => {
+  const { synth, sources } = fixture(t);
+  synth.setDrumChannels(new Set([8, 9]));
+  await synth.preloadForSong([], [38, 42, 44, 46]);
+  await synth.init();
+  synth.noteOn(8, 38, 127, 1.01, 1);
+  const tail = sources[0].stopTime;
+  synth.noteOff(8, 38, 1.015, 1);
+  assert.equal(sources[0].stopTime, tail);
+  synth.noteOn(8, 46, 110, 1.02, 2);
+  synth.noteOn(9, 46, 110, 1.03, 3);
+  synth.noteOn(8, 46, 0, 1.035, 2);
+  synth.noteOn(8, 42, 100, 1.05, 4);
+  assert.equal(sources[1].stopTime, 1.05 + 0.065);
+  assert.ok(sources[2].stopTime > 1.5);
+  synth.noteOn(9, 44, 110, 1.08, 5);
+  assert.equal(sources[2].stopTime, 1.08 + 0.065);
+  assert.equal(sources[0].stopTime, tail);
+  synth.getAudioContext().currentTime = 1.1;
+  synth.silenceTrack(1);
+  assert.equal(sources[0].stopTime, 1.1 + 0.012);
+});
+
+test("overlapping key strikes release independently with sustain and pitch bend", async t => {
+  const { synth, sources } = fixture(t);
+  await synth.init();
+  await synth.preloadForSong([0]);
+  synth.noteOn(0, 60, 100, 1.01);
+  synth.controlChange(0, 64, 127, 1.02);
+  synth.pitchWheel(0, 4096, 1.03);
+  synth.noteOn(0, 60, 80, 1.04);
+  synth.noteOff(0, 60, 1.05);
+  synth.controlChange(0, 64, 0, 1.06);
+  assert.deepEqual(sources[0].detune.events, [["set", 100, 1.03]]);
+  assert.deepEqual(sources[1].detune.events, [["set", 100, 1.04]]);
+  assert.equal(sources[0].stopTime, 1.06 + 0.065);
+  assert.ok(sources[1].stopTime > 2);
+  synth.noteOn(0, 60, 0, 1.1);
+  assert.equal(sources[1].stopTime, 1.1 + 0.065);
+  const ctx = synth.getAudioContext();
+  ctx.currentTime = 1.2;
+  synth.noteOn(0, 60, 80);
+  assert.equal(synth.player.envelopes.length, 2, "reuse ended envelopes");
+});
+
+test("panic silences queued samples, release tails and clicks and discards future controls", async t => {
+  const { synth, piano, other, kit, sources } = fixture(t);
+  await synth.preloadForSong([0, 1], [36]);
+  await synth.init();
+  const ctx = synth.getAudioContext();
+  ctx.state = "suspended";
+  await synth.init();
+  assert.equal(ctx.state, "running");
+  synth.programChange(0, 1, 1.1);
+  synth.controlChange(0, 7, 0, 1.11);
+  synth.controlChange(0, 10, 127, 1.11);
+  synth.pitchWheel(0, 8191, 1.11);
+  synth.noteOn(0, 64, 100, 1.12);
+  synth.noteOff(0, 64, 1.13);
+  synth.noteOn(9, 36, 100, 1.15);
+  synth.playClick(true, 1.15);
+  synth.noteOn(0, 60, 100);
+  assert.equal(sources[0].buffer, other.zones[0].buffer);
+  assert.equal(sources[1].buffer, kit.zones[0].buffer);
+  assert.equal(sources[3].buffer, piano.zones[0].buffer);
+  synth.panic();
+  assert.deepEqual(sources.map(s => s.stopTime), [1, 1, 1, 1]);
+  assert.deepEqual(synth.channelGains[0].gain.events, [["set", 100 / 127, 1]]);
+  assert.deepEqual(synth.channelPanners[0].pan.events, [["set", 0, 1]]);
+  ctx.currentTime = 1.2;
+  synth.noteOn(0, 64, 100);
+  assert.equal(sources[4].buffer, piano.zones[0].buffer);
+  assert.deepEqual(sources[4].detune.events, []);
+});
+
+test("a failed sound download keeps time without retrying on each note", async t => {
+  const { synth, requests, sources } = fixture(t);
+  t.mock.method(console, "warn", () => {});
+  await synth.init();
+  await synth.preloadForSong([2]);
+  synth.programChange(0, 2);
+  synth.noteOn(0, 60, 100, 1.02);
+  synth.noteOn(0, 72, 100, 1.04);
+  assert.equal(requests.length, 1);
+  assert.deepEqual(sources.map(s => s.startTime), [1.02, 1.04]);
+  synth.panic();
+  assert.deepEqual(sources.map(s => s.stopTime), [1, 1]);
+});
+
+test("mute cancels scheduled strikes and sustain on only the intended slot", async t => {
+  const { synth, sources } = fixture(t);
+  await synth.init();
+  await synth.preloadForSong([0]);
+  synth.noteOn(0, 60, 100); // keyboard preview
+  synth.noteOn(0, 60, 100, 1, 2);
+  synth.noteOn(0, 60, 100, 1, 3);
+  synth.controlChange(0, 64, 127);
+  synth.noteOff(0, 60, 1.01, 3);
+  synth.controlChange(0, 64, 0, 1.02);
+  assert.equal(sources[2].stopTime, 1.02 + 0.065);
+  synth.noteOn(0, 60, 100, 1.12, 3);
+  synth.noteOff(0, 60, 1.14, 3);
+  synth.noteOn(0, 61, 100, 1.16, 3);
+  synth.playClick(false, 1.15);
+  synth.getAudioContext().currentTime = 1.015;
+  synth.silenceTrack(3);
+  assert.ok(sources[0].stopTime > 2 && sources[1].stopTime > 2);
+  assert.equal(sources[2].stopTime, 1.015 + 0.012);
+  assert.equal(sources[3].stopTime, 1.015);
+  assert.equal(sources[4].stopTime, 1.015);
+  assert.ok(sources[5].stopTime > 1.15);
+  synth.cancelClicks();
+  assert.equal(sources[5].stopTime, 1.015);
+});

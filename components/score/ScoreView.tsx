@@ -1,6 +1,14 @@
 "use client";
 
-import { useMemo, useRef, useEffect, useState, type MouseEvent } from "react";
+import {
+  useMemo,
+  useRef,
+  useEffect,
+  useLayoutEffect,
+  useState,
+  type MouseEvent,
+  type ReactElement,
+} from "react";
 import type {
   PrintPageLayout,
   SignatureChange,
@@ -81,6 +89,19 @@ interface ScoreViewProps {
   onDeleteNote?: (tick: number, pitch: number, trackSlot: number) => void;
   onPlaceSymbol?: (tick: number, trackSlot: number, tool: ScoreTool) => void;
   onDeleteSymbol?: (symbolIndex: number, trackSlot: number) => void;
+}
+
+// Score ticks are always normalized to 192 per quarter note. Bucket the
+// sounding overlay separately from the static engraving so seeking and
+// playback only visit noteheads in the current beat.
+const TICKS_PER_QUARTER = 192;
+interface Highlight {
+  start: number;
+  end: number;
+  x: number;
+  y: number;
+  shape: ReactElement;
+  id: string;
 }
 
 const STEP_PX = 4.5; // Half-space (distance between adjacent line and space)
@@ -695,28 +716,18 @@ export function ScoreView({
     return pages;
   }, [pageMode, engravedTracks, printLayout]);
 
-  if (engravedTracks.length === 0) {
-    return (
-      <div
-        className="flex h-36 items-center justify-center font-mono text-xs"
-        style={{ background: pal.bg, color: pal.muted }}
-      >
-        Select or create a track to view musical notation
-      </div>
-    );
-  }
+  // The full editor supplies fresh callbacks on every frame. Let click
+  // handlers read the most recently committed callbacks without invalidating
+  // the entire SVG whenever the playhead moves.
+  const actions = useRef({ onDeleteNote, onDeleteSymbol, onAuditionNote });
+  useLayoutEffect(() => {
+    actions.current = { onDeleteNote, onDeleteSymbol, onAuditionNote };
+  }, [onDeleteNote, onDeleteSymbol, onAuditionNote]);
 
-  const svgBody = (
-    <>
-        {/* Background fill (included in exported SVG!) */}
-        <rect
-          x="0"
-          y="0"
-          width={totalSvgWidth}
-          height={totalSvgHeight}
-          fill={pal.bg}
-        />
-
+  const { notation, highlights } = useMemo(() => {
+    const highlights = new Map<number, Highlight[]>();
+    const notation = (
+      <g>
         {/* Render each engraved track */}
         {trackLayouts.map((layout, tIdx) => {
           const { score, staffTopOffsets } = layout;
@@ -1178,64 +1189,10 @@ export function ScoreView({
                                       (chord.stemDir === 1 ? 8.5 : -8.5);
                                   const hy = sBottomY - head.staffPos * STEP_PX;
                                   const isSel = selectedNoteId === head.id;
-                                  const isSounding =
-                                    isPlaying &&
-                                    currentTick >= head.playStartTick &&
-                                    currentTick < head.playEndTick;
-                                  const headColor = isSounding
-                                    ? pal.playhead
-                                    : isSel
-                                      ? pal.accent
-                                      : pal.ink;
                                   const sc = head.miniature ? 0.72 : 1;
-
-                                  return (
-                                    <g
-                                      key={head.id}
-                                      data-sounding={isSounding ? "true" : undefined}
-                                      onClick={(ev) => {
-                                        if (
-                                          isInsertNoteTool ||
-                                          isInsertSymTool
-                                        ) {
-                                          return;
-                                        }
-                                        ev.stopPropagation();
-                                        if (
-                                          activeTool === "erase" &&
-                                          onDeleteNote
-                                        ) {
-                                          const targetTick =
-                                            head.isLoopRepeat &&
-                                            score.loopTicks &&
-                                            score.loopTicks > 0
-                                              ? chord.absTick % score.loopTicks
-                                              : chord.absTick;
-                                          onDeleteNote(
-                                            targetTick,
-                                            head.pitch,
-                                            score.trackSlot,
-                                          );
-                                          return;
-                                        }
-                                        setSelectedNoteId(head.id);
-                                        onAuditionNote?.(
-                                          head.pitch,
-                                          head.velocity,
-                                        );
-                                      }}
-                                    >
-                                      {/* Live sounding highlight halo */}
-                                      {isSounding && (
-                                        <circle
-                                          cx={hx}
-                                          cy={hy}
-                                          r={7.5}
-                                          fill={pal.playhead}
-                                          opacity={0.28}
-                                          pointerEvents="none"
-                                        />
-                                      )}
+                                  const headColor = "currentColor";
+                                  const shape = (
+                                    <>
                                       {/* Accidental (supports double-sharp, double-flat & courtesy parens) */}
                                       {head.accidental && (
                                         <AccidentalGlyph
@@ -1360,7 +1317,61 @@ export function ScoreView({
                                           fill={headColor}
                                         />
                                       )}
+                                    </>
+                                  );
+                                  const highlight: Highlight = {
+                                    start: head.playStartTick,
+                                    end: head.playEndTick,
+                                    x: hx,
+                                    y: hy,
+                                    shape,
+                                    id: head.id,
+                                  };
+                                  const first = Math.floor(highlight.start / TICKS_PER_QUARTER);
+                                  for (let beat = first; beat * TICKS_PER_QUARTER < highlight.end; beat++) {
+                                    const bucket = highlights.get(beat);
+                                    if (bucket) bucket.push(highlight);
+                                    else highlights.set(beat, [highlight]);
+                                  }
 
+                                  return (
+                                    <g
+                                      key={head.id}
+                                      color={isSel ? pal.accent : pal.ink}
+                                      onClick={(ev) => {
+                                        const { onDeleteNote, onAuditionNote } = actions.current;
+                                        if (
+                                          isInsertNoteTool ||
+                                          isInsertSymTool
+                                        ) {
+                                          return;
+                                        }
+                                        ev.stopPropagation();
+                                        if (
+                                          activeTool === "erase" &&
+                                          onDeleteNote
+                                        ) {
+                                          const targetTick =
+                                            head.isLoopRepeat &&
+                                            score.loopTicks &&
+                                            score.loopTicks > 0
+                                              ? chord.absTick % score.loopTicks
+                                              : chord.absTick;
+                                          onDeleteNote(
+                                            targetTick,
+                                            head.pitch,
+                                            score.trackSlot,
+                                          );
+                                          return;
+                                        }
+                                        setSelectedNoteId(head.id);
+                                        onAuditionNote?.(
+                                          head.pitch,
+                                          head.velocity,
+                                        );
+                                      }}
+                                    >
+                                      {shape}
                                       {/* Curved Bezier Tie to next chord / barline */}
                                       {head.tiedToNext && (
                                         <path
@@ -1482,6 +1493,7 @@ export function ScoreView({
                         const sx = mx + sym.xInMeasure + (sym.xOffsetPx ?? 0);
                         const syOff = sym.yOffsetPx ?? 0;
                         const clickSym = (ev: MouseEvent) => {
+                          const { onDeleteSymbol } = actions.current;
                           if (activeTool === "erase" && onDeleteSymbol) {
                             ev.stopPropagation();
                             onDeleteSymbol(sym.index, score.trackSlot);
@@ -1634,6 +1646,7 @@ export function ScoreView({
                   TRACK_LABEL_W + endM.x + sym.endXInEndMeasure,
                 );
                 const clickSym = (ev: MouseEvent) => {
+                  const { onDeleteSymbol } = actions.current;
                   if (activeTool === "erase" && onDeleteSymbol) {
                     ev.stopPropagation();
                     onDeleteSymbol(sym.index, score.trackSlot);
@@ -1737,6 +1750,56 @@ export function ScoreView({
             </g>
           );
         })}
+      </g>
+    );
+    return { notation, highlights };
+  }, [
+    trackLayouts,
+    pal,
+    printLayout,
+    selectedNoteId,
+    activeTool,
+    isInsertNoteTool,
+    isInsertSymTool,
+  ]);
+
+  if (engravedTracks.length === 0) {
+    return (
+      <div
+        className="flex h-36 items-center justify-center font-mono text-xs"
+        style={{ background: pal.bg, color: pal.muted }}
+      >
+        Select or create a track to view musical notation
+      </div>
+    );
+  }
+
+  const svgBody = (
+    <>
+        {/* Background fill (included in exported SVG!) */}
+        <rect
+          x="0"
+          y="0"
+          width={totalSvgWidth}
+          height={totalSvgHeight}
+          fill={pal.bg}
+        />
+
+        {notation}
+
+        {/* Keep the hit targets on the engraved notes, even during playback. */}
+        {isPlaying && (
+          <g pointerEvents="none" color={pal.playhead}>
+            {highlights.get(Math.floor(currentTick / TICKS_PER_QUARTER))?.map(
+              (h) => currentTick >= h.start && currentTick < h.end && (
+                <g key={h.id} data-sounding="true">
+                  <circle cx={h.x} cy={h.y} r={7.5} fill={pal.playhead} opacity={0.28} />
+                  {h.shape}
+                </g>
+              ),
+            )}
+          </g>
+        )}
 
         {/* Interactive Ghost Note Preview when inserting */}
         {hoverGhost && (isInsertNoteTool || isInsertSymTool) && (

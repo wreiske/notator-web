@@ -5,7 +5,9 @@
  * PATCH /api/users/:id — update own profile (auth required)
  */
 
-import type { Env, UserRecord, UpdateProfileBody } from "../../lib/types";
+import { readJson } from "../../lib/storage";
+import { SONG_SELECT } from "../../lib/songs";
+import type { Env, UserRecord } from "../../lib/types";
 import { jsonResponse, errorResponse } from "../../lib/types";
 
 // ─── GET /api/users/:id ───
@@ -27,16 +29,9 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
   // Get user's public songs
   const { results: songs } = await env.DB.prepare(
     `
-    SELECT s.*,
-      COALESCE(AVG(r.score), 0) as avg_rating,
-      COUNT(DISTINCT r.user_id) as rating_count,
-      COUNT(DISTINCT l.user_id) as like_count
-    FROM songs s
-    LEFT JOIN ratings r ON s.id = r.song_id
-    LEFT JOIN likes l ON s.id = l.song_id
+    ${SONG_SELECT}
     WHERE s.user_id = ? AND s.is_public = 1
-    GROUP BY s.id
-    ORDER BY s.created_at DESC
+    ORDER BY s.created_at DESC, s.id DESC LIMIT 100
   `,
   )
     .bind(userId)
@@ -75,7 +70,17 @@ export const onRequestPatch: PagesFunction<Env> = async (context) => {
     return errorResponse("Not authorized", 403);
   }
 
-  const body = (await request.json()) as UpdateProfileBody;
+  const body = await readJson(request);
+  if (body instanceof Response) return body;
+  if (
+    !body ||
+    typeof body !== "object" ||
+    (body.display_name !== undefined &&
+      typeof body.display_name !== "string") ||
+    (body.bio !== undefined && typeof body.bio !== "string")
+  ) {
+    return errorResponse("Invalid profile details");
+  }
   const updates: string[] = [];
   const values: unknown[] = [];
 

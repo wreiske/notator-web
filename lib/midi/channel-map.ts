@@ -1,0 +1,92 @@
+import type { ChannelConfig } from "@/lib/son-parser/types";
+import type { ChannelSuggestion } from "./auto-map";
+
+/** Ch. 10 carries percussion on a GM device. The internal synth keeps each
+ * source separate so that its volume, pan and sustain stay independent. */
+export const GM_KIT = 9;
+
+export interface ChannelMap {
+  config: ChannelConfig;
+  drums: ReadonlySet<number>;
+  overrides: ReadonlySet<number>;
+  manual: ReadonlySet<number>;
+}
+
+export function songMap(config: ChannelConfig): ChannelMap {
+  return {
+    config,
+    drums: new Set([GM_KIT]),
+    overrides: new Set(),
+    manual: new Set(),
+  };
+}
+
+/** Programs, volumes and pans are always indexed by the unmodified source.
+ * Only the MIDI output and export use the destination channel array. */
+export function routeChannels(
+  map: ChannelMap,
+  suggestions: ChannelSuggestion[],
+): ChannelMap {
+  const channels = Array.from({ length: 16 }, (_, i) => i);
+  for (const ch of map.drums) channels[ch] = GM_KIT;
+  if (!map.drums.has(GM_KIT)) {
+    // A melodic part on channel 10 can take a kit's old channel. With no
+    // kits, look for an unused channel instead of merging melodic voices.
+    const free = channels.findIndex((_, i) => i !== GM_KIT && map.drums.has(i));
+    const spare =
+      free >= 0
+        ? free
+        : suggestions.findIndex(
+            (s, i) =>
+              i !== GM_KIT &&
+              !s.used &&
+              !s.hasProgramChange &&
+              !map.overrides.has(i),
+          );
+    if (spare >= 0) {
+      channels[GM_KIT] = spare;
+      channels[spare] = GM_KIT;
+    }
+  }
+  return { ...map, config: { ...map.config, channels } };
+}
+
+export function setSound(
+  map: ChannelMap,
+  ch: number,
+  sound: number | "kit" | "original",
+  original: ChannelConfig,
+  manualChoice = true,
+): ChannelMap {
+  const programs = [...map.config.programs];
+  const drums = new Set(map.drums);
+  const overrides = new Set(map.overrides);
+  const manual = new Set(map.manual);
+  if (sound === "kit" || (sound === "original" && ch === GM_KIT)) drums.add(ch);
+  else drums.delete(ch);
+  if (sound === "original") {
+    programs[ch] = original.programs[ch];
+    overrides.delete(ch);
+    manual.delete(ch);
+  } else {
+    if (sound !== "kit") programs[ch] = sound;
+    overrides.add(ch);
+    if (manualChoice) manual.add(ch);
+  }
+  return { config: { ...map.config, programs }, drums, overrides, manual };
+}
+
+export function autoMap(
+  map: ChannelMap,
+  suggestions: ChannelSuggestion[],
+  original: ChannelConfig,
+): ChannelMap {
+  let draft = map;
+  for (const [ch, s] of suggestions.entries()) {
+    if (map.manual.has(ch)) continue;
+    if (s.drum || s.program !== null) {
+      draft = setSound(draft, ch, s.drum ? "kit" : s.program!, original, false);
+    }
+  }
+  return routeChannels(draft, suggestions);
+}

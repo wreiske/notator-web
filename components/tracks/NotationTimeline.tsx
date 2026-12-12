@@ -7,6 +7,7 @@ import type {
   TrackScoreMetadata,
 } from "@/lib/son-parser/types";
 import { extractRawNotes, type StaffMode } from "@/lib/score/engraver";
+import { formatNotatorPos, signatureAtTick } from "@/lib/notator/format";
 import { ScoreView, type ScoreTheme } from "@/components/score/ScoreView";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
 
@@ -49,6 +50,7 @@ export function NotationTimeline({
   tracks,
   signatures,
   ticksPerMeasure,
+  ticksPerBeat,
   totalTicks,
   currentTick,
   selectedTrackIndex,
@@ -69,6 +71,18 @@ export function NotationTimeline({
   const containerRef = useRef<HTMLDivElement>(null);
 
   const selectedTrack = tracks[selectedTrackIndex] ?? tracks[0] ?? null;
+  // ScoreView caches the engraving by input identity. Keep those inputs
+  // stable while only the live pattern position changes.
+  const scoreTracks = useMemo(
+    () => (selectedTrack ? [selectedTrack] : []),
+    [selectedTrack],
+  );
+  const scoreOptions = useMemo(
+    () => ({ staffMode, displayQuantize, keyFifths: null, fileTickScale, arrangeTranspose }),
+    [staffMode, displayQuantize, fileTickScale, arrangeTranspose],
+  );
+  const matrixTicks = Math.max(1, totalTicks || ticksPerMeasure || 768);
+  const cursorTick = Math.max(0, Math.min(matrixTicks, currentTick));
 
   // Matrix canvas notes (only computed when Matrix tab is active)
   const { notes, minNote, maxNote } = useMemo(() => {
@@ -117,13 +131,12 @@ export function NotationTimeline({
 
     const dpr = window.devicePixelRatio || 1;
     const width = container.clientWidth;
-    const height = MATRIX_HEIGHT;
+    const height = container.clientHeight;
+    if (width <= PADDING_X * 2 || height <= PADDING_Y * 2) return;
 
-    if (canvas.width !== width * dpr || canvas.height !== height * dpr) {
-      canvas.width = width * dpr;
-      canvas.height = height * dpr;
-      canvas.style.width = `${width}px`;
-      canvas.style.height = `${height}px`;
+    if (canvas.width !== Math.round(width * dpr) || canvas.height !== Math.round(height * dpr)) {
+      canvas.width = Math.round(width * dpr);
+      canvas.height = Math.round(height * dpr);
     }
 
     const ctx = canvas.getContext("2d");
@@ -137,28 +150,33 @@ export function NotationTimeline({
 
     const drawWidth = width - PADDING_X * 2;
     const drawHeight = height - PADDING_Y * 2;
-    const safeTotalTicks = Math.max(totalTicks, ticksPerMeasure);
-
-    const tickToX = (t: number) => PADDING_X + (t / safeTotalTicks) * drawWidth;
+    const tickToX = (t: number) => PADDING_X + (t / matrixTicks) * drawWidth;
     const noteRange = Math.max(12, maxNote - minNote);
     const noteToY = (n: number) =>
       PADDING_Y + (1 - (n - minNote) / noteRange) * drawHeight;
 
-    const totalBars = Math.ceil(safeTotalTicks / ticksPerMeasure);
-    const labelStep = Math.max(1, Math.ceil(totalBars / 16));
-    ctx.font = "9px 'IBM Plex Mono', monospace";
-    for (let bar = 0; bar <= totalBars; bar++) {
-      const x = tickToX(bar * ticksPerMeasure);
-      ctx.strokeStyle = "rgba(68, 102, 204, 0.25)";
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.moveTo(x, PADDING_Y);
-      ctx.lineTo(x, height - PADDING_Y);
-      ctx.stroke();
-
-      if (bar < totalBars && bar % labelStep === 0) {
-        ctx.fillStyle = "#6678aa";
-        ctx.fillText(String(bar + 1), x + 2, 10);
+    // Skip sub-pixel barlines on long arrangements and realign on meter changes.
+    const meters = signatures?.length
+      ? signatures
+      : [{ tick: 0, bar: 0, barTicks: ticksPerMeasure }];
+    let nextLabelX = 0;
+    ctx.font = "10px 'IBM Plex Mono', monospace";
+    ctx.strokeStyle = "rgba(110, 144, 241, 0.3)";
+    ctx.fillStyle = "#a0b0dd";
+    for (const [index, meter] of meters.entries()) {
+      const end = Math.min(matrixTicks, meters[index + 1]?.tick ?? matrixTicks);
+      const barTicks = Math.max(1, meter.barTicks || 768);
+      const step = Math.max(1, Math.ceil((matrixTicks * 6) / (drawWidth * barTicks)));
+      for (let bar = 0; meter.tick + bar * barTicks < end; bar += step) {
+        const x = Math.round(tickToX(meter.tick + bar * barTicks)) + 0.5;
+        ctx.beginPath();
+        ctx.moveTo(x, PADDING_Y);
+        ctx.lineTo(x, height - PADDING_Y);
+        ctx.stroke();
+        if (x >= nextLabelX && x + 20 < width) {
+          ctx.fillText(String(meter.bar + bar + 1), x + 2, 10);
+          nextLabelX = x + 40;
+        }
       }
     }
 
@@ -181,67 +199,91 @@ export function NotationTimeline({
       ctx.fillRect(x, y, w, noteH + 1);
     }
 
-    const playX = tickToX(currentTick);
-    ctx.strokeStyle = "#ff5566";
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(playX, 0);
-    ctx.lineTo(playX, height);
-    ctx.stroke();
     ctx.restore();
   }, [
     notes,
     minNote,
     maxNote,
-    totalTicks,
+    matrixTicks,
+    signatures,
     ticksPerMeasure,
-    currentTick,
     selectedTrackIndex,
   ]);
 
   useEffect(() => {
-    if (viewMode === "matrix") drawMatrix();
-  }, [drawMatrix, viewMode]);
-
-  useEffect(() => {
-    if (viewMode !== "matrix") return;
-    const onResize = () => drawMatrix();
-    window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
+    const container = containerRef.current;
+    if (viewMode !== "matrix" || !container) return;
+    const observer = new ResizeObserver(drawMatrix);
+    observer.observe(container);
+    return () => observer.disconnect();
   }, [drawMatrix, viewMode]);
 
   const handleMatrixClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
     if (!onSeek || !canvasRef.current) return;
     const rect = canvasRef.current.getBoundingClientRect();
     const clickX = e.clientX - rect.left;
-    const drawWidth = rect.width - PADDING_X * 2;
+    const drawWidth = Math.max(1, rect.width - PADDING_X * 2);
     const fraction = Math.max(0, Math.min(1, (clickX - PADDING_X) / drawWidth));
-    onSeek(Math.floor(fraction * Math.max(totalTicks, ticksPerMeasure)));
+    onSeek(Math.floor(fraction * matrixTicks));
+  };
+
+  const handleMatrixKey = (e: React.KeyboardEvent<HTMLCanvasElement>) => {
+    if (!onSeek) return;
+    const meter = signatureAtTick(signatures, cursorTick);
+    const bar = signatures?.length ? meter.barTicks : ticksPerMeasure || 768;
+    const beat = signatures?.length ? bar / Math.max(1, meter.numerator) : ticksPerBeat || 192;
+    let next: number;
+    switch (e.key) {
+      case "ArrowLeft":
+      case "ArrowDown":
+        next = cursorTick - (e.shiftKey ? bar : beat);
+        break;
+      case "ArrowRight":
+      case "ArrowUp":
+        next = cursorTick + (e.shiftKey ? bar : beat);
+        break;
+      case "Home":
+        next = 0;
+        break;
+      case "End":
+        next = matrixTicks;
+        break;
+      default:
+        return;
+    }
+    e.preventDefault();
+    e.stopPropagation();
+    onSeek(Math.max(0, Math.min(matrixTicks, Math.round(next))));
   };
 
   return (
     <div className="flex flex-col font-mono" id="docked-score-panel">
       {/* Compact Header Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-1.5 border-b border-notator-border bg-notator-surface px-2.5 py-1 text-[10px]">
+      <div className="flex flex-wrap items-center justify-between gap-1.5 border-b border-notator-border bg-notator-surface px-2.5 py-1 text-[11px]">
         <div className="flex min-w-0 items-center gap-2">
           <SegmentedControl
             ariaLabel="Bottom panel view"
             value={viewMode}
             onChange={setViewMode}
             options={[
-              { value: "score", label: "𝄞 Score", id: "tab-docked-score" },
-              { value: "matrix", label: "▤ Matrix", id: "tab-docked-matrix" },
+              { value: "score", label: "Score", id: "tab-docked-score" },
+              { value: "matrix", label: "Matrix", id: "tab-docked-matrix" },
             ]}
           />
 
-          <span className="truncate text-notator-text-muted">
+          <span className="truncate font-bold text-notator-cyan">
             {selectedTrack
               ? `T${selectedTrack.trackIndex + 1}: ${selectedTrack.name || `Track ${selectedTrack.trackIndex + 1}`}`
               : "No track"}
           </span>
         </div>
 
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {viewMode === "matrix" && onSeek && (
+            <span className="hidden text-notator-text-muted sm:inline">
+              Click to seek · ← → beat · Shift + ← → bar
+            </span>
+          )}
           {viewMode === "score" && (
             <>
               <select
@@ -286,7 +328,7 @@ export function NotationTimeline({
             <button
               type="button"
               onClick={onOpenFullScore}
-              className="notator-btn shrink-0 whitespace-nowrap rounded border-notator-accent bg-notator-accent/15 px-2 py-0.5 text-[9px] text-notator-accent hover:bg-notator-accent hover:text-white"
+              className="notator-btn shrink-0 whitespace-nowrap rounded border-notator-accent bg-notator-accent/15 px-2 py-0.5 text-[10px] text-notator-text hover:bg-notator-highlight hover:text-white"
               id="btn-expand-full-score"
             >
               ⤢ Full Score
@@ -298,19 +340,13 @@ export function NotationTimeline({
       {/* Body */}
       {viewMode === "score" ? (
         <ScoreView
-          tracks={selectedTrack ? [selectedTrack] : []}
+          tracks={scoreTracks}
           signatures={signatures}
           totalTicks={totalTicks}
           ticksPerMeasure={ticksPerMeasure}
           currentTick={currentTick}
           isPlaying={isPlaying}
-          options={{
-            staffMode,
-            displayQuantize,
-            keyFifths: null,
-            fileTickScale,
-            arrangeTranspose,
-          }}
+          options={scoreOptions}
           theme={scoreTheme}
           zoom={0.95}
           compact
@@ -321,15 +357,27 @@ export function NotationTimeline({
       ) : (
         <div
           ref={containerRef}
-          className="relative w-full"
+          className="relative w-full overflow-hidden"
           style={{ height: MATRIX_HEIGHT }}
         >
           <canvas
             ref={canvasRef}
             onClick={handleMatrixClick}
-            className="block h-full w-full cursor-pointer"
+            onKeyDown={handleMatrixKey}
+            role={onSeek ? "slider" : "img"}
+            aria-label="Pattern position in matrix"
+            aria-valuemin={onSeek ? 0 : undefined}
+            aria-valuemax={onSeek ? matrixTicks : undefined}
+            aria-valuenow={onSeek ? cursorTick : undefined}
+            aria-valuetext={onSeek ? formatNotatorPos(cursorTick, signatures, fileTickScale).compact : undefined}
+            tabIndex={onSeek ? 0 : undefined}
+            className="block h-full w-full cursor-crosshair focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-notator-cyan"
             id="notation-timeline-canvas"
           />
+          {/* Move only the cursor at playback rate, keeping the note canvas intact. */}
+          <div aria-hidden className="pointer-events-none absolute inset-y-0" style={{ insetInline: PADDING_X }}>
+            <div className="h-full border-l-2 border-notator-red" style={{ transform: `translateX(${(cursorTick / matrixTicks) * 100}%)` }} />
+          </div>
         </div>
       )}
     </div>

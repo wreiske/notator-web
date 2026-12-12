@@ -1,139 +1,121 @@
 /**
- * GM SoundFont Synthesizer
- *
- * Uses WebAudioFont to provide General MIDI instrument samples for realistic
- * playback, backed by a per-channel Web Audio mixer bus supporting:
- * - All 128 GM programs (loaded from FluidR3_GM SoundFont)
- * - Full GM drum kit on drum channels (default: channel 10 / MIDI ch 9)
- * - Per-channel CC7 Volume, CC11 Expression, CC10 Pan
- * - CC64 Sustain (Damper) Pedal hold/release
- * - CC120 All Sound Off, CC121 Reset All Controllers, CC123 All Notes Off
- * - Pitch Wheel (±2 semitones live detune on active voices + new notes)
- * - Synthesized Atari ST / Notator metronome click (no CDN dependency)
+ * WebAudioFont GM synth with a per-channel Web Audio mixer. All timestamps
+ * are seconds on the AudioContext clock, including controller changes.
  */
 
-/* eslint-disable @typescript-eslint/no-explicit-any */
+interface Preset {
+  zones: { buffer?: AudioBuffer }[];
+}
 
-declare class WebAudioFontPlayer {
-  loader: any;
+// The vendored WebAudioFont player pools GainNodes and attaches the current
+// sample source and its scheduled lifetime to each one.
+interface Envelope extends GainNode {
+  audioBufferSourceNode: AudioBufferSourceNode;
+  when: number;
+  duration: number;
+}
+
+interface WebAudioFontPlayer {
   queueWaveTable(
     audioContext: AudioContext,
     target: AudioNode,
-    preset: any,
+    preset: Preset,
     when: number,
     pitch: number,
     duration: number,
-    volume?: number,
-    slides?: any[],
-  ): any;
+    volume: number,
+  ): Envelope | null;
   cancelQueue(audioContext: AudioContext): void;
-  adjustPreset(audioContext: AudioContext, preset: any): void;
+  adjustPreset(
+    context: Pick<BaseAudioContext, "createBuffer" | "decodeAudioData">,
+    preset: Preset,
+  ): void;
 }
 
-/** CDN base URL for WebAudioFont instrument data */
 const FONT_CDN = "https://surikov.github.io/webaudiofontdata/sound/";
+const DRUM_BANK = 128;
 
-function getInstrumentKey(program: number): {
-  variable: string;
-  url: string;
-} {
-  const p = String(program * 10).padStart(4, "0");
+function drumKey(note: number): number {
+  return DRUM_BANK + Math.max(35, Math.min(81, note));
+}
+
+function fontKey(id: number) {
+  if (id >= DRUM_BANK) {
+    const name = `${id - DRUM_BANK}_0_SBLive_sf2`;
+    return { variable: `_drum_${name}`, url: `${FONT_CDN}128${name}.js` };
+  }
+  const name = `${String(id * 10).padStart(4, "0")}_FluidR3_GM_sf2_file`;
+  return { variable: `_tone_${name}`, url: `${FONT_CDN}${name}.js` };
+}
+
+function defaultChannel() {
   return {
-    variable: `_tone_${p}_FluidR3_GM_sf2_file`,
-    url: `${FONT_CDN}${p}_FluidR3_GM_sf2_file.js`,
+    when: 0,
+    program: 0,
+    volume: 100,
+    expression: 127,
+    pan: 64,
+    bend: 0,
+    sustain: false,
   };
 }
 
-function getDrumKey(noteNumber: number): {
-  variable: string;
-  url: string;
-} {
-  const nn = Math.max(35, Math.min(81, noteNumber));
-  return {
-    variable: `_drum_${nn}_0_SBLive_sf2`,
-    url: `${FONT_CDN}128${nn}_0_SBLive_sf2.js`,
-  };
+type Channel = ReturnType<typeof defaultChannel>;
+
+function channelGain(state: Channel): number {
+  return (state.volume / 127) * (state.expression / 127);
 }
 
-interface ActiveEnvelope {
-  envelope: any;
-  channel: number;
-  note: number;
+function channelPan(state: Channel): number {
+  return Math.max(-1, Math.min(1, (state.pan - 64) / 63));
 }
 
-interface PendingNote {
-  channel: number;
+interface Voice {
+  source: AudioBufferSourceNode | OscillatorNode;
+  gain: AudioParam;
+  envelope?: Envelope;
   note: number;
-  velocity: number;
-  when: number;
+  /** File slot, or undefined for live preview and keyboard input. */
+  slot?: number;
+  start: number;
+  end: number;
+  state: "held" | "sustained" | "released";
 }
 
 export class SynthFallback {
   private audioContext: AudioContext | null = null;
+  private decodeContext: OfflineAudioContext | null = null;
   private masterGain: GainNode | null = null;
   private channelGains: GainNode[] = [];
   private channelPanners: (StereoPannerNode | null)[] = [];
   private player: WebAudioFontPlayer | null = null;
+  private playerScript: Promise<void> | null = null;
+  private presets = new Map<number, Preset>();
+  private loading = new Map<number, Promise<void>>();
+  private retryAfter = new Map<number, number>();
+  private drumChannels = new Set([9]);
 
-  /** Loaded instrument presets by GM program number */
-  private instruments: Map<number, any> = new Map();
-  /** Loaded drum presets by MIDI note number */
-  private drums: Map<number, any> = new Map();
-  /** Currently active note envelopes (key = channel * 128 + note) */
-  private activeNotes: Map<number, ActiveEnvelope> = new Map();
-  /** Per-channel program assignment (default: 0 = Acoustic Grand Piano) */
-  private channelPrograms: number[] = new Array(16).fill(0);
-  /** Per-channel CC7 Volume (0..127, default 100) */
-  private channelVolume: number[] = new Array(16).fill(100);
-  /** Per-channel CC11 Expression (0..127, default 127) */
-  private channelExpression: number[] = new Array(16).fill(127);
-  /** Per-channel CC10 Pan (0..127, default 64 = center) */
-  private channelPan: number[] = new Array(16).fill(64);
-  /** Per-channel Pitch Bend in cents (±200 cents = ±2 semitones) */
-  private channelPitchBendCents: number[] = new Array(16).fill(0);
-  /** Per-channel CC64 Sustain pedal state */
-  private sustainDown: boolean[] = new Array(16).fill(false);
-  /** Notes waiting to release when CC64 sustain pedal lifts */
-  private sustainedNotes: Set<number>[] = Array.from(
-    { length: 16 },
-    () => new Set<number>(),
-  );
+  // Keep the playing state separate from changes queued ahead of the playhead.
+  private channels = Array.from({ length: 16 }, () => [defaultChannel()]);
+  private voices = Array.from({ length: 16 }, () => new Set<Voice>());
+  private clicks = new Set<OscillatorNode>();
 
-  /** Channels routed to drum patches (default: channel 9 / GM ch 10) */
-  private drumChannels: Set<number> = new Set([9]);
-  /** Set of instruments currently being loaded */
-  private loading: Set<string> = new Set();
-  /** Notes waiting for their instrument to load */
-  private pendingNotes: Map<string, PendingNote[]> = new Map();
-
-  /** Initialize the audio context, per-channel mixer, and WebAudioFont player */
+  /** Initialize on a user gesture. Sample downloads never block transport. */
   async init(): Promise<void> {
-    if (this.audioContext && this.player) {
-      if (this.audioContext.state === "suspended") {
-        await this.audioContext.resume();
-      }
-      return;
-    }
-
     if (!this.audioContext) {
-      this.audioContext = new AudioContext();
-      this.masterGain = this.audioContext.createGain();
+      const ctx = new AudioContext();
+      this.audioContext = ctx;
+      this.masterGain = ctx.createGain();
       this.masterGain.gain.value = 0.55;
-      this.masterGain.connect(this.audioContext.destination);
+      this.masterGain.connect(ctx.destination);
 
-      this.channelGains = [];
-      this.channelPanners = [];
       for (let ch = 0; ch < 16; ch++) {
-        const gain = this.audioContext.createGain();
-        gain.gain.value =
-          (this.channelVolume[ch] / 127) * (this.channelExpression[ch] / 127);
-        let panner: StereoPannerNode | null = null;
-        if (typeof this.audioContext.createStereoPanner === "function") {
-          panner = this.audioContext.createStereoPanner();
-          panner.pan.value = Math.max(
-            -1,
-            Math.min(1, (this.channelPan[ch] - 64) / 63),
-          );
+        const state = this.channels[ch][0];
+        const gain = ctx.createGain();
+        gain.gain.value = channelGain(state);
+        const panner = ctx.createStereoPanner?.() ?? null;
+        if (panner) {
+          panner.pan.value = channelPan(state);
           gain.connect(panner);
           panner.connect(this.masterGain);
         } else {
@@ -142,69 +124,75 @@ export class SynthFallback {
         this.channelGains.push(gain);
         this.channelPanners.push(panner);
       }
+      void this.loadPreset(0);
     }
-
-    if (this.audioContext.state === "suspended") {
+    if (this.audioContext.state !== "running") {
       await this.audioContext.resume();
     }
-
-    if (!(window as any).WebAudioFontPlayer) {
-      await this.loadScript("/webaudiofont/WebAudioFontPlayer.js");
-    }
-
-    if ((window as any).WebAudioFontPlayer && !this.player) {
-      this.player = new (
-        window as any
-      ).WebAudioFontPlayer() as WebAudioFontPlayer;
-      this.loadInstrument(0);
-      this.preloadDrumKit();
-    }
   }
 
-  /** Set program (instrument) for a channel */
-  programChange(channel: number, program: number): void {
+  private time(when?: number): number {
+    const now = this.audioContext?.currentTime ?? 0;
+    return Math.max(now, when ?? now);
+  }
+
+  /** Select the last controller snapshot at this note's time, even for a
+   * live keyboard note arriving in the middle of the scheduler's lookahead. */
+  private channelAt(ch: number, when: number, edit = false): Channel {
+    const timeline = this.channels[ch];
+    const now = this.audioContext?.currentTime ?? 0;
+    while (timeline.length > 1 && timeline[1].when <= now) timeline.shift();
+    let index = timeline.length - 1;
+    while (index > 0 && timeline[index].when > when) index--;
+    const state = timeline[index];
+    if (!edit || state.when === when || when <= now) return state;
+    const next = { ...state, when };
+    timeline.splice(index + 1, 0, next);
+    return next;
+  }
+
+  programChange(channel: number, program: number, when?: number): void {
     const ch = channel & 0x0f;
     if (this.drumChannels.has(ch)) return;
-    this.channelPrograms[ch] = program & 0x7f;
-    this.loadInstrument(program & 0x7f);
+    this.channelAt(ch, this.time(when), true).program = program & 0x7f;
+    void this.loadPreset(program & 0x7f);
   }
 
-  /** Configure which channels are routed to drum patches */
   setDrumChannels(channels: Set<number>): void {
     this.drumChannels = new Set(channels);
   }
 
-  /** Get the current drum channel set */
   getDrumChannels(): Set<number> {
     return new Set(this.drumChannels);
   }
 
-  /** Set initial channel volume (0-127) and pan (0-127) from Channel Map */
   setChannelMix(channel: number, volume: number, pan: number): void {
     const ch = channel & 0x0f;
-    this.channelVolume[ch] = Math.max(0, Math.min(127, volume));
-    this.channelPan[ch] = Math.max(0, Math.min(127, pan));
-    const t = this.audioContext?.currentTime ?? 0;
-    this.applyChannelGain(ch, t);
-    this.applyChannelPan(ch, t);
+    const t = this.time();
+    const state = this.channelAt(ch, t, true);
+    state.volume = Math.max(0, Math.min(127, volume));
+    state.pan = Math.max(0, Math.min(127, pan));
+    this.channelGains[ch]?.gain.setTargetAtTime(channelGain(state), t, 0.005);
+    this.channelPanners[ch]?.pan.setTargetAtTime(channelPan(state), t, 0.005);
   }
 
-  /** Reset all 16 channel controllers (Volume, Expression, Pan, Pitch Bend, Sustain) */
   resetControllers(): void {
-    const t = this.audioContext?.currentTime ?? 0;
     for (let ch = 0; ch < 16; ch++) {
-      this.channelVolume[ch] = 100;
-      this.channelExpression[ch] = 127;
-      this.channelPan[ch] = 64;
-      this.channelPitchBendCents[ch] = 0;
-      this.sustainDown[ch] = false;
-      this.sustainedNotes[ch].clear();
-      this.applyChannelGain(ch, t);
-      this.applyChannelPan(ch, t);
+      this.replaceChannel(ch, defaultChannel());
     }
   }
 
-  /** Handle MIDI Control Change messages (CC7, CC10, CC11, CC64, CC120/121/123) */
+  private replaceChannel(ch: number, state: Channel): void {
+    const now = this.time();
+    this.channels[ch] = [{ ...state, when: 0, sustain: false }];
+    const gain = this.channelGains[ch]?.gain;
+    const pan = this.channelPanners[ch]?.pan;
+    gain?.cancelScheduledValues(now);
+    pan?.cancelScheduledValues(now);
+    gain?.setValueAtTime(channelGain(state), now);
+    pan?.setValueAtTime(channelPan(state), now);
+  }
+
   controlChange(
     channel: number,
     controller: number,
@@ -213,190 +201,224 @@ export class SynthFallback {
   ): void {
     const ch = channel & 0x0f;
     const val = value & 0x7f;
-    const t = Math.max(
-      this.audioContext?.currentTime ?? 0,
-      when ?? this.audioContext?.currentTime ?? 0,
-    );
+    const t = this.time(when);
+    const state = this.channelAt(ch, t, true);
 
     switch (controller & 0x7f) {
-      case 7: // Channel Volume
-        this.channelVolume[ch] = val;
-        this.applyChannelGain(ch, t);
-        break;
+      case 7: // Volume
       case 11: // Expression
-        this.channelExpression[ch] = val;
-        this.applyChannelGain(ch, t);
+        if (controller === 7) state.volume = val;
+        else state.expression = val;
+        this.channelGains[ch]?.gain.setTargetAtTime(
+          channelGain(state),
+          t,
+          0.005,
+        );
         break;
       case 10: // Pan
-        this.channelPan[ch] = val;
-        this.applyChannelPan(ch, t);
+        state.pan = val;
+        this.channelPanners[ch]?.pan.setTargetAtTime(
+          channelPan(state),
+          t,
+          0.005,
+        );
         break;
-      case 64: // Sustain / Damper Pedal
-        if (val >= 64) {
-          this.sustainDown[ch] = true;
-        } else {
-          this.sustainDown[ch] = false;
-          if (this.sustainedNotes[ch].size > 0) {
-            for (const note of this.sustainedNotes[ch]) {
-              this.releaseVoice(ch, note, t);
-            }
-            this.sustainedNotes[ch].clear();
-          }
+      case 64: // Sustain / damper
+        state.sustain = val >= 64;
+        if (!state.sustain) this.releaseSustained(ch, t);
+        break;
+      case 120: // All sound off
+      case 123: // All notes off
+        state.sustain = false;
+        for (const voice of this.voices[ch]) {
+          this.releaseVoice(voice, t, controller === 120);
         }
         break;
-      case 120: // All Sound Off
-      case 123: // All Notes Off
-        this.sustainDown[ch] = false;
-        this.sustainedNotes[ch].clear();
-        this.releaseChannelVoices(ch, t);
-        break;
-      case 121: // Reset All Controllers
-        this.channelExpression[ch] = 127;
-        this.channelPitchBendCents[ch] = 0;
-        this.sustainDown[ch] = false;
-        for (const note of this.sustainedNotes[ch]) {
-          this.releaseVoice(ch, note, t);
-        }
-        this.sustainedNotes[ch].clear();
-        this.applyChannelGain(ch, t);
-        this.applyChannelDetune(ch, 0, t);
+      case 121: // Reset all controllers
+        state.expression = 127;
+        state.sustain = false;
+        this.releaseSustained(ch, t);
+        this.channelGains[ch]?.gain.setTargetAtTime(
+          channelGain(state),
+          t,
+          0.005,
+        );
+        this.pitchWheel(ch, 0, t);
         break;
     }
   }
 
-  /** Handle MIDI Pitch Wheel (-8192..8191, 0 = center, ±2 semitones) */
+  /** MIDI pitch bend (-8192..8191, ±2 semitones). */
   pitchWheel(channel: number, value: number, when?: number): void {
     const ch = channel & 0x0f;
+    const t = this.time(when);
     const cents = (Math.max(-8192, Math.min(8191, value)) / 8192) * 200;
-    this.channelPitchBendCents[ch] = cents;
-    const t = Math.max(
-      this.audioContext?.currentTime ?? 0,
-      when ?? this.audioContext?.currentTime ?? 0,
-    );
-    this.applyChannelDetune(ch, cents, t);
+    this.channelAt(ch, t, true).bend = cents;
+    for (const voice of this.voices[ch]) {
+      if (voice.state !== "released") {
+        voice.source.detune?.setValueAtTime(cents, t);
+      }
+    }
   }
 
-  /** Start a note with SoundFont samples. */
-  noteOn(channel: number, note: number, velocity: number, when?: number): void {
+  noteOn(
+    channel: number,
+    note: number,
+    velocity: number,
+    when?: number,
+    slot?: number,
+  ): void {
     const ch = channel & 0x0f;
     const nn = note & 0x7f;
     if (velocity <= 0) {
-      this.noteOff(ch, nn, when);
+      this.noteOff(ch, nn, when, slot);
       return;
     }
-    if (!this.audioContext || !this.masterGain || !this.player) return;
-
-    if (this.audioContext.state === "suspended") {
-      this.audioContext.resume().catch(() => {});
+    const ctx = this.audioContext;
+    if (!ctx) return;
+    const t = this.time(when);
+    const channelState = this.channelAt(ch, t);
+    const drum = this.drumChannels.has(ch);
+    // A closed or pedal hi-hat stops the ringing open hat on this kit,
+    // even when the two articulations live on separate Notator tracks.
+    if (drum && (nn === 42 || nn === 44)) {
+      for (const voice of this.voices[ch]) {
+        if (voice.note === 46 && voice.start <= t) this.releaseVoice(voice, t);
+      }
     }
-
-    // Re-striking a note releases any previous voice (even if sustained)
-    this.sustainedNotes[ch].delete(nn);
-    this.releaseVoice(ch, nn, when);
-
-    const key = ch * 128 + nn;
+    const id = drum ? drumKey(nn) : channelState.program;
+    const preset = this.presets.get(id);
+    const target = this.channelGains[ch];
     const volume = (Math.min(127, velocity) / 127) * 0.8;
-    const scheduledTime = Math.max(
-      this.audioContext.currentTime,
-      when ?? this.audioContext.currentTime,
-    );
-    const target = this.channelGains[ch] ?? this.masterGain;
+    const envelope = preset
+      ? this.player?.queueWaveTable(
+          ctx,
+          target,
+          preset,
+          t,
+          nn,
+          drum ? 1.5 : 120,
+          volume,
+        )
+      : null;
 
-    if (this.drumChannels.has(ch)) {
-      const preset = this.drums.get(nn);
-      if (!preset) {
-        const drumKey = getDrumKey(nn).variable;
-        this.queuePendingNote(drumKey, {
-          channel: ch,
+    if (!preset) void this.loadPreset(id);
+    const voice: Voice = envelope
+      ? {
+          source: envelope.audioBufferSourceNode,
+          gain: envelope.gain,
+          envelope,
           note: nn,
-          velocity,
-          when: scheduledTime,
-        });
-        this.loadDrum(nn);
-        return;
-      }
-
-      const envelope = this.player.queueWaveTable(
-        this.audioContext,
-        target,
-        preset,
-        scheduledTime,
-        nn,
-        1.5,
-        volume,
-      );
-
-      this.activeNotes.set(key, { envelope, channel: ch, note: nn });
-    } else {
-      const program = this.channelPrograms[ch] || 0;
-      const preset = this.instruments.get(program);
-
-      if (!preset) {
-        const instrKey = getInstrumentKey(program).variable;
-        this.queuePendingNote(instrKey, {
-          channel: ch,
-          note: nn,
-          velocity,
-          when: scheduledTime,
-        });
-        this.loadInstrument(program);
-        return;
-      }
-
-      const envelope = this.player.queueWaveTable(
-        this.audioContext,
-        target,
-        preset,
-        scheduledTime,
-        nn,
-        10,
-        volume,
-      );
-
-      const cents = this.channelPitchBendCents[ch];
-      if (cents !== 0) {
-        try {
-          envelope?.audioBufferSourceNode?.detune?.setValueAtTime(
-            cents,
-            scheduledTime,
-          );
-        } catch {
-          // Ignore if detune unsupported
+          start: envelope.when,
+          end: envelope.when + envelope.duration,
+          state: "held",
         }
-      }
-
-      this.activeNotes.set(key, { envelope, channel: ch, note: nn });
+      : this.localVoice(ctx, target, nn, volume, drum, t);
+    if (!drum && channelState.bend !== 0) {
+      voice.source.detune?.setValueAtTime(channelState.bend, t);
     }
+
+    // Preserve repeated key presses independently. An old note-off must never
+    // cut off a newer strike, including under the sustain pedal.
+    const voices = this.voices[ch];
+    voice.slot = slot;
+    voices.add(voice);
+    voice.source.onended = () => voices.delete(voice);
   }
 
-  /** Stop a note (respects CC64 sustain pedal on melodic channels). */
-  noteOff(channel: number, note: number, when?: number): void {
-    if (!this.audioContext) return;
+  /** Play immediately while a sample is downloading/decoding or unavailable.
+   * Replaying these notes after a download would bunch attacks and lose offs. */
+  private localVoice(
+    ctx: AudioContext,
+    target: AudioNode,
+    note: number,
+    volume: number,
+    drum: boolean,
+    t: number,
+  ): Voice {
+    const source = ctx.createOscillator();
+    const node = ctx.createGain();
+    const gain = node.gain;
+    const end = t + (drum ? 0.18 : 120);
+    source.type = drum ? "sine" : "triangle";
+    if (drum) {
+      const pitch = note <= 36 ? 120 : 200 + (note - 36) * 65;
+      source.frequency.setValueAtTime(pitch, t);
+      source.frequency.exponentialRampToValueAtTime(pitch / 3, t + 0.08);
+    } else {
+      source.frequency.setValueAtTime(440 * 2 ** ((note - 69) / 12), t);
+    }
+    gain.setValueAtTime(0, t);
+    gain.linearRampToValueAtTime(volume * (drum ? 0.4 : 0.2), t + 0.003);
+    if (!drum) gain.exponentialRampToValueAtTime(volume * 0.09, t + 0.2);
+    gain.exponentialRampToValueAtTime(0.0001, end);
+    source.connect(node);
+    node.connect(target);
+    source.start(t);
+    source.stop(end);
+    return { source, gain, note, start: t, end, state: "held" };
+  }
+
+  noteOff(channel: number, note: number, when?: number, slot?: number): void {
     const ch = channel & 0x0f;
-    const nn = note & 0x7f;
-
-    if (!this.drumChannels.has(ch) && this.sustainDown[ch]) {
-      if (this.activeNotes.has(ch * 128 + nn)) {
-        this.sustainedNotes[ch].add(nn);
+    // Drum machines often send a release just one tick after the strike.
+    // Play the bounded sample once. Stop, mute and panic still cut the tail.
+    if (this.drumChannels.has(ch)) return;
+    const t = this.time(when);
+    for (const voice of this.voices[ch]) {
+      if (
+        voice.slot !== slot ||
+        voice.note !== (note & 0x7f) ||
+        voice.state !== "held"
+      )
+        continue;
+      if (this.channelAt(ch, t).sustain) {
+        voice.state = "sustained";
+      } else {
+        this.releaseVoice(voice, t);
       }
-      return;
+      break;
     }
-
-    this.releaseVoice(ch, nn, when);
   }
 
-  /** Synthesized crisp Notator / Atari ST metronome click */
+  /** Mute includes notes already queued ahead of the playhead, even if
+   * their corresponding note-off is also queued. Keep other slots audible. */
+  silenceTrack(slot: number): void {
+    const now = this.time();
+    for (const voices of this.voices) {
+      for (const voice of voices) {
+        if (voice.slot === slot) this.releaseVoice(voice, now, true);
+      }
+    }
+  }
+
+  private releaseSustained(ch: number, when: number): void {
+    for (const voice of this.voices[ch]) {
+      if (voice.state === "sustained") this.releaseVoice(voice, when);
+    }
+  }
+
+  private releaseVoice(voice: Voice, when: number, silence = false): void {
+    if (voice.state === "released" && !silence) return;
+    voice.state = "released";
+    const { envelope, gain, source, end } = voice;
+    if (when >= end) return;
+    if (envelope && envelope.audioBufferSourceNode !== source) return;
+
+    // Cancel WebAudioFont's later envelope ramps before fading. Shorten its
+    // pool reservation too, so dense passages reuse finished GainNodes.
+    if (gain.cancelAndHoldAtTime) gain.cancelAndHoldAtTime(when);
+    else gain.cancelScheduledValues(when);
+    gain.setTargetAtTime(0.0001, when, silence ? 0.002 : 0.012);
+    const tail = silence ? (when <= voice.start ? 0 : 0.012) : 0.065;
+    voice.end = Math.min(end, when + tail);
+    source.stop(voice.end);
+    if (envelope) envelope.duration = Math.max(0, voice.end - envelope.when);
+  }
+
   playClick(accent: boolean, when?: number): void {
     if (!this.audioContext || !this.masterGain) return;
-    if (this.audioContext.state === "suspended") {
-      this.audioContext.resume().catch(() => {});
-    }
-
-    const t = Math.max(
-      this.audioContext.currentTime,
-      when ?? this.audioContext.currentTime,
-    );
-
+    const t = this.time(when);
     const osc = this.audioContext.createOscillator();
     const gain = this.audioContext.createGain();
     osc.type = accent ? "triangle" : "sine";
@@ -407,254 +429,144 @@ export class SynthFallback {
     gain.gain.linearRampToValueAtTime(accent ? 0.5 : 0.28, t + 0.002);
     gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.032);
 
+    this.clicks.add(osc);
+    osc.onended = () => this.clicks.delete(osc);
     osc.connect(gain);
     gain.connect(this.masterGain);
     osc.start(t);
     osc.stop(t + 0.036);
   }
 
-  /** Stop all notes and clear sustain state */
-  panic(): void {
-    if (!this.audioContext) return;
-
-    for (let ch = 0; ch < 16; ch++) {
-      this.sustainDown[ch] = false;
-      this.sustainedNotes[ch].clear();
-    }
-    this.pendingNotes.clear();
-
-    for (const [key, active] of this.activeNotes) {
-      try {
-        if (active.envelope?.audioBufferSourceNode) {
-          active.envelope.audioBufferSourceNode.stop(0);
-        }
-      } catch {
-        // Already stopped
-      }
-      this.activeNotes.delete(key);
-    }
-
-    try {
-      this.player?.cancelQueue(this.audioContext);
-    } catch {
-      // Ignore
-    }
+  cancelClicks(): void {
+    const now = this.time();
+    for (const click of this.clicks) click.stop(now);
+    this.clicks.clear();
   }
 
-  /** Set master volume (0-1) */
+  /** Cancel scheduled as well as sounding voices, clicks and mixer changes. */
+  panic(): void {
+    this.cancelClicks();
+    const now = this.time();
+    for (let ch = 0; ch < 16; ch++) {
+      this.replaceChannel(ch, this.channelAt(ch, now));
+      for (const voice of this.voices[ch]) {
+        voice.source.stop(now);
+        if (voice.envelope) voice.envelope.duration = 0;
+      }
+      this.voices[ch].clear();
+    }
+    if (this.audioContext) this.player?.cancelQueue(this.audioContext);
+  }
+
   setVolume(volume: number): void {
     if (this.masterGain) {
       this.masterGain.gain.value = Math.max(0, Math.min(1, volume));
     }
   }
 
-  /** Preload all instruments that a song uses (by GM program numbers). */
-  async preloadForSong(programs: number[]): Promise<void> {
-    const promises: Promise<void>[] = [];
-    for (const program of programs) {
-      if (!this.instruments.has(program)) {
-        promises.push(this.loadInstrument(program));
-      }
-    }
-    if (promises.length > 0) {
-      await Promise.all(promises);
-    }
+  async preloadForSong(
+    programs: number[],
+    drumNotes: number[] = [],
+  ): Promise<void> {
+    const ids = new Set([...programs, ...drumNotes.map(drumKey)]);
+    await Promise.all([...ids].map((id) => this.loadPreset(id)));
   }
 
-  /** Clean up resources */
   destroy(): void {
     this.panic();
-    if (this.audioContext) {
-      this.audioContext.close();
-      this.audioContext = null;
-    }
+    void this.audioContext?.close();
+    this.audioContext = null;
+    this.decodeContext = null;
+    this.masterGain = null;
+    this.player = null;
     this.channelGains = [];
     this.channelPanners = [];
-    this.instruments.clear();
-    this.drums.clear();
-    this.pendingNotes.clear();
+    this.presets.clear();
+    this.loading.clear();
+    this.retryAfter.clear();
   }
 
-  /** Get the AudioContext (for computing scheduled times externally) */
   getAudioContext(): AudioContext | null {
     return this.audioContext;
   }
 
-  // ─── Internal Helpers ───────────────────────────────────────────────
+  // ─── Instrument loading ────────────────────────────────────────────
 
-  private applyChannelGain(ch: number, when: number): void {
-    const node = this.channelGains[ch];
-    if (!node || !this.audioContext) return;
-    const value =
-      (this.channelVolume[ch] / 127) * (this.channelExpression[ch] / 127);
-    try {
-      node.gain.setTargetAtTime(value, when, 0.005);
-    } catch {
-      node.gain.value = value;
-    }
-  }
+  private loadPreset(id: number): Promise<void> | undefined {
+    if (typeof window === "undefined" || this.presets.has(id)) return;
+    const inFlight = this.loading.get(id);
+    if (inFlight) return inFlight;
+    if ((this.retryAfter.get(id) ?? 0) > Date.now()) return;
 
-  private applyChannelPan(ch: number, when: number): void {
-    const node = this.channelPanners[ch];
-    if (!node || !this.audioContext) return;
-    const pan = Math.max(-1, Math.min(1, (this.channelPan[ch] - 64) / 63));
-    try {
-      node.pan.setTargetAtTime(pan, when, 0.005);
-    } catch {
-      node.pan.value = pan;
-    }
-  }
-
-  private applyChannelDetune(ch: number, cents: number, when: number): void {
-    for (const active of this.activeNotes.values()) {
-      if (active.channel !== ch) continue;
-      try {
-        active.envelope?.audioBufferSourceNode?.detune?.setValueAtTime(
-          cents,
-          when,
+    const request = this.preparePreset(id)
+      .catch((error) => {
+        // Avoid starting another failed network request on every note.
+        this.retryAfter.set(id, Date.now() + 30_000);
+        console.warn(
+          `[GM] Using local sound for ${fontKey(id).variable}`,
+          error,
         );
-      } catch {
-        // Ignore
-      }
-    }
+      })
+      .finally(() => this.loading.delete(id));
+    this.loading.set(id, request);
+    return request;
   }
 
-  private releaseVoice(ch: number, note: number, when?: number): void {
-    if (!this.audioContext) return;
-    const key = ch * 128 + note;
-    const active = this.activeNotes.get(key);
-    if (!active || !active.envelope) return;
-
-    const now = this.audioContext.currentTime;
-    const t = Math.max(now, when ?? now);
-    try {
-      if (active.envelope.gain?.setTargetAtTime) {
-        active.envelope.gain.setTargetAtTime(0.0001, t, 0.014);
-      }
-      if (active.envelope.audioBufferSourceNode) {
-        active.envelope.audioBufferSourceNode.stop(t + 0.065);
-      }
-    } catch {
-      // Already stopped
+  private async preparePreset(id: number): Promise<void> {
+    const { variable, url } = fontKey(id);
+    const globals = window as unknown as {
+      WebAudioFontPlayer?: new () => WebAudioFontPlayer;
+      [key: string]: unknown;
+    };
+    if (!globals.WebAudioFontPlayer && !this.playerScript) {
+      this.playerScript = this.loadScript(
+        "/webaudiofont/WebAudioFontPlayer.js",
+      ).finally(() => {
+        this.playerScript = null;
+      });
     }
-
-    this.activeNotes.delete(key);
-  }
-
-  private releaseChannelVoices(ch: number, when?: number): void {
-    const notes: number[] = [];
-    for (const active of this.activeNotes.values()) {
-      if (active.channel === ch) notes.push(active.note);
+    await Promise.all([
+      this.playerScript,
+      globals[variable] || this.loadScript(url),
+    ]);
+    if (!this.loading.has(id)) return; // destroyed during download
+    const preset = globals[variable] as Preset;
+    if (!globals.WebAudioFontPlayer || !preset?.zones?.length) {
+      throw new Error("Missing SoundFont player or preset");
     }
-    for (const note of notes) {
-      this.releaseVoice(ch, note, when);
+    this.player ??= new globals.WebAudioFontPlayer();
+    // Loading the file normally precedes a playback gesture. Decode with a
+    // silent context in that case, keeping the live context gesture-bound.
+    const ctx =
+      this.audioContext ??
+      (this.decodeContext ??= new OfflineAudioContext(1, 1, 44100));
+    // The vendored adjustPreset returns synchronously for both raw PCM and
+    // compressed samples. Collect its async decodes before exposing the patch.
+    const decodes: Promise<AudioBuffer>[] = [];
+    this.player.adjustPreset(
+      {
+        createBuffer: ctx.createBuffer.bind(ctx),
+        decodeAudioData: (data, success) => {
+          const decoded = ctx.decodeAudioData(data).then((buffer) => {
+            success?.(buffer);
+            return buffer;
+          });
+          decodes.push(decoded);
+          return decoded;
+        },
+      },
+      preset,
+    );
+    await Promise.all(decodes);
+    if (preset.zones.some((zone) => !zone.buffer)) {
+      throw new Error("Incomplete SoundFont preset");
     }
-  }
-
-  // ─── Internal Loading ───────────────────────────────────────────────
-
-  private async loadInstrument(program: number): Promise<void> {
-    if (this.instruments.has(program)) return;
-
-    const { variable, url } = getInstrumentKey(program);
-    if (this.loading.has(variable)) return;
-    this.loading.add(variable);
-
-    try {
-      if ((window as any)[variable]) {
-        const preset = (window as any)[variable];
-        if (this.audioContext && this.player) {
-          this.player.adjustPreset(this.audioContext, preset);
-        }
-        this.instruments.set(program, preset);
-        this.replayPendingNotes(variable);
-        return;
-      }
-
-      await this.loadScript(url);
-
-      const preset = (window as any)[variable];
-      if (preset && this.audioContext && this.player) {
-        this.player.adjustPreset(this.audioContext, preset);
-        this.instruments.set(program, preset);
-        this.replayPendingNotes(variable);
-      }
-    } catch (err) {
-      console.warn(`[GM] Failed to load program ${program}:`, err);
-    } finally {
-      this.loading.delete(variable);
-    }
-  }
-
-  private async loadDrum(noteNumber: number): Promise<void> {
-    if (this.drums.has(noteNumber)) return;
-
-    const { variable, url } = getDrumKey(noteNumber);
-    if (this.loading.has(variable)) return;
-    this.loading.add(variable);
-
-    try {
-      if ((window as any)[variable]) {
-        const preset = (window as any)[variable];
-        if (this.audioContext && this.player) {
-          this.player.adjustPreset(this.audioContext, preset);
-        }
-        this.drums.set(noteNumber, preset);
-        this.replayPendingNotes(variable);
-        return;
-      }
-
-      await this.loadScript(url);
-
-      const preset = (window as any)[variable];
-      if (preset && this.audioContext && this.player) {
-        this.player.adjustPreset(this.audioContext, preset);
-        this.drums.set(noteNumber, preset);
-        this.replayPendingNotes(variable);
-      }
-    } catch (err) {
-      console.warn(`[GM] Failed to load drum ${noteNumber}:`, err);
-    } finally {
-      this.loading.delete(variable);
-    }
-  }
-
-  private preloadDrumKit(): void {
-    const commonDrums = [
-      35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52,
-      53, 54, 55, 56, 57,
-    ];
-    for (const note of commonDrums) {
-      this.loadDrum(note);
-    }
-  }
-
-  private queuePendingNote(variableKey: string, pending: PendingNote): void {
-    const list = this.pendingNotes.get(variableKey) || [];
-    list.push(pending);
-    this.pendingNotes.set(variableKey, list);
-  }
-
-  private replayPendingNotes(variableKey: string): void {
-    const pending = this.pendingNotes.get(variableKey);
-    if (!pending || pending.length === 0) return;
-    this.pendingNotes.delete(variableKey);
-
-    if (!this.audioContext) return;
-
-    const now = this.audioContext.currentTime;
-    for (const p of pending) {
-      if (p.when >= now - 0.1) {
-        const when = Math.max(now, p.when);
-        this.noteOn(p.channel, p.note, p.velocity, when);
-      }
-    }
+    if (this.loading.has(id)) this.presets.set(id, preset);
   }
 
   private loadScript(url: string): Promise<void> {
     return new Promise((resolve, reject) => {
       const script = document.createElement("script");
-      script.type = "text/javascript";
       script.src = url;
       script.onload = () => resolve();
       script.onerror = () => reject(new Error(`Failed to load font: ${url}`));

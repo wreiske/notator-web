@@ -129,6 +129,11 @@ export class SonDocument {
      */
     eventList(pattern: number, track: number): any;
     /**
+     * Export with General MIDI routing, mixer defaults and pinned source
+     * programs. This leaves both the source file and cached song unchanged.
+     */
+    exportMappedMidi(name: string, config: any, program_overrides: Uint8Array): Uint8Array;
+    /**
      * Export the whole song as a Standard MIDI File. `programs`, `volumes`
      * and `pans` (16 entries each, may be empty) override the per-channel
      * defaults.
@@ -602,12 +607,12 @@ export class SonDocument {
      */
     stepInputConfigure(active: boolean, nominal_view_ticks: number, gate_percent: number, cursor_view_tick: number): any;
     /**
-     * Step-Time Input `TAB` rest (`C:0x207fe`): returns advance in view ticks.
+     * Step-Time Input `TAB` rest (`C:0x207fe`): returns the cursor in view ticks.
      */
     stepInputInsertRest(): number;
     /**
      * Feed a MIDI NoteOn / NoteOff to Step-Time Input (`C:0x1d32c`, `C:0x1fc0e`).
-     * Returns inserted view tick, or `-1` if NoteOff / inactive.
+     * Returns the cursor in view ticks, advancing on NoteOff.
      */
     stepInputMidi(pattern: number, track: number, status: number, data1: number, data2: number): number;
     /**
@@ -783,6 +788,7 @@ export interface InitOutput {
     readonly sondocument_dynamicTrack: (a: number, b: number, c: number, d: number) => [number, number, number];
     readonly sondocument_editUniversalMap: (a: number, b: number, c: number) => [number, number, number];
     readonly sondocument_eventList: (a: number, b: number, c: number) => [number, number, number];
+    readonly sondocument_exportMappedMidi: (a: number, b: number, c: number, d: any, e: number, f: number) => [number, number, number, number];
     readonly sondocument_exportMidi: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => [number, number];
     readonly sondocument_exportPatternMidi321: (a: number, b: number) => [number, number, number, number];
     readonly sondocument_exportTrackMidi: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];

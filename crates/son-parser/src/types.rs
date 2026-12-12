@@ -66,7 +66,7 @@ pub struct SongData {
 /// programs are taken from the first Program event on each channel and the
 /// rest are General MIDI defaults.
 #[derive(Debug, Clone)]
-#[cfg_attr(feature = "wasm", derive(Serialize))]
+#[cfg_attr(feature = "wasm", derive(Serialize, serde::Deserialize))]
 pub struct ChannelConfig {
     pub channels: Vec<u8>,
     pub programs: Vec<u8>,
@@ -154,7 +154,6 @@ pub struct Track {
     /// delay and loop are not applied here; see [`crate::view::row_events`].
     pub played: Vec<TrackEvent>,
     /// Final output channel (0..=15) for each event in `played` (`N:0x1464c`).
-    #[cfg_attr(feature = "wasm", serde(skip))]
     pub played_channels: Vec<u8>,
     /// Playback parameters from the track header (not applied to `events`).
     /// Played events stored before bar 1 of the pattern, in order; `tick` is
@@ -162,7 +161,6 @@ pub struct Track {
     /// early enough (an arrangement entry with an upbeat, or a track delay).
     pub lead_in: Vec<TrackEvent>,
     /// Final output channel (0..=15) for each event in `lead_in` (`N:0x1464c`).
-    #[cfg_attr(feature = "wasm", serde(skip))]
     pub lead_in_channels: Vec<u8>,
     pub params: TrackParams,
     pub events: Vec<TrackEvent>,
@@ -202,6 +200,10 @@ pub struct ChainPlay {
     pub chain: u8,
     /// Pattern number.
     pub pattern: u8,
+    /// Song tick of the entry that started this chain. Other chains may
+    /// split it into several rows without restarting the playing tracks.
+    #[cfg_attr(feature = "wasm", serde(skip))]
+    pub start_tick: u32,
     /// Pattern tick that falls on the start of the row: 0 if the pattern
     /// starts with this row, positive if the chain has been playing it since
     /// an earlier row, negative while an upbeat is still running.

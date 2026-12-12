@@ -15,7 +15,9 @@ database_id = "e9903f22-bd89-4832-b27b-7260ed4089f8"
 binding = "R2"
 bucket_name = "notator"
 
-# Environment variables (set via Cloudflare dashboard or wrangler secret)
-# MAILGUN_API_KEY = "key-..."
-# MAILGUN_DOMAIN = "mg.notator.online"
-# JWT_SECRET = "..."
+# Set values separately for preview and production. See docs/community.md.
+# Pages secrets: JWT_SECRET (at least 32 random bytes), MAILGUN_API_KEY
+# Pages variables: MAILGUN_DOMAIN, APP_ORIGIN (https://notator.online)
+# Optional Stripe subscription secrets: STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET
+# Billing variables: STRIPE_PRICE_ID, UPGRADED_STORAGE_MB (default 200)
+# STRIPE_LEGACY_PRICE_IDS accepts comma-separated prices for existing customers.

@@ -5,9 +5,20 @@
  * to connected output devices.
  */
 
+/** Some Web MIDI implementations omit clear(), and ports can disconnect
+ * between scheduling a note and cancelling it. */
+export function clearPending(output: MIDIOutput): void {
+  try {
+    (output as MIDIOutput & { clear?: () => void }).clear?.();
+  } catch {
+    // Disconnected ports have no usable queue.
+  }
+}
+
 export interface MidiOutput {
   name: string;
   id: string;
+  clear?: () => void;
   send: (data: number[], timestamp?: number) => void;
 }
 
@@ -31,6 +42,7 @@ export async function getMidiAccess(): Promise<{
       outputs.push({
         name: output.name || "Unknown MIDI Device",
         id: output.id,
+        clear: () => clearPending(output),
         send: (data: number[], timestamp?: number) => {
           output.send(data, timestamp);
         },
@@ -94,7 +106,9 @@ export function allNotesOff(
 
 /** Send All Notes Off on all 16 channels */
 export function panic(output: MidiOutput): void {
+  output.clear?.();
   for (let ch = 0; ch < 16; ch++) {
+    controlChange(output, ch, 64, 0);
     allNotesOff(output, ch);
   }
 }

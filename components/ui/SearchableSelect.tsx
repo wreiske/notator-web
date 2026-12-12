@@ -20,6 +20,7 @@ interface SearchableSelectProps {
   value: number;
   onChange: (value: number) => void;
   placeholder?: string;
+  ariaLabel?: string;
   id?: string;
 }
 
@@ -28,9 +29,11 @@ export function SearchableSelect({
   value,
   onChange,
   placeholder = "Search…",
+  ariaLabel,
   id,
 }: SearchableSelectProps) {
   const [isOpen, setIsOpen] = useState(false);
+  const [dropUp, setDropUp] = useState(false);
   const [search, setSearch] = useState("");
   const [highlightIndex, setHighlightIndex] = useState(-1);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -106,6 +109,15 @@ export function SearchableSelect({
   }, [highlightIndex]);
 
   const open = useCallback(() => {
+    const container = containerRef.current;
+    const bounds = container?.getBoundingClientRect();
+    const wrapper = container?.closest("dialog")?.getBoundingClientRect();
+    setDropUp(
+      !!bounds &&
+        !!wrapper &&
+        wrapper.bottom - bounds.bottom < 285 &&
+        bounds.top - wrapper.top > wrapper.bottom - bounds.bottom,
+    );
     setIsOpen(true);
     setSearch("");
     setHighlightIndex(-1);
@@ -149,8 +161,13 @@ export function SearchableSelect({
             selectOption(flatFiltered[highlightIndex]);
           }
           break;
+        case "Tab":
+          setIsOpen(false);
+          setSearch("");
+          break;
         case "Escape":
           e.preventDefault();
+          e.stopPropagation();
           setIsOpen(false);
           setSearch("");
           break;
@@ -166,6 +183,12 @@ export function SearchableSelect({
         <button
           type="button"
           className="searchable-select-trigger"
+          aria-label={
+            ariaLabel
+              ? `${ariaLabel}, ${selectedOption?.label ?? placeholder}`
+              : undefined
+          }
+          aria-haspopup="listbox"
           onClick={open}
           onKeyDown={handleKeyDown}
           title={selectedOption?.label}
@@ -184,6 +207,15 @@ export function SearchableSelect({
             type="text"
             className="searchable-select-input"
             placeholder={placeholder}
+            role="combobox"
+            aria-label={ariaLabel ?? placeholder}
+            aria-expanded="true"
+            aria-controls={`${id}-list`}
+            aria-activedescendant={
+              highlightIndex >= 0 && flatFiltered[highlightIndex]
+                ? `${id}-opt-${highlightIndex}`
+                : undefined
+            }
             value={search}
             onChange={(e) => {
               setSearch(e.target.value);
@@ -201,7 +233,21 @@ export function SearchableSelect({
 
       {/* Dropdown list */}
       {isOpen && (
-        <div className="searchable-select-dropdown" ref={listRef}>
+        <div
+          className="searchable-select-dropdown"
+          ref={listRef}
+          id={`${id}-list`}
+          role="listbox"
+          style={
+            dropUp
+              ? {
+                  top: "auto",
+                  bottom: "100%",
+                  borderTop: "1px solid var(--color-notator-accent)",
+                }
+              : undefined
+          }
+        >
           {flatFiltered.length === 0 ? (
             <div className="searchable-select-empty">No matches</div>
           ) : (
@@ -218,6 +264,9 @@ export function SearchableSelect({
                     <div
                       key={opt.value}
                       data-idx={idx}
+                      role="option"
+                      aria-selected={isSelected}
+                      id={`${id}-opt-${idx}`}
                       className={`searchable-select-option ${isHighlighted ? "searchable-select-option-hl" : ""} ${isSelected ? "searchable-select-option-sel" : ""}`}
                       onClick={() => selectOption(opt)}
                       onMouseEnter={() => setHighlightIndex(idx)}

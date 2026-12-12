@@ -34,6 +34,7 @@ export interface TrackGroupMapping {
  * from the first Program event on each channel, the rest are GM defaults.
  */
 export interface ChannelConfig {
+  /** Source channel to GM output, zero-based. Remaining arrays use the source index. */
   channels: number[];
   programs: number[];
   volumes: number[];
@@ -110,6 +111,10 @@ export interface Track {
    * before bar 1. They sound only when the pattern starts early (upbeat).
    */
   leadIn: TrackEvent[];
+  /** Per-event output channels aligned with leadIn, including original-channel tracks. */
+  leadInChannels?: number[];
+  /** Playback view only. An applied map can mark percussion on any source channel. */
+  isDrum?: boolean;
   params: TrackParams;
   /** Tempo events of the track, at pattern ticks */
   tempoEvents: TempoChange[];

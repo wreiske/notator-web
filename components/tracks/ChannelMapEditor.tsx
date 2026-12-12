@@ -1,113 +1,146 @@
 "use client";
 
-import { useState, useCallback, useMemo } from "react";
-import type { ChannelConfig } from "@/lib/son-parser/types";
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { SongData } from "@/lib/son-parser/types";
 import { GM_INSTRUMENTS, GM_FAMILIES } from "@/lib/midi/gm-instruments";
-import { NativeDialog } from "@/components/ui/NativeDialog";
+import { DeviceSetupPanel } from "./DeviceSetupPanel";
+import { analyzeDeviceSetup } from "@/lib/midi/device-setup";
+import { suggestChannelMap } from "@/lib/midi/auto-map";
 import {
-  SearchableSelect,
-  type SearchableSelectOption,
-} from "@/components/ui/SearchableSelect";
+  autoMap,
+  GM_KIT,
+  routeChannels,
+  setSound,
+  songMap,
+  type ChannelMap,
+} from "@/lib/midi/channel-map";
+import { SynthFallback } from "@/lib/midi/synth-fallback";
+import { NativeDialog } from "@/components/ui/NativeDialog";
+import { SearchableSelect } from "@/components/ui/SearchableSelect";
 
 interface ChannelMapEditorProps {
-  channelConfig: ChannelConfig;
-  instrumentNames: string[];
-  drumChannels: Set<number>;
-  onApply: (config: ChannelConfig, drumChannels: Set<number>) => void;
+  song: SongData;
+  current: ChannelMap | null;
+  startWithSuggestions: boolean;
+  sharedSource?: boolean;
+  onApply: (map: ChannelMap) => void;
   onClose: () => void;
 }
 
+// GM program numbers in the picker start at 1. MIDI bytes start at 0.
+const instrumentOptions = GM_INSTRUMENTS.map((label, index) => ({
+  value: index + 1,
+  label,
+  group: GM_FAMILIES[Math.floor(index / 8)],
+}));
+
 export function ChannelMapEditor({
-  channelConfig,
-  instrumentNames,
-  drumChannels: initialDrumChannels,
+  song,
+  current,
+  startWithSuggestions,
+  sharedSource,
   onApply,
   onClose,
 }: ChannelMapEditorProps) {
-  const [programs, setPrograms] = useState<number[]>([
-    ...channelConfig.programs,
-  ]);
-  const [volumes, setVolumes] = useState<number[]>([...channelConfig.volumes]);
-  const [pans, setPans] = useState<number[]>([...channelConfig.pans]);
-  const [drums, setDrums] = useState<Set<number>>(new Set(initialDrumChannels));
-
-  const instrumentOptions: SearchableSelectOption[] = useMemo(() => {
-    const opts: SearchableSelectOption[] = [];
-    for (let i = 0; i < GM_INSTRUMENTS.length; i++) {
-      const familyIdx = Math.floor(i / 8);
-      opts.push({
-        value: i,
-        label: GM_INSTRUMENTS[i],
-        group: GM_FAMILIES[familyIdx],
-      });
-    }
-    return opts;
-  }, []);
-
-  const handleProgramChange = useCallback((ch: number, program: number) => {
-    setPrograms((prev) => {
-      const next = [...prev];
-      next[ch] = program;
-      return next;
-    });
-  }, []);
-
-  const handleVolumeChange = useCallback((ch: number, volume: number) => {
-    setVolumes((prev) => {
-      const next = [...prev];
-      next[ch] = volume;
-      return next;
-    });
-  }, []);
-
-  const handlePanChange = useCallback((ch: number, pan: number) => {
-    setPans((prev) => {
-      const next = [...prev];
-      next[ch] = pan;
-      return next;
-    });
-  }, []);
-
-  const handleDrumToggle = useCallback((ch: number) => {
-    setDrums((prev) => {
-      const next = new Set(prev);
-      if (next.has(ch)) next.delete(ch);
-      else next.add(ch);
-      return next;
-    });
-  }, []);
-
-  const handleReset = useCallback(() => {
-    setPrograms([...channelConfig.programs]);
-    setVolumes([...channelConfig.volumes]);
-    setPans([...channelConfig.pans]);
-    setDrums(new Set(initialDrumChannels));
-  }, [channelConfig, initialDrumChannels]);
-
-  const handleApply = useCallback(() => {
-    onApply(
-      {
-        channels: channelConfig.channels,
-        programs,
-        volumes,
-        pans,
-      },
-      drums,
+  const original = song.channelConfig;
+  // Freeze evidence for this edit. The player may move to another row
+  // while the dialog is open.
+  const [setup] = useState(() => analyzeDeviceSetup(song));
+  const [suggestions] = useState(() => suggestChannelMap(song, setup));
+  const [draft, setDraft] = useState(() => {
+    const initial = current ?? songMap(original);
+    return startWithSuggestions
+      ? autoMap(initial, suggestions, original)
+      : initial;
+  });
+  const [scanned, setScanned] = useState(startWithSuggestions);
+  const [all, setAll] = useState(() => !suggestions.some((s) => s.used));
+  const [loading, setLoading] = useState<number | null>(null);
+  const [error, setError] = useState("");
+  const preview = useRef<SynthFallback | null>(null);
+  const previewId = useRef(0);
+  const map = useMemo(
+    () => routeChannels(draft, suggestions),
+    [draft, suggestions],
+  );
+  const { config, drums, overrides, manual } = map;
+  const channels = suggestions
+    .map((_, index) => index)
+    .filter(
+      (ch) =>
+        all ||
+        suggestions[ch].used ||
+        overrides.has(ch) ||
+        suggestions[ch].hasProgramChange,
     );
-  }, [channelConfig.channels, programs, volumes, pans, drums, onApply]);
+  const matches = overrides.size - manual.size;
+  const replacing = suggestions.filter(
+    (s, ch) => s.hasProgramChange && overrides.has(ch),
+  ).length;
+  const noSpare = !drums.has(GM_KIT) && config.channels[GM_KIT] === GM_KIT;
 
-  const panLabel = (pan: number) => {
-    if (pan === 64) return "C";
-    if (pan < 64) return `L${64 - pan}`;
-    return `R${pan - 64}`;
-  };
+  useEffect(
+    () => () => {
+      previewId.current++;
+      preview.current?.destroy();
+      preview.current = null;
+    },
+    [],
+  );
+
+  // Audition in a separate browser synth, never on a connected device or
+  // the live song's channel. Discard a late decode after a new selection.
+  async function listen(ch: number) {
+    const id = ++previewId.current;
+    setLoading(ch);
+    setError("");
+    const synth = (preview.current ??= new SynthFallback());
+    const kit = drums.has(ch);
+    const program = config.programs[ch];
+    const bass = program >= 32 && program <= 39;
+    const notes = kit ? [36, 42, 38, 46] : bass ? [40, 47] : [60, 67];
+    try {
+      synth.panic();
+      await synth.init();
+      if (id !== previewId.current) return;
+      await synth.preloadForSong(kit ? [] : [program], kit ? notes : []);
+      if (id !== previewId.current) return;
+      const channel = kit ? GM_KIT : 0;
+      if (!kit) synth.programChange(channel, program);
+      const now = synth.getAudioContext()!.currentTime;
+      notes.forEach((note, i) => {
+        const start = now + i * (kit ? 0.16 : 0.32);
+        synth.noteOn(channel, note, 98, start);
+        synth.noteOff(channel, note, start + (kit ? 0.24 : 0.42));
+      });
+    } catch {
+      if (id === previewId.current) setError("Audio preview unavailable.");
+    } finally {
+      if (id === previewId.current) setLoading(null);
+    }
+  }
+
+  function update(next: ChannelMap) {
+    previewId.current++;
+    preview.current?.panic();
+    setLoading(null);
+    setError("");
+    setDraft(next);
+  }
+
+  function mix(ch: number, key: "volumes" | "pans", value: number) {
+    const values = [...config[key]];
+    values[ch] = value;
+    setDraft({ ...map, config: { ...config, [key]: values } });
+  }
 
   return (
     <NativeDialog
       open
       onClose={onClose}
       title="MIDI Channel Map"
-      widthClass="w-[760px]"
+      subtitle="General MIDI"
+      widthClass="w-[890px]"
       bodyClassName="p-0"
       id="channel-map-dialog"
       closeButtonId="channel-map-close"
@@ -115,15 +148,19 @@ export function ChannelMapEditor({
         <>
           <button
             type="button"
-            className="notator-btn channel-map-btn-secondary mr-auto"
-            onClick={handleReset}
+            className="map-action mr-auto"
+            onClick={() => {
+              update(songMap(original));
+              setScanned(false);
+            }}
+            title="Restore the file’s programs, default mix and channel 10 drums"
             id="channel-map-reset"
           >
-            ↻ Reset
+            Reset
           </button>
           <button
             type="button"
-            className="notator-btn channel-map-btn-secondary"
+            className="map-action"
             onClick={onClose}
             id="channel-map-cancel"
           >
@@ -131,122 +168,241 @@ export function ChannelMapEditor({
           </button>
           <button
             type="button"
-            className="notator-btn channel-map-btn-primary"
-            onClick={handleApply}
+            className="map-action map-apply"
+            onClick={() => onApply(map)}
             id="channel-map-apply"
           >
-            ✓ Apply
+            Apply
           </button>
         </>
       }
     >
-      <div
-        className="overflow-x-auto"
-        role="region"
-        aria-label="MIDI channel assignments"
-        tabIndex={0}
-      >
-        <table className="channel-map-table min-w-[540px]">
-          <thead>
-            <tr className="channel-map-thead-row">
-              <th className="channel-map-th channel-map-th-ch">CH</th>
-              <th className="channel-map-th channel-map-th-name">NAME</th>
-              <th className="channel-map-th channel-map-th-inst">INSTRUMENT</th>
-              <th className="channel-map-th channel-map-th-drum">DRUM</th>
-              <th className="channel-map-th channel-map-th-vol">VOL</th>
-              <th className="channel-map-th channel-map-th-pan">PAN</th>
-            </tr>
-          </thead>
-          <tbody>
-            {Array.from({ length: 16 }, (_, ch) => {
-              const isDrum = drums.has(ch);
-              const instName = instrumentNames[ch] || "";
-
-              return (
-                <tr
-                  key={ch}
-                  className={`channel-map-tr ${isDrum ? "channel-map-tr-drum" : ""}`}
-                  id={`channel-map-row-${ch}`}
-                >
-                  <td className="channel-map-td channel-map-td-ch">
-                    <span className="channel-map-ch-badge">{ch + 1}</span>
-                  </td>
-                  <td
-                    className="channel-map-td channel-map-td-name"
-                    title={instName}
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-notator-border px-3 py-3">
+        <button
+          type="button"
+          id="channel-map-auto"
+          className="map-action map-auto"
+          onClick={() => {
+            update(autoMap(map, suggestions, original));
+            setScanned(true);
+          }}
+        >
+          Auto Map
+        </button>
+        <div
+          className="order-last basis-full font-sans text-xs text-notator-text-muted sm:order-none sm:flex-1"
+          role="status"
+        >
+          {error ||
+            (scanned
+              ? matches
+                ? `${matches} channel${matches === 1 ? "" : "s"} matched. Press ▶ to preview a sound.`
+                : "No new matches. Choose a sound manually or reset the map."
+              : "Match track names and device settings. Press ▶ to hear a sound.")}
+        </div>
+        <label className="ml-auto flex cursor-pointer items-center gap-2 text-notator-text-muted">
+          <input
+            type="checkbox"
+            checked={all}
+            onChange={(e) => setAll(e.target.checked)}
+          />
+          All 16 channels
+        </label>
+      </div>
+      {sharedSource && setup.sysexCount > 0 && (
+        <p className="px-3 py-2 font-sans text-xs text-notator-amber">
+          Shared song. SysEx output to connected devices is blocked during
+          playback.
+        </p>
+      )}
+      <DeviceSetupPanel setup={setup} />
+      <div role="group" aria-label="MIDI channel assignments">
+        <div className="map-grid map-heading" aria-hidden="true">
+          <span>CH</span>
+          <span>Track names</span>
+          <span>GM instrument</span>
+          <span>Drums</span>
+          <span>Volume</span>
+          <span>Pan</span>
+          <span />
+        </div>
+        {channels.map((ch) => {
+          const s = suggestions[ch];
+          const kit = drums.has(ch);
+          const pinned = overrides.has(ch);
+          const src = ch + 1;
+          const dest = config.channels[ch] + 1;
+          const name =
+            s.names.join(", ") ||
+            setup.channels[ch].devices.join(", ") ||
+            song.instrumentNames[ch]?.trim() ||
+            (s.hasProgramChange
+              ? "Program only"
+              : s.used
+                ? "Unnamed"
+                : "Unused");
+          const label = kit
+            ? "Standard Kit"
+            : GM_INSTRUMENTS[config.programs[ch]];
+          const mutedHint = pinned && !manual.has(ch) && s.fromMuted;
+          const state = pinned
+            ? manual.has(ch)
+              ? "Manual"
+              : mutedHint
+                ? "From muted track"
+                : s.fromSetup
+                  ? "Setup"
+                  : "Auto"
+            : s.conflict
+              ? "Mixed"
+              : "";
+          return (
+            <div
+              key={ch}
+              className="map-grid map-row"
+              data-pinned={pinned}
+              id={`channel-map-row-${ch}`}
+              role="group"
+              aria-label={`Channel ${src}, ${name}`}
+            >
+              <span
+                className="map-source"
+                title={`Source ${src}, GM output ${dest}`}
+              >
+                {src}
+                {src !== dest && (
+                  <span className="text-notator-amber">→{dest}</span>
+                )}
+              </span>
+              <div className="map-names flex min-w-0 items-center gap-1.5">
+                <span title={name} className="truncate text-notator-text-muted">
+                  {name}
+                </span>
+                {state && (
+                  <span
+                    title={
+                      mutedHint
+                        ? "Suggested from a muted track. Check the sound before applying."
+                        : undefined
+                    }
+                    className={`shrink-0 text-[10px] ${pinned && !mutedHint ? "text-notator-green" : "text-notator-amber"}`}
                   >
-                    {instName || "—"}
-                  </td>
-                  <td className="channel-map-td channel-map-td-inst">
-                    {isDrum ? (
-                      <span className="channel-map-drum-label">
-                        🥁 Standard Kit
-                      </span>
-                    ) : (
-                      <SearchableSelect
-                        options={instrumentOptions}
-                        value={programs[ch] ?? 0}
-                        onChange={(v) => handleProgramChange(ch, v)}
-                        placeholder="Search instruments…"
-                        id={`channel-map-program-${ch}`}
-                      />
-                    )}
-                  </td>
-                  <td className="channel-map-td channel-map-td-drum">
-                    <button
-                      type="button"
-                      aria-pressed={isDrum}
-                      className={`channel-map-drum-btn ${isDrum ? "channel-map-drum-active" : ""}`}
-                      onClick={() => handleDrumToggle(ch)}
-                      title={isDrum ? "Switch to melodic" : "Switch to drums"}
-                      id={`channel-map-drum-${ch}`}
-                    >
-                      🥁
-                    </button>
-                  </td>
-                  <td className="channel-map-td channel-map-td-slider">
-                    <div className="channel-map-slider-wrap">
-                      <input
-                        type="range"
-                        min={0}
-                        max={127}
-                        value={volumes[ch] ?? 100}
-                        onChange={(e) =>
-                          handleVolumeChange(ch, parseInt(e.target.value, 10))
-                        }
-                        className="channel-map-slider"
-                        aria-label={`Channel ${ch + 1} volume`}
-                        id={`channel-map-vol-${ch}`}
-                      />
-                      <span className="channel-map-slider-val">
-                        {volumes[ch] ?? 100}
-                      </span>
-                    </div>
-                  </td>
-                  <td className="channel-map-td channel-map-td-slider">
-                    <div className="channel-map-slider-wrap">
-                      <input
-                        type="range"
-                        min={0}
-                        max={127}
-                        value={pans[ch] ?? 64}
-                        onChange={(e) =>
-                          handlePanChange(ch, parseInt(e.target.value, 10))
-                        }
-                        className="channel-map-slider"
-                        aria-label={`Channel ${ch + 1} pan`}
-                        id={`channel-map-pan-${ch}`}
-                      />
-                      <span className="channel-map-slider-val">
-                        {panLabel(pans[ch] ?? 64)}
-                      </span>
-                    </div>
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
+                    {state}
+                  </span>
+                )}
+              </div>
+              <div className="map-patch flex min-w-0 items-center gap-1.5">
+                <button
+                  type="button"
+                  className="map-small shrink-0"
+                  title={`Preview ${label}`}
+                  aria-label={`Preview ${label} on channel ${src}`}
+                  onClick={() => void listen(ch)}
+                >
+                  {loading === ch ? "…" : "▶"}
+                </button>
+                {kit ? (
+                  <span className="pl-1 font-bold text-notator-amber">
+                    Standard Kit
+                  </span>
+                ) : (
+                  <SearchableSelect
+                    options={instrumentOptions}
+                    value={config.programs[ch] + 1}
+                    onChange={(v) => update(setSound(map, ch, v - 1, original))}
+                    placeholder="Search instruments…"
+                    ariaLabel={`Channel ${src} instrument`}
+                    id={`channel-map-program-${ch}`}
+                  />
+                )}
+              </div>
+              <button
+                type="button"
+                className="map-small map-kit"
+                aria-pressed={kit}
+                aria-label={`Channel ${src} drums`}
+                title={kit ? "Switch to melodic" : "Use GM percussion"}
+                onClick={() =>
+                  update(
+                    setSound(
+                      map,
+                      ch,
+                      kit ? config.programs[ch] : "kit",
+                      original,
+                    ),
+                  )
+                }
+                id={`channel-map-drum-${ch}`}
+              >
+                Kit
+              </button>
+              {(["volumes", "pans"] as const).map((key) => {
+                const volume = key === "volumes";
+                const value = config[key][ch];
+                return (
+                  <label
+                    className={volume ? "map-volume" : "map-pan"}
+                    key={key}
+                  >
+                    <span className="md:hidden">{volume ? "Vol" : "Pan"}</span>
+                    <input
+                      type="range"
+                      min={0}
+                      max={127}
+                      value={value}
+                      onChange={(e) => mix(ch, key, e.target.valueAsNumber)}
+                      aria-label={`Channel ${src} ${volume ? "volume" : "pan"}`}
+                      id={`channel-map-${volume ? "vol" : "pan"}-${ch}`}
+                    />
+                    <span className="w-6 text-right">
+                      {volume
+                        ? value
+                        : value === 64
+                          ? "C"
+                          : value < 64
+                            ? `L${64 - value}`
+                            : `R${value - 64}`}
+                    </span>
+                  </label>
+                );
+              })}
+              <button
+                type="button"
+                className="map-small map-revert"
+                disabled={!pinned}
+                aria-label={`Restore channel ${src} song sound`}
+                title="Use the original song sound"
+                onClick={() => update(setSound(map, ch, "original", original))}
+              >
+                ↶
+              </button>
+            </div>
+          );
+        })}
+      </div>
+      <div className="space-y-1 bg-notator-bg px-3 py-2.5 font-sans text-xs leading-relaxed text-notator-text-muted">
+        {replacing > 0 && (
+          <p className="text-notator-amber">
+            Song program changes will be ignored on{" "}
+            {replacing === 1 ? "channel" : "channels"}{" "}
+            {suggestions
+              .flatMap((s, i) =>
+                s.hasProgramChange && overrides.has(i) ? [i + 1] : [],
+              )
+              .join(", ")}
+            . Use ↶ to restore them.
+          </p>
+        )}
+        {noSpare && (
+          <p className="text-notator-amber">
+            No free GM channel for melodic channel 10. It will still play drums
+            on external GM devices and in MIDI exports.
+          </p>
+        )}
+        <p>
+          Applies to playback and full-song MIDI export for this session. Kits
+          use GM channel 10. Your .SON file stays unchanged.
+        </p>
       </div>
     </NativeDialog>
   );

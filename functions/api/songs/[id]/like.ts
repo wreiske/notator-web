@@ -1,49 +1,21 @@
-/**
- * Like toggle API
- *
- * POST /api/songs/:id/like — toggle like (auth required)
- */
+import { errorResponse, jsonResponse, type Env, type UserRecord } from "../../../lib/types";
 
-import type { Env, UserRecord } from "../../../lib/types";
-import { jsonResponse, errorResponse } from "../../../lib/types";
+export const onRequestPost: PagesFunction<Env> = async ({ env, params, data }) => {
+  const user = data.user as UserRecord | null;
+  if (!user) return errorResponse("Authentication required", 401);
 
-export const onRequestPost: PagesFunction<Env> = async (context) => {
-  const { env, params } = context;
-  const user = context.data.user as UserRecord | null;
-  const songId = params.id as string;
-
-  if (!user) {
-    return errorResponse("Authentication required", 401);
-  }
-
-  // Check if already liked
-  const existing = await env.DB.prepare(
-    "SELECT 1 FROM likes WHERE song_id = ? AND user_id = ?",
-  )
-    .bind(songId, user.id)
-    .first();
-
-  if (existing) {
-    // Unlike
-    await env.DB.prepare("DELETE FROM likes WHERE song_id = ? AND user_id = ?")
-      .bind(songId, user.id)
-      .run();
-  } else {
-    // Like
-    await env.DB.prepare("INSERT INTO likes (song_id, user_id) VALUES (?, ?)")
-      .bind(songId, user.id)
-      .run();
-  }
-
-  // Get updated count
-  const count = await env.DB.prepare(
-    "SELECT COUNT(*) as count FROM likes WHERE song_id = ?",
-  )
-    .bind(songId)
-    .first<{ count: number }>();
-
-  return jsonResponse({
-    liked: !existing,
-    likeCount: count?.count || 0,
-  });
+  // Toggle and compute the count in one transaction. changes() is the
+  // number of likes removed by the immediately preceding DELETE.
+  const [, insert, summary] = await env.DB.batch<{ likeCount: number }>([
+    env.DB.prepare(`DELETE FROM likes WHERE song_id = ? AND user_id = ?
+      AND EXISTS (SELECT 1 FROM songs WHERE id = ? AND is_public = 1)`)
+      .bind(params.id, user.id, params.id),
+    env.DB.prepare(`INSERT INTO likes (song_id, user_id)
+      SELECT id, ? FROM songs WHERE id = ? AND is_public = 1 AND changes() = 0`)
+      .bind(user.id, params.id),
+    env.DB.prepare(`SELECT (SELECT COUNT(*) FROM likes WHERE song_id = s.id) AS likeCount
+      FROM songs s WHERE s.id = ? AND s.is_public = 1`).bind(params.id),
+  ]);
+  if (!summary.results.length) return errorResponse("Song not found", 404);
+  return jsonResponse({ liked: !!insert.meta.changes, likeCount: summary.results[0].likeCount });
 };

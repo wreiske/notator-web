@@ -1,6 +1,9 @@
 "use client";
 
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect, useRef } from "react";
+import Link from "next/link";
+import { DEMO_FILES } from "@/lib/notator/demos";
+import { NotatorMark } from "@/components/ui/NotatorMark";
 import type { PlaybackState } from "@/lib/playback/engine";
 import type {
   SignatureChange,
@@ -73,6 +76,8 @@ interface TransportBarProps {
   songFlags?: SongFlags | null;
   hasSong?: boolean;
   // Transport
+  onSeek?: (tick: number) => void;
+  onCloseSong?: () => void;
   onStart: () => void;
   onCont: () => void;
   onStop: () => void;
@@ -140,17 +145,6 @@ interface TransportBarProps {
   onTrackFunction?: (kind: TrackFunction) => void;
 }
 
-const DEMO_FILES = [
-  { name: "ALEXA'S.SON", path: "/demos/ALEXA'S.SON" },
-  { name: "AUTOLOAD.SON", path: "/demos/AUTOLOAD.SON" },
-  { name: "EXAMPLE.SON", path: "/demos/EXAMPLE.SON" },
-  { name: "DRUMMAP.SON", path: "/demos/DRUMMAP.SON" },
-  { name: "POLYPHON.SON", path: "/demos/POLYPHON.SON" },
-  { name: "N_TUPLET.SON", path: "/demos/N_TUPLET.SON" },
-  { name: "SAVING02.SON", path: "/demos/SAVING02.SON" },
-  { name: "SAVINGRC.SON", path: "/demos/SAVINGRC.SON" },
-];
-
 const QUANTIZE_MODES = [
   "Musical Quantize I",
   "Musical Quantize II",
@@ -217,6 +211,8 @@ export function TransportBar({
   songFlags,
   hasSong = false,
   onStart,
+  onSeek,
+  onCloseSong,
   onCont,
   onStop,
   onTempoChange,
@@ -279,15 +275,29 @@ export function TransportBar({
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [tempoDraft, setTempoDraft] = useState<string | null>(null);
 
+  const [scrub, setScrub] = useState<number | null>(null);
+  const isDragging = useRef(false);
+  const displayTick = scrub ?? songTick;
+  useEffect(() => {
+    function shortcuts(e: KeyboardEvent) {
+      if (e.key !== "?" || e.defaultPrevented || e.ctrlKey || e.metaKey ||
+          (e.target as HTMLElement)?.closest("input, textarea, select, dialog, [contenteditable]")) return;
+      e.preventDefault();
+      setShortcutsOpen(true);
+    }
+    window.addEventListener("keydown", shortcuts);
+    return () => window.removeEventListener("keydown", shortcuts);
+  }, []);
+
   const timeSigDisplay = formatTimeSignature(
     signatures,
-    songTick,
+    displayTick,
     timeSignature,
   );
-  const pos = formatNotatorPos(songTick, signatures, fileTickScale);
+  const pos = formatNotatorPos(displayTick, signatures, fileTickScale);
   const totalPos = formatNotatorPos(totalTicks, signatures, fileTickScale);
   const elapsedSecs = tickToSeconds(
-    songTick,
+    displayTick,
     tempoMap,
     baseTempo || tempo,
     tempo,
@@ -328,6 +338,11 @@ export function TransportBar({
             onClick: onSaveSon,
             disabled: !hasSong || !onSaveSon,
             suffix: "⌘S",
+          },
+          {
+            label: "Close Song",
+            onClick: onCloseSong,
+            disabled: !hasSong,
           },
           {
             label: "Upgrade to 3.21 Format",
@@ -748,6 +763,7 @@ export function TransportBar({
     ],
     [
       hasSong,
+      onCloseSong,
       onNewSong,
       onLoadFileClick,
       onDemoLoad,
@@ -816,7 +832,7 @@ export function TransportBar({
 
   const commitTempo = () => {
     if (tempoDraft === null) return;
-    const v = parseFloat(tempoDraft);
+    const v = Number(tempoDraft);
     setTempoDraft(null);
     if (Number.isFinite(v) && v >= 25 && v <= 250) {
       onTempoChange(Math.round(v * 10000) / 10000);
@@ -824,7 +840,7 @@ export function TransportBar({
   };
 
   return (
-    <div className="sticky top-0 z-40 select-none border-b-2 border-notator-border-bright bg-notator-panel font-mono text-notator-text">
+    <div className="transport-bar sticky top-0 z-40 shrink-0 select-none border-b border-notator-border-bright bg-notator-panel font-mono text-notator-text">
       <AboutDialog open={aboutOpen} onClose={() => setAboutOpen(false)} />
 
       <NativeDialog
@@ -870,28 +886,33 @@ export function TransportBar({
       </NativeDialog>
 
       {/* Top GEM-style Menu Bar */}
-      <div className="flex items-center justify-between gap-2 border-b border-notator-border px-1 py-0 text-[11px]">
-        <div className="min-w-0 flex-1 overflow-hidden">
-          <MenuBar menus={menus} />
-        </div>
-        <div className="hidden shrink-0 items-center gap-2 pr-2 sm:flex">
-          <span className="tracking-[0.28em] text-notator-text-muted">
-            NOTATOR SL
-          </span>
-          <span className="font-bold text-notator-accent">3.21</span>
-        </div>
+      <div className="flex items-center gap-1 border-b border-notator-border bg-notator-bg px-2 py-0.5 text-[11px]">
+        {hasSong ? (
+          <button type="button" className="mr-1 shrink-0" onClick={onCloseSong} aria-label="Close song and return to file picker" title="Close song">
+            <NotatorMark size={22} />
+          </button>
+        ) : (
+          <Link href="/" className="mr-1 shrink-0" aria-label="Notator Online home"><NotatorMark size={24} /></Link>
+        )}
+        <div className="min-w-0 flex-1 overflow-hidden"><MenuBar menus={menus} /></div>
+        {hasSong && (
+          <button type="button" onClick={onSaveSon} className="menu-action" title="Save .SON file (Ctrl or ⌘ S)">Save</button>
+        )}
+        <button type="button" onClick={() => setShortcutsOpen(true)} className="menu-action" aria-label="Keyboard shortcuts" title="Keyboard shortcuts (?)">?</button>
+        <span className="ml-2 hidden shrink-0 tracking-[.2em] text-notator-text-muted lg:inline">NOTATOR SL <b className="text-notator-accent">3.21</b></span>
       </div>
 
+      {hasSong && <>
       {/* Main Atari ST Notator LCD Status Row */}
       <div
         role="toolbar"
         aria-label="Song status and timing"
-        className="flex flex-wrap items-center gap-1.5 px-2.5 py-1.5"
+        className="timing-strip flex items-center gap-1.5 px-2.5 pt-1.5"
       >
         {/* Song name */}
         <div
-          className="notator-lcd flex items-center rounded px-2 py-0.5"
-          title="Current song"
+          className="song-label flex min-w-0 items-center rounded px-1 py-0.5"
+          title={songName}
         >
           <span className="mr-1 text-[10px] text-notator-accent">♪</span>
           <span className="max-w-[95px] truncate text-xs font-bold text-notator-text sm:max-w-[140px]">
@@ -917,7 +938,7 @@ export function TransportBar({
         </button>
 
         {/* Sync & Resolution badges */}
-        <div className="hidden items-center gap-1 md:flex">
+        <div className="hidden items-center gap-1 lg:flex">
           <button
             type="button"
             disabled={!hasSong || !onToggleSyncMode}
@@ -950,9 +971,9 @@ export function TransportBar({
         </div>
 
         {/* 4-decimal editable TEMPO (authentic Notator 93.0000 / 120.0000) */}
-        <div className="notator-lcd flex items-center gap-1 rounded px-1.5 py-0.5">
-          <span className="text-[9px] uppercase text-notator-text-dim">
-            TEMPO
+        <div className="tempo-field notator-lcd flex items-center gap-1 rounded px-1.5 py-0.5">
+          <span className="hidden text-[10px] uppercase text-notator-text-muted sm:inline">
+            BPM
           </span>
           <button
             type="button"
@@ -974,7 +995,7 @@ export function TransportBar({
               if (e.key === "Enter") (e.target as HTMLInputElement).blur();
               if (e.key === "Escape") {
                 setTempoDraft(null);
-                (e.target as HTMLInputElement).blur();
+                (e.target as HTMLInputElement).select();
               }
               e.stopPropagation();
             }}
@@ -1026,9 +1047,9 @@ export function TransportBar({
         <div className="hidden flex-1 sm:block" />
 
         {/* SMPTE + Classic 4-column Song Position LCD */}
-        <div className="flex items-center gap-1.5">
+        <div className="time-readouts ml-auto flex items-center gap-1.5">
           <div
-            className="notator-lcd hidden items-center gap-1 rounded px-2 py-0.5 text-[10px] lg:flex"
+            className="notator-lcd hidden items-center gap-1 rounded px-2 py-0.5 text-[10px] xl:flex"
             title={`SMPTE time (${fpsVal} fps)`}
           >
             <span className="text-notator-text-dim">SMPTE</span>
@@ -1049,22 +1070,54 @@ export function TransportBar({
           </div>
 
           <div
-            className="notator-lcd hidden items-center rounded px-2 py-0.5 text-[10px] text-notator-text-muted sm:flex"
+            className="hidden items-center px-1 text-[11px] text-notator-text-muted lg:flex"
             title="Total length (BAR BEAT 16th TICK)"
           >
-            <span className="whitespace-pre">{totalPos.formatted}</span>
+            <span className="whitespace-pre">/ {totalPos.compact}</span>
           </div>
         </div>
       </div>
+
+      {onSeek && totalTicks > 0 && (
+        <div className="flex items-center px-3">
+          <input
+            className="song-scrub"
+            type="range"
+            min={0}
+            max={totalTicks}
+            step={1}
+            value={Math.min(displayTick, totalTicks)}
+            aria-label={arrangeMode ? "Seek in song" : "Seek in pattern"}
+            aria-valuetext={`Bar ${pos.bar}, beat ${pos.beat}, sixteenth ${pos.sixteenth}, tick ${pos.subtick}`}
+            title={`Position ${pos.compact} of ${totalPos.compact}`}
+            style={{ backgroundSize: `${Math.min(100, 100 * displayTick / totalTicks)}% 4px, 100% 4px` }}
+            onPointerDown={e => {
+              isDragging.current = true;
+              e.currentTarget.setPointerCapture(e.pointerId);
+            }}
+            onChange={e => {
+              const tick = e.currentTarget.valueAsNumber;
+              if (isDragging.current) setScrub(tick);
+              else onSeek(tick);
+            }}
+            onPointerUp={e => {
+              isDragging.current = false;
+              setScrub(null);
+              onSeek(e.currentTarget.valueAsNumber);
+            }}
+            onLostPointerCapture={() => { isDragging.current = false; setScrub(null); }}
+          />
+        </div>
+      )}
 
       {/* Bottom Quick-Access & Transport Strip */}
       <div
         role="toolbar"
         aria-label="Transport and quick editors"
-        className="flex flex-wrap items-center justify-between gap-2 border-t border-notator-border px-2.5 py-1"
+        className="transport-tools flex items-center justify-between gap-2 px-2.5 pb-1.5"
       >
         {/* Left: Status LEDs & Quick Tools */}
-        <div className="flex items-center gap-1.5 text-[10px]">
+        <div className="quick-editors flex min-w-0 items-center gap-1.5 text-[10px]">
           <button
             type="button"
             aria-pressed={!!midiThruEnabled}
@@ -1079,17 +1132,22 @@ export function TransportBar({
             MIDI THRU
           </button>
 
-          {midiOutputName && (
+          {onOpenMidiSettings && (
             <button
               type="button"
               onClick={onOpenMidiSettings}
-              className="hidden rounded border border-notator-border bg-notator-bg px-1.5 py-0.5 text-[9px] text-notator-text-dim hover:text-notator-text md:inline"
+              className="hidden max-w-36 truncate rounded border border-notator-border bg-notator-bg px-1.5 py-0.5 text-[10px] text-notator-text-muted hover:text-notator-text md:inline"
               title="MIDI Output device"
             >
-              OUT: {midiOutputName}
+              {midiOutputName ?? "GM Synth"}
             </button>
           )}
 
+          <button type="button" id="btn-loop" onClick={onToggleLoop} aria-pressed={loopEnabled}
+            title="Repeat the whole arrangement or pattern"
+            className={`rounded border px-2 font-bold ${loopEnabled ? "border-notator-accent bg-notator-highlight text-white" : "border-notator-border text-notator-text-muted"}`}>
+            ↻ LOOP
+          </button>
           {hasSong && (
             <>
               <button
@@ -1126,7 +1184,7 @@ export function TransportBar({
             </>
           )}
 
-          <div className="flex items-center gap-1 pl-1">
+          <div role="status" className="play-state flex items-center gap-1 pl-1">
             <div
               className={`h-2 w-2 rounded-full ${
                 recordingActive
@@ -1149,7 +1207,7 @@ export function TransportBar({
         </div>
 
         {/* Right: Authentic Notator STOP / START / CONT */}
-        <div className="flex items-center gap-1.5">
+        <div className="transport-keys flex shrink-0 items-center gap-1.5">
           <button
             type="button"
             disabled={!hasSong}
@@ -1162,7 +1220,7 @@ export function TransportBar({
             title="STOP (Enter) — Stop in place; press again to rewind"
             id="transport-stop"
           >
-            STOP
+            <span aria-hidden="true">■</span> Stop
           </button>
 
           <button
@@ -1177,7 +1235,7 @@ export function TransportBar({
             title="START (0) — Play from Left Locator or Bar 1"
             id="transport-start"
           >
-            START
+            <span aria-hidden="true">▶</span> Start
           </button>
 
           <button
@@ -1192,10 +1250,11 @@ export function TransportBar({
             title="CONT (.) — Continue from current position / Pause"
             id="transport-cont"
           >
-            CONT
+            <span aria-hidden="true">{state === "playing" ? "Ⅱ" : "▸|"}</span> {state === "playing" ? "Pause" : "Cont"}
           </button>
         </div>
       </div>
+      </>}
     </div>
   );
 }

@@ -9,46 +9,47 @@
 
 @theme inline {
   /* Core blues — derived from the Atari ST Notator palette */
-  --color-notator-bg: #080828;
-  --color-notator-bg-deep: #050520;
-  --color-notator-surface: #0e1647;
-  --color-notator-surface-hover: #132060;
-  --color-notator-surface-active: #1a2a78;
-  --color-notator-panel: #0c1240;
+  --color-notator-bg: #0c1322;
+  --color-notator-bg-deep: #080e19;
+  --color-notator-surface: #18243a;
+  --color-notator-surface-hover: #233654;
+  --color-notator-surface-active: #213764;
+  --color-notator-panel: #111c30;
 
   /* Borders */
-  --color-notator-border: #2a3f99;
-  --color-notator-border-bright: #4466cc;
+  --color-notator-border: #31435f;
+  --color-notator-border-bright: #4b6992;
 
   /* The iconic blue highlight/selection bar */
-  --color-notator-highlight: #3355cc;
-  --color-notator-highlight-bright: #5577ee;
-  --color-notator-selection: #2244aa;
+  --color-notator-highlight: #365dce;
+  --color-notator-highlight-bright: #7398ff;
+  --color-notator-selection: #203f90;
 
   /* Text — white/blue spectrum */
-  --color-notator-text: #e8ecff;
-  --color-notator-text-muted: #a0b0dd;
-  --color-notator-text-dim: #6678aa;
-  --color-notator-text-inverse: #080828;
+  --color-notator-text: #f0f5ff;
+  --color-notator-text-muted: #bdcce4;
+  --color-notator-text-dim: #92a7c6;
+  --color-notator-text-inverse: #0c1322;
 
   /* Accent — the bright blue from buttons/active elements */
-  --color-notator-accent: #4488ff;
-  --color-notator-accent-hover: #5599ff;
+  --color-notator-accent: #88afff;
+  --color-notator-accent-hover: #4c78df;
 
   /* Status colors */
-  --color-notator-green: #44cc88;
-  --color-notator-red: #ff5566;
-  --color-notator-amber: #ffbb44;
-  --color-notator-cyan: #44ddff;
+  --color-notator-green: #60dfb2;
+  --color-notator-red: #ff818b;
+  --color-notator-amber: #f8c873;
+  --color-notator-cyan: #67d9f1;
 
   /* Transport button colors (from the original) */
-  --color-notator-btn-start: #44cc88;
-  --color-notator-btn-cont: #4488ff;
-  --color-notator-btn-stop: #ff5566;
+  --color-notator-btn-start: #60dfb2;
+  --color-notator-btn-cont: #88afff;
+  --color-notator-btn-stop: #ff818b;
   --color-notator-btn-record: #ff4444;
 
   /* Font */
-  --font-mono: "IBM Plex Mono", "Menlo", "Monaco", "Cascadia Mono", monospace;
+  --font-sans: var(--font-geist-sans), system-ui, sans-serif;
+  --font-mono: var(--font-geist-mono), "IBM Plex Mono", "Menlo", "Monaco", "Cascadia Mono", monospace;
 }
 
 /* Base html/body */
@@ -107,7 +108,7 @@ body {
   letter-spacing: 0.05em;
   border: 1px solid;
   cursor: pointer;
-  transition: all 0.1s ease;
+  transition: background-color 100ms ease, color 100ms ease, border-color 100ms ease;
 }
 
 .notator-btn:active {
@@ -118,13 +119,13 @@ body {
 
 .notator-menu-trigger {
   font-family: var(--font-mono);
-  font-size: 11px;
-  padding: 2px 10px;
+  font-size: 12px;
+  padding: 4px 9px;
   color: var(--color-notator-text-dim);
   background: transparent;
   border: 1px solid transparent;
   cursor: pointer;
-  transition: all 0.1s ease;
+  transition: background-color 100ms ease, color 100ms ease, border-color 100ms ease;
   white-space: nowrap;
 }
 
@@ -161,13 +162,13 @@ body {
   display: flex;
   align-items: center;
   width: 100%;
-  padding: 3px 14px;
+  padding: 5px 14px;
   color: var(--color-notator-text);
   background: transparent;
   border: none;
   cursor: pointer;
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 12px;
   white-space: nowrap;
   transition: all 0.05s;
 }
@@ -410,309 +411,74 @@ body {
 }
 /* ═══ Channel Map Editor ═══ */
 
-.notator-channel-map-dialog {
-  position: relative;
-  width: 760px;
-  max-width: 95vw;
-  max-height: 90vh;
-  display: flex;
-  flex-direction: column;
-  background: var(--color-notator-panel);
-  border: 2px solid var(--color-notator-border-bright);
-  box-shadow:
-    4px 4px 0 rgba(0, 0, 0, 0.5),
-    inset 0 0 0 1px var(--color-notator-border);
-  font-family: var(--font-mono);
-  animation: notator-scale-in 0.15s ease;
+.map-action, .map-small {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--color-notator-bg);
+  border: 1px solid var(--color-notator-border-bright);
+  border-radius: 4px;
+  color: var(--color-notator-text-muted);
+  font-weight: 600;
+  min-height: 30px;
 }
-
-/* Scrollable body */
-.channel-map-scroll {
-  flex: 1;
-  overflow-y: auto;
-  overflow-x: hidden;
+.map-action { padding: 6px 15px; font-size: 12px; }
+.map-small { min-height: 27px; min-width: 27px; }
+.map-action:enabled:hover, .map-small:enabled:hover {
+  border-color: var(--color-notator-accent);
+  filter: brightness(1.2);
 }
-
-/* Table */
-.channel-map-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 11px;
-  table-layout: fixed;
+.map-auto { background: var(--color-notator-green); border-color: transparent; color: #062a1f; }
+.map-apply { background: var(--color-notator-highlight); color: white; }
+.map-small:disabled { opacity: .25; }
+.map-kit[aria-pressed="true"] { background: var(--color-notator-amber); color: #2e1b04; border-color: transparent; }
+.map-revert { font-size: 17px; }
+.map-grid {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) minmax(0, 1.6fr) 44px 96px 96px 28px;
+  padding: 6px 12px;
+  gap: 10px;
+  align-items: center;
+  border-bottom: 1px solid var(--color-notator-border);
 }
-
-/* Header row */
-.channel-map-thead-row {
-  background: var(--color-notator-surface);
+.map-heading {
   position: sticky;
   top: 0;
   z-index: 1;
-}
-
-.channel-map-th {
-  padding: 6px 8px;
-  font-size: 9px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
+  color: var(--color-notator-text-muted);
+  font-size: 10px;
   text-transform: uppercase;
-  color: var(--color-notator-text-dim);
-  text-align: left;
-  border-bottom: 1px solid var(--color-notator-border-bright);
-  white-space: nowrap;
-}
-
-/* Fixed column widths */
-.channel-map-th-ch {
-  width: 40px;
-  text-align: center;
-}
-.channel-map-th-name {
-  width: 80px;
-}
-.channel-map-th-inst {
-  width: auto;
-}
-.channel-map-th-drum {
-  width: 50px;
-  text-align: center;
-}
-.channel-map-th-vol {
-  width: 110px;
-}
-.channel-map-th-pan {
-  width: 110px;
-}
-
-/* Body rows */
-.channel-map-tr {
-  border-bottom: 1px solid var(--color-notator-border);
-  transition: background 0.1s;
-}
-
-.channel-map-tr:hover {
-  background: var(--color-notator-surface-hover);
-}
-
-.channel-map-tr-drum {
-  background: rgba(255, 187, 68, 0.05);
-}
-
-.channel-map-tr-drum:hover {
-  background: rgba(255, 187, 68, 0.1);
-}
-
-/* Body cells */
-.channel-map-td {
-  padding: 4px 8px;
-  vertical-align: middle;
-}
-
-.channel-map-td-ch {
-  text-align: center;
-}
-
-.channel-map-td-name {
-  font-size: 10px;
-  color: var(--color-notator-text-muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  max-width: 80px;
-}
-
-.channel-map-td-inst {
-  padding: 3px 6px;
-}
-
-.channel-map-td-drum {
-  text-align: center;
-}
-
-.channel-map-td-slider {
-  padding: 4px 6px;
-}
-
-/* Channel number badge */
-.channel-map-ch-badge {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 24px;
-  height: 20px;
-  border-radius: 3px;
-  font-size: 10px;
-  font-weight: 700;
-  background: var(--color-notator-surface-active);
-  color: var(--color-notator-text);
-}
-
-/* Instrument program dropdown */
-.channel-map-select {
-  display: block;
-  width: 100%;
-  max-width: 100%;
-  box-sizing: border-box;
-  font-family: var(--font-mono);
-  font-size: 10px;
-  padding: 4px 8px;
-  background: var(--color-notator-bg);
-  color: var(--color-notator-text);
-  border: 1px solid var(--color-notator-border);
-  border-radius: 3px;
-  cursor: pointer;
-}
-
-.channel-map-select:focus {
-  outline: none;
-  border-color: var(--color-notator-accent);
-  box-shadow: 0 0 0 1px var(--color-notator-accent);
-}
-
-.channel-map-select option {
-  background: var(--color-notator-panel);
-  color: var(--color-notator-text);
-}
-
-/* Drum kit label (shown instead of select when drum mode) */
-.channel-map-drum-label {
-  font-size: 10px;
-  color: var(--color-notator-amber);
-  font-weight: 700;
-  white-space: nowrap;
-}
-
-/* Drum toggle button */
-.channel-map-drum-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 24px;
-  font-size: 13px;
-  background: var(--color-notator-bg);
-  border: 1px solid var(--color-notator-border);
-  border-radius: 3px;
-  cursor: pointer;
-  opacity: 0.35;
-  transition: all 0.15s;
-}
-
-.channel-map-drum-btn:hover {
-  opacity: 0.7;
-  border-color: var(--color-notator-amber);
-}
-
-.channel-map-drum-active {
-  opacity: 1 !important;
-  background: var(--color-notator-amber) !important;
-  border-color: var(--color-notator-amber) !important;
-}
-
-/* Slider wrapper (keeps slider + value label in line) */
-.channel-map-slider-wrap {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-/* Range slider */
-.channel-map-slider {
-  flex: 1;
-  min-width: 0;
-  max-width: 64px;
-  height: 4px;
-  -webkit-appearance: none;
-  appearance: none;
-  background: var(--color-notator-border);
-  border-radius: 2px;
-  cursor: pointer;
-  margin: 0;
-}
-
-.channel-map-slider::-webkit-slider-thumb {
-  -webkit-appearance: none;
-  appearance: none;
-  width: 10px;
-  height: 14px;
-  background: var(--color-notator-accent);
-  border-radius: 2px;
-  cursor: pointer;
-  border: none;
-}
-
-.channel-map-slider::-moz-range-thumb {
-  width: 10px;
-  height: 14px;
-  background: var(--color-notator-accent);
-  border: none;
-  border-radius: 2px;
-  cursor: pointer;
-}
-
-.channel-map-slider-val {
-  font-size: 9px;
-  font-weight: 700;
-  color: var(--color-notator-text-muted);
-  min-width: 26px;
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-  flex-shrink: 0;
-}
-
-/* Footer */
-.channel-map-footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 10px 12px;
-  border-top: 1px solid var(--color-notator-border-bright);
+  letter-spacing: .06em;
   background: var(--color-notator-surface);
-  gap: 8px;
 }
-
-.channel-map-footer-right {
-  display: flex;
-  gap: 8px;
-}
-
-.channel-map-btn-secondary {
-  font-size: 10px;
-  padding: 5px 14px;
-  border-color: var(--color-notator-border);
-  color: var(--color-notator-text-dim);
-  background: var(--color-notator-bg);
-  border-radius: 3px;
-}
-
-.channel-map-btn-secondary:hover {
-  color: var(--color-notator-text);
-  border-color: var(--color-notator-text-dim);
-  background: var(--color-notator-surface-hover);
-}
-
-.channel-map-btn-primary {
-  font-size: 10px;
-  padding: 5px 18px;
-  border-color: var(--color-notator-accent);
-  color: white;
-  background: var(--color-notator-accent);
-  border-radius: 3px;
-}
-
-.channel-map-btn-primary:hover {
-  background: var(--color-notator-accent-hover);
-  border-color: var(--color-notator-accent-hover);
-}
-
-/* Responsive */
-@media (max-width: 640px) {
-  .channel-map-th-name,
-  .channel-map-td-name {
-    display: none;
+.map-row { border-left: 3px solid transparent; padding-left: 9px; }
+.map-row[data-pinned="true"] { border-left-color: var(--color-notator-green); background: rgb(96 223 178 / 5%); }
+.map-source { font-weight: 700; font-variant-numeric: tabular-nums; }
+.map-volume, .map-pan { display: flex; align-items: center; gap: 5px; color: var(--color-notator-text-muted); }
+.map-grid input { min-width: 0; flex: 1; width: 0; height: 22px; accent-color: var(--color-notator-accent); }
+.map-grid .searchable-select { min-width: 0; }
+.map-grid .searchable-select-trigger { font-size: 11px; min-height: 27px; }
+.map-grid .searchable-select-dropdown { max-height: min(230px, 34dvh); }
+@media (max-width: 767px) {
+  .map-heading { display: none; }
+  .map-grid {
+    grid-template-columns: minmax(40px,auto) minmax(0,1fr) minmax(0,1fr) 36px 30px;
+    grid-template-areas:
+      "source names names names reset"
+      "patch patch patch kit kit"
+      "vol vol pan pan pan";
+    gap: 5px 9px;
+    padding-block: 8px;
   }
-  .channel-map-slider {
-    max-width: 40px;
-  }
+  .map-source { grid-area: source; }
+  .map-names { grid-area: names; }
+  .map-kit { grid-area: kit; }
+  .map-volume { grid-area: vol; }
+  .map-pan { grid-area: pan; }
+  .map-revert { grid-area: reset; }
+  .map-patch { grid-area: patch; }
+  .map-action { padding-inline: 10px; }
+  .map-grid .searchable-select-trigger, .map-small { min-height: 32px; }
 }
 
 /* ═══ Searchable Select ═══ */
@@ -1002,3 +768,135 @@ html {
   flex-shrink: 0;
 }
 
+
+/* GEM menu, timing strip and transport */
+.bg-notator-accent.text-white { background-color: var(--color-notator-highlight); }
+button:enabled { cursor: pointer; }
+button:disabled { cursor: default; }
+.notator-menu-dropdown { max-width: calc(100vw - 16px); }
+.notator-menu-trigger { color: var(--color-notator-text-muted); }
+.menu-action {
+  min-width: 26px;
+  padding: 3px 7px;
+  border-radius: 3px;
+  color: var(--color-notator-accent);
+  font-weight: 700;
+}
+.menu-action:hover, .quick-editors button:hover { background: var(--color-notator-surface-hover); }
+.timing-strip > button, .timing-strip .notator-lcd, .quick-editors button {
+  min-height: 26px;
+  font-size: 11px;
+  white-space: nowrap;
+}
+.timing-strip > button:hover, .quick-editors button:hover {
+  border-color: var(--color-notator-accent);
+}
+.tempo-field button {
+  min-width: 18px;
+  font-size: 15px;
+  line-height: 1.2;
+  color: var(--color-notator-text-muted);
+}
+.tempo-field:focus-within { border-color: var(--color-notator-accent); }
+#tempo-input { width: 8.5ch; }
+#song-position-lcd { color: var(--color-notator-text); }
+.transport-keys button {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  min-width: 90px;
+  min-height: 32px;
+  gap: 7px;
+  font-size: 12px;
+  line-height: 1;
+}
+.transport-keys button span { font-size: 10px; }
+#transport-start, #panel-transport-start {
+  color: #071e1d;
+  background: var(--color-notator-green);
+  border-color: var(--color-notator-green);
+}
+#transport-start:hover, #panel-transport-start:hover { background: #8bf9cf; }
+#transport-stop:hover, #panel-transport-stop:hover { background: #562437; color: #ffc0c9; }
+#transport-cont:hover, #panel-transport-cont:hover { background: var(--color-notator-highlight); color: white; }
+.play-state { min-width: 68px; }
+.play-state > span { font-size: 10px; }
+.song-scrub {
+  display: block;
+  margin: 0;
+  width: 100%;
+  height: 19px;
+  appearance: none;
+  background-image: linear-gradient(var(--color-notator-accent),var(--color-notator-accent)),linear-gradient(var(--color-notator-border),var(--color-notator-border));
+  background-repeat: no-repeat;
+  background-position: left center;
+  cursor: pointer;
+  touch-action: none;
+}
+.song-scrub::-webkit-slider-thumb {
+  appearance: none;
+  width: 10px;
+  height: 12px;
+  border-radius: 2px;
+  background: var(--color-notator-text);
+}
+.song-scrub::-moz-range-thumb { border: 0; width: 10px; height: 12px; border-radius: 2px; background: var(--color-notator-text); }
+.song-scrub:hover::-webkit-slider-thumb { background: var(--color-notator-cyan); }
+.transport-panel button { font-size: 11px; }
+.transport-panel select { min-width: 0; font-size: 10px; }
+.workstation aside { min-height: 0; }
+.workstation aside > div { scrollbar-gutter: auto; }
+.workstation .notator-btn:active { transform: none; }
+@media (min-width: 1024px) and (max-height: 780px) {
+  .transport-panel .notator-btn { padding-block: 4px; }
+  .transport-panel .notator-lcd { padding-block: 2px; }
+  .transport-panel [role="region"] > div:last-child { padding-block: 4px; }
+}
+@media (max-width: 1100px) {
+  .timing-strip > button, .timing-strip .notator-lcd, .quick-editors button { font-size: 10px; }
+  .quick-editors #toolbar-notepad-btn { display: none; }
+}
+@media (max-width: 900px) {
+  .time-readouts > :last-child { display: none; }
+  .quick-editors > button[title="Toggle MIDI Thru"] { display: none; }
+  .transport-keys button { min-width: 74px; padding-inline: 7px; font-size: 11px; }
+}
+@media (max-width: 760px) {
+  .timing-strip { flex-wrap: wrap; justify-content: space-between; padding-inline: 8px; gap: 5px; }
+  .song-label { max-width: 18vw; }
+  #btn-time-sig { padding-inline: 4px; }
+  .quick-editors #toolbar-matrix-btn { display: none; }
+  .quick-editors button[title="MIDI Output device"] { display: none; }
+  .transport-tools { gap: 4px; padding-inline: 8px; }
+  .play-state { min-width: auto; }
+}
+@media (max-width: 639px) {
+  .timing-strip { display: grid; grid-template-columns: minmax(0,1fr) auto auto; }
+  .timing-strip > button, .timing-strip .notator-lcd { min-height: 32px; }
+  .song-label { max-width: none; }
+  .tempo-field { padding-inline: 1px; gap: 0; justify-content: space-evenly; }
+  .tempo-field button { min-width: 24px; min-height: 26px; }
+  .time-readouts { margin: 0; grid-row: 2; grid-column: 1; }
+  #song-position-lcd { padding-inline: 5px; }
+  #song-position-lcd > span:last-child { letter-spacing: 0; font-size: 13px; }
+  .transport-keys { flex: 1; gap: 4px; }
+  .transport-keys button { flex: 1; min-height: 38px; min-width: 0; }
+  .quick-editors { gap: 3px; }
+  .quick-editors button { min-height: 36px; padding-inline: 5px; }
+  .play-state { display: none; }
+  .workstation [aria-label="Workstation panels"] button { padding-inline: 6px; }
+  .song-scrub { height: 23px; }
+}
+@media (max-width: 420px) {
+  .quick-editors #toolbar-score-btn { display: none; }
+  #btn-arrange-mode { font-size: 9px; padding-inline: 4px; }
+  #song-position-lcd > span:last-child { font-size: 11px; }
+  .transport-keys button { gap: 4px; padding-inline: 3px; }
+}
+@media (max-height: 560px) {
+  .workstation main { overflow-y: auto; }
+  .workstation main > div:first-child { flex: 1 0 260px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+}

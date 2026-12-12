@@ -44,23 +44,6 @@ pub fn effective_channel(t: &TrackBlock, track_index: u8) -> u8 {
     }
 }
 
-fn sysex_bytes(ev: &Event) -> Vec<u8> {
-    let mut data = vec![0xF0, ev.data1()];
-    for i in 0..ev.ext.len() {
-        let (payload, count) = ev.ext_payload(i);
-        let n = if count == 0 || count > 6 { 6 } else { count as usize };
-        data.extend_from_slice(&payload[..n]);
-    }
-    // The stream usually carries its own F7; make sure exactly one ends it.
-    while data.len() > 1 && data.last() == Some(&0) {
-        data.pop();
-    }
-    if data.last() != Some(&0xF7) {
-        data.push(0xF7);
-    }
-    data
-}
-
 /// Which events of a block to turn into view events.
 #[derive(Clone, Copy, PartialEq)]
 enum Part {
@@ -93,7 +76,11 @@ fn view_events_with_channels(img: &SonImage, t: &TrackBlock, part: Part) -> Vec<
                 tick,
                 value: (((ev.data2() as i16) << 7) | ev.data1() as i16) - 8192,
             }),
-            0xF => TrackEvent::SysEx(SysExEvent { tick, data: sysex_bytes(ev) }),
+            // Keep both lead bytes and any zero checksum, stripping only record flags.
+            0xF => TrackEvent::SysEx(SysExEvent {
+                tick,
+                data: crate::record::unpack_event_to_midi(ev).expect("SysEx status"),
+            }),
             _ => continue,
         };
         out.push((e, ch));
@@ -114,9 +101,13 @@ fn view_track(img: &SonImage, slot: u16, t: &TrackBlock) -> Track {
     let channel = effective_channel(if p.channel == 0 { source } else { t }, track_index);
     // The editor view starts at bar 1: what is stored before it is the
     // lead-in (below) and is left alone by the note editor.
-    let main_with_ch = view_events_with_channels(img, source, Part::Main);
-    let lead_in_with_ch = view_events_with_channels(img, source, Part::LeadIn);
+    let mut main_with_ch = view_events_with_channels(img, source, Part::Main);
+    let mut lead_in_with_ch = view_events_with_channels(img, source, Part::LeadIn);
     let events: Vec<TrackEvent> = main_with_ch.iter().map(|(e, _)| e.clone()).collect();
+    // Keep the editor's file order, but make even out-of-order imports safe
+    // for binary search during playback. Equal ticks retain their MIDI order.
+    main_with_ch.sort_by_key(|(e, _)| e.tick());
+    lead_in_with_ch.sort_by_key(|(e, _)| std::cmp::Reverse(e.tick()));
     let (played, played_channels) = played_events(&p, &main_with_ch);
     let (lead_in, lead_in_channels) = played_events(&p, &lead_in_with_ch);
     // N:0x17b62: port_off = (trk_hdr[0x03] & 0xE0) >> 3 -> song_hdr[0x042 + port_off].
@@ -335,7 +326,7 @@ pub fn build_song_data(img: &SonImage) -> SongData {
         let Some(t) = img.track(slot) else { continue };
         let pi = ((slot - SLOT_FIRST_TRACK) / TRACKS_PER_PATTERN) as usize;
         let track = view_track(img, slot, t);
-        let last = track.events.last().map(|e| e.tick()).unwrap_or(0);
+        let last = track.events.iter().map(TrackEvent::tick).max().unwrap_or(0);
         let pat = &mut patterns[pi];
         pat.total_ticks = pat.total_ticks.max((last / bar + 1) * bar);
         pat.tracks.push(track);
@@ -346,13 +337,19 @@ pub fn build_song_data(img: &SonImage) -> SongData {
     positions.sort_unstable();
     positions.dedup();
     let mut current = [0u8; 4];
-    // Per chain: view tick at which the pattern's bar 1 falls, mute_mask (1..16),
-    // mute_mask_hi (17..32), transpose.
-    let mut started = [(0i64, 0u16, 0u16, 0i8); 4];
+    #[derive(Clone, Copy, Default)]
+    struct ChainStart {
+        tick: u32,
+        bar_one: i64,
+        mute_mask: u16,
+        mute_mask_hi: u16,
+        transpose: i8,
+    }
+    let mut started = [ChainStart::default(); 4];
     // In 32-track mode, tracks whether chain c (0..=2) currently owns bank c+1 (`N:0x16b5e`).
     let mut upper_active = [false; 4];
     #[allow(clippy::type_complexity)]
-    let mut rows: Vec<(u32, [u8; 4], String, [(i64, u16, u16, i8); 4], [bool; 4], bool)> = Vec::new();
+    let mut rows: Vec<(u32, [u8; 4], String, [ChainStart; 4], [bool; 4], bool)> = Vec::new();
     for &pos in &positions {
         let mut name = String::new();
         let mut is_stop = false;
@@ -365,12 +362,14 @@ pub fn build_song_data(img: &SonImage) -> SongData {
                 current[c] = e.pattern;
                 // The pattern position `upbeat` plays at the entry's position.
                 let upbeat = (TICK_ORIGIN as i64 - e.upbeat as i64) / scale(img) as i64;
-                started[c] = (
-                    to_view_tick(img, pos) as i64 + upbeat,
-                    e.mute_mask,
-                    e.mute_mask_hi,
-                    e.transpose,
-                );
+                let tick = to_view_tick(img, pos);
+                started[c] = ChainStart {
+                    tick,
+                    bar_one: tick as i64 + upbeat,
+                    mute_mask: e.mute_mask,
+                    mute_mask_hi: e.mute_mask_hi,
+                    transpose: e.transpose,
+                };
                 if tracks_32_mode {
                     if c > 0 {
                         // Overwriting bank c evicts chain c-1's upper 16 tracks (`N:0x16b5e`).
@@ -408,11 +407,12 @@ pub fn build_song_data(img: &SonImage) -> SongData {
             .map(|c| ChainPlay {
                 chain: c as u8,
                 pattern: cols[c],
-                offset_ticks: (*tick as i64 - started[c].0) as i32,
-                mute_mask: started[c].1,
-                mute_mask_hi: if upper[c] { started[c].2 } else { 0 },
+                start_tick: started[c].tick,
+                offset_ticks: (*tick as i64 - started[c].bar_one) as i32,
+                mute_mask: started[c].mute_mask,
+                mute_mask_hi: if upper[c] { started[c].mute_mask_hi } else { 0 },
                 upper_active: upper[c],
-                transpose: started[c].3,
+                transpose: started[c].transpose,
             })
             .collect();
         let length_ticks = match rows.get(i + 1) {
@@ -473,9 +473,11 @@ pub fn build_song_data(img: &SonImage) -> SongData {
     for pat in &patterns {
         for tr in &pat.tracks {
             // Setup events are often stored just before bar 1.
-            for ev in tr.lead_in.iter().chain(&tr.events) {
+            let setup = tr.lead_in.iter().zip(&tr.lead_in_channels);
+            let main = tr.played.iter().zip(&tr.played_channels);
+            for (ev, &channel) in setup.chain(main) {
                 if let TrackEvent::ProgramChange(p) = ev {
-                    let ch = tr.channel as usize & 15;
+                    let ch = channel as usize & 15;
                     if !seen[ch] {
                         seen[ch] = true;
                         programs[ch] = p.program;

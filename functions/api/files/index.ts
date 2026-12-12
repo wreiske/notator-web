@@ -1,127 +1,59 @@
-/**
- * User files API (private drive)
- *
- * GET    /api/files         — list user's files (auth required)
- * POST   /api/files         — upload file to R2 (auth required)
- * DELETE /api/files/:id     — delete file (auth required, via query param)
- */
-
 import { generateId } from "../../lib/auth";
-import type { Env, UserRecord, UserFileRecord } from "../../lib/types";
-import { jsonResponse, errorResponse } from "../../lib/types";
+import { collectStorage, getStorage, readUpload, uploadSon } from "../../lib/storage";
+import { errorResponse, jsonResponse, type Env, type UserRecord } from "../../lib/types";
 
-// ─── GET /api/files ───
+const FILE_SELECT = `SELECT id, user_id, filename, folder, file_size, is_shared,
+  share_token, created_at FROM user_files WHERE user_id = ?`;
 
-export const onRequestGet: PagesFunction<Env> = async (context) => {
-  const { env, request } = context;
-  const user = context.data.user as UserRecord | null;
-
-  if (!user) {
-    return errorResponse("Authentication required", 401);
-  }
-
-  const url = new URL(request.url);
-  const folder = url.searchParams.get("folder") || "/";
-
-  const { results } = await env.DB.prepare(
-    "SELECT * FROM user_files WHERE user_id = ? AND folder = ? ORDER BY filename ASC",
-  )
-    .bind(user.id, folder)
-    .all<UserFileRecord>();
-
-  // Get all distinct folders for navigation
-  const { results: folders } = await env.DB.prepare(
-    "SELECT DISTINCT folder FROM user_files WHERE user_id = ? ORDER BY folder ASC",
-  )
-    .bind(user.id)
-    .all<{ folder: string }>();
-
+export const onRequestGet: PagesFunction<Env> = async ({ env, request, data }) => {
+  const user = data.user as UserRecord | null;
+  if (!user) return errorResponse("Authentication required", 401);
+  const folder = new URL(request.url).searchParams.get("folder") || "/";
+  const [files, folders, storage] = await Promise.all([
+    env.DB.prepare(`${FILE_SELECT} AND folder = ? ORDER BY filename, id`).bind(user.id, folder).all(),
+    env.DB.prepare("SELECT DISTINCT folder FROM user_files WHERE user_id = ? ORDER BY folder")
+      .bind(user.id).all<{ folder: string }>(),
+    getStorage(env, user.id),
+    collectStorage(env, user.id),
+  ]);
   return jsonResponse({
-    files: results,
-    folders: folders.map((f) => f.folder),
+    files: files.results,
+    folders: folders.results.map((f) => f.folder),
+    storage,
   });
 };
 
-// ─── POST /api/files ───
-
-export const onRequestPost: PagesFunction<Env> = async (context) => {
-  const { env, request } = context;
-  const user = context.data.user as UserRecord | null;
-
-  if (!user) {
-    return errorResponse("Authentication required", 401);
+export const onRequestPost: PagesFunction<Env> = async ({ env, request, data }) => {
+  const user = data.user as UserRecord | null;
+  if (!user) return errorResponse("Authentication required", 401);
+  const form = await readUpload(request);
+  if (form instanceof Response) return form;
+  const file = form.get("file") as File | string | null;
+  if (!file || typeof file === "string") return errorResponse("A .SON file is required");
+  const folder = form.get("folder") || "/";
+  if (typeof folder !== "string" || folder.length > 256 || /[\\\p{Cc}]/u.test(folder) ||
+      folder.split("/").some((part) => part === "." || part === "..")) {
+    return errorResponse("Invalid folder");
   }
-
-  const formData = await request.formData();
-  const file = formData.get("file") as File | null;
-  const folder = (formData.get("folder") as string) || "/";
-
-  if (!file) {
-    return errorResponse("A file is required", 400);
-  }
-
-  // 10MB limit
-  if (file.size > 10 * 1024 * 1024) {
-    return errorResponse("File size must be under 10MB", 400);
-  }
-
-  const fileId = generateId();
-  const r2Key = `files/${user.id}/${fileId}/${file.name}`;
-
-  // Upload to R2
-  await env.R2.put(r2Key, file.stream(), {
-    httpMetadata: { contentType: file.type || "application/octet-stream" },
-    customMetadata: { originalName: file.name, userId: user.id },
-  });
-
-  // Store record
-  await env.DB.prepare(
-    "INSERT INTO user_files (id, user_id, filename, folder, r2_key, file_size) VALUES (?, ?, ?, ?, ?, ?)",
-  )
-    .bind(fileId, user.id, file.name, folder, r2Key, file.size)
-    .run();
-
-  const record = await env.DB.prepare("SELECT * FROM user_files WHERE id = ?")
-    .bind(fileId)
-    .first<UserFileRecord>();
-
+  const id = generateId();
+  const error = await uploadSon(env, user.id, file, `files/${user.id}/${id}.son`, (source) =>
+    env.DB.prepare(`INSERT INTO user_files (id, user_id, filename, folder, r2_key, file_size)
+      SELECT ?, user_id, ?, ?, r2_key, file_size FROM (${source.sql})`)
+      .bind(id, file.name, folder, ...source.values),
+  );
+  if (error) return error;
+  const record = await env.DB.prepare(`${FILE_SELECT} AND id = ?`).bind(user.id, id).first();
   return jsonResponse({ file: record }, 201);
 };
 
-// ─── DELETE /api/files (with ?id=...) ───
-
-export const onRequestDelete: PagesFunction<Env> = async (context) => {
-  const { env, request } = context;
-  const user = context.data.user as UserRecord | null;
-
-  if (!user) {
-    return errorResponse("Authentication required", 401);
-  }
-
-  const url = new URL(request.url);
-  const fileId = url.searchParams.get("id");
-
-  if (!fileId) {
-    return errorResponse("File ID is required", 400);
-  }
-
-  const file = await env.DB.prepare(
-    "SELECT * FROM user_files WHERE id = ? AND user_id = ?",
-  )
-    .bind(fileId, user.id)
-    .first<UserFileRecord>();
-
-  if (!file) {
-    return errorResponse("File not found", 404);
-  }
-
-  // Delete from R2
-  await env.R2.delete(file.r2_key);
-
-  // Delete record
-  await env.DB.prepare("DELETE FROM user_files WHERE id = ?")
-    .bind(fileId)
-    .run();
-
+export const onRequestDelete: PagesFunction<Env> = async ({ env, request, data }) => {
+  const user = data.user as UserRecord | null;
+  if (!user) return errorResponse("Authentication required", 401);
+  const id = new URL(request.url).searchParams.get("id");
+  if (!id) return errorResponse("File ID is required");
+  const result = await env.DB.prepare("DELETE FROM user_files WHERE id = ? AND user_id = ?")
+    .bind(id, user.id).run();
+  if (!result.meta.changes) return errorResponse("File not found", 404);
+  await collectStorage(env, user.id);
   return jsonResponse({ success: true });
 };

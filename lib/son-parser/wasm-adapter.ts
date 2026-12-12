@@ -212,8 +212,12 @@ export interface SonDocument extends PlaySource {
   setArrangeMode(enabled: boolean): void;
   /** Name a MIDI channel (1-16) on port A. */
   setChannelName(channel: number, name: string): void;
-  /** Standard MIDI File of the whole song, with the app's channel map. */
-  exportMidi(name: string, channels?: ChannelConfig): Uint8Array;
+  /** Export with optional GM routes and pinned programs indexed by source channel. */
+  exportMidi(
+    name: string,
+    channels?: ChannelConfig,
+    programOverrides?: number[],
+  ): Uint8Array;
   /** One track as it plays in its pattern; empty when it plays nothing. */
   exportTrackMidi(pattern: number, track: number, name: string): Uint8Array;
   /** Returns the track's index in the target pattern, or -1 if it is full. */
@@ -554,6 +558,20 @@ export interface SonDocument extends PlaySource {
   close(): void;
 }
 
+// The Rust MIDI processor returns one optional output and an externally
+// tagged control action. The player iterates a list for both live and record.
+function thruResult(result: {
+  recordable: boolean;
+  thru?: ThruOutput;
+  control?: { dropControl: { value: number } } | { keyRemote: { note: number } };
+}): ThruProcessResult {
+  return {
+    recordable: result.recordable,
+    thru: result.thru ? [result.thru] : [],
+    control: result.control ? Object.keys(result.control)[0] : null,
+  };
+}
+
 function wrapDoc(doc: InstanceType<WasmModule["SonDocument"]>): SonDocument {
   return {
     songData: () => doc.songData() as SongData,
@@ -640,13 +658,14 @@ function wrapDoc(doc: InstanceType<WasmModule["SonDocument"]>): SonDocument {
     setTransport: (t) => doc.setTransport(t),
     setArrangeMode: (enabled) => doc.setArrangeMode(enabled),
     setChannelName: (channel, name) => doc.setChannelName(0, channel, name),
-    exportMidi: (name, channels) =>
-      doc.exportMidi(
-        name,
-        new Uint8Array(channels?.programs ?? []),
-        new Uint8Array(channels?.volumes ?? []),
-        new Uint8Array(channels?.pans ?? []),
-      ),
+    exportMidi: (name, channels, programOverrides = []) => {
+      // Rust compares the map against the source mix, including volume and pan.
+      if (channels) {
+        return doc.exportMappedMidi(name, channels, new Uint8Array(programOverrides));
+      }
+      const empty = new Uint8Array();
+      return doc.exportMidi(name, empty, empty, empty);
+    },
     exportTrackMidi: (pattern, track, name) =>
       doc.exportTrackMidi(pattern, track, name),
     renameTrack: (pattern, track, name) =>
@@ -746,13 +765,26 @@ function wrapDoc(doc: InstanceType<WasmModule["SonDocument"]>): SonDocument {
     fittimeSetSongTempo: (state) => doc.fittimeSetSongTempo(state),
 
     // Loop 7
-    locateChase: (targetViewTick, arrangeMode, activePattern, silent = false) =>
-      doc.locateChase(
+    locateChase: (targetViewTick, arrangeMode, activePattern, silent = false) => {
+      const { events } = doc.locateChase(
         targetViewTick,
         arrangeMode,
         activePattern,
         silent,
-      ) as LocateChaseResult,
+      ) as {
+        events: { port: number; channel: number; kind: string; bytes: number[] }[];
+      };
+      // Preserve Notator's flush order, including RMG messages. Program and
+      // volume snapshots are indexed by the 0..95 port/channel address.
+      const programs: Record<string, number> = {};
+      const volumes: Record<string, number> = {};
+      for (const { port, channel, kind, bytes } of events) {
+        const address = port * 16 + channel;
+        if (kind === "programChange") programs[address] = bytes[1];
+        if (kind === "volumeCc7") volumes[address] = bytes[2];
+      }
+      return { messages: events, programs, volumes };
+    },
     cycleWrapsAt: (currentViewTick) => doc.cycleWrapsAt(currentViewTick),
     recordStartTick: (useCountIn, arrangeMode, currentViewTick) =>
       doc.recordStartTick(useCountIn, arrangeMode, currentViewTick),
@@ -765,11 +797,13 @@ function wrapDoc(doc: InstanceType<WasmModule["SonDocument"]>): SonDocument {
     ) =>
       doc.recordStart(mode, pattern, track, channelize, arrangeTranspose),
     recordIngestMidi: (inputPort, viewTick, bytes) =>
-      doc.recordIngestMidi(
-        inputPort,
-        viewTick,
-        bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes),
-      ) as ThruProcessResult,
+      thruResult(
+        doc.recordIngestMidi(
+          inputPort,
+          viewTick,
+          bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes),
+        ),
+      ),
     recordNotePlayback: (isOn, pitch, ch) =>
       doc.recordNotePlayback(isOn, pitch, ch),
     recordPunchIn: (viewTick) => doc.recordPunchIn(viewTick) as ThruOutput[],
@@ -779,7 +813,10 @@ function wrapDoc(doc: InstanceType<WasmModule["SonDocument"]>): SonDocument {
         rewindViewTick: number;
         noteOffs: ThruOutput[];
       },
-    recordCommit: () => doc.recordCommit() as RecordCommitResult,
+    recordCommit: () => {
+      const { targetSlot, recordedEvents, undoSaved } = doc.recordCommit();
+      return { committedSlot: targetSlot, eventsWritten: recordedEvents, undoSaved };
+    },
     recordCancel: () => doc.recordCancel(),
     thruProcessMidi: (
       pattern,
@@ -788,13 +825,15 @@ function wrapDoc(doc: InstanceType<WasmModule["SonDocument"]>): SonDocument {
       bytes,
       arrangeTranspose = 0,
     ) =>
-      doc.thruProcessMidi(
-        pattern,
-        track,
-        inputPort,
-        bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes),
-        arrangeTranspose,
-      ) as ThruProcessResult,
+      thruResult(
+        doc.thruProcessMidi(
+          pattern,
+          track,
+          inputPort,
+          bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes),
+          arrangeTranspose,
+        ),
+      ),
     stepInputConfigure: (
       active,
       nominalViewTicks,

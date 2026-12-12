@@ -34,6 +34,7 @@ export const sondocument_drumMap: (a: number) => [number, number, number];
 export const sondocument_dynamicTrack: (a: number, b: number, c: number, d: number) => [number, number, number];
 export const sondocument_editUniversalMap: (a: number, b: number, c: number) => [number, number, number];
 export const sondocument_eventList: (a: number, b: number, c: number) => [number, number, number];
+export const sondocument_exportMappedMidi: (a: number, b: number, c: number, d: any, e: number, f: number) => [number, number, number, number];
 export const sondocument_exportMidi: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => [number, number];
 export const sondocument_exportPatternMidi321: (a: number, b: number) => [number, number, number, number];
 export const sondocument_exportTrackMidi: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];

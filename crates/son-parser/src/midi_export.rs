@@ -241,12 +241,39 @@ fn build_smf_file_with_format(format: u16, ticks_per_beat: u16, tracks: &[Vec<u8
 
 /// Export a SongData to Standard MIDI File bytes.
 pub fn export_song_to_midi(song: &SongData, song_name: &str) -> Vec<u8> {
-    let flat_tracks = flatten_arrangement(song);
+    export_smf(song, song_name, None)
+}
 
-    let mut track_chunks: Vec<Vec<u8>> = Vec::new();
+/// Apply the player's source-indexed General MIDI routing and mixer settings
+/// to the exported performance only. The .SON and its playback view are immutable.
+pub fn export_mapped_song_to_midi(
+    song: &SongData,
+    song_name: &str,
+    config: &ChannelConfig,
+    program_overrides: &[u8],
+) -> Result<Vec<u8>, &'static str> {
+    if [&config.channels, &config.programs, &config.volumes, &config.pans]
+        .iter()
+        .any(|v| v.len() != 16)
+        || config.channels.iter().chain(program_overrides).any(|&ch| ch >= 16)
+    {
+        return Err("Expected a 16-channel MIDI map with channel indices from 0 to 15");
+    }
+    let mut pinned = [false; 16];
+    for &source in program_overrides {
+        pinned[source as usize] = true;
+    }
+    Ok(export_smf(song, song_name, Some((config, pinned))))
+}
 
-    // Track 0: Conductor (tempo map + time signature)
-    track_chunks.push(build_conductor_track(song, song_name));
+fn export_smf(song: &SongData, song_name: &str, map: Option<(&ChannelConfig, [bool; 16])>) -> Vec<u8> {
+    let mut flat_tracks = flatten_arrangement(song);
+    let mut track_chunks = vec![build_conductor_track(song, song_name)];
+    if let Some((config, pinned)) = map {
+        if let Some(setup) = apply_gm_map(&mut flat_tracks, config, &pinned) {
+            track_chunks.push(setup);
+        }
+    }
 
     // Data tracks — grouped by Notator track (track_index + name)
     for flat_track in &flat_tracks {
@@ -257,11 +284,62 @@ pub fn export_song_to_midi(song: &SongData, song_name: &str) -> Vec<u8> {
             &flat_track.events,
             flat_track.channel,
             &flat_track.name,
-            song,
+            map.is_none().then_some(&song.channel_config),
         ));
     }
 
     build_smf_file(song.ticks_per_beat, &track_chunks)
+}
+
+/// Put setup before the performance tracks, once per sounding destination.
+/// If multiple drum sources share channel 10, the first one heard provides
+/// its mix. An unused source on channel 10 must not reset the kit's volume.
+fn apply_gm_map(
+    tracks: &mut [FlatTrack],
+    config: &ChannelConfig,
+    pinned: &[bool; 16],
+) -> Option<Vec<u8>> {
+    let mut first_note = [None; 16];
+    for track in tracks {
+        track.events.retain_mut(|flat| {
+            let source = flat.channel as usize;
+            let dest = config.channels[source];
+            // Pin the entire patch, including both bank-select bytes. As in
+            // playback, keep other controller automation and unpinned banks.
+            if pinned[source] && matches!(
+                &flat.event,
+                TrackEvent::ProgramChange(_) |
+                TrackEvent::ControlChange(ControlChangeEvent { controller: 0 | 32, .. })
+            ) {
+                return false;
+            }
+            if matches!(flat.event, TrackEvent::NoteOn(_)) {
+                let first = &mut first_note[dest as usize];
+                if first.is_none_or(|(tick, _)| flat.abs_tick < tick) {
+                    *first = Some((flat.abs_tick, source));
+                }
+            }
+            flat.channel = dest;
+            true
+        });
+    }
+    if first_note.iter().all(Option::is_none) {
+        return None;
+    }
+    let mut data = midi_track_name("GM setup");
+    for (dest, first) in first_note.into_iter().enumerate() {
+        let Some((_, src)) = first else { continue };
+        let ch = dest as u8;
+        // GM percussion uses the note number to choose the sound. A source
+        // drum machine's program number is not a melodic GM patch.
+        if ch != 9 {
+            data.extend_from_slice(&[0, 0xC0 | ch, config.programs[src].min(127)]);
+        }
+        data.extend_from_slice(&[0, 0xB0 | ch, 7, config.volumes[src].min(127)]);
+        data.extend_from_slice(&[0, 0xB0 | ch, 10, config.pans[src].min(127)]);
+    }
+    data.extend_from_slice(&[0, 0xFF, 0x2F, 0]);
+    Some(wrap_track_chunk(&data))
 }
 
 /// Export one track as it plays in its pattern (track parameters, loop and
@@ -273,8 +351,12 @@ pub fn export_track_to_midi(song: &SongData, pattern: usize, slot: u16, song_nam
         return None;
     }
     let name = if played.name.trim().is_empty() { format!("Ch {}", (played.channel & 15) + 1) } else { played.name.clone() };
-    let events: Vec<FlatEvent> = played.events.into_iter().map(|event| FlatEvent { abs_tick: event.tick(), event }).collect();
-    let chunks = vec![build_conductor_track(song, song_name), build_midi_track(&events, played.channel & 0x0F, &name, song)];
+    let channel = played.channel & 0x0F;
+    let events: Vec<FlatEvent> = flat_events(played, 0).collect();
+    let chunks = vec![
+        build_conductor_track(song, song_name),
+        build_midi_track(&events, channel, &name, Some(&song.channel_config)),
+    ];
     Some(build_smf_file(song.ticks_per_beat, &chunks))
 }
 
@@ -308,16 +390,18 @@ fn flatten_arrangement(song: &SongData) -> Vec<FlatTrack> {
                     &mut track_map.last_mut().unwrap().3
                 }
             };
-            for event in played.events {
-                events_vec.push(FlatEvent { abs_tick: entry.tick_position + event.tick(), event });
-            }
+            events_vec.extend(flat_events(played, entry.tick_position));
         }
     }
     // A song without an arrangement: the active pattern on its own.
     if song.arrangement.is_empty() {
         for played in crate::play::pattern_tracks(song, song.active_pattern_index) {
-            let events = played.events.into_iter().map(|event| FlatEvent { abs_tick: event.tick(), event }).collect();
-            track_map.push((played.slot, played.name, played.channel & 0x0F, events));
+            track_map.push((
+                played.slot,
+                played.name.clone(),
+                played.channel & 0x0F,
+                flat_events(played, 0).collect(),
+            ));
         }
     }
 
@@ -343,7 +427,16 @@ fn flatten_arrangement(song: &SongData) -> Vec<FlatTrack> {
 
 struct FlatEvent {
     abs_tick: u32,
+    channel: u8,
     event: TrackEvent,
+}
+
+fn flat_events(played: crate::play::PlayTrack, base: u32) -> impl Iterator<Item = FlatEvent> {
+    played.events.into_iter().enumerate().map(move |(i, event)| FlatEvent {
+        abs_tick: base + event.tick(),
+        channel: played.event_channels.get(i).copied().unwrap_or(played.channel) & 0x0F,
+        event,
+    })
 }
 
 /// Build the conductor track (Track 0) with tempo map and time signature.
@@ -419,50 +512,40 @@ fn build_conductor_track(song: &SongData, song_name: &str) -> Vec<u8> {
     wrap_track_chunk(&data)
 }
 
-/// Build a MIDI data track from flat events.
+fn midi_track_name(track_name: &str) -> Vec<u8> {
+    let mut data = vec![0, 0xFF, 0x03];
+    let name_bytes = track_name.as_bytes();
+    data.extend_from_slice(&vlq(name_bytes.len() as u32));
+    data.extend_from_slice(name_bytes);
+    data
+}
+
+/// Build a MIDI data track. Ordinary exports retain their original per-track
+/// setup and fixed channel. GM exports already have a shared setup track.
 fn build_midi_track(
     events: &[FlatEvent],
     channel: u8,
     track_name: &str,
-    song: &SongData,
+    defaults: Option<&ChannelConfig>,
 ) -> Vec<u8> {
-    let mut data = Vec::new();
-    let ch = channel & 0x0F;
-
-    // Track name (FF 03)
-    let name_bytes = track_name.as_bytes();
-    data.extend_from_slice(&vlq(0));
-    data.extend_from_slice(&[0xFF, 0x03]);
-    data.extend_from_slice(&vlq(name_bytes.len() as u32));
-    data.extend_from_slice(name_bytes);
-
-    // Initial channel setup
-    let idx = ch as usize;
-    if idx < song.channel_config.programs.len() {
-        let program = song.channel_config.programs[idx];
-        if program > 0 {
-            data.extend_from_slice(&vlq(0));
-            data.extend_from_slice(&[0xC0 | ch, program & 0x7F]);
+    let mut data = midi_track_name(track_name);
+    if let Some(config) = defaults {
+        let idx = channel as usize;
+        if let Some(&program) = config.programs.get(idx).filter(|&&p| p > 0) {
+            data.extend_from_slice(&[0, 0xC0 | channel, program & 0x7F]);
         }
-    }
-    if idx < song.channel_config.volumes.len() {
-        let volume = song.channel_config.volumes[idx];
-        if volume > 0 {
-            data.extend_from_slice(&vlq(0));
-            data.extend_from_slice(&[0xB0 | ch, 0x07, volume & 0x7F]);
+        if let Some(&volume) = config.volumes.get(idx).filter(|&&v| v > 0) {
+            data.extend_from_slice(&[0, 0xB0 | channel, 7, volume & 0x7F]);
         }
-    }
-    if idx < song.channel_config.pans.len() {
-        let pan = song.channel_config.pans[idx];
-        if pan > 0 {
-            data.extend_from_slice(&vlq(0));
-            data.extend_from_slice(&[0xB0 | ch, 0x0A, pan & 0x7F]);
+        if let Some(&pan) = config.pans.get(idx).filter(|&&p| p > 0) {
+            data.extend_from_slice(&[0, 0xB0 | channel, 10, pan & 0x7F]);
         }
     }
 
     // Events with delta times
     let mut last_tick: u32 = 0;
     for flat in events {
+        let ch = if defaults.is_some() { channel } else { flat.channel };
         let delta = flat.abs_tick.saturating_sub(last_tick);
         last_tick = flat.abs_tick;
 
@@ -577,6 +660,106 @@ fn vlq(mut value: u32) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Read one data chunk and skip its track name.
+    fn track_bytes(midi: &[u8], index: usize) -> &[u8] {
+        let mut chunks = &midi[14..];
+        for i in 0..=index {
+            assert_eq!(&chunks[..4], b"MTrk");
+            let size = u32::from_be_bytes(chunks[4..8].try_into().unwrap()) as usize;
+            if i == index {
+                let data = &chunks[8..8 + size];
+                assert_eq!(&data[..3], &[0, 0xff, 3]);
+                assert!(data[3] < 128);
+                return &data[4 + data[3] as usize..];
+            }
+            chunks = &chunks[8 + size..];
+        }
+        unreachable!()
+    }
+
+    #[test]
+    fn gm_routes_original_channels_pins_patches_and_preserves_timing() {
+        let mut img = crate::file_ops::new_song();
+        let slot = track_slot(1, 0);
+        img.create_track(slot);
+        let track = img.track_mut(slot).unwrap();
+        track.header[3] = 0;
+        track.events.extend([
+            Event::new(0xb, 0, TICK_ORIGIN, 17, 0, 0x10),
+            Event::new(0xb, 32, TICK_ORIGIN, 8, 0, 0x10),
+            Event::new(0xc, 80, TICK_ORIGIN, 0, 0, 0x10),
+            Event::new(0xc, 8, TICK_ORIGIN, 0, 8, 0x10),
+            Event::new(9, 60, TICK_ORIGIN, 100, 0, 0x10),
+            Event::new(9, 36, TICK_ORIGIN, 100, 8, 0x10),
+            Event::new(9, 72, TICK_ORIGIN, 100, 9, 0x10),
+            Event::new(0xb, 0, TICK_ORIGIN + 12, 42, 8, 0x10),
+            Event::new(0xb, 32, TICK_ORIGIN + 18, 32, 8, 0x10),
+            Event::new(0xc, 95, TICK_ORIGIN + 24, 0, 0, 0x10),
+            Event::new(0xb, 0, TICK_ORIGIN + 30, 2, 9, 0x10),
+            Event::new(0xb, 32, TICK_ORIGIN + 31, 7, 9, 0x10),
+            Event::new(0xc, 42, TICK_ORIGIN + 36, 0, 9, 0x10),
+            Event::new(0xb, 11, TICK_ORIGIN + 48, 81, 9, 0x10),
+            Event::new(0xb, 64, TICK_ORIGIN + 48, 127, 0, 0x10),
+            Event::new(8, 60, TICK_ORIGIN + 96, 0, 0, 0x10),
+            Event::new(8, 36, TICK_ORIGIN + 96, 0, 8, 0x10),
+            Event::new(8, 72, TICK_ORIGIN + 96, 0, 9, 0x10),
+        ]);
+        let song = crate::view::build_song_data(&img);
+        let original = export_song_to_midi(&song, "Test");
+        let mut mix = song.channel_config.clone();
+        mix.channels.swap(8, 9);
+        mix.programs[0] = 0;
+        mix.volumes[0] = 0;
+        mix.pans[0] = 0;
+        mix.programs[9] = 41;
+        mix.volumes[8] = 82;
+        let midi = export_mapped_song_to_midi(&song, "Test", &mix, &[0, 8]).unwrap();
+        assert_eq!(
+            track_bytes(&midi, 1),
+            [
+                0, 0xc0, 0, 0, 0xb0, 7, 0, 0, 0xb0, 10, 0,
+                0, 0xc8, 41, 0, 0xb8, 7, 100, 0, 0xb8, 10, 64,
+                0, 0xb9, 7, 82, 0, 0xb9, 10, 64, 0, 0xff, 0x2f, 0,
+            ]
+        );
+        assert_eq!(
+            track_bytes(&midi, 2),
+            [
+                0, 0x90, 60, 100, 0, 0x99, 36, 100, 0, 0x98, 72, 100,
+                30, 0xb8, 0, 2, 1, 0xb8, 32, 7, 5, 0xc8, 42,
+                12, 0xb8, 11, 81, 0, 0xb0, 64, 127,
+                48, 0x80, 60, 0, 0, 0x89, 36, 0, 0, 0x88, 72, 0,
+                0, 0xff, 0x2f, 0,
+            ]
+        );
+        assert_eq!(export_song_to_midi(&song, "Test"), original);
+    }
+
+    #[test]
+    fn gm_initializes_a_shared_kit_once_from_its_first_sounding_source() {
+        let mut img = crate::file_ops::new_song();
+        img.track_mut(crate::image::SLOT_ARRANGE).unwrap().events.clear();
+        for (track, ch, tick) in [(0, 8, 96), (1, 12, 48)] {
+            let slot = track_slot(1, track);
+            img.create_track(slot);
+            let tr = img.track_mut(slot).unwrap();
+            tr.header[3] = ch + 1;
+            tr.events.push(Event::new(9, 36, TICK_ORIGIN + tick, 96, ch, 0x10));
+        }
+        let song = crate::view::build_song_data(&img);
+        let mut mix = song.channel_config.clone();
+        mix.channels[8] = 9;
+        mix.channels[12] = 9;
+        mix.volumes[12] = 99;
+        mix.pans[12] = 51;
+        let midi = export_mapped_song_to_midi(&song, "Kit", &mix, &[8, 12]).unwrap();
+        assert_eq!(track_bytes(&midi, 1), [0, 0xb9, 7, 99, 0, 0xb9, 10, 51, 0, 0xff, 0x2f, 0]);
+        assert_eq!(&track_bytes(&midi, 2)[..4], &[96, 0x99, 36, 96]);
+        assert_eq!(&track_bytes(&midi, 3)[..4], &[48, 0x99, 36, 96]);
+        mix.channels[8] = 16;
+        assert!(export_mapped_song_to_midi(&song, "Kit", &mix, &[8]).is_err());
+    }
 
     #[test]
     fn test_vlq() {

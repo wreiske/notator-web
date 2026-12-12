@@ -16,7 +16,7 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
       (SELECT COUNT(*) FROM users) as total_users,
       (SELECT COUNT(*) FROM songs WHERE is_public = 1) as total_songs,
       (SELECT COALESCE(SUM(play_count), 0) FROM songs WHERE is_public = 1) as total_plays,
-      (SELECT COUNT(*) FROM comments) as total_comments
+      (SELECT COUNT(*) FROM comments c JOIN songs s ON c.song_id=s.id WHERE s.is_public=1) as total_comments
   `,
   ).first<{
     total_users: number;

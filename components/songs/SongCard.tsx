@@ -1,59 +1,71 @@
 "use client";
 
-/**
- * SongCard — Card component for song listings
- */
-
 import Link from "next/link";
-import type { SongPublic } from "@/lib/auth/api";
+import { communityDate, labels, type SongPublic } from "@/lib/auth/api";
 
-interface SongCardProps {
-  song: SongPublic;
-}
-
-export function SongCard({ song }: SongCardProps) {
-  const avgRating = song.avg_rating || 0;
-  const likeCount = song.like_count || 0;
-  const tags: string[] = song.tags ? JSON.parse(song.tags) : [];
-  const dateStr = new Date(song.created_at).toLocaleDateString("en-US", {
-    year: "numeric",
-    month: "short",
-    day: "numeric",
-  });
+export function SongCard({ song }: { song: SongPublic }) {
+  const rating = song.avg_rating ?? 0;
+  const likes = song.like_count ?? 0;
+  const tags = labels(song.tags).slice(0, 3);
+  const gear = labels(song.hardware);
+  const posted = communityDate(song.created_at);
 
   return (
-    <Link
-      href={`/songs/${song.id}`}
-      className="group block rounded-lg border border-notator-border bg-notator-surface p-4 transition-all hover:border-notator-accent/50 hover:bg-notator-surface-hover"
+    <article
+      className="group flex min-w-0 flex-col gap-3 rounded-lg border border-notator-border bg-notator-panel p-4 font-sans transition-colors hover:border-notator-accent hover:bg-notator-surface focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-notator-cyan"
       id={`song-card-${song.id}`}
     >
-      {/* Header */}
-      <div className="mb-2 flex items-start justify-between">
-        <div className="flex-1 min-w-0">
-          <h3 className="truncate text-sm font-bold text-notator-text group-hover:text-notator-accent">
-            {song.title}
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h3
+            className="line-clamp-2 text-base font-semibold wrap-anywhere text-notator-text group-hover:text-notator-accent"
+            title={song.title}
+          >
+            <Link
+              className="hover:underline"
+              href={`/community?song=${encodeURIComponent(song.id)}`}
+            >
+              {song.title}
+            </Link>
           </h3>
-          <p className="text-[10px] text-notator-text-dim">
-            by {song.author_name || "Unknown"} {song.year && `· ${song.year}`}
+          <p className="mt-0.5 truncate text-sm text-notator-text-muted">
+            {song.author_name || "Community member"}
+            {song.year && ` · ${song.year}`}
           </p>
         </div>
-        <div className="ml-2 flex-shrink-0 text-lg">🎹</div>
+        <Link
+          aria-label={`Play ${song.title}`}
+          href={`/player?song=${encodeURIComponent(song.id)}`}
+          className="flex size-10 shrink-0 items-center justify-center rounded-md bg-notator-surface-active text-notator-cyan group-hover:bg-notator-green group-hover:text-notator-bg"
+        >
+          <svg
+            aria-hidden="true"
+            width="18"
+            height="18"
+            viewBox="0 0 20 20"
+            fill="currentColor"
+          >
+            <path d="M5 3v14l12-7z" />
+          </svg>
+        </Link>
       </div>
 
-      {/* Description */}
       {song.description && (
-        <p className="mb-3 line-clamp-2 text-[11px] leading-relaxed text-notator-text-muted">
+        <p className="line-clamp-2 text-sm leading-relaxed wrap-anywhere text-notator-text-muted">
           {song.description}
         </p>
       )}
-
-      {/* Tags */}
+      {gear.length > 0 && (
+        <p className="line-clamp-2 font-mono text-xs leading-relaxed wrap-anywhere text-notator-cyan">
+          {gear.join(" · ")}
+        </p>
+      )}
       {tags.length > 0 && (
-        <div className="mb-3 flex flex-wrap gap-1">
-          {tags.slice(0, 3).map((tag) => (
+        <div className="flex flex-wrap gap-1.5">
+          {tags.map((tag) => (
             <span
               key={tag}
-              className="rounded border border-notator-border bg-notator-bg px-1.5 py-0.5 text-[9px] text-notator-text-dim"
+              className="max-w-full truncate rounded bg-notator-surface-active px-2 py-0.5 font-mono text-[11px] text-notator-text-muted"
             >
               {tag}
             </span>
@@ -61,19 +73,28 @@ export function SongCard({ song }: SongCardProps) {
         </div>
       )}
 
-      {/* Stats footer */}
-      <div className="flex items-center gap-3 text-[10px] text-notator-text-dim">
-        {/* Rating */}
-        <span title={`${avgRating.toFixed(1)} average rating`}>
-          ⭐ {avgRating > 0 ? avgRating.toFixed(1) : "—"}
+      <div className="mt-auto flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-notator-border pt-3 text-xs text-notator-text-dim tabular-nums">
+        <span>
+          {song.play_count} {song.play_count === 1 ? "play" : "plays"}
         </span>
-        {/* Likes */}
-        <span title={`${likeCount} likes`}>❤️ {likeCount}</span>
-        {/* Plays */}
-        <span title={`${song.play_count} plays`}>▶ {song.play_count}</span>
-        {/* Date */}
-        <span className="ml-auto">{dateStr}</span>
+        <span>
+          {likes} {likes === 1 ? "like" : "likes"}
+        </span>
+        {rating > 0 && (
+          <span className="text-notator-amber">
+            <span aria-hidden="true">★ </span>
+            {rating.toFixed(1)}
+            <span className="sr-only"> out of 5 stars</span>
+          </span>
+        )}
+        <Link
+          className="ml-auto text-notator-accent hover:underline"
+          href={`/community?song=${encodeURIComponent(song.id)}`}
+        >
+          Song details →
+        </Link>
+        {posted && <span className="sr-only">Shared {posted}</span>}
       </div>
-    </Link>
+    </article>
   );
 }
