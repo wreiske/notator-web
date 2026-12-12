@@ -74,9 +74,9 @@ fn transposed(ev: &TrackEvent, semitones: i8, out_ch: u8, off_mask: u16) -> Trac
 /// Sort tempo changes and keep the last one at each tick: a tempo event at
 /// bar 1 overrides the song tempo, as it does when the program plays it.
 fn tidy(mut map: Vec<TempoChange>) -> Vec<TempoChange> {
-    map.sort_by_key(|t| t.tick);
+    map.sort_by_key(|t| t.file_tick);
     map.reverse();
-    map.dedup_by_key(|t| t.tick);
+    map.dedup_by_key(|t| t.file_tick);
     map.reverse();
     map
 }

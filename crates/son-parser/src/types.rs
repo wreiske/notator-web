@@ -13,9 +13,19 @@ use crate::song::TrackParams;
 /// A tempo change at an absolute song position.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "wasm", derive(Serialize))]
+#[cfg_attr(feature = "wasm", serde(rename_all = "camelCase"))]
 pub struct TempoChange {
+    /// Whole view ticks, retained for consumers displaying bar positions.
     pub tick: u32,
+    /// Signed on a source track because a change can precede bar 1.
+    pub file_tick: i32,
     pub bpm: f64,
+}
+
+impl TempoChange {
+    pub(crate) fn new(file_tick: i32, scale: u32, bpm: f64) -> Self {
+        Self { tick: file_tick.max(0) as u32 / scale.max(1), file_tick, bpm }
+    }
 }
 
 /// Top-level song data for playback and the UI.

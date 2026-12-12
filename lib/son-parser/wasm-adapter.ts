@@ -599,6 +599,13 @@ function thruResult(result: {
 
 // Adapt a freshly deserialized playback list once, outside the audio pump.
 // Keep the exact attack and release positions through 384 PPQN row changes.
+function tempoChanges(map: TempoChange[], scale: number): TempoChange[] {
+  for (const point of map) {
+    if (point.fileTick != null) point.tick = point.fileTick / scale;
+  }
+  return map;
+}
+
 function playTracks(tracks: PlayTrack[], scale: number): PlayTrack[] {
   for (const track of tracks) {
     if (track.offsetFileTicks !== undefined) track.offsetTicks = track.offsetFileTicks / scale;
@@ -629,6 +636,11 @@ function wrapDoc(doc: InstanceType<WasmModule["SonDocument"]>, mod: WasmModule):
     songData: () => {
       const song = doc.songData() as SongData;
       scale = song.fileTickScale || 1;
+      tempoChanges(song.tempoMap, scale);
+      for (const p of song.patterns) {
+        for (const t of p.tracks) tempoChanges(t.tempoEvents, scale);
+      }
+      for (const t of song.tracks) tempoChanges(t.tempoEvents, scale);
       if (scale === 2) {
         if (song.stopFileTick != null) song.stopTick = song.stopFileTick / scale;
         for (const row of song.arrangement) {
@@ -661,7 +673,7 @@ function wrapDoc(doc: InstanceType<WasmModule["SonDocument"]>, mod: WasmModule):
     openRowTracks: (from, count) => playTracks(doc.openRowTracks(from, count) as PlayTrack[], scale),
     openPatternTracks: (pattern, from, count) => playTracks(doc.openPatternTracks(pattern, from, count) as PlayTrack[], scale),
     patternTracks: (pattern) => playTracks(doc.patternTracks(pattern) as PlayTrack[], scale),
-    patternTempoMap: (pattern) => doc.patternTempoMap(pattern) as TempoChange[],
+    patternTempoMap: (pattern) => tempoChanges(doc.patternTempoMap(pattern) as TempoChange[], scale),
     renamePattern: (pattern, name) => doc.renamePattern(pattern, name),
     eventList: (pattern, track) => doc.eventList(pattern, track) as EventInfo[],
     updateEvent: (pattern, track, index, change) =>

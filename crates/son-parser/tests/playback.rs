@@ -533,3 +533,74 @@ fn six_stored_releases_delay_the_first_chord_after_the_loop_flag_by_five_ticks()
         }
     }
 }
+
+#[test]
+fn internal_playback_keeps_the_last_slowdown_and_leaves_smpte_reference_anchors_alone() {
+    use son_parser::{options::SmpteFps, tempo::create_fixed_ref};
+    let mut img = song_with_track(
+        1,
+        &[
+            Event::new(7, 1, TICK_ORIGIN, 95, 0, 16),
+            Event::new(9, 60, TICK_ORIGIN, 85, 0, 16),
+            Event::new(8, 60, TICK_ORIGIN + 10, 0, 0, 16),
+            Event::new(7, 1, TICK_ORIGIN + 768, 47, 0, 16),
+        ],
+    );
+    create_fixed_ref(&mut img, TICK_ORIGIN, TICK_ORIGIN + 1536, 800_000, 0, SmpteFps::Fps25);
+    let original = img.to_bytes();
+    let song = build_song_data(&img);
+    assert_eq!(song.patterns[1].total_ticks, 1536);
+    assert_eq!(song.arrangement[0].length_ticks, 1536);
+    for map in [&song.tempo_map, &son_parser::play::pattern_tempo_map(&song, 1)] {
+        let times: Vec<_> = map.iter().map(|e| (e.tick, e.bpm)).collect();
+        assert_eq!(times, [(0, 95.0), (768, 47.0)]);
+    }
+    assert_eq!(img.to_bytes(), original);
+}
+
+#[test]
+fn tempo_limits_relative_offsets_and_simultaneous_changes_follow_the_timer() {
+    use son_parser::tempo::{encode_relative_tempo_event, RelativeTempoEvent};
+    let rel = |tick, bpm_offset| {
+        encode_relative_tempo_event(&RelativeTempoEvent { tick: TICK_ORIGIN + tick, bpm_offset })
+    };
+    let mut img = song_with_track(
+        1,
+        &[
+            Event::new(7, 1, TICK_ORIGIN, 12, 0, 16),
+            Event::new(7, 1, TICK_ORIGIN + 96, 127, 8, 16),
+            rel(192, 20),
+            rel(384, -20),
+            rel(576, -120),
+            rel(672, 127),
+        ],
+    );
+    img.set_param_u32(0x3f0, 1_200_000);
+    let map = |img: &SonImage| build_song_data(img).tempo_map.into_iter().map(|e| e.bpm).collect::<Vec<_>>();
+    assert_eq!(map(&img), [25.0, 250.0, 140.0, 100.0, 120.0, 247.0]);
+    let other = track_slot(1, 1);
+    img.create_track(other);
+    img.track_mut(other).unwrap().events.push(Event::new(7, 1, TICK_ORIGIN, 78, 0, 16));
+    assert_eq!(map(&img)[0], 78.0);
+}
+
+#[test]
+fn tempo_pickups_and_odd_file_ticks_survive_delays_and_export_at_384_ppqn() {
+    let mut img = song_with_track(
+        1,
+        &[
+            Event::new(7, 1, TICK_ORIGIN - 1, 120, 0, 16),
+            Event::new(7, 1, TICK_ORIGIN, 100, 0, 16),
+            Event::new(7, 1, TICK_ORIGIN + 1, 60, 0, 16),
+        ],
+    );
+    img.set_param_u8(son_parser::options::P_HI_RES_1536, 1);
+    img.track_mut(track_slot(1, 0)).unwrap().header[0x10..0x12].copy_from_slice(&1i16.to_be_bytes());
+    let song = build_song_data(&img);
+    let map: Vec<_> = song.tempo_map.iter().map(|e| (e.file_tick, e.bpm)).collect();
+    assert_eq!(map, [(0, 120.0), (1, 100.0), (2, 60.0)]);
+    let mid = son_parser::midi_export::export_song_to_midi(&song, "rit.");
+    assert!(mid.windows(14).any(|w| w == [
+        1, 0xff, 0x51, 3, 0x09, 0x27, 0xc0, 1, 0xff, 0x51, 3, 0x0f, 0x42, 0x40
+    ]));
+}

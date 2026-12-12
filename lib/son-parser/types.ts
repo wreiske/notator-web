@@ -8,8 +8,9 @@
  */
 
 export interface TempoChange {
-  /** Absolute song position in ticks */
+  /** Position in view ticks including half ticks at 384 PPQN. */
   tick: number;
+  fileTick?: number;
   bpm: number;
 }
 

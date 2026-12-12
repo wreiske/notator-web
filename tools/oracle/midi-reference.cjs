@@ -37,7 +37,7 @@ function wire(path) {
         start = undefined;
         continue;
       }
-      assert.equal(data.length, 0, "truncated MIDI message");
+      assert.ok(!data.length && (!size || start === undefined), "truncated MIDI message");
       status = byte;
       size =
         status < 0xf0
@@ -58,8 +58,10 @@ function wire(path) {
       if (status >= 0xf0) status = 0;
     }
   }
-  assert.equal(data.length, 0, "Capture ended during a MIDI message");
   assert.notEqual(status, 0xf0, "Capture ended during a dump");
+  // A final status byte already begins a packet even with no data bytes.
+  // Conversely, a complete message can leave running status set.
+  assert.ok(!data.length && (!size || start === undefined), "Capture ended during a MIDI message");
   return { messages, clocks, transport };
 }
 

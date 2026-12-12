@@ -239,7 +239,11 @@ fn view_track(img: &SonImage, slot: u16, t: &TrackBlock) -> Track {
         tempo_events: source
             .events
             .iter()
-            .filter_map(|e| Some(TempoChange { tick: to_view_tick(img, e.position()), bpm: tempo_event_bpm(img, e)? }))
+            .filter_map(|e| {
+                let bpm = tempo_event_bpm(img, e)?;
+                let tick = e.position() as i32 - TICK_ORIGIN as i32;
+                Some(TempoChange::new(tick, scale(img), bpm))
+            })
             .collect(),
         symbols: crate::edit::symbols(img, source),
         params: p,
@@ -390,30 +394,17 @@ fn played_events(
     (out, channels, ticks)
 }
 
-/// Tempo set by a tempo event: P_USER 1 ("abs. Tempo") carries the BPM,
-/// optionally with a precise value in an extension record; P_USER 2
-/// ("rel. Tempo") is an offset from the song tempo.
+/// Legacy and precise P_USER 1 share the same limits. P_USER 2 adds to
+/// the song header, never the previous event. N:1420a, N:1423c, N:172ac.
+/// A relative result below 25 uses the ST timer's 120 BPM fallback.
 fn tempo_event_bpm(img: &SonImage, ev: &Event) -> Option<f64> {
-    if ev.status() != 7 || !matches!(ev.data1(), 1 | 2) {
-        return None;
+    use crate::tempo::{decode_relative_tempo_event, decode_tempo_event};
+    if let Some(abs) = decode_tempo_event(ev) {
+        return Some((abs.tempo_10000 as f64 / 10_000.0).clamp(25.0, 250.0));
     }
-    let value = ev.data2() as u32 + if ev.channel() & 8 != 0 { 128 } else { 0 };
-    if ev.data1() == 2 {
-        let bpm = img.tempo_bpm() + value as f64 - 128.0;
-        return (bpm >= 25.0).then_some(bpm);
-    }
-    if let Some(ext) = ev.ext.first() {
-        let precise = u16::from_be_bytes([ext[4], ext[5]]);
-        if precise >= 2500 {
-            let sub = if ext[0] == 0xC0 && value < 100 {
-                value as f64 / 10_000.0
-            } else {
-                0.0
-            };
-            return Some(precise as f64 / 100.0 + sub);
-        }
-    }
-    (value > 0).then_some(value as f64)
+    let rel = decode_relative_tempo_event(ev)?;
+    let bpm = img.tempo_bpm() + rel.bpm_offset as f64;
+    Some(if bpm < 25.0 { 120.0 } else { bpm.min(250.0) })
 }
 
 /// Build the app-facing song data.
@@ -480,7 +471,15 @@ pub fn build_song_data(img: &SonImage) -> SongData {
             &recovered
         };
         let track = view_track(img, slot, t);
-        let last = track.events.iter().chain(&track.played).map(TrackEvent::tick).max().unwrap_or(0);
+        // There may be a final ritardando after the last release. The
+        // calculated playback window must also cover delayed tails.
+        let last_stored = track.events.iter().map(TrackEvent::tick).max().unwrap_or(0);
+        let last_sound = track.playback_file_ticks()
+            .chain(track.tempo_events.iter().map(|e| e.file_tick))
+            .max()
+            .map(|t| (t + track.params.delay as i32).max(0) as u32 / scale(img))
+            .unwrap_or(0);
+        let last = last_stored.max(last_sound);
         let pat = &mut patterns[pi];
         pat.total_ticks = pat.total_ticks.max((last / bar + 1) * bar);
         pat.tracks.push(track);
@@ -620,16 +619,9 @@ pub fn build_song_data(img: &SonImage) -> SongData {
         });
     }
 
-    // Tempo: the song tempo and the global tempo track in slot 5 here;
-    // tempo events in pattern tracks are placed by `play::tempo_map` below.
-    let mut tempo_map = vec![TempoChange { tick: 0, bpm: img.tempo_bpm() }];
-    if let Some(tb) = img.track(SLOT_REF) {
-        for ev in &tb.events {
-            if let Some(bpm) = tempo_event_bpm(img, ev) {
-                tempo_map.push(TempoChange { tick: to_view_tick(img, ev.position()), bpm });
-            }
-        }
-    }
+    // Slot 5 is an SMPTE reference. On internal Start it must never
+    // override the tempo events in the active patterns (N:1420a).
+    let tempo_map = Vec::new();
     // First Program event per channel gives the initial program.
     let mut programs = vec![0u8; 16];
     let mut seen = [false; 16];

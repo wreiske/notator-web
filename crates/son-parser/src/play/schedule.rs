@@ -306,15 +306,13 @@ impl Bank<'_> {
                 return;
             }
             for ev in &track.tempo_events {
-                self.w
-                    .repeats(track, ev.tick as i64 * self.w.scale, 0, |rel| {
-                        if !lane.at(rel) {
-                            out.push(TempoChange {
-                                tick: start + (rel / self.w.scale) as u32,
-                                bpm: ev.bpm,
-                            });
-                        }
-                    });
+                self.w.repeats(track, ev.file_tick as i64, 0, |rel| {
+                    if !lane.at(rel) {
+                        out.push(TempoChange::new(
+                            (start as i64 + rel) as i32, self.w.scale as u32, ev.bpm,
+                        ));
+                    }
+                });
             }
         });
     }
@@ -467,18 +465,15 @@ pub fn pattern_tracks(song: &SongData, pattern: usize) -> Vec<PlayTrack> {
 }
 
 pub fn tempo_map(song: &SongData) -> Vec<TempoChange> {
-    let mut map = song.tempo_map.clone();
+    let mut map = vec![TempoChange::new(0, song.file_tick_scale as u32, song.tempo)];
     for (row, entry) in song.arrangement.iter().enumerate() {
-        row_banks(song, row, |b| b.tempo(entry.tick_position, &mut map));
+        row_banks(song, row, |b| b.tempo(entry.file_tick_position, &mut map));
     }
     super::tidy(map)
 }
 
 pub fn pattern_tempo_map(song: &SongData, pattern: usize) -> Vec<TempoChange> {
-    let mut map = vec![TempoChange {
-        tick: 0,
-        bpm: song.tempo,
-    }];
+    let mut map = vec![TempoChange::new(0, song.file_tick_scale as u32, song.tempo)];
     pattern_banks(song, pattern, |b| b.tempo(0, &mut map));
     super::tidy(map)
 }

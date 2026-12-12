@@ -268,7 +268,8 @@ pub fn export_mapped_song_to_midi(
 
 fn export_smf(song: &SongData, song_name: &str, map: Option<(&ChannelConfig, [bool; 16])>) -> Vec<u8> {
     let mut flat_tracks = flatten_arrangement(song);
-    let mut track_chunks = vec![build_conductor_track(song, song_name)];
+    let pattern = song.arrangement.is_empty().then_some(song.active_pattern_index);
+    let mut track_chunks = vec![build_conductor_track(song, song_name, pattern)];
     if let Some((config, pinned)) = map {
         if let Some(setup) = apply_gm_map(&mut flat_tracks, config, &pinned) {
             track_chunks.push(setup);
@@ -354,7 +355,7 @@ pub fn export_track_to_midi(song: &SongData, pattern: usize, slot: u16, song_nam
     let channel = played.channel & 0x0F;
     let events: Vec<FlatEvent> = flat_events(played, 0).collect();
     let chunks = vec![
-        build_conductor_track(song, song_name),
+        build_conductor_track(song, song_name, Some(pattern)),
         build_midi_track(&events, channel, &name, Some(&song.channel_config)),
     ];
     Some(build_smf_file(song.ticks_per_beat * song.file_tick_scale.max(1) as u16, &chunks))
@@ -440,7 +441,8 @@ fn flat_events(played: crate::play::PlayTrack, base: u32) -> impl Iterator<Item 
 }
 
 /// Build the conductor track (Track 0) with tempo map and time signature.
-fn build_conductor_track(song: &SongData, song_name: &str) -> Vec<u8> {
+fn build_conductor_track(song: &SongData, song_name: &str, pattern: Option<usize>) -> Vec<u8> {
+    let scale = song.file_tick_scale.max(1) as u32;
     let mut events: Vec<(u32, Vec<u8>)> = Vec::new(); // (abs_tick, event_data)
 
     // Song name meta-event (FF 03) at tick 0
@@ -455,40 +457,23 @@ fn build_conductor_track(song: &SongData, song_name: &str) -> Vec<u8> {
         // dd is the power of two of the denominator; triplet-based beat
         // lengths have none and are written as the next finer one.
         let dd = (sig.denominator.max(1) as f32).log2().ceil() as u8;
-        events.push((sig.tick, vec![0xFF, 0x58, 0x04, sig.numerator.min(255) as u8, dd, 24, 8]));
+        events.push((sig.tick * scale, vec![0xFF, 0x58, 0x04, sig.numerator.min(255) as u8, dd, 24, 8]));
     }
 
-    // Tempo events from tempo map
-    if song.tempo_map.is_empty() {
-        // Fallback: single tempo from header
-        let tempo = if song.tempo > 0.0 { song.tempo } else { 120.0 };
-        let us_per_beat = (60_000_000.0 / tempo).round() as u32;
-        events.push((
-            0,
-            vec![
-                0xFF,
-                0x51,
-                0x03,
-                ((us_per_beat >> 16) & 0xFF) as u8,
-                ((us_per_beat >> 8) & 0xFF) as u8,
-                (us_per_beat & 0xFF) as u8,
-            ],
-        ));
+    // A single-track export is local to its pattern. Its timing is
+    // independent of any other rows the arrangement happens to include.
+    let local = pattern.map(|p| crate::play::pattern_tempo_map(song, p));
+    let map = local.as_ref().unwrap_or(&song.tempo_map);
+    let mut tempo = |tick: u32, bpm: f64| {
+        let bpm = if bpm > 0.0 { bpm } else { 120.0 };
+        let us = ((60_000_000.0 / bpm).round() as u32).to_be_bytes();
+        events.push((tick, vec![0xFF, 0x51, 0x03, us[1], us[2], us[3]]));
+    };
+    if map.is_empty() {
+        tempo(0, song.tempo);
     } else {
-        for tc in &song.tempo_map {
-            let bpm = if tc.bpm > 0.0 { tc.bpm } else { 120.0 };
-            let us_per_beat = (60_000_000.0 / bpm).round() as u32;
-            events.push((
-                tc.tick,
-                vec![
-                    0xFF,
-                    0x51,
-                    0x03,
-                    ((us_per_beat >> 16) & 0xFF) as u8,
-                    ((us_per_beat >> 8) & 0xFF) as u8,
-                    (us_per_beat & 0xFF) as u8,
-                ],
-            ));
+        for tc in map {
+            tempo(tc.file_tick.max(0) as u32, tc.bpm);
         }
     }
 
@@ -499,7 +484,7 @@ fn build_conductor_track(song: &SongData, song_name: &str) -> Vec<u8> {
     let mut data = Vec::new();
     let mut last_tick: u32 = 0;
     for (tick, event_data) in &events {
-        let tick = tick * song.file_tick_scale.max(1) as u32;
+        let tick = *tick;
         let delta = tick.saturating_sub(last_tick);
         last_tick = tick;
         data.extend_from_slice(&vlq(delta));
