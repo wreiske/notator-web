@@ -2,7 +2,13 @@
 
 import { StepInputBar, type StepHost } from "@/components/tracks/StepInputBar";
 
-import { useMemo, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  MidiEntry,
+  midiEditable,
+  entryLabels,
+  type MidiLearnHost,
+} from "@/lib/notator/midi-entry";
 import {
   ChevronLeft,
   ChevronRight,
@@ -14,6 +20,8 @@ import {
 } from "lucide-react";
 import type {
   EventEdit,
+  EventInfo,
+  MidiColumn,
   EventSnapshot,
   SignatureChange,
 } from "@/lib/son-parser/types";
@@ -31,6 +39,7 @@ import { EventComposer, EventFields } from "./EventFields";
 
 interface EventListEditorProps {
   stepHost?: StepHost;
+  midiIn?: MidiLearnHost;
   trackName: string;
   drumNames?: string[];
   snapshot: EventSnapshot;
@@ -49,6 +58,7 @@ const select =
 
 export function EventListEditor({
   stepHost,
+  midiIn,
   trackName,
   drumNames,
   snapshot,
@@ -67,6 +77,19 @@ export function EventListEditor({
   const [delta, setDelta] = useState(192 * scale);
   const [inserting, setInserting] = useState(false);
   const [error, setError] = useState("");
+  const [learning, setLearning] = useState(false);
+  const [cursorEntry, setCursorEntry] = useState<{
+    entry: MidiEntry;
+    revision: string;
+    captured?: boolean;
+  } | null>(null);
+  // Leaving input edit mode must never re-arm the old event on Stop.
+  if (learning && !midiIn) {
+    setLearning(false);
+    setCursorEntry(null);
+  }
+  const learn = learning && !!midiIn && !inserting;
+  const entry = learn ? cursorEntry?.entry : undefined;
   const [focus, setFocus] = useState(-1);
   const list = useRef<HTMLDivElement>(null);
   const shown = useMemo(
@@ -99,6 +122,7 @@ export function EventListEditor({
     setSelected(next);
   };
   const jump = (n = 0) => {
+    setCursorEntry(null);
     setPage(n);
     if (list.current) list.current.scrollTop = 0;
   };
@@ -114,6 +138,7 @@ export function EventListEditor({
     reset();
   };
   function edit(command: EventEdit) {
+    if (command.kind !== "midiInput") setCursorEntry(null);
     try {
       const { snapshot: next, index } = onApply(command);
       setError("");
@@ -152,6 +177,55 @@ export function EventListEditor({
       );
     }
   }
+  function arm(event: EventInfo, column: MidiColumn = "both") {
+    if (!midiEditable(event)) return;
+    const field = [12, 13].includes(event.status) ? "both" : column;
+    setFocus(event.index);
+    setCursorEntry({
+      entry: new MidiEntry(event, field),
+      revision: snapshot.revision,
+    });
+  }
+  function chooseCell(event: EventInfo, target: EventTarget) {
+    if (
+      !learn ||
+      !(target instanceof HTMLElement) ||
+      target.closest("button,input[type=checkbox]")
+    )
+      return;
+    const column =
+      target.closest<HTMLElement>("[data-midi-entry]")?.dataset.midiEntry;
+    if (!midiEditable(event)) setCursorEntry(null);
+    else arm(event, column === "data1" || column === "data2" ? column : "both");
+  }
+  const active =
+    entry &&
+    cursorEntry?.revision === snapshot.revision &&
+    !cursorEntry.captured &&
+    rows.some((e) => e.index === entry.event.index) &&
+    !error &&
+    midiIn?.connected;
+  const nextIndex = entry
+    ? shown.findIndex((e) => e.index > entry.event.index && midiEditable(e))
+    : -1;
+  const match =
+    events[focus] && rows.includes(events[focus]) && midiEditable(events[focus])
+      ? events[focus]
+      : rows.find(midiEditable);
+  useLayoutEffect(() => {
+    if (!learn || !midiIn) return;
+    midiIn.connect((bytes) => {
+      // Keep the same latch across re-renders, even for several messages
+      // arriving before React has committed the result of the first one.
+      if (!active || !entry) return;
+      const cmd = entry.take(bytes);
+      if (!cmd) return;
+      setCursorEntry({ entry, revision: snapshot.revision, captured: true });
+      edit(cmd);
+    });
+    return () => midiIn.connect(null);
+  });
+
   return (
     <NativeDialog
       open
@@ -164,13 +238,86 @@ export function EventListEditor({
       closeButtonId="event-list-close"
       footer={
         <>
-          {stepHost && !inserting && <StepInputBar host={{...stepHost, update:(state,note)=>{
-            if (note) {
-              setSelected(new Set());
-              setFocus(-1);
-            }
-            stepHost.update(state,note);
-          }}} tick={startTick} compact/>}
+          {learn && (
+            <div className="flex w-full flex-wrap items-center gap-2 text-[11px] text-notator-text-muted">
+              <span className="mr-auto" role="status">
+                {!midiIn.connected
+                  ? "Select a connected MIDI input in MIDI settings."
+                  : !entry
+                    ? "Choose an event or its value field."
+                    : active
+                      ? "Listening for " +
+                        entry.event.kind +
+                        " · event " +
+                        entry.event.index
+                      : cursorEntry?.captured
+                        ? "Captured · event " + entry.event.index
+                        : "Select the target again."}
+              </span>
+              {entry && (
+                <>
+                  <select
+                    aria-label="MIDI In destination"
+                    value={entry.column}
+                    className={select}
+                    onChange={(e) =>
+                      arm(
+                        events[entry.event.index],
+                        e.target.value as MidiColumn,
+                      )
+                    }
+                  >
+                    {entryLabels(entry.event).map((v, i) => (
+                      <option key={i} value={["both", "data1", "data2"][i]}>
+                        {v}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    disabled={!!active || !events[entry.event.index]}
+                    className={button}
+                    onClick={() => arm(events[entry.event.index], entry.column)}
+                  >
+                    Listen again
+                  </button>
+                  <button
+                    type="button"
+                    disabled={nextIndex < 0}
+                    className={button}
+                    onClick={() => {
+                      const event = shown[nextIndex];
+                      setPage(Math.floor(nextIndex / PAGE));
+                      arm(event, entry.column);
+                      requestAnimationFrame(() =>
+                        list.current
+                          ?.querySelector('[data-event="' + event.index + '"]')
+                          ?.scrollIntoView({ block: "nearest" }),
+                      );
+                    }}
+                  >
+                    Next event
+                  </button>
+                </>
+              )}
+            </div>
+          )}
+          {stepHost && !inserting && !learn && (
+            <StepInputBar
+              host={{
+                ...stepHost,
+                update: (state, note) => {
+                  if (note) {
+                    setSelected(new Set());
+                    setFocus(-1);
+                  }
+                  stepHost.update(state, note);
+                },
+              }}
+              tick={startTick}
+              compact
+            />
+          )}
           {inserting && (
             <EventComposer
               scale={scale}
@@ -180,11 +327,33 @@ export function EventListEditor({
             />
           )}
           <div className="flex w-full flex-wrap items-center gap-2">
+            {midiIn && !inserting && (
+              <button
+                type="button"
+                className={
+                  button +
+                  (learn ? " border-notator-cyan text-notator-cyan" : "")
+                }
+                aria-pressed={learn}
+                title="Capture one matching MIDI message in an event or its selected field"
+                onClick={() => {
+                  setLearning(!learn);
+                  setCursorEntry(null);
+                  if (!learn && match) arm(match);
+                }}
+              >
+                MIDI In
+              </button>
+            )}
             <button
               type="button"
               className={button + " border-notator-accent text-notator-accent"}
               aria-expanded={inserting}
-              onClick={() => setInserting(!inserting)}
+              onClick={() => {
+                setLearning(false);
+                setCursorEntry(null);
+                setInserting(!inserting);
+              }}
             >
               <Plus size={14} />
               {inserting ? "Hide insert" : "Insert event"}
@@ -413,6 +582,8 @@ export function EventListEditor({
               <tr
                 key={e.index}
                 data-event={e.index}
+                onFocusCapture={(event) => chooseCell(e, event.target)}
+                onPointerDown={(event) => chooseCell(e, event.target)}
                 className={`border-t border-notator-border/50 ${selected.has(e.index) ? "bg-notator-accent/10" : focus === e.index ? "bg-notator-cyan/5" : "hover:bg-notator-surface-hover"}`}
               >
                 <td className="px-2">
@@ -448,7 +619,24 @@ export function EventListEditor({
                 <td
                   className={`whitespace-nowrap px-2 font-semibold ${e.commandValue != null ? "text-notator-amber" : e.note ? "text-notator-accent" : "text-notator-text"}`}
                 >
-                  {e.kind}
+                  {learn && midiEditable(e) ? (
+                    <button
+                      type="button"
+                      aria-pressed={e.index === entry?.event.index}
+                      title="Set MIDI In target"
+                      onClick={() => arm(e)}
+                      className={
+                        "rounded px-1 py-1 underline decoration-dotted underline-offset-2" +
+                        (entry?.event.index === e.index
+                          ? " bg-notator-cyan/20 text-notator-cyan"
+                          : "")
+                      }
+                    >
+                      {e.kind}
+                    </button>
+                  ) : (
+                    e.kind
+                  )}
                 </td>
                 <EventFields
                   event={e}

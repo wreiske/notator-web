@@ -163,7 +163,7 @@ export function EventFields({
         </td>
       ) : midi ? (
         <>
-          <td className={cell}>
+          <td className={cell} data-midi-entry="data1">
             <CommitNumberInput
               value={e.data1}
               min={0}
@@ -173,7 +173,7 @@ export function EventFields({
               onCommit={(v) => set("data1", v)}
             />
           </td>
-          <td className={cell}>
+          <td className={cell} data-midi-entry="data2">
             {![12, 13].includes(e.status) && (
               <CommitNumberInput
                 value={e.data2}

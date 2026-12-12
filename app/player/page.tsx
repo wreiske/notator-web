@@ -236,6 +236,11 @@ function PlayerContent() {
   const [stepInputActive, setStepInputActive] = useState(false);
   const [stepMonitor] = useState(() => new StepMonitor());
   const stepPortRef = useRef<StepPort | null>(null);
+  const eventMidiRef = useRef<{
+    pattern: number;
+    track: number;
+    send: (bytes: Uint8Array | number[]) => void;
+  } | null>(null);
   const stepInputActiveRef = useRef(false);
   const songFlagsRef = useRef<SongFlags | null>(null);
 
@@ -1518,6 +1523,19 @@ function PlayerContent() {
     const detach = manager.setInputConsumer(msg => {
       const engine = engineRef.current;
       const status = msg.data[0];
+      const entry = eventMidiRef.current;
+      if (entry && status >= 0x80 && status < 0xf0 && !stepPortRef.current &&
+          engine && !engine.isRecordingActive() && engine.getState() !== "playing") {
+        // While learning, channel data belongs to the selected event. Keep
+        // it off Key Remote and both Thru paths. Sync uses its own route.
+        try {
+          const routed = docRef.current?.thruProcessMidi(entry.pattern, entry.track, msg.port ?? 0, msg.data, 0);
+          if (routed?.recordable) entry.send(msg.data);
+        } catch {
+          showNotice("Select a valid track for MIDI In.");
+        }
+        return true;
+      }
       if (engine?.getSyncMode() === "mtc" && !msg.port &&
           (status === 0xf1 || (status === 0xf0 && msg.data.length === 10 &&
             msg.data[1] === 0x7f && msg.data[3] === 1 && msg.data[4] === 1))) {
@@ -3757,7 +3775,14 @@ function PlayerContent() {
       {/* Event List */}
       {eventList && (
         <EventListEditor
+          key={[loadId.current, eventList.pattern, eventList.track].join("/")}
           stepHost={stepHost}
+          midiIn={stepHost && !stepHost.blocked ? {
+            connected: midi.inputs.some(input => input.state === "connected" && midi.portInputIds.includes(input.id)),
+            connect: send => {
+              eventMidiRef.current = send ? {pattern:eventList.pattern,track:eventList.track,send} : null;
+            },
+          } : undefined}
           trackName={eventList.name}
           drumNames={eventList.drumNames}
           snapshot={eventList.snapshot}

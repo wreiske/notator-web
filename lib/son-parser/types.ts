@@ -462,7 +462,9 @@ export type EventField =
   | "fileTick" | "channel" | "data1" | "data2" | "length" | "command"
   | "bend" | "viaNoteOn";
 
+export type MidiColumn = "both" | "data1" | "data2";
 export type EventEdit =
+  | { kind: "midiInput"; index: number; column: MidiColumn; bytes: number[] }
   | { kind: "insert"; fileTick: number; record: InsertRecord }
   | { kind: "set"; index: number; field: EventField; value: number }
   | { kind: "text"; index: number; text: string }

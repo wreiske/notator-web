@@ -118,6 +118,18 @@ pub enum Field {
     ViaNoteOn,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "wasm",
+    derive(serde::Deserialize),
+    serde(rename_all = "camelCase")
+)]
+pub enum MidiColumn {
+    Both,
+    Data1,
+    Data2,
+}
+
 #[derive(Debug, Clone)]
 #[cfg_attr(
     feature = "wasm",
@@ -129,6 +141,11 @@ pub enum Field {
     )
 )]
 pub enum EventEdit {
+    MidiInput {
+        index: usize,
+        column: MidiColumn,
+        bytes: Vec<u8>,
+    },
     Insert {
         file_tick: i32,
         record: Insert,
@@ -392,6 +409,39 @@ fn set(t: &mut TrackBlock, index: usize, field: Field, value: i32) -> EditResult
     Ok(Some(index))
 }
 
+/// MIDI In in the event list. The cursor chooses which data bytes arrive.
+/// The recorded channel, time, quantize memory and extensions are untouched.
+/// Keep both bytes and the paired release in a single undo transaction.
+fn midi_input(
+    t: &mut TrackBlock,
+    index: usize,
+    column: MidiColumn,
+    bytes: &[u8],
+) -> EditResult<Option<usize>> {
+    let e = t.events.get(index).ok_or(STALE)?;
+    let status = e.status();
+    if !matches!(status, 9..=14) || e.is_note_off() {
+        return Err("Select an attack, controller, program, pressure or pitch wheel event.");
+    }
+    let size = if matches!(status, 12 | 13) { 2 } else { 3 };
+    if bytes.len() != size
+        || bytes[0] >> 4 != status
+        || bytes[1..].iter().any(|&b| b > 127)
+        || status == 9 && bytes[2] == 0
+    {
+        return Err("Send a matching MIDI event.");
+    }
+    if column != MidiColumn::Data2 {
+        set(t, index, Field::Data1, bytes[1] as i32)?;
+    }
+    if column != MidiColumn::Data1 {
+        // A one-data-byte status writes 0 to the unused second field.
+        // Most songs already carry 0 there, imported ones can differ.
+        t.events[index].set_data2(bytes.get(2).copied().unwrap_or(0));
+    }
+    Ok(Some(index))
+}
+
 /// Return the first affected index (if any) after sorting. The UI refreshes
 /// from the actual saved bytes, including the new revision and paired indices.
 pub fn apply(
@@ -415,6 +465,11 @@ pub fn apply(
                 .map(|_| None)
                 .ok_or("No event edit to undo.");
         }
+        EventEdit::MidiInput {
+            index,
+            column,
+            bytes,
+        } => midi_input(&mut t, index, column, &bytes)?,
         EventEdit::Text { index, text } => {
             return with_track_undo(img, src, |img, slot| {
                 set_symbol_text(img, slot, index, &text).then_some(Some(index))
