@@ -307,9 +307,12 @@ function PlayerContent() {
   const [tempoSyncDialog, setTempoSyncDialog] = useState<TempoSyncTab | null>(
     null,
   );
-  const [rmgHyperDialog, setRmgHyperDialog] = useState<RmgHyperTab | null>(
-    null,
-  );
+  const [rmgHyperDialog, setRmgHyperDialog] = useState<{
+    tab: RmgHyperTab;
+    pattern: number;
+    track: number;
+    cursor: number;
+  } | null>(null);
   const [showSysexEditor, setShowSysexEditor] = useState(false);
   const [scoreFontFiles,setScoreFontFiles] = useState<Record<string,GdosFont>>({});
   const scorePrintRef = useRef<PrintFromLayout | null>(null);
@@ -637,6 +640,7 @@ function PlayerContent() {
       setDirty(false);
       setError(null);
       setTrackClipboard(false);
+      setRmgHyperDialog(null);
       setEventList(null);
       setArrangeEntries(null);
       setPatternLengthOverride(null);
@@ -1425,6 +1429,14 @@ function PlayerContent() {
 
       // Step Input handles its own keyboard while its panel is active.
       if (stepInputActive) return;
+      if (e.code === "KeyJ" && !recordArmed && !punchActive && docRef.current) {
+        const at = trackInputTarget(songRef.current, activePatternRef.current, selectedTrackSlotRef.current);
+        if (at) {
+          e.preventDefault();
+          setRmgHyperDialog({ tab: "hyper", pattern: at.pattern, track: at.track, cursor: engineRef.current?.getPatternTick() ?? 0 });
+        }
+        return;
+      }
       const lower = e.key.toLowerCase();
       if (
         (recordArmed || punchActive) &&
@@ -3127,7 +3139,10 @@ function PlayerContent() {
         onOpenMaps={(tab) => setMapsDialog(tab ?? "universal")}
         onOpenCopyTools={(tab) => setCopyDialog(tab ?? "track")}
         onOpenTempoSync={(tab) => setTempoSyncDialog(tab ?? "ref")}
-        onOpenRmgHyper={(tab) => setRmgHyperDialog(tab ?? "rmg")}
+        onOpenRmgHyper={selectedTrackTarget ? (tab) => setRmgHyperDialog({
+          tab: tab ?? "rmg", pattern: selectedTrackTarget.pattern, track: selectedTrackTarget.track,
+          cursor: engineRef.current?.getPatternTick() ?? 0,
+        }) : undefined}
         onOpenSysexEditor={() => setShowSysexEditor(true)}
         onOpenScoreLayout={(tab) => openScoreLayout(tab)}
         onOpenMidiOptions={(tab) => setMidiOptionsDialog(tab ?? "thru")}
@@ -3798,6 +3813,13 @@ function PlayerContent() {
           cursor={engineRef.current?.getPatternTick() ?? 0}
           onApply={editEvents}
           onReload={reloadEvents}
+          onHyper={() => {
+            setRmgHyperDialog({
+              tab: "hyper", pattern: eventList.pattern, track: eventList.track,
+              cursor: engineRef.current?.getPatternTick() ?? 0,
+            });
+            setEventList(null);
+          }}
           onClose={() => setEventList(null)}
         />
       )}
@@ -4083,14 +4105,16 @@ function PlayerContent() {
         />
       )}
 
-      {rmgHyperDialog && docRef.current && selectedTrackTarget && (
+      {rmgHyperDialog && docRef.current && (
         <RmgHyperDialog
           open
           doc={docRef.current}
           song={song}
-          patternIndex={selectedTrackTarget.pattern}
-          selectedTrack={selectedTrackTarget.track}
-          initialTab={rmgHyperDialog}
+          patternIndex={rmgHyperDialog.pattern}
+          selectedTrack={rmgHyperDialog.track}
+          initialTab={rmgHyperDialog.tab}
+          cursor={rmgHyperDialog.cursor}
+          onUpgrade={handleUpgradeSon}
           lastMidiMessage={midi.lastInputMessage}
           onSendMidi={handleSendRawMidi}
           onDocumentMutated={() => refreshFromDocument(activePatternIndex)}

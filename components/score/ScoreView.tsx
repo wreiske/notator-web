@@ -79,6 +79,8 @@ export interface ScoreViewProps {
   catchPlayhead?: boolean;
   /** Compact height mode for docked bottom panel */
   compact?: boolean;
+  /** A single read-only staff registered to a Hyper Edit bar, in CSS pixels. */
+  hyperBar?: { left: number; width: number };
   /** Per-track .SON Staff Style + SUP16.RSC Single-Note Attributes keyed by track.trackIndex */
   trackMetaBySlot?: Record<number, TrackScoreMetadata>;
   /** .SON Print/Page Layout settings (Header 0x3E0..0x3F7 + Slot 6) */
@@ -518,6 +520,7 @@ export function ScoreView({
   zoom = 1,
   catchPlayhead = true,
   compact = false,
+  hyperBar,
   trackMetaBySlot,
   printLayout,
   pageMode = false,
@@ -573,8 +576,11 @@ export function ScoreView({
         trackMetaBySlot?.[t.trackIndex] ?? null,
       ),
     );
-    return alignEngravedTracks(list);
-  }, [tracks, signatures, totalTicks, ticksPerMeasure, options, trackMetaBySlot]);
+    return alignEngravedTracks(list, hyperBar ? {
+      origin: hyperBar.left / zoom - TRACK_LABEL_W,
+      width: hyperBar.width / zoom,
+    } : undefined);
+  }, [tracks, signatures, totalTicks, ticksPerMeasure, options, trackMetaBySlot, hyperBar, zoom]);
 
   // Captions may reach above or below the staff. Retain their room across line breaks.
   const tier = pageMode ? printerTier(printLayout?.printerType) : 0;
@@ -616,7 +622,7 @@ export function ScoreView({
     return out;
   }, [engravedTracks,options.typography,tier]);
 
-  const totalSvgWidth = Math.max(
+  const totalSvgWidth = hyperBar ? (hyperBar.left + hyperBar.width) / zoom : Math.max(
     640,
     TRACK_LABEL_W + (engravedTracks[0]?.totalWidth ?? 400) + 32,
   );
@@ -1581,7 +1587,7 @@ export function ScoreView({
       style={{
         backgroundColor: pal.bg,
       }}
-      id="notator-score-scroll"
+      id={hyperBar ? "hyper-score-scroll" : "notator-score-scroll"}
     >
       <svg
         ref={svgRef}
@@ -1601,7 +1607,7 @@ export function ScoreView({
         }`}
         role="img"
         aria-label={`Music score for ${engravedTracks.map((t) => t.trackName).join(", ")}`}
-        id="notator-score-svg"
+        id={hyperBar ? "hyper-score-svg" : "notator-score-svg"}
       >
         {body()}
       </svg>

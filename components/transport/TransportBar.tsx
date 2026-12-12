@@ -782,7 +782,7 @@ export function TransportBar({
             disabled: !hasSong || !onOpenEventList,
           },
           {
-            label: "Hyper Edit (8×16)…",
+            label: "Hyper Edit…  J",
             onClick: () => onOpenRmgHyper?.("hyper"),
             disabled: !hasSong || !onOpenRmgHyper,
           },
@@ -968,6 +968,7 @@ export function TransportBar({
             [". (or Numpad .)", "CONT — Continue from current position / Pause"],
             ["Enter", "STOP — Stop in place (press twice to rewind)"],
             ["Space", "Play/Pause (or DROP punch-in/out while recording)"],
+            ["J", "Hyper Edit the selected track"],
             ["*", "RECORD — Arm/disarm track recording"],
             ["/", "PUNCH — Toggle live punch-in recording"],
             ["[ / ]", "Step backward / forward 1 bar"],

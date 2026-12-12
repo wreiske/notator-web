@@ -1611,8 +1611,9 @@ function xInMeasureToTick(measure: EngravedMeasure, relX: number): number {
  */
 export function alignEngravedTracks(
   scores: EngravedTrackScore[],
+  lockedBar?: { origin: number; width: number },
 ): EngravedTrackScore[] {
-  if (scores.length <= 1) return scores;
+  if (!scores.length || (scores.length === 1 && !lockedBar)) return scores;
 
   const maxMeasures = Math.max(...scores.map((s) => s.measures.length));
   const unifiedMeasuresMeta: {
@@ -1680,8 +1681,21 @@ export function alignEngravedTracks(
       if (x + 18 > rightMostX) rightMostX = x + 18;
     }
 
-    const width = Math.ceil(rightMostX + 12 + Math.max(0,...scores.map(sc=>sc.measures[m]?.tailSpace??0)));
-    const tickAnchors = buildTickAnchors(tickX, maxStartX, lengthTicks, width);
+    // Hyper Edit's Lock Score replaces optical spacing with a clock
+    // ruler for a single bar. Printing and ordinary score views retain
+    // collision avoidance, justification and the space for attached signs.
+    const locked = maxMeasures === 1 ? lockedBar : undefined;
+    if (locked) {
+      maxStartX = locked.origin;
+      for (const t of uniqueTicks) {
+        tickX.set(t, maxStartX + (t / Math.max(1, lengthTicks)) * locked.width);
+      }
+    }
+    const width = locked ? locked.origin + locked.width
+      : Math.ceil(rightMostX + 12 + Math.max(0,...scores.map(sc=>sc.measures[m]?.tailSpace??0)));
+    const tickAnchors = locked
+      ? [{ tick: 0, x: maxStartX }, { tick: lengthTicks, x: width }]
+      : buildTickAnchors(tickX, maxStartX, lengthTicks, width);
     unifiedMeasuresMeta.push({
       contentStartX: maxStartX,
       width,

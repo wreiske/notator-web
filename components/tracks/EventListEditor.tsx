@@ -57,6 +57,7 @@ interface EventListEditorProps {
   cursor: number;
   onApply: (edit: EventEdit) => { snapshot: EventSnapshot; index: number };
   onReload: () => void;
+  onHyper?: () => void;
   onClose: () => void;
 }
 
@@ -76,6 +77,7 @@ export function EventListEditor({
   cursor,
   onApply,
   onReload,
+  onHyper,
   onClose,
 }: EventListEditorProps) {
   const { events, fileTickScale: scale } = snapshot;
@@ -243,6 +245,16 @@ export function EventListEditor({
     edit({ kind: "fast", field, index: focus, action });
   }
   function shortcut(e: KeyboardEvent<HTMLDivElement>) {
+    if (
+      onHyper && e.code === "KeyJ" && !e.repeat && !e.defaultPrevented &&
+      !e.metaKey && !e.ctrlKey && !e.altKey && !e.nativeEvent.isComposing &&
+      e.target instanceof HTMLElement &&
+      !e.target.closest("input,select,textarea,[contenteditable]")
+    ) {
+      e.preventDefault();
+      onHyper();
+      return;
+    }
     if (
       !fastVisible ||
       e.defaultPrevented ||
@@ -461,6 +473,11 @@ export function EventListEditor({
               <Undo2 size={14} />
               Undo / Redo
             </button>
+            {onHyper && (
+              <button type="button" className={button} onClick={onHyper} aria-keyshortcuts="J">
+                Hyper Edit · J
+              </button>
+            )}
             <span className="hidden text-[10px] text-notator-text-muted lg:inline">
               Tick 0 starts bar 1. Moving a note keeps its length.
             </span>

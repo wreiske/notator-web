@@ -2,7 +2,6 @@
 
 import { useEffect, useRef, useState } from "react";
 import type {
-  HyperSet,
   LoadSetupFlags,
   RmgConfig,
   SongData,
@@ -12,6 +11,8 @@ import type { MidiInputMessage } from "@/lib/midi/midi-manager";
 import { NativeDialog } from "@/components/ui/NativeDialog";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
 
+import { HyperEditor } from "./HyperEditor";
+
 export type RmgHyperTab = "rmg" | "hyper" | "loadSetup";
 
 interface RmgHyperDialogProps {
@@ -20,6 +21,8 @@ interface RmgHyperDialogProps {
   song: SongData;
   patternIndex: number;
   selectedTrack: number;
+  cursor: number;
+  onUpgrade: () => void;
   initialTab?: RmgHyperTab;
   lastMidiMessage?: MidiInputMessage | null;
   onSendMidi: (bytes: number[]) => void;
@@ -76,6 +79,8 @@ export function RmgHyperDialog({
   song,
   patternIndex,
   selectedTrack,
+  cursor,
+  onUpgrade,
   initialTab = "rmg",
   lastMidiMessage,
   onSendMidi,
@@ -98,15 +103,6 @@ export function RmgHyperDialog({
   const [learnHex1, setLearnHex1] = useState("B0 07 20");
   const [learnHex2, setLearnHex2] = useState("B0 07 60");
 
-  // Hyper Edit state
-  const [hyperSets, setHyperSets] = useState<HyperSet[] | null>(null);
-  const [hyperSetIdx, setHyperSetIdx] = useState(0);
-  const [hyperLaneIdx, setHyperLaneIdx] = useState(0);
-  const [hyperBar, setHyperBar] = useState(1);
-  const [hyperStepVals, setHyperStepVals] = useState<number[]>(() =>
-    new Array(16).fill(0),
-  );
-
   // Load Setup state
   const [setupFlags, setSetupFlags] = useState<LoadSetupFlags>(DEFAULT_LOAD_FLAGS);
   const [donorFileName, setDonorFileName] = useState<string | null>(null);
@@ -118,11 +114,6 @@ export function RmgHyperDialog({
       setRmg(doc.rmgConfig());
     } catch {
       setRmg(null);
-    }
-    try {
-      setHyperSets(doc.hyperSets());
-    } catch {
-      setHyperSets(null);
     }
   };
 
@@ -215,43 +206,13 @@ export function RmgHyperDialog({
     }
   };
 
-  const activeSet = hyperSets?.[hyperSetIdx] ?? null;
-  const activeLane = activeSet?.lanes[hyperLaneIdx] ?? null;
-  const barTicks = song.ticksPerMeasure || 768;
-
-  const handleHyperStepClick = (stepIdx: number, val: number) => {
-    const clamped = Math.max(1, Math.min(127, Math.round(val)));
-    const tick = (hyperBar - 1) * barTicks + Math.round((stepIdx * barTicks) / 16);
-    try {
-      const changed = doc.hyperDrawEvent(
-        patternIndex,
-        selectedTrack,
-        hyperSetIdx,
-        hyperLaneIdx,
-        tick,
-        clamped,
-      );
-      const next = [...hyperStepVals];
-      next[stepIdx] = clamped;
-      setHyperStepVals(next);
-      if (changed) {
-        onDocumentMutated();
-        setStatus(`Hyper Draw: Bar ${hyperBar} step ${stepIdx + 1} = ${clamped}`);
-      } else {
-        setStatus(`Hyper Draw skipped (enable Auto Insert or match an existing event).`);
-      }
-    } catch (err) {
-      setStatus(`Hyper Draw error: ${err instanceof Error ? err.message : String(err)}`);
-    }
-  };
-
   return (
     <NativeDialog
       open={open}
       onClose={onClose}
-      title="RMG Console, Hyper Edit & Load Setup"
-      subtitle="Slot 7 · N:0x1418a · C:0x2481c · C:0x17cfc"
-      widthClass="w-[740px]"
+      title={tab === "hyper" ? "Hyper Edit" : tab === "rmg" ? "RMG Console" : "Load Setup"}
+      subtitle={tab === "hyper" ? `Pattern ${patternIndex} · Track ${selectedTrack + 1}` : undefined}
+      widthClass={tab === "hyper" ? "w-[1080px]" : "w-[740px]"}
       id="rmg-hyper-dialog"
       footer={
         <>
@@ -274,7 +235,7 @@ export function RmgHyperDialog({
         <SegmentedControl
           ariaLabel="RMG & Hyper Edit tabs"
           value={tab}
-          onChange={setTab}
+          onChange={(tab) => { setStatus(null); setTab(tab); }}
           options={[
             { value: "rmg", label: "RMG (8×16)", id: "tab-rmg" },
             { value: "hyper", label: "Hyper Edit", id: "tab-hyper" },
@@ -617,243 +578,16 @@ export function RmgHyperDialog({
           </div>
         )}
 
-        {/* ── Tab 2: Hyper Edit ── */}
         {tab === "hyper" && (
-          <div className="space-y-3">
-            {!hyperSets || !activeSet || !activeLane ? (
-              <div className="rounded border border-notator-border p-4 text-center text-notator-text-dim">
-                Slot 7 Hyper Edit sets are not present in this song.
-              </div>
-            ) : (
-              <>
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-notator-border bg-notator-surface p-2">
-                  <div className="flex items-center gap-1">
-                    {hyperSets.map((_, idx) => (
-                      <button
-                        key={idx}
-                        type="button"
-                        onClick={() => setHyperSetIdx(idx)}
-                        className={`rounded border px-2 py-0.5 text-[10px] font-bold ${
-                          hyperSetIdx === idx
-                            ? "border-notator-accent bg-notator-accent text-white"
-                            : "border-notator-border bg-notator-bg text-notator-text-dim"
-                        }`}
-                      >
-                        Set {idx + 1}
-                      </button>
-                    ))}
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      doc.setHyperSets(hyperSets);
-                      onDocumentMutated();
-                      setStatus("Saved all 8 Hyper Edit sets to Slot 7.");
-                    }}
-                    className="notator-btn rounded border-notator-cyan/70 bg-notator-cyan/15 px-2.5 py-0.5 text-[10px] text-notator-cyan"
-                  >
-                    Save Hyper Sets
-                  </button>
-                </div>
-
-                {/* Set flags */}
-                <div className="flex flex-wrap items-center gap-3 rounded border border-notator-border/60 bg-notator-surface/40 px-2.5 py-1.5 text-[10px]">
-                  {(
-                    [
-                      ["autoInsert", "Auto Insert"],
-                      ["allChannels", "All Channels"],
-                      ["gridLines", "Grid"],
-                      ["barFill", "Bar Fill"],
-                      ["fixedVelocity", "Fixed Vel"],
-                      ["lockScore", "Lock Score"],
-                    ] as const
-                  ).map(([key, label]) => (
-                    <label key={key} className="flex items-center gap-1">
-                      <input
-                        type="checkbox"
-                        checked={activeSet[key]}
-                        onChange={(e) => {
-                          const next = structuredClone(hyperSets);
-                          next[hyperSetIdx][key] = e.target.checked;
-                          setHyperSets(next);
-                          doc.setHyperSets(next);
-                          onDocumentMutated();
-                        }}
-                      />
-                      <span>{label}</span>
-                    </label>
-                  ))}
-                </div>
-
-                {/* 16 Lanes list + Inspector */}
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                  <div className="max-h-48 overflow-y-auto rounded border border-notator-border bg-notator-bg p-1 space-y-0.5">
-                    {activeSet.lanes.map((lane, lIdx) => (
-                      <button
-                        key={lIdx}
-                        type="button"
-                        onClick={() => setHyperLaneIdx(lIdx)}
-                        className={`flex w-full items-center justify-between rounded px-2 py-0.5 text-left text-[10px] ${
-                          hyperLaneIdx === lIdx
-                            ? "bg-notator-accent text-white"
-                            : "text-notator-text hover:bg-notator-surface"
-                        }`}
-                      >
-                        <span className="truncate">
-                          {lIdx + 1}. {lane.name || `Lane ${lIdx + 1}`}
-                        </span>
-                        <span className="font-mono text-[9px] opacity-80">
-                          {lane.statusChannel.toString(16).toUpperCase()}/{lane.data1}
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-
-                  <div className="sm:col-span-2 space-y-2 rounded border border-notator-border/70 bg-notator-surface/40 p-2.5">
-                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-                      <label className="flex flex-col gap-0.5 text-[9px] text-notator-text-dim">
-                        Lane Name (12 ch)
-                        <input
-                          type="text"
-                          maxLength={12}
-                          value={activeLane.name}
-                          onChange={(e) => {
-                            const next = structuredClone(hyperSets);
-                            next[hyperSetIdx].lanes[hyperLaneIdx].name = e.target.value;
-                            setHyperSets(next);
-                          }}
-                          className="rounded border border-notator-border bg-notator-bg px-1.5 py-0.5 text-[10px]"
-                        />
-                      </label>
-                      <label className="flex flex-col gap-0.5 text-[9px] text-notator-text-dim">
-                        Status/Ch (hex)
-                        <input
-                          type="text"
-                          value={activeLane.statusChannel.toString(16).toUpperCase()}
-                          onChange={(e) => {
-                            const v = parseInt(e.target.value, 16);
-                            if (!Number.isFinite(v)) return;
-                            const next = structuredClone(hyperSets);
-                            next[hyperSetIdx].lanes[hyperLaneIdx].statusChannel = v & 0xff;
-                            setHyperSets(next);
-                          }}
-                          className="rounded border border-notator-border bg-notator-bg px-1.5 py-0.5 font-mono text-[10px]"
-                        />
-                      </label>
-                      <label className="flex flex-col gap-0.5 text-[9px] text-notator-text-dim">
-                        Note / CC #
-                        <input
-                          type="number"
-                          min={0}
-                          max={127}
-                          value={activeLane.data1}
-                          onChange={(e) => {
-                            const next = structuredClone(hyperSets);
-                            next[hyperSetIdx].lanes[hyperLaneIdx].data1 =
-                              Number(e.target.value) & 0x7f;
-                            setHyperSets(next);
-                          }}
-                          className="rounded border border-notator-border bg-notator-bg px-1.5 py-0.5 text-[10px] tabular-nums"
-                        />
-                      </label>
-                    </div>
-
-                    <div className="flex flex-wrap items-center justify-between gap-2 text-[10px]">
-                      <label className="flex items-center gap-1">
-                        <input
-                          type="checkbox"
-                          checked={activeLane.hhatChoke}
-                          onChange={(e) => {
-                            const next = structuredClone(hyperSets);
-                            next[hyperSetIdx].lanes[hyperLaneIdx].hhatChoke =
-                              e.target.checked;
-                            setHyperSets(next);
-                          }}
-                        />
-                        Hi-Hat Choke
-                      </label>
-                      <div className="flex items-center gap-1.5">
-                        <span className="text-[9px] text-notator-text-dim">Bar</span>
-                        <input
-                          type="number"
-                          min={1}
-                          value={hyperBar}
-                          onChange={(e) =>
-                            setHyperBar(Math.max(1, Number(e.target.value)))
-                          }
-                          className="w-12 rounded border border-notator-border bg-notator-bg px-1 py-0.5 text-center text-[10px] tabular-nums"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const n = doc.hyperOffsetLane(
-                              patternIndex,
-                              selectedTrack,
-                              hyperSetIdx,
-                              hyperLaneIdx,
-                              -10,
-                            );
-                            onDocumentMutated();
-                            setStatus(`Offset lane by -10 (${n} events adjusted).`);
-                          }}
-                          className="notator-btn rounded border-notator-border bg-notator-bg px-2 py-0.5 text-[10px]"
-                        >
-                          −10
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const n = doc.hyperOffsetLane(
-                              patternIndex,
-                              selectedTrack,
-                              hyperSetIdx,
-                              hyperLaneIdx,
-                              10,
-                            );
-                            onDocumentMutated();
-                            setStatus(`Offset lane by +10 (${n} events adjusted).`);
-                          }}
-                          className="notator-btn rounded border-notator-border bg-notator-bg px-2 py-0.5 text-[10px]"
-                        >
-                          +10
-                        </button>
-                      </div>
-                    </div>
-
-                    {/* 16-step Hyper Draw Bar Grid */}
-                    <div>
-                      <div className="mb-1 text-[9px] text-notator-text-dim">
-                        Click columns to draw into P{patternIndex} T{selectedTrack + 1} · Bar {hyperBar}
-                      </div>
-                      <div className="grid grid-cols-16 gap-1 rounded border border-notator-border bg-notator-bg p-1.5 h-24 items-end">
-                        {hyperStepVals.map((v, sIdx) => (
-                          <button
-                            key={sIdx}
-                            type="button"
-                            title={`Step ${sIdx + 1}: click to draw value`}
-                            onClick={(e) => {
-                              const rect = e.currentTarget.getBoundingClientRect();
-                              const ratio = Math.max(
-                                0.05,
-                                Math.min(1, 1 - (e.clientY - rect.top) / rect.height),
-                              );
-                              handleHyperStepClick(sIdx, Math.round(ratio * 127));
-                            }}
-                            className="relative h-full w-full rounded-sm bg-notator-surface/70 hover:bg-notator-surface-active overflow-hidden"
-                          >
-                            <div
-                              className="absolute inset-x-0 bottom-0 bg-notator-cyan transition-all"
-                              style={{ height: `${Math.round((v / 127) * 100)}%` }}
-                            />
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              </>
-            )}
-          </div>
+          <HyperEditor
+            doc={doc}
+            pattern={patternIndex}
+            track={selectedTrack}
+            song={song}
+            cursor={cursor}
+            onUpgrade={onUpgrade}
+            onChanged={onDocumentMutated}
+          />
         )}
 
         {/* ── Tab 3: Load Setup (.SON) ── */}
