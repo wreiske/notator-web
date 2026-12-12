@@ -3,6 +3,9 @@
 export interface DrumTrigger {
   note: number;
   label: string;
+  /** Pitched one-shot used in orchestral and sound-effects kits. */
+  sampleProgram?: number;
+  sampleKey?: number;
   /** The GM sample. Pitch is separate and never selects a different sample. */
   gm?: number;
   level?: number;
@@ -45,6 +48,7 @@ export interface PartProfile {
   layers?: VoiceLayer[];
   device?: string;
   /** Local patch bank. The original MIDI channel and program bytes stay intact. */
+  gs?: import("./sound-canvas").GsPlayer;
   m1?: import("./korg-m1").M1Player;
   name: string;
   mix?: {
@@ -61,6 +65,16 @@ export interface PartProfile {
   triggers?: DrumTrigger[];
 }
 export type RoutedProfile = PartProfile & { port: number; channel: number };
+
+/** These translations apply on one internal port and must never replace
+ * the program or channel sent to hardware. */
+export function isLocalProfile(p?: RoutedProfile): p is RoutedProfile & (
+  { gs: NonNullable<PartProfile["gs"]> } |
+  { m1: NonNullable<PartProfile["m1"]> } |
+  { layers: VoiceLayer[] }
+) {
+  return !!(p?.gs || p?.m1 || p?.layers?.length);
+}
 
 // Physical pad order in the HR-16 memory image, $CC–$DB. The four
 // programmable percussion pads have no fixed acoustic equivalent.

@@ -60,3 +60,15 @@ test("moving a melodic channel 10 with no kits avoids active channels and explic
   suggestions.forEach(s => s.used = true);
   assert.equal(routeChannels(map, suggestions).config.channels[9], 9);
 });
+
+test("local-only bank mapping preserves preexisting MIDI destinations", () => {
+  const { original, suggestions } = setup();
+  [original.channels[0], original.channels[10]] = [10,0];
+  suggestions[0] = {
+    ...suggestions[0], used:true, drum:true,
+    profile:{gs:{rhythm:1},port:0,channel:0,name:"Standard"},
+  };
+  const result = autoMap(songMap(original),suggestions,original);
+  assert.deepEqual(result.config.channels,[10,1,2,3,4,5,6,7,8,9,0,11,12,13,14,15]);
+  assert.deepEqual([...result.overrides],[]);
+});

@@ -229,7 +229,7 @@ pub fn decode(data: &[u8]) -> Result<Memory, &'static str> {
 }
 
 pub fn inspect(song: &SongData) -> Option<Setup> {
-    device::inspect(
+    device::inspect::<false, _>(
         song,
         is_k1,
         |p| decode(p).map(Packet::Memory),

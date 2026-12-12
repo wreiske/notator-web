@@ -12,12 +12,14 @@ import {
 } from "@/lib/midi/kawai-k1";
 import { readCompanionFiles } from "@/lib/midi/setup-file";
 import { U20, u20Patch, type U20Library } from "@/lib/midi/roland-u20";
+import { SoundCanvasPanel } from "./SoundCanvasPanel";
+import type { GsLibrary } from "@/lib/midi/sound-canvas";
 import { U20BankPanel } from "./U20BankPanel";
 import { getInstrumentName } from "@/lib/midi/gm-instruments";
 
 type Actions = {
   stage: (parts: RoutedProfile[]) => void;
-  listen: (part: RoutedProfile) => void;
+  listen: (part: RoutedProfile,note?:number) => void;
 };
 const field =
   "min-w-0 max-w-full rounded-md border border-notator-border bg-notator-bg px-2 py-1.5";
@@ -410,6 +412,8 @@ export function CompanionBank({
 }: Actions & { setup: DeviceSetup }) {
   const [banks, setBanks] = useState<K1Library[]>([]);
   const [roland, setRoland] = useState<U20Library[]>([]);
+  const [canvas, setCanvas] = useState<GsLibrary[]>([]);
+  const [warnings, setWarnings] = useState<string[]>([]);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const token = useRef<symbol | null>(null);
@@ -430,11 +434,15 @@ export function CompanionBank({
     setError("");
     setBanks([]);
     setRoland([]);
+    setCanvas([]);
+    setWarnings([]);
     try {
-      const { k1, u20 } = await readCompanionFiles(files);
+      const { k1, u20, gs, gsWarnings } = await readCompanionFiles(files);
       if (token.current === now) {
         setBanks(k1);
         setRoland(u20);
+        setCanvas(gs);
+        setWarnings(gsWarnings);
       }
     } catch (e) {
       if (token.current === now)
@@ -446,7 +454,7 @@ export function CompanionBank({
   return (
     <details className="border-b border-notator-border px-3 py-2 font-sans text-xs leading-relaxed">
       <summary className="cursor-pointer text-notator-accent">
-        Load a Kawai K1 or Roland U-20 / U-220 bank
+        Load a Kawai K1, Roland U-20 / U-220 or Sound Canvas bank
         {rolandHint.length === 1 ? " · U-20 " + u20Patch(rolandHint[0].program) + "?" : ""}
         {hint.length === 1 ? " · " + k1Slot(hint[0].program) : ""}
       </summary>
@@ -459,7 +467,7 @@ export function CompanionBank({
           type="file"
           accept=".syx,.mid,.midi"
           multiple
-          aria-label="Choose K1 or U-20 MIDI or SysEx files"
+          aria-label="Choose K1, U-20 or Sound Canvas MIDI or SysEx files"
           className="w-full max-w-full file:mr-2 file:rounded file:border file:border-notator-border file:bg-notator-panel file:px-2 file:py-1 file:text-notator-accent"
           onChange={(e) => {
             const files = Array.from(e.currentTarget.files ?? []);
@@ -473,6 +481,10 @@ export function CompanionBank({
             {error}
           </p>
         )}
+        {warnings.map(w => <p key={w} className="text-notator-amber">{w}</p>)}
+        {canvas.map((lib, i) => (
+          <SoundCanvasPanel key={i} library={lib} {...actions} />
+        ))}
         {roland.map((lib, i) => (
           <U20BankPanel
             key={i}

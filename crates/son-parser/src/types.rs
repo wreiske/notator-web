@@ -46,6 +46,9 @@ pub struct SongData {
     /// Roland U-20/U-220 sound, timbre and rhythm banks.
     #[cfg_attr(feature = "wasm", serde(skip_serializing_if = "Option::is_none"))]
     pub roland_u20: Option<crate::roland_u20::Setup>,
+    /// Roland GS Sound Canvas patch, controller and drum map assignments.
+    #[cfg_attr(feature = "wasm", serde(skip_serializing_if = "Option::is_none"))]
+    pub sound_canvas: Option<crate::sound_canvas::Setup>,
     /// Korg M1 bank contents and the scheduled messages that select them.
     #[cfg_attr(feature = "wasm", serde(skip_serializing_if = "Option::is_none"))]
     pub korg_m1: Option<crate::korg_m1::Setup>,

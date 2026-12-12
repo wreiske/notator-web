@@ -282,7 +282,7 @@ pub type Bank = crate::device::Bank<Memory>;
 
 pub fn inspect(song: &SongData) -> Option<Setup> {
     use crate::device::{inspect, Packet};
-    inspect(
+    inspect::<false, _>(
         song,
         |bytes| matches!(bytes, [0xf0, 0x42, 0x30..=0x3f, 0x19, ..]),
         |bytes| match bytes {

@@ -1,5 +1,5 @@
 import type { SongData, TrackEvent } from "@/lib/son-parser/types";
-import type { RoutedProfile } from "./device-profile";
+import { isLocalProfile, type RoutedProfile } from "./device-profile";
 import { analyzeDeviceSetup } from "./device-setup";
 import { GM_INSTRUMENTS } from "./gm-instruments";
 
@@ -312,9 +312,9 @@ export function suggestChannelMap(
 
     // Bank-aware local playback follows the raw PC sequence on its own
     // port. No channel remap or static program override is needed.
-    if ((part.profile?.m1 || part.profile?.layers) && ports.has(part.profile.port)) {
+    if (isLocalProfile(part.profile) && ports.has(part.profile.port)) {
       return { ...result, conflict: false, program: part.program, drum: part.drum,
-        profile: part.profile, fromSetup: true, fromMuted: false };
+        profile: part.profile, backup: part.backup, fromSetup: true, fromMuted: false };
     }
     // A single pinned program cannot follow a changing patch sequence.
     if (part.programs.length > 1 && !part.drum) {

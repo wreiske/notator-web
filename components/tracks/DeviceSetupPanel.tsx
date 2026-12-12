@@ -17,7 +17,7 @@ function DeviceSettings({ profile }: { profile: RoutedProfile }) {
           {mix.pan === 0 ? "random" : mix.pan === 64 ? "center" : mix.pan} ·
           Keys {mix.low}–{mix.high} · Shift {mix.shift > 0 ? "+" : ""}
           {mix.shift}
-          {mix.bend !== undefined ? " · Bend ±" + mix.bend : ""}
+          {mix.bend !== undefined ? " · Bend " + mix.bend + " st" : ""}
           {!profile.m1 && ` · Chorus ${mix.chorus} · Reverb ${mix.reverb}`}
         </p>
       )}
@@ -32,7 +32,7 @@ function DeviceSettings({ profile }: { profile: RoutedProfile }) {
             .join(" · ")}
         </p>
       )}
-      {triggers && (
+      {triggers && !profile.gs && (
         <details className="mt-1">
           <summary className="cursor-pointer text-notator-accent">
             {kit} · {triggers.length} trigger assignments

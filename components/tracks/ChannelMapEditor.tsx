@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { SongData } from "@/lib/son-parser/types";
 import { GM_INSTRUMENTS, GM_FAMILIES } from "@/lib/midi/gm-instruments";
+import { SoundCanvasPanel } from "./SoundCanvasPanel";
 import { U20BankPanel } from "./U20BankPanel";
 import { K1BankPanel, CompanionBank } from "./K1BankPanel";
 import type { RoutedProfile } from "@/lib/midi/device-profile";
@@ -113,7 +114,7 @@ export function ChannelMapEditor({
 
   // Audition in a separate browser synth, never on a connected device or
   // the live song's channel. Discard a late decode after a new selection.
-  async function listen(ch: number, choice?: RoutedProfile) {
+  async function listen(ch: number, choice?: RoutedProfile, key?: number) {
     const id = ++previewId.current;
     setLoading(ch);
     setError("");
@@ -128,7 +129,43 @@ export function ChannelMapEditor({
       synth.panic();
       await synth.init();
       if (id !== previewId.current) return;
-      synth.setProfiles([]);
+      synth.resetControllers();
+      if (profile?.gs) {
+        const { gs, mix } = profile;
+        // Listen with an isolated channel and the actual source keys. A
+        // split outside middle C or a nonstandard drum kit may be silent
+        // at the usual GM demonstration pitches.
+        const valid = (n: number) => !mix || (n >= mix.low && n <= mix.high);
+        const pads = (profile.triggers ?? []).filter(k => k.receive !== false && k.level !== 0 && valid(k.note));
+        const low = Math.max(mix?.low ?? 0, -(mix?.shift ?? 0));
+        const high = Math.min(mix?.high ?? 127, 127 - (mix?.shift ?? 0));
+        const selected = key !== undefined ? pads.filter(k => k.note === key)
+          : [...pads].sort((a,b) => {
+              const rank = (n:number) => [36,42,38,46].indexOf(n);
+              return (rank(a.note) < 0 ? 4 : rank(a.note)) - (rank(b.note) < 0 ? 4 : rank(b.note));
+            }).slice(0,4);
+        const keys = gs.rhythm ? selected.map(k => k.note)
+          : [...new Set((gs.gm >= 32 && gs.gm <= 39 ? [40,47] : [60,67])
+              .map(n => Math.max(low, Math.min(high, n))))].filter(n=>n<=high);
+        if (!keys.length || mix?.level === 0) {
+          setError("No audible keys in this part’s saved range and level.");
+          return;
+        }
+        await synth.preloadForSong(
+          gs.rhythm ? selected.flatMap(k=>k.sampleProgram ?? []) : [gs.gm],
+          selected.flatMap(k=>k.gm ?? []),
+        );
+        if (id !== previewId.current) return;
+        synth.setProfiles([{...profile, channel:0, port:0}]);
+        synth.setChannelMix(0, mix?.level ?? 100, mix?.pan || 64);
+        const now = synth.getAudioContext()!.currentTime;
+        keys.forEach((n,i) => {
+          const start = now + 0.025 + i*(gs.rhythm ? 0.28 : 0.48);
+          synth.noteOn(0, n, 98, start);
+          synth.noteOff(0, n, start+(gs.rhythm ? 0.22 : 0.44));
+        });
+        return;
+      }
       if (profile?.layers?.length) {
         const layers = profile.layers;
         await synth.preloadForSong(
@@ -179,7 +216,7 @@ export function ChannelMapEditor({
   }
 
   const bankActions = {
-    listen: (p: RoutedProfile) => void listen(p.channel, p),
+    listen: (p: RoutedProfile, note?: number) => void listen(p.channel, p, note),
     stage: (parts: RoutedProfile[]) => update(stageLocalParts(map, parts, original)),
   };
 
@@ -298,6 +335,9 @@ export function ChannelMapEditor({
         </label>
       )}
       <DeviceSetupPanel setup={setup} exportHr16={exportHr16}>
+        {setup.gs?.map((library, i) => (
+          <SoundCanvasPanel key={i} library={library} source={song.soundCanvas} {...bankActions} />
+        ))}
         {setup.u20?.map((library, i) => (
           <U20BankPanel key={i} library={library} {...bankActions} />
         ))}

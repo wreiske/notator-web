@@ -654,6 +654,7 @@ pub fn build_song_data(img: &SonImage) -> SongData {
         hr16: None,
         kawai_k1: None,
         roland_u20: None,
+        sound_canvas: None,
         korg_m1: None,
         tracks,
         patterns,
@@ -703,6 +704,7 @@ pub fn build_song_data(img: &SonImage) -> SongData {
     song.hr16 = crate::hr16::inspect(&song);
     song.kawai_k1 = crate::kawai_k1::inspect(&song);
     song.roland_u20 = crate::roland_u20::inspect(&song);
+    song.sound_canvas = crate::sound_canvas::inspect(&song);
     song.korg_m1 = crate::korg_m1::inspect(&song);
     song
 }

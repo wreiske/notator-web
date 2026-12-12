@@ -1,5 +1,5 @@
 import type { ChannelConfig } from "@/lib/son-parser/types";
-import type { RoutedProfile } from "./device-profile";
+import { isLocalProfile, type RoutedProfile } from "./device-profile";
 import type { ChannelSuggestion } from "./auto-map";
 
 /** Ch. 10 carries percussion on a GM device. The internal synth keeps each
@@ -86,18 +86,22 @@ export function setSound(
  * not replace the MIDI bytes sent to external equipment. */
 export function mappedChannels(map: ChannelMap): number[] {
   const matched = new Set(map.overrides);
-  if (map.useProfiles) for (const p of map.profiles) if (p.m1 || p.layers) matched.add(p.channel);
+  if (map.useProfiles) for (const p of map.profiles) if (isLocalProfile(p)) matched.add(p.channel);
   return [...matched].sort((a,b) => a-b);
 }
 
 export function localDevice(map: ChannelMap, ch: number) {
-  const p = map.profiles.find(p => p.channel === ch && (p.m1 || p.layers));
+  const p = map.profiles.find(p => p.channel === ch && isLocalProfile(p));
   return p?.device ?? "M1";
 }
 
 export function localVoice(map: ChannelMap, ch:number, port?:number) {
   const profile = map.useProfiles ? map.profiles.find(p => p.channel === ch &&
-    (port === undefined || p.port === port) && (p.m1 || p.layers)) : undefined;
+    (port === undefined || p.port === port) && isLocalProfile(p)) : undefined;
+  if (profile?.gs) return {
+    name: profile.name, gm: profile.gs.gm,
+    drum: !!profile.gs.rhythm, shift: profile.mix?.shift ?? 0,
+  };
   const layer = profile?.layers?.[0];
   if (layer && profile?.layers) return {
     name: profile.name,
@@ -117,10 +121,15 @@ export function autoMap(
   for (const [ch, s] of suggestions.entries()) {
     if (map.manual.has(ch)) continue;
     if (s.drum || s.program !== null) {
-      const sound = s.profile?.m1 || s.profile?.layers ? "original" : s.drum ? "kit" : s.program!;
+      const sound = isLocalProfile(s.profile) ? "original" : s.drum ? "kit" : s.program!;
       draft = setSound(draft, ch, sound, original, false);
       if (s.profile) draft.profiles.push(s.profile);
     }
+  }
+  // Local banks do not own external MIDI routing. In a local-only
+  // pass preserve any non-identity channel map supplied by the song.
+  if (!draft.overrides.size) {
+    return { ...draft, config: { ...draft.config, channels: original.channels } };
   }
   return routeChannels(draft, suggestions);
 }
@@ -134,10 +143,10 @@ export function stageLocalParts(
 ): ChannelMap {
   let next = map;
   for (const profile of profiles) {
-    if (!profile.layers?.length) continue;
+    if (!isLocalProfile(profile)) continue;
     const { channel, port } = profile;
     const otherPorts = next.profiles.filter(p =>
-      p.channel === channel && p.port !== port && (p.layers || p.m1),
+      p.channel === channel && p.port !== port && isLocalProfile(p),
     );
     const base = setSound(next, channel, "original", original);
     next = {

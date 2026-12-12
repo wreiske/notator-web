@@ -38,7 +38,7 @@ import {
 } from "./midi-clock";
 import { TouchOutputs, type TouchRoute } from "@/lib/midi/human-touch";
 import { SynthFallback, synthLane } from "@/lib/midi/synth-fallback";
-import { universalVolume, type RoutedProfile } from "@/lib/midi/device-profile";
+import { isLocalProfile, universalVolume, type RoutedProfile } from "@/lib/midi/device-profile";
 import {
   type MidiOutput,
   aftertouch as midiAftertouch,
@@ -838,11 +838,23 @@ export class PlaybackEngine {
     when?: number,
     pattern = this.currentPatternIndex,
   ): void {
-    if (this.song?.korgM1) {
-      const current = this.isUsingArrangement() === (this.song.arrangeMode && this.song.arrangement.length > 0)
-        && (this.isUsingArrangement() || pattern === this.song.activePatternIndex);
-      this.synth.chaseBanks(this.song.korgM1, current ? targetTick * this.song.fileTickScale : 0, when);
+    const song = this.song;
+    if (!song) return;
+    const arrangement = this.isUsingArrangement();
+    const current = arrangement === (song.arrangeMode && song.arrangement.length > 0)
+      && (arrangement || pattern === song.activePatternIndex);
+    const fileTick = current ? targetTick * song.fileTickScale : 0;
+    if (song.korgM1) this.synth.chaseBanks(song.korgM1, fileTick, when);
+    if (!targetTick || !current) this.synth.chaseSoundCanvas(undefined, 0, when);
+    this.dispatchLocateMessages(targetTick, when, pattern);
+    // TRUE Program may include a PC preceding the last dump.
+    // Reconcile the local bank last, using the exact stored write order.
+    if (current && targetTick && song.soundCanvas) {
+      this.synth.chaseSoundCanvas(song.soundCanvas, fileTick, when);
     }
+  }
+
+  private dispatchLocateMessages(targetTick: number, when: number | undefined, pattern: number) {
     if (!this.locateChaseProvider || !this.song) return;
     let res: LocateChaseResult | null = null;
     try {
@@ -3000,6 +3012,7 @@ export class PlaybackEngine {
         case "sysex": {
           const volume = universalVolume(event.data);
           if (volume !== undefined) this.synth.setPortVolume(port, volume, whenSecs);
+          else if (this.song?.soundCanvas) this.synth.soundCanvasPacket(event.data, port, slot, whenSecs);
           break;
         }
         case "note_on":
@@ -3309,7 +3322,7 @@ export class PlaybackEngine {
       for (let port = 0; port < 6; port++) {
         const lane = synthLane(ch, port);
         const profile = profiles.find(p => p.channel === ch && p.port === port);
-        if (!drumChannels.has(ch) && !profile?.m1 && !profile?.layers &&
+        if (!drumChannels.has(ch) && !isLocalProfile(profile) &&
             (!previous || overrides.has(ch) || previousOverrides.has(ch) || changed.has(lane))) {
           this.synth.programChange(lane, config.programs[ch] ?? 0);
         }
@@ -3395,12 +3408,16 @@ export class PlaybackEngine {
             this.portChannels[port] |= 1 << channel;
             if (
               event.type === "program_change" &&
-              !channels.has(channel) &&
+              !this.synth.isDrumLane(synthLane(channel, port)) &&
               !this.programOverrides.has(channel)
             )
               programs.add(event.program & 0x7f);
-            if (event.type === "note_on" && this.synth.isDrumLane(synthLane(channel, port)))
-              drums.add(this.synth.drumSample(synthLane(channel, port), event.note));
+            if (event.type === "note_on" && this.synth.isDrumLane(synthLane(channel, port))) {
+              const lane = synthLane(channel, port);
+              const effect = this.synth.drumProgram(lane, event.note);
+              if (effect === undefined) drums.add(this.synth.drumSample(lane, event.note));
+              else programs.add(effect);
+            }
           }
         }
       }

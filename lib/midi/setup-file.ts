@@ -44,11 +44,16 @@ export async function readSetupFile(bytes: Uint8Array) {
     const u20 = u20Libraries(song.rolandU20).filter(
       (b) => b.patches.length || b.timbres.length || b.rhythms.length,
     );
-    if (!k1.length && !u20.length)
+    const gs = (song.soundCanvas?.libraries ?? []).filter(
+      (b) => b.parts.length || b.kits.length,
+    );
+    if (!gs.length && song.soundCanvas?.warnings.length)
+      throw new Error(song.soundCanvas.warnings[0]);
+    if (!k1.length && !u20.length && !gs.length)
       throw new Error(
-        "No Kawai K1 or Roland U-20/U-220 patches found in this file.",
+        "No Kawai K1, Roland U-20/U-220 or Sound Canvas patches found in this file.",
       );
-    return { k1, u20 };
+    return { k1, u20, gs, gsWarnings: song.soundCanvas?.warnings ?? [] };
   } finally {
     doc.close();
   }

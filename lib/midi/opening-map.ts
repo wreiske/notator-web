@@ -1,4 +1,5 @@
 import type { SongData } from "@/lib/son-parser/types";
+import { isLocalProfile } from "./device-profile";
 import { suggestChannelMap, type ChannelSuggestion } from "./auto-map";
 import {
   autoMap,
@@ -25,7 +26,7 @@ export function suggestOpeningMap(song: SongData): OpeningMap | null {
   const candidates = suggestions.map((s, ch) => {
     const current = original.programs[ch];
     const part = setup.channels[ch];
-    if (s.used && !s.conflict && (s.profile?.m1 || s.profile?.layers)) return s;
+    if (s.used && !s.conflict && !s.backup && isLocalProfile(s.profile)) return s;
     const differs = s.drum
       ? ch !== GM_KIT
       : s.program !== null && (ch === GM_KIT || s.program !== current);

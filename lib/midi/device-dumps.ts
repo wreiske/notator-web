@@ -185,7 +185,7 @@ const manufacturers: Record<number, string> = {
 };
 
 /** One track at a time, to prevent assembly across patterns or MIDI ports. */
-export function decodeDumps(packets: Bytes[], warn: Warn, hasU20Banks = false): Dump[] {
+export function decodeDumps(packets: Bytes[], warn: Warn, hasU20Banks = false, hasGsBanks = false): Dump[] {
   const dumps: Dump[] = [];
   const gsBlocks = new Map<number, GSBulk>();
   const drums = new Map<number, DrumBlock>();
@@ -232,7 +232,7 @@ export function decodeDumps(packets: Bytes[], warn: Warn, hasU20Banks = false): 
     }
     const dump: Dump = { name, detail: `Data Set 1 · device ID ${unit}`, parts: [] };
     dumps.push(dump);
-    if (!gs && hasU20Banks) {
+    if (gs ? hasGsBanks : hasU20Banks) {
       dump.detail = "DT1 · unit " + (unit + 1);
       continue;
     }

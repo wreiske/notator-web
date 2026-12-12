@@ -3,6 +3,9 @@
  * are seconds on the AudioContext clock, including controller changes.
  */
 
+import { gsTone, gsPad } from "./gs-tones";
+import { gsController, gsPrograms, gsReceivesNotes, gsTuning,
+  gsVelocity, gsWritesTone, type GsSetup } from "./sound-canvas";
 import type { DrumTrigger, RoutedProfile, VoiceLayer } from "./device-profile";
 
 // The internal player has a separate set of sixteen channels per Notator port.
@@ -62,6 +65,9 @@ function defaultChannel() {
   return {
     when: 0,
     program: 0,
+    // Bank select takes effect on the NEXT Program Change.
+    pendingBank: 0,
+    gsTone: 0,
     volume: 100,
     expression: 127,
     pan: 64,
@@ -73,6 +79,9 @@ function defaultChannel() {
     rpnLsb: 127,
     pressure: 0,
     sustain: false,
+    sostenuto: false,
+    soft: false,
+    mono: undefined as boolean | undefined,
   };
 }
 
@@ -123,6 +132,7 @@ interface Voice {
   tuning?: number;
   group?: number;
   gate?: boolean;
+  sostenuto?: boolean;
   /** File slot, or undefined for live preview and keyboard input. */
   slot?: number;
   start: number;
@@ -233,22 +243,26 @@ export class SynthFallback {
   }
 
   setProfiles(profiles: readonly RoutedProfile[]): Set<number> {
-    const changed = new Set(this.profiles.keys());
-    this.profiles.clear();
-    this.pads.clear();
-    for (const ch of changed) {
-      if (!this.strikes[ch].size) continue;
-      this.strikes[ch].clear();
-      for (const voice of this.voices[ch]) {
-        if (voice.layer) this.releaseVoice(voice, this.time(), true);
-      }
-    }
-    for (const panner of this.padPanners.values()) panner.disconnect?.();
-    this.padPanners.clear();
-    for (const profile of profiles) {
-      const ch = synthLane(profile.channel, profile.port);
-      this.profiles.set(ch, profile);
+    const changed = new Set<number>();
+    const next = new Map(profiles.map(p => [synthLane(p.channel, p.port), p]));
+    for (const ch of new Set([...this.profiles.keys(), ...next.keys()])) {
+      const old = this.profiles.get(ch);
+      const profile = next.get(ch);
+      if (old === profile) continue;
       changed.add(ch);
+      // A fader move must not reselect the opening tone or cut sounding
+      // keys on an unchanged part. Discard pending bends on a replaced one.
+      this.strikes[ch].clear();
+      const now = this.time();
+      for (const voice of this.voices[ch]) this.releaseVoice(voice, now, true);
+      if (old?.gs || profile?.gs) this.replaceChannel(ch, defaultChannel());
+      this.pads.delete(ch);
+      for (const [index, panner] of this.padPanners) {
+        if ((index >> 7) !== ch) continue;
+        panner.disconnect?.();
+        this.padPanners.delete(index);
+      }
+      if (!profile) continue;
       for (const layer of profile.layers ?? []) {
         void this.loadPreset(layer.drumKey === undefined ? layer.gm : drumKey(layer.drumKey));
       }
@@ -258,9 +272,16 @@ export class SynthFallback {
           new Map(profile.triggers.map((pad) => [pad.note, pad])),
         );
     }
+    this.profiles = next;
     for (const ch of changed) {
       const state = this.channelAt(ch, this.time(), true);
       const profile = this.profiles.get(ch);
+      if (profile?.gs) {
+        state.program = profile.gs.program;
+        state.pendingBank = profile.gs.bank;
+        state.gsTone = profile.gs.gm;
+        if (!profile.gs.rhythm) void this.loadPreset(state.gsTone);
+      }
       if (profile?.m1) {
         state.program = profile.m1.initial;
         for (const sound of Object.values(profile.m1.voices)) {
@@ -292,11 +313,67 @@ export class SynthFallback {
     }
   }
 
+  chaseSoundCanvas(setup: GsSetup | undefined, fileTick: number, when?: number) {
+    for (const [ch, { gs, port, channel }] of this.profiles) {
+      if (!gs) continue;
+      const state = this.channelAt(ch, this.time(when), true);
+      state.program = gs.program;
+      state.pendingBank = gs.bank;
+      state.gsTone = gs.gm;
+      if (setup && gsPrograms(gs)) {
+        const start = gs.load && gs.load.fileTick < fileTick ? gs.load.before : 0;
+        for (let i = start; i < setup.programs.length; i++) {
+          const m = setup.programs[i];
+          if (m.fileTick >= fileTick) break;
+          if (m.port !== port || m.change.channel !== channel) continue;
+          if (m.change.kind === "bank") {
+            if (gsController(gs, 0)) state.pendingBank = m.change.bank;
+          } else {
+            this.selectGsProgram(state, m.change.program, !!gs.rhythm);
+          }
+        }
+      }
+      if (!gs.rhythm) void this.loadPreset(state.gsTone);
+    }
+  }
+
+  private selectGsProgram(state: Channel, program: number, drum: boolean) {
+    if (!drum) {
+      const tone = gsTone(state.pendingBank, program);
+      if (!tone) return;
+      state.gsTone = tone.gm;
+    }
+    state.program = program;
+  }
+
+  soundCanvasPacket(bytes: ArrayLike<number>, port: number, slot?: number, when?: number) {
+    if (bytes[1] !== 65 || bytes[3] !== 66) return;
+    for (const [ch, part] of this.profiles) {
+      if (part.port === port && part.gs && gsWritesTone(part.gs, slot, bytes)) {
+        const state = this.channelAt(ch, this.time(when), true);
+        state.program = part.gs.program;
+        state.pendingBank = part.gs.bank;
+        state.gsTone = part.gs.gm;
+      }
+    }
+  }
+
   isDrumLane(ch: number): boolean {
     const profile = this.profiles.get(ch);
+    if (profile?.gs) return !!profile.gs.rhythm;
     if (profile?.layers) return false;
     const bank = profile?.m1;
     return bank?.voices[bank.initial]?.drum ?? this.drumChannels.has(ch & 15);
+  }
+
+  private defaultGsPad(program: number, note: number): DrumTrigger | undefined {
+    const sound = gsPad(program, note);
+    return sound && { note, ...sound };
+  }
+
+  /** Pitched one-shots (effects and timpani) are not GM drum keys. */
+  drumProgram(ch: number, note: number) {
+    return this.pads.get(ch)?.get(note)?.sampleProgram;
   }
 
   drumSample(ch: number, note: number) {
@@ -325,8 +402,16 @@ export class SynthFallback {
 
   programChange(channel: number, program: number, when?: number): void {
     const ch = lane(channel);
-    if (this.isDrumLane(ch) || this.profiles.get(ch)?.layers) return;
-    const bank = this.profiles.get(ch)?.m1;
+    const profile = this.profiles.get(ch);
+    if (profile?.gs) {
+      if (!gsPrograms(profile.gs)) return;
+      const state = this.channelAt(ch, this.time(when), true);
+      this.selectGsProgram(state, program & 127, !!profile.gs.rhythm);
+      if (!profile.gs.rhythm) void this.loadPreset(state.gsTone);
+      return;
+    }
+    if (this.isDrumLane(ch) || profile?.layers) return;
+    const bank = profile?.m1;
     const number = program & 0x7f;
     if (bank && (!bank.changes || !bank.voices[number])) return;
     this.channelAt(ch, this.time(when), true).program = number;
@@ -361,7 +446,7 @@ export class SynthFallback {
 
   private replaceChannel(ch: number, state: Channel): void {
     const now = this.time();
-    this.channels[ch] = [{ ...state, when: 0, sustain: false }];
+    this.channels[ch] = [{ ...state, when: 0, sustain: false, sostenuto: false }];
     const gain = this.channelGains[ch]?.gain;
     const pan = this.channelPanners[ch]?.pan;
     gain?.cancelScheduledValues(now);
@@ -377,12 +462,17 @@ export class SynthFallback {
     when?: number,
   ): void {
     const ch = lane(channel);
+    const gs = this.profiles.get(ch)?.gs;
+    if (gs && !gsController(gs, controller & 127)) return;
     this.initPort(ch >> 4);
     const val = value & 0x7f;
     const t = this.time(when);
     const state = this.channelAt(ch, t, true);
 
     switch (controller & 0x7f) {
+      case 0:
+        if (gs) state.pendingBank = val;
+        break;
       case 7: // Volume
       case 11: // Expression
         if (controller === 7) state.volume = val;
@@ -405,6 +495,18 @@ export class SynthFallback {
         state.sustain = val >= 64;
         if (!state.sustain) this.releaseSustained(ch, t);
         break;
+      case 66: // Sostenuto captures only keys already down at the edge.
+        if (state.sostenuto === (val >= 64)) break;
+        state.sostenuto = val >= 64;
+        for (const voice of this.voices[ch]) {
+          voice.sostenuto = state.sostenuto && voice.start <= t &&
+            voice.end > t && voice.state === "held";
+        }
+        if (!state.sostenuto && !state.sustain) this.releaseSustained(ch, t);
+        break;
+      case 67: // Soft pedal affects new attacks.
+        state.soft = val >= 64;
+        break;
       case 101:
         state.rpnMsb = val;
         break;
@@ -423,9 +525,14 @@ export class SynthFallback {
           this.pitchWheel(ch, state.wheel, t);
         }
         break;
+      case 126:
+      case 127:
+        state.mono = controller === 126;
+        // fall through
       case 120: // All sound off
       case 123: // All notes off
         this.strikes[ch].clear();
+        state.sostenuto = false;
         state.sustain = false;
         for (const voice of this.voices[ch]) {
           this.releaseVoice(voice, t, controller === 120);
@@ -433,10 +540,11 @@ export class SynthFallback {
         break;
       case 121: // Reset all controllers
         state.expression = 127;
-        state.sustain = false;
+        state.sustain = state.sostenuto = state.soft = false;
         state.rpnMsb = state.rpnLsb = 127;
         state.pressure = 0;
         for (const voice of this.voices[ch]) {
+          voice.sostenuto = false;
           voice.pressure?.gain.setTargetAtTime(1, t, 0.005);
         }
         this.releaseSustained(ch, t);
@@ -452,6 +560,8 @@ export class SynthFallback {
 
   channelPressure(channel: number, value: number, when?: number): void {
     const ch = lane(channel);
+    const gs = this.profiles.get(ch)?.gs;
+    if (gs && !(gs.receive & 64)) return;
     const t = this.time(when);
     const state = this.channelAt(ch, t, true);
     this.initPort(ch >> 4);
@@ -465,6 +575,8 @@ export class SynthFallback {
     value: number,
     when?: number,
   ): void {
+    const gs = this.profiles.get(lane(channel))?.gs;
+    if (gs && !(gs.receive & 8)) return;
     const t = this.time(when);
     const ctx = this.audioContext;
     if (!ctx) return;
@@ -491,6 +603,8 @@ export class SynthFallback {
   /** MIDI pitch bend (-8192..8191, default ±2 semitones, RPN 0). */
   pitchWheel(channel: number, value: number, when?: number): void {
     const ch = lane(channel);
+    const gs = this.profiles.get(ch)?.gs;
+    if (gs && !(gs.receive & 128)) return;
     const t = this.time(when);
     const state = this.channelAt(ch, t, true);
     state.wheel = Math.max(-8192, Math.min(8191, value));
@@ -523,14 +637,21 @@ export class SynthFallback {
     const t = this.time(when);
     const channelState = this.channelAt(ch, t);
     const profile = this.profiles.get(ch);
+    const gs = profile?.gs;
+    if (gs && !gsReceivesNotes(gs)) return;
+    if (gs) velocity = gsVelocity(gs, velocity);
+    if (channelState.soft) velocity = Math.max(1, Math.round(velocity * 0.7));
     const attack: Attack = { ctx, ch, key, velocity, t, slot, state: channelState };
-    if (profile?.layers) {
-      const strike = ++this.serial;
+    let strike: number | undefined;
+    if (profile?.layers || gs || channelState.mono) {
+      strike = ++this.serial;
       const owner = (slot ?? -1) * 128 + key;
       const queue = this.strikes[ch].get(owner) ?? [];
       if (queue.length >= 512) queue.shift();
       queue.push(strike);
       this.strikes[ch].set(owner, queue);
+    }
+    if (profile?.layers) {
       for (const layer of profile.layers) {
         if (key < layer.low || key > layer.high || velocity < layer.minVelocity ||
             velocity > layer.maxVelocity || layer.level <= 0) continue;
@@ -553,13 +674,25 @@ export class SynthFallback {
     const sound = bank?.voices[channelState.program] ?? (bank && bank.voices[bank.initial]);
     if (mix && (key < mix.low || key > mix.high)) return;
     if (bank && (velocity < bank.minVelocity || velocity > bank.maxVelocity)) return;
-    const pad = drum ? this.pads.get(ch)?.get(key) : undefined;
-    if (pad?.receive === false || pad?.level === 0 || (bank && drum && !pad)) return;
-    const nn = drum ? (pad?.gm ?? key) : key + (mix?.shift ?? 0) + (sound?.shift ?? 0);
+    const pad: DrumTrigger | undefined = drum && gs && gs.program !== channelState.program
+      ? this.defaultGsPad(channelState.program, key)
+      : drum ? this.pads.get(ch)?.get(key) : undefined;
+    if (pad?.receive === false || pad?.level === 0 || ((bank || gs) && drum && !pad)) return;
+    const nn = drum ? (pad?.sampleKey ?? pad?.gm ?? key)
+      : key + (mix?.shift ?? 0) + (sound?.shift ?? 0);
     if (nn < 0 || nn > 127) return;
-    const id = drum ? drumKey(nn) : (sound?.gm ?? channelState.program);
-    const tuning = bank ? bank.cents + Math.round(100 * (pad?.pitch ?? 0)) : 0;
-    this.startVoice(attack, nn, drum, id, tuning, pad);
+    const id = drum ? (pad?.sampleProgram ?? drumKey(nn))
+      : gs ? channelState.gsTone : (sound?.gm ?? channelState.program);
+    const mono = channelState.mono ?? (gs && !gs.poly);
+    if (mono || gs?.assign === 0) {
+      for (const voice of this.voices[ch]) {
+        if ((mono || voice.note === key) && voice.start <= t && voice.end > t)
+          this.releaseVoice(voice, t, true);
+      }
+    }
+    const tuning = gs ? gsTuning(gs, nn, pad)
+      : bank ? bank.cents + Math.round(100 * (pad?.pitch ?? 0)) : 0;
+    this.startVoice(attack, nn, drum, id, tuning, pad, undefined, strike);
   }
 
   private startVoice(
@@ -700,7 +833,7 @@ export class SynthFallback {
         voice.state !== "held"
       )
         continue;
-      if (voice.layer?.receiveHold !== false && this.channelAt(ch, t).sustain) {
+      if (voice.sostenuto || (voice.layer?.receiveHold !== false && this.channelAt(ch, t).sustain)) {
         voice.state = "sustained";
       } else {
         this.releaseVoice(voice, t);
@@ -725,7 +858,7 @@ export class SynthFallback {
 
   private releaseSustained(ch: number, when: number): void {
     for (const voice of this.voices[ch]) {
-      if (voice.state === "sustained") this.releaseVoice(voice, when);
+      if (voice.state === "sustained" && !voice.sostenuto) this.releaseVoice(voice, when);
     }
   }
 

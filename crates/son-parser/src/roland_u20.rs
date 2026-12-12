@@ -419,7 +419,7 @@ pub fn decode<'a>(
 }
 
 pub fn inspect(song: &SongData) -> Option<Setup> {
-    let setup = device::inspect(
+    let setup = device::inspect::<false, _>(
         song,
         matches_dt1,
         parse,

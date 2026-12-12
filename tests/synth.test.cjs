@@ -32,6 +32,8 @@ function fixture(t) {
     atob,
     _tone_0000_FluidR3_GM_sf2_file: piano,
     _tone_0010_FluidR3_GM_sf2_file: other,
+    _tone_0320_FluidR3_GM_sf2_file: other,
+    _drum_35_0_SBLive_sf2: kit,
     _drum_36_0_SBLive_sf2: kit,
     _drum_38_0_SBLive_sf2: kit,
     _drum_42_0_SBLive_sf2: kit,
@@ -412,4 +414,139 @@ test("U-series melodic layers retain different pedal responses and asymmetric be
   synth.controlChange(3,64,127,1.04);
   synth.noteOff(3,63,1.05);
   assert.deepEqual([...synth.voices[3]].map(v=>v.state),["released","sustained"]);
+});
+
+const { gsProfile } = require("../lib/midi/sound-canvas.ts");
+function canvasPart(overrides={}, kit, setup) {
+  const p={number:1,channel:2,program:1,bank:0,poly:true,assign:1,receive:255,
+    rhythm:0,pedals:255,bulk:false,
+    mix:{shift:0,fine:0,scale:Array(12).fill(0),level:100,pan:64,bend:2,low:0,high:127,
+      depth:64,offset:64,chorus:0,reverb:40},...overrides};
+  return gsProfile({kits:kit?[kit]:[],parts:[p],unit:16,slot:32,completePlayback:true,
+    port:1,common:null},p,1,setup);
+}
+
+test("SC-55 mono retriggers keep slot ownership and reject late releases, including sustain",async t=>{
+  const {synth,sources}=fixture(t);
+  await synth.init();
+  const part=canvasPart({poly:false});
+  synth.setProfiles([part]);
+  await synth.preloadForSong([0,1]);
+  synth.noteOn(18,60,90,1.01,7);
+  synth.noteOn(2,61,90,1.02,7);
+  synth.noteOn(18,60,90,1.03,7);
+  synth.noteOff(18,60,1.04,7);
+  assert.ok(sources[0].stopTime<1.05);
+  assert.ok(sources[1].stopTime>2 && sources[2].stopTime>2);
+  synth.controlChange(18,64,127,1.05);
+  synth.noteOff(18,60,1.06,7);
+  assert.equal([...synth.voices[18]][1].state,"sustained");
+  synth.noteOn(18,68,110,1.07,8);
+  assert.ok(sources[2].stopTime<1.09);
+  synth.programChange(18,0,1.09);
+  assert.equal(synth.setProfiles([part]).size,0);
+  assert.equal(synth.channelAt(18,1.1).program,0);
+  assert.ok(sources[3].stopTime>2);
+  synth.setProfiles([]);
+  assert.equal(sources[3].stopTime,1);
+  assert.ok(sources[1].stopTime>2);
+});
+
+test("SC-55 pitch offsets, velocity, masks and pedal edges use the effective lane",async t=>{
+  const {synth,sources}=fixture(t);
+  await synth.init();
+  await synth.preloadForSong([0,1]);
+  const part=canvasPart({receive:4|16,pedals:2|1});
+  const mix=part.gs.mix;
+  mix.scale[0]=-11;
+  mix.fine=5;
+  mix.depth=32;
+  mix.offset=62;
+  synth.setProfiles([part]);
+  const attack=synth.startVoice.bind(synth);
+  const levels=[];
+  synth.startVoice=(a,...args)=>{levels.push(a.velocity);return attack(a,...args)};
+  const ch=18;
+  synth.controlChange(ch,7,55,1.01);
+  synth.controlChange(ch,10,55,1.01);
+  synth.controlChange(ch,64,127,1.01);
+  synth.pitchWheel(ch,8191,1.01);
+  synth.channelPressure(ch,127,1.01);
+  synth.programChange(ch,0,1.01);
+  synth.noteOn(ch,60,100,1.02);
+  synth.polyPressure(ch,60,90,1.03);
+  const hz=440*2**((-9-.11)/12);
+  assert.ok(Math.abs(sources[0].detune.events.at(-1)[1] - (-11+1200*Math.log2((hz+.5)/hz)))<1e-7);
+  assert.equal([...synth.voices[ch]][0].pressure,undefined);
+  const s=synth.channelAt(ch,1.04);
+  assert.deepEqual([s.volume,s.pan,s.sustain,s.bend,s.pressure,s.program],[100,64,false,0,0,1]);
+  synth.controlChange(ch,66,127,1.04);
+  synth.controlChange(ch,67,127,1.04);
+  synth.noteOn(ch,64,100,1.05);
+  synth.noteOff(ch,60,1.06);
+  synth.noteOff(ch,64,1.06);
+  assert.deepEqual(levels,[46,32]);
+  assert.ok(sources[0].stopTime>2 && sources[1].stopTime<1.15);
+  synth.controlChange(ch,66,0,1.2);
+  assert.ok(sources[0].stopTime<1.3);
+});
+
+test("SC-55 rhythm parts outside ch 10 respect pitch, choke, release and SFX program changes",async t=>{
+  const {synth,sources}=fixture(t);
+  await synth.init();
+  await synth.preloadForSong([],[46,42]);
+  const kit={number:2,name:"POWER",keys:[
+    {note:46,pitch:62,level:100,group:1,gate:false,receive:true},
+    {note:42,pitch:60,level:80,group:1,gate:true,receive:true},
+    {note:36,receive:false}
+  ]};
+  synth.setProfiles([canvasPart({rhythm:2,program:16},kit)]);
+  assert.ok(synth.isDrumLane(18));
+  assert.ok(!synth.isDrumLane(2));
+  synth.noteOn(18,36,100);
+  synth.noteOn(18,46,100,1.01);
+  synth.noteOff(18,46,1.02);
+  assert.equal(sources.length,1);
+  assert.equal(sources[0].detune.events.at(-1)[1],200);
+  assert.ok(sources[0].stopTime>1.3);
+  synth.noteOn(18,42,100,1.03);
+  synth.noteOff(18,42,1.04);
+  assert.ok(sources[0].stopTime<1.1 && sources[1].stopTime<1.12);
+  synth.programChange(18,56,1.05);
+  synth.noteOn(18,55,100,1.06);
+  assert.equal([...synth.voices[18]].at(-1).sounding,35);
+  synth.noteOn(18,29,100,1.07);
+  assert.equal(sources.length,3);
+});
+
+test("SC-55 program chase and live write agree across units, slots, bank changes and equal ticks",async t=>{
+  const {synth}=fixture(t);
+  await synth.init();
+  const m={fileTick:5,port:1,slot:32,number:1,unit:16,address:64*16384+17*128+1,before:1};
+  const setup={toneLoads:[m],programs:[
+    {fileTick:5,port:1,change:{kind:"program",channel:2,program:0}},
+    {fileTick:5,port:1,change:{kind:"bank",channel:2,bank:127}},
+    {fileTick:6,port:2,change:{kind:"program",channel:2,program:0}},
+    {fileTick:7,port:1,change:{kind:"program",channel:2,program:64}},
+  ]};
+  synth.setProfiles([canvasPart({},undefined,setup)]);
+  const state=()=>{const s=synth.channelAt(18,1);return [s.program,s.pendingBank,s.gsTone]};
+  synth.chaseSoundCanvas(setup,7);
+  assert.deepEqual(state(),[1,127,1]);
+  synth.chaseSoundCanvas(setup,8);
+  assert.deepEqual(state(),[64,127,32]);
+  const dt1=[240,65,16,66,18,64,17,0,0,1,46,247];
+  synth.soundCanvasPacket(dt1,1,39);
+  synth.soundCanvasPacket(dt1,0,32);
+  synth.soundCanvasPacket(dt1.with(2,3),1,32);
+  synth.soundCanvasPacket(dt1.with(10,45),1,32);
+  assert.deepEqual(state(),[64,127,32]);
+  synth.soundCanvasPacket(dt1,1,32);
+  assert.deepEqual(state(),[1,0,1]);
+  synth.controlChange(18,0,127);
+  assert.deepEqual(state(),[1,127,1]);
+  synth.programChange(18,64);
+  assert.deepEqual(state(),[64,127,32]);
+  synth.chaseSoundCanvas(setup,0);
+  assert.deepEqual(state(),[1,0,1]);
 });

@@ -1,5 +1,6 @@
 "use client";
 
+import { isLocalProfile } from "@/lib/midi/device-profile";
 import { ArrowRight } from "lucide-react";
 import { useState } from "react";
 import { NativeDialog } from "@/components/ui/NativeDialog";
@@ -78,7 +79,7 @@ export function AutoMapPrompt({
             : "may have the wrong sounds."}{" "}
           Use these General MIDI matches from the track names and device setup?
         </p>
-        {map.profiles.some(p => p.m1 || p.layers) && (
+        {map.profiles.some(isLocalProfile) && (
           <p className="mb-2 text-xs text-notator-text-muted">
             The built-in synth approximates sounds from saved banks.
             External MIDI keeps the song’s original program numbers.

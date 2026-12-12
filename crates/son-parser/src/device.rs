@@ -23,6 +23,7 @@ pub enum Change {
     Mode { channel: u8, mode: u8 },
     Select { song: bool, number: u8 },
     Program { channel: u8, program: u8 },
+    Bank { channel: u8, bank: u8 },
 }
 
 #[derive(Clone, Debug)]
@@ -50,7 +51,9 @@ pub(crate) enum Packet<T> {
 
 /// Preserve the difference between stored memory and music actually
 /// selected by an enabled track. Include Program Changes from RMG templates.
-pub(crate) fn inspect<T>(
+// Only GS uses bank MSB. Do not spend another device's bounded marker
+// budget on controllers that it cannot interpret.
+pub(crate) fn inspect<const BANK_SELECT: bool, T>(
     song: &SongData,
     matches: impl Fn(&[u8]) -> bool,
     decode: impl Fn(&[u8]) -> Result<Packet<T>, &'static str>,
@@ -98,18 +101,24 @@ pub(crate) fn inspect<T>(
                     channel: ch,
                     program: p.program,
                 },
+                TrackEvent::ControlChange(c) if BANK_SELECT && c.controller == 0 => Change::Bank {
+                    channel: ch,
+                    bank: c.value,
+                },
                 TrackEvent::Hardware(HardwareEvent {
                     message: HardwareMessage::Rmg { bytes },
                     ..
-                }) => {
-                    let [status @ 0xc0..=0xcf, prog @ 0..=127] = bytes.as_slice() else {
-                        continue;
-                    };
-                    Change::Program {
+                }) => match bytes.as_slice() {
+                    [status @ 0xc0..=0xcf, prog @ 0..=127] => Change::Program {
                         channel: status & 15,
                         program: *prog,
-                    }
-                }
+                    },
+                    [status @ 0xb0..=0xbf, 0, bank @ 0..=127] if BANK_SELECT => Change::Bank {
+                        channel: status & 15,
+                        bank: *bank,
+                    },
+                    _ => continue,
+                },
                 TrackEvent::SysEx(p) if accepts(ev) => {
                     size += p.data.len();
                     if size > max_bytes || result.banks.len() >= max_banks {
