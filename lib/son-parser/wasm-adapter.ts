@@ -1370,3 +1370,35 @@ export async function parseGdosFont(data: Uint8Array): Promise<import("./types")
   const font = mod.parseGdosFont(data);
   return { ...font, pixels: Uint8Array.from(font.pixels) };
 }
+
+export type DiskSong = {
+  name: string;
+  folder: string;
+  cluster: number;
+  origin: "song" | "backup" | "lostChain" | "contiguous" | "notesOnly";
+  modified?: string | null;
+  tracks: number;
+  notes: number;
+  size: number;
+  sysex: boolean;
+  damagedTracks: number;
+  bytes: Uint8Array<ArrayBuffer>;
+};
+
+export interface DiskCatalog {
+  unreadable: number;
+  tablesDiffer: boolean;
+  songs: DiskSong[];
+}
+
+export async function scanAtariDisk(buffer: ArrayBuffer, recover = false): Promise<DiskCatalog> {
+  const mod = await loadWasm();
+  const disk = new mod.AtariDisk(new Uint8Array(buffer), recover);
+  try {
+    const index = disk.entries() as Omit<DiskCatalog, "songs"> & { songs: Omit<DiskSong, "bytes">[] };
+    const songs = index.songs.map((entry, i) => ({ ...entry, bytes: disk.songBytes(i).slice() }));
+    return { ...index, songs };
+  } finally {
+    disk.free();
+  }
+}

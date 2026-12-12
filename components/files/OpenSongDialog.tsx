@@ -10,6 +10,8 @@ import { useAuth } from "@/lib/auth/AuthContext";
 import { listFiles, type FileRecord } from "@/lib/auth/api";
 import { diskLabel, FileIcon, formatSize } from "./Catalog";
 import { DriveSwitcher } from "./DriveSwitcher";
+import { DiskSongs, type OpenDisk } from "./DiskSongs";
+import { scanAtariDisk } from "@/lib/son-parser/wasm-adapter";
 
 export type SongChoice =
   | { kind: "library"; file: FileRecord }
@@ -184,11 +186,37 @@ export function OpenSongDialog({
   const [invalid, setInvalid] = useState("");
   const [login, setLogin] = useState(false);
   const input = useRef<HTMLInputElement>(null);
+  const [disk, setDisk] = useState<OpenDisk | null>(null);
+  const [scanning, setScanning] = useState(false);
+  async function readDisk(file: File, recover = false) {
+    setInvalid("");
+    if (file.size > 4 * 1024 * 1024) {
+      setInvalid("Choose an uncompressed .ST floppy image up to 4 MB.");
+      return;
+    }
+    setScanning(true);
+    try {
+      const index = await scanAtariDisk(await file.arrayBuffer(), recover);
+      setDisk({ file, index, recovered: recover });
+    } catch (error) {
+      setInvalid(
+        error instanceof Error ? error.message : "Could not read this disk.",
+      );
+    } finally {
+      setScanning(false);
+    }
+  }
 
   function chooseFiles(files: FileList | null) {
-    if (!files?.length || busy) return;
-    if (files.length !== 1 || !/\.son$/i.test(files[0].name)) {
-      setInvalid("Choose one .SON file to open.");
+    if (!files?.length || busy || scanning) return;
+    if (files.length !== 1 || !/\.(son|bon|st)$/i.test(files[0].name)) {
+      setInvalid("Choose one .SON song, .BON backup or .ST disk.");
+      return;
+    }
+    const file = files[0];
+    if (/\.st$/i.test(file.name)) {
+      setUpload(false);
+      void readDisk(file);
       return;
     }
     if (upload && files[0].size > 20 * 1024 * 1024) {
@@ -198,7 +226,13 @@ export function OpenSongDialog({
       return;
     }
     setInvalid("");
-    onChoose({ kind: "device", file: files[0], upload: !!user && upload });
+    const song = /\.bon$/i.test(file.name)
+      ? new File([file], file.name.slice(0, -4) + ".SON", {
+          type: "application/octet-stream",
+          lastModified: file.lastModified,
+        })
+      : file;
+    onChoose({ kind: "device", file: song, upload: !!user && upload });
   }
 
   return (
@@ -213,8 +247,8 @@ export function OpenSongDialog({
       bodyClassName="p-4 sm:p-5"
     >
       <fieldset
-        disabled={busy}
-        aria-busy={busy}
+        disabled={busy || scanning}
+        aria-busy={busy || scanning}
         onDragOver={(e) => {
           if (!e.dataTransfer.types.includes("Files")) return;
           e.preventDefault();
@@ -231,61 +265,78 @@ export function OpenSongDialog({
         }}
         className="min-w-0 space-y-4 font-sans text-sm"
       >
-        <div>
-          <input
-            ref={input}
-            type="file"
-            hidden
-            accept=".son,.SON"
-            onChange={(e) => {
-              chooseFiles(e.currentTarget.files);
-              e.currentTarget.value = "";
+        {disk ? (
+          <DiskSongs
+            disk={disk}
+            back={() => {
+              setInvalid("");
+              setDisk(null);
             }}
+            recover={() => void readDisk(disk.file, true)}
+            onOpen={(file) => onChoose({ kind: "device", file, upload: false })}
+            scanning={scanning}
           />
-          <button
-            type="button"
-            onClick={() => input.current?.click()}
-            className={
-              "flex w-full flex-wrap items-center justify-center gap-3 rounded-xl border border-dashed px-3 py-5 text-left transition-colors [&>*]:pointer-events-none " +
-              (dragging
-                ? "border-notator-accent bg-notator-accent/10"
-                : "border-notator-border-bright bg-notator-bg hover:border-notator-accent hover:bg-notator-surface-hover")
-            }
-          >
-            {upload ? (
-              <CloudUpload size={26} className="text-notator-accent" />
-            ) : (
-              <FolderOpen size={26} className="text-notator-accent" />
+        ) : (
+          <div>
+            <input
+              ref={input}
+              type="file"
+              hidden
+              accept=".son,.SON,.bon,.BON,.st,.ST"
+              onChange={(e) => {
+                chooseFiles(e.currentTarget.files);
+                e.currentTarget.value = "";
+              }}
+            />
+            <button
+              type="button"
+              onClick={() => input.current?.click()}
+              className={
+                "flex w-full flex-wrap items-center justify-center gap-3 rounded-xl border border-dashed px-3 py-5 text-left transition-colors [&>*]:pointer-events-none " +
+                (dragging
+                  ? "border-notator-accent bg-notator-accent/10"
+                  : "border-notator-border-bright bg-notator-bg hover:border-notator-accent hover:bg-notator-surface-hover")
+              }
+            >
+              {upload ? (
+                <CloudUpload size={26} className="text-notator-accent" />
+              ) : (
+                <FolderOpen size={26} className="text-notator-accent" />
+              )}
+              <span className="min-w-0 flex-1 basis-44">
+                <span className="block font-semibold">
+                  {dragging
+                    ? "Drop to " + (upload ? "upload and open" : "open")
+                    : "Drop a .SON, .BON or .ST file here"}
+                </span>
+                <span className="text-xs text-notator-text-muted">
+                  {upload
+                    ? "Upload songs to My drive · Disk images open locally"
+                    : "Open locally on this device"}
+                </span>
+              </span>
+              <span className="rounded-md bg-notator-highlight px-3 py-2 text-sm font-semibold text-white">
+                Choose file
+              </span>
+            </button>
+            {user && (
+              <label className="mt-2.5 flex items-center gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  className="size-4"
+                  checked={upload}
+                  onChange={(e) => setUpload(e.target.checked)}
+                />
+                Upload a private copy to My drive
+              </label>
             )}
-            <span className="min-w-0 flex-1 basis-44">
-              <span className="block font-semibold">
-                {dragging
-                  ? "Drop to " + (upload ? "upload and open" : "open")
-                  : "Drop a .SON file here"}
-              </span>
-              <span className="text-xs text-notator-text-muted">
-                {upload
-                  ? "Upload to My drive and open with cloud saves"
-                  : "Open locally on this device"}
-              </span>
-            </span>
-            <span className="rounded-md bg-notator-highlight px-3 py-2 text-sm font-semibold text-white">
-              Choose file
-            </span>
-          </button>
-          {user && (
-            <label className="mt-2.5 flex items-center gap-2 text-sm">
-              <input
-                type="checkbox"
-                className="size-4"
-                checked={upload}
-                onChange={(e) => setUpload(e.target.checked)}
-              />
-              Upload a private copy to My drive
-            </label>
-          )}
-        </div>
-        {busy ? (
+          </div>
+        )}
+        {scanning ? (
+          <p role="status" className="text-notator-accent">
+            Reading disk…
+          </p>
+        ) : busy ? (
           <p role="status" className="text-notator-accent">
             Opening song…
           </p>
@@ -296,7 +347,7 @@ export function OpenSongDialog({
             </p>
           )
         )}
-        {user ? (
+        {disk ? null : user ? (
           <section className="space-y-3 border-t border-notator-border pt-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="font-semibold">Library</h3>

@@ -12,6 +12,7 @@
 
 pub mod adaptive;
 pub mod batch;
+pub mod disk;
 pub mod edit;
 pub mod event_editor;
 pub mod file_ops;

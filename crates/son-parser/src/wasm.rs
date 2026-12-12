@@ -105,6 +105,30 @@ fn to_js<T: serde::Serialize>(v: &T) -> Result<JsValue, JsError> {
     serde_wasm_bindgen::to_value(v).map_err(|e| JsError::new(&e.to_string()))
 }
 
+/// Read-only FAT12 catalog. Directory-less material requires explicit opt-in.
+#[wasm_bindgen]
+pub struct AtariDisk {
+    catalog: crate::disk::DiskCatalog,
+}
+
+#[wasm_bindgen]
+impl AtariDisk {
+    #[wasm_bindgen(constructor)]
+    pub fn new(data: &[u8], recover: bool) -> Result<Self, JsError> {
+        Ok(Self { catalog: crate::disk::scan(data, recover).map_err(JsError::new)? })
+    }
+
+    pub fn entries(&self) -> Result<JsValue, JsError> {
+        to_js(&self.catalog)
+    }
+
+    #[wasm_bindgen(js_name = songBytes)]
+    pub fn song_bytes(&self, index: usize) -> Result<Vec<u8>, JsError> {
+        let entry = self.catalog.songs.get(index).ok_or_else(|| err("No song at this disk index."))?;
+        Ok(entry.bytes.clone())
+    }
+}
+
 /// Decode a browser-selected GDOS font. Font data is kept separate from the song.
 #[wasm_bindgen(js_name = parseGdosFont)]
 pub fn parse_gdos_font(data: &[u8]) -> Result<JsValue, JsError> {

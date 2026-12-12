@@ -2,6 +2,17 @@
 /* eslint-disable */
 
 /**
+ * Read-only FAT12 catalog. Directory-less material requires explicit opt-in.
+ */
+export class AtariDisk {
+    free(): void;
+    [Symbol.dispose](): void;
+    entries(): any;
+    constructor(data: Uint8Array, recover: boolean);
+    songBytes(index: number): Uint8Array;
+}
+
+/**
  * An open `.SON` file that can be edited and saved.
  */
 export class SonDocument {
@@ -901,7 +912,11 @@ export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembl
 
 export interface InitOutput {
     readonly memory: WebAssembly.Memory;
+    readonly __wbg_ataridisk_free: (a: number, b: number) => void;
     readonly __wbg_sondocument_free: (a: number, b: number) => void;
+    readonly ataridisk_entries: (a: number) => [number, number, number];
+    readonly ataridisk_new: (a: number, b: number, c: number) => [number, number, number];
+    readonly ataridisk_songBytes: (a: number, b: number) => [number, number, number, number];
     readonly delayTicksToTenthsMs: (a: number, b: number, c: number) => number;
     readonly export_midi_wasm: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly formatTimecode: (a: number, b: number, c: number) => [number, number];
