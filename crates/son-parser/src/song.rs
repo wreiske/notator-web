@@ -26,17 +26,61 @@ pub(crate) fn insert_note_event(events: &mut Vec<Event>, ev: Event, ends_earlier
     }
     if ends_earlier {
         debug_assert!(ev.is_note_off());
-        for j in (0..end).rev() {
-            let other = &events[j];
-            if other.position() != pos {
-                break;
-            }
-            if other.is_note_on() && other.data1() == ev.data1() && other.channel() == ev.channel() {
-                i = i.min(j);
+        i = i.min(before_attack(&events[..end], &ev));
+    }
+    events.insert(i, ev);
+}
+
+fn before_attack(events: &[Event], ev: &Event) -> usize {
+    let mut at = events.len();
+    for (j, other) in events.iter().enumerate().rev() {
+        if other.position() != ev.position() {
+            break;
+        }
+        if other.is_note_on() && other.data1() == ev.data1() && other.channel() == ev.channel() {
+            at = j;
+        }
+    }
+    at
+}
+
+/// Keep a pitch or channel change in place, including its order relative
+/// to other releases, controllers and chord tones. Only move a release
+/// if the change puts it behind a new attack of its own channel and key.
+#[derive(Default)]
+pub(crate) struct Revoicing {
+    affected: std::collections::HashSet<(u32, u8, u8)>,
+    prior: std::collections::HashSet<usize>,
+}
+
+impl Revoicing {
+    pub fn change(&mut self, old: &Note, key: u8, channel: u8) {
+        if old.key != key || old.channel != channel {
+            self.affected.insert((old.start, key, channel));
+            if let Some(end) = old.end {
+                self.affected.insert((end, key, channel));
             }
         }
     }
-    events.insert(i, ev);
+
+    pub fn prepare<'a>(&mut self, originals: impl Iterator<Item = &'a Note>) {
+        if !self.affected.is_empty() {
+            self.prior.extend(originals.filter_map(|n| {
+                n.off_index.filter(|_| n.end.is_some_and(|end| end > n.start))
+            }));
+        }
+    }
+
+    pub fn append(&self, events: &mut Vec<Event>, i: usize, ev: Event) {
+        if !self.prior.is_empty() && ev.is_note_off() && self.prior.contains(&i)
+            && self.affected.contains(&(ev.position(), ev.data1(), ev.channel()))
+        {
+            let at = before_attack(events, &ev);
+            events.insert(at, ev);
+        } else {
+            events.push(ev);
+        }
+    }
 }
 
 // ── song parameters ────────────────────────────────────────────────────────

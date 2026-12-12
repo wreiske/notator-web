@@ -148,6 +148,7 @@ pub fn apply(
         deleted: 0,
     };
     let mut modified = HashMap::new();
+    let mut order = crate::song::Revoicing::default();
     let mut additions: BTreeMap<u32, Vec<(Event, bool)>> = BTreeMap::new();
 
     for n in notes {
@@ -176,6 +177,7 @@ pub fn apply(
                 continue;
             }
             summary.changed += 1;
+            order.change(old, n.key, n.channel);
         } else {
             summary.inserted += 1;
         }
@@ -188,8 +190,7 @@ pub fn apply(
         let moved = template.is_none_or(|old| old.start != start) || n.event_index.is_none();
         let old_off = template.and_then(|old| old.off_index);
         let new_pair = template.is_some_and(|old| {
-            old.key != n.key || old.channel != n.channel
-                || (old.end == Some(old.start)) != (n.end_file_tick == Some(n.start_file_tick))
+            (old.end == Some(old.start)) != (n.end_file_tick == Some(n.start_file_tick))
         });
         let mut stage = |index: Option<usize>, ev: Event| {
             if let Some(i) = index.filter(|_| n.event_index.is_some()) {
@@ -244,6 +245,7 @@ pub fn apply(
 
     // Merge by position once per batch. Equal-time insertions use the editor's
     // own tie rule. Do not re-sort existing controllers, flags or chords.
+    order.prepare(originals.values());
     let mut updated = t.clone();
     let mut events = Vec::with_capacity(t.events.len());
     let mut pending = additions.into_iter().peekable();
@@ -259,7 +261,7 @@ pub fn apply(
         while let Some(group) = pending.next_if(|(pos, _)| *pos < ev.position()) {
             flush(&mut events, group);
         }
-        events.push(ev);
+        order.append(&mut events, i, ev);
     }
     for group in pending {
         flush(&mut events, group);

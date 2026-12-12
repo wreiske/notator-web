@@ -62,7 +62,7 @@ pub struct NewSymbol {
     /// P_USER subtype (see the constants).
     pub subtype: u8,
     /// Position in view ticks (192 per quarter note) from bar 1.
-    pub tick: u32,
+    pub tick: i32,
     /// Lead data2: glyph variant (Dynamics, Trill ...), chord root 0-11,
     /// text size, slur curvature, line height, 1 or 2 for repeat Bar.
     pub value: u8,
@@ -220,7 +220,8 @@ pub fn build_symbol(img: &SonImage, s: &NewSymbol) -> Option<Event> {
     if s.fingering.is_some() && s.subtype != GUITAR_CHORD {
         return None;
     }
-    let position = to_position(img, s.tick);
+    let tick = i64::from(s.tick) * i64::from(img.ticks_per_quarter() / 192);
+    let position = crate::edit::score_position(tick, 0, 0)?;
     // data2 above 0x7F is stored as channel bit 3 (F:d744).
     let mut ch = s.channel & 7;
     if s.value > 0x7F {
@@ -490,24 +491,16 @@ pub fn set_symbol_font_style(img: &mut SonImage, slot: u16, index: usize, font_s
 /// delay inversion as note entry. Global barlines live on the signature track.
 pub fn place_symbol(img: &mut SonImage, slot: u16, s: &NewSymbol) -> Option<usize> {
     let mut ev = build_symbol(img, s)?;
-    let mut tick = s.tick.checked_mul(img.ticks_per_quarter() / 192)?;
+    let tick = i64::from(s.tick) * i64::from(img.ticks_per_quarter() / 192);
     let target = if s.subtype == REPEAT {
         SLOT_SIGNATURE
     } else {
         let src = crate::edit::source_slot(img, slot)?;
         let cycle = crate::view::file_loop_ticks(img.track(src)?);
         let delay = img.track(slot)?.params().delay;
-        tick = u32::try_from((i64::from(tick) - i64::from(delay)).max(0)).ok()?;
-        if cycle != 0 {
-            tick %= cycle;
-        }
+        ev.set_position(crate::edit::score_position(tick, delay, cycle)?);
         src
     };
-    let position = TICK_ORIGIN.checked_add(tick)?;
-    if position > 0xF_FFFE {
-        return None;
-    }
-    ev.set_position(position);
     if s.subtype == REPEAT {
         repeat_copy(&mut ev, 0xC0);
         return crate::edit::with_signature_undo(img, |img, slot| insert_event(img.track_mut(slot)?, ev));
@@ -523,7 +516,7 @@ pub fn place_symbol(img: &mut SonImage, slot: u16, s: &NewSymbol) -> Option<usiz
 pub struct SymbolEdit {
     pub index: usize,
     pub subtype: u8,
-    pub original_file_tick: u32,
+    pub original_file_tick: i32,
     pub original_value: u8,
     /// Reject a stale click if a collaborator changed a chord or string.
     pub original_spelling: Option<u8>,
@@ -534,7 +527,7 @@ pub struct SymbolEdit {
     pub global: bool,
     #[cfg_attr(feature = "wasm", serde(default))]
     pub delete: bool,
-    pub file_tick: Option<u32>,
+    pub file_tick: Option<i32>,
     pub length_file_ticks: Option<u16>,
     pub channel: Option<u8>,
     pub value: Option<u8>,
@@ -558,7 +551,7 @@ pub fn edit_symbol(img: &mut SonImage, slot: u16, change: &SymbolEdit) -> Option
         let ev = img.track(slot)?.events.get(index)?;
         if !is_symbol(ev)
             || ev.data1() != change.subtype
-            || ev.position().saturating_sub(TICK_ORIGIN) != change.original_file_tick
+            || ev.position() as i32 - TICK_ORIGIN as i32 != change.original_file_tick
             || symbol_value(ev) != change.original_value
             || change.original_spelling.is_some_and(|old| chord_spelling(ev) != Some(old))
             || change.original_fingering.is_some_and(|old| fingering(ev) != Some(old))
@@ -648,7 +641,7 @@ pub fn edit_symbol(img: &mut SonImage, slot: u16, change: &SymbolEdit) -> Option
             }
         }
         if let Some(tick) = change.file_tick.filter(|t| *t != change.original_file_tick) {
-            let position = TICK_ORIGIN.checked_add(tick)?;
+            let position = TICK_ORIGIN.checked_add_signed(tick)?;
             if position > 0xF_FFFE {
                 return None;
             }

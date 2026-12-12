@@ -421,14 +421,14 @@ pub fn delete_score_note(
     img: &mut SonImage,
     slot: u16,
     index: usize,
-    tick: u32,
+    tick: i32,
     key: u8,
 ) -> bool {
     let Some(src) = source_slot(img, slot) else { return false };
     let Some(track) = img.track(src) else { return false };
     let Some(ev) = track.events.get(index) else { return false };
-    if !ev.is_note_on() || ev.data1() != key || ev.position() < TICK_ORIGIN
-        || to_view_tick(img, ev.position()) != tick
+    if !ev.is_note_on() || ev.data1() != key
+        || crate::view::score_tick(img, ev.position()) != tick
     {
         return false;
     }
@@ -460,6 +460,35 @@ pub fn insert_voice_note(
     arrange_transpose: i8,
     voice: Option<u8>,
 ) -> bool {
+    let (Ok(start), Ok(end)) = (i32::try_from(note.start), i32::try_from(note.end)) else {
+        return false;
+    };
+    place_score_note(img, slot, ScoreNote {
+        start, end, key: note.key, velocity: note.velocity, voice,
+    }, arrange_transpose)
+}
+
+/// Unlike the transport, the score can address ticks preceding bar one.
+#[derive(Clone, Copy, Debug)]
+#[cfg_attr(feature = "wasm", derive(serde::Deserialize))]
+pub struct ScoreNote {
+    pub start: i32,
+    pub end: i32,
+    pub key: u8,
+    pub velocity: u8,
+    pub voice: Option<u8>,
+}
+
+/// Undo the visible track's delay and fold only loop copies into the
+/// first pass. Events before bar one are played a single time.
+pub(crate) fn score_position(tick: i64, delay: i16, cycle: u32) -> Option<u32> {
+    let local = tick - i64::from(delay);
+    let offset = if cycle > 0 && local >= 0 { local % i64::from(cycle) } else { local };
+    let position = i64::from(TICK_ORIGIN) + offset;
+    (0..=0x000F_FFFE).contains(&position).then_some(position as u32)
+}
+
+pub fn place_score_note(img: &mut SonImage, slot: u16, note: ScoreNote, arrange_transpose: i8) -> bool {
     if note.end <= note.start || note.key > 127 {
         return false;
     }
@@ -469,7 +498,7 @@ pub fn insert_voice_note(
     let params = visible.params();
     let style = crate::score_layout::TrackStaffStyle::from_track(visible);
     let active = style.active_voices();
-    let channel = if let Some(index) = voice.or(active.first().copied()) {
+    let channel = if let Some(index) = note.voice.or(active.first().copied()) {
         if !active.contains(&index) {
             return false;
         }
@@ -494,21 +523,19 @@ pub fn insert_voice_note(
     };
     let scale = img.ticks_per_quarter() / crate::view::VIEW_TPQ;
     let cycle = crate::view::file_loop_ticks(track);
-    let local = i64::from(note.start) * i64::from(scale) - i64::from(params.delay);
-    let mut offset = local.max(0) as u64;
+    let Some(start) = score_position(i64::from(note.start) * i64::from(scale), params.delay, cycle) else {
+        return false;
+    };
+    let Some(length) = note.end.abs_diff(note.start).checked_mul(scale) else { return false };
+    let Some(mut end) = start.checked_add(length) else { return false };
     if cycle != 0 {
-        offset %= u64::from(cycle);
-    }
-    let start = u64::from(TICK_ORIGIN) + offset;
-    let mut end = start + u64::from(note.end - note.start) * u64::from(scale);
-    if cycle != 0 {
-        end = end.min(u64::from(TICK_ORIGIN) + u64::from(cycle));
+        end = end.min(TICK_ORIGIN + cycle);
     }
     if start >= end || end > 0x000F_FFFE {
         return false;
     }
     let mut updated = track.clone();
-    updated.insert_note(start as u32, (end - start) as u32, key, note.velocity, channel);
+    updated.insert_note(start, end - start, key, note.velocity, channel);
     crate::functions::commit_track_unmarked(img, src, updated);
     true
 }
@@ -1043,9 +1070,9 @@ pub struct Symbol {
     pub index: usize,
     /// P_USER subtype.
     pub subtype: u8,
-    pub tick: u32,
+    pub tick: i32,
     /// Exact position and span before conversion to view ticks.
-    pub file_tick: u32,
+    pub file_tick: i32,
     pub length_file_ticks: u32,
     /// Staff or verse. Channel bit 3 belongs to the symbol value.
     pub channel: u8,
@@ -1106,12 +1133,12 @@ pub fn symbols(img: &SonImage, t: &TrackBlock) -> Vec<Symbol> {
             Symbol {
                 index,
                 subtype: ev.data1(),
-                tick: to_view_tick(img, ev.position()),
+                tick: crate::view::score_tick(img, ev.position()),
                 kind,
                 text: event_text(ev),
                 value: crate::score::symbol_value(ev),
                 length_ticks: length_file_ticks / sc,
-                file_tick: ev.position().saturating_sub(TICK_ORIGIN),
+                file_tick: ev.position() as i32 - TICK_ORIGIN as i32,
                 channel: ev.channel() & 7,
                 parameters,
                 fingering: crate::score::fingering(ev),

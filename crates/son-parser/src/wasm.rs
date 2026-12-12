@@ -162,8 +162,6 @@ pub fn export_midi_wasm(data: &[u8], song_name: &str) -> Result<Vec<u8>, JsError
 
 #[derive(Deserialize)]
 struct JsNote {
-    #[serde(default)]
-    voice: Option<u8>,
     start: u32,
     end: u32,
     key: u8,
@@ -812,7 +810,7 @@ impl SonDocument {
     /// Returns the event index, or -1 if it cannot be made.
     #[wasm_bindgen(js_name = addSymbol)]
     #[allow(clippy::too_many_arguments)]
-    pub fn add_symbol(&mut self, pattern: u16, track: u16, subtype: u8, tick: u32, value: u8, channel: u8, text: Option<String>, length_ticks: u32, kind: u8) -> Result<i32, JsError> {
+    pub fn add_symbol(&mut self, pattern: u16, track: u16, subtype: u8, tick: i32, value: u8, channel: u8, text: Option<String>, length_ticks: u32, kind: u8) -> Result<i32, JsError> {
         let slot = self.slot(pattern, track)?;
         self.song = None;
         let s = crate::score::NewSymbol {
@@ -2949,7 +2947,7 @@ impl SonDocument {
 
     #[wasm_bindgen(js_name = deleteScoreNote)]
     pub fn delete_score_note(
-        &mut self, pattern: u16, track: u16, index: usize, tick: u32, key: u8,
+        &mut self, pattern: u16, track: u16, index: usize, tick: i32, key: u8,
     ) -> Result<bool, JsError> {
         let slot = self.slot(pattern, track)?;
         let changed = edit::delete_score_note(&mut self.image, slot, index, tick, key);
@@ -2964,9 +2962,7 @@ impl SonDocument {
         &mut self, pattern: u16, track: u16, note: JsValue, transpose: i8,
     ) -> Result<bool, JsError> {
         let slot = self.slot(pattern, track)?;
-        let n: JsNote = from_js(note)?;
-        let edited = EditedNote { start: n.start, end: n.end, key: n.key, velocity: n.velocity };
-        let changed = edit::insert_voice_note(&mut self.image, slot, edited, transpose, n.voice);
+        let changed = edit::place_score_note(&mut self.image, slot, from_js(note)?, transpose);
         if changed {
             self.song = None;
         }
@@ -2981,11 +2977,11 @@ impl SonDocument {
         #[serde(rename_all = "camelCase")]
         struct JsScoreNoteMeta {
             event_index: usize,
-            file_tick: u32,
-            end_file_tick: Option<u32>,
-            written_end_file_tick: Option<u32>,
+            file_tick: i32,
+            end_file_tick: Option<i32>,
+            written_end_file_tick: Option<i32>,
             played: Option<(u8, u8, u8)>,
-            tick: u32,
+            tick: i32,
             pitch: u8,
             velocity: u8,
             channel: u8,
@@ -3018,27 +3014,26 @@ impl SonDocument {
         let params = t.params();
         let meaning = options::MidiMeaning::from_image(&self.image).unwrap_or_default();
         for note in src.notes() {
-            if note.start >= TICK_ORIGIN {
-                let ev = &src.events[note.on_index];
-                let attrs = score_layout::SingleNoteAttributes::from_note_event(ev);
-                let written_end_file_tick = note.end.and_then(|end| {
-                    let ticks = end.checked_sub(note.start)?;
-                    let written = meaning.written_ticks(ticks, &attrs);
-                    (ticks != written).then_some((note.start - TICK_ORIGIN) + written)
-                });
-                notes.push(JsScoreNoteMeta {
-                    written_end_file_tick,
-                    event_index: note.on_index,
-                    file_tick: note.start - TICK_ORIGIN,
-                    end_file_tick: note.end.map(|end| end.saturating_sub(TICK_ORIGIN)),
-                    played: view::played_note(&params, &note),
-                    tick: view::to_view_tick(&self.image, ev.position()),
-                    pitch: ev.data1() & 0x7F,
-                    velocity: ev.data2() & 0x7F,
-                    channel: ev.channel() & 0x0F,
-                    attrs,
-                });
-            }
+            let file_tick = note.start as i32 - TICK_ORIGIN as i32;
+            let ev = &src.events[note.on_index];
+            let attrs = score_layout::SingleNoteAttributes::from_note_event(ev);
+            let written_end_file_tick = note.end.and_then(|end| {
+                let ticks = end.checked_sub(note.start)?;
+                let written = meaning.written_ticks(ticks, &attrs);
+                (ticks != written).then_some(file_tick + written as i32)
+            });
+            notes.push(JsScoreNoteMeta {
+                written_end_file_tick,
+                event_index: note.on_index,
+                file_tick,
+                end_file_tick: note.end.map(|end| end as i32 - TICK_ORIGIN as i32),
+                played: view::played_note(&params, &note),
+                tick: view::score_tick(&self.image, ev.position()),
+                pitch: ev.data1() & 0x7F,
+                velocity: ev.data2() & 0x7F,
+                channel: ev.channel() & 0x0F,
+                attrs,
+            });
         }
         let repeats = self.image.track(SLOT_SIGNATURE).map(|t| {
             edit::symbols(&self.image, t).into_iter().filter(|s| s.subtype == crate::score::REPEAT).collect()

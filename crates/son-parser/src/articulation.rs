@@ -44,7 +44,7 @@ pub struct Mark {
 )]
 pub struct Target {
     pub event_index: usize,
-    pub file_tick: u32,
+    pub file_tick: i32,
     pub pitch: u8,
     pub channel: u8,
     pub velocity: u8,
@@ -204,7 +204,7 @@ pub fn mark_notes(img: &mut SonImage, slot: u16, targets: &[Target], mark: Mark)
             let Some(target) = selected.remove(&note.on_index) else {
                 continue;
             };
-            if note.start.checked_sub(TICK_ORIGIN)? != target.file_tick
+            if note.start as i32 - TICK_ORIGIN as i32 != target.file_tick
                 || note.channel != target.channel
                 || note.key != target.pitch
                 || note.velocity != target.velocity

@@ -489,3 +489,90 @@ test("editor keeps adjacent unisons distinct even when new releases land on exis
   assert.equal(doc.undoTrack(), saved.sourceSlot);
   assert.deepEqual(doc.pianoRoll(1, 2), change);
 });
+
+test("transposing ALEXA'S keeps the order of every event through a roll save and reopen", async (t) => {
+  const original = readFileSync(join(__dirname, "../public/demos/ALEXA'S.SON"));
+  const d = await openSonDocument(original);
+  t.after(() => d.close());
+  const before = d.eventList(2, 0);
+  const roll = d.pianoRoll(2, 0);
+  assert.equal(roll.notes.length, 64);
+  d.applyPianoRoll(
+    2,
+    0,
+    roll,
+    roll.notes.map((n) => ({ ...n, key: n.key + 1 })),
+  );
+  const check = await openSonDocument(d.toBytes());
+  t.after(() => check.close());
+  assert.deepEqual(
+    check.eventList(2, 0),
+    before.map((e) =>
+      e.status === 9 || e.status === 8 ? { ...e, data1: e.data1 + 1 } : e,
+    ),
+  );
+  assert.equal(d.undoTrack(), roll.sourceSlot);
+  assert.deepEqual(d.eventList(2, 0), before);
+});
+
+test("changing a pitch across a boundary moves just the conflicting release", async (t) => {
+  for (const mode of ["view", "roll", "channel"]) {
+    const d = await newSonDocument();
+    t.after(() => d.close());
+    const two = [
+      { start: 0, end: 48, key: 72, velocity: 85 },
+      { start: 48, end: 96, key: 60, velocity: 91 },
+    ];
+    d.setTrackNotes(1, 0, two);
+    const list = () => d.eventList(1, 0).map((e) => [e.data1, e.data2]);
+    // Higher pitches originally sort behind a lower attack at tick 48.
+    assert.deepEqual(list(), [
+      [72, 85],
+      [60, 91],
+      [72, 0],
+      [60, 0],
+    ]);
+    if (mode === "view") {
+      d.setTrackNotes(
+        1,
+        0,
+        two.map((n) => ({ ...n, key: 60 })),
+      );
+    } else {
+      const roll = d.pianoRoll(1, 0);
+      d.applyPianoRoll(
+        1,
+        0,
+        roll,
+        roll.notes.map((n, i) => ({
+          ...n,
+          key: 60,
+          channel: mode === "channel" ? i : 0,
+        })),
+      );
+    }
+    assert.deepEqual(
+      list(),
+      mode === "channel"
+        ? [
+            [60, 85],
+            [60, 91],
+            [60, 0],
+            [60, 0],
+          ]
+        : [
+            [60, 85],
+            [60, 0],
+            [60, 91],
+            [60, 0],
+          ],
+    );
+    assert.deepEqual(
+      d.pianoRoll(1, 0).notes.map((n) => [n.startFileTick, n.endFileTick]),
+      [
+        [0, 48],
+        [48, 96],
+      ],
+    );
+  }
+});

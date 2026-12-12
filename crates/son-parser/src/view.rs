@@ -22,6 +22,12 @@ pub fn to_view_tick(img: &SonImage, position: u32) -> u32 {
     position.saturating_sub(TICK_ORIGIN) / scale(img)
 }
 
+/// Score positions include the pickup. An odd tick immediately before
+/// the downbeat belongs to the preceding view tick even at 384 PPQN.
+pub fn score_tick(img: &SonImage, position: u32) -> i32 {
+    (position as i32 - TICK_ORIGIN as i32).div_euclid(scale(img) as i32)
+}
+
 /// View tick -> raw position.
 pub fn to_raw_position(img: &SonImage, tick: u32) -> u32 {
     tick.saturating_mul(scale(img)).saturating_add(TICK_ORIGIN).min(0x000F_FFFE)
@@ -880,6 +886,7 @@ pub fn apply_notes(img: &mut SonImage, slot: u16, edited: &[EditedNote]) -> Opti
     // the note moved in time, in which case they are re-inserted in order.
     let mut remove: Vec<usize> = Vec::new();
     let mut reinsert = Vec::new();
+    let mut order = crate::song::Revoicing::default();
     let t = img.track_mut(slot)?;
     for (old, new) in &changes {
         let old_view = as_view(old);
@@ -900,7 +907,8 @@ pub fn apply_notes(img: &mut SonImage, slot: u16, edited: &[EditedNote]) -> Opti
             off.set_position((new.end.max(new.start + 1) * sc + TICK_ORIGIN).min(0x000F_FFFE));
             crate::quantize::set_quant(&mut off, 0x10);
         }
-        if new.start == old_view.start && new.end == old_view.end && new.key == old_view.key {
+        if new.start == old_view.start && new.end == old_view.end {
+            order.change(old, new.key, old.channel);
             t.events[old.on_index] = on;
             t.events[off_index] = off;
         } else {
@@ -915,8 +923,16 @@ pub fn apply_notes(img: &mut SonImage, slot: u16, edited: &[EditedNote]) -> Opti
     }
     remove.sort_unstable();
     remove.dedup();
-    for i in remove.into_iter().rev() {
-        t.events.remove(i);
+    if !remove.is_empty() || !changes.is_empty() {
+        order.prepare(original.iter());
+        let mut kept = Vec::with_capacity(t.events.len() - remove.len());
+        let mut removed = remove.into_iter().peekable();
+        for (i, event) in t.events.drain(..).enumerate() {
+            if removed.next_if_eq(&i).is_none() {
+                order.append(&mut kept, i, event);
+            }
+        }
+        t.events = kept;
     }
     for (ev, ends_earlier) in reinsert {
         crate::song::insert_note_event(&mut t.events, ev, ends_earlier);
