@@ -27,13 +27,14 @@ import type {
   TempoChange,
   ThruOutput,
   TrackEvent,
+  TimecodeReading,
 } from "@/lib/son-parser/types";
 import { MidiPerformance, templateMessage } from "@/lib/midi/performance";
 import type { DumpCommand } from "@/lib/midi/bulk-transfer";
 import { GM_KIT } from "@/lib/midi/channel-map";
 import { TempoClock } from "./tempo-clock";
 import {
-  MidiPulseClock, PULSE_TICKS, type ClockState, type ExternalRun, type PulseWindow,
+  MidiPulseClock, PULSE_TICKS, type ClockState, type ExternalRun, type PulseWindow, type TimecodeRun,
 } from "./midi-clock";
 import { SynthFallback, synthLane } from "@/lib/midi/synth-fallback";
 import { universalVolume, type RoutedProfile } from "@/lib/midi/device-profile";
@@ -94,10 +95,10 @@ export type EndingMode = "auto" | "untilStop" | "finite";
 const WINDOW_TICKS = 1536;
 const windowStart = (tick: number) => Math.max(0, Math.floor(tick / WINDOW_TICKS)) * WINDOW_TICKS;
 
-export type SyncMode = "internal" | "midiClock" | "tap";
+export type SyncMode = "internal" | "midiClock" | "tap" | "mtc";
 
 export function songSyncMode(value?: number): SyncMode {
-  return value === 255 ? "tap" : value === 1 ? "midiClock" : "internal";
+  return value === 255 ? "tap" : value === 1 ? "midiClock" : value === 2 ? "mtc" : "internal";
 }
 export type RecordMode = "overdub" | "fresh" | "tempo";
 
@@ -273,6 +274,8 @@ export class PlaybackEngine {
   private midiClockTransport: MidiClockTransport | null = null;
   private syncMode: SyncMode = "internal";
   private tapRunning = false;
+  private timecodeIssue?: TimecodeReading["issue"];
+  private ignoredTimecode?: TimecodeRun;
 
   /** Manual Start temporarily uses internal sync until Stop. */
   acceptsMidiTaps(): boolean {
@@ -471,6 +474,8 @@ export class PlaybackEngine {
     if (this.syncMode === mode) return;
     if (this.external) this.pause();
     this.syncMode = mode;
+    this.ignoredTimecode = undefined;
+    this.timecodeIssue = undefined;
     this.tapRunning = false;
     this.externalResume = false;
     this.midiPulses.clear();
@@ -491,7 +496,7 @@ export class PlaybackEngine {
 
   private reportClock() {
     const state: ClockState =
-      this.syncMode !== "midiClock" ? "internal" :
+      this.syncMode !== "midiClock" && this.syncMode !== "mtc" ? "internal" :
       !this.external ? (this.state === "playing" ? "local" : "ready") :
       this.external.waiting ? "waiting" : "locked";
     if (this.clockState !== state) {
@@ -499,7 +504,7 @@ export class PlaybackEngine {
       this.callbacks.onClockStateChange?.(state);
     }
     if (state === "locked") {
-      const bpm = this.midiPulses.bpm(this.tempo);
+      const bpm = this.external?.timecode?.window.bpm ?? this.midiPulses.bpm(this.tempo);
       if (Math.abs(bpm - this.displayedBpm) >= 0.25) {
         this.displayedBpm = bpm;
         this.callbacks.onExternalTempoChange?.(bpm);
@@ -608,6 +613,105 @@ export class PlaybackEngine {
         !Number.isInteger(midiBeats16th) || midiBeats16th < 0 || midiBeats16th > 16383) return;
     this.externalResume = false;
     this.seekSongTick(midiBeats16th * 48);
+  }
+
+  /** MIDI Time Code adapter for the Unitor-style reference. Quarter
+   * frames supply absolute positions. Never treat them as MIDI Clock,
+   * interpolate across a tape edit, or play a backwards locate. */
+  async onTimecode(packet: TimecodeReading, timestamp = performance.now()): Promise<void> {
+    if (this.syncMode !== "mtc" || !this.song || this.editorLength !== null ||
+        !Number.isFinite(timestamp)) return;
+    const active = this.external;
+    if (!active && this.state === "playing") return; // local Start
+    const { window, direction, fpsCode, frame, issue } = packet;
+    if (issue && issue !== this.timecodeIssue) {
+      const message = {
+        reference: "Open or create a chronological .REF track to follow timecode.",
+        rate: "Timecode and Sync Reference frame rates differ.",
+        range: "Waiting for timecode within this song’s Sync Reference.",
+      }[issue];
+      this.callbacks.onDeviceNotice?.(message);
+    }
+    this.timecodeIssue = issue;
+    if (!window || direction !== 1 || window.through <= window.tick ||
+        window.tick < 0 || !Number.isFinite(window.tick + window.through + window.seconds) ||
+        window.seconds <= 0) {
+      this.ignoredTimecode = undefined;
+      if (active) this.pause();
+      if (window && window.tick >= 0 && Number.isFinite(window.tick)) this.seekSongTick(window.tick);
+      return;
+    }
+    const point = {frame, fpsCode, window, timestamp};
+    const adjacent = (p?: TimecodeRun) => p && fpsCode === p.fpsCode &&
+      timestamp >= p.timestamp && timestamp - p.timestamp < 180 &&
+      p.frame + 2 === frame && p.window.through === window.tick;
+    // Stop holds until a new locate, interruption or discontinuity.
+    if (adjacent(this.ignoredTimecode)) {
+      this.ignoredTimecode = point;
+      return;
+    }
+    this.ignoredTimecode = undefined;
+    if (active?.timecode && active.timecode.frame === frame &&
+        active.timecode.fpsCode === fpsCode && !active.waiting) return;
+    if (active?.timecode && (!active.ready || (!active.waiting && adjacent(active.timecode)))) {
+      active.timecode = point;
+      active.lastInputMs = performance.now();
+      if (active.ready) this.extendTimecode(point);
+      return;
+    }
+    if (active) this.pause();
+    const run: ExternalRun = {
+      timecode: point, ready: false, pending: 0, waiting: false,
+      lastInputMs: performance.now(), resumeAfterTick: false,
+    };
+    const id = ++this.launchId;
+    this.external = run;
+    this.externalResume = false;
+    const ok = await this.initSynth();
+    if (id !== this.launchId || run !== this.external) return;
+    const latest = run.timecode!;
+    if (!ok || performance.now() - run.lastInputMs >= 180) {
+      this.external = null;
+      this.reportClock();
+      return;
+    }
+    this.seekSongTick(latest.window.tick);
+    // A terminal Arrange stop can occur before the end of the reference.
+    if (Math.abs(this.getSongTick() - latest.window.tick) > 1e-6) {
+      this.ignoredTimecode = latest;
+      this.external = null;
+      this.reportClock();
+      return;
+    }
+    run.ready = true;
+    this.state = "playing";
+    this.callbacks.onStateChange?.("playing");
+    if (this.midiClockEnabled && this.midiClockTransport) {
+      if (latest.window.tick) this.midiClockTransport.sendSpp(Math.floor(latest.window.tick / 48));
+      this.midiClockTransport.sendRealtime(latest.window.tick ? 0xfb : 0xfa);
+    }
+    this.beginScheduling(this.pausePosition);
+    this.extendTimecode(latest);
+  }
+
+  private extendTimecode({window,timestamp}: TimecodeRun) {
+    const tail = this.spans.at(-1);
+    if (!tail?.pulse || this.state !== "playing") return;
+    const through = window.through - tail.base;
+    const from = tail.pulse.through;
+    if (through <= from) return;
+    const receipt = this.inputTime(timestamp);
+    const anchor = Math.max(receipt + window.delay, this.timeAt(tail, from));
+    // Respect the original input timestamp if a main-thread callback ran
+    // late. Leave queued notes alone. Stop at the next packet boundary.
+    const until = Math.max(anchor + 0.001, receipt + window.seconds - window.endPhase);
+    const span = this.makeSpan(tail.row, from, anchor, tail.tracks, "tempo");
+    span.nextTick = tail.nextTick;
+    span.pulse = { from, through, secondsPerTick:(until - anchor)/(through - from) };
+    this.spans.push(span);
+    this.reportClock();
+    if (this.schedulerTimer !== null) clearTimeout(this.schedulerTimer);
+    this.scheduleLoop();
   }
 
   /** Attach Rust Slot-1 Real-Time Recording backend */
@@ -829,6 +933,9 @@ export class PlaybackEngine {
 
   /** Detach before closing the underlying Rust document. */
   unloadSong(): void {
+    this.ignoredTimecode = undefined;
+    this.timecodeIssue = undefined;
+    this.tapRunning = false;
     this.launchId++;
     this.external = null;
     this.externalResume = false;
@@ -979,7 +1086,7 @@ export class PlaybackEngine {
 
   /** Get instantaneous effective BPM at current tick (accounting for tempo map + live scale) */
   getEffectiveBpm(tick?: number): number {
-    if (this.external) return this.midiPulses.bpm(this.tempo);
+    if (this.external) return this.external.timecode?.window.bpm ?? this.midiPulses.bpm(this.tempo);
     const position =
       this.currentEntryTickPosition + (tick ?? this.getCurrentTick());
     return (
@@ -1031,7 +1138,7 @@ export class PlaybackEngine {
   }
 
   private get cycleEnd(): number | null {
-    if (!this.cycleEnabled || this.rightLocator <= this.leftLocator) return null;
+    if (this.external?.timecode || !this.cycleEnabled || this.rightLocator <= this.leftLocator) return null;
     const timing = this.classicTiming;
     return timing ? timing.release : this.rightLocator;
   }
@@ -1793,6 +1900,7 @@ export class PlaybackEngine {
   stop(forceRewind: boolean = false): void {
     const endTake = this.recordingNow ? this.takeTick() : undefined;
     this.launchId++;
+    this.ignoredTimecode = this.external?.timecode;
     this.external = null;
     this.externalResume = false;
     this.tapRunning = false;
@@ -2031,6 +2139,9 @@ export class PlaybackEngine {
     );
     if (withCountIn && !this.external) this.prepareCountIn(span, from);
     if (this.external?.ready) {
+      const tape = this.external.timecode;
+      if (tape && tape.window.delay>0)
+        span.time = Math.max(span.time, this.inputTime(tape.timestamp) + tape.window.delay);
       span.pulse = {
         from,
         through: from,
@@ -2083,6 +2194,7 @@ export class PlaybackEngine {
     } else if (!this.source?.openRowTracks || row !== song.arrangement.length - 1 || song.stopTick != null) {
       return false;
     }
+    if (this.external?.timecode) return true;
     if (this.loopEnabled || this.endingMode === "finite") return false;
     if (this.endingMode === "untilStop" || this.recordArmed || this.recordingNow) return true;
     // A cycle can intentionally contain silence past the last note.
@@ -2148,7 +2260,7 @@ export class PlaybackEngine {
         : { end: this.editorLength, loopTo: null, cycle: false };
     }
     const editorLoop =
-      this.loopEnabled &&
+      !this.external?.timecode && this.loopEnabled &&
       this.editorLoopStart >= 0 &&
       this.editorLoopEnd > this.editorLoopStart;
     if (editorLoop && this.editorLoopEnd <= length) {
@@ -2256,7 +2368,7 @@ export class PlaybackEngine {
       if (rows[row].patternIndex === 0 && !rows[row].chains?.length)
         return null;
       transition = "row";
-    } else if (this.loopEnabled) {
+    } else if (this.loopEnabled && !this.external?.timecode) {
       if (row >= 0) {
         row = 0;
         from = this.rowStart(0);
@@ -2487,7 +2599,7 @@ export class PlaybackEngine {
     if (this.state !== "playing" || queue !== this.spans || !this.spans.length)
       return;
     this.emitPosition(this.tickAt(this.spans[0], now));
-    if (this.external?.ready && nowMs - this.external.lastInputMs >= 500) {
+    if (this.external?.ready && nowMs - this.external.lastInputMs >= (this.external.timecode ? 180 : 500)) {
       // An unplugged clock must not leave a held chord sounding. Keep
       // the musical cursor intact so new pulses can resume it in place.
       if (!this.external.waiting) {

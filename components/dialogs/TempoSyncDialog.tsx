@@ -10,6 +10,7 @@ import type {
 } from "@/lib/son-parser/types";
 import type { SonDocument } from "@/lib/son-parser/wasm-adapter";
 import { NativeDialog } from "@/components/ui/NativeDialog";
+import { ReferenceGrid, TimecodeInput } from "./SyncReference";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
 
 export type TempoSyncTab = "ref" | "transform" | "tap";
@@ -28,6 +29,7 @@ interface TempoSyncDialogProps {
   initialTab?: TempoSyncTab;
   onDocumentMutated: () => void;
   onTap: () => TapTempoResult | undefined;
+  onSeek: (tick:number) => void;
   onClose: () => void;
 }
 
@@ -37,21 +39,6 @@ const FPS_OPTIONS: { code: number; label: string; fps: number }[] = [
   { code: 2, label: "29.97 fps (Drop)", fps: 30 },
   { code: 3, label: "30 fps (NTSC)", fps: 30 },
 ];
-
-function formatSmpte(subframes: number, fpsCode: number): string {
-  const fps = fpsCode === 0 ? 24 : fpsCode === 1 ? 25 : 30;
-  const clamped = Math.max(0, Math.round(subframes));
-  const sf = clamped % 80;
-  const totalFrames = Math.floor(clamped / 80);
-  const ff = totalFrames % fps;
-  const totalSec = Math.floor(totalFrames / fps);
-  const ss = totalSec % 60;
-  const totalMin = Math.floor(totalSec / 60);
-  const mm = totalMin % 60;
-  const hh = Math.floor(totalMin / 60);
-  const p = (n: number) => String(n).padStart(2, "0");
-  return `${p(hh)}:${p(mm)}:${p(ss)}:${p(ff)}.${p(sf)}`;
-}
 
 const STEPS = ["1/4","1/4 triplet","1/8","1/8 triplet","1/16","1/16 triplet",
   "1/32","1/32 triplet","1/64","1/64 triplet","One tick"];
@@ -70,6 +57,7 @@ export function TempoSyncDialog({
   initialTab = "ref",
   onDocumentMutated,
   onTap,
+  onSeek,
   onClose,
 }: TempoSyncDialogProps) {
   const [tab, setTab] = useState<TempoSyncTab>(initialTab);
@@ -112,6 +100,12 @@ export function TempoSyncDialog({
   // Tap Tempo / Interpreter state
   const [interp, setInterp] = useState<TempoInterpreterConfig>(() => doc.tapStepConfig(0));
   const [tapSync, setTapSync] = useState(false);
+  const [followMtc, setFollowMtc] = useState(false);
+  const [indexed, setIndexed] = useState(false);
+  const step = 1 / (song.fileTickScale || 1);
+  const canBuild = fixedSmpte >= 0 && fixedBpm >= 25 && fixedBpm <= 250 &&
+    fixedStart >= 0 && fixedEnd > fixedStart && fixedEnd <= (0xffffe - 7680) * step;
+  const code = refData?.header.fpsCode ?? smpteFps;
   const [canSaveTap, setCanSaveTap] = useState(false);
   const [lastTapBpm, setLastTapBpm] = useState<number | null>(null);
   const [preTapsRemaining, setPreTapsRemaining] = useState<number>(0);
@@ -124,7 +118,10 @@ export function TempoSyncDialog({
       setRefData(null);
     }
     const stored = doc.tempoInterpreter();
-    setTapSync(doc.songFlags().displaySyncMode === 255);
+    const mode = doc.songFlags().displaySyncMode;
+    setTapSync(mode === 255);
+    setFollowMtc(mode === 2);
+    setIndexed(doc.hasTimecode());
     setCanSaveTap(!!stored);
     setInterp(stored?.tapStepTicks ? stored : doc.tapStepConfig(0));
   };
@@ -135,7 +132,7 @@ export function TempoSyncDialog({
     setStatus(null);
     refreshFromDoc();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, initialTab]);
+  }, [open, initialTab, doc]);
 
   const handleLoadRef = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -222,7 +219,7 @@ export function TempoSyncDialog({
         op = {
           op: "linearRampByTick",
           startTick: xformStart,
-          endTick: Math.max(xformStart + 192, xformEnd),
+          endTick: Math.max(xformStart + step, xformEnd),
           start10000: Math.round(rampStartBpm * 10000),
           end10000: Math.round(rampEndBpm * 10000),
         };
@@ -242,6 +239,7 @@ export function TempoSyncDialog({
       const pat = xformTarget === "ref" ? 0xffff : patternIndex;
       const trk = xformTarget === "ref" ? 0 : selectedTrack;
       const changed = doc.transformTempoEvents(pat, trk, xformStart, xformEnd, op);
+      if (!changed) return setStatus("No editable tempo events in this range.");
       refreshFromDoc();
       onDocumentMutated();
       setStatus(`Transformed ${changed} tempo event${changed === 1 ? "" : "s"} in ${xformTarget === "ref" ? "Slot 5 Ref" : `P${patternIndex} T${selectedTrack + 1}`}.`);
@@ -339,6 +337,7 @@ export function TempoSyncDialog({
               <div className="flex flex-wrap gap-1.5">
                 <button
                   type="button"
+                  disabled={isPlaying}
                   onClick={() => refFileInputRef.current?.click()}
                   className="notator-btn rounded border-notator-border bg-notator-bg px-2 py-0.5 text-[10px]"
                 >
@@ -360,7 +359,7 @@ export function TempoSyncDialog({
                     onDocumentMutated();
                     setStatus("Smoothed and rebuilt Slot 5 Sync Ref SMPTE timestamps.");
                   }}
-                  disabled={!refData}
+                  disabled={!refData || isPlaying}
                   className="notator-btn rounded border-notator-cyan/60 bg-notator-cyan/10 px-2 py-0.5 text-[10px] text-notator-cyan disabled:opacity-40"
                 >
                   Smooth &amp; Rebuild
@@ -368,12 +367,13 @@ export function TempoSyncDialog({
                 <button
                   type="button"
                   onClick={() => {
-                    doc.deleteRefTrack();
+                    if (!doc.deleteRefTrack()) return setStatus("Could not remove the reference.");
+                    if (followMtc) doc.setSongFlags({...doc.songFlags(),displaySyncMode:0});
                     refreshFromDoc();
                     onDocumentMutated();
                     setStatus("Deleted Slot 5 Sync Reference Track.");
                   }}
-                  disabled={!refData}
+                  disabled={!refData || isPlaying}
                   className="notator-btn rounded border-notator-red/60 bg-notator-red/10 px-2 py-0.5 text-[10px] text-notator-red disabled:opacity-40"
                 >
                   Delete Ref
@@ -381,16 +381,36 @@ export function TempoSyncDialog({
               </div>
             </div>
 
+            <div className="rounded border border-notator-border bg-notator-surface/50 p-2.5">
+              <label className="flex items-center gap-2 text-[12px] font-medium">
+                <input type="checkbox" checked={followMtc}
+                  disabled={isPlaying || (!indexed && !followMtc)}
+                  onChange={event=>{
+                    const enabled = event.target.checked;
+                    doc.setSongFlags({...doc.songFlags(),displaySyncMode: enabled ? 2 : 0});
+                    refreshFromDoc();
+                    onDocumentMutated();
+                    setStatus(enabled ? "Waiting for MIDI Time Code on ST In." : "Using the internal clock.");
+                  }}/>
+                Follow MIDI Time Code on ST In
+              </label>
+              <p className="mt-1 text-[11px] leading-relaxed text-notator-text-dim">
+                {isPlaying ? "Stop playback to change sync." : !indexed
+                  ? "Load or create a reference with increasing timecode positions."
+                  : "Send matching quarter frames to start playback. Full-frame locates require SysEx permission. Start plays locally."}
+              </p>
+            </div>
+
             {/* Create Fixed / Copy Track Tempo */}
             <div className="rounded border border-notator-border/70 bg-notator-surface/40 p-2.5 space-y-2">
               <div className="text-[10px] font-bold uppercase tracking-wider text-notator-text-dim">
                 Build / Replace Sync Reference Track
               </div>
-              <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-[1fr_1fr_1fr_1.65fr_1.5fr]">
                 <label className="flex flex-col gap-0.5 text-[9px] text-notator-text-dim">
                   Start Tick
                   <input
-                    type="number"
+                    type="number" step={step}
                     min={0}
                     value={fixedStart}
                     onChange={(e) => setFixedStart(Number(e.target.value))}
@@ -400,7 +420,7 @@ export function TempoSyncDialog({
                 <label className="flex flex-col gap-0.5 text-[9px] text-notator-text-dim">
                   End Tick
                   <input
-                    type="number"
+                    type="number" step={step}
                     min={192}
                     value={fixedEnd}
                     onChange={(e) => setFixedEnd(Number(e.target.value))}
@@ -420,14 +440,9 @@ export function TempoSyncDialog({
                   />
                 </label>
                 <label className="flex flex-col gap-0.5 text-[9px] text-notator-text-dim">
-                  Start SMPTE (sf)
-                  <input
-                    type="number"
-                    min={0}
-                    value={fixedSmpte}
-                    onChange={(e) => setFixedSmpte(Number(e.target.value))}
-                    className="rounded border border-notator-border bg-notator-bg px-1.5 py-1 text-[10px] text-notator-text tabular-nums"
-                  />
+                  Start timecode
+                  <TimecodeInput doc={doc} code={fixedFps} label="Start timecode" value={fixedSmpte}
+                    setValue={setFixedSmpte} />
                 </label>
                 <label className="flex flex-col gap-0.5 text-[9px] text-notator-text-dim">
                   Frame Rate
@@ -444,9 +459,14 @@ export function TempoSyncDialog({
                   </select>
                 </label>
               </div>
+              {!canBuild && <p className="text-[11px] text-notator-red" role="alert">
+                {fixedSmpte < 0 ? "Enter a valid timecode or a subframe count for this frame rate."
+                  : "Check the song tick range and tempo (25–250 BPM)."}
+              </p>}
               <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
+                  disabled={!canBuild || isPlaying}
                   id="btn-ref-create-fixed"
                   onClick={handleCreateFixed}
                   className="notator-btn rounded border-notator-accent bg-notator-accent px-2.5 py-1 text-[10px] text-white"
@@ -456,6 +476,7 @@ export function TempoSyncDialog({
                 <button
                   type="button"
                   onClick={handleCopyTrackTempo}
+                  disabled={!canBuild || isPlaying}
                   className="notator-btn rounded border-notator-border bg-notator-bg px-2.5 py-1 text-[10px] text-notator-text"
                 >
                   Copy Track Tempo (P{patternIndex} T{selectedTrack + 1}) → Ref
@@ -478,7 +499,7 @@ export function TempoSyncDialog({
                   />
                   <button
                     type="button"
-                    disabled={!refData}
+                    disabled={!refData || isPlaying}
                     onClick={() => {
                       doc.shiftRefSmpte(shiftSmpteDelta);
                       refreshFromDoc();
@@ -492,14 +513,14 @@ export function TempoSyncDialog({
                 </div>
                 <div className="flex items-center gap-1.5">
                   <input
-                    type="number"
+                    type="number" step={step}
                     value={shiftTicksDelta}
                     onChange={(e) => setShiftTicksDelta(Number(e.target.value))}
                     className="w-24 rounded border border-notator-border bg-notator-bg px-1.5 py-0.5 text-[10px] tabular-nums"
                   />
                   <button
                     type="button"
-                    disabled={!refData}
+                    disabled={!refData || isPlaying}
                     onClick={() => {
                       doc.shiftRefTicks(shiftTicksDelta);
                       refreshFromDoc();
@@ -519,7 +540,7 @@ export function TempoSyncDialog({
                 </div>
                 <div className="flex items-center gap-1.5">
                   <input
-                    type="number"
+                    type="number" step={step}
                     min={0}
                     value={probeTick}
                     onChange={(e) => setProbeTick(Number(e.target.value))}
@@ -529,9 +550,10 @@ export function TempoSyncDialog({
                     type="button"
                     onClick={() => {
                       const sf = doc.tickToSmpte(probeTick);
+                      if (sf < 0) return setProbeResult("That tick is outside the reference.");
                       setProbeSmpte(sf);
                       setProbeResult(
-                        `Tick ${probeTick} → ${formatSmpte(sf, refData?.header.fpsCode ?? smpteFps)} (${sf} sf)`,
+                        `Tick ${probeTick} → ${doc.formatTimecode(code, sf, true)} (${sf} sf)`,
                       );
                     }}
                     className="notator-btn rounded border-notator-border bg-notator-bg px-2 py-0.5 text-[10px]"
@@ -540,17 +562,14 @@ export function TempoSyncDialog({
                   </button>
                 </div>
                 <div className="flex items-center gap-1.5">
-                  <input
-                    type="number"
-                    min={0}
-                    value={probeSmpte}
-                    onChange={(e) => setProbeSmpte(Number(e.target.value))}
-                    className="w-24 rounded border border-notator-border bg-notator-bg px-1.5 py-0.5 text-[10px] tabular-nums"
-                  />
+                  <TimecodeInput doc={doc} code={code} label="Timecode to find"
+                    value={probeSmpte} setValue={setProbeSmpte} />
                   <button
                     type="button"
                     onClick={() => {
+                      if (probeSmpte < 0) return setProbeResult("Check the timecode format.");
                       const t = doc.smpteToTick(probeSmpte, false);
+                      if (t < 0) return setProbeResult("That time is outside the reference.");
                       setProbeTick(t);
                       setProbeResult(`${probeSmpte} sf → Tick ${t}`);
                     }}
@@ -569,37 +588,8 @@ export function TempoSyncDialog({
 
             {/* Event list */}
             {refData && refData.events.length > 0 && (
-              <div className="max-h-40 overflow-y-auto rounded border border-notator-border bg-notator-bg">
-                <table className="w-full text-left text-[10px] tabular-nums">
-                  <thead className="sticky top-0 bg-notator-surface text-[9px] uppercase text-notator-text-dim">
-                    <tr>
-                      <th className="px-2 py-1">#</th>
-                      <th className="px-2 py-1">Tick</th>
-                      <th className="px-2 py-1">Tempo (BPM)</th>
-                      <th className="px-2 py-1">SMPTE</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {refData.events.slice(0, 100).map((ev, i) => (
-                      <tr
-                        key={`${ev.tick}-${i}`}
-                        className="border-t border-notator-border/30"
-                      >
-                        <td className="px-2 py-0.5 text-notator-text-dim">{i + 1}</td>
-                        <td className="px-2 py-0.5">{ev.tick}</td>
-                        <td className="px-2 py-0.5 font-bold text-notator-cyan">
-                          {(ev.tempo10000 / 10000).toFixed(4)}
-                        </td>
-                        <td className="px-2 py-0.5 text-notator-text-dim">
-                          {ev.smpteSubframes != null
-                            ? formatSmpte(ev.smpteSubframes, refData.header.fpsCode)
-                            : "—"}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+              <ReferenceGrid doc={doc} reference={refData} scale={song.fileTickScale || 1}
+                onSeek={onSeek} canSeek={!isPlaying}/>
             )}
           </div>
         )}
@@ -624,7 +614,7 @@ export function TempoSyncDialog({
               <label className="flex flex-col gap-0.5 text-[9px] uppercase text-notator-text-dim">
                 Start Tick
                 <input
-                  type="number"
+                  type="number" step={step}
                   min={0}
                   value={xformStart}
                   onChange={(e) => setXformStart(Number(e.target.value))}
@@ -634,7 +624,7 @@ export function TempoSyncDialog({
               <label className="flex flex-col gap-0.5 text-[9px] uppercase text-notator-text-dim">
                 End Tick
                 <input
-                  type="number"
+                  type="number" step={step}
                   min={0}
                   value={xformEnd}
                   onChange={(e) => setXformEnd(Number(e.target.value))}
@@ -982,6 +972,7 @@ export function TempoSyncDialog({
                     const flags = doc.songFlags();
                     if (tapSync !== (flags.displaySyncMode === 255))
                       doc.setSongFlags({...flags,displaySyncMode:tapSync ? 255 : 0});
+                    refreshFromDoc();
                     onDocumentMutated();
                     setTapCount(0);
                     setPreTapsRemaining(0);

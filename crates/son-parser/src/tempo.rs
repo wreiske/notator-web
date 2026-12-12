@@ -189,8 +189,9 @@ pub struct HumanTouchEvent {
 pub enum TempoTransformOp {
     /// `C:0x2c5f8`: scale by `factor_10000 / 10_000` (`10_000 = 100.00%`).
     ScalePercent { factor_10000: i32 },
-    /// Signed offset in 1/10,000 BPM units (`i16`).
-    Offset { delta_10000: i16 },
+    /// Signed offset in 1/10,000 BPM units. The UI accepts offsets
+    /// up to 150 BPM (1,500,000), well beyond an i16.
+    Offset { delta_10000: i32 },
     /// Position-based linear ramp (`C:0x33108`, 9-bit fixed-point slope `/ 512`).
     LinearRampByTick {
         start_tick: u32,
@@ -1111,7 +1112,7 @@ pub fn transform_tempo_events(
                 val = fittime_mul_div(val, factor_10000, 10_000);
             }
             TempoTransformOp::Offset { delta_10000 } => {
-                val = val.saturating_add(delta_10000 as i32);
+                val = val.saturating_add(delta_10000);
             }
             TempoTransformOp::LinearRampByTick {
                 start_tick,
@@ -1121,7 +1122,7 @@ pub fn transform_tempo_events(
             } => {
                 let range = end_tick.saturating_sub(start_tick).max(1) as i64;
                 let rel = pos.saturating_sub(start_tick).min(range as u32) as i64;
-                let delta = (end_10000 - start_10000) as i64;
+                let delta = i64::from(end_10000) - i64::from(start_10000);
                 let frac_512 = (rel << 9) / range;
                 val = (start_10000 as i64 + (frac_512 * delta) / 512) as i32;
             }

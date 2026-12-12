@@ -11,6 +11,7 @@ use crate::rmg;
 use crate::score_layout;
 use crate::sysex;
 use crate::tempo;
+use crate::timecode;
 use crate::types::SongData;
 use crate::view::{self, EditedNote};
 use crate::{edit, file_ops, midi_export, midi_import, play};
@@ -143,6 +144,17 @@ pub struct SonDocument {
     step_input: Option<record::StepInputState>,
     /// Tempo Interpreter / Tap Tempo runtime state (`N:0x10d4a`).
     tap_state: Option<tempo::TempoInterpreterState>,
+    mtc: timecode::Reader,
+}
+
+#[wasm_bindgen(js_name = formatTimecode)]
+pub fn format_timecode(code:u8, sf:u32, precise:bool) -> String {
+    timecode::format(options::SmpteFps::from_code(code), sf, precise)
+}
+
+#[wasm_bindgen(js_name = parseTimecode)]
+pub fn parse_timecode(code: u8, label: &str) -> i32 {
+    timecode::parse(options::SmpteFps::from_code(code), label).map_or(-1, |v| v as i32)
 }
 
 fn err(msg: &str) -> JsError {
@@ -200,6 +212,7 @@ impl SonDocument {
             thru_proc: None,
             step_input: None,
             tap_state: None,
+            mtc: timecode::Reader::default(),
         })
     }
 
@@ -214,6 +227,7 @@ impl SonDocument {
             thru_proc: None,
             step_input: None,
             tap_state: None,
+            mtc: timecode::Reader::default(),
         }
     }
 
@@ -1545,9 +1559,10 @@ impl SonDocument {
 
     /// Fittime Mode 1 (`C:0x2c83c`): recompute `endTick` from `startTick`, `smpteSubframes`, `tempo10000`.
     #[wasm_bindgen(js_name = fittimeComputeEndTick)]
-    pub fn fittime_compute_end_tick(&self, state: JsValue) -> Result<JsValue, JsError> {
+    pub fn fittime_compute_end_tick(&self, state: JsValue, code: Option<u8>) -> Result<JsValue, JsError> {
         let mut st: options::FittimeState = from_js(state)?;
-        let fps = options::SmpteFps::from_image(&self.image);
+        let fps = code.map(options::SmpteFps::from_code)
+            .unwrap_or_else(|| options::SmpteFps::from_image(&self.image));
         let hi_res = options::SongFlags::from_image(&self.image).hi_res_1536;
         st.compute_end_tick(fps, hi_res);
         to_js(&st)
@@ -1559,9 +1574,11 @@ impl SonDocument {
         &self,
         state: JsValue,
         edited_smpte: bool,
+        code: Option<u8>,
     ) -> Result<JsValue, JsError> {
         let mut st: options::FittimeState = from_js(state)?;
-        let fps = options::SmpteFps::from_image(&self.image);
+        let fps = code.map(options::SmpteFps::from_code)
+            .unwrap_or_else(|| options::SmpteFps::from_image(&self.image));
         let hi_res = options::SongFlags::from_image(&self.image).hi_res_1536;
         let bar = self.image.ticks_per_bar() as i32;
         st.compute_tempo(fps, hi_res, bar, edited_smpte);
@@ -1578,8 +1595,14 @@ impl SonDocument {
     ) -> Result<JsValue, JsError> {
         let slot = self.slot(pattern, track)?;
         let mut st: options::FittimeState = from_js(state)?;
-        self.song = None;
-        if st.insert_tempo_event(&mut self.image, slot) {
+        let editable = self.image.block_index(slot).is_none() || edit::source_slot(&self.image,slot)==Some(slot);
+        if !editable || !(250_000..=2_500_000).contains(&st.tempo_10000)
+            || st.start_tick < -(TICK_ORIGIN as i32) || st.start_tick > (record::MAX_EVENT_TICK-TICK_ORIGIN) as i32
+            || st.end_tick <= st.start_tick {
+            return Ok(JsValue::NULL);
+        }
+        if edit::with_optional_track(&mut self.image, slot, |img, dest| st.insert_tempo_event(img,dest).then_some(())).is_some() {
+            self.song = None;
             to_js(&st)
         } else {
             Ok(JsValue::NULL)
@@ -1969,14 +1992,14 @@ impl SonDocument {
     #[wasm_bindgen(js_name = createFixedRef)]
     pub fn create_fixed_ref(
         &mut self,
-        start_view_tick: u32,
-        end_view_tick: u32,
+        start_view_tick: f64,
+        end_view_tick: f64,
         tempo_10000: u32,
         start_smpte: u32,
         fps_code: u8,
     ) -> usize {
-        let start_raw = view::to_raw_position(&self.image, start_view_tick);
-        let end_raw = view::to_raw_position(&self.image, end_view_tick);
+        let start_raw = self.raw_time(start_view_tick);
+        let end_raw = self.raw_time(end_view_tick);
         let fps = options::SmpteFps::from_code(fps_code);
         let n = tempo::create_fixed_ref(&mut self.image, start_raw, end_raw, tempo_10000, start_smpte, fps);
         self.song = None;
@@ -1990,15 +2013,15 @@ impl SonDocument {
         &mut self,
         pattern: u16,
         track: u16,
-        start_view_tick: u32,
-        end_view_tick: u32,
+        start_view_tick: f64,
+        end_view_tick: f64,
         initial_tempo_10000: u32,
         start_smpte: u32,
         fps_code: u8,
     ) -> Result<usize, JsError> {
         let slot = self.slot(pattern, track)?;
-        let start_raw = view::to_raw_position(&self.image, start_view_tick);
-        let end_raw = view::to_raw_position(&self.image, end_view_tick);
+        let start_raw = self.raw_time(start_view_tick);
+        let end_raw = self.raw_time(end_view_tick);
         let fps = options::SmpteFps::from_code(fps_code);
         let n = tempo::copy_track_tempo_to_ref(
             &mut self.image,
@@ -2016,7 +2039,8 @@ impl SonDocument {
     /// Shift Slot 5 SMPTE anchors in-place by signed `deltaSubframes` (`C:0x2c382`).
     #[wasm_bindgen(js_name = shiftRefSmpte)]
     pub fn shift_ref_smpte(&mut self, delta_subframes: i32) -> bool {
-        let ok = tempo::shift_ref_smpte(&mut self.image, delta_subframes);
+        let ok = edit::with_track_undo(&mut self.image, SLOT_REF, |img,_|
+            tempo::shift_ref_smpte(img,delta_subframes).then_some(())).is_some();
         if ok {
             self.song = None;
         }
@@ -2025,9 +2049,11 @@ impl SonDocument {
 
     /// Shift Slot 5 event ticks in-place by signed `deltaViewTicks` (`N:0x1582c`).
     #[wasm_bindgen(js_name = shiftRefTicks)]
-    pub fn shift_ref_ticks(&mut self, delta_view_ticks: i32) -> bool {
+    pub fn shift_ref_ticks(&mut self, delta_view_ticks: f64) -> bool {
         let sc = (self.image.ticks_per_quarter() / 192).max(1) as i32;
-        let ok = tempo::shift_ref_ticks(&mut self.image, delta_view_ticks.saturating_mul(sc));
+        let delta = (delta_view_ticks * f64::from(sc)).round() as i32;
+        let ok = edit::with_track_undo(&mut self.image, SLOT_REF, |img,_|
+            tempo::shift_ref_ticks(img, delta).then_some(())).is_some();
         if ok {
             self.song = None;
         }
@@ -2058,18 +2084,56 @@ impl SonDocument {
 
     /// Convert view tick -> SMPTE subframes via Slot 5 (`C:0x39b48`), or `-1` if unavailable.
     #[wasm_bindgen(js_name = tickToSmpte)]
-    pub fn tick_to_smpte(&self, view_tick: u32) -> i32 {
-        let raw = view::to_raw_position(&self.image, view_tick);
-        tempo::tick_to_smpte(&self.image, raw).map(|v| v as i32).unwrap_or(-1)
+    pub fn tick_to_smpte(&mut self, view_tick: f64) -> i32 {
+        let raw = self.raw_time(view_tick);
+        let sf = if let Some(r) = &self.song().reference {
+            r.at_tick(raw)
+        } else {
+            tempo::tick_to_smpte(&self.image, raw)
+        };
+        sf.map(|v| v as i32).unwrap_or(-1)
     }
 
-    /// Convert SMPTE subframes -> view tick via Slot 5 (`C:0x3d312`), or `-1` if outside range.
+    /// Convert SMPTE subframes -> view tick via Slot 5, retaining half ticks.
     #[wasm_bindgen(js_name = smpteToTick)]
-    pub fn smpte_to_tick(&self, smpte_subframes: u32, snap_to_frame: bool) -> i32 {
+    pub fn smpte_to_tick(&self, smpte_subframes: u32, snap_to_frame: bool) -> f64 {
         tempo::smpte_to_tick(&self.image, smpte_subframes, snap_to_frame)
-            .map(|raw| view::to_view_tick(&self.image, raw) as i32)
-            .unwrap_or(-1)
+            .map(|raw| self.view_time(raw)).unwrap_or(-1.)
     }
+
+    #[wasm_bindgen(js_name = clearMtc)]
+    pub fn clear_mtc(&mut self) { self.mtc.clear(); }
+
+    /// Complete frames received from the selected sync interface.
+    /// Only issue a playback window if the reference is monotone and
+    /// matches the incoming standard. Full Frame and reverse are locates.
+    #[wasm_bindgen(js_name = readMtc)]
+    pub fn read_mtc(&mut self, bytes: &[u8], timestamp_ms: f64) -> Result<JsValue, JsError> {
+        #[derive(Serialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Reading {
+            fps_code: u8,
+            frame: u32,
+            direction: i8,
+            window: Option<timecode::Window>,
+            issue: Option<&'static str>,
+        }
+        let Some(p) = self.mtc.feed(bytes, timestamp_ms) else {
+            return Ok(JsValue::NULL);
+        };
+        let reference = self.song().reference.as_ref();
+        let window = reference.and_then(|r| r.locate(p));
+        let issue = match reference {
+            None => Some("reference"),
+            Some(r) if r.fps != p.fps => Some("rate"),
+            Some(_) if window.is_none() => Some("range"),
+            _ => None,
+        };
+        to_js(&Reading { fps_code: p.fps as u8, frame:p.frame, direction:p.direction, window, issue })
+    }
+
+    #[wasm_bindgen(js_name = hasTimecode)]
+    pub fn has_timecode(&mut self) -> bool { self.song().reference.is_some() }
 
     /// Transform `P_USER 1` tempo events on a track (or `pattern == 0xFFFF` for Slot 5) (`C:0x33040`).
     #[wasm_bindgen(js_name = transformTempoEvents)]
@@ -2077,8 +2141,8 @@ impl SonDocument {
         &mut self,
         pattern: u16,
         track: u16,
-        start_view_tick: u32,
-        end_view_tick: u32,
+        start_view_tick: f64,
+        end_view_tick: f64,
         op: JsValue,
     ) -> Result<usize, JsError> {
         let slot = if pattern == 0xFFFF {
@@ -2087,9 +2151,13 @@ impl SonDocument {
             self.slot(pattern, track)?
         };
         let op: tempo::TempoTransformOp = from_js(op)?;
-        let s_raw = view::to_raw_position(&self.image, start_view_tick);
-        let e_raw = view::to_raw_position(&self.image, end_view_tick);
-        let n = tempo::transform_tempo_events(&mut self.image, slot, s_raw, e_raw, op);
+        let s_raw = self.raw_time(start_view_tick);
+        let e_raw = self.raw_time(end_view_tick);
+        if slot != SLOT_REF && edit::source_slot(&self.image,slot)!=Some(slot) {
+            return Ok(0);
+        }
+        let n = edit::with_track_undo(&mut self.image, slot, |img,slot|
+            Some(tempo::transform_tempo_events(img, slot, s_raw, e_raw, op))).unwrap_or(0);
         if n > 0 {
             self.song = None;
         }

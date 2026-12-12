@@ -390,6 +390,7 @@ function PlayerContent() {
     const flags = doc.songFlags();
     setSongFlags(flags);
     songFlagsRef.current = flags;
+    if (engineRef.current?.getSyncMode() !== songSyncMode(flags.displaySyncMode)) doc.clearMtc();
     engineRef.current?.setSyncMode(songSyncMode(flags.displaySyncMode));
     setSmpteFps(doc.smpteFps());
     const np = doc.notepad();
@@ -1164,10 +1165,19 @@ function PlayerContent() {
     engineRef.current?.setPatternLengthTicks(ticks);
   }, []);
 
-  const handleToggleSyncMode = useCallback(() => {
+  const timecodeAt = useCallback((tick: number, elapsed: number) => {
     const doc = docRef.current;
     if (!doc) return;
-    const external = syncMode === "internal";
+    const rate = doc.smpteFps();
+    const sf = doc.hasTimecode() ? doc.tickToSmpte(tick) : -1;
+    if (sf >= 0) return { text:doc.formatTimecode(rate, sf), reference:true };
+    if (rate === 2) return { text:doc.formatTimecode(2, elapsed*30000*80/1001), reference:false };
+  }, []);
+
+  const handleToggleSyncMode = useCallback((clockMenu = false) => {
+    const doc = docRef.current;
+    if (!doc) return;
+    const external = clockMenu ? syncMode !== "midiClock" : syncMode === "internal";
     doc.tapTempoReset();
     doc.setSongFlags({ ...doc.songFlags(), displaySyncMode: external ? 1 : 0 });
     syncDocMeta(doc);
@@ -1539,6 +1549,17 @@ function PlayerContent() {
     };
     const detach = manager.setInputConsumer(msg => {
       const engine = engineRef.current;
+      const status = msg.data[0];
+      if (engine?.getSyncMode() === "mtc" && !msg.port &&
+          (status === 0xf1 || (status === 0xf0 && msg.data.length === 10 &&
+            msg.data[1] === 0x7f && msg.data[3] === 1 && msg.data[4] === 1))) {
+        // Keep sync packets off both Thru paths and the recorded performance.
+        if (!editor && !stepInputActiveRef.current) {
+          const reading = docRef.current?.readMtc(msg.data, msg.timestamp);
+          if (reading) void engine.onTimecode(reading, msg.timestamp);
+        }
+        return true;
+      }
       if (engine?.receiveDeviceReply(msg.data, msg.port ?? 0, msg.timestamp)) return true;
       const flags = songFlagsRef.current;
       const doc = docRef.current;
@@ -2943,6 +2964,7 @@ function PlayerContent() {
         songName={dirty ? `${songName} *` : songName}
         fileTickScale={song.fileTickScale}
         smpteFps={smpteFps}
+        timecodeAt={timecodeAt}
         arrangeMode={arrangeMode}
         loopEnabled={loopEnabled}
         endingMode={(arrangeMode && song.arrangement.length ? song.stopTick == null : patternLengthOverride == null)
@@ -3865,25 +3887,21 @@ function PlayerContent() {
           leftLocator={leftLocator}
           rightLocator={rightLocator}
           smpteFps={smpteFps}
-          onChangeFps={(code) => {
-            editDocument((doc) => {
-              doc.setSmpteFps(code);
-            });
-          }}
-          onComputeEndTick={(st) =>
-            docRef.current?.fittimeComputeEndTick(st) ?? st
+          fileTickScale={song.fileTickScale || 1}
+          onComputeEndTick={(st,code) =>
+            docRef.current?.fittimeComputeEndTick(st,code) ?? st
           }
-          onComputeTempo={(st, editedSmpte) =>
-            docRef.current?.fittimeComputeTempo(st, editedSmpte) ?? st
+          onComputeTempo={(st, editedSmpte,code) =>
+            docRef.current?.fittimeComputeTempo(st, editedSmpte,code) ?? st
           }
           onInsertTempoEvent={(st) => {
-            if (!docRef.current || !selectedTrack || !selectedTrackTarget) return null;
+            if (!docRef.current || !selectedTrackTarget) return null;
             const res = docRef.current.fittimeInsertTempoEvent(
               st,
               selectedTrackTarget.pattern,
               selectedTrackTarget.track,
             );
-            refreshFromDocument(activePatternIndex);
+            if (res) refreshFromDocument(activePatternIndex);
             return res;
           }}
           onSetSongTempo={(st) => {
@@ -3983,6 +4001,7 @@ function PlayerContent() {
           initialTab={tempoSyncDialog}
           onDocumentMutated={() => refreshFromDocument(activePatternIndex)}
           onTap={() => handleTempoTap()}
+          onSeek={handleSeekSong}
           onClose={() => setTempoSyncDialog(null)}
         />
       )}

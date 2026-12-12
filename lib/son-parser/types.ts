@@ -780,6 +780,25 @@ export interface StepInputState {
 
 // ── Loop 8: Sync Reference (Slot 5 / .REF), Tempo Transform & Tap Tempo ──
 
+/** Timecode positions are absolute. Each complete forward packet
+ * grants a two-frame window of playback, in 192-PPQN view ticks. */
+export interface TimecodeWindow {
+  delay: number;
+  endPhase: number;
+  tick: number;
+  through: number;
+  seconds: number;
+  bpm: number;
+}
+
+export interface TimecodeReading {
+  fpsCode: number;
+  frame: number;
+  direction: -1 | 0 | 1;
+  window?: TimecodeWindow | null;
+  issue?: "reference" | "rate" | "range" | null;
+}
+
 export interface RefTrackHeader {
   fpsCode: number;
   name: string;

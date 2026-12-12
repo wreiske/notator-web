@@ -60,6 +60,7 @@ import type {
   TapTempoResult,
   TempoChange,
   TempoInterpreterConfig,
+  TimecodeReading,
   TempoTransformOp,
   ThruOutput,
   ThruProcessResult,
@@ -379,8 +380,8 @@ export interface SonDocument extends PlaySource {
   setHiRes1536(enable: boolean): boolean;
   smpteFps(): number;
   setSmpteFps(code: number): boolean;
-  fittimeComputeEndTick(state: FittimeState): FittimeState;
-  fittimeComputeTempo(state: FittimeState, editedSmpte: boolean): FittimeState;
+  fittimeComputeEndTick(state: FittimeState, code?: number): FittimeState;
+  fittimeComputeTempo(state: FittimeState, editedSmpte: boolean, code?: number): FittimeState;
   fittimeInsertTempoEvent(
     state: FittimeState,
     pattern: number,
@@ -474,6 +475,11 @@ export interface SonDocument extends PlaySource {
   shiftRefTicks(deltaViewTicks: number): boolean;
   deleteRefTrack(): boolean;
   smoothAndRebuildRef(): number;
+  hasTimecode(): boolean;
+  clearMtc(): void;
+  readMtc(bytes: number[] | Uint8Array, timestampMs: number): TimecodeReading | null;
+  formatTimecode(code: number, sf: number, precise?: boolean): string;
+  parseTimecode(code: number, label: string): number;
   tickToSmpte(viewTick: number): number;
   smpteToTick(smpteSubframes: number, snapToFrame?: boolean): number;
   transformTempoEvents(
@@ -657,6 +663,14 @@ function wrapDoc(doc: InstanceType<WasmModule["SonDocument"]>, mod: WasmModule):
   // A consumer can open an editor or export a pattern without first
   // building the entire SongData view.
   let scale = doc.songFlags().hiRes1536 ? 2 : 1;
+  // Fittime works in file ticks relative to bar 1. A ramp uses
+  // absolute file positions, including the 0x1e00 pickup reserve.
+  const fitFile = (s:FittimeState) => ({ ...s,
+    startTick:Math.round(s.startTick*scale), endTick:Math.round(s.endTick*scale),
+  });
+  const fitView = (s:FittimeState) => ({ ...s,
+    startTick:s.startTick/scale, endTick:s.endTick/scale,
+  });
   return {
     mixerBytes: (event, muted, level) => mod.midiMixerToPitchBend(event, muted, level) ?? null,
     songData: () => {
@@ -907,13 +921,15 @@ function wrapDoc(doc: InstanceType<WasmModule["SonDocument"]>, mod: WasmModule):
     },
     smpteFps: () => doc.smpteFps(),
     setSmpteFps: (code) => doc.setSmpteFps(code),
-    fittimeComputeEndTick: (state) =>
-      doc.fittimeComputeEndTick(state) as FittimeState,
-    fittimeComputeTempo: (state, editedSmpte) =>
-      doc.fittimeComputeTempo(state, editedSmpte) as FittimeState,
-    fittimeInsertTempoEvent: (state, pattern, track) =>
-      doc.fittimeInsertTempoEvent(state, pattern, track) as FittimeState | null,
-    fittimeSetSongTempo: (state) => doc.fittimeSetSongTempo(state),
+    fittimeComputeEndTick: (state, code) =>
+      fitView(doc.fittimeComputeEndTick(fitFile(state), code)),
+    fittimeComputeTempo: (state, editedSmpte, code) =>
+      fitView(doc.fittimeComputeTempo(fitFile(state), editedSmpte, code)),
+    fittimeInsertTempoEvent: (state, pattern, track) => {
+      const result = doc.fittimeInsertTempoEvent(fitFile(state), pattern, track);
+      return result ? fitView(result) : null;
+    },
+    fittimeSetSongTempo: (state) => doc.fittimeSetSongTempo(fitFile(state)),
 
     // Loop 7
     locateChase: (targetViewTick, arrangeMode, activePattern, silent = false) => {
@@ -1067,11 +1083,21 @@ function wrapDoc(doc: InstanceType<WasmModule["SonDocument"]>, mod: WasmModule):
     shiftRefTicks: (deltaViewTicks) => doc.shiftRefTicks(deltaViewTicks),
     deleteRefTrack: () => doc.deleteRefTrack(),
     smoothAndRebuildRef: () => doc.smoothAndRebuildRef(),
+    hasTimecode: () => doc.hasTimecode(),
+    clearMtc: () => doc.clearMtc(),
+    readMtc: (bytes, timestampMs) =>
+      doc.readMtc(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes), timestampMs) as TimecodeReading | null,
+    parseTimecode: (code, label) => mod.parseTimecode(code, label),
+    formatTimecode: (code, sf, precise = false) =>
+      mod.formatTimecode(code, Math.max(0,Math.floor(sf)), precise),
     tickToSmpte: (viewTick) => doc.tickToSmpte(viewTick),
     smpteToTick: (smpteSubframes, snapToFrame = false) =>
       doc.smpteToTick(smpteSubframes, snapToFrame),
     transformTempoEvents: (pattern, track, startViewTick, endViewTick, op) =>
-      doc.transformTempoEvents(pattern, track, startViewTick, endViewTick, op),
+      doc.transformTempoEvents(pattern, track, startViewTick, endViewTick, op.op==="linearRampByTick" ? {
+        ...op, startTick:7680+Math.round(op.startTick*scale),
+        endTick:7680+Math.round(op.endTick*scale),
+      } : op),
     tapStepConfig: index => doc.tapStepConfig(index) as TempoInterpreterConfig,
     acceptsTempoTap: (port,status,key,velocity) => doc.acceptsTempoTap(port,status,key,velocity),
     tempoInterpreter: () =>

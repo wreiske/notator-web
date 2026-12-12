@@ -648,6 +648,7 @@ pub fn build_song_data(img: &SonImage) -> SongData {
     let tracks = patterns[active].tracks.clone();
     let total_ticks = patterns[active].total_ticks;
     let mut song = SongData {
+        reference: crate::timecode::Reference::read(img),
         korg_m1: None,
         tracks,
         patterns,

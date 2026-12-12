@@ -66,6 +66,7 @@ interface TransportBarProps {
   songName: string;
   fileTickScale?: number;
   smpteFps?: number;
+  timecodeAt?: (tick: number, seconds: number) => { text:string; reference:boolean } | undefined;
   arrangeMode: boolean;
   loopEnabled: boolean;
   endingMode?: EndingMode;
@@ -142,9 +143,9 @@ interface TransportBarProps {
   onOpenMidiOptions?: (tab?: "thru" | "flags" | "transpose" | "meaning") => void;
   onOpenGrooveDesign?: (tab?: "user" | "adaptive" | "quantize" | "preset") => void;
   onOpenMidiMixer?: () => void;
-  syncMode?: "internal" | "midiClock" | "tap";
+  syncMode?: "internal" | "midiClock" | "tap" | "mtc";
   clockState?: ClockState;
-  onToggleSyncMode?: () => void;
+  onToggleSyncMode?: (clockMenu?: boolean) => void;
   // Flags
   onToggleHiRes1536?: () => void;
   onToggleDelayInMs?: () => void;
@@ -209,6 +210,7 @@ export function TransportBar({
   songName,
   fileTickScale = 1,
   smpteFps = 1,
+  timecodeAt,
   arrangeMode,
   loopEnabled,
   endingMode,
@@ -291,10 +293,13 @@ export function TransportBar({
 }: TransportBarProps) {
   const followingClock = clockState === "locked" || clockState === "waiting";
   const clockLabel = syncMode === "tap" ? "TAP SYNC" : syncMode === "internal" ? "intern"
+    : syncMode === "mtc" ? (clockState === "locked" ? "MTC LOCK" : clockState === "local" ? "LOCAL" :
+      clockState === "waiting" ? "MTC WAIT" : "MTC")
     : clockState === "locked" ? "LOCKED"
     : clockState === "waiting" ? "WAITING"
     : clockState === "local" ? "LOCAL" : "MIDI CLK";
   const clockHelp = syncMode === "tap" ? "Following MIDI taps. Click for internal clock."
+    : syncMode === "mtc" ? "Follow MIDI Time Code on ST In using the Sync Reference. Click for internal clock."
     : syncMode === "internal" ? "Switch to external MIDI Clock"
     : clockState === "locked" ? "Following MIDI Clock on ST In. Click for internal clock."
     : clockState === "waiting" ? "Clock stopped. Waiting for more pulses on ST In."
@@ -332,7 +337,8 @@ export function TransportBar({
     tempo,
   );
   const fpsVal = FPS_TABLE[smpteFps] ?? 25;
-  const smpteDisplay = formatSmpte(elapsedSecs, Math.round(fpsVal));
+  const code = timecodeAt?.(displayTick, elapsedSecs);
+  const smpteDisplay = code?.text ?? formatSmpte(elapsedSecs, Math.round(fpsVal));
 
   const menus: MenuDefinition[] = useMemo(
     () => [
@@ -588,8 +594,13 @@ export function TransportBar({
               syncMode === "midiClock"
                 ? "✓ Sync: External MIDI Clock"
                 : "   Sync: External MIDI Clock",
-            onClick: onToggleSyncMode,
+            onClick: () => onToggleSyncMode?.(true),
             disabled: !hasSong || !onToggleSyncMode,
+          },
+          {
+            label: syncMode === "mtc" ? "✓ MIDI Time Code…" : "MIDI Time Code…",
+            onClick: () => onOpenTempoSync?.("ref"),
+            disabled: !hasSong || !onOpenTempoSync,
           },
           {
             label: syncMode === "tap" ? "✓ Tap Sync…" : "Tap Sync…",
@@ -1020,7 +1031,7 @@ export function TransportBar({
           <button
             type="button"
             disabled={!hasSong || !onToggleSyncMode}
-            onClick={onToggleSyncMode}
+            onClick={() => onToggleSyncMode?.()}
             aria-pressed={syncMode !== "internal"}
             aria-label={clockHelp}
             className={`notator-lcd w-[70px] shrink-0 rounded px-1.5 py-0.5 text-[10px] font-bold transition-colors ${
@@ -1129,7 +1140,7 @@ export function TransportBar({
         <div className="time-readouts ml-auto flex items-center gap-1.5">
           <div
             className="notator-lcd hidden items-center gap-1 rounded px-2 py-0.5 text-[10px] xl:flex"
-            title={`SMPTE time (${fpsVal} fps)`}
+            title={`${code?.reference ? "Sync Reference" : "Elapsed time"} (${fpsVal} fps)`}
           >
             <span className="text-notator-text-dim">SMPTE</span>
             <span className="font-bold text-notator-cyan">{smpteDisplay}</span>

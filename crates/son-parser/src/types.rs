@@ -33,6 +33,9 @@ impl TempoChange {
 #[cfg_attr(feature = "wasm", derive(Serialize))]
 #[cfg_attr(feature = "wasm", serde(rename_all = "camelCase"))]
 pub struct SongData {
+    /// Indexed once with the rest of the playback view.
+    #[cfg_attr(feature = "wasm", serde(skip))]
+    pub reference: Option<crate::timecode::Reference>,
     /// Korg M1 bank contents and the scheduled messages that select them.
     #[cfg_attr(feature = "wasm", serde(skip_serializing_if = "Option::is_none"))]
     pub korg_m1: Option<crate::korg_m1::Setup>,

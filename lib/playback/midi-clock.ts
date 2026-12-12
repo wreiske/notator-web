@@ -1,3 +1,5 @@
+import type { TimecodeWindow } from "@/lib/son-parser/types";
+
 /** MIDI Clock sends 24 pulses per quarter, independent of song resolution. */
 export const PULSE_TICKS = 8;
 export type ClockState = "internal" | "ready" | "locked" | "waiting" | "local";
@@ -53,7 +55,15 @@ export class MidiPulseClock {
   }
 }
 
+export interface TimecodeRun {
+  frame: number;
+  fpsCode: number;
+  window: TimecodeWindow;
+  timestamp: number;
+}
+
 export interface ExternalRun {
+  timecode?: TimecodeRun;
   pending: number;
   /** The request may be superseded while Web Audio is opening. */
   ready: boolean;
