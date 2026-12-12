@@ -26,6 +26,7 @@ import {
   scoreXToTick,
   staffPosToMidiPitch,
   tickToScoreX,
+  tickInMeasureToX,
   type AccidentalKind,
   type EngravedChord,
   type EngravedRest,
@@ -33,6 +34,8 @@ import {
   type ScoreOptions,
   type StaffId,
 } from "@/lib/score/engraver";
+import { CLEFS, cancelledFifths, changeWidth, staffAt, type StaffChange } from "@/lib/score/notation";
+import { NoteheadGlyph } from "./NoteheadGlyph";
 import { midiNoteName } from "@/lib/notator/format";
 import { useTheme } from "@/components/ui/ThemeSwitcher";
 
@@ -87,7 +90,8 @@ interface ScoreViewProps {
   onSeek?: (tick: number) => void;
   onAuditionNote?: (pitch: number, velocity: number) => void;
   onPlaceNote?: (tick: number, pitch: number, trackSlot: number) => void;
-  onDeleteNote?: (tick: number, pitch: number, trackSlot: number) => void;
+  onInspectNote?: (trackSlot: number, eventIndex: number) => void;
+  onDeleteNote?: (tick: number, pitch: number, trackSlot: number, eventIndex?: number) => void;
   onPlaceSymbol?: (tick: number, trackSlot: number, tool: ScoreTool) => void;
   onDeleteSymbol?: (symbolIndex: number, trackSlot: number) => void;
 }
@@ -269,6 +273,59 @@ function PianoBraceGlyph({
       strokeWidth="2.4"
       strokeLinecap="round"
     />
+  );
+}
+
+function StaffSigns({ change, x, bottom, color, drums = false }: {
+  change: StaffChange; x: number; bottom: number; color: string; drums?: boolean;
+}) {
+  const { clef, changeClef, changeKey, keyFifths, previousKey } = change;
+  const def = CLEFS[clef & 7];
+  const center = x + 14;
+  const keyX = x + (changeClef ? 30 : 0) + 4;
+  const cancelled = cancelledFifths(change);
+  const pos = (key: number, index: number) => {
+    const positions = def.family === "F"
+      ? key > 0 ? BASS_SHARP_POS : BASS_FLAT_POS
+      : key > 0 ? TREBLE_SHARP_POS : TREBLE_FLAT_POS;
+    let value = positions[index] ?? 4;
+    if (def.family === "C") {
+      value += 2 - def.bottom;
+      while (value > 9) value -= 7;
+    }
+    return bottom - value * STEP_PX;
+  };
+  return (
+    <g fill={color} data-clef={changeClef ? clef : undefined} data-key={changeKey ? keyFifths : undefined}>
+      {changeClef && (drums
+        ? <PercussionClefGlyph x={center} bottomLineY={bottom} color={color} />
+        : def.family === "G"
+          ? <TrebleClefGlyph x={center} bottomLineY={bottom} color={color} />
+          : def.family === "F"
+            ? <BassClefGlyph x={center} bottomLineY={bottom} color={color} />
+            : <g transform={`translate(${center}, ${bottom + def.bottom * STEP_PX})`}>
+                <rect x="-10" y="-17" width="3.8" height="34" />
+                <rect x="-4" y="-17" width="1.5" height="34" />
+                {[1, -1].map(dir => <path key={dir} transform={`scale(1 ${dir})`}
+                  d="M-2 0 1 -6 Q1 -2 4 -2 C10 -2 9 -16 4 -16 Q1 -16 2 -12 C-4 -9 -4 -18 4 -18 C16 -18 14 0 4 0 Q2 0 1 -1Z"
+                />)}
+              </g>
+      )}
+      {changeClef && !drums && def.octave !== 0 && <text
+        x={center} y={def.octave === 1 ? bottom - STAFF_HEIGHT - 8 : bottom + 17}
+        textAnchor="middle" fontFamily="serif" fontSize="10" fontWeight="bold"
+      >8</text>}
+      {changeKey && !drums && <>
+        {Array.from({ length: cancelled }, (_, i) => (
+          <AccidentalGlyph key={`cancel-${i}`} kind="natural" x={keyX + i * 9}
+            y={pos(previousKey, Math.abs(previousKey) - cancelled + i)} color={color} />
+        ))}
+        {Array.from({ length: Math.abs(keyFifths) }, (_, i) => (
+          <AccidentalGlyph key={i} kind={keyFifths > 0 ? "sharp" : "flat"} x={keyX + (i + cancelled) * 9}
+            y={pos(keyFifths, i)} color={color} />
+        ))}
+      </>}
+    </g>
   );
 }
 
@@ -484,6 +541,7 @@ export function ScoreView({
   onAuditionNote,
   onPlaceNote,
   onDeleteNote,
+  onInspectNote,
   onPlaceSymbol,
   onDeleteSymbol,
 }: ScoreViewProps) {
@@ -625,11 +683,12 @@ export function ScoreView({
     const rawPos = Math.round((bottomLineY - sy) / STEP_PX);
     const staffPos = Math.max(-6, Math.min(14, rawPos));
     const snapY = bottomLineY - staffPos * STEP_PX;
-    const pitch = staffPosToMidiPitch(staffPos, staff, layout.score.keyFifths);
-
     const rawTick = scoreXToTick(layout.score, relX);
-    const q = Math.max(24, options.displayQuantize || 48);
+    const q = layout.score.displayGrid;
     const tick = Math.max(0, Math.round(rawTick / q) * q);
+    const state = staffAt(layout.score.signs[staff], tick);
+    const displayPitch = staffPosToMidiPitch(staffPos, staff, state.keyFifths, state.clef);
+    const pitch = Math.max(0, Math.min(127, displayPitch - (staff === "drums" ? 0 : state.transpose)));
 
     return {
       x: sx,
@@ -725,10 +784,10 @@ export function ScoreView({
   // The full editor supplies fresh callbacks on every frame. Let click
   // handlers read the most recently committed callbacks without invalidating
   // the entire SVG whenever the playhead moves.
-  const actions = useRef({ onDeleteNote, onDeleteSymbol, onAuditionNote });
+  const actions = useRef({ onDeleteNote, onDeleteSymbol, onAuditionNote, onInspectNote });
   useLayoutEffect(() => {
-    actions.current = { onDeleteNote, onDeleteSymbol, onAuditionNote };
-  }, [onDeleteNote, onDeleteSymbol, onAuditionNote]);
+    actions.current = { onDeleteNote, onDeleteSymbol, onAuditionNote, onInspectNote };
+  }, [onDeleteNote, onDeleteSymbol, onAuditionNote, onInspectNote]);
 
   const { notation, highlights } = useMemo(() => {
     const highlights = new Map<number, Highlight[]>();
@@ -825,21 +884,10 @@ export function ScoreView({
                       const sTopY = staffTopOffsets[staffId];
                       const sBottomY = sTopY + STAFF_HEIGHT;
                       const staffData = measure.staves[staffId];
-                      const keyPositions =
-                        staffId === "bass"
-                          ? measure.keyFifths >= 0
-                            ? BASS_SHARP_POS
-                            : BASS_FLAT_POS
-                          : measure.keyFifths >= 0
-                            ? TREBLE_SHARP_POS
-                            : TREBLE_FLAT_POS;
-
-                      const keyStartX = mx + (mIdx === 0 ? 34 : 10);
-                      const timeSigX =
-                        keyStartX +
-                        (measure.showKeySig
-                          ? Math.abs(measure.keyFifths) * 9 + 12
-                          : 4);
+                      const changes = score.signs[staffId].filter(c =>
+                        c.tick >= measure.startTick && c.tick < measure.startTick + measure.lengthTicks
+                      );
+                      const timeSigX = mx + measure.contentStartX - 24;
 
                       return (
                         <g key={staffId}>
@@ -855,48 +903,12 @@ export function ScoreView({
                             />
                           ))}
 
-                          {/* Clef on measure 1 */}
-                          {mIdx === 0 &&
-                            (staffId === "treble" ? (
-                              <TrebleClefGlyph
-                                x={mx + 16}
-                                bottomLineY={sBottomY}
-                                color={pal.ink}
-                              />
-                            ) : staffId === "bass" ? (
-                              <BassClefGlyph
-                                x={mx + 14}
-                                bottomLineY={sBottomY}
-                                color={pal.ink}
-                              />
-                            ) : (
-                              <PercussionClefGlyph
-                                x={mx + 15}
-                                bottomLineY={sBottomY}
-                                color={pal.ink}
-                              />
-                            ))}
-
-                          {/* Key signature accidentals */}
-                          {measure.showKeySig &&
-                            staffId !== "drums" &&
-                            Array.from(
-                              { length: Math.abs(measure.keyFifths) },
-                              (_, ki) => {
-                                const pos = keyPositions[ki] ?? 4;
-                                return (
-                                  <AccidentalGlyph
-                                    key={ki}
-                                    kind={
-                                      measure.keyFifths > 0 ? "sharp" : "flat"
-                                    }
-                                    x={keyStartX + ki * 9}
-                                    y={sBottomY - pos * STEP_PX}
-                                    color={pal.ink}
-                                  />
-                                );
-                              },
-                            )}
+                          {changes.map((change) => {
+                            const rel = change.tick - measure.startTick;
+                            const x = rel === 0 ? mx + 3 : mx + tickInMeasureToX(measure, rel) - changeWidth(change) - 18;
+                            return <StaffSigns key={change.tick} change={change} x={x}
+                              bottom={sBottomY} color={pal.ink} drums={staffId === "drums"} />;
+                          })}
 
                           {/* Stacked Time Signature */}
                           {measure.showTimeSig && (
@@ -1197,117 +1209,28 @@ export function ScoreView({
                                   const isSel = selectedNoteId === head.id;
                                   const sc = head.miniature ? 0.72 : 1;
                                   const headColor = "currentColor";
+                                  const tieSide = head.tieDir === 1 ? -1 : head.tieDir === 2 ? 1 : chord.stemDir;
                                   const shape = (
                                     <>
                                       {/* Accidental (supports double-sharp, double-flat & courtesy parens) */}
                                       {head.accidental && (
                                         <AccidentalGlyph
                                           kind={head.accidental}
-                                          x={hx - 12 - (hi % 2) * 7}
+                                          x={hx - 12 - (hi % 2) * 7 - (head.accidentalDistance ?? 0) * 3}
                                           y={hy}
                                           color={headColor}
                                           courtesy={head.courtesyAccidental}
                                         />
                                       )}
 
-                                      {/* Notehead shape (all SUP16.RSC noteheads + cue scale) */}
-                                      <g
-                                        transform={
-                                          sc !== 1
-                                            ? `translate(${hx}, ${hy}) scale(${sc}) translate(${-hx}, ${-hy})`
-                                            : undefined
-                                        }
-                                      >
-                                        {head.headStyle === "none" ? null : head.headStyle ===
-                                          "x" ? (
-                                          <g
-                                            stroke={headColor}
-                                            strokeWidth="1.6"
-                                          >
-                                            <line
-                                              x1={hx - 4}
-                                              y1={hy - 3.5}
-                                              x2={hx + 4}
-                                              y2={hy + 3.5}
-                                            />
-                                            <line
-                                              x1={hx - 4}
-                                              y1={hy + 3.5}
-                                              x2={hx + 4}
-                                              y2={hy - 3.5}
-                                            />
-                                          </g>
-                                        ) : head.headStyle === "cross" ? (
-                                          <g
-                                            stroke={headColor}
-                                            strokeWidth="1.6"
-                                          >
-                                            <line
-                                              x1={hx - 4.5}
-                                              y1={hy}
-                                              x2={hx + 4.5}
-                                              y2={hy}
-                                            />
-                                            <line
-                                              x1={hx}
-                                              y1={hy - 4}
-                                              x2={hx}
-                                              y2={hy + 4}
-                                            />
-                                          </g>
-                                        ) : head.headStyle === "diamond" ? (
-                                          <polygon
-                                            points={`${hx},${hy - 4.2} ${hx + 5},${hy} ${hx},${hy + 4.2} ${hx - 5},${hy}`}
-                                            fill={isOpen ? pal.bg : headColor}
-                                            stroke={headColor}
-                                            strokeWidth="1.4"
-                                          />
-                                        ) : head.headStyle === "triangle" ? (
-                                          <polygon
-                                            points={`${hx},${hy - 4.2} ${hx + 4.8},${hy + 3.6} ${hx - 4.8},${hy + 3.6}`}
-                                            fill={isOpen ? pal.bg : headColor}
-                                            stroke={headColor}
-                                            strokeWidth="1.4"
-                                          />
-                                        ) : head.headStyle === "square" ? (
-                                          <rect
-                                            x={hx - 4.2}
-                                            y={hy - 3.5}
-                                            width="8.4"
-                                            height="7"
-                                            fill={isOpen ? pal.bg : headColor}
-                                            stroke={headColor}
-                                            strokeWidth="1.4"
-                                          />
-                                        ) : head.headStyle === "slash" ? (
-                                          <polygon
-                                            points={`${hx - 4.5},${hy + 3.8} ${hx + 2.5},${hy - 3.8} ${hx + 5.2},${hy - 3.8} ${hx - 1.8},${hy + 3.8}`}
-                                            fill={headColor}
-                                          />
-                                        ) : (
-                                          <ellipse
-                                            cx={hx}
-                                            cy={hy}
-                                            rx={
-                                              chord.durationType === "whole"
-                                                ? 5.8
-                                                : 5.0
-                                            }
-                                            ry={3.5}
-                                            transform={
-                                              chord.durationType === "whole"
-                                                ? undefined
-                                                : `rotate(-22 ${hx} ${hy})`
-                                            }
-                                            fill={isOpen ? pal.bg : headColor}
-                                            stroke={headColor}
-                                            strokeWidth={isOpen ? 1.8 : 0.8}
-                                          >
-                                            <title>
-                                              {`${midiNoteName(head.pitch)} · vel ${head.velocity} · tick ${chord.absTick}`}
-                                            </title>
-                                          </ellipse>
-                                        )}
+                                      <g transform={`translate(${hx}, ${hy}) scale(${sc})`} data-head={head.headStyle}>
+                                        <title>{`${midiNoteName(head.pitch)} · vel ${head.velocity} · tick ${chord.absTick}`}</title>
+                                        <NoteheadGlyph
+                                          style={head.headStyle}
+                                          open={isOpen}
+                                          whole={chord.durationType === "whole"}
+                                          background={pal.bg}
+                                        />
                                       </g>
 
                                       {/* Augmentation dot */}
@@ -1344,6 +1267,11 @@ export function ScoreView({
                                     <g
                                       key={head.id}
                                       color={isSel ? pal.accent : pal.ink}
+                                      onDoubleClick={(ev) => {
+                                        if (activeTool !== "select" || head.sourceEvent == null) return;
+                                        ev.stopPropagation();
+                                        actions.current.onInspectNote?.(score.trackSlot, head.sourceEvent);
+                                      }}
                                       onClick={(ev) => {
                                         const { onDeleteNote, onAuditionNote } = actions.current;
                                         if (
@@ -1357,17 +1285,7 @@ export function ScoreView({
                                           activeTool === "erase" &&
                                           onDeleteNote
                                         ) {
-                                          const targetTick =
-                                            head.isLoopRepeat &&
-                                            score.loopTicks &&
-                                            score.loopTicks > 0
-                                              ? chord.absTick % score.loopTicks
-                                              : chord.absTick;
-                                          onDeleteNote(
-                                            targetTick,
-                                            head.pitch,
-                                            score.trackSlot,
-                                          );
+                                          onDeleteNote(head.sourceTick, head.sourcePitch, score.trackSlot, head.sourceEvent);
                                           return;
                                         }
                                         setSelectedNoteId(head.id);
@@ -1381,7 +1299,7 @@ export function ScoreView({
                                       {/* Curved Bezier Tie to next chord / barline */}
                                       {head.tiedToNext && (
                                         <path
-                                          d={`M ${hx + 5} ${hy + (chord.stemDir === 1 ? 4 : -4)} Q ${(hx + 5 + nextTieX) / 2} ${hy + (chord.stemDir === 1 ? 11 : -11)}, ${nextTieX} ${hy + (chord.stemDir === 1 ? 4 : -4)}`}
+                                          d={`M ${hx + 5} ${hy + tieSide * 4} Q ${(hx + 5 + nextTieX) / 2} ${hy + tieSide * 11}, ${nextTieX} ${hy + tieSide * 4}`}
                                           fill="none"
                                           stroke={pal.ink}
                                           strokeWidth="1.4"

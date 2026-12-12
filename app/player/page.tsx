@@ -317,7 +317,9 @@ function PlayerContent() {
   );
   const [showSysexEditor, setShowSysexEditor] = useState(false);
   const [scoreLayoutDialog, setScoreLayoutDialog] =
-    useState<ScoreLayoutTab | null>(null);
+    useState<{ tab: ScoreLayoutTab; pattern: number; track: number; event?: number } | null>(null);
+  const openScoreLayout = (tab: ScoreLayoutTab = "print", slot = selectedTrackSlot, event?: number) =>
+    setScoreLayoutDialog({ tab, ...resolveTrackTarget(activePatternIndex, slot), event });
   const [midiOptionsDialog, setMidiOptionsDialog] =
     useState<MidiOptionsTab | null>(null);
   const [grooveDesignDialog, setGrooveDesignDialog] =
@@ -2897,7 +2899,7 @@ function PlayerContent() {
         onOpenTempoSync={(tab) => setTempoSyncDialog(tab ?? "ref")}
         onOpenRmgHyper={(tab) => setRmgHyperDialog(tab ?? "rmg")}
         onOpenSysexEditor={() => setShowSysexEditor(true)}
-        onOpenScoreLayout={(tab) => setScoreLayoutDialog(tab ?? "print")}
+        onOpenScoreLayout={(tab) => openScoreLayout(tab)}
         onOpenMidiOptions={(tab) => setMidiOptionsDialog(tab ?? "thru")}
         onOpenGrooveDesign={(tab) => setGrooveDesignDialog(tab ?? "user")}
         onOpenMidiMixer={() => setShowMidiMixer(true)}
@@ -3466,34 +3468,19 @@ function PlayerContent() {
           onStop={handleStop}
           onAuditionNote={handlePreviewNote}
           onInsertNote={(trackSlot, newNote) => {
-            const target = song.tracks.find((t) => t.trackIndex === trackSlot);
-            const existing = extractEditedNotes(target ?? null);
-            const merged = [...existing, newNote].sort(
-              (a, b) => a.start - b.start,
-            );
             const tgt = resolveTrackTarget(activePatternIndex, trackSlot);
             editDocument((doc) => {
-              doc.setTrackNotes(tgt.pattern, tgt.track, merged);
-            });
-          }}
-          onDeleteNote={(trackSlot, tick, pitch) => {
-            const target = song.tracks.find((t) => t.trackIndex === trackSlot);
-            const existing = extractEditedNotes(target ?? null);
-            let bestIdx = -1;
-            let bestDist = Infinity;
-            existing.forEach((n, idx) => {
-              if (n.key !== pitch) return;
-              const d = Math.abs(n.start - tick);
-              if (d < bestDist && d <= 96) {
-                bestDist = d;
-                bestIdx = idx;
+              if (!doc.insertScoreNote(tgt.pattern, tgt.track, newNote, activeArrangeTranspose)) {
+                throw new Error("Could not insert a note at this position.");
               }
             });
-            if (bestIdx < 0) return;
-            const remaining = existing.filter((_, idx) => idx !== bestIdx);
+          }}
+          onDeleteNote={(trackSlot, tick, pitch, eventIndex) => {
             const tgt = resolveTrackTarget(activePatternIndex, trackSlot);
             editDocument((doc) => {
-              doc.setTrackNotes(tgt.pattern, tgt.track, remaining);
+              if (eventIndex == null || !doc.deleteScoreNote(tgt.pattern, tgt.track, eventIndex, tick, pitch)) {
+                throw new Error("This note has changed. Select it again in the updated score.");
+              }
             });
           }}
           onInsertSymbol={(trackSlot, sym) => {
@@ -3521,7 +3508,8 @@ function PlayerContent() {
               doc.deleteSymbol(tgt.pattern, tgt.track, symbolIndex);
             });
           }}
-          onOpenScoreLayout={() => setScoreLayoutDialog("staff")}
+          onOpenScoreLayout={() => openScoreLayout("staff")}
+          onInspectNote={(slot, event) => openScoreLayout("notes", slot, event)}
           onClose={() => setShowScoreEditor(false)}
         />
       )}
@@ -3967,14 +3955,15 @@ function PlayerContent() {
         />
       )}
 
-      {scoreLayoutDialog && docRef.current && selectedTrackTarget && (
+      {scoreLayoutDialog && docRef.current && (
         <ScoreLayoutDialog
           open
           doc={docRef.current}
           song={song}
-          patternIndex={selectedTrackTarget.pattern}
-          selectedTrack={selectedTrackTarget.track}
-          initialTab={scoreLayoutDialog}
+          patternIndex={scoreLayoutDialog.pattern}
+          selectedTrack={scoreLayoutDialog.track}
+          initialTab={scoreLayoutDialog.tab}
+          initialEvent={scoreLayoutDialog.event}
           onDocumentMutated={() => refreshFromDocument(activePatternIndex)}
           onClose={() => setScoreLayoutDialog(null)}
         />

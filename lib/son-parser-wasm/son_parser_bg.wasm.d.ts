@@ -27,6 +27,7 @@ export const sondocument_cycleWrapsAt: (a: number, b: number) => number;
 export const sondocument_deleteArrangeEntry: (a: number, b: number) => number;
 export const sondocument_deleteEvent: (a: number, b: number, c: number, d: number) => [number, number, number];
 export const sondocument_deleteRefTrack: (a: number) => number;
+export const sondocument_deleteScoreNote: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number];
 export const sondocument_deleteSymbol: (a: number, b: number, c: number, d: number) => [number, number, number];
 export const sondocument_deleteTrack: (a: number, b: number, c: number) => [number, number, number];
 export const sondocument_deleteTrackWithUndo: (a: number, b: number, c: number) => [number, number, number];
@@ -55,6 +56,7 @@ export const sondocument_importMidi: (a: number, b: number, c: number, d: number
 export const sondocument_inputHandling: (a: number) => [number, number, number];
 export const sondocument_insertArrangeEntry: (a: number, b: any) => [number, number, number];
 export const sondocument_insertEvent: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number];
+export const sondocument_insertScoreNote: (a: number, b: number, c: number, d: any, e: number) => [number, number, number];
 export const sondocument_lengthTrack: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
 export const sondocument_linesToChannels: (a: number, b: number, c: number, d: number) => [number, number, number];
 export const sondocument_loadArr: (a: number, b: number, c: number, d: number) => [number, number, number];

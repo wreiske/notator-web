@@ -545,6 +545,8 @@ export interface SonDocument extends PlaySource {
 
   // ── Loop 12: Batch Score Metadata, Groove Design & MIDI Mixer ──
   trackScoreMetadata(pattern: number, track: number): TrackScoreMetadata;
+  deleteScoreNote(pattern: number, track: number, eventIndex: number, tick: number, key: number): boolean;
+  insertScoreNote(pattern: number, track: number, note: EditedNote, transpose: number): boolean;
   userGrooves(): UserGrooveEntry[];
   setUserGroove(index: number, entry: UserGrooveEntry): boolean;
   adaptiveGrooveSets(): AdaptiveGrooveSet[] | null;
@@ -998,6 +1000,10 @@ function wrapDoc(doc: InstanceType<WasmModule["SonDocument"]>, mod: WasmModule):
       doc.reassembleSysexStreams(pattern, track) as SysExStream[],
 
     // Loop 12
+    deleteScoreNote: (pattern, track, eventIndex, tick, key) =>
+      doc.deleteScoreNote(pattern, track, eventIndex, tick, key),
+    insertScoreNote: (pattern, track, note, transpose) =>
+      doc.insertScoreNote(pattern, track, note, transpose),
     trackScoreMetadata: (pattern, track) =>
       doc.trackScoreMetadata(pattern, track) as TrackScoreMetadata,
     userGrooves: () => doc.userGrooves() as UserGrooveEntry[],

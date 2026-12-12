@@ -608,6 +608,10 @@ pub struct TrackStaffStyle {
     pub split_point_midi: u8,
     /// Grand-staff split enabled (`hdr[0x20] bit 6`).
     pub split_enabled: bool,
+    /// Low three bits of 0x23 and 0x24. Verified with the eight clef
+    /// settings on the same pitch in the 3.21 score editor.
+    pub upper_clef: u8,
+    pub lower_clef: u8,
     /// Upper staff key signature index `0..=14` (`~KY` at `C:0x3888a`: `0=Cb/ab .. 7=C/a .. 14=C#/a#`).
     pub upper_key: u8,
     /// Upper staff minor key flag (`+0x23` bit 7, `obj 37`).
@@ -640,6 +644,8 @@ impl TrackStaffStyle {
             flag_0b_bit5: h[0x0B] & 0x20 != 0,
             split_point_midi: (h[0x20] & 0x3F) + 32,
             split_enabled: h[0x20] & 0x40 != 0,
+            upper_clef: h[0x23] & 7,
+            lower_clef: h[0x24] & 7,
             upper_key: ((h[0x23] >> 3) & 0x0F).min(14),
             upper_minor: h[0x23] & 0x80 != 0,
             lower_key: ((h[0x24] >> 3) & 0x0F).min(14),
@@ -669,9 +675,9 @@ impl TrackStaffStyle {
         let split_raw = self.split_point_midi.clamp(32, 95) - 32;
         h[0x20] = (h[0x20] & 0x80) | (split_raw & 0x3F) | ((self.split_enabled as u8) << 6);
         let uk = self.upper_key.min(14);
-        h[0x23] = (h[0x23] & 0x07) | (uk << 3) | ((self.upper_minor as u8) << 7);
+        h[0x23] = (self.upper_clef & 7) | (uk << 3) | ((self.upper_minor as u8) << 7);
         let lk = self.lower_key.min(14);
-        h[0x24] = (h[0x24] & 0x07) | (lk << 3) | ((self.lower_minor as u8) << 7);
+        h[0x24] = (self.lower_clef & 7) | (lk << 3) | ((self.lower_minor as u8) << 7);
         h[0x25] = self.raw_25;
         h[0x26] = (h[0x26] & 0x80)
             | (self.display_quantize & 0x0F)

@@ -353,3 +353,44 @@ fn signature_track_rebuild_is_a_fixed_point() {
     eprintln!("signature tracks: {same} of {songs} unchanged by a rebuild");
     assert!(songs > 0);
 }
+
+#[test]
+fn score_edits_follow_ghost_source_and_leave_other_voices_unchanged() {
+    use son_parser::functions::undo_track;
+    use son_parser::view::EditedNote;
+    let mut img = son_parser::file_ops::new_song();
+    img.params[0x32f] |= 1;
+    let (src, ghost) = (track_slot(1, 0), track_slot(1, 1));
+    assert!(img.create_track(src));
+    assert!(img.create_track(ghost));
+    let t = img.track_mut(src).unwrap();
+    t.insert_note(TICK_ORIGIN + 3, 98, 60, 80, 0);
+    t.insert_note(TICK_ORIGIN + 5, 176, 60, 70, 1);
+    t.events[1].ext.push(Event::pack_ext([0, 3, 0, 0, 0, 0], 6));
+    assert!(set_track_loop(&mut img, src, 1));
+    let t = img.track_mut(ghost).unwrap();
+    let mut params = t.params();
+    params.ghost_of = src;
+    params.transpose = 5;
+    params.delay = 11;
+    t.set_params(&params);
+    let before = img.clone();
+    assert!(!delete_score_note(&mut img, ghost, 1, 1, 60));
+    assert!(!delete_score_note(&mut img, ghost, 1, 2, 61));
+    assert_eq!(img, before);
+    assert!(delete_score_note(&mut img, ghost, 0, 1, 60));
+    let t = img.track(src).unwrap();
+    assert_eq!(t.notes().len(), 1);
+    assert_eq!(t.notes()[0].end, Some(TICK_ORIGIN + 181));
+    assert_eq!(t.events[0], before.track(src).unwrap().events[1]);
+    assert_eq!(undo_track(&mut img), Some(src));
+    assert_eq!(img.track(src), before.track(src));
+    let n = EditedNote { start: 310, end: 420, key: 70, velocity: 94 };
+    assert!(insert_score_note(&mut img, ghost, n, 2));
+    let added = img.track(src).unwrap().notes().pop().unwrap();
+    assert_eq!((added.start, added.end, added.key),
+        (TICK_ORIGIN + 225, Some(TICK_ORIGIN + 384), 63));
+    assert_eq!(img.track(ghost), before.track(ghost));
+    assert_eq!(undo_track(&mut img), Some(src));
+    assert_eq!(img.track(src), before.track(src));
+}

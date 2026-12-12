@@ -104,6 +104,7 @@ export function NotationTimeline({
         totalTicks,
         fileTickScale,
         arrangeTranspose,
+        trackMetaBySlot?.[track.trackIndex],
       );
       for (const n of raw) {
         if (n.pitch < min) min = n.pitch;
@@ -126,7 +127,7 @@ export function NotationTimeline({
       max = Math.min(127, max + 3);
     }
     return { notes: result, minNote: min, maxNote: max };
-  }, [tracks, totalTicks, fileTickScale, arrangeTranspose, viewMode]);
+  }, [tracks, totalTicks, fileTickScale, arrangeTranspose, viewMode, trackMetaBySlot]);
 
   const drawMatrix = useCallback(() => {
     const canvas = canvasRef.current;

@@ -830,6 +830,8 @@ export interface TrackStaffStyle {
   flag0bBit5: boolean;
   splitPointMidi: number;
   splitEnabled: boolean;
+  upperClef: number;
+  lowerClef: number;
   upperKey: number;
   upperMinor: boolean;
   lowerKey: number;
@@ -966,6 +968,10 @@ export interface SysExStream {
 // ── Loop 12: Batch Score Metadata, Groove Design & MIDI Mixer ──
 
 export interface ScoreNoteMeta {
+  fileTick: number;
+  endFileTick?: number;
+  /** Transposed pitch, processed velocity and output channel. Omitted when filtered. */
+  played?: [number, number, number];
   eventIndex: number;
   tick: number;
   pitch: number;
@@ -975,6 +981,7 @@ export interface ScoreNoteMeta {
 }
 
 export interface TrackScoreMetadata {
+  loopFileTicks: number;
   staffStyle?: TrackStaffStyle | null;
   notes: ScoreNoteMeta[];
 }

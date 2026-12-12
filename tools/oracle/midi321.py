@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Record the emulated Atari's MIDI port. Never opens a host MIDI device."""
+"""Capture MIDI or the score editor from 3.21. Never opens a host MIDI device."""
 import argparse
 import importlib.util
 import os
@@ -49,7 +49,8 @@ def instrument(hatari, work, options):
         endpoint = str(root / 'control')
         trace = root / 'trace'
         raw = root / 'midi'
-        signals = [(START_FRAME, 'keypress 112')]  # ST numeric keypad 0
+        score = bool(os.getenv('ORACLE_SCORE'))
+        signals = [(START_FRAME, 'keypress 18' if score else 'keypress 112')]  # E or keypad 0
         if os.getenv('ORACLE_DISMISS'):
             signals[0:0] = [(READY_FRAME, 'keypress 28'), (1900, 'keypress 114')]  # Return closes the startup Notepad
         boot = Path(options[options.index('--parse')+1])
@@ -83,7 +84,8 @@ def instrument(hatari, work, options):
                     process.kill()
                     process.wait()
         (work / 'start.png').write_bytes((root / f'{START_FRAME}.png').read_bytes())
-        export(trace, work / 'midi.txt', raw)
+        if not score:
+            export(trace, work / 'midi.txt', raw)
 
 
 def main():
@@ -93,6 +95,7 @@ def main():
     parser.add_argument('--seconds', type=int, default=40)
     parser.add_argument('--verbose', action='store_true')
     parser.add_argument('--dismiss', action='store_true', help='Dismiss Notepad before Start')
+    parser.add_argument('--score', action='store_true', help='Capture the current track in the editor')
     args = parser.parse_args()
     if not 5 <= args.seconds <= 600 or not args.song.is_file():
         parser.error('Provide a .SON and between 5 and 600 seconds')
@@ -109,6 +112,8 @@ def main():
     work.mkdir(parents=True, exist_ok=False)
     if args.dismiss:
         os.environ['ORACLE_DISMISS'] = '1'
+    if args.score:
+        os.environ['ORACLE_SCORE'] = '1'
     os.environ['ORACLE_HATARI'] = adapter.HATARI
     os.environ['ORACLE_WORK'] = str(work)
     os.environ['PYTHONDONTWRITEBYTECODE'] = '1'
@@ -117,6 +122,11 @@ def main():
     adapter.RUN_VBLS = adapter.INJECT_VBL + 2500
     with tempfile.TemporaryDirectory() as tmp:
         rc = adapter.resave(str(args.song), str(Path(tmp) / 'discard.SON'), str(work / 'end.png'), verbose=args.verbose)
+    if args.score:
+        if not (work / 'end.png').is_file():
+            sys.exit('No editor screenshot. Check the adapter output.')
+        print(f'Captured {work / "end.png"}')
+        return
     if not (work / 'midi.txt').is_file():
         sys.exit('Capture failed. Check the adapter output.')
     if rc:

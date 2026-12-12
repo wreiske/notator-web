@@ -97,6 +97,7 @@ export class SonDocument {
      * Delete Slot 5 to `SLOT_UNDO` (`N:0x1505c`).
      */
     deleteRefTrack(): boolean;
+    deleteScoreNote(pattern: number, track: number, index: number, tick: number, key: number): boolean;
     /**
      * Delete a score symbol.
      */
@@ -219,6 +220,7 @@ export class SonDocument {
      * Insert a plain event (status 7 or 10-14). Returns its index.
      */
     insertEvent(pattern: number, track: number, status: number, tick: number, data1: number, data2: number, channel: number): number;
+    insertScoreNote(pattern: number, track: number, note: any, transpose: number): boolean;
     /**
      * Change note lengths. `op`: 0 quantize, 1 quantize with minimum,
      * 2 minimum, 3 maximum, 4 fixed, 5 add, 6 subtract; `ticks` at 192 per
@@ -787,6 +789,7 @@ export interface InitOutput {
     readonly sondocument_deleteArrangeEntry: (a: number, b: number) => number;
     readonly sondocument_deleteEvent: (a: number, b: number, c: number, d: number) => [number, number, number];
     readonly sondocument_deleteRefTrack: (a: number) => number;
+    readonly sondocument_deleteScoreNote: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number];
     readonly sondocument_deleteSymbol: (a: number, b: number, c: number, d: number) => [number, number, number];
     readonly sondocument_deleteTrack: (a: number, b: number, c: number) => [number, number, number];
     readonly sondocument_deleteTrackWithUndo: (a: number, b: number, c: number) => [number, number, number];
@@ -815,6 +818,7 @@ export interface InitOutput {
     readonly sondocument_inputHandling: (a: number) => [number, number, number];
     readonly sondocument_insertArrangeEntry: (a: number, b: any) => [number, number, number];
     readonly sondocument_insertEvent: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number];
+    readonly sondocument_insertScoreNote: (a: number, b: number, c: number, d: any, e: number) => [number, number, number];
     readonly sondocument_lengthTrack: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
     readonly sondocument_linesToChannels: (a: number, b: number, c: number, d: number) => [number, number, number];
     readonly sondocument_loadArr: (a: number, b: number, c: number, d: number) => [number, number, number];

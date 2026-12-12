@@ -209,7 +209,7 @@ pub fn loop_ticks(img: &SonImage, t: &TrackBlock) -> u32 {
     file_loop_ticks(t) / scale(img)
 }
 
-fn file_loop_ticks(t: &TrackBlock) -> u32 {
+pub(crate) fn file_loop_ticks(t: &TrackBlock) -> u32 {
     t.events
         .iter()
         .find(|e| {
@@ -245,6 +245,30 @@ fn shape_velocity(velocity: u8, compress: i8, add: i8) -> u8 {
     (v + add as i32).clamp(1, 127) as u8
 }
 
+fn note_in_range(p: &crate::song::TrackParams, key: u8) -> bool {
+    p.event_filter & 2 == 0 && key != 0 && key != 127
+        && (p.highest_note == 0 || (p.lowest_note..=p.highest_note).contains(&key))
+}
+
+fn output_channel(p: &crate::song::TrackParams, raw: u8, bypass: bool) -> Option<u8> {
+    if p.channel == 0 {
+        return Some(raw & 15);
+    }
+    let forced = p.channel - 1;
+    (bypass || !p.channel_filter || raw == forced).then_some(forced & 15)
+}
+
+/// The score needs the actual played pitch and channel alongside the
+/// untransposed source note, even where several voices share one pitch.
+pub fn played_note(p: &crate::song::TrackParams, note: &Note) -> Option<(u8, u8, u8)> {
+    let channel = output_channel(p, note.channel, false)?;
+    note_in_range(p, note.key).then(|| (
+        shift_key(note.key, p.transpose),
+        shape_velocity(note.velocity, p.compress, p.velocity),
+        channel,
+    ))
+}
+
 /// A track's events as the engine sends them (N:0x1464c, N:0x14aea ff.):
 /// event-type filters, channel filter (`trk_hdr+0x00 bit 1`), note range,
 /// transpose, compress and velocity. Notes on keys 0 and 127 are never sent.
@@ -255,7 +279,6 @@ fn played_events(
 ) -> (Vec<TrackEvent>, Vec<u8>, Vec<i32>) {
     let filtered = |bit: u8| p.event_filter >> bit & 1 != 0;
     let in_range = |key: u8| p.highest_note == 0 || (p.lowest_note..=p.highest_note).contains(&key);
-    let note_ok = |key: u8| key != 0 && key != 127 && in_range(key);
     let mut out = Vec::with_capacity(events.len());
     let mut channels = Vec::with_capacity(events.len());
     let mut ticks = Vec::with_capacity(events.len());
@@ -264,24 +287,16 @@ fn played_events(
         // N:0x1464c..0x1467e: channel filter applies to all channel messages (0x80..0xE0)
         // when forced channel != 0; SysEx (0xF0) bypasses N:0x1464c completely.
         let bypass_channel = matches!(ev, TrackEvent::SysEx(_) | TrackEvent::Hardware(_));
-        let out_ch = if p.channel != 0 {
-            let forced = p.channel.wrapping_sub(1);
-            if !bypass_channel && p.channel_filter && *raw_ch != forced {
-                continue;
-            }
-            forced & 0x0F
-        } else {
-            *raw_ch & 0x0F
-        };
+        let Some(out_ch) = output_channel(p, *raw_ch, bypass_channel) else { continue };
         let keep = match &mut ev {
             TrackEvent::NoteOn(e) => {
-                let ok = !filtered(1) && note_ok(e.note);
+                let ok = note_in_range(p, e.note);
                 e.note = shift_key(e.note, p.transpose);
                 e.velocity = shape_velocity(e.velocity, p.compress, p.velocity);
                 ok
             }
             TrackEvent::NoteOff(e) => {
-                let ok = !filtered(1) && note_ok(e.note);
+                let ok = note_in_range(p, e.note);
                 e.note = shift_key(e.note, p.transpose);
                 ok
             }

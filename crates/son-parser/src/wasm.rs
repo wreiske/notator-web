@@ -2337,6 +2337,32 @@ impl SonDocument {
 
     // ── Loop 12: Batch Score Engraver Metadata, Groove Design & MIDI Mixer ──
 
+    #[wasm_bindgen(js_name = deleteScoreNote)]
+    pub fn delete_score_note(
+        &mut self, pattern: u16, track: u16, index: usize, tick: u32, key: u8,
+    ) -> Result<bool, JsError> {
+        let slot = self.slot(pattern, track)?;
+        let changed = edit::delete_score_note(&mut self.image, slot, index, tick, key);
+        if changed {
+            self.song = None;
+        }
+        Ok(changed)
+    }
+
+    #[wasm_bindgen(js_name = insertScoreNote)]
+    pub fn insert_score_note(
+        &mut self, pattern: u16, track: u16, note: JsValue, transpose: i8,
+    ) -> Result<bool, JsError> {
+        let slot = self.slot(pattern, track)?;
+        let n: JsNote = from_js(note)?;
+        let edited = EditedNote { start: n.start, end: n.end, key: n.key, velocity: n.velocity };
+        let changed = edit::insert_score_note(&mut self.image, slot, edited, transpose);
+        if changed {
+            self.song = None;
+        }
+        Ok(changed)
+    }
+
     /// Batch read a track's Staff Style (`CR3.RSC` tree 9) + every NoteOn's channel and
     /// `SingleNoteAttributes` (`SUP16.RSC` tree 30), automatically following Ghost Tracks.
     #[wasm_bindgen(js_name = trackScoreMetadata)]
@@ -2345,6 +2371,9 @@ impl SonDocument {
         #[serde(rename_all = "camelCase")]
         struct JsScoreNoteMeta {
             event_index: usize,
+            file_tick: u32,
+            end_file_tick: Option<u32>,
+            played: Option<(u8, u8, u8)>,
             tick: u32,
             pitch: u8,
             velocity: u8,
@@ -2354,12 +2383,13 @@ impl SonDocument {
         #[derive(Serialize)]
         #[serde(rename_all = "camelCase")]
         struct JsTrackScoreMeta {
+            loop_file_ticks: u32,
             staff_style: Option<score_layout::TrackStaffStyle>,
             notes: Vec<JsScoreNoteMeta>,
         }
         let slot = self.slot(pattern, track)?;
         let Some(t) = self.image.track(slot) else {
-            return to_js(&JsTrackScoreMeta { staff_style: None, notes: Vec::new() });
+            return to_js(&JsTrackScoreMeta { staff_style: None, notes: Vec::new(), loop_file_ticks: 0 });
         };
         let staff_style = Some(score_layout::TrackStaffStyle::from_track(t));
         let ghost = t.params().ghost_of;
@@ -2369,10 +2399,15 @@ impl SonDocument {
             t
         };
         let mut notes = Vec::new();
-        for (idx, ev) in src.events.iter().enumerate() {
-            if ev.is_note_on() && ev.position() >= TICK_ORIGIN {
+        let params = t.params();
+        for note in src.notes() {
+            if note.start >= TICK_ORIGIN {
+                let ev = &src.events[note.on_index];
                 notes.push(JsScoreNoteMeta {
-                    event_index: idx,
+                    event_index: note.on_index,
+                    file_tick: note.start - TICK_ORIGIN,
+                    end_file_tick: note.end.map(|end| end.saturating_sub(TICK_ORIGIN)),
+                    played: view::played_note(&params, &note),
                     tick: view::to_view_tick(&self.image, ev.position()),
                     pitch: ev.data1() & 0x7F,
                     velocity: ev.data2() & 0x7F,
@@ -2381,7 +2416,7 @@ impl SonDocument {
                 });
             }
         }
-        to_js(&JsTrackScoreMeta { staff_style, notes })
+        to_js(&JsTrackScoreMeta { staff_style, notes, loop_file_ticks: view::file_loop_ticks(src) })
     }
 
     /// Read all 16 User Grooves (`0x330..0x36F`).

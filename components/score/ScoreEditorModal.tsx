@@ -39,7 +39,7 @@ interface ScoreEditorModalProps {
   onStop: () => void;
   onAuditionNote: (pitch: number, velocity: number) => void;
   onInsertNote: (trackSlot: number, note: EditedNote) => void;
-  onDeleteNote: (trackSlot: number, tick: number, pitch: number) => void;
+  onDeleteNote: (trackSlot: number, tick: number, pitch: number, eventIndex?: number) => void;
   onInsertSymbol: (
     trackSlot: number,
     sym: {
@@ -53,6 +53,7 @@ interface ScoreEditorModalProps {
   ) => void;
   onDeleteSymbol: (trackSlot: number, symbolIndex: number) => void;
   onOpenScoreLayout?: () => void;
+  onInspectNote?: (trackSlot: number, eventIndex: number) => void;
   onClose: () => void;
 }
 
@@ -73,11 +74,15 @@ const KEY_OPTIONS: [string, number | null][] = [
   ["A / F♯m (3♯)", 3],
   ["E / C♯m (4♯)", 4],
   ["B / G♯m (5♯)", 5],
+  ["F♯ / D♯m (6♯)", 6],
+  ["C♯ / A♯m (7♯)", 7],
   ["F / Dm (1♭)", -1],
   ["B♭ / Gm (2♭)", -2],
   ["E♭ / Cm (3♭)", -3],
   ["A♭ / Fm (4♭)", -4],
   ["D♭ / B♭m (5♭)", -5],
+  ["G♭ / E♭m (6♭)", -6],
+  ["C♭ / A♭m (7♭)", -7],
 ];
 
 const DYNAMICS_LIST = ["ppp", "pp", "p", "mp", "mf", "f", "ff", "fff"];
@@ -107,6 +112,7 @@ export function ScoreEditorModal({
   onInsertSymbol,
   onDeleteSymbol,
   onOpenScoreLayout,
+  onInspectNote,
   onClose,
 }: ScoreEditorModalProps) {
   const [scope, setScope] = useState<"single" | "full">("single");
@@ -804,8 +810,9 @@ export function ScoreEditorModal({
               onSeek={onSeek}
               onAuditionNote={onAuditionNote}
               onPlaceNote={handlePlaceNote}
-              onDeleteNote={(tick, pitch, slot) =>
-                onDeleteNote(slot, tick, pitch)
+              onInspectNote={onInspectNote}
+              onDeleteNote={(tick, pitch, slot, eventIndex) =>
+                onDeleteNote(slot, tick, pitch, eventIndex)
               }
               onPlaceSymbol={handlePlaceSymbol}
               onDeleteSymbol={(symIdx, slot) => onDeleteSymbol(slot, symIdx)}

@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { CLEFS, DISPLAY_FORMATS, NOTEHEADS } from "@/lib/score/notation";
+import { NoteheadGlyph } from "@/components/score/NoteheadGlyph";
 import { triggerDownload } from "@/lib/notator/download";
 import type {
   BeamMode,
@@ -31,6 +33,7 @@ interface ScoreLayoutDialogProps {
   patternIndex: number;
   selectedTrack: number;
   initialTab?: ScoreLayoutTab;
+  initialEvent?: number;
   onDocumentMutated: () => void;
   onClose: () => void;
 }
@@ -84,6 +87,17 @@ const KEY_SIGNATURES: [number, string][] = [
   [7, "7♯ (C# / A#m)"],
 ];
 
+function ListPager({ count, page, onPage }: { count: number; page: number; onPage: (page: number) => void }) {
+  if (count <= 100) return null;
+  return (
+    <div className="sticky top-0 z-10 flex items-center justify-between gap-1 bg-notator-surface p-1 text-[10px]">
+      <button className="notator-btn px-2" type="button" disabled={!page} onClick={() => onPage(page-1)}>Prev</button>
+      <span>{page * 100 + 1}–{Math.min(count, (page + 1) * 100)}</span>
+      <button className="notator-btn px-2" type="button" disabled={(page + 1) * 100 >= count} onClick={() => onPage(page+1)}>Next</button>
+    </div>
+  );
+}
+
 export function ScoreLayoutDialog({
   open,
   doc,
@@ -91,6 +105,7 @@ export function ScoreLayoutDialog({
   patternIndex,
   selectedTrack,
   initialTab = "print",
+  initialEvent,
   onDocumentMutated,
   onClose,
 }: ScoreLayoutDialogProps) {
@@ -105,6 +120,8 @@ export function ScoreLayoutDialog({
   const [fontStyles, setFontStyles] = useState<ScoreFontStyles | null>(null);
 
   // Notes & Symbols inspector
+  const [notePage, setNotePage] = useState(0);
+  const [symbolPage, setSymbolPage] = useState(0);
   const [noteEvents, setNoteEvents] = useState<EventInfo[]>([]);
   const [selectedEventIdx, setSelectedEventIdx] = useState<number | null>(null);
   const [noteAttrs, setNoteAttrs] = useState<SingleNoteAttributes | null>(null);
@@ -152,7 +169,8 @@ export function ScoreLayoutDialog({
         .filter((e) => e.status === 9 && e.data2 > 0);
       setNoteEvents(evs);
       if (evs.length > 0) {
-        const firstIdx = evs[0].index;
+        const firstIdx = evs.find((ev) => ev.index === initialEvent)?.index ?? evs[0].index;
+        setNotePage(Math.floor(evs.findIndex(ev => ev.index === firstIdx) / 100));
         setSelectedEventIdx(firstIdx);
         setNoteAttrs(doc.noteAttributes(effectivePat, effectiveTrk, firstIdx));
       } else {
@@ -172,7 +190,7 @@ export function ScoreLayoutDialog({
     setStatus(null);
     reloadAll();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, initialTab, patternIndex, selectedTrack, effectivePat, effectiveTrk]);
+  }, [open, initialTab, initialEvent, patternIndex, selectedTrack, effectivePat, effectiveTrk]);
 
   const importPrinter = async (file: File) => {
     try {
@@ -215,8 +233,8 @@ export function ScoreLayoutDialog({
     <NativeDialog
       open={open}
       onClose={onClose}
-      title="Score Layout, Staff Styles, Fonts & Note Attributes"
-      subtitle={`P${patternIndex} T${selectedTrack + 1} · CR3.RSC · SUP16.RSC · Slot 6/7`}
+      title="Score settings"
+      subtitle={`Pattern ${patternIndex} · Track ${selectedTrack + 1}${activeTrack?.name ? " · " + activeTrack.name : ""}`}
       widthClass="w-[740px]"
       id="score-layout-dialog"
       footer={
@@ -481,8 +499,8 @@ export function ScoreLayoutDialog({
                     Global Score Scale
                     <input
                       type="number"
-                      min={0}
-                      max={15}
+                      min={1}
+                      max={2000}
                       value={globalParams.scale}
                       onChange={(e) =>
                         setGlobalParams({
@@ -531,8 +549,9 @@ export function ScoreLayoutDialog({
                   type="button"
                   id="btn-save-print-layout"
                   onClick={() => {
-                    doc.setPrintPageLayout(layout);
+                    // The legacy global block overlaps rangeEnd and page flags.
                     if (globalParams) doc.setGlobalScoreParams(globalParams);
+                    doc.setPrintPageLayout(layout);
                     onDocumentMutated();
                     setStatus("Saved Print/Page Layout & Global Score Parameters.");
                   }}
@@ -575,7 +594,7 @@ export function ScoreLayoutDialog({
                       className="rounded border border-notator-border bg-notator-bg px-1.5 py-1 text-[10px]"
                     >
                       {KEY_SIGNATURES.map(([v, l]) => (
-                        <option key={v} value={v}>
+                        <option key={v} value={v + 7}>
                           {l}
                         </option>
                       ))}
@@ -594,7 +613,7 @@ export function ScoreLayoutDialog({
                       className="rounded border border-notator-border bg-notator-bg px-1.5 py-1 text-[10px]"
                     >
                       {KEY_SIGNATURES.map(([v, l]) => (
-                        <option key={v} value={v}>
+                        <option key={v} value={v + 7}>
                           {l}
                         </option>
                       ))}
@@ -604,34 +623,52 @@ export function ScoreLayoutDialog({
                     Split Point ({midiPitchName(staffStyle.splitPointMidi)})
                     <input
                       type="number"
-                      min={0}
-                      max={127}
+                      min={32}
+                      max={95}
                       value={staffStyle.splitPointMidi}
                       onChange={(e) =>
                         setStaffStyle({
                           ...staffStyle,
-                          splitPointMidi: Number(e.target.value) & 0x7f,
+                          splitPointMidi: Math.min(95, Math.max(32, Number(e.target.value))),
                         })
                       }
                       className="rounded border border-notator-border bg-notator-bg px-1.5 py-1 text-[10px] tabular-nums"
                     />
                   </label>
                   <label className="flex flex-col gap-0.5 text-[9px] text-notator-text-dim">
-                    Display Quantize
-                    <input
-                      type="number"
-                      min={0}
-                      max={31}
+                    Display quantize
+                    <select
                       value={staffStyle.displayQuantize}
-                      onChange={(e) =>
-                        setStaffStyle({
-                          ...staffStyle,
-                          displayQuantize: Number(e.target.value),
-                        })
-                      }
-                      className="rounded border border-notator-border bg-notator-bg px-1.5 py-1 text-[10px] tabular-nums"
-                    />
+                      onChange={(e) => setStaffStyle({ ...staffStyle, displayQuantize: Number(e.target.value) })}
+                      className="rounded border border-notator-border bg-notator-bg px-1.5 py-1 text-[10px]"
+                    >
+                      {DISPLAY_FORMATS.map((label, i) => <option key={i} value={i}>{label}</option>)}
+                    </select>
                   </label>
+                  {(["upper", "lower"] as const).map(part => {
+                    const clef = part === "upper" ? "upperClef" : "lowerClef";
+                    const transpose = part === "upper" ? "upperTranspose" : "lowerTranspose";
+                    const name = part === "upper" ? "Upper" : "Lower";
+                    return (
+                      <div key={part} className="col-span-2 grid grid-cols-2 gap-2 text-[10px] text-notator-text-dim">
+                        <label className="flex flex-col">
+                          {name} clef
+                          <select value={staffStyle[clef]}
+                            onChange={e => setStaffStyle({ ...staffStyle, [clef]: Number(e.target.value) })}
+                            className="rounded border border-notator-border bg-notator-bg px-1.5 py-1"
+                          >
+                            {CLEFS.map((def,i) => <option key={i} value={i}>{def.label}</option>)}
+                          </select>
+                        </label>
+                        <label className="flex flex-col">
+                          {name} transpose
+                          <input type="number" min={-96} max={96} value={staffStyle[transpose]}
+                            onChange={e => setStaffStyle({ ...staffStyle, [transpose]: Math.max(-96, Math.min(96, Number(e.target.value))) })}
+                            className="rounded border border-notator-border bg-notator-bg px-1.5 py-1" />
+                        </label>
+                      </div>
+                    );
+                  })}
                 </div>
 
                 <div className="flex flex-wrap gap-3 text-[10px]">
@@ -639,6 +676,8 @@ export function ScoreLayoutDialog({
                     [
                       ["splitEnabled", "Piano Split Staff"],
                       ["drumStaff", "Drum Staff"],
+                      ["upperMinor", "Upper minor"],
+                      ["lowerMinor", "Lower minor"],
                       ["interpretation", "Interpretation"],
                       ["showRests", "Show Rests"],
                       ["noOverlap", "No Overlap"],
@@ -659,7 +698,7 @@ export function ScoreLayoutDialog({
 
                 <div className="space-y-1.5 border-t border-notator-border/40 pt-2">
                   <div className="text-[9px] font-bold uppercase text-notator-text-dim">
-                    4 Polyphonic Voices (CR3.RSC Tree 9)
+                    Polyphonic voices
                   </div>
                   <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
                     {staffStyle.voices.map((v, idx) => (
@@ -683,12 +722,12 @@ export function ScoreLayoutDialog({
                           Ch
                           <input
                             type="number"
-                            min={0}
+                            min={1}
                             max={16}
-                            value={v.channel}
+                            value={v.channel + 1}
                             onChange={(e) => {
                               const next = structuredClone(staffStyle);
-                              next.voices[idx].channel = Number(e.target.value);
+                              next.voices[idx].channel = Math.min(15, Math.max(0, Number(e.target.value) - 1));
                               setStaffStyle(next);
                             }}
                             className="w-11 rounded border border-notator-border bg-notator-surface px-1 py-0.5 text-[10px] tabular-nums"
@@ -883,9 +922,12 @@ export function ScoreLayoutDialog({
                 <div className="px-1.5 py-0.5 text-[9px] font-bold uppercase text-notator-text-dim">
                   Track Notes ({noteEvents.length})
                 </div>
-                {noteEvents.slice(0, 150).map((ev) => (
+                <ListPager count={noteEvents.length} page={notePage} onPage={setNotePage} />
+                {noteEvents.slice(notePage * 100, (notePage + 1) * 100).map((ev) => (
                   <button
                     key={ev.index}
+                    aria-pressed={selectedEventIdx === ev.index}
+                    ref={ev.index === selectedEventIdx ? (el) => { el?.scrollIntoView({ block: "nearest" }); } : undefined}
                     type="button"
                     onClick={() => handleSelectNote(ev.index)}
                     className={`flex w-full items-center justify-between rounded px-2 py-0.5 text-left text-[10px] tabular-nums ${
@@ -915,7 +957,7 @@ export function ScoreLayoutDialog({
                 ) : (
                   <>
                     <div className="text-[10px] font-bold uppercase text-notator-cyan">
-                      Note Event #{selectedEventIdx} — SUP16.RSC Tree 30
+                      Note #{selectedEventIdx}
                       {ghostSlot >= 16 && (
                         <span className="ml-1.5 text-[9px] text-notator-amber">
                           (Ghost → P{effectivePat} T{effectiveTrk + 1})
@@ -986,20 +1028,19 @@ export function ScoreLayoutDialog({
                         </select>
                       </label>
                       <label className="flex flex-col gap-0.5 text-[9px] text-notator-text-dim">
-                        Notehead (0–15)
-                        <input
-                          type="number"
-                          min={0}
-                          max={15}
-                          value={noteAttrs.notehead}
-                          onChange={(e) =>
-                            setNoteAttrs({
-                              ...noteAttrs,
-                              notehead: Number(e.target.value) & 0x0f,
-                            })
-                          }
-                          className="rounded border border-notator-border bg-notator-bg px-1.5 py-0.5 text-[10px] tabular-nums"
-                        />
+                        Notehead
+                        <span className="flex items-center gap-1">
+                          <svg viewBox="-9 -8 18 16" width="22" height="19" aria-hidden="true">
+                            <NoteheadGlyph style={NOTEHEADS[noteAttrs.notehead][0]} open={false} whole={false} background="none" />
+                          </svg>
+                          <select
+                            value={noteAttrs.notehead}
+                            onChange={(e) => setNoteAttrs({ ...noteAttrs, notehead: Number(e.target.value) })}
+                            className="min-w-0 flex-1 rounded border border-notator-border bg-notator-bg px-1.5 py-0.5 text-[10px]"
+                          >
+                            {NOTEHEADS.map(([,label], i) => <option key={i} value={i}>{label}</option>)}
+                          </select>
+                        </span>
                       </label>
                       <label className="flex flex-col gap-0.5 text-[9px] text-notator-text-dim">
                         Gate Artic (0–3)
@@ -1021,17 +1062,44 @@ export function ScoreLayoutDialog({
                         X Offset
                         <input
                           type="number"
-                          min={-64}
-                          max={63}
-                          value={noteAttrs.xOffset ?? 0}
+                          min={-15}
+                          max={15}
+                          placeholder="Auto"
+                          value={noteAttrs.xOffset ?? ""}
                           onChange={(e) =>
                             setNoteAttrs({
                               ...noteAttrs,
-                              xOffset: Number(e.target.value),
+                              xOffset: e.target.value === "" ? null : Math.min(15, Math.max(-15, Number(e.target.value))),
                             })
                           }
                           className="rounded border border-notator-border bg-notator-bg px-1.5 py-0.5 text-[10px] tabular-nums"
                         />
+                      </label>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                      {([["tieDir","Tie",2],["accidentalDistance","Accidental gap",3],["velArticulation","Velocity mark",10]] as const).map(([key,label,max]) =>
+                        <label key={key} className="flex flex-col gap-1 text-[10px] text-notator-text-dim">
+                          {label}
+                          <select className="rounded border border-notator-border bg-notator-bg p-1"
+                            value={noteAttrs[key]}
+                            onChange={e => setNoteAttrs({ ...noteAttrs, [key]: Number(e.target.value) })}>
+                            {Array.from({length:max+1}, (_,i) => <option key={i} value={i}>
+                              {key === "tieDir" ? ["Auto","Up","Down"][i] : i || "Default"}
+                            </option>)}
+                          </select>
+                        </label>
+                      )}
+                      <label className="flex flex-col gap-1 text-[10px] text-notator-text-dim">
+                        Tuplet direction
+                        <select className="rounded border border-notator-border bg-notator-bg p-1"
+                          value={noteAttrs.ntupletDir}
+                          onChange={e => setNoteAttrs({ ...noteAttrs, ntupletDir: e.target.value as StemDirection })}>
+                          <option value="auto">Auto</option>
+                          <option value="up">Up</option>
+                          <option value="down">Down</option>
+                          <option value="hide">Hide</option>
+                        </select>
                       </label>
                     </div>
 
@@ -1045,6 +1113,8 @@ export function ScoreLayoutDialog({
                             setNoteAttrs({
                               ...noteAttrs,
                               ntupletEnabled: e.target.checked,
+                              ntupletCount: noteAttrs.ntupletCount || 3,
+                              ntupletBaseDur: noteAttrs.ntupletCount ? noteAttrs.ntupletBaseDur : 2,
                             })
                           }
                         />
@@ -1054,33 +1124,43 @@ export function ScoreLayoutDialog({
                         Count
                         <input
                           type="number"
-                          min={0}
+                          min={2}
                           max={15}
-                          value={noteAttrs.ntupletCount}
+                          disabled={!noteAttrs.ntupletEnabled}
+                          value={noteAttrs.ntupletCount || 3}
                           onChange={(e) =>
                             setNoteAttrs({
                               ...noteAttrs,
-                              ntupletCount: Number(e.target.value) & 15,
+                              ntupletCount: Math.max(2, Math.min(15, Number(e.target.value))),
                             })
                           }
                           className="w-11 rounded border border-notator-border bg-notator-bg px-1 py-0.5 text-[10px] tabular-nums"
                         />
                       </label>
                       <label className="flex items-center gap-1 text-[9px]">
-                        Base Dur
-                        <input
-                          type="number"
-                          min={0}
-                          max={15}
-                          value={noteAttrs.ntupletBaseDur}
-                          onChange={(e) =>
-                            setNoteAttrs({
-                              ...noteAttrs,
-                              ntupletBaseDur: Number(e.target.value) & 15,
-                            })
-                          }
-                          className="w-11 rounded border border-notator-border bg-notator-bg px-1 py-0.5 text-[10px] tabular-nums"
-                        />
+                        Span
+                        <select
+                          className="rounded border border-notator-border bg-notator-bg p-1"
+                          disabled={!noteAttrs.ntupletEnabled}
+                          value={noteAttrs.ntupletCount ? noteAttrs.ntupletBaseDur : 2}
+                          onChange={e => setNoteAttrs({ ...noteAttrs, ntupletBaseDur: Number(e.target.value) })}
+                        >
+                          {Array.from({length: noteAttrs.independentNote ? 7 : 5}, (_, i) =>
+                            <option key={i} value={i}>1/{1 << i}</option>)}
+                        </select>
+                      </label>
+                      <label className="flex items-center gap-1">
+                        <input type="checkbox" checked={noteAttrs.independentNote}
+                          onChange={e => setNoteAttrs({
+                            ...noteAttrs, independentNote: e.target.checked,
+                            ntupletBaseDur: e.target.checked ? noteAttrs.ntupletBaseDur : Math.min(4, noteAttrs.ntupletBaseDur),
+                          })} />
+                        Independent
+                      </label>
+                      <label className="flex items-center gap-1">
+                        <input type="checkbox" checked={noteAttrs.disableInterpretation}
+                          onChange={e => setNoteAttrs({ ...noteAttrs, disableInterpretation: e.target.checked })} />
+                        Disable interpretation
                       </label>
                       <label className="flex items-center gap-1">
                         <input
@@ -1152,7 +1232,8 @@ export function ScoreLayoutDialog({
                   Track Graphic Symbols ({symbols.length}) — X/Y Offsets &amp; Font Style
                 </div>
                 <div className="max-h-36 overflow-y-auto divide-y divide-notator-border/30">
-                  {symbols.slice(0, 50).map((sym) => (
+                  <ListPager count={symbols.length} page={symbolPage} onPage={setSymbolPage} />
+                  {symbols.slice(symbolPage * 100, (symbolPage + 1) * 100).map((sym) => (
                     <div
                       key={sym.index}
                       className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1 text-[10px]"

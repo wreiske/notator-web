@@ -264,6 +264,91 @@ pub fn delete_event(img: &mut SonImage, slot: u16, index: usize) -> bool {
     }
 }
 
+/// Locate the actual owner of a linked note or symbol. Never redirect an
+/// edit into a system slot, a dangling link or another ghost.
+pub fn source_slot(img: &SonImage, slot: u16) -> Option<u16> {
+    if slot < SLOT_FIRST_TRACK || slot as usize >= SLOT_COUNT {
+        return None;
+    }
+    let ghost = img.track(slot)?.params().ghost_of;
+    if ghost == 0 {
+        return Some(slot);
+    }
+    if ghost < SLOT_FIRST_TRACK || img.track(ghost)?.params().ghost_of != 0 {
+        return None;
+    }
+    Some(ghost)
+}
+
+/// Delete the actual note under the pointer. Reject stale indices so a
+/// quantized, tied, repeated or ghost note cannot erase a nearby note.
+pub fn delete_score_note(
+    img: &mut SonImage,
+    slot: u16,
+    index: usize,
+    tick: u32,
+    key: u8,
+) -> bool {
+    let Some(src) = source_slot(img, slot) else { return false };
+    let Some(track) = img.track(src) else { return false };
+    let Some(ev) = track.events.get(index) else { return false };
+    if !ev.is_note_on() || ev.data1() != key || ev.position() < TICK_ORIGIN
+        || to_view_tick(img, ev.position()) != tick
+    {
+        return false;
+    }
+    let mut updated = track.clone();
+    if !updated.delete_note(index) {
+        return false;
+    }
+    crate::functions::commit_track_unmarked(img, src, updated);
+    true
+}
+
+/// Add one visual score note. Invert the playback transforms only here, and
+/// preserve untouched events (including odd file ticks and score attributes).
+pub fn insert_score_note(
+    img: &mut SonImage,
+    slot: u16,
+    note: crate::view::EditedNote,
+    arrange_transpose: i8,
+) -> bool {
+    if note.end <= note.start || note.key > 127 {
+        return false;
+    }
+    let Some(src) = source_slot(img, slot) else { return false };
+    let Some(track) = img.track(src) else { return false };
+    let visible = img.track(slot).expect("checked by source_slot");
+    let params = visible.params();
+    let channel = crate::view::effective_channel(track, ((src - SLOT_FIRST_TRACK) % 16) as u8);
+    let output = if params.channel == 0 { channel } else { (params.channel - 1) & 15 };
+    let mask = img.param_u16(crate::song::P_ARR_TRANSPOSE_OFF + 4 * usize::from(params.port.min(5)));
+    let arrangement = if mask & (1 << output) == 0 { arrange_transpose } else { 0 };
+    let key = crate::view::shift_key(
+        crate::view::shift_key(note.key, arrangement.wrapping_neg()),
+        params.transpose.wrapping_neg(),
+    );
+    let scale = img.ticks_per_quarter() / crate::view::VIEW_TPQ;
+    let cycle = crate::view::file_loop_ticks(track);
+    let local = i64::from(note.start) * i64::from(scale) - i64::from(params.delay);
+    let mut offset = local.max(0) as u64;
+    if cycle != 0 {
+        offset %= u64::from(cycle);
+    }
+    let start = u64::from(TICK_ORIGIN) + offset;
+    let mut end = start + u64::from(note.end - note.start) * u64::from(scale);
+    if cycle != 0 {
+        end = end.min(u64::from(TICK_ORIGIN) + u64::from(cycle));
+    }
+    if start >= end || end > 0x000F_FFFE {
+        return false;
+    }
+    let mut updated = track.clone();
+    updated.insert_note(start as u32, (end - start) as u32, key, note.velocity, channel);
+    crate::functions::commit_track_unmarked(img, src, updated);
+    true
+}
+
 // ── Track loop, copy ────────────────────────────────────────────────────
 
 fn is_loop_marker(ev: &Event) -> bool {
