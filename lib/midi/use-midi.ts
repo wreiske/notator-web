@@ -25,12 +25,13 @@ export interface UseMidiResult {
   outputs: MidiDeviceInfo[];
   /** Currently selected input device ID (null = none) */
   selectedInputId: string | null;
+  portInputIds: (string | null)[];
   /** Currently selected output device ID (null = built-in synth) */
   selectedOutputId: string | null;
   /** Per-port (0..5 = Ports A..F) output overrides */
   portOutputIds: (string | null)[];
   /** Select a MIDI input device */
-  selectInput: (id: string | null) => void;
+  selectInput: (id: string | null, port?: number) => void;
   /** Select a MIDI output device */
   selectOutput: (id: string | null) => void;
   /** Select a per-port output override (port 0..5 = A..F, null = Default) */
@@ -60,9 +61,7 @@ export function useMidi(monitorInput = true): UseMidiResult {
   const [initialized, setInitialized] = useState(manager.initialized);
   const [inputs, setInputs] = useState<MidiDeviceInfo[]>(manager.inputs);
   const [outputs, setOutputs] = useState<MidiDeviceInfo[]>(manager.outputs);
-  const [selectedInputId, setSelectedInputId] = useState<string | null>(
-    manager.selectedInputId,
-  );
+  const [portInputIds, setPortInputIds] = useState(manager.portInputIds);
   const [selectedOutputId, setSelectedOutputId] = useState<string | null>(
     manager.selectedOutputId,
   );
@@ -89,7 +88,7 @@ export function useMidi(monitorInput = true): UseMidiResult {
       setInitialized(m.initialized);
       setInputs([...m.inputs]);
       setOutputs([...m.outputs]);
-      setSelectedInputId(m.selectedInputId);
+      setPortInputIds(m.portInputIds);
       setSelectedOutputId(m.selectedOutputId);
       setPortOutputIds(m.portOutputIds);
       setMidiThruEnabled(m.midiThruEnabled);
@@ -111,9 +110,8 @@ export function useMidi(monitorInput = true): UseMidiResult {
   }, [manager, monitorInput]);
 
   const selectInput = useCallback(
-    (id: string | null) => {
-      manager.selectInput(id);
-      setSelectedInputId(id);
+    (id: string | null, port = 0) => {
+      manager.selectInput(id, port);
     },
     [manager],
   );
@@ -159,7 +157,7 @@ export function useMidi(monitorInput = true): UseMidiResult {
       setInitialized(true);
       setInputs([...manager.inputs]);
       setOutputs([...manager.outputs]);
-      setSelectedInputId(manager.selectedInputId);
+      setPortInputIds(manager.portInputIds);
       setSelectedOutputId(manager.selectedOutputId);
     }
     return ok;
@@ -170,7 +168,8 @@ export function useMidi(monitorInput = true): UseMidiResult {
     initialized,
     inputs,
     outputs,
-    selectedInputId,
+    selectedInputId: portInputIds[0],
+    portInputIds,
     selectedOutputId,
     portOutputIds,
     selectInput,

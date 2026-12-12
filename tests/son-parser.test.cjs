@@ -121,3 +121,28 @@ test("step input cursor follows key-up and rests in view ticks at both file reso
     assert.deepEqual(doc.patternTracks(1)[0].events.map(e => e.tick), [768, 931, 1152, 1315]);
   }
 });
+
+test("ST and both Unitor inputs use their own recording and Thru filters", async t => {
+  const doc = await newSonDocument();
+  t.after(() => doc.close());
+  doc.createTrack(1, 0);
+  const input = doc.inputHandling();
+  input.ports[0].filterMask = 2; // notes
+  input.ports[1].filterMask = 8; // controller
+  input.ports[2].filterMask = 16; // program
+  assert.ok(doc.setInputHandling({ ...input, sysexThru: true, thruModeByte: 255 }));
+  const messages = [[0x90, 65, 96], [0xb0, 7, 95], [0xc0, 17]];
+  doc.recordStart("overdub", 1, 0);
+  for (let port = 0; port < 3; port++) {
+    for (const [i, bytes] of messages.entries()) {
+      const expected = port !== i;
+      const result = doc.thruProcessMidi(1, 0, port, bytes);
+      assert.equal(result.recordable, expected);
+      assert.equal(result.thru.length, Number(expected));
+      const actual = doc.recordIngestMidi(port, 12 * port + i, bytes);
+      assert.deepEqual(actual, result);
+    }
+    doc.recordIngestMidi(port, 12 * port + 6, [0x80,65,0]);
+  }
+  assert.equal(doc.recordCommit().eventsWritten, 8);
+});

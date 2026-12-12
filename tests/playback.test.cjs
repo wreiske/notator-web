@@ -284,3 +284,20 @@ test("a MIDI click mapped to the internal synth still plays once", async t => {
   await engine.start();
   assert.deepEqual(clicks, [0]);
 });
+
+test("the armed Slot 1 recorder receives the logical input number and exact MIDI bytes", async t => {
+  const {engine} = setup(t, [[track([])]], 768);
+  const events = [];
+  engine.setRecordingBackend({
+    start(){}, punchIn(){}, punchOut(){}, cancel(){}, commit(){ return events.length; },
+    ingestMidi(tick, bytes, port) { events.push({tick,bytes,port}); },
+  });
+  engine.setRecordArmed(true);
+  await engine.start();
+  engine.recordIncomingMidi([0x92,48,94],2);
+  engine.recordIncomingMidi([0x82,48,28],2);
+  engine.recordIncomingMidi([0xb1,64,127],1);
+  assert.deepEqual(events, [
+    {tick:0,bytes:[0x92,48,94],port:2},{tick:0,bytes:[0x82,48,28],port:2},{tick:0,bytes:[0xb1,64,127],port:1}
+  ]);
+});

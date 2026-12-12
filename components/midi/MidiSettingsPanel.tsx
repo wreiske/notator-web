@@ -9,6 +9,7 @@ import { useEffect, useState, useCallback } from "react";
 import type { UseMidiResult } from "@/lib/midi/use-midi";
 import {
   getMidiManager,
+  NOTATOR_INPUT_LABELS,
   NOTATOR_PORT_LABELS,
   PORT_OUTPUT_SYNTH,
 } from "@/lib/midi/midi-manager";
@@ -54,14 +55,6 @@ export function MidiSettingsPanel({ midi, onClose }: MidiSettingsPanelProps) {
     (e: React.ChangeEvent<HTMLSelectElement>) => {
       const value = e.target.value;
       midi.selectOutput(value === "" ? null : value);
-    },
-    [midi],
-  );
-
-  const handleInputChange = useCallback(
-    (e: React.ChangeEvent<HTMLSelectElement>) => {
-      const value = e.target.value;
-      midi.selectInput(value === "" ? null : value);
     },
     [midi],
   );
@@ -161,14 +154,14 @@ export function MidiSettingsPanel({ midi, onClose }: MidiSettingsPanelProps) {
                   htmlFor="midi-input-select"
                   className="text-[11px] font-bold uppercase tracking-wider text-notator-text-muted"
                 >
-                  Input Device
+                  MIDI inputs
                 </label>
                 <div className="flex items-center gap-1.5">
                   <div
                     className={`h-1.5 w-1.5 rounded-full transition-colors ${
                       inputActivity
                         ? "bg-notator-accent"
-                        : midi.selectedInputId
+                        : midi.portInputIds.some(Boolean)
                           ? "bg-notator-accent/40"
                           : "bg-notator-text-dim/30"
                     }`}
@@ -176,24 +169,60 @@ export function MidiSettingsPanel({ midi, onClose }: MidiSettingsPanelProps) {
                   <span className="text-[10px] text-notator-text-dim">IN</span>
                 </div>
               </div>
-              <select
-                value={midi.selectedInputId ?? ""}
-                onChange={handleInputChange}
-                className="w-full rounded border border-notator-border bg-notator-bg px-2 py-1.5 text-xs text-notator-text"
-                id="midi-input-select"
-              >
-                <option value="">None</option>
-                {midi.inputs.map((device) => (
-                  <option
-                    key={device.id}
-                    value={device.id}
-                    disabled={device.state !== "connected"}
-                  >
-                    {device.name}
-                    {device.state !== "connected" ? " (disconnected)" : ""}
-                  </option>
-                ))}
-              </select>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                {NOTATOR_INPUT_LABELS.map((name, index) => {
+                  const id = midi.portInputIds[index];
+                  return (
+                    <label
+                      key={name}
+                      className="flex min-w-0 flex-col gap-1 text-[11px] text-notator-text-muted"
+                    >
+                      {name}
+                      <select
+                        value={id ?? ""}
+                        onChange={(e) =>
+                          midi.selectInput(e.target.value || null, index)
+                        }
+                        className="min-w-0 rounded border border-notator-border bg-notator-bg px-2 py-1.5 text-xs text-notator-text"
+                        id={
+                          index
+                            ? `midi-input-select-${index}`
+                            : "midi-input-select"
+                        }
+                      >
+                        <option value="">None</option>
+                        {id &&
+                          !midi.inputs.some((device) => device.id === id) && (
+                            <option value={id} disabled>
+                              Disconnected
+                            </option>
+                          )}
+                        {midi.inputs.map((device) => {
+                          const assigned = midi.portInputIds.indexOf(device.id);
+                          return (
+                            <option
+                              key={device.id}
+                              value={device.id}
+                              disabled={device.state !== "connected"}
+                            >
+                              {device.name}
+                              {device.state !== "connected"
+                                ? " (disconnected)"
+                                : assigned >= 0 && assigned !== index
+                                  ? ` (move from ${NOTATOR_INPUT_LABELS[assigned]})`
+                                  : ""}
+                            </option>
+                          );
+                        })}
+                      </select>
+                    </label>
+                  );
+                })}
+              </div>
+              <p className="mt-2 text-[11px] text-notator-text-muted">
+                Use ST for external clock and byte-count replies. All three
+                inputs follow the song’s input filters.
+              </p>
             </div>
 
             <div className="border-b border-notator-border px-4 py-3">
@@ -207,10 +236,7 @@ export function MidiSettingsPanel({ midi, onClose }: MidiSettingsPanelProps) {
               </div>
               <div className="grid grid-cols-1 gap-x-4 gap-y-2.5 sm:grid-cols-2">
                 {NOTATOR_PORT_LABELS.map((label, portIdx) => (
-                  <div
-                    key={label}
-                    className="flex min-w-0 flex-col gap-1"
-                  >
+                  <div key={label} className="flex min-w-0 flex-col gap-1">
                     <label
                       htmlFor={`midi-port-select-${portIdx}`}
                       className="text-[11px] text-notator-text-muted"

@@ -554,10 +554,10 @@ function PlayerContent() {
         }
         doc.recordStart(mode, target.pattern, target.track, false, 0);
       },
-      ingestMidi: (viewTick, bytes) => {
+      ingestMidi: (viewTick, bytes, port = 0) => {
         const doc = docRef.current;
         if (!doc) return;
-        doc.recordIngestMidi(0, viewTick, bytes);
+        doc.recordIngestMidi(port, viewTick, bytes);
       },
       punchIn: (viewTick) => {
         docRef.current?.recordPunchIn(viewTick);
@@ -1455,11 +1455,11 @@ function PlayerContent() {
         status === 0xfb ||
         status === 0xfc
       ) {
-        engine.onExternalMidiRealtime(status, msg.timestamp);
+        if (!msg.port) engine.onExternalMidiRealtime(status, msg.timestamp);
         return;
       }
       if (status === 0xf2 && msg.data.length >= 3) {
-        engine.onExternalMidiSpp((msg.data[2] << 7) | msg.data[1]);
+        if (!msg.port) engine.onExternalMidiSpp((msg.data[2] << 7) | msg.data[1]);
         return;
       }
 
@@ -1505,7 +1505,7 @@ function PlayerContent() {
           const res = doc.thruProcessMidi(
             target.pattern,
             target.track,
-            0,
+            msg.port ?? 0,
             msg.data,
             0,
           );
@@ -1544,7 +1544,7 @@ function PlayerContent() {
 
       // 5. Real-Time Slot-1 Recording (ALL MIDI messages: Notes, CC, PB, PC, AT, SysEx)
       if (engine.isRecordingActive()) {
-        engine.recordIncomingMidi(msg.data);
+        engine.recordIncomingMidi(msg.data, msg.port);
       }
     };
     manager.on("midiMessage", handleMidiIn);

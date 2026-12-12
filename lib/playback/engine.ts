@@ -86,7 +86,7 @@ export interface RecordingBackend {
     mode: "fresh" | "overdub" | "punch" | "tempo",
     patternIndex: number,
   ) => void;
-  ingestMidi: (viewTick: number, bytes: number[]) => void;
+  ingestMidi: (viewTick: number, bytes: number[], inputPort?: number) => void;
   punchIn: (viewTick: number) => void;
   punchOut: (viewTick: number) => void;
   cycleWrap: () => void;
@@ -921,11 +921,11 @@ export class PlaybackEngine {
   }
 
   /** Feed any raw incoming MIDI bytes (Notes, CC, PB, PC, AT, SysEx) into Rust Slot-1 recorder */
-  recordIncomingMidi(bytes: number[]): void {
+  recordIncomingMidi(bytes: number[], inputPort = 0): void {
     if (!this.isRecordingActive() || bytes.length === 0) return;
     const tick = Math.max(0, this.getPatternTick());
     if (this.recordingBackend && this.backendSessionOpen) {
-      this.recordingBackend.ingestMidi(tick, bytes);
+      this.recordingBackend.ingestMidi(tick, bytes, inputPort);
       return;
     }
     const status = bytes[0];

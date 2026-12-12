@@ -33,6 +33,8 @@ export interface MidiInputMessage {
   channel: number;
   data: number[];
   timestamp: number;
+  /** 0 = ST In 1, 1 = Unitor In 2, 2 = Unitor In 3. */
+  port?: number;
   // Typed fields (populated based on message type)
   note?: number;
   velocity?: number;
@@ -43,15 +45,13 @@ export interface MidiInputMessage {
 }
 
 type MidiEventType =
-  | "deviceChange"
-  | "midiMessage"
-  | "inputActivity"
-  | "outputActivity";
+  "deviceChange" | "midiMessage" | "inputActivity" | "outputActivity" | "panic";
 type MidiEventCallback = (...args: unknown[]) => void;
 
 // ─── LocalStorage Keys ────────────────────────────────────────────────
 
 const LS_SELECTED_INPUT = "notator_midi_input_id";
+const LS_PORT_INPUTS = "notator_midi_port_inputs";
 const LS_SELECTED_OUTPUT = "notator_midi_output_id";
 const LS_PORT_OUTPUTS = "notator_midi_port_outputs";
 const LS_MIDI_THRU = "notator_midi_thru";
@@ -59,6 +59,11 @@ const LS_SYSEX = "notator_midi_sysex";
 
 /** Special port output ID forcing a port to the built-in GM Synth */
 export const PORT_OUTPUT_SYNTH = "__synth__";
+export const NOTATOR_INPUT_LABELS = [
+  "ST In 1",
+  "Unitor In 2",
+  "Unitor In 3",
+] as const;
 export const NOTATOR_PORT_LABELS = [
   "A (Internal)",
   "B (Export 1)",
@@ -74,7 +79,7 @@ export class MidiManager {
   private access: MIDIAccess | null = null;
   private _inputs: MidiDeviceInfo[] = [];
   private _outputs: MidiDeviceInfo[] = [];
-  private _selectedInputId: string | null = null;
+  private _portInputIds: (string | null)[] = [null, null, null];
   private _selectedOutputId: string | null = null;
   /** Per-port (0..5 = Ports A..F) output overrides: null = follow default, PORT_OUTPUT_SYNTH = built-in synth, else Web MIDI output ID */
   private _portOutputIds: (string | null)[] = [
@@ -89,8 +94,8 @@ export class MidiManager {
   private _sysexEnabled: boolean = false;
   private _initialized: boolean = false;
 
-  // Active MIDI input listener
-  private activeInputPort: MIDIInput | null = null;
+  private activeInputs = new Map<number, MIDIInput>();
+  private consumeInput?: (message: MidiInputMessage) => boolean;
 
   // Event listeners
   private listeners: Map<MidiEventType, Set<MidiEventCallback>> = new Map();
@@ -101,7 +106,21 @@ export class MidiManager {
       typeof window !== "undefined" &&
       typeof window.localStorage?.getItem === "function"
     ) {
-      this._selectedInputId = window.localStorage.getItem(LS_SELECTED_INPUT);
+      this._portInputIds[0] = window.localStorage.getItem(LS_SELECTED_INPUT);
+      try {
+        const saved = JSON.parse(
+          window.localStorage.getItem(LS_PORT_INPUTS) ?? "null",
+        );
+        if (Array.isArray(saved) && saved.length === 3) {
+          this._portInputIds = saved.map((id, port) =>
+            typeof id === "string" && id && saved.indexOf(id) === port
+              ? id
+              : null,
+          );
+        }
+      } catch {
+        // Keep the previous single-input preference.
+      }
       this._selectedOutputId = window.localStorage.getItem(LS_SELECTED_OUTPUT);
       try {
         const rawPorts = window.localStorage.getItem(LS_PORT_OUTPUTS);
@@ -143,41 +162,37 @@ export class MidiManager {
     if (!this.supported) return false;
 
     try {
-      this.access = await navigator.requestMIDIAccess({
-        sysex: this._sysexEnabled,
-      });
-
-      // Initial device scan
+      let access: MIDIAccess;
+      try {
+        access = await navigator.requestMIDIAccess({
+          sysex: this._sysexEnabled,
+        });
+      } catch (error) {
+        if (!this._sysexEnabled) throw error;
+        // Declining the extra permission must leave ordinary MIDI usable.
+        this._sysexEnabled = false;
+        this.persistSysex();
+        access = await navigator.requestMIDIAccess({ sysex: false });
+      }
+      if (this.access) this.access.onstatechange = null;
+      this.detachInputs();
+      this.access = access;
+      if (this._sysexEnabled && !access.sysexEnabled) {
+        this._sysexEnabled = false;
+        this.persistSysex();
+      }
       this.refreshDevices();
-
-      // Listen for hot-plug events
-      this.access.onstatechange = () => {
+      this.syncInputs();
+      access.onstatechange = () => {
         this.refreshDevices();
+        this.syncInputs();
         this.emit("deviceChange");
       };
 
-      // Restore selected input listener
-      if (this._selectedInputId) {
-        this.attachInputListener(this._selectedInputId);
-      }
-
-      // Auto-select first available MIDI output if no persisted selection.
-      // This prefers hardware/system GM synth (e.g. macOS DLS Synth) over
-      // the built-in WebAudioFont, which generally sounds better.
-      if (!this._selectedOutputId && this._outputs.length > 0) {
-        const firstConnected = this._outputs.find(
-          (d) => d.state === "connected",
-        );
-        if (firstConnected) {
-          this._selectedOutputId = firstConnected.id;
-          this.persistSelection();
-          console.log(
-            `[MidiManager] Auto-selected MIDI output: ${firstConnected.name}`,
-          );
-        }
-      }
-
+      // Leave the built-in synth selected until the musician chooses a
+      // destination. Never auto-send a song's setup to a newly found device.
       this._initialized = true;
+      this.emit("deviceChange");
       return true;
     } catch (err) {
       console.warn("[MidiManager] MIDI access denied:", err);
@@ -232,7 +247,11 @@ export class MidiManager {
   // ─── Device Selection ─────────────────────────────────────────────
 
   get selectedInputId(): string | null {
-    return this._selectedInputId;
+    return this._portInputIds[0];
+  }
+
+  get portInputIds(): (string | null)[] {
+    return [...this._portInputIds];
   }
 
   get selectedOutputId(): string | null {
@@ -252,20 +271,27 @@ export class MidiManager {
     this.emit("deviceChange");
   }
 
-  /** Select a MIDI input device (null = none) */
-  selectInput(id: string | null): void {
-    // Detach old listener
-    this.detachInputListener();
-
-    this._selectedInputId = id;
-    this.persistSelection();
-
-    // Attach new listener
+  /** Assign each physical device to exactly one Notator input. */
+  selectInput(id: string | null, port = 0): void {
+    if (!Number.isInteger(port) || port < 0 || port > 2) return;
     if (id) {
-      this.attachInputListener(id);
+      const previous = this._portInputIds.indexOf(id);
+      if (previous >= 0) this._portInputIds[previous] = null;
     }
-
+    this._portInputIds[port] = id;
+    this.persistSelection();
+    this.syncInputs();
     this.emit("deviceChange");
+  }
+
+  /** Intercept device replies before recording and Thru. */
+  setInputConsumer(
+    consume: (message: MidiInputMessage) => boolean,
+  ): () => void {
+    this.consumeInput = consume;
+    return () => {
+      if (this.consumeInput === consume) this.consumeInput = undefined;
+    };
   }
 
   /** Select a MIDI output device (null = use built-in synth) */
@@ -303,14 +329,19 @@ export class MidiManager {
   }
 
   /** Build a PlaybackEngine-compatible MidiOutput for Notator Port A..F (0..5) */
-  getMidiOutputForPort(portIndex: number): import("./web-midi").MidiOutput | null {
+  getMidiOutputForPort(
+    portIndex: number,
+  ): import("./web-midi").MidiOutput | null {
     return this.wrapOutput(this.getOutputForPort(portIndex));
   }
 
-  private wrapOutput(port: MIDIOutput | null): import("./web-midi").MidiOutput | null {
+  private wrapOutput(
+    port: MIDIOutput | null,
+  ): import("./web-midi").MidiOutput | null {
     if (!port) return null;
     return {
       name: port.name || "MIDI Output",
+      sysexEnabled: this.sysexEnabled,
       id: port.id,
       clear: () => clearPending(port),
       send: (data: number[], timestamp?: number) => {
@@ -332,7 +363,12 @@ export class MidiManager {
       portIndex !== undefined
         ? this.getOutputForPort(portIndex)
         : this.getSelectedOutput();
-    if (!output || bytes.length === 0) return false;
+    if (
+      !output ||
+      bytes.length === 0 ||
+      (!this.sysexEnabled && bytes.includes(0xf0))
+    )
+      return false;
     try {
       output.send(bytes, timestamp);
       this.emit("outputActivity");
@@ -362,7 +398,11 @@ export class MidiManager {
 
   sendSpp(midiBeats16th: number, timestamp?: number, port = 0): void {
     const clamped = Math.max(0, Math.min(16383, Math.floor(midiBeats16th)));
-    this.sendRaw([0xf2, clamped & 0x7f, (clamped >> 7) & 0x7f], port, timestamp);
+    this.sendRaw(
+      [0xf2, clamped & 0x7f, (clamped >> 7) & 0x7f],
+      port,
+      timestamp,
+    );
   }
 
   private persistSelection(): void {
@@ -371,21 +411,16 @@ export class MidiManager {
       typeof window.localStorage?.setItem !== "function"
     )
       return;
-    if (this._selectedInputId) {
-      localStorage.setItem(LS_SELECTED_INPUT, this._selectedInputId);
-    } else {
-      localStorage.removeItem(LS_SELECTED_INPUT);
-    }
-    if (this._selectedOutputId) {
-      localStorage.setItem(LS_SELECTED_OUTPUT, this._selectedOutputId);
-    } else {
-      localStorage.removeItem(LS_SELECTED_OUTPUT);
-    }
     try {
-      localStorage.setItem(
-        LS_PORT_OUTPUTS,
-        JSON.stringify(this._portOutputIds),
-      );
+      const store = window.localStorage;
+      if (this.selectedInputId)
+        store.setItem(LS_SELECTED_INPUT, this.selectedInputId);
+      else store.removeItem(LS_SELECTED_INPUT);
+      if (this._selectedOutputId)
+        store.setItem(LS_SELECTED_OUTPUT, this._selectedOutputId);
+      else store.removeItem(LS_SELECTED_OUTPUT);
+      store.setItem(LS_PORT_INPUTS, JSON.stringify(this._portInputIds));
+      store.setItem(LS_PORT_OUTPUTS, JSON.stringify(this._portOutputIds));
     } catch {
       // Ignore quota errors
     }
@@ -393,39 +428,42 @@ export class MidiManager {
 
   // ─── MIDI Input ───────────────────────────────────────────────────
 
-  private attachInputListener(inputId: string): void {
-    if (!this.access) return;
-    const port = this.access.inputs.get(inputId);
-    if (!port) return;
-
-    this.activeInputPort = port;
-    port.onmidimessage = ((event: Event) => {
-      const midiEvent = event as MIDIMessageEvent;
-      if (!midiEvent.data || midiEvent.data.length === 0) return;
-
-      this.emit("inputActivity");
-
-      const msg = this.parseMessage(midiEvent.data, midiEvent.timeStamp);
-
-      // Emit parsed message
-      this.emit("midiMessage", msg);
-
-      // MIDI Thru: forward raw data to output
-      if (this._midiThruEnabled) {
-        const output = this.getSelectedOutput();
-        if (output) {
-          output.send(Array.from(midiEvent.data));
-          this.emit("outputActivity");
-        }
+  private syncInputs(): void {
+    // Remove stale handlers before assigning any moved or reconnected port.
+    for (const [index, input] of this.activeInputs) {
+      const id = this._portInputIds[index];
+      if (
+        !id ||
+        this.access?.inputs.get(id) !== input ||
+        input.state !== "connected"
+      ) {
+        input.onmidimessage = null;
+        this.activeInputs.delete(index);
       }
-    }) as EventListener;
+    }
+    this._portInputIds.forEach((id, index) => {
+      if (!id || this.activeInputs.has(index)) return;
+      const port = this.access?.inputs.get(id);
+      if (!port || port.state !== "connected") return;
+      this.activeInputs.set(index, port);
+      port.onmidimessage = (event) => {
+        if (!event.data?.length || this.activeInputs.get(index) !== port)
+          return;
+        this.emit("inputActivity");
+        const msg = this.parseMessage(event.data, event.timeStamp);
+        msg.port = index;
+        if (this.consumeInput?.(msg)) return;
+        this.emit("midiMessage", msg);
+        // Clock, transport and position are handled by the sync engine.
+        if (this._midiThruEnabled && msg.data[0] <= 0xf0)
+          this.sendRaw(msg.data);
+      };
+    });
   }
 
-  private detachInputListener(): void {
-    if (this.activeInputPort) {
-      this.activeInputPort.onmidimessage = null;
-      this.activeInputPort = null;
-    }
+  private detachInputs(): void {
+    for (const input of this.activeInputs.values()) input.onmidimessage = null;
+    this.activeInputs.clear();
   }
 
   /** Parse raw MIDI bytes into a typed MidiInputMessage */
@@ -549,19 +587,21 @@ export class MidiManager {
    */
   async toggleSysex(): Promise<void> {
     this._sysexEnabled = !this._sysexEnabled;
-    if (
-      typeof window !== "undefined" &&
-      typeof window.localStorage?.setItem === "function"
-    ) {
-      window.localStorage.setItem(LS_SYSEX, String(this._sysexEnabled));
+    this._initialized = false;
+    if (!(await this.init())) {
+      this._sysexEnabled = false;
+      this._initialized = !!this.access;
     }
+    this.persistSysex();
+    this.emit("deviceChange");
+  }
 
-    // Re-request access with updated sysex flag
-    if (this._initialized) {
-      this._initialized = false;
-      this.detachInputListener();
-      this.access = null;
-      await this.init();
+  private persistSysex(): void {
+    try {
+      if (typeof window !== "undefined")
+        window.localStorage?.setItem(LS_SYSEX, String(this._sysexEnabled));
+    } catch {
+      // Permission still applies to this session.
     }
   }
 
@@ -569,6 +609,7 @@ export class MidiManager {
 
   /** Send All Notes Off on all 16 channels to all active configured outputs */
   panic(): void {
+    this.emit("panic");
     const outputs = this.getDistinctActiveOutputs();
     for (const output of outputs) {
       clearPending(output);
@@ -610,10 +651,12 @@ export class MidiManager {
   // ─── Cleanup ──────────────────────────────────────────────────────
 
   destroy(): void {
-    this.detachInputListener();
+    this.detachInputs();
+    this.consumeInput = undefined;
     if (this.access) {
       this.access.onstatechange = null;
     }
+    this.access = null;
     this.listeners.clear();
     this._initialized = false;
   }
