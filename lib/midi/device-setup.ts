@@ -1,5 +1,6 @@
 import type { SongData, SysExEvent, TrackEvent } from "@/lib/son-parser/types";
 import { hrLibraries, hrSlot, type Hr16Library } from "./hr16";
+import { k1Libraries, type K1Library } from "./kawai-k1";
 import { M1, m1Libraries, type M1Library } from "./korg-m1";
 import { universalVolume, type RoutedProfile } from "./device-profile";
 import { decodeDumps, GS, HR16, K1, k1Slot, U20, type DevicePart } from "./device-dumps";
@@ -31,6 +32,7 @@ export type DeviceChannel = {
 
 export type DeviceSetup = {
   m1?: M1Library[];
+  k1?: K1Library[];
   hr16?: Hr16Library[];
   channels: DeviceChannel[];
   devices: DeviceEvidence[];
@@ -130,6 +132,7 @@ export function analyzeDeviceSetup(song: SongData): DeviceSetup {
     if (ch.confidence !== "high") ch.confidence = muted ? "medium" : (voice.confidence ?? "medium");
   }
 
+  const k1 = k1Libraries(song.kawaiK1);
   const seen = new Set<number>();
   // The opening SETUP is often stored in a higher-numbered pattern.
   const rows = new Map<number, { order: number; name: string }>();
@@ -202,9 +205,17 @@ export function analyzeDeviceSetup(song: SongData): DeviceSetup {
       const location = filtered ? `${origin} (filtered)` : origin;
       for (const dump of decodeDumps(packets, warn)) {
         const device = record(dump.name, "sysex", `${location} · ${dump.detail}`);
+        // A stored K1 Multi can describe a different slot than the one
+        // actually selected. Only its selected sections are actionable.
+        if (dump.name === K1 && k1.some(b => b.port === port && b.parts.length)) continue;
         for (const voice of dump.parts) part(device, voice, port, location, "sysex", muted || filtered);
       }
     }
+  }
+  for (const message of song.kawaiK1?.warnings ?? []) warn(message);
+  const kawai = devices.get(K1);
+  if (kawai) {
+    for (const b of k1) for (const v of b.parts) part(kawai, v, b.port, K1, "sysex", false);
   }
   const hr16 = hrLibraries(song.hr16);
   for (const message of song.hr16?.warnings ?? []) warn(message);
@@ -232,7 +243,7 @@ export function analyzeDeviceSetup(song: SongData): DeviceSetup {
     if (!ch.drum && ch.program === null) return;
     // A static GM override must not flatten patch changes or merge devices.
     if (conflicts.has(channel) || ports[channel].size > 1 || ch.devices.length > 1 ||
-        (!ch.profile?.m1 && !ch.drum && ch.programs.some(value => value !== ch.program))) {
+        (!ch.profile?.m1 && !ch.profile?.layers && !ch.drum && ch.programs.some(value => value !== ch.program))) {
       ch.program = null;
       ch.drum = false;
       ch.confidence = "low";
@@ -244,5 +255,5 @@ export function analyzeDeviceSetup(song: SongData): DeviceSetup {
   for (const device of list) device.channels.sort((a, b) => a - b);
   list.sort((a, b) => (a.channels[0] ?? 16) - (b.channels[0] ?? 16));
   return { channels, devices: list, sysexCount, masterVolumes, programCount, warnings,
-    ...(hr16.length ? { hr16 } : {}), ...(m1.length ? { m1 } : {}) };
+    ...(k1.length ? { k1 } : {}), ...(hr16.length ? { hr16 } : {}), ...(m1.length ? { m1 } : {}) };
 }

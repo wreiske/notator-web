@@ -178,6 +178,7 @@ export interface ArrangementEntry {
 export interface SongData {
   humanTouchSync?: boolean;
   hr16?: import("../midi/hr16").Hr16Setup;
+  kawaiK1?: import("../midi/kawai-k1").K1Setup;
   korgM1?: import("../midi/korg-m1").M1Setup;
   /** Tracks of the active pattern */
   tracks: Track[];

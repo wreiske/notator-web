@@ -54,7 +54,7 @@ pub(crate) fn inspect<T>(
     song: &SongData,
     matches: impl Fn(&[u8]) -> bool,
     decode: impl Fn(&[u8]) -> Result<Packet<T>, &'static str>,
-    max_bytes: usize,
+    (max_bytes, max_banks): (usize, usize),
     bank_limit: &'static str,
     event_limit: &'static str,
     timeline_limit: &'static str,
@@ -112,7 +112,7 @@ pub(crate) fn inspect<T>(
                 }
                 TrackEvent::SysEx(p) if accepts(ev) => {
                     size += p.data.len();
-                    if size > max_bytes || result.banks.len() >= 32 {
+                    if size > max_bytes || result.banks.len() >= max_banks {
                         result.warnings.push(bank_limit);
                         return Some(result);
                     }

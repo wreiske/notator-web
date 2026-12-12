@@ -297,7 +297,7 @@ pub fn inspect(song: &SongData) -> Option<Setup> {
             }
             _ => Ok(Packet::Ignore),
         },
-        2 * 1024 * 1024,
+        (2 * 1024 * 1024, 32),
         "Korg M1 bank inspection limit reached",
         "Korg M1 event inspection limit reached",
         "Looped or long setup. Check the M1 selection manually.",

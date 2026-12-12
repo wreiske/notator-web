@@ -15,7 +15,28 @@ export interface DrumTrigger {
   chorus?: number;
 }
 
+/** One local instrument layer. Key and velocity limits include both ends.
+ * Original note numbers and release ownership always stay on the source. */
+export interface VoiceLayer {
+  name: string;
+  gm: number;
+  low: number;
+  high: number;
+  minVelocity: number;
+  maxVelocity: number;
+  level: number;
+  pan: number;
+  shift: number;
+  cents: number;
+  fixed?: number;
+  drumKey?: number;
+  poly?: number;
+}
+
 export interface PartProfile {
+  /** Fixed split or layered patch on this port, browser synth only. */
+  layers?: VoiceLayer[];
+  device?: string;
   /** Local patch bank. The original MIDI channel and program bytes stay intact. */
   m1?: import("./korg-m1").M1Player;
   name: string;

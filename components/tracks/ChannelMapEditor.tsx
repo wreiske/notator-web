@@ -3,6 +3,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { SongData } from "@/lib/son-parser/types";
 import { GM_INSTRUMENTS, GM_FAMILIES } from "@/lib/midi/gm-instruments";
+import { K1BankPanel, CompanionBank } from "./K1BankPanel";
+import type { RoutedProfile } from "@/lib/midi/device-profile";
 import { DeviceSetupPanel } from "./DeviceSetupPanel";
 import { analyzeDeviceSetup } from "@/lib/midi/device-setup";
 import { suggestChannelMap } from "@/lib/midi/auto-map";
@@ -14,10 +16,12 @@ import {
 import {
   autoMap,
   GM_KIT,
+  localDevice,
   localVoice,
   mappedChannels,
   routeChannels,
   setSound,
+  stageLocalParts,
   songMap,
   type ChannelMap,
 } from "@/lib/midi/channel-map";
@@ -88,6 +92,7 @@ export function ChannelMapEditor({
         all ||
         suggestions[ch].used ||
         overrides.has(ch) ||
+        !!localVoice(map, ch) ||
         suggestions[ch].hasProgramChange,
     );
   const matches = mappedChannels(map).length - manual.size;
@@ -107,11 +112,12 @@ export function ChannelMapEditor({
 
   // Audition in a separate browser synth, never on a connected device or
   // the live song's channel. Discard a late decode after a new selection.
-  async function listen(ch: number) {
+  async function listen(ch: number, choice?: RoutedProfile) {
     const id = ++previewId.current;
     setLoading(ch);
     setError("");
     const synth = (preview.current ??= new SynthFallback());
+    const profile = choice ?? (map.useProfiles ? map.profiles.find(p => p.channel === ch) : undefined);
     const local = localVoice(map, ch);
     const kit = local?.drum ?? drums.has(ch);
     const program = local?.gm ?? config.programs[ch];
@@ -121,6 +127,29 @@ export function ChannelMapEditor({
       synth.panic();
       await synth.init();
       if (id !== previewId.current) return;
+      synth.setProfiles([]);
+      if (profile?.layers?.length) {
+        const layers = profile.layers;
+        await synth.preloadForSong(
+          layers.filter(l => l.drumKey === undefined).map(l => l.gm),
+          layers.flatMap(l => l.drumKey === undefined ? [] : [l.drumKey]),
+        );
+        if (id !== previewId.current) return;
+        synth.setProfiles([{ ...profile, channel: 0, port: 0 }]);
+        const now = synth.getAudioContext()!.currentTime;
+        const played = new Set<string>();
+        for (const layer of layers) {
+          const note = Math.max(layer.low, Math.min(layer.high, 60));
+          const velocity = Math.max(layer.minVelocity, Math.min(layer.maxVelocity, 94));
+          const key = note + "/" + velocity;
+          if (played.has(key)) continue;
+          const start = now + 0.03 + played.size * 0.36;
+          played.add(key);
+          synth.noteOn(0, note, velocity, start);
+          synth.noteOff(0, note, start + 0.31);
+        }
+        return;
+      }
       await synth.preloadForSong(kit ? [] : [program], kit ? notes : []);
       if (id !== previewId.current) return;
       const channel = kit ? GM_KIT : 0;
@@ -145,6 +174,11 @@ export function ChannelMapEditor({
     setError("");
     setDraft(next);
   }
+
+  const bankActions = {
+    listen: (p: RoutedProfile) => void listen(p.channel, p),
+    stage: (parts: RoutedProfile[]) => update(stageLocalParts(map, parts, original)),
+  };
 
   function mix(ch: number, key: "volumes" | "pans", value: number) {
     const values = [...config[key]];
@@ -260,7 +294,12 @@ export function ChannelMapEditor({
           </span>
         </label>
       )}
-      <DeviceSetupPanel setup={setup} exportHr16={exportHr16} />
+      <DeviceSetupPanel setup={setup} exportHr16={exportHr16}>
+        {setup.k1?.map((library, i) => (
+          <K1BankPanel key={i} library={library} {...bankActions} />
+        ))}
+      </DeviceSetupPanel>
+      <CompanionBank setup={setup} {...bankActions} />
       <div role="group" aria-label="MIDI channel assignments">
         <div className="map-grid map-heading" aria-hidden="true">
           <span>CH</span>
@@ -291,7 +330,7 @@ export function ChannelMapEditor({
             ? "Standard Kit"
             : GM_INSTRUMENTS[config.programs[ch]]);
           const mutedHint = pinned && !manual.has(ch) && s.fromMuted;
-          const state = local ? "M1 · " + local.name : pinned
+          const state = local ? localDevice(map, ch) + " · " + local.name : pinned
             ? manual.has(ch)
               ? "Manual"
               : mutedHint

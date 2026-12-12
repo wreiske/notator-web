@@ -3309,7 +3309,7 @@ export class PlaybackEngine {
       for (let port = 0; port < 6; port++) {
         const lane = synthLane(ch, port);
         const profile = profiles.find(p => p.channel === ch && p.port === port);
-        if (!drumChannels.has(ch) && !profile?.m1 &&
+        if (!drumChannels.has(ch) && !profile?.m1 && !profile?.layers &&
             (!previous || overrides.has(ch) || previousOverrides.has(ch) || changed.has(lane))) {
           this.synth.programChange(lane, config.programs[ch] ?? 0);
         }

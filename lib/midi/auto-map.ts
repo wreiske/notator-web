@@ -312,7 +312,7 @@ export function suggestChannelMap(
 
     // Bank-aware local playback follows the raw PC sequence on its own
     // port. No channel remap or static program override is needed.
-    if (part.profile?.m1 && ports.has(part.profile.port)) {
+    if ((part.profile?.m1 || part.profile?.layers) && ports.has(part.profile.port)) {
       return { ...result, conflict: false, program: part.program, drum: part.drum,
         profile: part.profile, fromSetup: true, fromMuted: false };
     }

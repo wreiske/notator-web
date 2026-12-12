@@ -3,7 +3,7 @@
  * are seconds on the AudioContext clock, including controller changes.
  */
 
-import type { DrumTrigger, RoutedProfile } from "./device-profile";
+import type { DrumTrigger, RoutedProfile, VoiceLayer } from "./device-profile";
 
 // The internal player has a separate set of sixteen channels per Notator port.
 const PORTS = 6;
@@ -90,6 +90,16 @@ function channelPan(state: Channel): number {
   return Math.max(-1, Math.min(1, (state.pan - 64) / 63));
 }
 
+interface Attack {
+  ctx: AudioContext;
+  ch: number;
+  key: number;
+  t: number;
+  slot?: number;
+  velocity: number;
+  wheel: number;
+}
+
 interface Voice {
   source: AudioBufferSourceNode | OscillatorNode;
   gain: AudioParam;
@@ -99,6 +109,8 @@ interface Voice {
   /** Original pitch for releases and aftertouch, sounding pitch for choke groups. */
   note: number;
   sounding?: number;
+  layer?: VoiceLayer;
+  strike?: number;
   tuning?: number;
   group?: number;
   gate?: boolean;
@@ -119,6 +131,11 @@ export class SynthFallback {
     { when: 0, volume: 1 },
   ]);
   private profiles = new Map<number, RoutedProfile>();
+  private serial = 0;
+  // One release belongs to an entire key press, including every layer
+  // it started. Silent presses in velocity gaps still consume a release.
+  private strikes = Array.from({ length: 16 * PORTS }, () => new Map<number, number[]>());
+
   private pads = new Map<number, Map<number, DrumTrigger>>();
   private padPanners = new Map<number, StereoPannerNode>();
   private channelPanners: (StereoPannerNode | null)[] = [];
@@ -210,12 +227,22 @@ export class SynthFallback {
     const changed = new Set(this.profiles.keys());
     this.profiles.clear();
     this.pads.clear();
+    for (const ch of changed) {
+      if (!this.strikes[ch].size) continue;
+      this.strikes[ch].clear();
+      for (const voice of this.voices[ch]) {
+        if (voice.layer) this.releaseVoice(voice, this.time(), true);
+      }
+    }
     for (const panner of this.padPanners.values()) panner.disconnect?.();
     this.padPanners.clear();
     for (const profile of profiles) {
       const ch = synthLane(profile.channel, profile.port);
       this.profiles.set(ch, profile);
       changed.add(ch);
+      for (const layer of profile.layers ?? []) {
+        void this.loadPreset(layer.drumKey === undefined ? layer.gm : drumKey(layer.drumKey));
+      }
       if (profile.triggers)
         this.pads.set(
           ch,
@@ -257,7 +284,9 @@ export class SynthFallback {
   }
 
   isDrumLane(ch: number): boolean {
-    const bank = this.profiles.get(ch)?.m1;
+    const profile = this.profiles.get(ch);
+    if (profile?.layers) return false;
+    const bank = profile?.m1;
     return bank?.voices[bank.initial]?.drum ?? this.drumChannels.has(ch & 15);
   }
 
@@ -287,7 +316,7 @@ export class SynthFallback {
 
   programChange(channel: number, program: number, when?: number): void {
     const ch = lane(channel);
-    if (this.isDrumLane(ch)) return;
+    if (this.isDrumLane(ch) || this.profiles.get(ch)?.layers) return;
     const bank = this.profiles.get(ch)?.m1;
     const number = program & 0x7f;
     if (bank && (!bank.changes || !bank.voices[number])) return;
@@ -387,6 +416,7 @@ export class SynthFallback {
         break;
       case 120: // All sound off
       case 123: // All notes off
+        this.strikes[ch].clear();
         state.sustain = false;
         for (const voice of this.voices[ch]) {
           this.releaseVoice(voice, t, controller === 120);
@@ -483,8 +513,32 @@ export class SynthFallback {
     this.initPort(ch >> 4);
     const t = this.time(when);
     const channelState = this.channelAt(ch, t);
-    const drum = this.isDrumLane(ch);
     const profile = this.profiles.get(ch);
+    const attack: Attack = { ctx, ch, key, velocity, t, slot, wheel: channelState.bend };
+    if (profile?.layers) {
+      const strike = ++this.serial;
+      const owner = (slot ?? -1) * 128 + key;
+      const queue = this.strikes[ch].get(owner) ?? [];
+      if (queue.length >= 512) queue.shift();
+      queue.push(strike);
+      this.strikes[ch].set(owner, queue);
+      for (const layer of profile.layers) {
+        if (key < layer.low || key > layer.high || velocity < layer.minVelocity ||
+            velocity > layer.maxVelocity || layer.level <= 0) continue;
+        const nn = layer.drumKey ?? layer.fixed ?? (key + layer.shift);
+        if (nn < 0 || nn > 127) continue;
+        if (layer.poly) {
+          const sounding = [...this.voices[ch]].filter(v => v.layer === layer &&
+            v.state !== "released" && v.start <= t && v.end > t);
+          if (sounding.length >= layer.poly) this.releaseVoice(sounding[0], t);
+        }
+        const drum = layer.drumKey !== undefined;
+        this.startVoice(attack, nn, drum, drum ? drumKey(nn) : layer.gm, layer.cents,
+          undefined, layer, strike);
+      }
+      return;
+    }
+    const drum = this.isDrumLane(ch);
     const mix = profile?.mix;
     const bank = profile?.m1;
     const sound = bank?.voices[channelState.program] ?? (bank && bank.voices[bank.initial]);
@@ -494,6 +548,18 @@ export class SynthFallback {
     if (pad?.receive === false || pad?.level === 0 || (bank && drum && !pad)) return;
     const nn = drum ? (pad?.gm ?? key) : key + (mix?.shift ?? 0) + (sound?.shift ?? 0);
     if (nn < 0 || nn > 127) return;
+    const id = drum ? drumKey(nn) : (sound?.gm ?? channelState.program);
+    const tuning = bank ? bank.cents + Math.round(100 * (pad?.pitch ?? 0)) : 0;
+    this.startVoice(attack, nn, drum, id, tuning, pad);
+  }
+
+  private startVoice(
+    { ctx, ch, key, velocity, t, slot, wheel }: Attack,
+    nn: number, drum: boolean, id: number, tuning: number,
+    pad?: DrumTrigger, layer?: VoiceLayer, strike?: number,
+  ) {
+    const pan = layer?.pan ?? pad?.pan;
+    const level = layer?.level ?? pad?.level ?? 127;
     const group = pad?.group;
     const closeHat = drum && group === undefined && (nn === 42 || nn === 44);
     if (group || closeHat) {
@@ -505,22 +571,21 @@ export class SynthFallback {
           this.releaseVoice(voice, t);
       }
     }
-    const id = drum ? drumKey(nn) : (sound?.gm ?? channelState.program);
     const preset = this.presets.get(id);
     let target: AudioNode = this.channelGains[ch];
-    if (pad?.pan && pad.pan !== 64 && ctx.createStereoPanner) {
-      const index = (ch << 7) | key;
+    if (pan && pan !== 64 && ctx.createStereoPanner) {
+      const index = (ch << 7) | pan;
       let panner = this.padPanners.get(index);
       if (!panner) {
         panner = ctx.createStereoPanner();
-        panner.pan.value = Math.max(-1, (pad.pan - 64) / 63);
+        panner.pan.value = Math.max(-1, (pan - 64) / 63);
         panner.connect(target);
         this.padPanners.set(index, panner);
       }
       target = panner;
     }
     const volume =
-      (Math.min(127, velocity) / 127) * 0.8 * ((pad?.level ?? 127) / 127);
+      (Math.min(127, velocity) / 127) * 0.8 * (level / 127);
     const envelope = preset
       ? this.player?.queueWaveTable(
           ctx,
@@ -546,8 +611,9 @@ export class SynthFallback {
           state: "held",
         }
       : this.localVoice(ctx, target, nn, volume, drum, t);
-    const tuning = bank ? bank.cents + Math.round(100 * (pad?.pitch ?? 0)) : 0;
-    const bend = drum ? 0 : channelState.bend;
+    const bend = drum ? 0 : wheel;
+    voice.layer = layer;
+    voice.strike = strike;
     voice.tuning = tuning;
     if (tuning || bend) voice.source.detune?.setValueAtTime(tuning + bend, t);
 
@@ -602,8 +668,14 @@ export class SynthFallback {
     // Play the bounded sample once. Stop, mute and panic still cut the tail.
     const drum = this.isDrumLane(ch);
     const t = this.time(when);
+    const owner = (slot ?? -1) * 128 + (note & 0x7f);
+    const queue = this.strikes[ch].get(owner);
+    const strike = queue?.shift();
+    if (queue && !queue.length) this.strikes[ch].delete(owner);
     for (const voice of this.voices[ch]) {
       if (
+        voice.strike !== strike ||
+        voice.layer?.drumKey !== undefined ||
         (drum && !voice.gate) ||
         voice.slot !== slot ||
         voice.note !== (note & 0x7f) ||
@@ -615,7 +687,7 @@ export class SynthFallback {
       } else {
         this.releaseVoice(voice, t);
       }
-      break;
+      if (strike === undefined) break;
     }
   }
 
@@ -623,6 +695,9 @@ export class SynthFallback {
    * their corresponding note-off is also queued. Keep other slots audible. */
   silenceTrack(slot: number): void {
     const now = this.time();
+    for (const queue of this.strikes) {
+      for (const owner of queue.keys()) if (Math.floor(owner / 128) === slot) queue.delete(owner);
+    }
     for (const voices of this.voices) {
       for (const voice of voices) {
         if (voice.slot === slot) this.releaseVoice(voice, now, true);
@@ -685,6 +760,7 @@ export class SynthFallback {
   panic(): void {
     this.cancelClicks();
     this.cancelPortVolumes(false);
+    for (const queue of this.strikes) queue.clear();
     const now = this.time();
     for (let ch = 0; ch < this.channels.length; ch++) {
       this.replaceChannel(ch, this.channelAt(ch, now));

@@ -86,13 +86,20 @@ export function setSound(
  * not replace the MIDI bytes sent to external equipment. */
 export function mappedChannels(map: ChannelMap): number[] {
   const matched = new Set(map.overrides);
-  if (map.useProfiles) for (const p of map.profiles) if (p.m1) matched.add(p.channel);
+  if (map.useProfiles) for (const p of map.profiles) if (p.m1 || p.layers) matched.add(p.channel);
   return [...matched].sort((a,b) => a-b);
+}
+
+export function localDevice(map: ChannelMap, ch: number) {
+  const p = map.profiles.find(p => p.channel === ch && (p.m1 || p.layers));
+  return p?.device ?? "M1";
 }
 
 export function localVoice(map: ChannelMap, ch:number, port?:number) {
   const profile = map.useProfiles ? map.profiles.find(p => p.channel === ch &&
-    (port === undefined || p.port === port) && p.m1) : undefined;
+    (port === undefined || p.port === port) && (p.m1 || p.layers)) : undefined;
+  const layer = profile?.layers?.[0];
+  if (layer) return { name: profile!.name, gm: layer.gm, drum: false, shift: layer.shift };
   return profile?.m1?.voices[profile.m1.initial];
 }
 
@@ -105,10 +112,35 @@ export function autoMap(
   for (const [ch, s] of suggestions.entries()) {
     if (map.manual.has(ch)) continue;
     if (s.drum || s.program !== null) {
-      const sound = s.profile?.m1 ? "original" : s.drum ? "kit" : s.program!;
+      const sound = s.profile?.m1 || s.profile?.layers ? "original" : s.drum ? "kit" : s.program!;
       draft = setSound(draft, ch, sound, original, false);
       if (s.profile) draft.profiles.push(s.profile);
     }
   }
   return routeChannels(draft, suggestions);
+}
+
+/** Stage a local bank patch. The channel's original MIDI program and
+ * destination stay intact, even when the local patch is a split or layer. */
+export function stageLocalParts(
+  map: ChannelMap,
+  profiles: readonly RoutedProfile[],
+  original: ChannelConfig,
+): ChannelMap {
+  let next = map;
+  for (const profile of profiles) {
+    if (!profile.layers?.length) continue;
+    const { channel, port } = profile;
+    const otherPorts = next.profiles.filter(p =>
+      p.channel === channel && p.port !== port && (p.layers || p.m1),
+    );
+    const base = setSound(next, channel, "original", original);
+    next = {
+      ...base,
+      manual: new Set([...base.manual, channel]),
+      useProfiles: true,
+      profiles: [...base.profiles, ...otherPorts, profile],
+    };
+  }
+  return next;
 }

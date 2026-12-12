@@ -336,3 +336,38 @@ test("M1 dynamic patch changes, pitch and drum regions are isolated to the selec
   synth.noteOff(2,40,1.09);
   assert.ok(sources[2].stopTime>1.3);
 });
+
+test("local splits release all layers of exactly one strike, including velocity gaps and overlapping tracks", async t => {
+  const { synth, sources, piano, other } = fixture(t);
+  await synth.preloadForSong([0, 1]);
+  await synth.init();
+  const voice = { low: 60, high: 92, minVelocity: 40, maxVelocity: 127,
+    name: "Layer", gm: 0, pan: 1, level: 99, shift: 0, cents: 0 };
+  const layers = [voice, { ...voice, gm: 1, pan: 127, shift: 12, cents: -8 }];
+  synth.setProfiles([{ channel: 9, port: 1, name: "Split", layers }]);
+  assert.equal(synth.isDrumLane(25), false);
+  assert.equal(synth.isDrumLane(9), true);
+  synth.noteOn(25, 60, 30, 1, 16);
+  synth.noteOn(25, 59, 110, 1, 16);
+  synth.noteOn(25, 60, 100, 1.01, 16);
+  synth.noteOn(25, 60, 110, 1.02, 17);
+  synth.noteOn(25, 60, 110, 1.03, 16);
+  assert.equal(sources.length, 6);
+  assert.equal(sources[0].buffer, piano.zones[0].buffer);
+  assert.equal(sources[1].buffer, other.zones[0].buffer);
+  assert.deepEqual(sources[1].detune.events, [["set",-8,1.01]]);
+  const states = () => [...synth.voices[25]].map(v => v.state[0]).join("");
+  assert.equal(states(), "hhhhhh");
+  synth.noteOff(25, 60, 1.04, 16);
+  assert.equal(states(), "hhhhhh");
+  synth.noteOff(25, 60, 1.05, 16);
+  assert.equal(states(), "rrhhhh");
+  synth.controlChange(25, 64, 127, 1.06);
+  synth.noteOff(25, 60, 1.07, 17);
+  assert.equal(states(), "rrsshh");
+  synth.controlChange(25, 64, 0, 1.08);
+  assert.equal(states(), "rrrrhh");
+  synth.silenceTrack(16);
+  assert.equal(states(), "rrrrrr");
+  assert.equal(synth.strikes[25].size, 0);
+});

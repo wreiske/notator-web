@@ -284,7 +284,7 @@ pub fn inspect(song: &SongData) -> Option<Setup> {
             [1, ..] => Err("Invalid HR-16 selection"),
             _ => Ok(Packet::Ignore),
         },
-        256 * 1024,
+        (256 * 1024, 32),
         "HR-16 bank inspection limit reached",
         "HR-16 event inspection limit reached",
         "Looped or long setup. Check the HR-16 selection manually.",

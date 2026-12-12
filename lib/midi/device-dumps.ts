@@ -2,6 +2,8 @@
 // A device address identifies a unit, not necessarily the part receiving notes.
 import type { SysExEvent } from "@/lib/son-parser/types";
 import { gsKit, gsMix, hrTriggers, type PartProfile } from "./device-profile";
+import { K1, k1Slot } from "./kawai-k1";
+export { K1, k1Slot };
 import { M1 } from "./korg-m1";
 import { GM_INSTRUMENTS } from "./gm-instruments";
 
@@ -18,15 +20,9 @@ type Dump = { name: string; detail: string; parts: DevicePart[] };
 type Warn = (detail: string) => void;
 
 export const HR16 = "Alesis HR-16";
-export const K1 = "Kawai K1";
+
 export const U20 = "Roland U-20";
 export const GS = "Roland GS / Sound Canvas";
-
-export function k1Slot(program: number): string {
-  const slot = program >= 96 ? program - 32 : program;
-  const group = "ABCDabcdABCD"[slot >> 3];
-  return `${slot < 64 ? "Single" : "Multi"} ${group}-${1 + (slot & 7)}`;
-}
 
 function ascii(data: Bytes, start: number, length: number) {
   return String.fromCharCode(...data.slice(start, start + length)).replace(/[^ -~]/g, " ").trim();
@@ -34,6 +30,11 @@ function ascii(data: Bytes, start: number, length: number) {
 
 function kawai(data: Bytes, warn: Warn): Dump {
   const dump: Dump = { name: K1, detail: "K1 / K1m SysEx", parts: [] };
+  if (data[3] === 0x21) {
+    dump.detail = (data[6] ? "External" : "Internal") + " bank · " +
+      (data[7] === 64 ? "Multis" : "Singles") + " · dump channel " + (data[2]+1);
+    return dump;
+  }
   if (data[3] !== 0x20) return dump;
   const slot = data[7];
   const size = slot < 64 ? 88 : 76;

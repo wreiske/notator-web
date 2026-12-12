@@ -3,7 +3,7 @@
 import { ArrowRight } from "lucide-react";
 import { useState } from "react";
 import { NativeDialog } from "@/components/ui/NativeDialog";
-import { GM_KIT, localVoice, mappedChannels } from "@/lib/midi/channel-map";
+import { GM_KIT, localDevice, localVoice, mappedChannels } from "@/lib/midi/channel-map";
 import { getInstrumentName } from "@/lib/midi/gm-instruments";
 import type { OpeningMap, OpenMapMode } from "@/lib/midi/opening-map";
 
@@ -78,10 +78,10 @@ export function AutoMapPrompt({
             : "may have the wrong sounds."}{" "}
           Use these General MIDI matches from the track names and device setup?
         </p>
-        {map.profiles.some(p => p.m1) && (
+        {map.profiles.some(p => p.m1 || p.layers) && (
           <p className="mb-2 text-xs text-notator-text-muted">
-            M1 matches follow the saved bank with approximate sounds in the built-in synth.
-            External MIDI keeps the song’s M1 program numbers.
+            The built-in synth approximates sounds from saved banks.
+            External MIDI keeps the song’s original program numbers.
           </p>
         )}
         <ul className="divide-y divide-notator-border rounded-lg border border-notator-border bg-notator-bg">
@@ -94,7 +94,7 @@ export function AutoMapPrompt({
                 ? "Standard Kit"
                 : getInstrumentName(originalPrograms[ch]);
             const local = localVoice(map, ch);
-            const to = local ? "M1 · " + local.name : map.drums.has(ch)
+            const to = local ? localDevice(map, ch) + " · " + local.name : map.drums.has(ch)
               ? "Standard Kit"
               : getInstrumentName(map.config.programs[ch]);
             return (

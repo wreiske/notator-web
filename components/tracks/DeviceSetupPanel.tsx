@@ -83,7 +83,9 @@ function DeviceSettings({ profile }: { profile: RoutedProfile }) {
   );
 }
 
-export function DeviceSetupPanel({ setup, exportHr16 }: { setup: DeviceSetup; exportHr16?: Hr16Export }) {
+export function DeviceSetupPanel({ setup, exportHr16, children }: {
+  setup: DeviceSetup; exportHr16?: Hr16Export; children?: React.ReactNode;
+}) {
   const { devices, channels, sysexCount, programCount, warnings } = setup;
   if (!sysexCount && !programCount && !warnings.length) return null;
   return (
@@ -166,6 +168,7 @@ export function DeviceSetupPanel({ setup, exportHr16 }: { setup: DeviceSetup; ex
             </div>
           ))}
         </div>
+        {children}
         {setup.hr16?.map((library) => (
           <Hr16BankPanel key={library.index} library={library} exportMidi={exportHr16} />
         ))}

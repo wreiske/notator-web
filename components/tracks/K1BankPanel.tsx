@@ -1,0 +1,477 @@
+"use client";
+
+import { useRef, useState } from "react";
+import type { RoutedProfile } from "@/lib/midi/device-profile";
+import type { DeviceSetup } from "@/lib/midi/device-setup";
+import {
+  K1,
+  k1Parts,
+  k1SectionOn,
+  k1Slot,
+  type K1Library,
+} from "@/lib/midi/kawai-k1";
+import { MAX_SETUP_FILE, readSetupFile } from "@/lib/midi/setup-file";
+import { getInstrumentName } from "@/lib/midi/gm-instruments";
+
+type Actions = {
+  stage: (parts: RoutedProfile[]) => void;
+  listen: (part: RoutedProfile) => void;
+};
+const field =
+  "min-w-0 max-w-full rounded-md border border-notator-border bg-notator-bg px-2 py-1.5";
+const control =
+  field +
+  " font-semibold text-notator-accent hover:border-notator-accent disabled:opacity-50";
+const label = (p: { name: string; number: number }) =>
+  k1Slot(p.number) + " · " + (p.name || "Untitled");
+
+export function K1BankPanel({
+  library,
+  hint,
+  listen,
+  stage,
+}: Actions & {
+  library: K1Library;
+  hint?: { channel: number; program: number };
+}) {
+  const { singles, multis, channel, port, external, reason, selected } =
+    library;
+  const patches = [...singles, ...multis];
+  const fallback = hint
+    ? hint.program >= 96
+      ? hint.program - 32
+      : hint.program
+    : selected;
+  const [slot, setSlot] = useState(
+    () =>
+      patches.find((p) => p.number === fallback)?.number ?? patches[0]?.number,
+  );
+  const [output, setOutput] = useState(port);
+  const [target, setTarget] = useState(-1);
+  const [query, setQuery] = useState("");
+  const [feedback, setFeedback] = useState("");
+  const current = patches.find((p) => p.number === slot);
+  if (!current) return null;
+  const { parts, missing } = k1Parts(
+    library,
+    current,
+    hint?.channel ?? channel,
+  );
+  const profiles: RoutedProfile[] = parts.flatMap((v) =>
+    v.profile
+      ? [
+          {
+            ...v.profile,
+            port: output,
+            channel: target >= 0 && parts.length === 1 ? target : v.channel,
+          },
+        ]
+      : [],
+  );
+  const term = query.trim().toLowerCase();
+  const filtered = patches.filter((p) => label(p).toLowerCase().includes(term));
+  const choice = (n: number) => {
+    setSlot(n);
+    setTarget(-1);
+    setFeedback("");
+  };
+  const apply = (items: RoutedProfile[]) => {
+    stage(items);
+    setFeedback(
+      "Staged for " +
+        String.fromCharCode(65 + output) +
+        " · Ch " +
+        items.map((p) => p.channel + 1).join(", ") +
+        ". Choose Apply to hear it in the song.",
+    );
+  };
+  return (
+    <section className="min-w-0 overflow-hidden rounded-lg border border-notator-border bg-notator-panel font-sans text-xs leading-relaxed">
+      <div className="space-y-1 p-3">
+        <h3 className="text-sm font-semibold">
+          Kawai K1 · {external ? "Card" : "Internal"} · Ch {channel + 1}
+        </h3>
+        <p className="text-notator-text-muted">
+          {singles.length} Singles · {multis.length} Multis · Port{" "}
+          {String.fromCharCode(65 + port)}
+        </p>
+        {hint ? (
+          <p className="font-semibold text-notator-cyan">
+            Song PC {hint.program} · {k1Slot(hint.program)} · Check the section
+            channels against your tracks.
+          </p>
+        ) : (
+          selected !== undefined && (
+            <p className="font-semibold text-notator-cyan">
+              Normal mode · {k1Slot(selected)}
+            </p>
+          )
+        )}
+        {hint && !patches.some((p) => p.number === fallback) && (
+          <p className="text-notator-amber">
+            The requested slot is missing from this file.
+          </p>
+        )}
+        {reason && !hint && <p className="text-notator-amber">{reason}</p>}
+      </div>
+      <details
+        className="border-t border-notator-border"
+        open={!!hint || undefined}
+      >
+        <summary className="cursor-pointer px-3 py-2 text-notator-accent">
+          Browse patches and section routing
+        </summary>
+        <div className="space-y-2 px-3 pb-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              className={field}
+              type="search"
+              placeholder="Search by patch or slot"
+              aria-label="Search K1 patches"
+              value={query}
+              onChange={(e) => {
+                const q = e.target.value;
+                setQuery(q);
+                const match = patches.find((p) =>
+                  label(p).toLowerCase().includes(q.trim().toLowerCase()),
+                );
+                if (match && q) choice(match.number);
+              }}
+            />
+            <select
+              aria-label="K1 patch"
+              className={field}
+              value={filtered.length ? slot : ""}
+              onChange={(e) => choice(Number(e.target.value))}
+            >
+              {!filtered.length && (
+                <option value="">No matching patches</option>
+              )}
+              {filtered.map((p) => (
+                <option key={p.number} value={p.number}>
+                  {label(p)}
+                </option>
+              ))}
+            </select>
+            <select
+              className={field}
+              aria-label="K1 output port"
+              value={output}
+              onChange={(e) => {
+                setOutput(Number(e.target.value));
+                setFeedback("");
+              }}
+            >
+              {Array.from("ABCDEF", (name, i) => (
+                <option key={i} value={i}>
+                  Port {name}
+                </option>
+              ))}
+            </select>
+          </div>
+          {!!filtered.length && (
+            <>
+              <div className="flex flex-wrap items-center gap-2">
+                <b className="font-mono text-notator-cyan">{label(current)}</b>
+                <span>Level {current.level}</span>
+                {"sources" in current && (
+                  <span>
+                    {current.sources.length} sources · Bend ±{current.bend} ·
+                    Key curve {current.keyCurve}
+                  </span>
+                )}
+              </div>
+              <div className="max-h-56 overflow-auto rounded-md border border-notator-border">
+                <table className="w-full whitespace-nowrap text-left tabular-nums">
+                  {"sections" in current ? (
+                    <>
+                      <thead className="sticky top-0 bg-notator-bg text-notator-text-muted">
+                        <tr>
+                          {[
+                            "Section",
+                            "Single",
+                            "Input",
+                            "Ch",
+                            "Keys",
+                            "Velocity",
+                            "Shift",
+                            "Tune",
+                            "Level",
+                            "Out",
+                          ].map((l) => (
+                            <th key={l} className="px-2 py-1">
+                              {l}
+                            </th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {current.sections.map((s, i) => {
+                          const single = singles.find(
+                            (p) => p.number === s.single,
+                          );
+                          return (
+                            <tr
+                              key={i}
+                              className={
+                                "border-t border-notator-border " +
+                                (k1SectionOn(s)
+                                  ? ""
+                                  : "text-notator-text-muted")
+                              }
+                            >
+                              <th scope="row" className="px-2 py-1">
+                                {i + 1}
+                              </th>
+                              <td className="px-2">
+                                {single ? (
+                                  <button
+                                    type="button"
+                                    className="text-notator-accent hover:underline"
+                                    onClick={() => {
+                                      setQuery("");
+                                      choice(single.number);
+                                    }}
+                                  >
+                                    {label(single)}
+                                  </button>
+                                ) : (
+                                  k1Slot(s.single) + " · Missing"
+                                )}
+                              </td>
+                              {[
+                                s.poly === 1 || !s.level
+                                  ? "Muted"
+                                  : ["Keys", "MIDI", "Both"][s.mode],
+                                s.channel + 1,
+                                s.low + "–" + s.high,
+                                ["All", "Soft", "Loud"][s.velocity],
+                                s.transpose,
+                                s.tune,
+                                s.level,
+                                ["R", "L + R", "L"][s.output],
+                              ].map((v, j) => (
+                                <td key={j} className="px-2">
+                                  {v}
+                                </td>
+                              ))}
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </>
+                  ) : (
+                    <>
+                      <thead className="sticky top-0 bg-notator-bg text-notator-text-muted">
+                        <tr>
+                          {[
+                            "Source",
+                            "Wave",
+                            "Pitch",
+                            "Fine",
+                            "Level",
+                            "Delay",
+                            "Attack",
+                            "Decay",
+                            "Sustain",
+                            "Release",
+                          ].map((l) => (
+                            <th key={l} className="px-2 py-1">
+                              {l}
+                            </th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {current.sources.map((s, i) => (
+                          <tr
+                            key={i}
+                            className="border-t border-notator-border"
+                          >
+                            <th className="px-2 py-1" scope="row">
+                              {i + 1}
+                              {s.muted ? " · Off" : ""}
+                            </th>
+                            {[
+                              s.wave,
+                              s.keyTrack ? s.coarse : "Fixed " + s.fixed,
+                              s.fine,
+                              s.level,
+                              s.delay,
+                              s.attack,
+                              s.decay,
+                              s.sustain,
+                              s.release,
+                            ].map((v, j) => (
+                              <td key={j} className="px-2">
+                                {v}
+                              </td>
+                            ))}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </>
+                  )}
+                </table>
+              </div>
+              {!!missing.length && (
+                <p className="text-notator-amber">
+                  Missing or unsupported voices · Ch{" "}
+                  {missing.map((ch) => ch + 1).join(", ")}.
+                </p>
+              )}
+              {profiles.length === 1 && (
+                <label className="inline-flex items-center gap-2">
+                  Play on
+                  <select
+                    className={field}
+                    value={target}
+                    onChange={(e) => {
+                      setTarget(Number(e.target.value));
+                      setFeedback("");
+                    }}
+                  >
+                    <option value={-1}>
+                      Original channel {parts[0].channel + 1}
+                    </option>
+                    {Array.from({ length: 16 }, (_, i) => (
+                      <option key={i} value={i}>
+                        Channel {i + 1}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              {profiles.map((part) => (
+                <div
+                  key={part.channel}
+                  className="flex flex-wrap items-center gap-2"
+                >
+                  <button
+                    type="button"
+                    className={control}
+                    onClick={() => listen(part)}
+                  >
+                    ▶ Ch {part.channel + 1}
+                  </button>
+                  <span className="min-w-36 flex-1">
+                    {part.layers
+                      ?.map(
+                        (v) =>
+                          (v.drumKey !== undefined
+                            ? "Drum " + v.drumKey
+                            : getInstrumentName(v.gm)) +
+                          " " +
+                          v.low +
+                          "–" +
+                          v.high,
+                      )
+                      .join(" + ")}
+                  </span>
+                  <button
+                    className={control}
+                    type="button"
+                    onClick={() => apply([part])}
+                  >
+                    Use on Ch {part.channel + 1}
+                  </button>
+                </div>
+              ))}
+              {profiles.length > 1 && (
+                <button
+                  type="button"
+                  className={control}
+                  onClick={() => apply(profiles)}
+                >
+                  Use all {profiles.length} channels
+                </button>
+              )}
+              <p role="status" className="text-notator-cyan">
+                {feedback}
+              </p>
+              <p className="text-notator-text-muted">
+                These GM approximations use a fixed patch in the browser. Soft
+                and loud split at velocity 64. Original program changes stay in
+                MIDI output and export.
+              </p>
+            </>
+          )}
+        </div>
+      </details>
+    </section>
+  );
+}
+
+export function CompanionBank({
+  setup,
+  ...actions
+}: Actions & { setup: DeviceSetup }) {
+  const [banks, setBanks] = useState<K1Library[]>([]);
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(false);
+  const token = useRef<symbol | null>(null);
+  const hint = setup.channels.flatMap((c, channel) =>
+    c.devices.includes(K1)
+      ? c.programs.map((program) => ({ channel, program }))
+      : [],
+  );
+  async function open(file: File) {
+    const now = Symbol();
+    token.current = now;
+    setLoading(true);
+    setError("");
+    setBanks([]);
+    try {
+      if (file.size > MAX_SETUP_FILE)
+        throw new Error("Choose a sound bank up to 2 MB.");
+      const { k1 } = await readSetupFile(
+        new Uint8Array(await file.arrayBuffer()),
+      );
+      if (token.current === now) setBanks(k1);
+    } catch (e) {
+      if (token.current === now)
+        setError(e instanceof Error ? e.message : "Could not open this bank.");
+    } finally {
+      if (token.current === now) setLoading(false);
+    }
+  }
+  return (
+    <details className="border-b border-notator-border px-3 py-2 font-sans text-xs leading-relaxed">
+      <summary className="cursor-pointer text-notator-accent">
+        Load a local Kawai K1 bank
+        {hint.length === 1 ? " · " + k1Slot(hint[0].program) : ""}
+      </summary>
+      <div className="mt-2 space-y-2">
+        <p className="text-notator-text-muted">
+          Have a separate dump? Preview a .syx or .mid file here. The bank stays
+          on this device. Applying a patch affects this listening session only.
+        </p>
+        <input
+          type="file"
+          accept=".syx,.mid,.midi"
+          aria-label="Choose Kawai K1 MIDI or SysEx file"
+          className="w-full max-w-full file:mr-2 file:rounded file:border file:border-notator-border file:bg-notator-panel file:px-2 file:py-1 file:text-notator-accent"
+          onChange={(e) => {
+            const file = e.currentTarget.files?.[0];
+            e.currentTarget.value = "";
+            if (file) void open(file);
+          }}
+        />
+        {loading && <p role="status">Reading patches…</p>}
+        {error && (
+          <p role="alert" className="text-notator-amber">
+            {error}
+          </p>
+        )}
+        {banks.map((lib, i) => (
+          <K1BankPanel
+            key={i}
+            library={lib}
+            hint={hint.length === 1 ? hint[0] : undefined}
+            {...actions}
+          />
+        ))}
+      </div>
+    </details>
+  );
+}
