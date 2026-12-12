@@ -1092,8 +1092,15 @@ export class PlaybackEngine {
 
   /** Re-read an edited document without losing the user's transport, mix or
    * recording session. Rebuild at the audible tick, never at the queue tail. */
-  refreshSong(song: SongData): void {
+  refreshSong(song: SongData, change: "music" | "notation" = "music"): void {
     if (!this.song || !this.source) return;
+    // The score can redraw in the middle of a held chord. Page formatting,
+    // text fonts and staff switches leave sounding events and timing intact.
+    // Keep the live tempo, queue, device replies and sustained voices.
+    if (change === "notation") {
+      this.song = song;
+      return;
+    }
     const tick = this.getSongTick();
     this.song = song;
     this.scrubRow = undefined;

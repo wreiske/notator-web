@@ -104,6 +104,37 @@ test("refreshing an edit keeps transport position, mute, and playback state", as
   assert.deepEqual(output.map(e => e[1]), [60]);
 });
 
+for (const arrange of [true,false]) {
+  test(`layout changes keep held notes and queued releases at live tempo in ${arrange?"Arrange":"Pattern"}`,async t=>{
+    const {engine,synth,output,pump,clocks}=setup(t,[
+      [track([on(0,63),off(384,63),on(480,66),off(576,66)])],
+    ],768);
+    engine.setArrangeMode(arrange);
+    engine.setTempo(100);
+    engine.setMidiClockEnabled(true);
+    await engine.start();
+    const panics=synth.panic.mock.callCount();
+    const queue=engine.scheduledTracks;
+    for(let i=1;i<=100;i++){
+      pump(i/50);
+      if(i===12||i===57||i===76){
+        const tick=engine.getSongTick();
+        const next={...engine.song,undoSlot:32};
+        engine.refreshSong(next,"notation");
+        assert.equal(engine.song,next);
+        assert.equal(engine.scheduledTracks,queue);
+        assert.equal(synth.panic.mock.callCount(),panics);
+        assert.equal(engine.getSongTick(),tick);
+        assert.equal(engine.getTempo(),100);
+      }
+    }
+    assert.deepEqual(output.map(e=>e.slice(0,2)),[["on",63],["off",63],["on",66],["off",66]]);
+    for(const [i,at]of [0,1.2,1.5,1.8].entries()) near(output[i][2],at);
+    assert.ok(clocks.length>72);
+    for(let i=1;i<clocks.length;i++)near(clocks[i]-clocks[i-1],.025);
+  });
+}
+
 test("closing while playing detaches the document before it is freed", async t => {
   const { engine } = setup(t, [[track([on(0)])]]);
   const source = engine.source;

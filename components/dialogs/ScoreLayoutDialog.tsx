@@ -42,7 +42,7 @@ interface ScoreLayoutDialogProps {
   initialEvent?: number;
   localFonts: Record<string,GdosFont>;
   onFontLoaded: (filename: string, font: GdosFont)=>void;
-  onDocumentMutated: () => void;
+  onDocumentMutated: (change?:"music"|"notation") => void;
   onPrint: (layout: PrintPageLayout, graphics?: GlobalScoreParams) => void;
   onClose: () => void;
 }
@@ -230,9 +230,9 @@ export function ScoreLayoutDialog({
       const bytes = new Uint8Array(await file.arrayBuffer());
       if (!printerFile.current) return;
       doc.loadPrt(bytes);
-      const { printerAdaptationName, printerType } = doc.printPageLayout();
-      setLayout((draft) => draft && { ...draft, printerAdaptationName, printerType });
-      onDocumentMutated();
+      const { printerAdaptationName, printerType, imgPrinter } = doc.printPageLayout();
+      setLayout((draft) => draft && { ...draft, printerAdaptationName, printerType, imgPrinter });
+      onDocumentMutated("notation");
       setStatus(`Loaded ${file.name} into this song.`);
     } catch (error) {
       setStatus(error instanceof Error ? error.message : "Could not load this .PRT file.");
@@ -604,7 +604,7 @@ export function ScoreLayoutDialog({
                     // The legacy global block overlaps rangeEnd and page flags.
                     if (globalParams) doc.setGlobalScoreParams(globalParams);
                     doc.setPrintPageLayout(layout);
-                    onDocumentMutated();
+                    onDocumentMutated("notation");
                     setStatus("Saved Print/Page Layout & Global Score Parameters.");
                   }}
                   className="notator-btn rounded border-notator-accent bg-notator-accent px-3 py-1 text-[10px] font-bold text-white"
@@ -884,7 +884,7 @@ export function ScoreLayoutDialog({
                   id="btn-save-staff-style"
                   onClick={() => {
                     doc.setTrackStaffStyle(patternIndex, selectedTrack, staffStyle);
-                    onDocumentMutated();
+                    onDocumentMutated("notation");
                     setStatus(`Saved Staff Style & 4 Voices for P${patternIndex} T${selectedTrack + 1}.`);
                   }}
                   className="notator-btn rounded border-notator-accent bg-notator-accent px-3 py-1 text-[10px] font-bold text-white"
@@ -1029,7 +1029,7 @@ export function ScoreLayoutDialog({
                   onClick={() => {
                     doc.setScoreFonts(fonts);
                     doc.setScoreFontStyles(fontStyles);
-                    onDocumentMutated();
+                    onDocumentMutated("notation");
                     setStatus("Saved Score Fonts & 16 Font Styles to Slot 7.");
                   }}
                   className="notator-btn rounded border-notator-accent bg-notator-accent px-3 py-1 text-[10px] font-bold text-white"

@@ -441,7 +441,7 @@ function PlayerContent() {
 
   // Re-read the document after an edit and hand the result to the UI and engine.
   const refreshFromDocument = useCallback(
-    (patternIndex: number, keepDirty: boolean = true) => {
+    (patternIndex: number, keepDirty: boolean = true, change: "music" | "notation" = "music") => {
       const doc = docRef.current;
       if (!doc) return;
       const data = doc.songData();
@@ -462,8 +462,8 @@ function PlayerContent() {
       transportRef.current = next.transport;
       setSong(next);
       syncDocMeta(doc);
-      setTempo(next.tempo);
-      engineRef.current?.refreshSong(next);
+      if (change !== "notation") setTempo(next.tempo);
+      engineRef.current?.refreshSong(next, change);
       if (keepDirty) captureEdit();
       else setSongBuffer(doc.toBytes().slice().buffer);
     },
@@ -1286,7 +1286,7 @@ function PlayerContent() {
   const handleStaffChange = useCallback((changes: StaffChange[]) => {
     const doc = docRef.current;
     if (!doc) throw Error("This score is closed.");
-    if (doc.applyStaffChanges(changes)) refreshFromDocument(activePatternRef.current);
+    if (doc.applyStaffChanges(changes)) refreshFromDocument(activePatternRef.current, true, "notation");
   },[refreshFromDocument]);
 
   const handleUndoTrack = useCallback(() => {
@@ -3658,7 +3658,10 @@ function PlayerContent() {
             const tgt = resolveTrackTarget(activePatternIndex, trackSlot);
             const doc = docRef.current;
             if (!doc) throw Error("This score is closed.");
-            if (doc.applyScoreFormat(tgt.pattern, tgt.track, revision, edit)) refreshFromDocument(activePatternRef.current);
+            if (doc.applyScoreFormat(tgt.pattern, tgt.track, revision, edit)) {
+              // Slot 2 can also contain a musical edit.
+              refreshFromDocument(activePatternRef.current, true, edit.kind === "undo" ? "music" : "notation");
+            }
           }}
           onInsertSymbol={(trackSlot, sym, written) => {
             const tgt = resolveTrackTarget(activePatternIndex, trackSlot);
@@ -3686,7 +3689,7 @@ function PlayerContent() {
             const tgt = resolveTrackTarget(activePatternIndex,slot);
             const doc=docRef.current;
             if (!doc?.markNotes(tgt.pattern,tgt.track,notes,mark)) return false;
-            refreshFromDocument(activePatternRef.current);
+            refreshFromDocument(activePatternRef.current, true, mark.kind === "spelling" ? "notation" : "music");
             return true;
           }}
           onInspectNote={(slot, event) => openScoreLayout("notes", slot, event)}
@@ -4105,7 +4108,7 @@ function PlayerContent() {
               signatures:song.signatures, ticksPerMeasure:song.ticksPerMeasure, totalTicks:scoreTotalTicks,
               trackMetaBySlot, printLayout:layout, songTitle:songName});
           }}
-          onDocumentMutated={() => refreshFromDocument(activePatternIndex)}
+          onDocumentMutated={(change) => refreshFromDocument(activePatternIndex,true,change)}
           onClose={() => setScoreLayoutDialog(null)}
         />
       )}
