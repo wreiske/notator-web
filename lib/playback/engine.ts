@@ -194,11 +194,21 @@ export class PlaybackEngine {
 
   // MIDI Clock & SPP TX (24 PPQN = every 8 view ticks) + External Clock Slave
   private clockTx = false;
+  // Sequence switches are time-stamped so an early Pause cannot inherit
+  // a switch that was still in the lookahead queue.
+  private clockSwitches: { time: number; enabled: boolean }[] = [];
+  private clockAt(time: number) {
+    if (this.syncMode !== "internal") return false;
+    for (let i = this.clockSwitches.length - 1; i >= 0; i--) {
+      if (this.clockSwitches[i].time <= time) return this.clockSwitches[i].enabled;
+    }
+    return this.clockTx;
+  }
 
   private get midiClockEnabled(): boolean {
     // An external master already supplies transport and clock. Echoing it
     // back to the selected output can create a feedback loop.
-    return this.clockTx && this.syncMode === "internal";
+    return this.clockAt(this.now());
   }
   private midiClockTransport: MidiClockTransport | null = null;
   private syncMode: SyncMode = "internal";
@@ -361,6 +371,7 @@ export class PlaybackEngine {
 
   /** Enable or disable 24 PPQN MIDI Clock + Start/Cont/Stop/SPP TX */
   setMidiClockEnabled(enabled: boolean): void {
+    if (enabled !== this.clockTx) this.clockSwitches = [];
     this.clockTx = enabled;
   }
 
@@ -655,6 +666,7 @@ export class PlaybackEngine {
     this.soloedTracks.clear();
     this.channelConfig = null;
     this.programOverrides.clear();
+    this.clockSwitches = [];
     this.hardwareSetup.clear();
     this.portChannels.fill(0);
     this.synth.setDrumChannels(new Set([GM_KIT]));
@@ -1224,6 +1236,7 @@ export class PlaybackEngine {
     if (this.state === "playing") this.silenceAll();
 
     this.state = "stopped";
+    this.clockSwitches = [];
     const launch = () => {
       if (!this.song || id !== this.launchId) return;
       const startTarget =
@@ -1244,10 +1257,13 @@ export class PlaybackEngine {
 
       this.state = "playing";
       if (this.midiClockEnabled && this.midiClockTransport) {
-        if (startTarget === 0) {
+        // A song may begin with its first row at a later bar. The ST
+        // locates the actual start position and sends Continue there.
+        const start = this.getSongTick();
+        if (start === 0) {
           this.midiClockTransport.sendRealtime(0xfa); // MIDI Start
         } else {
-          this.midiClockTransport.sendSpp(Math.floor(startTarget / 48));
+          this.midiClockTransport.sendSpp(Math.floor(start / 48));
           this.midiClockTransport.sendRealtime(0xfb); // MIDI Continue
         }
       }
@@ -1609,7 +1625,7 @@ export class PlaybackEngine {
     if (loopTo !== null) {
       if (cycle && row >= 0) {
         row = this.rowAt(loopTo);
-        from = loopTo - rows[row].tickPosition;
+        from = Math.max(0, loopTo - rows[row].tickPosition);
       } else from = loopTo;
       if (cycle) transition = "cycle";
     } else if (this.editorLength !== null) {
@@ -1819,13 +1835,23 @@ export class PlaybackEngine {
   ): void {
     const absStart = span.base + span.nextTick;
     const absEnd = span.base + Math.min(until, end - 1);
-    if (this.midiClockEnabled && this.midiClockTransport) {
-      for (let tick = Math.ceil(absStart / 8) * 8; tick <= absEnd; tick += 8) {
-        const when = this.timeAt(span, tick - span.base);
-        if (when >= now - 0.01)
+    const terminal = span.row >= 0 && this.editorLength === null && !this.loopEnabled &&
+      !(this.cycleEnabled && this.rightLocator > this.leftLocator) &&
+      this.song?.stopTick === span.base + end && until >= end;
+    const lastPulse = terminal ? span.base + end : absEnd;
+    let pulse = Math.ceil(absStart / 8) * 8;
+    // The ST sends a due F8 before processing events at that tick,
+    // including the pulse at an explicit terminal P_PATT 0.
+    const clocksThrough = (limit: number) => {
+      if (!this.midiClockTransport || this.syncMode !== "internal") return;
+      for (; pulse <= Math.min(limit, lastPulse); pulse += 8) {
+        const when = this.timeAt(span, pulse - span.base);
+        if (when >= now - 0.01 && this.clockAt(when))
           this.midiClockTransport.sendRealtime(0xf8, this.midiTime(when));
       }
-    }
+    };
+    while (this.clockSwitches.length > 1 && this.clockSwitches[1].time <= now)
+      this.clockSwitches.shift();
     if (this.clickEnabled) {
       let tick = absStart;
       while (tick <= absEnd) {
@@ -1882,6 +1908,7 @@ export class PlaybackEngine {
     // when converting 1/1536 file ticks has collapsed them to one view tick.
     events.sort((a, b) => a.event.tick - b.event.tick);
     for (const { track, event, channel } of events) {
+      if (pulse <= span.base + event.tick) clocksThrough(span.base + event.tick);
       const when = this.timeAt(span, event.tick);
       // A long tab suspension must not replay a burst of stale attacks.
       if (event.type === "note_on" && event.velocity > 0 && when < now - 0.05)
@@ -1918,6 +1945,7 @@ export class PlaybackEngine {
         });
       }
     }
+    clocksThrough(lastPulse);
   }
 
   private signatureAt(absTick: number): SignatureChange | undefined {
@@ -2009,7 +2037,15 @@ export class PlaybackEngine {
       if (!this.allowSongSysEx) return;
       const message = event.message;
       const time = whenSecs === undefined ? undefined : this.midiTime(whenSecs);
-      if (message.kind === "mixer") {
+      if (message.kind === "clockSwitch") {
+        if (this.syncMode === "internal")
+          this.clockSwitches.push({ time: whenSecs ?? this.now(), enabled: message.enabled });
+      } else if (message.kind === "midiByte") {
+        // Only complete real-time messages. Do not issue arbitrary
+        // status/data fragments or device resets via Web MIDI.
+        if (this.syncMode === "internal" && [0xf8, 0xfa, 0xfb, 0xfc].includes(message.value))
+          this.resolveOutput(port)?.send([message.value], time);
+      } else if (message.kind === "mixer") {
         this.devices.mixer(message.event, this.source, this.resolveOutput(0), time);
       } else {
         const out = this.resolveOutput(port);
@@ -2143,6 +2179,10 @@ export class PlaybackEngine {
   }
 
   private stopScheduler(): void {
+    if (this.clockSwitches.length) {
+      const now = this.now();
+      this.clockSwitches = this.clockSwitches.filter(s => s.time <= now).slice(-1);
+    }
     this.spans = [];
     this.activity = [];
     if (this.schedulerTimer) {

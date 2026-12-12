@@ -71,6 +71,8 @@ fn hardware_message(img: &SonImage, ev: &Event) -> Option<HardwareMessage> {
             HardwareMessage::Rmg { bytes }
         }
         (7, 50) => HardwareMessage::SongSelect { song: ev.data2() },
+        (7, 100) => HardwareMessage::MidiByte { value: ev.data2() | ((ev.channel() & 8) << 4) },
+        (7, 101) => HardwareMessage::ClockSwitch { enabled: ev.data2() != 0 },
         (7, 120 | 125..=127) => HardwareMessage::Handshake { handshake: crate::sysex::decode_sysex_handshake(ev)? },
         _ => return None,
     })
@@ -578,6 +580,7 @@ pub fn build_song_data(img: &SonImage) -> SongData {
         patterns,
         active_pattern_index: active,
         arrangement,
+        stop_tick: rows.iter().find(|row| row.5).map(|row| row.0),
         ticks_per_beat: VIEW_TPQ as u16,
         ticks_per_measure: bar as u16,
         total_ticks,

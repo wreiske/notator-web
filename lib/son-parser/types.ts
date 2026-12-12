@@ -176,6 +176,8 @@ export interface SongData {
   patterns: Pattern[];
   activePatternIndex: number;
   arrangement: ArrangementEntry[];
+  /** Explicit P_PATT 0. Missing when the last chain runs until manual Stop. */
+  stopTick?: number | null;
   ticksPerBeat: number;
   ticksPerMeasure: number;
   totalTicks: number;
@@ -226,6 +228,8 @@ export interface HardwareEvent {
     | { kind: "mixer"; event: MidiMixerEvent }
     | { kind: "rmg"; bytes: number[] }
     | { kind: "songSelect"; song: number }
+    | { kind: "midiByte"; value: number }
+    | { kind: "clockSwitch"; enabled: boolean }
     | { kind: "handshake"; handshake: SysExHandshake };
 }
 

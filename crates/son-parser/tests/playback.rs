@@ -285,3 +285,35 @@ fn click_and_clock_ports_round_trip_without_normalizing_old_header_bytes() {
     assert_eq!(img.param_u8(0x378), 12);
     assert_eq!(img.transport().midi_timing, transport.midi_timing);
 }
+
+#[test]
+fn raw_midi_messages_take_the_high_bit_from_the_channel_and_clock_switches_follow_their_tick() {
+    use son_parser::types::HardwareMessage;
+    let mut img = new_song();
+    img.track_mut(SLOT_ARRANGE).unwrap().events.clear();
+    arrange(&mut img, 768, 0, 1);
+    let slot = track_slot(1, 0);
+    img.create_track(slot);
+    let tr = img.track_mut(slot).unwrap();
+    tr.events = vec![
+        Event::new(7, 100, TICK_ORIGIN + 16, 122, 8, 16),
+        Event::new(7, 100, TICK_ORIGIN + 24, 124, 0, 16),
+        Event::new(7, 101, TICK_ORIGIN + 36, 0, 0, 16),
+        Event::new(7, 101, TICK_ORIGIN + 40, 1, 0, 16),
+    ];
+    assert_eq!(build_song_data(&img).stop_tick, None);
+    arrange(&mut img, 1536, 0, 0);
+    let song = build_song_data(&img);
+    assert_eq!(song.stop_tick, Some(1536));
+    let tracks = row_tracks(&song, 0);
+    let messages: Vec<_> = tracks[0].events.iter().filter_map(|e| match e {
+        TrackEvent::Hardware(ev) => Some((ev.tick, &ev.message)),
+        _ => None,
+    }).collect();
+    assert!(matches!(messages.as_slice(), [
+        (16, HardwareMessage::MidiByte { value: 250 }),
+        (24, HardwareMessage::MidiByte { value: 124 }),
+        (36, HardwareMessage::ClockSwitch { enabled: false }),
+        (40, HardwareMessage::ClockSwitch { enabled: true }),
+    ]));
+}

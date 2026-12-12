@@ -323,3 +323,47 @@ test("fallback input pairs repeated punches on their own MIDI channels and prese
     [9,90,0,true], [2,94,34,false], [2,105,28,false]
   ]);
 });
+
+test("nonzero first row starts with its real SPP and Continue, including the final F8 on a stop row",async t=>{
+  const {engine,pump}=setup(t,[[track([on(0),off(20)])]],48,{
+    arrangement:[{patternIndex:1,tickPosition:768,lengthTicks:48,chains:[]}],stopTick:816,
+  });
+  const wire=[];
+  engine.setMidiClockEnabled(true);
+  engine.setMidiClockTransport({
+    sendSpp:n=>wire.push(["spp",n]),sendRealtime:b=>wire.push(b),
+  });
+  await engine.start();
+  pump(0.14);
+  assert.deepEqual(wire,[["spp",16],0xfb,...Array(7).fill(0xf8),0xfc]);
+});
+
+test("clock switches take effect after the matching pulse and raw transport bytes have their own route",async t=>{
+  const hw=(tick,kind,values)=>({type:"hardware",tick,message:{kind,...values}});
+  const {engine,pump,clocks}=setup(t,[[track([
+    hw(8,"clockSwitch",{enabled:false}),hw(16,"midiByte",{value:0xfa}),
+    hw(24,"midiByte",{value:0xff}),hw(32,"clockSwitch",{enabled:true}),
+    hw(40,"midiByte",{value:0x7c}),hw(48,"midiByte",{value:0xfc}),
+  ])]],192);
+  engine.setMidiClockEnabled(true);
+  const raw=[];
+  engine.setMidiOutput({id:"port",send(bytes,stamp){if(stamp!==undefined)raw.push([...bytes])}});
+  await engine.start();
+  assert.deepEqual(clocks.map(t=>Math.round(t*384)),[0,8,40,48,56]);
+  assert.deepEqual(raw,[[250],[252]]);
+  pump(0.1);
+  assert.ok(clocks.length>5);
+});
+
+test("a future switch is cancelled by pause, and a shared file cannot enable or inject clock",async t=>{
+  const event={type:"hardware",tick:24,message:{kind:"clockSwitch",enabled:true}};
+  const {engine,clocks}=setup(t,[[track([event])]],192);
+  await engine.start();
+  assert.deepEqual(clocks.map(t=>Math.round(t*384)),[32,40,48,56]);
+  engine.pause();
+  assert.equal(engine.clockSwitches.length,0);
+  clocks.length=0;
+  engine.setAllowSongSysEx(false);
+  await engine.start();
+  assert.equal(clocks.length,0);
+});

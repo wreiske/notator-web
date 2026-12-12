@@ -29,6 +29,9 @@ pub struct SongData {
     pub patterns: Vec<Pattern>,
     pub active_pattern_index: usize,
     pub arrangement: Vec<ArrangementEntry>,
+    /// An explicit P_PATT 0 ends playback at this view tick. Otherwise
+    /// the last visible row is an estimate of a useful listening window.
+    pub stop_tick: Option<u32>,
     pub ticks_per_beat: u16,
     pub ticks_per_measure: u16,
     pub total_ticks: u32,
@@ -262,6 +265,10 @@ pub enum HardwareMessage {
     Mixer { event: crate::rmg::MidiMixerEvent },
     Handshake { handshake: crate::sysex::SysExHandshake },
     SongSelect { song: u8 },
+    /// P_USER 100. Channel bit 3 supplies the high bit of the byte.
+    MidiByte { value: u8 },
+    /// P_USER 101 changes the automatic MIDI clock after this tick.
+    ClockSwitch { enabled: bool },
 }
 
 #[derive(Debug, Clone)]

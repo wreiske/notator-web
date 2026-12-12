@@ -110,7 +110,38 @@ pub fn song() -> son_parser::image::SonImage {
     img
 }
 
+/// Modes 0/2 start with the automatic clock on. Modes 2/3 turn it off
+/// again just before the terminal row. The controller marks quarter beats.
+pub fn clock_song(mode: u8) -> son_parser::image::SonImage {
+    let mut img = song();
+    img.set_param_u8(0x375, (img.param_u8(0x375) & !1) | (mode & 1));
+    for i in 0..4 {
+        img.track_mut(track_slot(1, i)).unwrap().events.clear();
+    }
+    let track = img.track_mut(track_slot(1, 0)).unwrap();
+    for i in 0..16 {
+        let t = T + i * 96;
+        track.events.push(Event::new(11, 11, t, i as u8, 0, 16));
+        let (sub, byte) = match i {
+            1 => (100, 250),
+            2 => (100, 251),
+            3 => (100, 252),
+            4 => (100, 248),
+            5 => (101, 0),
+            9 => (101, 1),
+            14 if mode >= 2 => (101, 0),
+            _ => continue,
+        };
+        track.events.push(Event::new(7, sub, t, byte & 127, (byte >> 4) & 8, 16));
+    }
+    img
+}
+
 fn main() {
     let path = std::env::args_os().nth(1).expect("output file path");
-    std::fs::write(path, song().to_bytes()).unwrap();
+    let image = match std::env::args().nth(2) {
+        Some(mode) => clock_song(mode.parse().expect("clock probe number (0..3)")),
+        None => song(),
+    };
+    std::fs::write(path, image.to_bytes()).unwrap();
 }

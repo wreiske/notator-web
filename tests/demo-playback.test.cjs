@@ -168,7 +168,7 @@ for (const [name, rowCount, attacks] of [
       else assert.ok(timing.maxVsMidiClock !== null && timing.maxVsMidiClock < 20);
     }
     assert.equal(eventIndex, events.length);
-    assert.equal(clockTick, end);
+    assert.equal(clockTick, end + (song.stopTick === end ? 8 : 0));
     assert.equal(clickTick, song.transport.playClick ? end : 0);
     assert.equal(held.size, 0, "notes left held before final panic");
     assert.deepEqual([...drumKeys].filter(note => !preloaded.has(note)), [], "missing drum preloads");
