@@ -46,6 +46,7 @@ import type {
   ScoreFormatEdit,
   StaffChange,
   NotepadData,
+  HeldKey,
   PlaySource,
   PlayTrack,
   PrintPageLayout,
@@ -80,6 +81,7 @@ import type {
   TempoTransformOp,
   ThruOutput,
   ThruProcessResult,
+  Track,
   TrackDisplayParams,
   TrackMidiMixerEvent,
   TrackParams,
@@ -112,12 +114,16 @@ function loadWasm(): Promise<WasmModule> {
 
 /** An open .SON file. Patterns are addressed by number (0-99), tracks 0-15. */
 export interface SonDocument extends PlaySource {
+  heldBefore(row: number | undefined, pattern: number, fileTick: number, sourceSlot: number): HeldKey[];
+  nonNoteRevision(pattern: number, track: number): [number, string] | undefined;
   cycleTiming(left: number, right: number): CycleTiming;
   openRowTracks(fromFileTick: number, fileCount: number): PlayTrack[];
   openPatternTracks(pattern: number, fromFileTick: number, fileCount: number): PlayTrack[];
   openTempoMap(pattern: number | undefined, fromFileTick: number, fileCount: number): TempoChange[];
   /** Current contents as app-facing song data. */
   songData(): SongData;
+  /** Player view. Treat tracks as immutable. Unchanged tracks share references across reads. */
+  playerSong(): SongData;
   /** Serialise to .SON file bytes. */
   toBytes(): Uint8Array;
   /** Build a separate file from a damaged slot's readable channel events. */
@@ -710,6 +716,7 @@ export function livePlaybackSource(current: () => SonDocument | null): Required<
   return {
     cycleTiming: (left, right) => current()?.cycleTiming(left, right) ?? null,
     mixerBytes: (event, muted, level) => current()?.mixerBytes?.(event, muted, level) ?? null,
+    heldBefore: (row, pattern, tick, slot) => current()?.heldBefore(row, pattern, tick, slot) ?? [],
     rowTracks: row => current()?.rowTracks(row) ?? [],
     openRowTracks: (from, count) => current()?.openRowTracks(from, count) ?? [],
     openPatternTracks: (pattern, from, count) => current()?.openPatternTracks(pattern, from, count) ?? [],
@@ -731,34 +738,56 @@ function wrapDoc(doc: InstanceType<WasmModule["SonDocument"]>, mod: WasmModule):
   const fitView = (s:FittimeState) => ({ ...s,
     startTick:s.startTick/scale, endTick:s.endTick/scale,
   });
+  let displayed: Map<number, Track> | undefined;
+  function view(song: SongData) {
+    scale = song.fileTickScale || 1;
+    tempoChanges(song.tempoMap, scale);
+    for (const p of song.patterns) {
+      for (const t of p.tracks) tempoChanges(t.tempoEvents, scale);
+    }
+    for (const t of song.tracks) tempoChanges(t.tempoEvents, scale);
+    if (scale === 2) {
+      const t = song.transport as Transport & {
+        leftHalfTick?: boolean; rightHalfTick?: boolean; countInHalfTick?: boolean;
+      };
+      if (t.leftHalfTick) t.leftLocator += 0.5;
+      if (t.rightHalfTick) t.rightLocator += 0.5;
+      if (t.countInHalfTick) t.countInTicks += 0.5;
+    }
+    if (song.startFileTick != null) song.startTick = song.startFileTick / scale;
+    if (song.stopFileTick != null) song.stopTick = song.stopFileTick / scale;
+    for (const row of song.arrangement) {
+      if (row.fileTickPosition !== undefined) row.tickPosition = row.fileTickPosition / scale;
+      if (row.fileLengthTicks !== undefined) row.lengthTicks = row.fileLengthTicks / scale;
+      for (const c of row.chains) {
+        if (c.offsetFileTicks !== undefined) c.offsetTicks = c.offsetFileTicks / scale;
+        if (c.startFileTick !== undefined) c.startTick = c.startFileTick / scale;
+      }
+    }
+    return song;
+  }
   return {
     mixerBytes: (event, muted, level) => mod.midiMixerToPitchBend(event, muted, level) ?? null,
-    songData: () => {
-      const song = doc.songData() as SongData;
-      scale = song.fileTickScale || 1;
-      tempoChanges(song.tempoMap, scale);
+    songData: () => view(doc.songData() as SongData),
+    playerSong: () => {
+      // Only new tracks are converted to view ticks. Reusing a converted
+      // track must never scale it twice or mutate an earlier React render.
+      const previous = displayed;
+      displayed = undefined;
+      const [patch, slots] = doc.playerUpdate(!previous) as [SongData, number[][]];
+      const song = view(patch);
+      const current = new Map<number, Track>();
       for (const p of song.patterns) {
-        for (const t of p.tracks) tempoChanges(t.tempoEvents, scale);
+        for (const t of p.tracks) current.set(t.slot, t);
+        p.tracks = slots[p.index].map(slot => {
+          const track = current.get(slot) ?? previous?.get(slot);
+          if (!track) throw Error("Missing track in player update.");
+          current.set(slot, track);
+          return track;
+        });
       }
-      for (const t of song.tracks) tempoChanges(t.tempoEvents, scale);
-      if (scale === 2) {
-        const t = song.transport as Transport & {
-          leftHalfTick?: boolean; rightHalfTick?: boolean; countInHalfTick?: boolean;
-        };
-        if (t.leftHalfTick) t.leftLocator += 0.5;
-        if (t.rightHalfTick) t.rightLocator += 0.5;
-        if (t.countInHalfTick) t.countInTicks += 0.5;
-      }
-      if (song.startFileTick != null) song.startTick = song.startFileTick / scale;
-      if (song.stopFileTick != null) song.stopTick = song.stopFileTick / scale;
-      for (const row of song.arrangement) {
-        if (row.fileTickPosition !== undefined) row.tickPosition = row.fileTickPosition / scale;
-        if (row.fileLengthTicks !== undefined) row.lengthTicks = row.fileLengthTicks / scale;
-        for (const c of row.chains) {
-          if (c.offsetFileTicks !== undefined) c.offsetTicks = c.offsetFileTicks / scale;
-          if (c.startFileTick !== undefined) c.startTick = c.startFileTick / scale;
-        }
-      }
+      song.tracks = song.patterns[song.activePatternIndex]?.tracks ?? [];
+      displayed = current;
       return song;
     },
     toBytes: () => doc.toBytes(),
@@ -778,6 +807,8 @@ function wrapDoc(doc: InstanceType<WasmModule["SonDocument"]>, mod: WasmModule):
       );
       return { kept, changed, deleted, inserted };
     },
+    heldBefore: (row, pattern, tick, slot) => doc.heldBefore(row, pattern, tick, slot) as HeldKey[],
+    nonNoteRevision: (pattern, track) => doc.nonNoteRevision(pattern, track),
     rowTracks: (row) => playTracks(doc.rowTracks(row) as PlayTrack[], scale),
     openRowTracks: (from, count) => playTracks(doc.openRowTracks(from, count) as PlayTrack[], scale),
     openPatternTracks: (pattern, from, count) => playTracks(doc.openPatternTracks(pattern, from, count) as PlayTrack[], scale),
@@ -1301,7 +1332,7 @@ function wrapDoc(doc: InstanceType<WasmModule["SonDocument"]>, mod: WasmModule):
     addMidiMixerEvent: (pattern, track, viewTick, event) =>
       doc.addMidiMixerEvent(pattern, track, viewTick, event),
 
-    close: () => doc.free(),
+    close: () => { displayed = undefined; doc.free(); },
   };
 }
 

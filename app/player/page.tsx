@@ -101,11 +101,13 @@ import type { ClockState } from "@/lib/playback/midi-clock";
 import {
   PlaybackEngine,
   songSyncMode,
+  type SongChange,
   type PlaybackState,
   type EndingMode,
   type RecordMode,
   type SyncMode,
 } from "@/lib/playback/engine";
+import { watchTrackEdit } from "@/lib/playback/track-edit";
 import { eventChain, eventCueTick, eventSourceTick, eventTimeline, type EventTimeline } from "@/lib/notator/event-playback";
 import type { EventPlayback } from "@/components/tracks/EventTransport";
 import { EventListEditor } from "@/components/tracks/EventListEditor";
@@ -447,10 +449,10 @@ function PlayerContent() {
 
   // Re-read the document after an edit and hand the result to the UI and engine.
   const refreshFromDocument = useCallback(
-    (patternIndex: number, keepDirty: boolean = true, change: "music" | "notation" = "music") => {
+    (patternIndex: number, keepDirty: boolean = true, change: SongChange = "music") => {
       const doc = docRef.current;
       if (!doc) return;
-      const data = doc.songData();
+      const data = doc.playerSong();
       const flags = doc.songFlags();
       const pattern =
         data.patterns.find((p) => p.index === patternIndex) ?? data.patterns[0];
@@ -468,7 +470,7 @@ function PlayerContent() {
       transportRef.current = next.transport;
       setSong(next);
       syncDocMeta(doc);
-      if (change !== "notation") setTempo(next.tempo);
+      if (change === "music") setTempo(next.tempo);
       engineRef.current?.refreshSong(next, change);
       if (keepDirty) captureEdit();
       else setSongBuffer(doc.toBytes().slice().buffer);
@@ -637,7 +639,7 @@ function PlayerContent() {
   // Open an already-created SonDocument into app state
   const mountDocument = useCallback(
     (doc: SonDocument, fileName: string, initialBytes?: ArrayBuffer) => {
-      const data = doc.songData();
+      const data = doc.playerSong();
       const flags = doc.songFlags();
       const previous = docRef.current;
       if (previous) {
@@ -941,16 +943,17 @@ function PlayerContent() {
 
   // Run an edit on the document, then refresh UI & engine
   const editDocument = useCallback(
-    (edit: (doc: SonDocument) => void) => {
+    (edit: (doc: SonDocument) => void, target?: { pattern: number; track: number }) => {
       const doc = docRef.current;
       if (!doc) return;
+      const change = target && watchTrackEdit(doc, target.pattern, target.track);
       try {
         edit(doc);
       } catch (err) {
         setError(err instanceof Error ? err.message : String(err));
         return;
       }
-      refreshFromDocument(activePatternRef.current);
+      refreshFromDocument(activePatternRef.current, true, change?.());
     },
     [refreshFromDocument],
   );
@@ -972,7 +975,7 @@ function PlayerContent() {
       }
       const preview = doc.timingEdit(pattern, track, cmd);
       doc.timingEdit(pattern, track, cmd, preview.revision);
-    });
+    }, { pattern, track });
   };
 
   // Auxiliary file import (.MID, .ARR, .PAT, .SEQ)
@@ -1325,12 +1328,15 @@ function PlayerContent() {
       showNotice(historyNotice(group));
       return;
     }
+    const slot = songRef.current?.undoSlot;
+    const change = slot != null && slot >= 16 && slot < 1616
+      ? watchTrackEdit(doc, (slot >> 4) - 1, slot & 15) : undefined;
     const restored = doc.undoTrack();
     if (restored < 0) {
       showNotice("Nothing in Notator Undo Slot 2");
       return;
     }
-    refreshFromDocument(activePatternRef.current);
+    refreshFromDocument(activePatternRef.current, true, slot === restored ? change?.() : "music");
     showNotice(`Undo swapped track slot ${restored}`);
   }, [refreshFromDocument, showNotice, handleDeleteLayer]);
 
@@ -2329,10 +2335,11 @@ function PlayerContent() {
       if (!doc || !eventList) throw new Error("This track has closed.");
       const { pattern, track, snapshot: before } = eventList;
       stepPortRef.current?.close();
+      const change = watchTrackEdit(doc, pattern, track);
       const index = doc.applyEventEdit(pattern, track, before, edit);
       const snapshot = doc.eventSnapshot(pattern, track);
       if (snapshot.revision !== before.revision) {
-        updateEventSnapshot(snapshot, refreshFromDocument(activePatternRef.current));
+        updateEventSnapshot(snapshot, refreshFromDocument(activePatternRef.current, true, change()));
       }
       return { snapshot, index };
     },
@@ -3770,7 +3777,7 @@ function PlayerContent() {
               if (!doc.insertScoreNote(tgt.pattern, tgt.track, newNote, activeArrangeTranspose, written)) {
                 throw new Error("Could not insert a note at this position.");
               }
-            });
+            }, tgt);
           }}
           onDeleteNote={(trackSlot, tick, pitch, eventIndex) => {
             const tgt = resolveTrackTarget(activePatternIndex, trackSlot);
@@ -3778,7 +3785,7 @@ function PlayerContent() {
               if (eventIndex == null || !doc.deleteScoreNote(tgt.pattern, tgt.track, eventIndex, tick, pitch)) {
                 throw new Error("This note has changed. Select it again in the updated score.");
               }
-            });
+            }, tgt);
           }}
           onStaffChange={handleStaffChange}
           onUndoStaff={handleUndoTrack}
@@ -3816,8 +3823,10 @@ function PlayerContent() {
           onMarkNotes={(slot, notes, mark) => {
             const tgt = resolveTrackTarget(activePatternIndex,slot);
             const doc=docRef.current;
-            if (!doc?.markNotes(tgt.pattern,tgt.track,notes,mark)) return false;
-            refreshFromDocument(activePatternRef.current, true, mark.kind === "spelling" ? "notation" : "music");
+            if (!doc) return false;
+            const change = watchTrackEdit(doc, tgt.pattern, tgt.track);
+            if (!doc.markNotes(tgt.pattern,tgt.track,notes,mark)) return false;
+            refreshFromDocument(activePatternRef.current, true, mark.kind === "spelling" ? "notation" : change());
             return true;
           }}
           onInspectNote={(slot, event) => openScoreLayout("notes", slot, event)}
@@ -4040,9 +4049,9 @@ function PlayerContent() {
         <ProcessDataDialog
           doc={docRef.current}
           target={processDialog}
-          onApply={(report) => {
+          onApply={(report, change) => {
             setProcessDialog(null);
-            refreshFromDocument(activePatternRef.current);
+            refreshFromDocument(activePatternRef.current, true, change);
             showNotice(`Updated P${Math.floor(report.sourceSlot / 16) - 1} · T${report.sourceSlot % 16 + 1}. Track Undo is available.`);
           }}
           onClose={() => setProcessDialog(null)}
@@ -4195,7 +4204,7 @@ function PlayerContent() {
           onUpgrade={handleUpgradeSon}
           lastMidiMessage={midi.lastInputMessage}
           onSendMidi={handleSendRawMidi}
-          onDocumentMutated={() => refreshFromDocument(activePatternIndex)}
+          onDocumentMutated={(change) => refreshFromDocument(activePatternRef.current, true, change)}
           onClose={() => setRmgHyperDialog(null)}
         />
       )}
@@ -4265,7 +4274,7 @@ function PlayerContent() {
           initialMode={grooveDesignDialog.mode ?? quantizeMode}
           onQuantizeMode={setQuantizeMode}
           initialTab={grooveDesignDialog.tab}
-          onDocumentMutated={() => refreshFromDocument(activePatternIndex)}
+          onDocumentMutated={(change) => refreshFromDocument(activePatternRef.current, true, change)}
           onClose={() => setGrooveDesignDialog(null)}
         />
       )}

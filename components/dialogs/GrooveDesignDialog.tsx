@@ -19,6 +19,8 @@ import type {
   UserGrooveEntry,
 } from "@/lib/son-parser/types";
 import type { SonDocument } from "@/lib/son-parser/wasm-adapter";
+import type { SongChange } from "@/lib/playback/engine";
+import { watchTrackEdit } from "@/lib/playback/track-edit";
 
 export type GrooveDesignTab = "quantize" | "preset" | "user" | "adaptive";
 interface GrooveDesignDialogProps {
@@ -31,7 +33,7 @@ interface GrooveDesignDialogProps {
   initialMode?: number;
   tempo?: number;
   onQuantizeMode?: (mode: number) => void;
-  onDocumentMutated: () => void;
+  onDocumentMutated: (change?: SongChange) => void;
   onClose: () => void;
 }
 const field =
@@ -343,7 +345,7 @@ export function GrooveDesignDialog({
           ? doc.setUserGroove(userIndex, active)
           : doc.setAdaptiveGrooveSet(setIndex, group);
       if (!ok) throw Error("Could not save this definition.");
-      onDocumentMutated();
+      onDocumentMutated("notation");
       setStatus(
         tab === "user"
           ? `Saved User ${userIndex + 1}.`
@@ -359,9 +361,10 @@ export function GrooveDesignDialog({
   function apply() {
     if (!preview || !cmd || warning) return;
     try {
+      const change = watchTrackEdit(doc, patternIndex, selectedTrack);
       doc.timingEdit(patternIndex, selectedTrack, cmd, preview.revision);
       if (cmd.kind === "quantize") onQuantizeMode?.(cmd.mode);
-      onDocumentMutated();
+      onDocumentMutated(change());
       onClose();
     } catch (err) {
       setIssue(

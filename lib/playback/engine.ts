@@ -93,6 +93,8 @@ export interface PlaybackCallbacks {
   onClockStateChange?: (state: ClockState) => void;
 }
 
+/** A note edit identifies its physical source slot, including when made on a ghost. */
+export type SongChange = "music" | "notation" | { notes: number };
 export type PlaybackBuffer = "auto" | "live";
 /** Manual stop is useful when using Notator as the clock master. */
 export type EndingMode = "auto" | "untilStop" | "finite";
@@ -171,6 +173,9 @@ interface ScheduledTrack {
   uiIndex: number;
   /** Track slot in the file; mute and solo belong to the track */
   slot: number;
+  chain: number;
+  /** Held counts to retain when the first unqueued tick is scheduled. */
+  retain?: Map<number, number>;
   /** Identifies the track across arrangement rows: chain, pattern, track */
   key: string;
   /** Pattern tick at the start of the entry (to recognise a continuation) */
@@ -184,6 +189,7 @@ interface ScheduledTrack {
 type PendingNote = { track: ScheduledTrack; when: number } & (
   | { kind: "note"; row: number; channel: number; event: TrackEvent }
   | { kind: "end"; cycle: boolean }
+  | { kind: "retain"; keys: Map<number, number> }
 );
 
 /** One uninterrupted part of a row, pattern or tempo change, on the audio clock. */
@@ -1139,7 +1145,7 @@ export class PlaybackEngine {
 
   /** Re-read an edited document without losing the user's transport, mix or
    * recording session. Rebuild at the audible tick, never at the queue tail. */
-  refreshSong(song: SongData, change: "music" | "notation" = "music"): void {
+  refreshSong(song: SongData, change: SongChange = "music"): void {
     if (!this.song || !this.source) return;
     // The score can redraw in the middle of a held chord. Page formatting,
     // text fonts and staff switches leave sounding events and timing intact.
@@ -1148,12 +1154,16 @@ export class PlaybackEngine {
       this.song = song;
       return;
     }
+    this.scrubRow = undefined;
+    if (typeof change === "object" && this.refreshNotes(song, change.notes)) {
+      this.preloadSongInstruments();
+      return;
+    }
     const tick = this.getSongTick();
     this.song = song;
-    this.scrubRow = undefined;
     this.updateCycleTiming();
     this.baseSongTempo = song.tempo || 120;
-    this.setTempo(this.baseSongTempo);
+    if (change === "music") this.setTempo(this.baseSongTempo);
     if (this.isUsingArrangement()) {
       this.seekSongTick(tick);
     } else {
@@ -1171,6 +1181,78 @@ export class PlaybackEngine {
       this.seekTo(tick);
     }
     this.preloadSongInstruments();
+  }
+
+  /** Keep the audible head and every timestamp already sent. Only the last
+   * span can still schedule events. Re-read that row from the edited Rust
+   * document, including any simultaneous linked or transposed instances. */
+  private refreshNotes(song: SongData, sourceSlot: number): boolean {
+    const tail = this.spans.at(-1);
+    const previous = this.song;
+    const source = this.source;
+    if (!previous || !source?.heldBefore || !sourceSlot || !tail ||
+        this.state !== "playing" || this.editorLength !== null ||
+        this.recordingNow || this.take || this.countIn || this.recordArmed || this.punchActive ||
+        previous.fileTickScale !== song.fileTickScale ||
+        previous.tracks32Mode !== song.tracks32Mode ||
+        previous.stopTick !== song.stopTick || previous.startTick !== song.startTick) return false;
+
+    const pattern = song.patterns.find(p => p.index === this.currentPatternIndex);
+    const { row, nextTick } = tail;
+    const entry = song.arrangement[row];
+    if (row < 0 ? !pattern : !entry || entry.tickPosition !== tail.base ||
+        entry.patternIndex !== previous.arrangement[row]?.patternIndex) return false;
+
+    const from = tail.windowEnd === undefined ? nextTick : tail.windowEnd - WINDOW_TICKS;
+    const oldLength = this.currentEntryTotalTicks;
+    let committed = false;
+    try {
+      this.song = song;
+      this.currentEntryTotalTicks = row < 0
+        ? this.resolvePatternLength(pattern!)
+        : this.rowLength(this.currentArrangementIndex);
+      if (this.windowed(row) !== (tail.windowEnd !== undefined)) return false;
+      const fresh = row < 0
+        ? this.patternTracks(pattern!, undefined, from, true)
+        : this.entryTracks(entry, undefined, from);
+      if (fresh.length !== tail.tracks.length || fresh.some((track, i) => {
+        const old = tail.tracks[i];
+        return old.key !== track.key || old.port !== track.port || old.offset !== track.offset;
+      })) return false;
+      this.resetTrackStateFromTick(nextTick, fresh);
+
+      // A deleted attack, a shortened duration or a moved release must
+      // never strand a key. Do not synthesize missed historical attacks.
+      const slots = new Set([sourceSlot]);
+      for (const p of song.patterns) for (const t of p.tracks) {
+        if (t.params?.ghostOf === sourceSlot) slots.add(t.slot);
+      }
+      const projected = source.heldBefore(row < 0 ? undefined : row, this.currentPatternIndex,
+        Math.max(0, Math.round(nextTick * (song.fileTickScale || 1))), sourceSlot);
+      for (const track of fresh) {
+        if (!slots.has(track.slot)) continue;
+        const device = !!this.resolveOutput(track.port);
+        track.retain = new Map();
+        for (const [chain, slot, ch, note, voices, bit] of projected) {
+          if (slot === track.slot && chain === track.chain)
+            track.retain.set((ch << 7) | note, device ? Number(bit) : voices);
+        }
+      }
+      // Pending local notes and row continuations share the active map.
+      // Preserve those references for subsequent mute and solo changes.
+      fresh.forEach((track, i) => {
+        const old = tail.tracks[i];
+        Object.assign(old, track, { active: old.active, retain: track.retain ?? old.retain });
+      });
+      this.liveUntil = this.now() + 2;
+      committed = true;
+      return true;
+    } finally {
+      if (!committed) {
+        this.song = previous;
+        this.currentEntryTotalTicks = oldLength;
+      }
+    }
   }
 
   /** Set playback tempo (live-safe during playback — zero jump!) */
@@ -1915,6 +1997,7 @@ export class PlaybackEngine {
       if (when <= now || !slots.has(track.slot) || !this.isTrackAudible(track.slot) ||
           this.resolveOutput(track.port)) continue;
       if (p.kind === "end") this.releaseTrack(track, when, p.cycle);
+      else if (p.kind === "retain") this.retainKeys(track, p.keys, when, now);
       else this.emitScheduled(track, p.event, p.channel, p.row, when, now);
     }
     // The other slots are already in the activity queue at their true times.
@@ -2509,7 +2592,7 @@ export class PlaybackEngine {
     take.changed = false;
     if (!track || !track.events.length) return null;
     return {
-      layer: true, slot: track.slot, key: "take:" + track.slot,
+      layer: true, chain: -1, slot: track.slot, key: "take:" + track.slot,
       channel: track.channel, port: track.port ?? 0, active: new Map(),
       nextEventIndex: 0, uiIndex: this.scheduledTracks.find(t => t.slot === track.slot)?.uiIndex ?? -1,
       offset: base + take.offset, eventChannels: track.eventChannels,
@@ -2915,6 +2998,15 @@ export class PlaybackEngine {
       this.song?.arrangement[span.row]?.patternIndex ?? this.currentPatternIndex,
     ) : undefined;
     for (const track of span.tracks) {
+      if (track.retain) {
+        const keys = track.retain;
+        track.retain = undefined;
+        clocksThrough(span.base + span.nextTick);
+        const when = this.timeAt(span, span.nextTick);
+        if (when > now && !this.resolveOutput(track.port))
+          this.localNotes.push({ kind: "retain", track, when, keys });
+        if (this.isTrackAudible(track.slot)) this.retainKeys(track, keys, when, now);
+      }
       const replace = !track.layer && track.slot === this.take?.slot &&
         (this.take.mode === "fresh" || this.take.mode === "punch");
       const inRange = !track.layer && (track.slot === autoSlot || (replace && this.take?.auto));
@@ -2956,6 +3048,15 @@ export class PlaybackEngine {
     }
     clocksThrough(lastPulse);
     this.touch?.flush();
+  }
+
+  private retainKeys(track: ScheduledTrack, keys: Map<number, number>, when: number, now: number) {
+    for (const [key, count] of track.active) {
+      for (let i = keys.get(key) ?? 0; i < count; i++) {
+        this.emitScheduled(track, { type: "note_off", tick: 0, note: key & 127 },
+          key >> 7, -1, when, now);
+      }
+    }
   }
 
   private emitScheduled(
@@ -3315,13 +3416,13 @@ export class PlaybackEngine {
     return (lower?.tracks.length ?? 0) + index - 16;
   }
 
-  private patternTracks(pattern: Pattern, preview?: PlayTrack[], from = 0): ScheduledTrack[] {
+  private patternTracks(pattern: Pattern, preview?: PlayTrack[], from = 0, keepClock = false): ScheduledTrack[] {
     const streaming = !preview && this.windowed(-1);
     const played = preview ?? (streaming
       ? this.window(-1, from)
       : this.source?.patternTracks(pattern.index) ?? []);
     // Entering the next window keeps the accumulated tempo anchors.
-    if (!streaming || !from) {
+    if (!keepClock && (!streaming || !from)) {
       this.clock = this.playbackClock(this.source?.patternTempoMap(pattern.index) ?? [], pattern);
     }
     return played.map((t) => {
@@ -3334,6 +3435,7 @@ export class PlaybackEngine {
         port: t.port ?? this.lookupTrackPort(t.pattern, t.slot),
         uiIndex: this.uiIndex(pattern.index, t.indexInPattern),
         slot: t.slot,
+        chain: -1,
         key: `p:${t.pattern}:${t.slot}`,
         offset: 0,
         active: new Map(),
@@ -3365,6 +3467,7 @@ export class PlaybackEngine {
         port: r.port ?? this.lookupTrackPort(r.pattern, r.slot),
         uiIndex,
         slot: r.slot,
+        chain: r.chain,
         key: `${r.chain}:${r.pattern}:${r.slot}`,
         offset: r.offsetTicks,
         active: new Map(),
@@ -3409,6 +3512,7 @@ export class PlaybackEngine {
     }
     for (const track of tracks) {
       track.active.clear();
+      track.retain = undefined;
       let lo = 0;
       let hi = track.events.length;
       while (lo < hi) {

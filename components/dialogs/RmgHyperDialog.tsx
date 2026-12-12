@@ -7,6 +7,7 @@ import type {
   SongData,
 } from "@/lib/son-parser/types";
 import type { SonDocument } from "@/lib/son-parser/wasm-adapter";
+import type { SongChange } from "@/lib/playback/engine";
 import type { MidiInputMessage } from "@/lib/midi/midi-manager";
 import { NativeDialog } from "@/components/ui/NativeDialog";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
@@ -26,7 +27,7 @@ interface RmgHyperDialogProps {
   initialTab?: RmgHyperTab;
   lastMidiMessage?: MidiInputMessage | null;
   onSendMidi: (bytes: number[]) => void;
-  onDocumentMutated: () => void;
+  onDocumentMutated: (change?: SongChange) => void;
   onClose: () => void;
 }
 

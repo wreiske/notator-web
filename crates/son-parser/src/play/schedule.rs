@@ -154,10 +154,17 @@ impl Launch {
     }
 }
 
+// Projecting through the same interrupt queue avoids approximating a
+// linked track's pitch, delay, loop boundary or mute in the web editor.
+enum Output<'a> {
+    Events(&'a mut PlayTrack),
+    Keys(&'a mut std::collections::BTreeMap<(u8, u8), (u32, bool)>),
+}
+
 struct Voice<'a> {
     w: Window,
     source: &'a Track,
-    out: &'a mut PlayTrack,
+    out: Output<'a>,
     muted: bool,
     changes: &'a [(i64, bool)],
     held: Vec<(u8, u8)>,
@@ -165,6 +172,13 @@ struct Voice<'a> {
 
 impl Voice<'_> {
     fn release(&mut self, t: i64) {
+        let out = match &mut self.out {
+            Output::Events(out) => out,
+            Output::Keys(keys) => {
+                keys.clear();
+                return;
+            }
+        };
         // N:14db8 rotates each channel by 16 before marking the
         // bitset. N:14cb6..14ce4 scans it from the top down. Preserve
         // both releases if two channels alias the same ST bit.
@@ -176,7 +190,7 @@ impl Voice<'_> {
                 velocity: 0,
                 via_note_on: true,
             };
-            self.out.send(TrackEvent::NoteOff(off), ch, t, self.w.scale);
+            out.send(TrackEvent::NoteOff(off), ch, t, self.w.scale);
         }
     }
 
@@ -211,6 +225,26 @@ impl Voice<'_> {
             channel,
             self.source.arrange_transpose_off_mask,
         );
+        let out = match &mut self.out {
+            Output::Events(out) => out,
+            Output::Keys(keys) => {
+                match event {
+                    TrackEvent::NoteOn(e) => {
+                        let state = keys.entry((channel, e.note)).or_default();
+                        state.0 += 1;
+                        state.1 = true;
+                    }
+                    TrackEvent::NoteOff(e) => {
+                        if let Some(state) = keys.get_mut(&(channel, e.note)) {
+                            state.0 = state.0.saturating_sub(1);
+                            state.1 = false;
+                        }
+                    }
+                    _ => {}
+                }
+                return;
+            }
+        };
         match &event {
             TrackEvent::NoteOn(e) => {
                 // The ST keeps a key bit per track/channel, not an attack
@@ -222,7 +256,7 @@ impl Voice<'_> {
             TrackEvent::NoteOff(e) => self.held.retain(|&k| k != (e.note, channel)),
             _ => {}
         }
-        self.out.send(event, channel, time, self.w.scale);
+        out.send(event, channel, time, self.w.scale);
     }
 
     fn expand(&mut self) {
@@ -255,7 +289,7 @@ impl Voice<'_> {
                 break;
             }
             let wraps = lp > 0 && (base + edge < w.len || (!w.continues && base + edge == w.len));
-            let from = if wraps || !w.continues || !self.changes.is_empty() {
+            let from = if wraps || !w.continues || !self.changes.is_empty() || matches!(self.out, Output::Keys(_)) {
                 -w.prior
             } else {
                 0
@@ -343,7 +377,7 @@ impl Bank<'_> {
                 Voice {
                     w: self.w,
                     source: track,
-                    out: &mut played,
+                    out: Output::Events(&mut played),
                     muted: lane.initial,
                     changes: &lane.changes,
                     held: Vec::new(),
@@ -459,6 +493,57 @@ fn pattern_banks(song: &SongData, index: usize, mut visit: impl FnMut(Bank<'_>))
 pub fn row_tracks(song: &SongData, row: usize) -> Vec<PlayTrack> {
     let mut out = Vec::new();
     row_banks(song, row, |b| b.play(&mut out));
+    out
+}
+
+/// Keys immediately before a row-relative file tick. The last two fields
+/// count local voices and the ST's single held bit respectively. The first
+/// four identify the chain (-1 in Pattern), physical slot, channel and key.
+pub type HeldKey = (i8, u16, u8, u8, u32, bool);
+
+/// Project only the changed source and its ghosts (slot 0 selects all).
+/// A zero-length window ending here includes the prior part of a continuing
+/// chain. Running loops jump to the applicable pass, even many hours in.
+pub fn held_before(
+    song: &SongData,
+    row: Option<usize>,
+    pattern: usize,
+    file_tick: u32,
+    source_slot: u16,
+) -> Vec<HeldKey> {
+    let mut out = Vec::new();
+    let project = |mut bank: Bank<'_>| {
+        bank.w.prior += i64::from(file_tick);
+        bank.w.offset += i64::from(file_tick);
+        bank.w.len = 0;
+        bank.w.continues = true;
+        bank.w.final_pass = false;
+        bank.visit(|_, track, lane| {
+            if track.params.muted || (source_slot != 0 && track.slot != source_slot
+                && track.params.ghost_of != source_slot) {
+                return;
+            }
+            let mut keys = std::collections::BTreeMap::new();
+            Voice {
+                w: bank.w,
+                source: track,
+                out: Output::Keys(&mut keys),
+                muted: lane.initial,
+                changes: &lane.changes,
+                held: Vec::new(),
+            }
+            .expand();
+            for ((channel, note), (voices, bit)) in keys {
+                if voices > 0 {
+                    out.push((bank.chain, track.slot, channel, note, voices, bit));
+                }
+            }
+        });
+    };
+    match row {
+        Some(index) => row_banks(song, index, project),
+        None => pattern_banks(song, pattern, project),
+    }
     out
 }
 

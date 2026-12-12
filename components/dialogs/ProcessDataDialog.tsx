@@ -11,6 +11,8 @@ import {
   type ProcessTab,
   type ProcessTarget,
 } from "@/lib/notator/processing";
+import type { SongChange } from "@/lib/playback/engine";
+import { watchTrackEdit } from "@/lib/playback/track-edit";
 import { NativeDialog } from "@/components/ui/NativeDialog";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import { AttributeFields, DataFields } from "./ProcessFields";
@@ -18,7 +20,7 @@ import { AttributeFields, DataFields } from "./ProcessFields";
 interface Props {
   doc: SonDocument;
   target: ProcessTarget;
-  onApply: (report: BatchPreview) => void;
+  onApply: (report: BatchPreview, change: SongChange) => void;
   onClose: () => void;
 }
 const button =
@@ -207,8 +209,9 @@ export function ProcessDataDialog({ doc, target, onApply, onClose }: Props) {
   const apply = () => {
     if (!p?.changed || failure) return;
     try {
+      const change = watchTrackEdit(doc, pattern, track);
       const report = doc.batchEdit(pattern, track, command, p.revision);
-      onApply(report);
+      onApply(report, change());
     } catch (err) {
       setFailure(
         err instanceof Error ? err.message : "Could not apply this edit.",

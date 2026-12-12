@@ -252,6 +252,10 @@ export class SonDocument {
     grooveTrack(pattern: number, track: number, groove: number): boolean;
     hasTimecode(): boolean;
     /**
+     * State just before the first unqueued tick after a live note edit.
+     */
+    heldBefore(row: number | null | undefined, pattern: number, file_tick: number, source_slot: number): any;
+    /**
      * Humanize: move each note at random by up to `ticks` / 2 either way.
      */
     humanizeTrack(pattern: number, track: number, ticks: number, seed: number): boolean;
@@ -372,6 +376,10 @@ export class SonDocument {
      */
     static newSong(): SonDocument;
     /**
+     * Identify changes to everything except the notes of one track.
+     */
+    nonNoteRevision(pattern: number, track: number): any;
+    /**
      * `Functions -> Normalize` (`C:0x19f0e`), optionally against a second track's header.
      */
     normalizeTrack(pattern: number, track: number, against_pattern?: number | null, against_track?: number | null): boolean;
@@ -415,6 +423,13 @@ export class SonDocument {
      * Place a symbol at the displayed position of a score, including loops.
      */
     placeScoreSymbol(pattern: number, track: number, symbol: any, written?: boolean | null): number;
+    /**
+     * Send all global state, the occupied slots in order and only the
+     * tracks that differ from the last successful player update. Compare
+     * the complete projected track, including ghosts and global effects.
+     * songData remains an independent full read for every other consumer.
+     */
+    playerUpdate(reset: boolean): any;
     previewHyperEdit(pattern: number, track: number, set: number, revision: string, edit: any): any;
     /**
      * Calculate a preview with the same 3.21 routine, without writing
@@ -1014,6 +1029,7 @@ export interface InitOutput {
     readonly sondocument_globalScoreParams: (a: number) => [number, number, number];
     readonly sondocument_grooveTrack: (a: number, b: number, c: number, d: number) => [number, number, number];
     readonly sondocument_hasTimecode: (a: number) => number;
+    readonly sondocument_heldBefore: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
     readonly sondocument_humanizeTrack: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
     readonly sondocument_hyperDrawEvent: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number, number];
     readonly sondocument_hyperOffsetLane: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number];
@@ -1045,6 +1061,7 @@ export interface InitOutput {
     readonly sondocument_newArrange: (a: number) => number;
     readonly sondocument_newPattern: (a: number, b: number, c: number) => number;
     readonly sondocument_newSong: () => number;
+    readonly sondocument_nonNoteRevision: (a: number, b: number, c: number) => [number, number, number];
     readonly sondocument_normalizeTrack: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
     readonly sondocument_noteAttributes: (a: number, b: number, c: number, d: number) => [number, number, number];
     readonly sondocument_notepad: (a: number) => [number, number, number];
@@ -1056,6 +1073,7 @@ export interface InitOutput {
     readonly sondocument_patternTracks: (a: number, b: number) => [number, number, number];
     readonly sondocument_pianoRoll: (a: number, b: number, c: number) => [number, number, number];
     readonly sondocument_placeScoreSymbol: (a: number, b: number, c: number, d: any, e: number) => [number, number, number];
+    readonly sondocument_playerUpdate: (a: number, b: number) => [number, number, number];
     readonly sondocument_previewHyperEdit: (a: number, b: number, c: number, d: number, e: number, f: number, g: any) => [number, number, number];
     readonly sondocument_previewUniversalMap: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly sondocument_printPageLayout: (a: number) => [number, number, number];

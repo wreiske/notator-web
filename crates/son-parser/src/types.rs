@@ -137,7 +137,7 @@ pub struct TrackGroupMapping {
 }
 
 /// Event-type filters of a track (header +1).
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 #[cfg_attr(feature = "wasm", derive(Serialize))]
 #[cfg_attr(feature = "wasm", serde(rename_all = "camelCase"))]
 pub struct TrackFilters {
@@ -153,7 +153,7 @@ pub struct TrackFilters {
     pub sysex_filter: bool,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 #[cfg_attr(feature = "wasm", derive(Serialize))]
 #[cfg_attr(feature = "wasm", serde(rename_all = "camelCase"))]
 pub struct TrackConfig {
@@ -167,7 +167,7 @@ pub struct TrackConfig {
 }
 
 /// A track of a pattern.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "wasm", derive(Serialize))]
 #[cfg_attr(feature = "wasm", serde(rename_all = "camelCase"))]
 pub struct Track {
@@ -292,7 +292,7 @@ pub struct ArrangementEntry {
 
 /// Only records delayed by an earlier interrupt need to be reconsidered
 /// if a cut starts inside a busy group. Include silent or filtered records.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Deferred {
     pub written: i32,
     pub due: i32,
@@ -300,7 +300,7 @@ pub(crate) struct Deferred {
     pub output: Option<usize>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct PlaybackTiming {
     pub delayed: Vec<Deferred>,
     pub delayed_lead: Vec<Deferred>,
@@ -328,7 +328,7 @@ impl Track {
 /// These messages belong to the device, not to the internal GM voices.
 /// Keep mixer commands symbolic until dispatch because a mute or restore can
 /// depend on another track's fader earlier in the stream.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "wasm", derive(Serialize))]
 #[cfg_attr(feature = "wasm", serde(tag = "kind", rename_all = "camelCase"))]
 pub enum HardwareMessage {
@@ -343,7 +343,7 @@ pub enum HardwareMessage {
     ClockSwitch { enabled: bool },
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "wasm", derive(Serialize))]
 pub struct HardwareEvent {
     pub tick: u32,
@@ -351,7 +351,7 @@ pub struct HardwareEvent {
 }
 
 /// Playable MIDI events.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "wasm", derive(Serialize))]
 #[cfg_attr(feature = "wasm", serde(tag = "type"))]
 pub enum TrackEvent {
@@ -447,7 +447,7 @@ impl TrackEvent {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "wasm", derive(Serialize))]
 pub struct NoteOnEvent {
     pub tick: u32,
@@ -455,7 +455,7 @@ pub struct NoteOnEvent {
     pub velocity: u8,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "wasm", derive(Serialize))]
 #[cfg_attr(feature = "wasm", serde(rename_all = "camelCase"))]
 pub struct NoteOffEvent {
@@ -466,7 +466,7 @@ pub struct NoteOffEvent {
     pub via_note_on: bool,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "wasm", derive(Serialize))]
 pub struct AftertouchEvent {
     pub tick: u32,
@@ -474,7 +474,7 @@ pub struct AftertouchEvent {
     pub pressure: u8,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "wasm", derive(Serialize))]
 pub struct ControlChangeEvent {
     pub tick: u32,
@@ -482,21 +482,21 @@ pub struct ControlChangeEvent {
     pub value: u8,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "wasm", derive(Serialize))]
 pub struct ProgramChangeEvent {
     pub tick: u32,
     pub program: u8,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "wasm", derive(Serialize))]
 pub struct ChannelPressureEvent {
     pub tick: u32,
     pub pressure: u8,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "wasm", derive(Serialize))]
 pub struct PitchWheelEvent {
     pub tick: u32,
@@ -504,7 +504,7 @@ pub struct PitchWheelEvent {
     pub value: i16,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "wasm", derive(Serialize))]
 pub struct SysExEvent {
     pub tick: u32,

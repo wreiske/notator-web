@@ -9,7 +9,7 @@ const { PlaybackEngine } = require("../lib/playback/engine.ts");
 
 test("Browser synth • long frames and background timers preserve every note and clock deadline", async (t) => {
   let elapsed = 0;
-  t.mock.method(performance, "now", () => elapsed);
+  const timer = t.mock.method(performance, "now", () => elapsed);
   async function perform(doc, mode) {
     const engine = new PlaybackEngine(),
       synth = engine.getSynth();
@@ -74,11 +74,28 @@ test("Browser synth • long frames and background timers preserve every note an
               ? 320
               : 20;
         step++;
+        // Replay the same document through the live edit path. Any lost
+        // voices or duplicate clock packets change the reference stream.
+        if (mode === "editing" && step % 197 === 8) {
+          const tail = engine.spans.at(-1);
+          const track =
+            tail?.tracks.find((t) => t.active.size) ?? tail?.tracks[0];
+          if (track) {
+            const head = engine.spans[0];
+            engine.refreshSong(engine.song, { notes: track.slot });
+            assert.ok(
+              engine.spans[0] === head,
+              "a note edit must not restart the transport",
+            );
+          }
+        }
         engine.scheduleLoop();
       }
       return { events, clocks, attacks };
     } finally {
       engine.destroy();
+      // The mock records a stack for every timer read across the archive.
+      timer.mock.resetCalls();
     }
   }
   async function compare(path, name, attacks) {
@@ -86,7 +103,7 @@ test("Browser synth • long frames and background timers preserve every note an
     try {
       const expected = await perform(doc, "reference");
       if (attacks != null) assert.equal(expected.attacks, attacks, name);
-      for (const mode of ["busy", "hidden"]) {
+      for (const mode of ["busy", "hidden", "editing"]) {
         const got = await perform(doc, mode);
         assert.equal(
           got.events.length,

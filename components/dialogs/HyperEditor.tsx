@@ -17,6 +17,8 @@ import {
   type SongData,
 } from "@/lib/son-parser/types";
 import type { SonDocument } from "@/lib/son-parser/wasm-adapter";
+import type { SongChange } from "@/lib/playback/engine";
+import { watchTrackEdit } from "@/lib/playback/track-edit";
 import { hyperBar, lastHyperTick } from "@/lib/notator/hyper";
 import { HyperGrid } from "./HyperGrid";
 import {
@@ -36,7 +38,7 @@ type Props = {
   track: number;
   cursor: number;
   onUpgrade: () => void;
-  onChanged: () => void;
+  onChanged: (change?: SongChange) => void;
 };
 type Review = { report: HyperPreview; edit: HyperEdit; revision: string };
 type Restore = {
@@ -142,13 +144,14 @@ export function HyperEditor({
     i: number,
     message: string,
     backup?: Omit<Restore, "revision">,
+    change: SongChange = "notation",
   ) {
     const next = read(i);
     setData(next);
     setReview(null);
     tell(message);
     setRestore(backup && next ? { ...backup, revision: next.revision } : null);
-    onChanged();
+    onChanged(change);
   }
   function update(patch: Partial<HyperSet>, newLane?: number) {
     safe(() => {
@@ -172,6 +175,7 @@ export function HyperEditor({
   }
   function apply(edit: HyperEdit, revision: string, report?: HyperPreview) {
     safe(() => {
+      const change = watchTrackEdit(doc, pattern, track);
       const changed = doc.applyHyperEdit(pattern, track, index, revision, edit);
       if (!changed) {
         tell("No matching events changed.");
@@ -186,6 +190,7 @@ export function HyperEditor({
         report?.setChanged
           ? { index, set: current.set, track: report.trackChanged }
           : undefined,
+        change(),
       );
     });
   }
@@ -211,6 +216,7 @@ export function HyperEditor({
   function undo() {
     safe(() => {
       const before = fresh();
+      const change = watchTrackEdit(doc, pattern, track);
       if (canRestore) {
         const sets = doc.hyperSets();
         if (!sets || (restore.track && !before.canUndo))
@@ -223,11 +229,11 @@ export function HyperEditor({
           index,
           set: current.set,
           track: restore.track,
-        });
+        }, restore.track ? change() : "notation");
       } else {
         if (!before.canUndo || doc.undoTrack() !== before.sourceSlot)
           throw Error("This track no longer has Undo.");
-        done(index, "Swapped the track with its Undo copy.");
+        done(index, "Swapped the track with its Undo copy.", undefined, change());
       }
     });
   }

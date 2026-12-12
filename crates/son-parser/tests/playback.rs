@@ -646,3 +646,36 @@ fn looping_tempo_tracks_follow_the_same_window_as_open_patterns_and_arrange_rows
     arrange(&mut img, 3072, 0, 0);
     assert!(open_tempo_map(&build_song_data(&img), None, 0, 1).is_err());
 }
+
+#[test]
+fn edits_retain_only_keys_held_before_the_frontier_on_each_continuing_chain() {
+    use son_parser::play::held_before;
+    let mut img = song_with_track(1, &[
+        Event::new(9, 58, TICK_ORIGIN + 10, 80, 5, 16),
+        Event::new(9, 58, TICK_ORIGIN + 12, 72, 5, 16),
+        Event::new(8, 58, TICK_ORIGIN + 110, 0, 5, 16),
+        Event::new(8, 58, TICK_ORIGIN + 125, 0, 5, 16),
+        Event::new(4, 0, TICK_ORIGIN + 192, 0, 0, 0),
+    ]);
+    let source = track_slot(1, 0);
+    let ghost = track_slot(1, 1);
+    img.create_track(ghost);
+    let header = &mut img.track_mut(ghost).unwrap().header;
+    header[3] = 7;
+    header[5] = 3;
+    header[0x10..0x12].copy_from_slice(&8i16.to_be_bytes());
+    header[0x14..0x16].copy_from_slice(&source.to_be_bytes());
+    // Another chain splits the playing bank without retriggering it.
+    arrange(&mut img, 96, 1, 2);
+    let song = build_song_data(&img);
+    let at = |tick| held_before(&song, Some(1), 0, tick, source);
+    assert_eq!(at(0), [(0, source, 5, 58, 2, true), (0, ghost, 6, 61, 2, true)]);
+    assert_eq!(at(14), at(0));
+    assert_eq!(at(15), [(0, source, 5, 58, 1, false), (0, ghost, 6, 61, 2, true)]);
+    assert_eq!(at(30), [(0, ghost, 6, 61, 1, false)]);
+    assert!(at(38).is_empty());
+    assert_eq!(at(192 * 1_000_000), at(0));
+    assert!(held_before(&song, None, 1, 10, source).is_empty());
+    assert_eq!(held_before(&song, None, 1, 11, source), [(-1, source, 5, 58, 1, true)]);
+    assert!(held_before(&song, None, 1, 19, source + 2).is_empty());
+}

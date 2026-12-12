@@ -174,6 +174,9 @@ pub struct SonDocument {
     image: SonImage,
     /// View of `image`, rebuilt after an edit when next needed.
     song: Option<SongData>,
+    /// Last projection sent by playerUpdate. Ordinary readers pay no cache cost.
+    displayed: Vec<Vec<crate::types::Track>>,
+    display_scale: u8,
     /// A copied track (header and events).
     clipboard: Option<TrackBlock>,
     /// Active real-time recording session (Slot 1 buffer).
@@ -276,6 +279,8 @@ impl SonDocument {
         Ok(SonDocument {
             image,
             song: None,
+            displayed: Vec::new(),
+            display_scale: 0,
             clipboard: None,
             rec_session: None,
             thru_proc: None,
@@ -296,6 +301,8 @@ impl SonDocument {
         SonDocument {
             image: file_ops::new_song(),
             song: None,
+            displayed: Vec::new(),
+            display_scale: 0,
             clipboard: None,
             rec_session: None,
             thru_proc: None,
@@ -338,6 +345,35 @@ impl SonDocument {
         to_js(self.song())
     }
 
+    /// Send all global state, the occupied slots in order and only the
+    /// tracks that differ from the last successful player update. Compare
+    /// the complete projected track, including ghosts and global effects.
+    /// songData remains an independent full read for every other consumer.
+    #[wasm_bindgen(js_name = playerUpdate)]
+    pub fn player_update(&mut self, reset: bool) -> Result<JsValue, JsError> {
+        let mut patch = self.song().clone();
+        // This is a second copy of the active pattern in a full read.
+        patch.tracks.clear();
+        let reset = reset || self.display_scale != patch.file_tick_scale;
+        let mut current = Vec::with_capacity(patch.patterns.len());
+        let mut slots = Vec::with_capacity(patch.patterns.len());
+        for pattern in &mut patch.patterns {
+            let tracks = std::mem::take(&mut pattern.tracks);
+            let previous = self.displayed.get(pattern.index);
+            slots.push(tracks.iter().map(|t| t.slot).collect::<Vec<_>>());
+            for (i, track) in tracks.iter().enumerate() {
+                if reset || previous.and_then(|p| p.get(i)) != Some(track) {
+                    pattern.tracks.push(track.clone());
+                }
+            }
+            current.push(tracks);
+        }
+        let result = to_js(&(&patch, slots))?;
+        self.display_scale = patch.file_tick_scale;
+        self.displayed = current;
+        Ok(result)
+    }
+
     /// Serialise to `.SON` bytes.
     #[wasm_bindgen(js_name = toBytes)]
     pub fn to_bytes(&self) -> Vec<u8> {
@@ -356,6 +392,18 @@ impl SonDocument {
     #[wasm_bindgen(js_name = rowTracks)]
     pub fn row_tracks(&mut self, row: usize) -> Result<JsValue, JsError> {
         to_js(&play::row_tracks(self.song(), row))
+    }
+
+    /// State just before the first unqueued tick after a live note edit.
+    #[wasm_bindgen(js_name = heldBefore)]
+    pub fn held_before(
+        &mut self,
+        row: Option<usize>,
+        pattern: usize,
+        file_tick: u32,
+        source_slot: u16,
+    ) -> Result<JsValue, JsError> {
+        to_js(&play::held_before(self.song(), row, pattern, file_tick, source_slot))
     }
 
     /// A bounded continuation of the final Arrange entry, in file ticks.
@@ -496,6 +544,13 @@ impl SonDocument {
     }
 
     // ── Notes and events ────────────────────────────────────────────────
+
+    /// Identify changes to everything except the notes of one track.
+    #[wasm_bindgen(js_name = nonNoteRevision)]
+    pub fn non_note_revision(&self, pattern: u16, track: u16) -> Result<JsValue, JsError> {
+        let slot = self.slot(pattern, track)?;
+        to_js(&crate::roll::non_note_revision(&self.image, slot))
+    }
 
     /// Source event indices and signed file ticks tied to a single track revision.
     #[wasm_bindgen(js_name = eventSnapshot)]

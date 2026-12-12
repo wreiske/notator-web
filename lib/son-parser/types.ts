@@ -395,8 +395,13 @@ export interface CycleTiming {
   lead: number;
 }
 
+/** First four fields are chain (-1 in Pattern), physical slot, channel and note. */
+export type HeldKey = [chain: number, slot: number, channel: number, note: number, voices: number, device: boolean];
+
 /** Where the playback engine gets what a row or a pattern plays. */
 export interface PlaySource {
+  /** Key state just before a row-relative file tick. Pass source slot 0 to read all parts. */
+  heldBefore?(row: number | undefined, pattern: number, fileTick: number, sourceSlot: number): HeldKey[];
   cycleTiming?(left: number, right: number): CycleTiming | null;
   mixerBytes?(event: MidiMixerEvent, muted: boolean, restoredLevel?: number): number[] | null;
   rowTracks(row: number): PlayTrack[];

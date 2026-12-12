@@ -52,6 +52,18 @@ pub struct RollSnapshot {
 }
 
 pub(crate) fn revision(img: &SonImage, slot: u16, t: &TrackBlock) -> String {
+    fingerprint(img, slot, t, false)
+}
+
+/// Compare before and after a single-track edit, including Undo. Only a
+/// verified note-only change can retain queued playback. Include extension
+/// records, timing commands, loop flags, MIDI routing and the linked source.
+pub fn non_note_revision(img: &SonImage, target: u16) -> Option<(u16, String)> {
+    let slot = source_slot(img, target)?;
+    Some((slot, fingerprint(img, slot, img.track(slot)?, true)))
+}
+
+fn fingerprint(img: &SonImage, slot: u16, t: &TrackBlock, skip_notes: bool) -> String {
     // An optimistic concurrency check, not a security boundary. Include the
     // physical slot, resolution, and extension records, never heap offsets.
     let mut hash = 0xcbf29ce484222325u64;
@@ -62,8 +74,19 @@ pub(crate) fn revision(img: &SonImage, slot: u16, t: &TrackBlock) -> String {
     };
     feed(&slot.to_be_bytes());
     feed(&img.ticks_per_quarter().to_be_bytes());
-    feed(&t.header);
+    let mut header = t.header;
+    if skip_notes {
+        // The two saved grid selections already took effect in the
+        // events. Undo can stamp the track name without changing playback.
+        header[4] = 0;
+        header[8] = 0;
+        header[22..30].fill(0);
+    }
+    feed(&header);
     for ev in &t.events {
+        if skip_notes && matches!(ev.status(), 8 | 9) && ev.ext.is_empty() {
+            continue;
+        }
         feed(&ev.lead);
         for ext in &ev.ext {
             feed(ext);

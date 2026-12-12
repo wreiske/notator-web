@@ -25,6 +25,8 @@ Use **Play** to audition the current draft. After further edits, pause and play 
 
 ## Editing source events
 
+You can edit notes while listening. Notes already queued for playback can still sound once. The next unscheduled tick uses the new version. Choose **Flags → Synth buffer → Live** for a shorter response time. For a damaged track, choose **Recovered** to open or download a separate, editable local copy of the song.
+
 Press **E** for the event list. **G** shows timing beams alongside the events. Drag a beam to move it or pull a note's lower edge across rows to give them the same duration. Use **Note offs** to reveal paired releases.
 
 Choose **Matrix** on the toolbar or press **K** inside the event list. Pitch runs left to right and time runs down. Select a note and drag on one axis to change pitch or start time, or pull the lower tip to change length. Right-click to place or lift a note. Draw and Erase also work without a second mouse button.
