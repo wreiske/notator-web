@@ -32,9 +32,11 @@ function driveName(drive: Drive) {
 export function DriveSwitcher({
   ownerId,
   onChange,
+  allowSharing = true,
 }: {
   ownerId: string;
   onChange: (ownerId: string) => void;
+  allowSharing?: boolean;
 }) {
   const { user } = useAuth();
   const [data, setData] = useState<Sharing>();
@@ -163,7 +165,7 @@ export function DriveSwitcher({
           )}
         </select>
       </label>
-      {own && (
+      {allowSharing && own && (
         <button
           type="button"
           className={button + " inline-flex h-10 items-center gap-2"}
@@ -181,7 +183,7 @@ export function DriveSwitcher({
         </button>
       )}
       {!open && retry}
-      {own && open && (
+      {allowSharing && own && open && (
         <NativeDialog
           open
           id="drive-sharing"

@@ -12,7 +12,27 @@ Reference:
 
 import struct
 from dataclasses import dataclass, field
+from datetime import date, datetime
 from typing import List, Optional
+
+
+def _fat_date(value: int) -> Optional[date]:
+    try:
+        return date(1980 + (value >> 9), (value >> 5) & 15, value & 31)
+    except ValueError:
+        return None
+
+
+def _fat_timestamp(day: Optional[date], packed: int, hundredths: int = 0) -> Optional[datetime]:
+    """FAT stores local clock readings with no time zone and two-second ticks."""
+    if day is None or hundredths > 199:
+        return None
+    try:
+        # The optional creation fraction can encode an odd second.
+        return datetime(day.year, day.month, day.day, packed >> 11,
+                        (packed >> 5) & 63, (packed & 31) * 2 + hundredths // 100)
+    except ValueError:
+        return None
 
 
 @dataclass
@@ -78,6 +98,10 @@ class DirEntry:
     is_read_only: bool = False
     # Path context
     path: str = "/"
+    # Keep a valid modification date even if the clock bits are corrupt.
+    modified_date: Optional[date] = None
+    modified_at: Optional[datetime] = None
+    created_at: Optional[datetime] = None
 
 
 @dataclass
@@ -267,6 +291,10 @@ class AtariFATParser:
             name_raw = entry_data[0:8].decode("ascii", errors="replace").strip()
             ext_raw = entry_data[8:11].decode("ascii", errors="replace").strip()
             attributes = entry_data[11]
+            # Classic Atari entries normally leave the creation fields zeroed.
+            created_time, created_day = struct.unpack_from("<HH", entry_data, 14)
+            modified_time, modified_day = struct.unpack_from("<HH", entry_data, 22)
+            modified_date = _fat_date(modified_day)
             start_cluster = struct.unpack_from("<H", entry_data, 26)[0]
             file_size = struct.unpack_from("<I", entry_data, 28)[0]
 
@@ -289,6 +317,9 @@ class AtariFATParser:
                 is_system=bool(attributes & 0x04),
                 is_read_only=bool(attributes & 0x01),
                 path=parent_path,
+                modified_date=modified_date,
+                modified_at=_fat_timestamp(modified_date, modified_time),
+                created_at=_fat_timestamp(_fat_date(created_day), created_time, entry_data[13]),
             )
 
             # Skip volume labels

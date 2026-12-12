@@ -1,5 +1,6 @@
 /**
  * Offline inventory. Redirect its JSON to a private, ignored file.
+ * python3 scripts/disk-timestamps.py /path/to/floppy_archive > disk-records.json
  * node scripts/catalog-archive.cjs /path/to/floppy_archive [disk-records.json]
  */
 const fs = require("node:fs");
@@ -11,6 +12,18 @@ const {
   SonDocument,
 } = require("../lib/son-parser-wasm/son_parser.js");
 const { catalogSong } = require("../lib/archive/catalog.ts");
+
+function diskTimestamp(value) {
+  if (
+    typeof value !== "string" ||
+    !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d$/.test(value)
+  )
+    return;
+  // Validate without shifting the machine's clock into the importer's zone.
+  const time = Date.parse(value + "Z");
+  if (Number.isFinite(time) && new Date(time).toISOString().startsWith(value))
+    return value;
+}
 
 function scan(root, diskIndex = {}) {
   initSync({
@@ -27,12 +40,17 @@ function scan(root, diskIndex = {}) {
   for (const source of paths) {
     const data = fs.readFileSync(path.join(root, source));
     const sha256 = crypto.createHash("sha256").update(data).digest("hex");
-    const disk = diskIndex[source];
+    const disk = diskIndex[source] ?? diskIndex[source.split(path.sep).join("/")];
     if (disk?.hash && disk.hash !== sha256)
       throw new Error("Disk image differs from " + source);
+    // Only attach new timestamp evidence to a byte-for-byte match.
+    const verified = disk?.hash === sha256 ? disk : undefined;
+    const diskModified = diskTimestamp(verified?.diskModified);
     const origin = {
       disk: path.dirname(source),
-      diskDate: disk?.date || undefined,
+      diskDate: diskModified?.slice(0, 10) ?? (disk?.date || undefined),
+      diskModified,
+      diskCreated: diskTimestamp(verified?.diskCreated),
     };
     let metadata;
     if (!data.length || data.every((b) => b === 0xe5)) {

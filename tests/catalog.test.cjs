@@ -10,6 +10,51 @@ const { relay } = require("../live/protocol.ts");
 const fs = require("node:fs");
 const path = require("node:path");
 
+test("disk image timestamps preserve the FAT wall clock and require a matching original", (t) => {
+  const { execFileSync } = require("node:child_process");
+  const dir = fs.mkdtempSync(
+    path.join(require("node:os").tmpdir(), "notator-dates-"),
+  );
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(dir, "disk_001"));
+  // A minimal FAT12 root directory with three empty files.
+  const image = Buffer.alloc(720 * 512);
+  const root = 7 * 512;
+  const day = ((1992 - 1980) << 9) | (2 << 5) | 29;
+  const clock = (23 << 11) | (59 << 5) | 29;
+  for (const [i, name] of ["ATARI", "LATER", "BROKEN"].entries()) {
+    const start = root + i * 32;
+    image.write(name.padEnd(8) + "SON", start);
+    image.writeUInt16LE(day, start + 24);
+    image.writeUInt16LE(i === 2 ? 0xffff : clock, start + 22);
+    fs.writeFileSync(path.join(dir, "disk_001", name + ".SON"), "");
+  }
+  image[root + 32 + 13] = 100; // Optional odd creation second.
+  image.writeUInt16LE(day - 1, root + 32 + 16);
+  fs.writeFileSync(path.join(dir, "disk_001.ST"), image);
+  const python = process.platform === "win32" ? "python" : "python3";
+  let records;
+  try {
+    records = JSON.parse(
+      execFileSync(python, ["-B", "scripts/disk-timestamps.py", dir]),
+    );
+  } catch (error) {
+    if (error.code === "ENOENT") return t.skip("Python unavailable");
+    throw error;
+  }
+  const [atari, broken, later] = scan(dir, records).map((v) => v.metadata);
+  assert.equal(atari.diskModified, "1992-02-29T23:59:58");
+  assert.equal(atari.diskCreated, undefined);
+  assert.equal(later.diskCreated, "1992-02-28T00:00:01");
+  assert.equal(broken.diskDate, "1992-02-29");
+  assert.equal(broken.diskModified, undefined);
+  const original = records["disk_001/ATARI.SON"];
+  delete original.hash;
+  assert.equal(scan(dir, records)[0].metadata.diskModified, undefined);
+  original.hash = "0".repeat(64);
+  assert.throws(() => scan(dir, records), /Disk image differs/);
+});
+
 test("catalog preserves floppy provenance and recognizes original setup tracks", (t) => {
   const dir = fs.mkdtempSync(
     path.join(require("node:os").tmpdir(), "notator-archive-"),

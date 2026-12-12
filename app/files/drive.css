@@ -97,16 +97,18 @@
   border-radius: var(--round);
   box-shadow: 0 2px 5px #0c183807;
 }
+.drive-list { --dates: 1; }
+.drive-list[data-dates="2"] { --dates: 2; }
 .drive-columns {
   display: grid;
   align-items: center;
   padding: 0 16px 0 20px;
-  grid-template-columns: minmax(0, 1fr) minmax(130px, .6fr) 84px 74px;
+  grid-template-columns: minmax(0, 1fr) repeat(var(--dates), minmax(116px, .55fr)) 84px 74px;
   gap: 16px;
   font-size: 13px;
 }
 .drive-list[data-catalog="true"] .drive-columns {
-  grid-template-columns: minmax(0,1.05fr) minmax(0,1fr) 95px 72px 72px 74px;
+  grid-template-columns: minmax(0,1.15fr) minmax(0,1fr) 85px 64px repeat(var(--dates), 116px) 64px 74px;
 }
 .drive-head {
   position: sticky;
@@ -150,7 +152,11 @@
 }
 .drive-meta span + span::before { content: "·"; margin: 0 5px; }
 .drive-gear, .drive-tempo, .drive-disk, .drive-size, .drive-date { min-width: 0; }
-.drive-gear div + div, .drive-tempo span { display: block; margin-top: 3px; font-size: 12px; color: var(--color-notator-text-dim); }
+.drive-gear div + div, .drive-tempo span, .drive-list time span { display: block; margin-top: 3px; font-size: 12px; color: var(--color-notator-text-dim); }
+.drive-date-label { color: var(--color-notator-text-dim); }
+@media (min-width: 640px) {
+  .drive-list .drive-date-label { position: absolute; clip-path: inset(50%); }
+}
 .drive-actions { position: relative; gap: 2px; }
 
 .drive-grid {
@@ -185,14 +191,25 @@
 }
 .drive-cover svg { filter: drop-shadow(0 4px 4px #12223924); transform: rotate(-5deg); transition: transform .18s; }
 .drive-tile:is(:hover,:focus-within) .drive-cover svg { transform: rotate(0deg) translateY(-2px); }
-.drive-tile .drive-gear, .drive-tile .drive-date { margin-block: 9px; grid-column: 1/-1; min-height: 40px; align-self: start; }
+.drive-tile .drive-gear { margin-block: 9px; grid-column: 1/-1; min-height: 40px; align-self: start; }
 .drive-tile .drive-tempo { grid-column: 1/-1; margin-bottom: 10px; }
 .drive-tile .drive-tempo span { display: inline; margin-left: 10px; }
+.drive-tile .drive-date {
+  margin-bottom: 9px;
+  grid-column: 1/-1;
+  font-size: 12px;
+}
+.drive-tile .drive-file + .drive-date { margin-top: 9px; }
+.drive-tile .drive-date-label { display: block; margin-bottom: 2px; }
 .drive-tile .drive-size { padding-top: 10px; border-top: var(--line); align-self: stretch; display: flex; align-items: center; }
 .drive-tile .drive-actions { padding-top: 10px; border-top: var(--line); margin-right: -6px; }
 
+@media (max-width: 1060px) {
+  .drive-list[data-catalog="true"] .drive-columns { grid-template-columns: minmax(0,1fr) minmax(0,.85fr) 78px 54px repeat(var(--dates), 110px) 56px 74px; gap: 10px; }
+}
 @media (max-width: 960px) {
-  .drive-list[data-catalog="true"] .drive-columns { grid-template-columns: minmax(0,1fr) minmax(0,.85fr) 78px 54px 56px 74px; gap: 10px; }
+  .drive-list[data-catalog="true"] .drive-columns { grid-template-columns: minmax(0,1fr) 78px 54px repeat(var(--dates), 110px) 56px 74px; }
+  .drive-list .drive-gear { display: none; }
 }
 @media (max-width: 767px) {
   .drive-tools { flex-wrap: wrap; gap: 8px; }
@@ -200,8 +217,8 @@
   .drive-search input { font-size: 16px; }
   .drive-sort { flex: 1; min-width: 0; }
   .drive-sort select { flex: 1; width: 0; }
-  .drive-list[data-catalog="true"] .drive-columns { grid-template-columns: minmax(0,1fr) 78px 65px 74px; }
-  .drive-list :is(.drive-disk,.drive-gear) { display: none; }
+  .drive-list .drive-columns, .drive-list[data-catalog="true"] .drive-columns { grid-template-columns: minmax(0,1fr) repeat(var(--dates), 110px) 60px 74px; gap: 10px; }
+  .drive-list :is(.drive-disk,.drive-tempo) { display: none; }
   .drive-categories button { padding: 6px 8px; font-size: 12px; gap: 5px; }
   .drive-filters:not([hidden]) { grid-template-columns: repeat(2,minmax(0,1fr)); }
 }
@@ -209,9 +226,19 @@
   .drive-list .drive-columns, .drive-list[data-catalog="true"] .drive-columns {
     grid-template-columns: minmax(0, 1fr) 74px;
     padding-inline: 10px;
-    gap: 6px;
+    gap: 4px 6px;
   }
-  .drive-list :is(.drive-size,.drive-tempo,.drive-date) { display:none; }
+  .drive-list :is(.drive-size,.drive-date[data-recorded="false"]) { display:none; }
+  .drive-list .drive-actions { grid-area: 1 / 2; }
+  .drive-list .drive-date {
+    display: flex;
+    gap: 6px;
+    grid-column: 1/-1;
+    padding-left: 49px;
+    font-size: 11px;
+  }
+  .drive-list .drive-date-label { min-width: 4rem; }
+  .drive-list time span { display: inline; font-size: inherit; color: inherit; }
   .drive-list .drive-head { display:none; }
   .drive-list .drive-row:nth-child(2) { border-top: 0; border-radius: var(--round) var(--round) 0 0; }
   .drive-list .drive-row:nth-child(2):last-child { border-radius: var(--round); }

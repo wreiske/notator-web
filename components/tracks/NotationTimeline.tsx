@@ -20,6 +20,7 @@ interface NotationTimelineProps {
   totalTicks: number;
   currentTick: number;
   selectedTrackIndex: number;
+  selectedTrackSlot: number;
   isPlaying: boolean;
   fileTickScale?: number;
   arrangeTranspose?: number;
@@ -55,6 +56,7 @@ export function NotationTimeline({
   totalTicks,
   currentTick,
   selectedTrackIndex,
+  selectedTrackSlot,
   isPlaying,
   fileTickScale = 1,
   arrangeTranspose = 0,
@@ -72,7 +74,7 @@ export function NotationTimeline({
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
 
-  const selectedTrack = tracks[selectedTrackIndex] ?? tracks[0] ?? null;
+  const selectedTrack = tracks[selectedTrackIndex] ?? null;
   // ScoreView caches the engraving by input identity. Keep those inputs
   // stable while only the live pattern position changes.
   const scoreTracks = useMemo(
@@ -277,7 +279,7 @@ export function NotationTimeline({
           <span className="truncate font-bold text-notator-cyan">
             {selectedTrack
               ? `T${selectedTrack.trackIndex + 1}: ${selectedTrack.name || `Track ${selectedTrack.trackIndex + 1}`}`
-              : "No track"}
+              : `T${selectedTrackSlot + 1}: Empty in this pattern`}
           </span>
         </div>
 
@@ -342,7 +344,11 @@ export function NotationTimeline({
       </div>
 
       {/* Body */}
-      {viewMode === "score" ? (
+      {viewMode === "score" && !selectedTrack ? (
+        <div className="grid h-[142px] place-items-center px-4 text-center font-sans text-sm text-notator-text-dim">
+          Track {selectedTrackSlot + 1} will appear here when it returns.
+        </div>
+      ) : viewMode === "score" ? (
         <ScoreView
           tracks={scoreTracks}
           signatures={signatures}

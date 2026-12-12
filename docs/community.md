@@ -23,7 +23,17 @@ Use **My Files → Share drive** to invite a person by email. They sign in with 
 
 ## Floppy catalogs
 
-Run `node scripts/catalog-archive.cjs /path/to/floppy_archive` to generate a private JSON inventory. Keep its output outside Git and the website. The optional second argument is JSON keyed by source path with disk entry `date` and SHA-256 `hash` fields. The scanner checks hashes and preserves duplicate paths. It flags empty and filler-only files for recovery. Catalog tags describe the original file. Disk timestamps can be inaccurate on vintage hardware. The scanner has no upload step. The private import associates the metadata with the file ID in `file_catalog`.
+To recover original dates, read the directory entries from the `.ST` images before cataloging the extracted songs. Run both commands from the repository root. Keep the output private and outside Git and the website.
+
+```sh
+mkdir -p tmp
+python3 scripts/disk-timestamps.py /path/to/floppy_archive > tmp/disk-records.json
+node scripts/catalog-archive.cjs /path/to/floppy_archive tmp/disk-records.json > tmp/inventory.json
+```
+
+The second argument to the catalog scanner is optional. It checks each disk entry against the extracted file's SHA-256 and keeps copies from different disks separate. The inventory flags empty and filler-only files for recovery. Neither command uploads data. The private import associates the metadata with the file ID in `file_catalog`.
+
+**Created** and **Modified** describe the original file. Disk clocks have no time zone and may have been set incorrectly. Many Atari disks omit creation dates entirely. Browser uploads preserve the filesystem modification time supplied by the device. **Date added** records the cloud upload. Subsequent edits have their own timestamps in **History**. Search for a year with `modified:1987` or a day with `modified:1987-04-22`.
 
 ## Review findings and changes
 

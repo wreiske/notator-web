@@ -21,6 +21,7 @@ import { SegmentedControl } from "@/components/ui/SegmentedControl";
 interface ScoreEditorModalProps {
   tracks: Track[];
   selectedTrackIndex: number;
+  selectedTrackSlot: number;
   signatures?: SignatureChange[];
   totalTicks: number;
   ticksPerMeasure: number;
@@ -84,6 +85,7 @@ const DYNAMICS_LIST = ["ppp", "pp", "p", "mp", "mf", "f", "ff", "fff"];
 export function ScoreEditorModal({
   tracks,
   selectedTrackIndex,
+  selectedTrackSlot,
   signatures,
   totalTicks,
   ticksPerMeasure,
@@ -145,7 +147,7 @@ export function ScoreEditorModal({
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose, textPrompt]);
 
-  const activeTrack = tracks[selectedTrackIndex] ?? tracks[0] ?? null;
+  const activeTrack = tracks[selectedTrackIndex] ?? null;
   const displayedTracks = useMemo(() => {
     if (scope === "full") {
       const nonEmpty = tracks.filter((t) => t.events.length > 0);
@@ -446,6 +448,11 @@ export function ScoreEditorModal({
             aria-label="Active score track"
             id="score-track-select"
           >
+            {!activeTrack && (
+              <option value={-1} disabled>
+                T{selectedTrackSlot + 1}: Empty in this pattern
+              </option>
+            )}
             {tracks.map((t, i) => (
               <option key={t.slot} value={i}>
                 T{t.trackIndex + 1}: {t.name || `Track ${t.trackIndex + 1}`}

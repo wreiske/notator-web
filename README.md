@@ -143,14 +143,16 @@ The engine schedules 150 ms ahead on the audio clock. The tests run the producti
 ## 🎹 Usage
 
 1. Open the player at [notator.online/player](https://notator.online/player) (or `/player` locally)
-2. Drag & drop a `.SON` file or click one of the demo files
+2. Drag in a `.SON` file, try a demo, or choose **File → Load .SON File…** to search your library and shared drives. Local files stay on this device unless you select **Upload a private copy to My drive**.
 3. Press **Start** to play through the browser synth or a connected Web MIDI device. A local tone covers notes whose GM samples are still loading or unavailable.
-4. Songs automatically advance through patterns in the arrangement
+4. Select a track to follow its number in the score. The staff waits through empty patterns and resumes when that track returns.
 5. Use **Mute (M)** and **Solo (S)** buttons on individual tracks
 6. Adjust tempo with the tempo input field
 7. Use **Pause** and **Cont** to resume in place. Press **Stop** twice to rewind.
 
 ### Choosing General MIDI sounds
+
+When a song opens, the player offers **Auto Map** if it finds likely mismatches. Choose **Review** to adjust the proposed channels or **Keep original** to leave the song as it sounds. **MIDI Map → When opening songs** lets you change the preference for this device.
 
 Open **MIDI Map → Device setup** to inspect hardware names, original program changes, SysEx settings and per-channel suggestions. Read the [device mapping notes](docs/device-setup.md) for supported dumps, confidence levels and the DEADNITE example.
 

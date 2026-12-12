@@ -3,6 +3,7 @@ const assert = require("node:assert/strict");
 const { readFileSync } = require("node:fs");
 const { join } = require("node:path");
 const { createEnv } = require("./worker-fixture.cjs");
+const { uploadFile } = require("../lib/auth/api.ts");
 const files = require("../functions/api/files/index.ts");
 const fileDownload = require("../functions/api/files/[id]/download.ts");
 const share = require("../functions/api/files/[id]/share.ts");
@@ -71,6 +72,36 @@ async function json(response, status = 200) {
   assert.equal(result.status, status, JSON.stringify(data));
   return data;
 }
+
+test("private uploads retain source modification times independently of cloud dates", async t => {
+  const env = await setup(t);
+  t.mock.method(globalThis, "fetch", (path, { body }) => {
+    assert.equal(path, "/api/files");
+    return request(env, files.onRequestPost, { body });
+  });
+  const original = "1987-04-22T15:30:46.000Z";
+  const source = new File([bytes], "Mix.SON", { lastModified: Date.parse(original) });
+  const { file: item } = await uploadFile(source, "/archive");
+  assert.equal(item.source_modified_at, original);
+  assert.notEqual(item.created_at, original);
+  const view = await library(env, { query: "?folder=/archive" });
+  assert.deepEqual(view.files, [item]);
+
+  // A generated copy and a legacy upload have no original timestamp.
+  assert.equal((await uploadFile(file(), undefined, null)).file.source_modified_at, null);
+  assert.equal((await json(upload(env), 201)).file.source_modified_at, null);
+});
+
+test("invalid or ambiguous upload dates are rejected before writing an object", async t => {
+  const env = await setup(t);
+  for (const sourceModifiedAt of ["", "1987-02-30T11:00:00.000Z", "foo", file()]) {
+    assert.equal((await upload(env, { sourceModifiedAt })).status, 400);
+  }
+  const body = multipart({ file: file(), sourceModifiedAt: "1987-04-22T15:30:46.000Z" });
+  body.append("sourceModifiedAt", "1987-04-22T15:31:46.000Z");
+  assert.equal((await request(env, files.onRequestPost, { body })).status, 400);
+  assert.equal(env.R2.objects.size, 0);
+});
 
 test("private files and published songs compete for one atomic quota, including legacy files", async t => {
   const env = await setup(t);

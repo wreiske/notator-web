@@ -14,7 +14,7 @@ import {
 } from "../../lib/types";
 
 const FILE_SELECT = `SELECT id, user_id, filename, folder, file_size, revision, is_shared,
-  share_token, created_at FROM user_files WHERE user_id = ?`;
+  share_token, created_at, source_modified_at FROM user_files WHERE user_id = ?`;
 
 export const onRequestGet: PagesFunction<Env> = async ({
   env,
@@ -39,7 +39,7 @@ export const onRequestGet: PagesFunction<Env> = async ({
   const [files, folders, storage] = await Promise.all([
     env.DB.prepare(
       `SELECT f.id,f.user_id,f.filename,f.folder,f.file_size,f.revision,
-      f.created_at, ${own ? "f.is_shared,f.share_token," : ""} c.metadata
+      f.created_at, f.source_modified_at, ${own ? "f.is_shared,f.share_token," : ""} c.metadata
       FROM user_files f LEFT JOIN file_catalog c ON c.file_id=f.id
       WHERE f.user_id=?1 AND ${access} AND (?4 IS NULL OR f.folder=?4)
       ORDER BY f.filename,c.source_path,f.id`,
@@ -76,6 +76,16 @@ export const onRequestPost: PagesFunction<Env> = async ({
   const file = form.get("file") as File | string | null;
   if (!file || typeof file === "string")
     return errorResponse("A .SON file is required");
+  const modified = form.get("sourceModifiedAt");
+  if (
+    modified !== null &&
+    (typeof modified !== "string" ||
+      modified.length !== 24 ||
+      new Date(modified).toJSON() !== modified ||
+      form.getAll("sourceModifiedAt").length > 1)
+  ) {
+    return errorResponse("Invalid original modification date");
+  }
   const folder = form.get("folder") || "/";
   if (
     typeof folder !== "string" ||
@@ -93,9 +103,9 @@ export const onRequestPost: PagesFunction<Env> = async ({
     `files/${user.id}/${id}.son`,
     (source) =>
       env.DB.prepare(
-        `INSERT INTO user_files (id, user_id, filename, folder, r2_key, file_size)
-      SELECT ?, user_id, ?, ?, r2_key, file_size FROM (${source.sql})`,
-      ).bind(id, file.name, folder, ...source.values),
+        `INSERT INTO user_files (id, user_id, filename, folder, source_modified_at, r2_key, file_size)
+      SELECT ?, user_id, ?, ?, ?, r2_key, file_size FROM (${source.sql})`,
+      ).bind(id, file.name, folder, modified, ...source.values),
   );
   if (error) return error;
   const record = await env.DB.prepare(`${FILE_SELECT} AND id = ?`)

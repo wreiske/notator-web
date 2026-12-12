@@ -7,6 +7,11 @@ import { DeviceSetupPanel } from "./DeviceSetupPanel";
 import { analyzeDeviceSetup } from "@/lib/midi/device-setup";
 import { suggestChannelMap } from "@/lib/midi/auto-map";
 import {
+  readOpenMapMode,
+  type OpeningMap,
+  type OpenMapMode,
+} from "@/lib/midi/opening-map";
+import {
   autoMap,
   GM_KIT,
   routeChannels,
@@ -21,9 +26,10 @@ import { SearchableSelect } from "@/components/ui/SearchableSelect";
 interface ChannelMapEditorProps {
   song: SongData;
   current: ChannelMap | null;
+  review?: { plan: OpeningMap; mode: OpenMapMode };
   startWithSuggestions: boolean;
   sharedSource?: boolean;
-  onApply: (map: ChannelMap) => void;
+  onApply: (map: ChannelMap, mode: OpenMapMode) => void;
   onClose: () => void;
 }
 
@@ -37,6 +43,7 @@ const instrumentOptions = GM_INSTRUMENTS.map((label, index) => ({
 export function ChannelMapEditor({
   song,
   current,
+  review,
   startWithSuggestions,
   sharedSource,
   onApply,
@@ -45,15 +52,21 @@ export function ChannelMapEditor({
   const original = song.channelConfig;
   // Freeze evidence for this edit. The player may move to another row
   // while the dialog is open.
-  const [setup] = useState(() => analyzeDeviceSetup(song));
-  const [suggestions] = useState(() => suggestChannelMap(song, setup));
+  const [mode, setMode] = useState(() => review?.mode ?? readOpenMapMode());
+  const [setup] = useState(
+    () => review?.plan.setup ?? analyzeDeviceSetup(song),
+  );
+  const [suggestions] = useState(
+    () => review?.plan.suggestions ?? suggestChannelMap(song, setup),
+  );
   const [draft, setDraft] = useState(() => {
+    if (review) return review.plan.map;
     const initial = current ?? songMap(original);
     return startWithSuggestions
       ? autoMap(initial, suggestions, original)
       : initial;
   });
-  const [scanned, setScanned] = useState(startWithSuggestions);
+  const [scanned, setScanned] = useState(startWithSuggestions || !!review);
   const [all, setAll] = useState(() => !suggestions.some((s) => s.used));
   const [loading, setLoading] = useState<number | null>(null);
   const [error, setError] = useState("");
@@ -146,9 +159,21 @@ export function ChannelMapEditor({
       closeButtonId="channel-map-close"
       footer={
         <>
+          <label className="mr-auto flex items-center gap-2 font-sans text-xs text-notator-text-muted max-sm:w-full">
+            When opening songs
+            <select
+              className="h-8 rounded border border-notator-border-bright bg-notator-bg pl-2 text-notator-text"
+              value={mode}
+              onChange={(event) => setMode(event.target.value as OpenMapMode)}
+            >
+              <option value="ask">Ask if sounds differ</option>
+              <option value="auto">Auto Map</option>
+              <option value="original">Keep original</option>
+            </select>
+          </label>
           <button
             type="button"
-            className="map-action mr-auto"
+            className="map-action max-sm:mr-auto"
             onClick={() => {
               update(songMap(original));
               setScanned(false);
@@ -169,7 +194,7 @@ export function ChannelMapEditor({
           <button
             type="button"
             className="map-action map-apply"
-            onClick={() => onApply(map)}
+            onClick={() => onApply(map, mode)}
             id="channel-map-apply"
           >
             Apply

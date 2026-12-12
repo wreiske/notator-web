@@ -6,6 +6,9 @@ import type { SongData } from "../son-parser/types";
 export interface Source {
   disk: string;
   diskDate?: string;
+  /** Original FAT clock values, with no timezone information. */
+  diskCreated?: string;
+  diskModified?: string;
   copies?: string[];
   alternate?: string;
 }

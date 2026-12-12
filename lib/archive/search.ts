@@ -1,7 +1,16 @@
 import type { FileRecord } from "../auth/api";
+import { fileDateKey, fileDateValue } from "./dates";
 
 export type FileSort = {
-  by: "name" | "date" | "size" | "bpm" | "disk" | "relevance";
+  by:
+    | "name"
+    | "date"
+    | "created"
+    | "modified"
+    | "size"
+    | "bpm"
+    | "disk"
+    | "relevance";
   direction: "asc" | "desc";
 };
 
@@ -42,6 +51,8 @@ function metadata(file: FileRecord, field: string) {
     meter: c?.meter,
     folder: file.folder,
     disk: c?.disk,
+    created: fileDateKey(file, "created"),
+    modified: fileDateKey(file, "modified"),
   };
   if (field === "hardware") return fields.gear ?? [];
   if (field && Object.hasOwn(fields, field))
@@ -49,7 +60,6 @@ function metadata(file: FileRecord, field: string) {
   if (field) return [];
   return [
     ...Object.values(fields).flat(),
-    c?.diskDate,
     c?.issue,
     c?.bpm && `${c.bpm} BPM`,
     ...flags(file),
@@ -162,17 +172,11 @@ function sortValue(file: FileRecord, by: FileSort["by"], score: number) {
       return file.catalog?.bpm;
     case "size":
       return file.file_size;
-    case "date": {
-      // D1 emits UTC without a zone. Convert to ISO for consistent parsing
-      // across browsers and comparisons with explicit ISO timestamps.
-      const time = Date.parse(
-        file.created_at.replace(
-          /^(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d)$/,
-          "$1T$2Z",
-        ),
-      );
-      return Number.isFinite(time) ? time : null;
-    }
+    case "date":
+      return fileDateValue(file, "added");
+    case "created":
+    case "modified":
+      return fileDateValue(file, by);
     case "relevance":
       return score;
   }

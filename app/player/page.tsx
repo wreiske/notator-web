@@ -11,6 +11,7 @@ import {
 } from "react";
 import { PlaybackDisplay, followPlayback } from "@/components/transport/PlaybackDisplay";
 import { useSearchParams } from "next/navigation";
+import { OpenSongDialog, type SongChoice } from "@/components/files/OpenSongDialog";
 import { FileDropZone } from "@/components/ui/FileDropZone";
 import {
   TransportBar,
@@ -95,6 +96,14 @@ import { UserMenu } from "@/components/auth/UserMenu";
 import { PublishModal } from "@/components/songs/PublishModal";
 import { getInstrumentName } from "@/lib/midi/gm-instruments";
 import { GM_KIT, type ChannelMap } from "@/lib/midi/channel-map";
+import {
+  readOpenMapMode,
+  saveOpenMapMode,
+  suggestOpeningMap,
+  type OpeningMap,
+  type OpenMapMode,
+} from "@/lib/midi/opening-map";
+import { AutoMapPrompt } from "@/components/tracks/AutoMapPrompt";
 import { ChannelMapEditor } from "@/components/tracks/ChannelMapEditor";
 import { downloadPublicSong, downloadUserFile, downloadSharedFile, getToken, uploadFile } from "@/lib/auth/api";
 import { CloudSession, type DriveRole } from "@/lib/cloud/session";
@@ -105,6 +114,7 @@ import { MidiSettingsPanel } from "@/components/midi/MidiSettingsPanel";
 import { midiNoteName, portLetter } from "@/lib/notator/format";
 
 import { DEMO_FILES } from "@/lib/notator/demos";
+import { buildPatternTracksView, trackInputTarget, trackSelection } from "@/lib/notator/track-selection";
 import Link from "next/link";
 import { ChevronRight, FolderOpen, Plus } from "lucide-react";
 
@@ -144,22 +154,6 @@ function patternTicks(song: SongData, index: number): number {
     ? song.patterns.find(p => p.index === index + 1)?.totalTicks ?? 0
     : 0;
   return Math.max(lower, upper) || 4 * (song.ticksPerMeasure || 768);
-}
-
-function buildPatternTracksView(
-  data: SongData,
-  patternIndex: number,
-  tracks32: boolean,
-): Track[] {
-  const base =
-    data.patterns.find((p) => p.index === patternIndex)?.tracks ?? [];
-  if (!tracks32 || patternIndex >= 99) return base;
-  const upper =
-    data.patterns.find((p) => p.index === patternIndex + 1)?.tracks ?? [];
-  return [
-    ...base,
-    ...upper.map((t) => ({ ...t, trackIndex: t.trackIndex + 16 })),
-  ];
 }
 
 function triggerDownload(bytes: Uint8Array, filename: string) {
@@ -243,7 +237,9 @@ function PlayerContent() {
   const [cloud, setCloud] = useState<CloudSession | null>(null);
   const cloudRef = useRef<CloudSession | null>(null);
   const [communitySource,setCommunitySource]=useState(false);
-  const [channelMapDialog, setChannelMapDialog] = useState<"manual" | "auto" | null>(null);
+  const [channelMapDialog, setChannelMapDialog] = useState<
+    "manual" | "auto" | { step: "prompt" | "review"; plan: OpeningMap; mode: OpenMapMode } | null
+  >(null);
   const [channelMap, setChannelMap] = useState<ChannelMap | null>(null);
   const [showMidiSettings, setShowMidiSettings] = useState(false);
 
@@ -276,7 +272,14 @@ function PlayerContent() {
   const [activePatternIndex, setActivePatternIndex] = useState(0);
   const [currentArrangementIndex, setCurrentArrangementIndex] = useState(0);
   const [quantizeMode, setQuantizeMode] = useState(1);
-  const [selectedTrackIndex, setSelectedTrackIndex] = useState(0);
+  const [preferredTrackSlot, setPreferredTrackSlot] = useState<number | null>(null);
+  const { slot: selectedTrackSlot, index: selectedTrackIndex } = trackSelection(
+    song?.tracks ?? [], preferredTrackSlot,
+  );
+  const selectTrack = useCallback((index: number) => {
+    const track = song?.tracks[index];
+    if (track) setPreferredTrackSlot(track.trackIndex);
+  }, [song?.tracks]);
   const [loopEnabled, setLoopEnabled] = useState(false);
   const [showTimeline, setShowTimeline] = useState(true);
 
@@ -349,19 +352,20 @@ function PlayerContent() {
 
   // Refs
   const engineRef = useRef<PlaybackEngine | null>(null);
-  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [showSongPicker, setShowSongPicker] = useState(false);
+  const [pickerError, setPickerError] = useState<string | null>(null);
   const auxFileInputRef = useRef<HTMLInputElement>(null);
   const auxImportKindRef = useRef<"mid" | "arr" | "pat" | "seq">("mid");
   const songRef = useRef<SongData | null>(null);
   const transportRef = useRef<SongData["transport"] | null>(null);
   const loadId = useRef(0);
   const activePatternRef = useRef(0);
-  const selectedTrackIdxRef = useRef(0);
+  const selectedTrackSlotRef = useRef(0);
   const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const heldQwertyNotesRef = useRef<Map<string, number>>(new Map());
 
   // Editors can hold unsaved drafts. Never rebind them to a newer document.
-  const editing = !!(loadingFile || recordingActive || recordArmed || punchActive ||
+  const editing = !!(loadingFile || showSongPicker || recordingActive || recordArmed || punchActive ||
     stepInputActive || editingTrackIndex !== null || contextMenu || eventList ||
     arrangeEntries || showSongSettings || showScoreEditor || showNotepad ||
     showFittime || processDialog || mapsDialog || copyDialog || tempoSyncDialog ||
@@ -378,8 +382,8 @@ function PlayerContent() {
     activePatternRef.current = activePatternIndex;
   }, [activePatternIndex]);
   useEffect(() => {
-    selectedTrackIdxRef.current = selectedTrackIndex;
-  }, [selectedTrackIndex]);
+    selectedTrackSlotRef.current = selectedTrackSlot;
+  }, [selectedTrackSlot]);
   useEffect(() => {
     stepInputActiveRef.current = stepInputActive;
   }, [stepInputActive]);
@@ -455,11 +459,8 @@ function PlayerContent() {
       onPositionChange: display.position,
       onTrackEvent: display.pulse,
       onPatternChange: (patternIndex: number) => {
-        const changed = patternIndex !== activePatternRef.current;
         setActivePatternIndex(patternIndex);
-        if (changed) {
-          setSelectedTrackIndex(0);
-        }
+        if (patternIndex !== activePatternRef.current) setContextMenu(null);
         display.clear();
         setSong((prev) => {
           if (!prev || prev.activePatternIndex === patternIndex) return prev;
@@ -494,14 +495,13 @@ function PlayerContent() {
         const doc = docRef.current;
         const curSong = songRef.current;
         if (!doc || !curSong || takeNotes.length === 0) return;
-        const curTrack =
-          curSong.tracks[selectedTrackIdxRef.current] ?? curSong.tracks[0];
-        const targetSlot = curTrack ? curTrack.trackIndex : 0;
-        const existing = extractEditedNotes(curTrack ?? null);
+        const targetSlot = selectedTrackSlotRef.current;
+        const target = trackInputTarget(curSong, patIdx, targetSlot);
+        if (!target) return;
+        const existing = extractEditedNotes(target.source ?? null);
         const merged = [...existing, ...takeNotes].sort(
           (a, b) => a.start - b.start,
         );
-        const target = resolveTrackTarget(patIdx, targetSlot);
         try {
           doc.setTrackNotes(target.pattern, target.track, merged);
           refreshFromDocument(patIdx);
@@ -548,8 +548,11 @@ function PlayerContent() {
       start: (mode, patIdx) => {
         const doc = docRef.current;
         if (!doc) return;
-        const curTrack = songRef.current?.tracks[selectedTrackIdxRef.current];
-        const target = resolveTrackTarget(patIdx, curTrack?.trackIndex ?? 0);
+        const target = trackInputTarget(songRef.current, patIdx, selectedTrackSlotRef.current);
+        if (!target) {
+          setError("Select a track in the current pattern before recording.");
+          return;
+        }
         doc.recordStart(mode, target.pattern, target.track, false, 0);
       },
       ingestMidi: (viewTick, bytes) => {
@@ -596,6 +599,20 @@ function PlayerContent() {
     engineRef.current?.setMidiClockEnabled(!(songFlags?.midiClockTxOff ?? false));
   }, [songFlags]);
 
+  const applyChannelMap = useCallback((map: ChannelMap, mode?: OpenMapMode) => {
+    engineRef.current?.applyChannelConfig(map.config, map.drums, map.overrides);
+    setChannelMap(map);
+    setChannelMapDialog(null);
+    const count = map.overrides.size;
+    if (mode && mode !== readOpenMapMode() && !saveOpenMapMode(mode)) {
+      showNotice("Map applied. This browser couldn’t save your preference.");
+    } else {
+      showNotice(count
+        ? `GM map applied to ${count} channel${count === 1 ? "" : "s"} · MIDI Map to change`
+        : "Channel settings applied");
+    }
+  }, [showNotice]);
+
   // Open an already-created SonDocument into app state
   const mountDocument = useCallback(
     (doc: SonDocument, fileName: string, initialBytes?: ArrayBuffer) => {
@@ -638,7 +655,7 @@ function PlayerContent() {
       setSoloedSlots(new Set());
       setActivePatternIndex(data.activePatternIndex);
       setCurrentArrangementIndex(0);
-      setSelectedTrackIndex(0);
+      setPreferredTrackSlot(null);
       setTempo(data.tempo);
 
       const initialArrange =
@@ -683,8 +700,25 @@ function PlayerContent() {
       if (np?.autoOpen && np.lines.some((l) => l.trim().length > 0)) {
         showNotice("This song has a Notepad note (Options → Notepad)");
       }
+
+      // Run once per successful file open, never on a pattern change, edit,
+      // or incoming cloud revision. A blank document has no source bytes.
+      const mode = readOpenMapMode();
+      if (initialBytes && mode !== "original") {
+        let plan: OpeningMap | null = null;
+        try {
+          plan = suggestOpeningMap(data);
+        } catch {
+          // Optional patch detection must not prevent playback of a readable song.
+          showNotice("Couldn’t check instrument matches. Using the original sounds.");
+        }
+        if (plan) {
+          if (mode === "auto") applyChannelMap(plan.map);
+          else setChannelMapDialog({ step: "prompt", plan, mode });
+        }
+      }
     },
-    [syncDocMeta, showNotice],
+    [syncDocMeta, showNotice, applyChannelMap],
   );
 
   const attachDrive = useCallback((source?: {
@@ -748,7 +782,7 @@ function PlayerContent() {
     const doc = docRef.current;
     if (!doc || !token) throw Error("Sign in to save this song.");
     const bytes = doc.toBytes().slice();
-    const {file} = await uploadFile(new File([bytes.buffer],filename));
+    const {file} = await uploadFile(new File([bytes.buffer], filename), undefined, null);
     if (getToken() !== token || docRef.current !== doc || !engineRef.current) return;
     attachDrive({ id:file.id, filename:file.filename, role:"owner", revision:1, token });
     engineRef.current.setAllowSongSysEx(false);
@@ -765,38 +799,70 @@ function PlayerContent() {
   // Only the latest request may replace the current document. A slower
   // download must never reopen a song after Close or another selection.
   const openSong = useCallback(
-    async (read?: () => Promise<{ buffer: ArrayBuffer; filename: string; revision?: number; role?: DriveRole }>, source?: {fileId?:string; shared?:boolean}) => {
+    async (
+      read?: () => Promise<{ buffer: ArrayBuffer; filename: string; revision?: number; role?: DriveRole }>,
+      source?: { fileId?: string; shared?: boolean; picker?: boolean; drive?: string; upload?: File },
+    ) => {
       const id = ++loadId.current;
-      const token = source?.fileId ? getToken() : null;
-      setError(null);
-      setLoadingFile(true);
-      try {
-        const file = await read?.();
-        if (id !== loadId.current || !engineRef.current) return;
-        if (source?.fileId && (!token || !file?.role || !file.revision)) throw Error("Could not verify this file’s revision. Reload to try again.");
-        const doc = file ? await openSonDocument(file.buffer) : await newSonDocument();
-        if (id !== loadId.current || !engineRef.current) {
-          doc.close();
-          return;
-        }
-        if (token && getToken() !== token) {
-          doc.close();
+      const needsLogin = !!(source?.fileId || source?.upload);
+      const token = needsLogin ? getToken() : null;
+      const current = () => id === loadId.current && !!engineRef.current;
+      const checkAccount = () => {
+        if (needsLogin && (!token || getToken() !== token)) {
           throw Error("The signed-in account changed. Reopen the song.");
         }
-        const shared = !!(source?.shared || source?.fileId);
-        engineRef.current.setAllowSongSysEx(!shared);
-        mountDocument(doc, file?.filename ?? "UNTITLED.SON", file?.buffer);
-        if (cloudRef.current && !source?.fileId) window.history.replaceState(null, "", "/player");
-        attachDrive(source?.fileId && file?.role && file.revision && token ?
-          {id:source.fileId, filename:file.filename, revision:file.revision, role:file.role, token} : undefined);
+      };
+      setPickerError(null);
+      setError(null);
+      setLoadingFile(true);
+      let pending: SonDocument | undefined;
+      try {
+        checkAccount();
+        const file = await read?.();
+        if (!current()) return;
+        if (source?.fileId && (!file?.role || !file.revision)) {
+          throw Error("Could not verify this file’s revision. Reload to try again.");
+        }
+        pending = file ? await openSonDocument(file.buffer) : await newSonDocument();
+        if (!current()) return;
+        checkAccount();
+
+        // Parse before uploading. The validated bytes become revision one
+        // and the same document remains open for subsequent cloud saves.
+        let driveFile = source?.fileId && file?.role && file.revision && token
+          ? { id: source.fileId, filename: file.filename, revision: file.revision, role: file.role, token }
+          : undefined;
+        if (source?.upload && token) {
+          const { file: saved } = await uploadFile(source.upload);
+          if (!current()) return;
+          checkAccount();
+          driveFile = { id: saved.id, filename: saved.filename, revision: saved.revision, role: "owner", token };
+        }
+
+        const shared = !!(source?.shared || driveFile);
+        engineRef.current?.setAllowSongSysEx(!shared);
+        mountDocument(pending, file?.filename ?? "UNTITLED.SON", file?.buffer);
+        pending = undefined;
+        if (source?.picker && driveFile) {
+          const query = new URLSearchParams({ file: driveFile.id });
+          if (source.drive && driveFile.role !== "owner") query.set("drive", source.drive);
+          window.history.replaceState(null, "", "/player?" + query);
+        } else if (!shared && (source?.picker || cloudRef.current) && window.location.search) {
+          window.history.replaceState(null, "", "/player");
+        }
+        attachDrive(driveFile);
+        setShowSongPicker(false);
         setCommunitySource(shared);
         setShowPublish(false);
         if (!file) showNotice("Created new Notator SL 3.21 song");
       } catch (err) {
         if (id === loadId.current) {
-          setError(err instanceof Error ? err.message : "Failed to open song");
+          const message = err instanceof Error ? err.message : "Failed to open song";
+          if (source?.picker) setPickerError(message);
+          else setError(message);
         }
       } finally {
+        if (pending && pending !== docRef.current) pending.close();
         if (id === loadId.current) setLoadingFile(false);
       }
     },
@@ -843,24 +909,9 @@ function PlayerContent() {
   }, [searchParams, song, openSong, handleDemoLoad, checkingLogin, isAuthenticated]);
 
   const handleLoadFileClick = useCallback(() => {
-    if (window.electronAPI?.isElectron) {
-      window.electronAPI.openFileDialog().then((result) => {
-        if (result) handleFileLoad(result.buffer, result.filename);
-      });
-      return;
-    }
-    fileInputRef.current?.click();
-  }, [handleFileLoad]);
-
-  const handleFileInputChange = useCallback(
-    (e: ChangeEvent<HTMLInputElement>) => {
-      const file = e.target.files?.[0];
-      if (!file) return;
-      void openSong(async () => ({ buffer: await file.arrayBuffer(), filename: file.name }));
-      e.target.value = "";
-    },
-    [openSong],
-  );
+    setPickerError(null);
+    setShowSongPicker(true);
+  }, []);
 
   // Run an edit on the document, then refresh UI & engine
   const editDocument = useCallback(
@@ -917,9 +968,12 @@ function PlayerContent() {
               `Loaded .PAT (${rep.loadedSlots.length} tracks, ${rep.skippedOccupied.length} skipped)`,
             );
           } else if (kind === "seq") {
-            const curTrack = songRef.current?.tracks[selectedTrackIdxRef.current];
-            const slot = curTrack?.trackIndex ?? 0;
-            const target = resolveTrackTarget(activePatternRef.current, slot);
+            const slot = selectedTrackSlotRef.current;
+            const target = trackInputTarget(songRef.current, activePatternRef.current, slot);
+            if (!target) {
+              setError("Select a track in the current pattern before importing.");
+              return;
+            }
             if (!doc.loadSeq(target.pattern, target.track, bytes)) {
               setError("Invalid .SEQ track file");
             } else {
@@ -1276,16 +1330,13 @@ function PlayerContent() {
         const note = QWERTY_MIDI[lower];
         const engine = engineRef.current;
         if (!engine) return;
-        const curTrack = songRef.current?.tracks[selectedTrackIdxRef.current];
-        const ch = curTrack?.channel ?? 0;
+        const target = trackInputTarget(songRef.current, activePatternRef.current, selectedTrackSlotRef.current);
+        if (!target) return;
+        const ch = target.source?.channel ?? 0;
         engine.initSynth().then(() => {
           engine.getSynth().noteOn(ch, note, 100);
         });
         if (stepInputActive && docRef.current) {
-          const target = resolveTrackTarget(
-            activePatternRef.current,
-            curTrack?.trackIndex ?? 0,
-          );
           docRef.current.stepInputMidi(
             target.pattern,
             target.track,
@@ -1344,14 +1395,11 @@ function PlayerContent() {
       heldQwertyNotesRef.current.delete(lower);
       const engine = engineRef.current;
       if (!engine) return;
-      const curTrack = songRef.current?.tracks[selectedTrackIdxRef.current];
-      const ch = curTrack?.channel ?? 0;
+      const target = trackInputTarget(songRef.current, activePatternRef.current, selectedTrackSlotRef.current);
+      const ch = target?.source?.channel ?? 0;
       engine.getSynth().noteOff(ch, note);
       if (stepInputActiveRef.current && docRef.current) {
-        const target = resolveTrackTarget(
-          activePatternRef.current,
-          curTrack?.trackIndex ?? 0,
-        );
+        if (!target) return;
         const nextCursor = docRef.current.stepInputMidi(
           target.pattern,
           target.track,
@@ -1449,11 +1497,8 @@ function PlayerContent() {
         }
       }
 
-      const curTrack = songRef.current?.tracks[selectedTrackIdxRef.current];
-      const target = resolveTrackTarget(
-        activePatternRef.current,
-        curTrack?.trackIndex ?? 0,
-      );
+      const target = trackInputTarget(songRef.current, activePatternRef.current, selectedTrackSlotRef.current);
+      if (!target) return;
 
       // 3. Notator Live MIDI Thru routing (3-state ThruMode + input filters)
       if (doc && !manager.midiThruEnabled) {
@@ -1521,7 +1566,6 @@ function PlayerContent() {
         captureEdit();
       }
       engineRef.current?.setCurrentPattern(patternIndex);
-      setSelectedTrackIndex(0);
     },
     [song, captureEdit],
   );
@@ -1736,20 +1780,14 @@ function PlayerContent() {
     (slotIndex: number) => {
       const doc = docRef.current;
       if (!doc) return;
-      const target = resolveTrackTarget(activePatternRef.current, slotIndex);
+      const target = trackInputTarget(songRef.current, activePatternRef.current, slotIndex);
+      if (!target) return;
       editDocument((d) => {
         if (d.createTrack(target.pattern, target.track)) {
+          setPreferredTrackSlot(slotIndex);
           showNotice(`Created Track ${slotIndex + 1}`);
         }
       });
-      const updated = doc.songData();
-      const merged = buildPatternTracksView(
-        updated,
-        activePatternRef.current,
-        !!songFlagsRef.current?.tracks32PerPattern,
-      );
-      const arrIdx = merged.findIndex((t) => t.trackIndex === slotIndex);
-      if (arrIdx >= 0) setSelectedTrackIndex(arrIdx);
     },
     [editDocument, showNotice],
   );
@@ -1787,6 +1825,7 @@ function PlayerContent() {
   );
 
   const handleOpenEditor = useCallback((trackIndex: number) => {
+    if (trackIndex < 0) return;
     setContextMenu(null);
     setEditingTrackIndex(trackIndex);
   }, []);
@@ -1899,8 +1938,10 @@ function PlayerContent() {
   const handleSaveSeq = useCallback(
     (trackIndex?: number) => {
       const doc = docRef.current;
-      const idx = trackIndex ?? selectedTrackIdxRef.current;
-      const track = songRef.current?.tracks[idx];
+      const tracks = songRef.current?.tracks;
+      const track = trackIndex === undefined
+        ? tracks?.find((t) => t.trackIndex === selectedTrackSlotRef.current)
+        : tracks?.[trackIndex];
       if (!doc || !track) return;
       const target = resolveTrackTarget(activePatternRef.current, track.trackIndex);
       const bytes = doc.saveSeq(target.pattern, target.track);
@@ -1959,9 +2000,7 @@ function PlayerContent() {
         doc.deleteTrackWithUndo(target.pattern, target.track);
       });
       showNotice(`Deleted Track ${track.trackIndex + 1} (UNDO available)`);
-      if (selectedTrackIndex >= song.tracks.length - 1) {
-        setSelectedTrackIndex(Math.max(0, song.tracks.length - 2));
-      }
+      if (trackIndex === selectedTrackIndex) setPreferredTrackSlot(null);
     },
     [song, selectedTrackIndex, activePatternIndex, editDocument, showNotice],
   );
@@ -2095,9 +2134,7 @@ function PlayerContent() {
         return;
       }
       refreshFromDocument(activePatternIndex);
-      if (selectedTrackIndex >= song.tracks.length - 1) {
-        setSelectedTrackIndex(Math.max(0, song.tracks.length - 2));
-      }
+      if (trackIndex === selectedTrackIndex) setPreferredTrackSlot(null);
     },
     [song, activePatternIndex, selectedTrackIndex, refreshFromDocument],
   );
@@ -2114,8 +2151,10 @@ function PlayerContent() {
         });
         return;
       }
-      const idx = overrideTrackIdx ?? selectedTrackIdxRef.current;
-      const track = songRef.current?.tracks[idx];
+      const tracks = songRef.current?.tracks;
+      const track = overrideTrackIdx === undefined
+        ? tracks?.find((t) => t.trackIndex === selectedTrackSlotRef.current)
+        : tracks?.[overrideTrackIdx];
       if (!track) {
         setError("Select a track first");
         return;
@@ -2379,6 +2418,7 @@ function PlayerContent() {
   const openArrangeCopy = useCallback(() => setCopyDialog("arr2pat"), []);
   const closeSong = useCallback(() => {
     loadId.current++;
+    setShowSongPicker(false);
     attachDrive();
     setCommunitySource(false);
     setShowPublish(false);
@@ -2468,9 +2508,10 @@ function PlayerContent() {
 
   // Selected track summary
   const selectedTrack: Track | null = song?.tracks[selectedTrackIndex] ?? null;
-  const selectedTrackTarget = resolveTrackTarget(
+  const selectedTrackTarget = trackInputTarget(
+    song,
     activePatternIndex,
-    selectedTrack?.trackIndex ?? 0,
+    selectedTrackSlot,
   );
 
   // Batch `.SON` Staff Style + SUP16.RSC Single-Note Attributes & PrintPageLayout for the SVG Score Engraver
@@ -2548,7 +2589,36 @@ function PlayerContent() {
     patternLengthOverride,
   ]);
 
-  if (loadingFile && !song) {
+  const songPicker = showSongPicker && (
+    <OpenSongDialog
+      key={user?.id ?? "guest"}
+      initialDrive={cloud ? searchParams.get("drive") ?? undefined : undefined}
+      busy={loadingFile}
+      error={pickerError}
+      onClose={() => setShowSongPicker(false)}
+      onChoose={(choice: SongChoice) => {
+        const account = getToken();
+        confirmReplace(() => {
+          if ((choice.kind === "library" || choice.upload) && account !== getToken()) {
+            setPickerError("The signed-in account changed. Choose the song again.");
+            return;
+          }
+          if (choice.kind === "library") {
+            const { id, user_id } = choice.file;
+            void openSong(() => downloadUserFile(id), { picker: true, fileId: id, drive: user_id });
+          } else {
+            const { file, upload } = choice;
+            void openSong(
+              async () => ({ buffer: await file.arrayBuffer(), filename: file.name }),
+              { picker: true, upload: upload ? file : undefined },
+            );
+          }
+        });
+      }}
+    />
+  );
+
+  if (loadingFile && !song && !showSongPicker) {
     return (
       <div className="flex min-h-screen flex-col items-center justify-center bg-notator-bg-deep">
         <div className="animate-pulse space-y-4 text-center">
@@ -2565,13 +2635,7 @@ function PlayerContent() {
   if (!song) {
     return (
       <div className="flex min-h-screen flex-col bg-notator-bg-deep">
-        <input
-          ref={fileInputRef}
-          type="file"
-          accept=".son,.SON"
-          className="hidden"
-          onChange={handleFileInputChange}
-        />
+        {songPicker}
         <TransportBar
           state={playbackState}
           songTick={0}
@@ -2686,13 +2750,7 @@ function PlayerContent() {
   // ═══════════════════════════════════════════════════════════════
   return (
     <div className="workstation flex min-h-0 flex-1 flex-col overflow-hidden bg-notator-bg-deep">
-      <input
-        ref={fileInputRef}
-        type="file"
-        accept=".son,.SON"
-        className="hidden"
-        onChange={handleFileInputChange}
-      />
+      {songPicker}
       <input
         ref={auxFileInputRef}
         type="file"
@@ -2737,7 +2795,7 @@ function PlayerContent() {
         onToggleClick={handleToggleClick}
         onUndoTrack={handleUndoTrack}
         onNewSong={() => confirmReplace(handleNewSong)}
-        onLoadFileClick={() => confirmReplace(handleLoadFileClick)}
+        onLoadFileClick={handleLoadFileClick}
         onDemoLoad={(path, name) => confirmReplace(() => handleDemoLoad(path, name))}
         onSaveSon={handleSaveSon}
         onUpgradeSon={handleUpgradeSon}
@@ -3026,7 +3084,7 @@ function PlayerContent() {
               fileTickScale={song.fileTickScale}
               onToggleMute={handleToggleMute}
               onToggleSolo={handleToggleSolo}
-              onSelectTrack={setSelectedTrackIndex}
+              onSelectTrack={selectTrack}
               onCreateTrackAtSlot={handleCreateTrackAtSlot}
               onTrackContextMenu={handleTrackContextMenu}
               onTrackDoubleClick={handleOpenEditor}
@@ -3055,7 +3113,7 @@ function PlayerContent() {
           </div>
 
           <div className="flex-1 overflow-y-auto">
-            {selectedTrack ? (
+            {selectedTrack && selectedTrackTarget ? (
               <div className="text-[11px]">
                 {/* Port / Channel link */}
                 <button
@@ -3249,6 +3307,7 @@ function PlayerContent() {
             ticksPerBeat={song.ticksPerBeat}
             totalTicks={scoreTotalTicks}
             selectedTrackIndex={selectedTrackIndex}
+            selectedTrackSlot={selectedTrackSlot}
             isPlaying={playbackState === "playing"}
             fileTickScale={song.fileTickScale}
             arrangeTranspose={activeArrangeTranspose}
@@ -3313,7 +3372,7 @@ function PlayerContent() {
           activePatternIndex={activePatternIndex}
           hasClipboard={trackClipboard}
           onOpenScore={() => {
-            setSelectedTrackIndex(contextMenu.trackIndex);
+            selectTrack(contextMenu.trackIndex);
             setShowScoreEditor(true);
           }}
           onEdit={() => handleOpenEditor(contextMenu.trackIndex)}
@@ -3322,7 +3381,7 @@ function PlayerContent() {
             runTrackFunction("normalize", contextMenu.trackIndex)
           }
           onOpenProcessData={() => {
-            setSelectedTrackIndex(contextMenu.trackIndex);
+            selectTrack(contextMenu.trackIndex);
             setProcessDialog("data");
           }}
           onDoubleSpeed={() =>
@@ -3365,6 +3424,7 @@ function PlayerContent() {
           display={display}
           tracks={displayTracks}
           selectedTrackIndex={selectedTrackIndex}
+          selectedTrackSlot={selectedTrackSlot}
           signatures={song.signatures}
           totalTicks={scoreTotalTicks}
           ticksPerMeasure={song.ticksPerMeasure}
@@ -3374,7 +3434,7 @@ function PlayerContent() {
           arrangeTranspose={activeArrangeTranspose}
           trackMetaBySlot={trackMetaBySlot}
           printLayout={printLayout}
-          onSelectTrack={setSelectedTrackIndex}
+          onSelectTrack={selectTrack}
           onSeek={handleSeekPattern}
           onStart={handleStart}
           onCont={handleCont}
@@ -3621,20 +3681,23 @@ function PlayerContent() {
       )}
 
       {/* Channel Map Editor */}
-      {channelMapDialog && (
+      {channelMapDialog && typeof channelMapDialog === "object" && channelMapDialog.step === "prompt" ? (
+        <AutoMapPrompt
+          songName={songName}
+          originalPrograms={song.channelConfig.programs}
+          plan={channelMapDialog.plan}
+          onClose={() => setChannelMapDialog(null)}
+          onReview={(mode) => setChannelMapDialog({ ...channelMapDialog, step: "review", mode })}
+          onApply={(mode) => applyChannelMap(channelMapDialog.plan.map, mode)}
+        />
+      ) : channelMapDialog && (
         <ChannelMapEditor
           song={song}
           current={channelMap}
+          review={typeof channelMapDialog === "object" ? channelMapDialog : undefined}
           startWithSuggestions={channelMapDialog === "auto"}
           sharedSource={communitySource}
-          onApply={(map) => {
-            setChannelMap(map);
-            engineRef.current?.applyChannelConfig(map.config, map.drums, map.overrides);
-            setChannelMapDialog(null);
-            showNotice(map.overrides.size
-              ? `GM map applied to ${map.overrides.size} channel${map.overrides.size === 1 ? "" : "s"}`
-              : "Channel settings applied");
-          }}
+          onApply={applyChannelMap}
           onClose={() => setChannelMapDialog(null)}
         />
       )}
@@ -3675,7 +3738,7 @@ function PlayerContent() {
           leftLocator={leftLocator}
           rightLocator={rightLocator}
           onApplyProcessData={(params) => {
-            if (!selectedTrack) return;
+            if (!selectedTrack || !selectedTrackTarget) return;
             editDocument((doc) => {
               if (
                 doc.processData(
@@ -3689,7 +3752,7 @@ function PlayerContent() {
             });
           }}
           onApplyNoteAttrs={(params) => {
-            if (!selectedTrack) return;
+            if (!selectedTrack || !selectedTrackTarget) return;
             editDocument((doc) => {
               if (
                 doc.processNoteAttributes(
@@ -3727,7 +3790,7 @@ function PlayerContent() {
             docRef.current?.fittimeComputeTempo(st, editedSmpte) ?? st
           }
           onInsertTempoEvent={(st) => {
-            if (!docRef.current || !selectedTrack) return null;
+            if (!docRef.current || !selectedTrack || !selectedTrackTarget) return null;
             const res = docRef.current.fittimeInsertTempoEvent(
               st,
               selectedTrackTarget.pattern,
@@ -3785,7 +3848,7 @@ function PlayerContent() {
         />
       )}
 
-      {copyDialog && (
+      {copyDialog && selectedTrackTarget && (
         <CopyToolsDialog
           open
           initialTab={copyDialog}
@@ -3842,7 +3905,7 @@ function PlayerContent() {
         />
       )}
 
-      {tempoSyncDialog && docRef.current && (
+      {tempoSyncDialog && docRef.current && selectedTrackTarget && (
         <LiveTempo
           display={display}
           open
@@ -3862,7 +3925,7 @@ function PlayerContent() {
         />
       )}
 
-      {rmgHyperDialog && docRef.current && (
+      {rmgHyperDialog && docRef.current && selectedTrackTarget && (
         <RmgHyperDialog
           open
           doc={docRef.current}
@@ -3877,7 +3940,7 @@ function PlayerContent() {
         />
       )}
 
-      {showSysexEditor && docRef.current && (
+      {showSysexEditor && docRef.current && selectedTrackTarget && (
         <SysexEditorDialog
           open
           doc={docRef.current}
@@ -3892,7 +3955,7 @@ function PlayerContent() {
         />
       )}
 
-      {scoreLayoutDialog && docRef.current && (
+      {scoreLayoutDialog && docRef.current && selectedTrackTarget && (
         <ScoreLayoutDialog
           open
           doc={docRef.current}
@@ -3915,7 +3978,7 @@ function PlayerContent() {
         />
       )}
 
-      {grooveDesignDialog && docRef.current && (
+      {grooveDesignDialog && docRef.current && selectedTrackTarget && (
         <GrooveDesignDialog
           open
           doc={docRef.current}
@@ -3928,7 +3991,7 @@ function PlayerContent() {
         />
       )}
 
-      {showMidiMixer && docRef.current && (
+      {showMidiMixer && docRef.current && selectedTrackTarget && (
         <LiveMixer
           display={display}
           open

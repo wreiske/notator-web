@@ -17,11 +17,8 @@ import {
   X,
 } from "lucide-react";
 import { useAuth } from "@/lib/auth/AuthContext";
-import {
-  communityDate,
-  type FileRecord,
-  type UserPublic,
-} from "@/lib/auth/api";
+import type { FileRecord, UserPublic } from "@/lib/auth/api";
+import { fileDateValue, fileTimestamp } from "@/lib/archive/dates";
 import { type FileSort, searchFiles } from "@/lib/archive/search";
 import { useAnchoredPopup } from "@/components/ui/useAnchoredPopup";
 import { FileIcon, diskLabel, formatSize, playerLink } from "./Catalog";
@@ -78,6 +75,8 @@ const categories = {
 const sortLabels = {
   relevance: "Best match",
   name: "Name",
+  created: "Created",
+  modified: "Modified",
   date: "Date added",
   size: "Size",
   disk: "Disk",
@@ -89,9 +88,32 @@ const examples = [
   ["instrument:brass", "Instrument family"],
   ["bpm:80-110", "Tempo range"],
   ["disk:2", "Source disk"],
+  ["modified:1987", "Year last modified"],
   ["is:sysex", "System exclusive data"],
   ["-is:damaged", "Exclude damaged files"],
 ];
+
+type DateColumn = "created" | "modified" | "date";
+
+function FileTime({ file, column }: { file: FileRecord; column: DateColumn }) {
+  const stamp = fileTimestamp(file, column === "date" ? "added" : column);
+  return (
+    <div className="drive-date" data-recorded={!!stamp}>
+      <span className="drive-date-label">{sortLabels[column]} </span>
+      {stamp ? (
+        <time dateTime={stamp.iso}>
+          {stamp.date}
+          {stamp.time && <span> {stamp.time}</span>}
+        </time>
+      ) : (
+        <>
+          <span aria-hidden>—</span>
+          <span className="sr-only">Not recorded</span>
+        </>
+      )}
+    </div>
+  );
+}
 
 function SearchHelp({ insert }: { insert: (value: string) => void }) {
   const [open, setOpen] = useState(false);
@@ -195,6 +217,21 @@ export function DriveBrowser({
     () => files.flatMap((f) => (f.catalog ? [f.catalog] : [])),
     [files],
   );
+  const dates = useMemo(() => {
+    const columns: DateColumn[] = [];
+    if (files.some((file) => fileDateValue(file, "created") != null))
+      columns.push("created");
+    if (files.some((file) => fileDateValue(file, "modified") != null))
+      columns.push("modified");
+    // Leave room for instruments on archived disks while still showing
+    // Date added on ordinary drives or when explicitly sorted that way.
+    if (
+      !columns.length ||
+      (columns.length < 2 && (!catalog.length || order?.by === "date"))
+    )
+      columns.push("date");
+    return columns;
+  }, [files, catalog, order?.by]);
   const options = useMemo(() => {
     function unique(values: string[]) {
       return [...new Set(values)].sort((a, b) =>
@@ -390,6 +427,8 @@ export function DriveBrowser({
             {Object.entries(sortLabels).map(
               ([key, label]) =>
                 (key !== "relevance" || hasQuery) &&
+                ((key !== "created" && key !== "modified") ||
+                  dates.includes(key)) &&
                 (catalog.length || !["disk", "bpm"].includes(key)) && (
                   <option key={key} value={key}>
                     {label}
@@ -557,20 +596,24 @@ export function DriveBrowser({
       ) : (
         <div
           data-catalog={!!catalog.length}
+          data-dates={dates.length}
           className={grid ? "drive-grid" : "drive-list"}
         >
           {!grid && (
             <div className="drive-columns drive-head">
               <div>{sortedHeading("name")}</div>
-              {catalog.length ? (
+              {!!catalog.length && (
                 <>
                   <span className="drive-gear">Hardware &amp; instruments</span>
                   <div className="drive-tempo">{sortedHeading("bpm")}</div>
                   <div className="drive-disk">{sortedHeading("disk")}</div>
                 </>
-              ) : (
-                <div className="drive-date">{sortedHeading("date")}</div>
               )}
+              {dates.map((column) => (
+                <div className="drive-date" key={column}>
+                  {sortedHeading(column)}
+                </div>
+              ))}
               <div className="drive-size">{sortedHeading("size")}</div>
               <span className="sr-only">Actions</span>
             </div>
@@ -644,17 +687,14 @@ export function DriveBrowser({
                     </div>
                   </div>
                 </div>
-                {catalog.length ? (
+                {!!catalog.length && (
                   <>
                     <div
                       className="drive-gear"
                       title={[gear, instruments].filter(Boolean).join(" / ")}
                     >
                       <div className="truncate">
-                        {gear ||
-                          instruments ||
-                          c?.issue ||
-                          (c ? "—" : communityDate(file.created_at))}
+                        {gear || instruments || c?.issue || "—"}
                       </div>
                       {gear && instruments && (
                         <div className="truncate text-xs text-notator-text-dim">
@@ -672,11 +712,10 @@ export function DriveBrowser({
                       </div>
                     )}
                   </>
-                ) : (
-                  <div className="drive-date">
-                    {communityDate(file.created_at)}
-                  </div>
                 )}
+                {dates.map((column) => (
+                  <FileTime key={column} file={file} column={column} />
+                ))}
                 <div className="drive-size">{formatSize(file.file_size)}</div>
                 <div className="drive-actions">
                   <button

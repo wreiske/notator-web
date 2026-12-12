@@ -2,6 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 require("./register.cjs");
 const { searchFiles } = require("../lib/archive/search.ts");
+const { fileTimestamp } = require("../lib/archive/dates.ts");
 
 function song(filename, catalog, overrides = {}) {
   return {
@@ -158,5 +159,107 @@ test("sorts numerically and keeps missing values last in both directions", () =>
   assert.deepEqual(
     searchFiles([two, ten], "song", { by: "name", direction: "desc" }),
     [ten, two],
+  );
+});
+
+test("disk dates retain the original clock and never borrow the upload date", () => {
+  const atari = song("ATARI.SON", {
+    diskCreated: "1986-01-01T00:01:00",
+    diskModified: "1987-04-22T23:59:58",
+  });
+  function onDisk(iso) {
+    const date = new Date(iso + "Z");
+    const options = { timeZone: "UTC" };
+    return {
+      iso,
+      date: date.toLocaleDateString(undefined, {
+        ...options,
+        dateStyle: "medium",
+      }),
+      time: date.toLocaleTimeString(undefined, {
+        ...options,
+        timeStyle: "medium",
+      }),
+    };
+  }
+  assert.deepEqual(
+    fileTimestamp(atari, "created"),
+    onDisk(atari.catalog.diskCreated),
+  );
+  assert.deepEqual(
+    fileTimestamp(atari, "modified"),
+    onDisk(atari.catalog.diskModified),
+  );
+  const copy = song("COPY.SON", undefined, {
+    source_modified_at: atari.catalog.diskModified,
+  });
+  assert.deepEqual(
+    fileTimestamp(copy, "modified"),
+    fileTimestamp(atari, "modified"),
+  );
+  assert.equal(fileTimestamp(deadnite, "created"), null);
+  assert.deepEqual(fileTimestamp(deadnite, "modified"), {
+    ...onDisk("1995-07-16T00:00:00"),
+    iso: "1995-07-16",
+    time: "",
+  });
+  assert.equal(fileTimestamp(cafe, "modified"), null);
+  assert.equal(
+    fileTimestamp(song("BAD.SON", { diskDate: "1987-02-31" }), "modified"),
+    null,
+  );
+});
+
+test("browser upload times and library timestamps display in the viewer's zone", () => {
+  const iso = "2025-01-01T02:03:04.000Z";
+  const file = song("NEW.SON", undefined, {
+    source_modified_at: iso,
+    created_at: "2026-02-03 04:05:06",
+  });
+  for (const [field, value] of [
+    ["modified", iso],
+    ["added", "2026-02-03T04:05:06Z"],
+  ]) {
+    const date = new Date(value);
+    assert.deepEqual(fileTimestamp(file, field), {
+      iso: value,
+      date: date.toLocaleDateString(undefined, { dateStyle: "medium" }),
+      time: date.toLocaleTimeString(undefined, { timeStyle: "medium" }),
+    });
+  }
+  assert.equal(fileTimestamp(file, "created"), null);
+  const local = new Date(iso);
+  const key = [
+    local.getFullYear(),
+    String(local.getMonth() + 1).padStart(2, "0"),
+    String(local.getDate()).padStart(2, "0"),
+  ].join("-");
+  assert.deepEqual(searchFiles([file], "modified:" + key), [file]);
+});
+
+test("search and sort use original timestamps independently of the date added", () => {
+  const a = song("A.SON", {
+    diskCreated: "1986-01-01T00:00:00",
+    diskModified: "1987-04-22T23:59:58",
+  });
+  const b = song("B.SON", {
+    diskCreated: "1987-01-01T00:00:00",
+    diskModified: "1987-04-22T00:01:00",
+  });
+  const files = [a, cafe, b];
+  assert.deepEqual(searchFiles(files, "created:1986 modified:1987"), [a]);
+  assert.deepEqual(searchFiles(files, "modified:1987-04-22"), [a, b]);
+  assert.deepEqual(searchFiles(files, "modified:2026"), []);
+  assert.deepEqual(
+    searchFiles(files, "", { by: "created", direction: "asc" }),
+    [a, b, cafe],
+  );
+  assert.deepEqual(
+    searchFiles(files, "", { by: "modified", direction: "asc" }),
+    [b, a, cafe],
+  );
+  assert.deepEqual(
+    searchFiles(files, "", { by: "modified", direction: "desc" }),
+    [a, b, cafe],
   );
 });

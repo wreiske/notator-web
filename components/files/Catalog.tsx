@@ -1,5 +1,6 @@
 import type { Catalog } from "@/lib/archive/catalog";
-import { communityDate, type FileRecord } from "@/lib/auth/api";
+import { fileTimestamp, type FileDate } from "@/lib/archive/dates";
+import type { FileRecord } from "@/lib/auth/api";
 import {
   FileMusic,
   FileWarning,
@@ -91,7 +92,6 @@ export function FileIcon({
 function details(c: Catalog) {
   return [
     ["Original disk", diskLabel(c.disk)],
-    ["Disk timestamp", c.diskDate],
     [
       "Tempo & meter",
       [c.bpm && c.bpm + " BPM", c.meter, c.bars && c.bars + " bars"]
@@ -128,15 +128,17 @@ function details(c: Catalog) {
 
 export function CatalogDetail({ file }: { file: FileRecord }) {
   const c = file.catalog;
+  function dateText(field: FileDate) {
+    const stamp = fileTimestamp(file, field);
+    return stamp
+      ? [stamp.date, stamp.time].filter(Boolean).join(" · ")
+      : "Not recorded";
+  }
   const rows = [
-    [
-      "File",
-      [
-        formatSize(file.file_size),
-        "Revision " + file.revision,
-        communityDate(file.created_at),
-      ].join(" · "),
-    ],
+    ["File", formatSize(file.file_size) + " · Revision " + file.revision],
+    [c ? "Created on disk" : "File created", dateText("created")],
+    [c ? "Modified on disk" : "File modified", dateText("modified")],
+    ["Date added", dateText("added")],
     ["Folder", file.folder === "/" ? null : file.folder],
     ...(c ? details(c) : []),
   ];
