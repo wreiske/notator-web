@@ -664,9 +664,16 @@ impl TrackStaffStyle {
     /// Each straight value is followed by mixed, then triplet resolution.
     pub fn display_grids(&self, img: &SonImage) -> Vec<u16> {
         if self.display_quantize == 0 {
-            let song = crate::record::display_grid_ticks(img);
-            let scale = img.ticks_per_quarter() / crate::view::VIEW_TPQ;
-            return vec![(song / scale).max(1) as u16];
+            // Def inherits FORMAT. On the score, each straight FORMAT
+            // includes its triplet partner (manual 9.2). This does not
+            // change MIDI recording, step input or song quantization.
+            let i = usize::from(img.param_u16(0x020));
+            let grid = crate::record::DISPLAY_GRID_TABLE;
+            return if i < 10 && i % 2 == 0 {
+                vec![grid[i], grid[i + 1]]
+            } else {
+                vec![grid[i.min(grid.len() - 1)]]
+            };
         }
         let code = usize::from(self.display_quantize.min(15) - 1);
         let i = code / 3 * 2;

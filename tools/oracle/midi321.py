@@ -222,6 +222,11 @@ def instrument(hatari, work, options):
         for frame, action in edits:
             if action == 'capture':
                 (work/f'{frame}.png').write_bytes((root/f'{frame}.png').read_bytes())
+        if os.getenv('ORACLE_PRINT_IMG'):
+            drive = Path(options[options.index('--harddrive') + 1])
+            image = drive / 'PROBE.IMG'
+            if image.is_file() and not image.is_symlink():
+                (work / 'PROBE.IMG').write_bytes(image.read_bytes())
         if touch:
             touch_writes(log, work / 'touch.json')
         if taps:
@@ -244,9 +249,16 @@ def main():
     parser.add_argument('--preview', action='store_true', help='Capture Page Preview from the score editor')
     parser.add_argument('--editor', type=Path, help='Scripted editor keys and partbox gates to accompany a MIDI input file')
     parser.add_argument('--input', type=Path, help='Send a raw MIDI stream to the emulated ST instead of pressing Start')
+    parser.add_argument('--print-img', action='store_true', help='Keep the generated PROBE.IMG from a scripted printer test')
     parser.add_argument('--taps', action='store_true', help='Capture ST timer values at the tap interpreter')
     parser.add_argument('--touch', action='store_true', help='Capture virtual Human Touch writes')
     args = parser.parse_args()
+    if args.print_img:
+        if not args.editor:
+            parser.error('--print-img requires --editor')
+        os.environ['ORACLE_PRINT_IMG'] = '1'
+    else:
+        os.environ.pop('ORACLE_PRINT_IMG', None)
     if args.editor:
         if not args.input or args.score or args.dismiss or args.preview:
             parser.error('--editor requires --input without --score, --preview or --dismiss')
@@ -306,6 +318,8 @@ def main():
             sys.exit('No editor screenshot. Check the adapter output.')
         print(f'Captured {work / "end.png"}')
         return
+    if args.print_img and not (work / 'PROBE.IMG').is_file():
+        sys.exit('The Atari did not create PROBE.IMG. Check end.png.')
     if not (work / 'midi.txt').is_file():
         sys.exit('Capture failed. Check the adapter output.')
     if rc:

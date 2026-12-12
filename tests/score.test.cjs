@@ -1475,3 +1475,107 @@ test("3.21 bar counters are independent of page numbering and use the offset bef
       }
     }
 });
+
+test("100 printed bars at 15 staff formats and ten inherited FORMAT settings reproduce 3.21 note and tuplet counts", async (t) => {
+  // Columns are 12, 16, 24 and 32 equal attacks in a bar. Each pair is
+  // the number of printed note columns (including ties) and triplet marks.
+  const reference = [
+    "4/0 4/0 4/0 4/0",
+    "6/2 6/2 6/2 6/2",
+    "6/2 6/2 6/2 6/2",
+    "8/0 8/0 8/0 8/0",
+    "12/4 12/4 12/4 12/4",
+    "12/4 12/4 12/4 12/4",
+    "12/0 16/0 16/0 16/0",
+    "12/4 16/0 24/8 24/8",
+    "24/8 24/8 24/8 24/8",
+    "12/0 16/0 24/0 32/0",
+    "12/4 16/0 24/8 32/0",
+    "32/8 16/0 48/16 48/16",
+    "20/0 16/0 24/0 32/0",
+    "12/4 16/0 24/8 32/0",
+    "36/8 16/0 64/16 32/0",
+  ];
+  const testDoc = await newSonDocument();
+  t.after(() => testDoc.close());
+  testDoc.setTrackNotes(
+    1,
+    0,
+    [12, 16, 24, 32].flatMap((count, i) =>
+      notes(count, 65, 768 / count).map((n) => ({
+        ...n,
+        start: n.start + 768 * i,
+        end: n.end + 768 * i,
+      })),
+    ),
+  );
+  const bytes = testDoc.toBytes();
+  const check = (doc, expected, displayQuantize = 0) => {
+    const before = doc.toBytes();
+    const sc = score(doc, 0, 4, { displayQuantize });
+    const got = sc.measures
+      .slice(0, 4)
+      .map((m) => {
+        const staff = m.staves.treble;
+        const count = staff.items.filter((i) => i.kind === "chord").length;
+        const triplets =
+          staff.tuplets.length +
+          staff.beams.filter((b) => b.tupletCount).length;
+        return count + "/" + triplets;
+      })
+      .join(" ");
+    assert.equal(got, reference[expected - 1], "format " + expected);
+    assert.deepEqual(doc.toBytes(), before);
+  };
+  const style = testDoc.trackStaffStyle(1, 0);
+  for (let i = 1; i <= 15; i++) {
+    testDoc.setTrackStaffStyle(1, 0, { ...style, displayQuantize: i });
+    check(testDoc, i);
+  }
+  check(testDoc, 7, 48);
+  check(testDoc, 8, [48, 32]);
+  for (const [i, code] of [2, 3, 5, 6, 8, 9, 11, 12, 14, 15].entries()) {
+    const copy = bytes.slice();
+    new DataView(copy.buffer).setUint16(0x20, i);
+    const doc = await openSonDocument(copy);
+    try {
+      doc.setTrackStaffStyle(1, 0, { ...style, displayQuantize: 0 });
+      check(doc, code);
+    } finally {
+      doc.close();
+    }
+  }
+});
+
+test("explicit triplet format leaves ordinary divisions unmarked and ties subdivisions of an active triplet", async (t) => {
+  const doc = await newSonDocument();
+  t.after(() => doc.close());
+  doc.setTrackNotes(
+    1,
+    0,
+    [1, 2, 4, 8].flatMap((count, i) =>
+      notes(count, 65, 768 / count).map((n) => ({
+        ...n,
+        start: n.start + 768 * i,
+        end: n.end + 768 * i,
+      })),
+    ),
+  );
+  const style = doc.trackStaffStyle(1, 0);
+  for (const [code, counts] of [
+    [3, [1, 2, 6, 6]],
+    [6, [1, 2, 4, 12]],
+    [9, [1, 2, 4, 8]],
+    [12, [1, 2, 4, 8]],
+    [15, [1, 2, 4, 8]],
+  ]) {
+    doc.setTrackStaffStyle(1, 0, { ...style, displayQuantize: code });
+    const sc = score(doc, 0, 4, { displayQuantize: 0 });
+    assert.deepEqual(
+      sc.measures.map(
+        (m) => m.staves.treble.items.filter((i) => i.kind === "chord").length,
+      ),
+      counts,
+    );
+  }
+});

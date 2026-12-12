@@ -138,7 +138,7 @@ export function ScoreEditorModal({
   const [scope, setScope] = useState<"single" | "full">("single");
   const [layoutMode, setLayoutMode] = useState<"scroll" | "page">("scroll");
   const [staffMode, setStaffMode] = useState<StaffMode>("auto");
-  const [displayQuantize, setDisplayQuantize] = useState<number>(0);
+  const [displayQuantize, setDisplayQuantize] = useState<ScoreOptions["displayQuantize"]>(0);
   const [keyFifths, setKeyFifths] = useState<number | null>(null);
   const [theme, setTheme] = useState<ScoreTheme>("auto");
   const [zoom, setZoom] = useState<number>(1.05);
@@ -507,22 +507,30 @@ export function ScoreEditorModal({
           </select>
 
           <select
-            value={displayQuantize}
-            onChange={(e) => setDisplayQuantize(Number(e.target.value))}
+            value={String(displayQuantize)}
+            onChange={(e) => {
+              const [a,b] = e.target.value.split(",").map(Number);
+              setDisplayQuantize(b ? [a,b] : a);
+            }}
             className="notator-piano-roll-select shrink-0"
             aria-label="Display quantize"
             id="score-display-quantize"
           >
             <option value={0}>Track format</option>
             <option value={192}>Q 1/4</option>
+            <option value="192,128">Q 1/4 + 1/6</option>
             <option value={128}>Q 1/6</option>
             <option value={96}>Q 1/8</option>
+            <option value="96,64">Q 1/8 + 1/12</option>
             <option value={64}>Q 1/12</option>
             <option value={48}>Q 1/16</option>
+            <option value="48,32">Q 1/16 + 1/24</option>
             <option value={32}>Q 1/24</option>
             <option value={24}>Q 1/32</option>
+            <option value="24,16">Q 1/32 + 1/48</option>
             <option value={16}>Q 1/48</option>
             <option value={12}>Q 1/64</option>
+            <option value="12,8">Q 1/64 + 1/96</option>
             <option value={8}>Q 1/96</option>
           </select>
 

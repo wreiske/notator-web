@@ -11,6 +11,8 @@ export interface TupletSpan {
   count: number;
   dir: StemDirection;
   explicit: boolean;
+  /** Fixed triplet display writes each subdivision, tying long notes. */
+  fixedGrid?: boolean;
 }
 
 export interface WrittenNote extends RawScoreNote {
@@ -98,47 +100,69 @@ function tupletSpans(notes: RawScoreNote[], grids: number[]): TupletSpan[] {
     });
   }
 
-  // Detect a played triplet only when the subdivision fits the attacks
-  // more closely than a straight grid. Do not infer other tuplet counts.
+  // FORMAT on the main page uses the combined grid. The staff dialog
+  // additionally offers straight-only and triplet-only formats.
+  const triplet = grids.find((step) => [128, 64, 32, 16, 8].includes(step));
+  if (!triplet) return explicit;
   const detected: TupletSpan[] = [];
-  const finest = Math.min(...grids);
+  const fixedGrid = grids.length === 1;
+  const straight = (triplet * 3) / 2;
   for (const span of [384, 192, 96, 48, 24]) {
     const step = span / 3;
-    if (step < finest && !grids.includes(step)) continue;
+    if (step < triplet || (fixedGrid && step !== triplet)) continue;
     const tolerance = Math.max(1, step / 5);
     let slot = -1,
       hits = 0,
-      conflicts = false;
+      conflicts = false,
+      dupleError = 0,
+      tripleError = 0;
+    const found: TupletSpan[] = [];
     const finish = () => {
+      if (slot < 0 || !hits) return;
+      // Prefer a larger triplet when all three subdivisions fit. For the
+      // finest mixed grid, compare both readings of the entire group. This
+      // also handles performances faster than either display resolution.
       if (
-        slot < 0 ||
-        conflicts ||
-        (hits !== 3 && !(hits && grids.includes(step)))
+        !fixedGrid &&
+        (step === triplet ? tripleError >= dupleError : conflicts || hits !== 3)
       )
         return;
       const end = slot + span;
       const occupied = (list: TupletSpan[]) =>
         (list[spanIndex(list, slot)]?.start ?? Infinity) < end;
       if (occupied(explicit) || occupied(detected)) return;
-      found.push({ start: slot, end, count: 3, dir: "auto", explicit: false });
+      found.push({
+        start: slot,
+        end,
+        count: 3,
+        dir: "auto",
+        explicit: false,
+        fixedGrid,
+      });
     };
-    const found: TupletSpan[] = [];
+    let previous = -Infinity;
     for (const note of notes) {
-      if (note.attrs?.independentNote) continue;
-      const base = Math.max(
-        0,
-        Math.floor((note.start + tolerance) / span) * span,
-      );
+      if (note.attrs?.independentNote || note.start === previous) continue;
+      previous = note.start;
+      const tick = fixedGrid
+        ? Math.round(note.start / step) * step
+        : note.start;
+      const base = Math.max(0, Math.floor(tick / span) * span);
       if (base !== slot) {
         finish();
         slot = base;
         hits = 0;
         conflicts = false;
+        dupleError = tripleError = 0;
       }
-      const relative = note.start - base;
+      const relative = tick - base;
       const index = Math.round(relative / step);
-      if (Math.abs(relative - index * step) > tolerance) conflicts = true;
-      else if (index === 1 || index === 2) hits |= 1 << (index - 1);
+      const miss = relative - index * step;
+      if (Math.abs(miss) > tolerance) conflicts = true;
+      if (index === 1 || index === 2) hits |= 1 << (index - 1);
+      dupleError +=
+        (relative - Math.round(relative / straight) * straight) ** 2;
+      tripleError += miss ** 2;
     }
     finish();
     for (const span of found) detected.push(span);
@@ -155,6 +179,7 @@ export function notateRhythm(
   style: TrackStaffStyle | null,
   signatures: readonly SignatureChange[] = [],
 ): WrittenNote[] {
+  const ordinary = grids.length > 1 ? [Math.max(...grids)] : grids;
   const voices = new Map<number, RawScoreNote[]>();
   const poly = style?.voices[0].enabled;
   for (const n of notes) {
@@ -174,11 +199,20 @@ export function notateRhythm(
       .map((n): WrittenNote => {
         const independent = n.attrs?.independentNote;
         const rounded = Math.round(n.start);
-        const candidate = spans[spanIndex(spans, rounded)];
+        const tick = grids.length === 1 ? snapDisplay(rounded, grids) : rounded;
+        const native = spans[spanIndex(spans, rounded)];
+        const nearest = spans[spanIndex(spans, tick)];
         const group =
-          candidate && candidate.start <= rounded ? candidate : undefined;
+          native?.explicit && native.start <= rounded
+            ? native
+            : !independent &&
+                nearest &&
+                !nearest.explicit &&
+                nearest.start <= tick
+              ? nearest
+              : undefined;
         let start: number, end: number;
-        if (group) {
+        if (group && !group.fixedGrid) {
           const i = Math.min(
             group.count - 1,
             Math.round((n.start - group.start) / unit(group)),
@@ -192,14 +226,22 @@ export function notateRhythm(
             i + length > group.count && n.end > group.end + unit(group) / 2
               ? Math.max(group.end, snapDisplay(n.end, grids))
               : boundary(group, Math.min(group.count, i + length));
+        } else if (group?.fixedGrid) {
+          // Quantizing the duration independently can move an already
+          // aligned release past a bar line when the attack rounds up.
+          start = snapDisplay(n.start, ordinary);
+          end = Math.max(start + unit(group), snapDisplay(n.end, ordinary));
         } else if (independent) {
           start = Math.round(n.start);
           end = Math.max(start + 1, Math.round(n.end));
         } else {
-          start = snapDisplay(n.start, grids);
+          start = snapDisplay(n.start, ordinary);
           end =
             start +
-            Math.max(Math.min(...grids), snapDisplay(n.end - n.start, grids));
+            Math.max(
+              Math.min(...ordinary),
+              snapDisplay(n.end - n.start, ordinary),
+            );
         }
         return {
           ...n,
@@ -295,7 +337,7 @@ export function rhythmAtoms(
       );
       while (slot < finish && cursor < end) {
         const left = finish - slot;
-        const count = 2 ** Math.floor(Math.log2(left));
+        const count = g.fixedGrid ? 1 : 2 ** Math.floor(Math.log2(left));
         const dotted = count > 1 && left === count * 1.5;
         slot += dotted ? count * 1.5 : count;
         const next = Math.min(end, slot === finish ? g.end : boundary(g, slot));

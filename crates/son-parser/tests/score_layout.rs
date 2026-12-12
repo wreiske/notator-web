@@ -335,7 +335,15 @@ fn staff_format_comes_from_track_or_song_in_either_resolution() {
         style.display_quantize = 0;
         for (i, ticks) in [192, 128, 96, 64, 48, 32, 24, 16, 12, 8, 1, 1].iter().enumerate() {
             img.set_param_u16(0x020, i as u16);
-            assert_eq!(style.display_grids(&img), vec![*ticks]);
+            let expected = match i {
+                0 => vec![192, 128],
+                2 => vec![96, 64],
+                4 => vec![48, 32],
+                6 => vec![24, 16],
+                8 => vec![12, 8],
+                _ => vec![*ticks],
+            };
+            assert_eq!(style.display_grids(&img), expected);
         }
         for (i, (straight, swing)) in [(192, 128), (96, 64), (48, 32), (24, 16), (12, 8)]
             .into_iter().enumerate()

@@ -56,7 +56,7 @@ export interface ScoreOptions {
   separateBars?: boolean;
   staffMode: StaffMode;
   /** Display quantization grid in view ticks (192=1/4, 96=1/8, 64=1/12, 48=1/16, 32=1/24, 24=1/32) */
-  displayQuantize: number;
+  displayQuantize: number | [number, number];
   /** Key signature fifths (-7..+7), or null for auto-detect */
   keyFifths: number | null;
   /** Song fileTickScale (1 = 1/768, 2 = 1/1536) for accurate track delay conversion */
@@ -670,8 +670,10 @@ export function engraveTrack(
   const marks=scoreMarks(track,meta,options.fileTickScale??1,options.range?.end??totalTicks);
   const staffStyle = meta?.staffStyle ?? null;
   const drumMap=staffStyle?.drumStaff?meta?.drumMap:null;
-  const displayGrids = options.displayQuantize > 0
-    ? [options.displayQuantize] : meta?.displayGrids?.length ? meta.displayGrids : [48];
+  const displayGrids = Array.isArray(options.displayQuantize)
+    ? options.displayQuantize
+    : options.displayQuantize > 0 ? [options.displayQuantize]
+      : meta?.displayGrids?.length ? meta.displayGrids : [48, 32];
   const quantized = notateRhythm(rawNotes, displayGrids, staffStyle, signatures);
 
   const lastNoteEnd = quantized.reduce((m, n) => Math.max(m, n.end), 0);
