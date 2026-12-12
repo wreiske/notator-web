@@ -834,6 +834,7 @@ export interface PolyVoiceConfig {
 
 export interface TrackStaffStyle {
   drumStaff: boolean;
+  /** One horizontal line on each staff. */
   flag0bBit5: boolean;
   splitPointMidi: number;
   splitEnabled: boolean;
@@ -1024,6 +1025,7 @@ export interface ScoreSymbolEdit {
 
 export interface TrackScoreMetadata {
   repeats?: NotationSymbol[];
+  drumMap?: DrumMapData | null;
   loopFileTicks: number;
   displayGrids: number[];
   activeVoices: number[];

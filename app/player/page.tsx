@@ -293,7 +293,9 @@ function PlayerContent() {
   } | null>(null);
   const [trackClipboard, setTrackClipboard] = useState(false);
   const [eventList, setEventList] = useState<{
+    pattern: number;
     track: number;
+    drumNames?:string[];
     name: string;
     events: EventInfo[];
   } | null>(null);
@@ -2091,10 +2093,14 @@ function PlayerContent() {
       const doc = docRef.current;
       if (!track || !doc) return;
       const target = resolveTrackTarget(activePatternIndex, track.trackIndex);
+      const ghost=track.params?.ghostOf??0;
+      const source=ghost>=16 ? {pattern:Math.floor(ghost/16)-1,track:ghost%16}:target;
+      if(source.pattern>=100 || (ghost && ghost<16))return;
       setEventList({
-        track: track.trackIndex,
-        name: track.name || `Track ${track.trackIndex + 1}`,
-        events: doc.eventList(target.pattern, target.track),
+        ...source,
+        name: (track.name || `Track ${track.trackIndex + 1}`) + (ghost?" · linked source":""),
+        drumNames:doc.trackStaffStyle(target.pattern,target.track)?.drumStaff?doc.drumMap()?.names:undefined,
+        events: doc.eventList(source.pattern, source.track),
       });
     },
     [song, activePatternIndex],
@@ -2103,7 +2109,7 @@ function PlayerContent() {
   const editEvents = useCallback(
     (edit: (doc: SonDocument, pattern: number, track: number) => void) => {
       if (!eventList) return;
-      const target = resolveTrackTarget(activePatternIndex, eventList.track);
+      const target = eventList;
       editDocument((doc) => edit(doc, target.pattern, target.track));
       const doc = docRef.current;
       if (doc) {
@@ -2113,7 +2119,7 @@ function PlayerContent() {
         });
       }
     },
-    [eventList, activePatternIndex, editDocument],
+    [eventList, editDocument],
   );
 
   const editArrangement = useCallback(
@@ -3564,6 +3570,7 @@ function PlayerContent() {
       {eventList && (
         <EventListEditor
           trackName={eventList.name}
+          drumNames={eventList.drumNames}
           events={eventList.events}
           ticksPerBeat={song.ticksPerBeat}
           ticksPerMeasure={song.ticksPerMeasure}
@@ -3811,39 +3818,15 @@ function PlayerContent() {
         />
       )}
 
-      {mapsDialog && (
+      {mapsDialog && docRef.current && (
         <MapsDialog
           open
           initialTab={mapsDialog}
-          getUniversalMap={(idx) => docRef.current?.universalMap(idx) ?? null}
-          onSetUniversalMap={(idx, values) =>
-            editDocument((doc) => {
-              if (!doc.setUniversalMap(idx, values)) {
-                setError(
-                  "No setup block for Universal Maps (run File → Upgrade to 3.21 Format first)",
-                );
-              } else {
-                showNotice(`Saved Universal Map ${idx}`);
-              }
-            })
-          }
-          onEditUniversalMap={(idx, op) => {
-            const doc = docRef.current;
-            if (!doc) return null;
-            doc.editUniversalMap(idx, op);
-            refreshFromDocument(activePatternIndex);
-            return doc.universalMap(idx);
+          doc={docRef.current}
+          onApplied={()=>{
+            refreshFromDocument(activePatternRef.current);
+            showNotice("Saved the maps to this song.");
           }}
-          initialDrumMap={docRef.current?.drumMap() ?? null}
-          onSaveDrumMap={(dm) =>
-            editDocument((doc) => {
-              if (!doc.setDrumMap(dm)) {
-                setError("Could not save Drum Map");
-              } else {
-                showNotice("Saved Drum Map into Slot 7");
-              }
-            })
-          }
           onClose={() => setMapsDialog(null)}
         />
       )}

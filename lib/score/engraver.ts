@@ -21,6 +21,7 @@ import {
 } from "./notation";
 import { notateRhythm, rhythmAtoms, type TupletSpan } from "./rhythm";
 import type {
+  DrumMapData,
   GlobalScoreParams,
   SignatureChange,
   SingleNoteAttributes,
@@ -237,6 +238,9 @@ export interface EngravedTrackScore {
   trackSlot: number;
   channel: number;
   resolvedMode: ResolvedStaffMode;
+  drumMap?: DrumMapData | null;
+  singleLine?: boolean;
+  percussionClef?: boolean;
   staffIds: StaffId[];
   signs: Record<StaffId, StaffChange[]>;
   displayGrids: number[];
@@ -282,6 +286,12 @@ const FLAT_SPELL: [number, -1 | 0 | 1][] = [
   [6, -1], // Bb
   [6, 0], // B
 ];
+
+// At C major the editor mixes C# and F# with Eb, Ab and Bb.
+const NATURAL_SPELL = SHARP_SPELL.map((p,i)=>[3,8,10].includes(i)?FLAT_SPELL[i]:p);
+function pitchTable(key: number) {
+  return key===0?NATURAL_SPELL:key<0?FLAT_SPELL:SHARP_SPELL;
+}
 
 // Order of sharps (F C G D A E B) and flats (B E A D G C F) as letter indices 0..6
 export const SHARP_LETTERS = [3, 0, 4, 1, 5, 2, 6];
@@ -369,6 +379,20 @@ export function staffPosToMidiPitch(
   const alt = keyLetterAlterations(keyFifths)[letter];
   const midi = 60 + octaveOffset * 12 + letterToSemitone[letter] + alt;
   return Math.max(0, Math.min(127, midi));
+}
+
+/** Invert the display map at a staff position. Prefer a drum already
+ * used by this track. The explicit picker can select other keys sharing
+ * a head position, such as open and closed hi-hats. */
+export function drumKeyAt(meta:TrackScoreMetadata, displayPitch:number, voice?:number) {
+  const map=meta.drumMap;
+  if(!map)return displayPitch;
+  const match=(k:number)=>k>0 && k<127 && map.outNote[k]===displayPitch &&
+    (voice==null || !meta.activeVoices.length || (map.attr[k]>>4&3)===voice);
+  const used=meta.notes.find(n=>match(n.pitch));
+  if(used)return used.pitch;
+  const mapped=map.outNote.findIndex((_,k)=>k!==displayPitch&&match(k));
+  return mapped>0?mapped:displayPitch;
 }
 
 /** Map a GM percussion MIDI note to staffPos (0..10) + head style. */
@@ -710,6 +734,7 @@ export function engraveTrack(
 
   const marks=scoreMarks(track,meta,options.fileTickScale??1,options.range?.end??totalTicks);
   const staffStyle = meta?.staffStyle ?? null;
+  const drumMap=staffStyle?.drumStaff?meta?.drumMap:null;
   const displayGrids = options.displayQuantize > 0
     ? [options.displayQuantize] : meta?.displayGrids?.length ? meta.displayGrids : [48];
   const quantized = notateRhythm(rawNotes, displayGrids, staffStyle, signatures);
@@ -720,10 +745,10 @@ export function engraveTrack(
   let resolvedMode: ResolvedStaffMode;
   if (options.staffMode !== "auto") {
     resolvedMode = options.staffMode;
-  } else if (staffStyle?.drumStaff) {
-    resolvedMode = "drums";
   } else if (staffStyle?.splitEnabled) {
     resolvedMode = "grand";
+  } else if (staffStyle?.drumStaff) {
+    resolvedMode = "drums";
   } else {
     resolvedMode = staffStyle
       ? CLEFS[staffStyle.upperClef ?? 1].family === "F" ? "bass" : "treble"
@@ -742,13 +767,15 @@ export function engraveTrack(
   // A lone bass staff uses the *upper* style. Only the bottom half of a
   // split staff uses the second clef, key, and display transposition.
   const estimated = staffStyle || resolvedMode === "drums" ? 0 : estimateKeyFifths(quantized);
+  const percussionClef=drumMap ? !(drumMap.globalFlags&2) : resolvedMode==="drums";
+  const singleLine=staffStyle?.flag0bBit5??false;
   const signsFor = (id: StaffId) => {
     const lower = id === "bass" && resolvedMode === "grand";
     const clef = options.staffMode === "auto" && (staffStyle || marks.some(s => s.subtype === 80))
       ? null : id === "bass" ? 0 : 1;
     return staffChanges(
       marks, staffStyle, lower, clef,
-      id === "drums" ? 0 : options.keyFifths, estimated,
+      percussionClef ? 0 : options.keyFifths, estimated,
     );
   };
   const signs = { treble: signsFor("treble"), bass: signsFor("bass"), drums: signsFor("drums") };
@@ -819,15 +846,19 @@ export function engraveTrack(
     }
     if (firstMeasure === spans.length) break;
     const sourceChannel = (note.channel ?? track.channel) & 15;
-    const voice = enabledVoices.find(v => v.channel===sourceChannel);
+    const key=note.origPitch??note.pitch;
+    const mappedPitch=drumMap&&!note.userRest ? (drumMap.outNote[key]??key)&127:note.pitch;
+    const voice = drumMap && !note.userRest
+      ? enabledVoices.find(v=>v.idx===((drumMap.attr[key]>>4)&3))
+      : enabledVoices.find(v=>v.channel===sourceChannel);
     if (isPolyphonic && !voice) continue;
-    const lower = voice ? voice.idx>=2 : note.pitch<=splitPoint;
+    const lower = voice ? voice.idx>=2 : mappedPitch<=splitPoint;
     const staff:StaffId = resolvedMode==="grand" ? lower ? "bass":"treble" : resolvedMode;
     const voiceIndex = voice?.idx ?? (staff==="bass" && resolvedMode==="grand" ? 2:0);
 
     // Apply upper/lower display transpose from TrackStaffStyle
-    const dispTranspose = staff === "drums" ? 0 : signs[staff][0].transpose;
-    const displayPitch = Math.max(0, Math.min(127, note.pitch + dispTranspose));
+    const dispTranspose = staff === "drums" && !drumMap ? 0 : signs[staff][0].transpose;
+    const displayPitch = Math.max(0, Math.min(127, mappedPitch + dispTranspose));
 
     for (let m = firstMeasure; m < spans.length; m++) {
       const sp = spans[m];
@@ -924,12 +955,15 @@ export function engraveTrack(
       const tuplets: EngravedTupletBracket[] = [];
 
       const mainVoice = allVoices[staff==="bass" && resolvedMode==="grand" ? 2 : 0];
-      const globalShowRests = isPolyphonic ? enabledVoices.some(v=>onStaff(v.idx,staff) && v.showRests)
-        : mainVoice?.showRests ?? true;
+      const staffVoices=enabledVoices.filter(v=>onStaff(v.idx,staff));
+      const globalShowRests = isPolyphonic ? staffVoices.some(v=>v.showRests): mainVoice?.showRests ?? true;
+      const restPosition=(index:number,count:number)=>count<2?0:count===3?[6,-6,0][index]:index===0?4:-4;
       if (staffSlices.length === 0) {
-        if (globalShowRests) {
-          // Whole-bar centered rest
+        const fullRests = isPolyphonic?staffVoices:[mainVoice];
+        for(const [index,voice] of fullRests.entries()){
+          if(!(voice?.showRests??globalShowRests))continue;
           items.push({
+            voiceIndex:voice?.idx,staffPosOffset:restPosition(index,fullRests.length),
             kind: "rest",
             tickInMeasure: 0,
             absTick: sp.startTick,
@@ -958,7 +992,7 @@ export function engraveTrack(
 
           const voiceShowRests = voiceCfg.showRests;
           const groups = [...new Set(vSlices.flatMap(s => s.group ? [s.group] : []))].sort((a,b)=>a.start-b.start);
-          const restShift = multiVoiceInBar ? (vi % 2 === 0 ? 3 : -3) : 0;
+          const restShift = restPosition(vi,activeVoiceList.length);
           const voiceStartItemIdx = items.length;
 
           const onsetMap = new Map<number, MeasureNoteSlice[]>();
@@ -1018,7 +1052,7 @@ export function engraveTrack(
                 const na = sl.attrs;
                 const headPlayStart = isFirst ? sl.playStart : Math.max(sl.playStart,sp.startTick+atomTick);
                 const headPlayEnd = isLast ? sl.playEnd : Math.min(sl.playEnd,sp.startTick+atomTick+atom.ticks);
-                if (staff === "drums") {
+                if (staff === "drums" && !drumMap) {
                   const dm = mapDrumPitch(sl.displayPitch);
                   heads.push({
                     id: `${sl.id}-a${ai}`,
@@ -1052,7 +1086,7 @@ export function engraveTrack(
                     activeKey = state.keyFifths;
                   }
                   const keyAlts = keyLetterAlterations(state.keyFifths);
-                  const spellTable = state.keyFifths < 0 ? FLAT_SPELL : SHARP_SPELL;
+                  const spellTable = pitchTable(state.keyFifths);
                   const spelled = spellPitch(
                     sl.displayPitch,
                     spellTable,
@@ -1060,7 +1094,7 @@ export function engraveTrack(
                   );
                   const staffPos = diatonicToStaffPos(
                     spelled.diatonicStep,
-                    staff,
+                    staff==="drums"?"treble":staff,
                     state.clef,
                   );
 
@@ -1094,9 +1128,7 @@ export function engraveTrack(
                     courtesyAccidental: !!na?.courtesyFlag,
                     chordOffset: 0,
                     headStyle:
-                      na && na.notehead > 0
-                        ? mapNotatorNotehead(na.notehead)
-                        : "normal",
+                      mapNotatorNotehead(na?.notehead || (drumMap?.attr[sl.sourcePitch]??0)&15),
                     miniature: na?.miniatureSize,
                     xOffsetPx: na?.xOffset ? na.xOffset * 1.4 : undefined,
                     tiedFromPrev: isFirst ? sl.tiedFromPrev : true,
@@ -1147,7 +1179,7 @@ export function engraveTrack(
                   ? 1
                   : preferredDir === "down"
                     ? -1
-                    : staff === "drums"
+                    : staff === "drums" && !drumMap
                       ? 1
                       : avgPos < 4
                         ? 1
@@ -1197,12 +1229,12 @@ export function engraveTrack(
           const voiceBeams = computeBeamGroups(
             items,
             beamSpanTicks,
-            staff,
+            drumMap && staff==="drums"?"treble":staff,
             voiceStartItemIdx,
             items.length,
             beams.length,
             forcedDir,
-            options.graphics,
+            drumMap && !(drumMap.globalFlags & 1) ? {...options.graphics,nibbleD:0} : options.graphics,
           );
           beams.push(...voiceBeams);
 
@@ -1335,7 +1367,7 @@ export function engraveTrack(
     if(sym.subtype===75){
       const id=staffIds[sym.channel===1?1:0]??staffIds[0];
       const state=staffAt(signs[id],sym.tick);
-      const spelled=spellPitch(sym.value,state.keyFifths<0?FLAT_SPELL:SHARP_SPELL);
+      const spelled=spellPitch(sym.value,pitchTable(state.keyFifths));
       mapped.staffPos=diatonicToStaffPos(spelled.diatonicStep,id,state.clef);
       mapped.alteration=spelled.alter;
     }
@@ -1348,6 +1380,9 @@ export function engraveTrack(
     trackSlot: track.trackIndex,
     channel: track.channel,
     resolvedMode,
+    drumMap,
+    singleLine,
+    percussionClef,
     staffIds,
     signs,
     displayGrids,
@@ -1369,7 +1404,7 @@ function computeBeamGroups(
   endIdx: number = items.length,
   idOffset: number = 0,
   forcedStemDir?: 1 | -1,
-  graphics?: GlobalScoreParams,
+  graphics?: Partial<GlobalScoreParams>,
 ): EngravedBeamGroup[] {
   const groups: EngravedBeamGroup[] = [];
   let current: number[] = [];

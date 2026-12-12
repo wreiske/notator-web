@@ -334,6 +334,7 @@ export interface SonDocument extends PlaySource {
   universalMap(mapIndex: number): number[] | null;
   setUniversalMap(mapIndex: number, values: Uint8Array | number[]): boolean;
   /** 0=Invert, 1=Reverse, 2=Initialize, 3=Smooth, 4=SmoothPreserveExtrema */
+  previewUniversalMap(values: number[], op: number): number[];
   editUniversalMap(mapIndex: number, op: number): boolean;
   drumMap(): DrumMapData | null;
   setDrumMap(map: DrumMapData): boolean;
@@ -762,6 +763,7 @@ function wrapDoc(doc: InstanceType<WasmModule["SonDocument"]>, mod: WasmModule):
         mapIndex,
         values instanceof Uint8Array ? values : new Uint8Array(values),
       ),
+    previewUniversalMap: (values, op) => Array.from(doc.previewUniversalMap(Uint8Array.from(values),op)),
     editUniversalMap: (mapIndex, op) => doc.editUniversalMap(mapIndex, op),
     drumMap: () => doc.drumMap() as DrumMapData | null,
     setDrumMap: (map) => doc.setDrumMap(map),

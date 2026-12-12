@@ -603,7 +603,7 @@ impl PolyVoiceConfig {
 #[cfg_attr(feature = "wasm", serde(rename_all = "camelCase"))]
 pub struct TrackStaffStyle {
     pub drum_staff: bool, // +0x0B bit 7
-    pub flag_0b_bit5: bool, // +0x0B bit 5
+    pub flag_0b_bit5: bool, // +0x0B bit 5: single-line staff
     /// Grand-staff split point MIDI note `32..=95` (`(hdr[0x20] & 0x3F) + 32`, `C:0x395b6`).
     pub split_point_midi: u8,
     /// Grand-staff split enabled (`hdr[0x20] bit 6`).

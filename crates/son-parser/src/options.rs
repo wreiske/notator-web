@@ -473,12 +473,14 @@ pub fn edit_song_universal_map(img: &mut SonImage, map_idx: usize, op: MapEditOp
 /// and sharing `out_note` (`+0x0B58`) with Universal Map 4 (`C:0x33154`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DrumMap {
-    /// Output note mapping (`0..127`), shared with Universal Map index 4.
+    /// Display pitch (`0..127`), shared with Universal Map index 4.
+    /// This is not a change to the sounding note on the MIDI wire.
     pub out_note: [u8; 128],
     /// Per-note drum notation attribute (`notes 0..=126`):
     /// bits 0..3 = notehead glyph (`0..15`), bits 4..5 = group (`0..3`).
     pub attr: [u8; 127],
-    /// Global Drum Map flags stored at `+0x0C57` (bit 0 = flag 0, bit 1 = flag 1).
+    /// Global flags at `+0x0C57`. Cleared bit 0 forces horizontal beams.
+    /// Cleared bit 1 displays the percussion clef on mapped tracks.
     pub global_flags: u8,
     /// 128 x 4-byte raw Atari ST drum note names (`+0x0C58..0x0E57`).
     pub names: [[u8; 4]; 128],

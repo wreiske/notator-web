@@ -23,6 +23,7 @@ import {
   alignEngravedTracks,
   beamLevelForDuration,
   engraveTrack,
+  drumKeyAt,
   scoreXToTick,
   staffPosToMidiPitch,
   tickToScoreX,
@@ -92,6 +93,7 @@ export interface ScoreViewProps {
   onSeek?: (tick: number) => void;
   onAuditionNote?: (pitch: number, velocity: number) => void;
   voice?:number;
+  drumKey?:number;
   onPlaceNote?: (tick: number, pitch: number, trackSlot: number, velocity: number, voice?:number) => void;
   onInspectNote?: (trackSlot: number, eventIndex: number) => void;
   onDeleteNote?: (tick: number, pitch: number, trackSlot: number, eventIndex?: number) => void;
@@ -297,7 +299,7 @@ function StaffSigns({ change, x, bottom, color, drums = false }: {
     return bottom - value * STEP_PX;
   };
   return (
-    <g fill={color} data-clef={changeClef ? clef : undefined} data-key={changeKey ? keyFifths : undefined}>
+    <g fill={color} data-clef={changeClef ? (drums?"percussion":clef) : undefined} data-key={changeKey ? keyFifths : undefined}>
       {changeClef && (drums
         ? <PercussionClefGlyph x={center} bottomLineY={bottom} color={color} />
         : def.family === "G"
@@ -522,6 +524,7 @@ export function ScoreView({
   onAuditionNote,
   onPlaceNote,
   voice,
+  drumKey,
   onDeleteNote,
   onInspectNote,
   onPlaceSymbol,
@@ -696,8 +699,10 @@ export function ScoreView({
     )?.group;
     const tick = group ? snapTuplet(rawTick, group) : snapDisplay(rawTick, score.displayGrids);
     const state = staffAt(score.signs[staff], tick);
-    const displayPitch = staffPosToMidiPitch(staffPos, staff, state.keyFifths, state.clef);
-    const pitch = Math.max(0, Math.min(127, displayPitch - (staff === "drums" ? 0 : state.transpose)));
+    const meta = trackMetaBySlot?.[score.trackSlot];
+    const displayPitch = staffPosToMidiPitch(staffPos, score.drumMap&&staff==="drums"?"treble":staff, state.keyFifths, state.clef);
+    const raw = Math.max(0, Math.min(127, displayPitch - (staff==="drums"&&!score.drumMap?0:state.transpose)));
+    const pitch = meta?.drumMap && isInsertNoteTool ? drumKey??drumKeyAt(meta,raw,voice) : raw;
 
     return {
       x: sx,
@@ -739,7 +744,8 @@ export function ScoreView({
       const meta=trackMetaBySlot?.[hit.trackSlot];
       const split=meta?.staffStyle?.splitEnabled && options.staffMode!=="treble" && options.staffMode!=="bass";
       const available=meta?.activeVoices.filter(v=>!split || (v>=2)===(hit.staff==="bass")) ?? [];
-      const target=voice!=null && available.includes(voice)?voice:available[0];
+      const mappedVoice=meta?.drumMap && activeTool!=="rest-quarter" ? (meta.drumMap.attr[hit.pitch]>>4)&3 : voice;
+      const target=mappedVoice!=null && meta?.activeVoices.includes(mappedVoice)?mappedVoice:available[0];
       if (activeTool === "rest-quarter") {
         onPlaceNote(hit.tick, 127, hit.trackSlot, 64 + Math.round((hit.staffPos - 4) / 2), target);
       } else {
@@ -885,9 +891,10 @@ export function ScoreView({
 
                       return (
                         <g key={staffId}>
-                          {[0, 1, 2, 3, 4].map((lineIdx) => (
+                          {(score.singleLine?[2]:[0, 1, 2, 3, 4]).map((lineIdx) => (
                             <line
                               key={lineIdx}
+                              data-staff-line={lineIdx}
                               x1={mx}
                               y1={sTopY + lineIdx * LINE_GAP}
                               x2={mEndX}
@@ -900,8 +907,9 @@ export function ScoreView({
                           {changes.map((change) => {
                             const rel = change.tick - measure.startTick;
                             const x = rel === 0 ? mx + 3 : mx + tickInMeasureToX(measure, rel) - changeWidth(change) - 18;
+                            if(score.singleLine)return null;
                             return <StaffSigns key={change.tick} change={change} x={x}
-                              bottom={sBottomY} color={pal.ink} drums={staffId === "drums"} />;
+                              bottom={sBottomY} color={pal.ink} drums={score.percussionClef} />;
                           })}
 
                           {/* Stacked Time Signature */}
@@ -1147,13 +1155,13 @@ export function ScoreView({
 
                             // Ledger lines needed for this chord
                             const ledgers: number[] = [];
-                            if (lowHead.staffPos <= -2) {
-                              for (let p = -2; p >= lowHead.staffPos; p -= 2) {
+                            if (lowHead.staffPos <= (score.singleLine?2:-2)) {
+                              for (let p = score.singleLine?2:-2; p >= lowHead.staffPos; p -= 2) {
                                 ledgers.push(p);
                               }
                             }
-                            if (highHead.staffPos >= 10) {
-                              for (let p = 10; p <= highHead.staffPos; p += 2) {
+                            if (highHead.staffPos >= (score.singleLine?6:10)) {
+                              for (let p = score.singleLine?6:10; p <= highHead.staffPos; p += 2) {
                                 ledgers.push(p);
                               }
                             }
@@ -1232,7 +1240,7 @@ export function ScoreView({
                                       )}
 
                                       <g transform={`translate(${hx}, ${hy}) scale(${sc})`} data-head={head.headStyle}>
-                                        <title>{`${midiNoteName(head.pitch)} · vel ${head.velocity} · tick ${chord.absTick}`}</title>
+                                        <title>{`${score.drumMap?.names[head.sourcePitch]?.trim() || midiNoteName(head.pitch)} · vel ${head.velocity} · tick ${chord.absTick}`}</title>
                                         <NoteheadGlyph
                                           style={head.headStyle}
                                           open={isOpen}
@@ -1470,7 +1478,7 @@ export function ScoreView({
                   fontFamily="IBM Plex Mono, monospace"
                   fill={pal.accent}
                 >
-                  {activeTool === "rest-quarter" ? "Rest" : midiNoteName(hoverGhost.pitch)}
+                  {activeTool === "rest-quarter" ? "Rest" : trackMetaBySlot?.[hoverGhost.trackSlot]?.drumMap?.names[hoverGhost.pitch]?.trim()||midiNoteName(hoverGhost.pitch)}
                 </text>
               </>
             )}

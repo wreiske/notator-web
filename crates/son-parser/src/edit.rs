@@ -443,6 +443,9 @@ pub fn insert_voice_note(
     // vertical position and they must remain silent under transposition.
     let key = match note.key {
         0 | 127 => note.key,
+        // Drum mapping is a display transform. The score supplies the
+        // selected raw drum key even if playback transposes this track.
+        key if style.drum_staff => key,
         key => crate::view::shift_key(
             crate::view::shift_key(key, arrangement.wrapping_neg()),
             params.transpose.wrapping_neg(),

@@ -86,6 +86,7 @@ export const sondocument_pasteTrack: (a: number, b: number, c: number) => [numbe
 export const sondocument_patternTempoMap: (a: number, b: number) => [number, number, number];
 export const sondocument_patternTracks: (a: number, b: number) => [number, number, number];
 export const sondocument_placeScoreSymbol: (a: number, b: number, c: number, d: any) => [number, number, number];
+export const sondocument_previewUniversalMap: (a: number, b: number, c: number, d: number) => [number, number, number, number];
 export const sondocument_printPageLayout: (a: number) => [number, number, number];
 export const sondocument_processData: (a: number, b: number, c: number, d: any) => [number, number, number];
 export const sondocument_processNoteAttributes: (a: number, b: number, c: number, d: any) => [number, number, number];

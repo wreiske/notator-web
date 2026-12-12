@@ -133,6 +133,7 @@ export function ScoreEditorModal({
 
   // Palette tool state
   const [activeTool, setActiveTool] = useState<ScoreTool>("select");
+  const [drumKey,setDrumKey]=useState<number|undefined>();
   const [voice, setVoice] = useState<number>(0);
   const [dottedNote, setDottedNote] = useState(false);
   const [mark,setMark]=useState(()=>defaultMark(62));
@@ -455,6 +456,15 @@ export function ScoreEditorModal({
               <option value="saved">Saved ticks {savedRange.start}–{savedRange.end??"end"}</option>
             </select>
           )}
+          {activeMeta?.drumMap && scope==="single" && activeTool.startsWith("note-") && (
+            <select className="notator-piano-roll-select max-w-44 shrink-0" aria-label="Drum key to enter"
+              value={drumKey??""} onChange={e=>setDrumKey(e.target.value===""?undefined:Number(e.target.value))}>
+              <option value="">Drum at pointer</option>
+              {activeMeta.drumMap.names.map((name,key)=>key>0 && key<127 && <option key={key} value={key}>
+                {key} · {name.trim()||"Drum"} · V{1+((activeMeta.drumMap!.attr[key]>>4)&3)}
+              </option>)}
+            </select>
+          )}
           {activeMeta && activeMeta.activeVoices.length>0 && (
             <select className="notator-piano-roll-select shrink-0" aria-label="Score entry voice"
               value={activeMeta.activeVoices.includes(voice)?voice:0} onChange={e=>setVoice(Number(e.target.value))}>
@@ -708,7 +718,7 @@ export function ScoreEditorModal({
               paper={paper}
               onSeek={onSeek}
               onAuditionNote={onAuditionNote}
-              voice={voice}
+              voice={voice} drumKey={activeMeta?.drumMap&&scope==="single"?drumKey:undefined}
               onPlaceNote={handlePlaceNote}
               onInspectNote={onInspectNote}
               onDeleteNote={(tick, pitch, slot, eventIndex) =>

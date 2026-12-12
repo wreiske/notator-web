@@ -15,6 +15,7 @@ import { midiNoteName } from "@/lib/notator/format";
 
 interface EventListEditorProps {
   trackName: string;
+  drumNames?:string[];
   events: EventInfo[];
   ticksPerBeat: number;
   ticksPerMeasure: number;
@@ -93,6 +94,7 @@ const PAGE = 200;
 
 export function EventListEditor({
   trackName,
+  drumNames,
   events,
   ticksPerBeat,
   ticksPerMeasure,
@@ -344,7 +346,7 @@ export function EventListEditor({
                   ) : (
                     (e.text ??
                     (e.status === 8 || e.status === 9 || e.status === 10
-                      ? midiNoteName(e.data1)
+                      ? drumNames?.[e.data1]?.trim()||midiNoteName(e.data1)
                       : e.extRecords > 0
                         ? `+${e.extRecords} records`
                         : ""))

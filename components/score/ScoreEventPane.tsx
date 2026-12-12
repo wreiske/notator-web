@@ -44,7 +44,10 @@ export function ScoreEventPane({
         list.push({
           tick: n.fileTick / scale,
           type: "Note",
-          detail: midiNoteName(n.pitch) + " · " + n.velocity,
+          detail:
+            (meta.drumMap?.names[n.pitch]?.trim() || midiNoteName(n.pitch)) +
+            " · " +
+            n.velocity,
           note: n.eventIndex,
         });
     } else {
@@ -109,7 +112,10 @@ export function ScoreEventPane({
                   onSeek(
                     Math.max(
                       0,
-                      entry.tick + (track.params?.delay ?? 0) / scale,
+                      entry.tick +
+                        (entry.mark?.global
+                          ? 0
+                          : (track.params?.delay ?? 0) / scale),
                     ),
                   )
                 }

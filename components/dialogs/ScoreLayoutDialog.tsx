@@ -749,7 +749,8 @@ export function ScoreLayoutDialog({
                   {(
                     [
                       ["splitEnabled", "Piano Split Staff"],
-                      ["drumStaff", "Drum Staff"],
+                      ["drumStaff", "Mapped drums"],
+                      ["flag0bBit5", "Single line"],
                       ["upperMinor", "Upper minor"],
                       ["lowerMinor", "Lower minor"],
                       ["interpretation", "Interpretation"],

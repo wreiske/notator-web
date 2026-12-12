@@ -40,6 +40,29 @@ struct JsDrumMap {
     names: Vec<String>,
 }
 
+fn map_op(op: u8) -> Result<options::MapEditOp, JsError> {
+    use options::MapEditOp::*;
+    match op {
+        0 => Ok(Invert),
+        1 => Ok(Reverse),
+        2 => Ok(Initialize),
+        3 => Ok(Smooth),
+        4 => Ok(SmoothPreserveExtrema),
+        _ => Err(err("unknown map edit op")),
+    }
+}
+
+impl From<&options::DrumMap> for JsDrumMap {
+    fn from(dm: &options::DrumMap) -> Self {
+        Self {
+            out_note: dm.out_note.to_vec(),
+            attr: dm.attr.to_vec(),
+            global_flags: dm.global_flags,
+            names: (0u8..128).map(|n| dm.note_name(n)).collect(),
+        }
+    }
+}
+
 /// The browser positions the playhead at the next insertion point, in
 /// 192-tpq view ticks. The engine stores the previous chord in file ticks.
 #[derive(Serialize)]
@@ -1219,17 +1242,20 @@ impl SonDocument {
     /// `0=Invert`, `1=Reverse`, `2=Initialize`, `3=Smooth`, `4=SmoothPreserveExtrema`.
     #[wasm_bindgen(js_name = editUniversalMap)]
     pub fn edit_universal_map(&mut self, map_index: usize, op: u8) -> Result<bool, JsError> {
-        use options::MapEditOp::*;
-        let op = match op {
-            0 => Invert,
-            1 => Reverse,
-            2 => Initialize,
-            3 => Smooth,
-            4 => SmoothPreserveExtrema,
-            _ => return Err(err("unknown map edit op")),
-        };
+        let op = map_op(op)?;
         self.song = None;
         Ok(options::edit_song_universal_map(&mut self.image, map_index, op))
+    }
+
+    /// Calculate a preview with the same 3.21 routine, without writing
+    /// to the shared Universal Map / Drum Map storage.
+    #[wasm_bindgen(js_name = previewUniversalMap)]
+    pub fn preview_universal_map(&self, values: &[u8], op: u8) -> Result<Vec<u8>, JsError> {
+        let mut map: [u8; 128] = values
+            .try_into()
+            .map_err(|_| err("universal map must contain exactly 128 bytes"))?;
+        options::edit_universal_map(&mut map, map_op(op)?);
+        Ok(map.to_vec())
     }
 
     /// Read Slot 7 Drum Map (`+0x0B58..0x0E57`), or null if no Slot 7.
@@ -1238,13 +1264,7 @@ impl SonDocument {
         let Some(dm) = options::DrumMap::from_image(&self.image) else {
             return Ok(JsValue::NULL);
         };
-        let names = (0u8..128).map(|n| dm.note_name(n)).collect();
-        to_js(&JsDrumMap {
-            out_note: dm.out_note.to_vec(),
-            attr: dm.attr.to_vec(),
-            global_flags: dm.global_flags,
-            names,
-        })
+        to_js(&JsDrumMap::from(&dm))
     }
 
     /// Write Slot 7 Drum Map (`outNote[128]`, `attr[127]`, `globalFlags`, `names[128]`).
@@ -1262,14 +1282,21 @@ impl SonDocument {
         if js.names.len() != 128 {
             return Err(err("drumMap.names must have 128 entries"));
         }
-        let mut dm = options::DrumMap {
-            out_note,
-            attr,
-            global_flags: js.global_flags,
-            names: [[b' '; 4]; 128],
-        };
+        let Some(mut dm) = options::DrumMap::from_image(&self.image) else { return Ok(false) };
+        dm.attr = attr;
+        dm.out_note = out_note;
+        dm.global_flags = js.global_flags;
         for (i, name) in js.names.iter().enumerate() {
-            dm.set_note_name(i as u8, name);
+            // Keep untouched padding, Atari characters and non-printing bytes.
+            if *name != dm.note_name(i as u8) {
+                if name.chars().count() > 4 {
+                    return Err(err("drum names are limited to four Atari ST characters"));
+                }
+                if !name.chars().all(|c| options::char_to_atari_st_byte(c).is_some()) {
+                    return Err(err("use Atari ST characters in drum names"));
+                }
+                dm.set_note_name(i as u8, name);
+            }
         }
         self.song = None;
         Ok(dm.write_to_image(&mut self.image))
@@ -2438,6 +2465,7 @@ impl SonDocument {
         struct JsTrackScoreMeta {
             loop_file_ticks: u32,
             repeats: Vec<edit::Symbol>,
+            drum_map: Option<JsDrumMap>,
             display_grids: Vec<u16>,
             active_voices: Vec<u8>,
             staff_style: Option<score_layout::TrackStaffStyle>,
@@ -2445,7 +2473,7 @@ impl SonDocument {
         }
         let slot = self.slot(pattern, track)?;
         let Some(t) = self.image.track(slot) else {
-            return to_js(&JsTrackScoreMeta { repeats: Vec::new(), staff_style: None, notes: Vec::new(), loop_file_ticks: 0, display_grids: Vec::new(), active_voices: Vec::new() });
+            return to_js(&JsTrackScoreMeta { drum_map: None, repeats: Vec::new(), staff_style: None, notes: Vec::new(), loop_file_ticks: 0, display_grids: Vec::new(), active_voices: Vec::new() });
         };
         let style = score_layout::TrackStaffStyle::from_track(t);
         let display_grids = style.display_grids(&self.image);
@@ -2478,6 +2506,9 @@ impl SonDocument {
         }).unwrap_or_default();
         to_js(&JsTrackScoreMeta {
             repeats,
+            drum_map: if style.drum_staff {
+                options::DrumMap::from_image(&self.image).as_ref().map(JsDrumMap::from)
+            } else { None },
             staff_style: Some(style),
             notes,
             loop_file_ticks: view::file_loop_ticks(src),

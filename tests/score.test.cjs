@@ -1013,3 +1013,144 @@ test("part multirests and repeat bars condense the saved count without altering 
   );
   assert.ok(scoreXml(doc, 6).includes('data-mark="68"'));
 });
+
+const { drumProbe } = require("../tools/oracle/drum-probes.cjs");
+const { drumKeyAt } = require("../lib/score/engraver.ts");
+const { NOTEHEADS } = require("../lib/score/notation.ts");
+
+test("mapped percussion uses display pitches, names, clefs and heads without changing wire notes", async (t) => {
+  for (const name of [
+    "map0",
+    "map1",
+    "map2",
+    "map3",
+    "single",
+    "transpose",
+    "display",
+    "heads",
+  ]) {
+    const doc = await openSonDocument(await drumProbe(newSonDocument, name));
+    t.after(() => doc.close());
+    const meta = doc.trackScoreMetadata(1, 0);
+    assert.equal(meta.drumMap.names[60], "hit0");
+    assert.equal(meta.drumMap.attr.length, 127);
+    assert.equal(drumKeyAt(meta, 71), 60);
+    const sc = score(doc);
+    const notes = heads(sc);
+    assert.deepEqual(
+      notes.map((n) => n.staffPos),
+      Array(12).fill(name === "display" ? 11 : 4),
+    );
+    assert.deepEqual(
+      notes.map((n) => n.headStyle),
+      notes.map((_, i) => NOTEHEADS[name === "heads" ? 5 : i][0]),
+    );
+    const keys = Array.from(
+      { length: 12 },
+      (_, i) => (name === "transpose" ? 72 : 60) + i,
+    );
+    assert.deepEqual(
+      notes.map((n) => n.pitch),
+      keys,
+    );
+    assert.deepEqual(
+      track(doc)
+        .played.filter((e) => e.type === "note_on")
+        .map((e) => e.note),
+      keys,
+    );
+    const xml = scoreXml(doc);
+    const single = name === "single";
+    assert.equal(
+      [...xml.matchAll(/data-staff-line=/g)].length,
+      (single ? 1 : 5) * 4,
+    );
+    assert.equal(
+      xml.includes('data-clef="percussion"'),
+      !single && !["map2", "map3"].includes(name),
+    );
+    assert.equal(
+      xml.includes('data-clef="1"'),
+      ["map2", "map3"].includes(name),
+    );
+    assert.match(xml, /hit0 · vel 90/);
+    if (name === "transpose") {
+      assert.ok(
+        doc.insertScoreNote(
+          1,
+          0,
+          { key: 61, velocity: 94, start: 2496, end: 2688 },
+          0,
+        ),
+      );
+      assert.equal(doc.trackScoreMetadata(1, 0).notes.at(-1).pitch, 61);
+      assert.equal(heads(score(doc)).at(-1).pitch, 73);
+    }
+  }
+});
+
+test("mapped percussion honors horizontal beams, display voices and two staves", async (t) => {
+  for (const name of ["beam0", "beam1", "poly", "split"]) {
+    const doc = await openSonDocument(await drumProbe(newSonDocument, name));
+    t.after(() => doc.close());
+    const sc = score(doc);
+    if (name.startsWith("beam")) {
+      const beams = sc.measures[0].staves.drums.beams;
+      assert.equal(beams.length, 4);
+      for (const b of beams)
+        assert.equal(b.endStaffPos === b.startStaffPos, name === "beam0");
+    } else if (name === "poly") {
+      assert.deepEqual(
+        heads(sc).map((h) => h.sourcePitch),
+        [60, 64, 61, 65, 63, 67],
+      );
+      assert.deepEqual(
+        sc.measures[1].staves.drums.items.map((i) => i.staffPosOffset),
+        [6, -6, 0],
+      );
+    } else {
+      assert.deepEqual(
+        heads(sc, "treble").map((h) => h.sourcePitch),
+        [60, 64, 61, 65],
+      );
+      assert.deepEqual(
+        heads(sc, "bass").map((h) => h.sourcePitch),
+        [62, 66, 63, 67],
+      );
+    }
+  }
+});
+
+test("map previews and invalid drum names leave storage intact, Map 5 shares display pitches", async (t) => {
+  const doc = await newSonDocument();
+  t.after(() => doc.close());
+  const drum = doc.drumMap();
+  drum.names[60] = "Café";
+  drum.attr[60] = 0xa6;
+  drum.globalFlags = 0x82;
+  assert.ok(doc.setDrumMap(drum));
+  const before = doc.toBytes();
+  const curve = doc.previewUniversalMap(drum.outNote, 1);
+  assert.deepEqual(curve, drum.outNote.slice().reverse());
+  assert.throws(
+    () =>
+      doc.setDrumMap({
+        ...drum,
+        names: drum.names.map((n, i) => (i === 41 ? "12345" : n)),
+      }),
+    /four/,
+  );
+  assert.throws(
+    () =>
+      doc.setDrumMap({
+        ...drum,
+        names: drum.names.map((n, i) => (i === 41 ? "🥁" : n)),
+      }),
+    /Atari/,
+  );
+  assert.deepEqual(doc.toBytes(), before);
+  assert.ok(doc.setUniversalMap(4, curve));
+  const reopened = await openSonDocument(doc.toBytes());
+  t.after(() => reopened.close());
+  assert.deepEqual(reopened.drumMap(), { ...drum, outNote: curve });
+});

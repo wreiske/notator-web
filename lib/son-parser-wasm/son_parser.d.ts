@@ -334,6 +334,11 @@ export class SonDocument {
      */
     placeScoreSymbol(pattern: number, track: number, symbol: any): number;
     /**
+     * Calculate a preview with the same 3.21 routine, without writing
+     * to the shared Universal Map / Drum Map storage.
+     */
+    previewUniversalMap(values: Uint8Array, op: number): Uint8Array;
+    /**
      * Read Score Print / Page Layout (`hdr 0x3E0..0x3F7` + `Slot 6 +0xC8`).
      */
     printPageLayout(): any;
@@ -865,6 +870,7 @@ export interface InitOutput {
     readonly sondocument_patternTempoMap: (a: number, b: number) => [number, number, number];
     readonly sondocument_patternTracks: (a: number, b: number) => [number, number, number];
     readonly sondocument_placeScoreSymbol: (a: number, b: number, c: number, d: any) => [number, number, number];
+    readonly sondocument_previewUniversalMap: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly sondocument_printPageLayout: (a: number) => [number, number, number];
     readonly sondocument_processData: (a: number, b: number, c: number, d: any) => [number, number, number];
     readonly sondocument_processNoteAttributes: (a: number, b: number, c: number, d: any) => [number, number, number];
