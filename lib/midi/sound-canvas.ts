@@ -45,7 +45,29 @@ export type GsLibrary = {
   parts: GsPart[];
   kits: GsKit[];
 };
+export type GsWave = {
+  rate: number;
+  pitch: number;
+  filter: number;
+  amplitude: number;
+};
+export type GsRoute = {
+  pitch: number;
+  cutoff: number;
+  amplitude: number;
+  lfo: [GsWave, GsWave];
+};
+export type GsControls = {
+  cc: [number, number];
+  wheel: GsRoute;
+  bend: GsRoute;
+  pressure: GsRoute;
+  key: GsRoute;
+  cc1: GsRoute;
+  cc2: GsRoute;
+};
 export type GsPart = {
+  controls?: GsControls | null;
   number: number;
   channel: number;
   bank: number;
@@ -177,6 +199,7 @@ export function gsKitPart(kit: GsKit, channel: number): GsPart {
     rhythm: kit.number,
     bulk: false,
     defaults: true,
+    controls: null,
     poly: true,
     assign: 0,
     receive: 255,

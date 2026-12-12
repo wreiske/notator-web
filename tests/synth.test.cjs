@@ -550,3 +550,17 @@ test("SC-55 program chase and live write agree across units, slots, bank changes
   synth.chaseSoundCanvas(setup,0);
   assert.deepEqual(state(),[1,0,1]);
 });
+
+test("a held M1 pad and a new strike share the wheel range without losing kit tuning",async t=>{
+  const {synth,sources}=fixture(t);
+  await synth.init();
+  await synth.preloadForSong([],[36]);
+  synth.setProfiles([{port:0,channel:5,m1:{
+    initial:1,voices:{1:{drum:true,gm:0,shift:0}},cents:5,minVelocity:1,maxVelocity:127
+  },triggers:[{note:47,gm:36,pitch:-.5}]}]);
+  synth.noteOn(5,47,105,1.01);
+  synth.pitchWheel(5,4096,1.02);
+  synth.noteOn(5,47,105,1.03);
+  assert.deepEqual(sources.map(x=>x.detune.events.at(-1)[1]),[55,55]);
+  assert.ok([...synth.voices[5]].every(x=>x.sounding===36&&x.note===47));
+});

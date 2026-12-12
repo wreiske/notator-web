@@ -3,6 +3,7 @@
  * are seconds on the AudioContext clock, including controller changes.
  */
 
+import { neutral, response, Vibrato, type Response } from "./modulation";
 import { CanvasEffects, type SendMix } from "./gs-effects";
 import { gsTone, gsPad } from "./gs-tones";
 import { gsController, gsPrograms, gsReceivesNotes, gsTuning,
@@ -83,6 +84,10 @@ function defaultChannel() {
     rpnMsb: 127,
     rpnLsb: 127,
     pressure: 0,
+    modulation: 0,
+    cc1: 0,
+    cc2: 0,
+    motion: undefined as Response | undefined,
     sustain: false,
     sostenuto: false,
     soft: false,
@@ -96,7 +101,7 @@ function channelGain(state: Channel): number {
   // A small dynamic lift gives pressure an audible effect on fixed GM
   // samples without replacing the instrument's own amplitude envelope.
   return (
-    (state.volume / 127) * (state.expression / 127) * (1 + state.pressure / 635)
+    (state.volume / 127) * (state.expression / 127) * (state.motion?.level ?? (1 + state.pressure / 635))
   );
 }
 
@@ -106,7 +111,7 @@ function channelPan(state: Channel): number {
 
 function sendMix(state: Channel): SendMix {
   return { gain: channelGain(state), pan: channelPan(state),
-    reverb: state.reverb, chorus: state.chorus };
+    reverb: state.reverb, chorus: state.chorus, cutoff: state.motion?.filter ?? 0 };
 }
 
 // A layered patch can assign different up/down bend ranges to voices
@@ -114,7 +119,7 @@ function sendMix(state: Channel): SendMix {
 function pitchOffset(state: Channel, layer?: VoiceLayer) {
   const range = state.wheel < 0 ? layer?.bendDown : layer?.bendUp;
   return range === undefined
-    ? state.bend
+    ? state.bend + (state.motion?.pitch ?? 0)
     : (Math.abs(state.wheel) / 8192) * range * 100;
 }
 
@@ -140,6 +145,8 @@ interface Voice {
   layer?: VoiceLayer;
   strike?: number;
   tuning?: number;
+  drum?: boolean;
+  keyBend?: number;
   group?: number;
   gate?: boolean;
   sostenuto?: boolean;
@@ -155,6 +162,7 @@ export class SynthFallback {
   private decodeContext: OfflineAudioContext | null = null;
   private masterGain: GainNode | null = null;
   private effects?: CanvasEffects;
+  private vibrato = new Map<number,Vibrato>();
   private channelGains: GainNode[] = [];
   private portGains: GainNode[] = [];
   private portVolumes = Array.from({ length: PORTS }, () => [
@@ -293,6 +301,8 @@ export class SynthFallback {
       if (old?.gs || profile?.gs) this.replaceChannel(ch, defaultChannel());
       this.pads.delete(ch);
       this.retireTargets(this.effects?.remove(ch));
+      this.vibrato.get(ch)?.close();
+      this.vibrato.delete(ch);
       for (const [index, panner] of this.padPanners) {
         if ((index >> 7) !== ch) continue;
         panner.disconnect?.();
@@ -319,6 +329,7 @@ export class SynthFallback {
         state.gsTone = profile.gs.gm;
         state.reverb = profile.gs.mix?.reverb ?? 40;
         state.chorus = profile.gs.mix?.chorus ?? 0;
+        state.motion = response(state,profile.gs);
         if (!profile.gs.rhythm) void this.loadPreset(state.gsTone);
       }
       if (profile?.m1) {
@@ -510,6 +521,13 @@ export class SynthFallback {
     const t = this.time(when);
     const state = this.channelAt(ch, t, true);
 
+    const [cc1,cc2] = gs?.controls?.cc ?? [];
+    if (controller === 1 || controller === cc1 || controller === cc2) {
+      if (controller === 1) state.modulation = val;
+      if (controller === cc1) state.cc1 = val;
+      if (controller === cc2) state.cc2 = val;
+      this.updateExpression(ch, state, t);
+    }
     switch (controller & 0x7f) {
       case 0:
         if (gs) state.pendingBank = val;
@@ -589,8 +607,9 @@ export class SynthFallback {
         state.expression = 127;
         state.sustain = state.sostenuto = state.soft = false;
         state.rpnMsb = state.rpnLsb = 127;
-        state.pressure = 0;
+        state.pressure = state.modulation = state.cc1 = state.cc2 = 0;
         for (const voice of this.voices[ch]) {
+          voice.keyBend = 0;
           voice.sostenuto = false;
           voice.pressure?.gain.setTargetAtTime(1, t, 0.005);
         }
@@ -600,7 +619,8 @@ export class SynthFallback {
           t,
           0.005,
         );
-        this.pitchWheel(ch, 0, t);
+        state.wheel = state.bend = 0;
+        this.updateExpression(ch, state, t, true);
         break;
     }
     if (gs && [7, 10, 11, 91, 93, 121].includes(controller)) this.effects?.mix(ch, sendMix(state), t);
@@ -610,13 +630,13 @@ export class SynthFallback {
     const ch = lane(channel);
     const gs = this.profiles.get(ch)?.gs;
     if (gs && !(gs.receive & 64)) return;
+    if (gs?.controls && neutral(gs.controls.pressure)) return;
     const t = this.time(when);
     const state = this.channelAt(ch, t, true);
     this.initPort(ch >> 4);
     if (gs) this.prepareEffects(ch);
     state.pressure = value & 127;
-    if (gs) this.effects?.mix(ch, sendMix(state), t);
-    this.channelGains[ch]?.gain.setTargetAtTime(channelGain(state), t, 0.005);
+    this.updateExpression(ch, state, t);
   }
 
   polyPressure(
@@ -627,6 +647,8 @@ export class SynthFallback {
   ): void {
     const gs = this.profiles.get(lane(channel))?.gs;
     if (gs && !(gs.receive & 8)) return;
+    const route = gs?.controls?.key;
+    if (route && neutral(route)) return;
     const t = this.time(when);
     const ctx = this.audioContext;
     if (!ctx) return;
@@ -646,7 +668,12 @@ export class SynthFallback {
         voice.source.connect(voice.pressure);
         voice.pressure.connect(voice.output);
       }
-      voice.pressure.gain.setTargetAtTime(1 + (value & 127) / 635, t, 0.005);
+      const amount = (value & 127) / 127;
+      voice.pressure.gain.setTargetAtTime(1 + amount * (route ? route.amplitude / 64 : 0.2), t, 0.005);
+      if (route?.pitch && !voice.drum) {
+        voice.keyBend = route.pitch * amount * 100;
+        this.retune(voice,this.channelAt(lane(channel),t),t);
+      }
     }
   }
 
@@ -661,11 +688,51 @@ export class SynthFallback {
     const cents =
       (state.wheel / 8192) * (state.bendSemitones * 100 + state.bendCents);
     state.bend = cents;
-    for (const voice of this.voices[ch]) {
-      if (voice.state !== "released") {
-        voice.source.detune?.setValueAtTime(pitchOffset(state, voice.layer) + (voice.tuning ?? 0), t);
-      }
+    if (gs?.controls) this.updateExpression(ch,state,t,true);
+    else for (const voice of this.voices[ch]) this.retune(voice,state,t);
+  }
+
+  private retune(voice:Voice, state:Channel, t:number) {
+    if (voice.state !== "released") {
+      voice.source.detune?.setValueAtTime(pitchOffset(state,voice.layer) +
+        (voice.tuning ?? 0) + (voice.keyBend ?? 0),t);
     }
+  }
+
+  private updateExpression(ch:number,state:Channel,t:number,bend=false) {
+    const gs=this.profiles.get(ch)?.gs;
+    const previous=state.motion;
+    const current=response(state,gs);
+    state.motion=current;
+    if (current.level !== previous?.level || current.filter !== previous?.filter || bend) {
+      this.channelGains[ch]?.gain.setTargetAtTime(channelGain(state), t, 0.005);
+      if (gs) this.effects?.mix(ch,sendMix(state),t);
+    }
+    if (bend || current.pitch !== (previous?.pitch ?? 0)) {
+      for(const voice of this.voices[ch]) this.retune(voice,state,t);
+    }
+    if (this.vibrato.has(ch) || current.waves.some(w=>w.depth>0)) {
+      this.vibratoBus(ch,current,t);
+    }
+  }
+
+  private vibratoBus(ch:number,motion:Response,t:number) {
+    const ctx=this.audioContext;
+    if (!ctx || this.isDrumLane(ch)) return;
+    let bus=this.vibrato.get(ch);
+    if (!bus) {
+      if(!motion.waves.some(w=>w.depth>0))return;
+      bus=new Vibrato(ctx);
+      this.vibrato.set(ch,bus);
+      for (const v of this.voices[ch]) this.attachVibrato(ch,bus,v);
+    }
+    bus.set(motion,t);
+  }
+
+  private attachVibrato(ch:number,bus:Vibrato,voice:Voice) {
+    if(voice.drum || !voice.source.detune)return;
+    const delay=this.profiles.get(ch)?.gs?.mix?.tone?.[7]??0;
+    bus.connect(voice.source.detune,voice.start,Math.max(0,delay)*0.008);
   }
 
   noteOn(
@@ -816,9 +883,12 @@ export class SynthFallback {
           state: "held",
         }
       : this.localVoice(ctx, target, nn, volume, !!percussive, t);
-    const bend = drum ? 0 : pitchOffset(state, layer);
+    // A tuned hardware pad can receive a channel bend before or after
+    // the strike. Its sample key remains independent of that pitch.
+    const bend = pitchOffset(state, layer);
     voice.layer = layer;
     voice.strike = strike;
+    voice.drum = drum;
     voice.tuning = tuning;
     if (tuning || bend) voice.source.detune?.setValueAtTime(tuning + bend, t);
 
@@ -830,8 +900,15 @@ export class SynthFallback {
     voice.group = group;
     voice.gate = layer?.gate ?? pad?.gate;
     voice.slot = slot;
+    if (!drum && state.motion && !this.vibrato.has(ch))
+      this.vibratoBus(ch,state.motion,t);
+    const bus=this.vibrato.get(ch);
+    if (bus) this.attachVibrato(ch,bus,voice);
     voices.add(voice);
-    voice.source.onended = () => voices.delete(voice);
+    voice.source.onended = () => {
+      voices.delete(voice);
+      if (voice.source.detune) this.vibrato.get(ch)?.disconnect(voice.source.detune);
+    };
   }
 
   /** Play immediately while a sample is downloading/decoding or unavailable.
@@ -977,6 +1054,8 @@ export class SynthFallback {
     }
     if (this.audioContext) this.player?.cancelQueue(this.audioContext);
     this.retireTargets(this.effects?.clear());
+    for(const bus of this.vibrato.values()) bus.close();
+    this.vibrato.clear();
   }
 
   setVolume(volume: number): void {

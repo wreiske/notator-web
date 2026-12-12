@@ -98,6 +98,39 @@ pub struct Part {
     pub poly: bool,
     pub assign: u8,
     pub mix: Option<Mix>,
+    pub controls: Option<Controls>,
+}
+
+#[derive(Debug, Clone)]
+#[cfg_attr(feature = "wasm", derive(Serialize), serde(rename_all = "camelCase"))]
+pub struct Controls {
+    pub cc: [u8; 2],
+    pub wheel: Route,
+    pub bend: Route,
+    pub pressure: Route,
+    pub key: Route,
+    pub cc1: Route,
+    pub cc2: Route,
+}
+
+#[derive(Debug, Clone, Copy)]
+#[cfg_attr(feature = "wasm", derive(Serialize), serde(rename_all = "camelCase"))]
+pub struct Route {
+    /// Semitones.
+    pub pitch: i8,
+    /// Centered TVF / TVA controls, raw scale.
+    pub cutoff: i8,
+    pub amplitude: i8,
+    pub lfo: [Wave; 2],
+}
+
+#[derive(Debug, Clone, Copy)]
+#[cfg_attr(feature = "wasm", derive(Serialize), serde(rename_all = "camelCase"))]
+pub struct Wave {
+    pub rate: i8,
+    pub pitch: u8,
+    pub filter: u8,
+    pub amplitude: u8,
 }
 
 #[derive(Debug, Clone)]
@@ -218,6 +251,41 @@ fn kit(map: u8, b: &[u8]) -> Option<Kit> {
     })
 }
 
+/// SC-55 pp. 80-81. Six 11-byte blocks on 40 2n move to 12-byte
+/// strides in a bulk part. Byte 3 in each stride is not an LFO control.
+fn controls(b: &[u8]) -> Option<Controls> {
+    if b[38..40].iter().any(|&v| v > 95) {
+        return None;
+    }
+    let route = |i: usize| {
+        let a = &b[40 + 12 * i..52 + 12 * i];
+        if !(40..=88).contains(&a[0]) || a[..3].iter().chain(&a[4..]).any(|&n| n > 127) {
+            return None;
+        }
+        let wave = |at: usize| Wave {
+            rate: shift(a[at]),
+            pitch: a[at + 1],
+            filter: a[at + 2],
+            amplitude: a[at + 3],
+        };
+        Some(Route {
+            pitch: shift(a[0]),
+            cutoff: shift(a[1]),
+            amplitude: shift(a[2]),
+            lfo: [wave(4), wave(8)],
+        })
+    };
+    Some(Controls {
+        cc: [b[38], b[39]],
+        wheel: route(0)?,
+        bend: route(1)?,
+        pressure: route(2)?,
+        key: route(3)?,
+        cc1: route(4)?,
+        cc2: route(5)?,
+    })
+}
+
 fn mix(b: &[u8]) -> Option<Mix> {
     if !(40..=88).contains(&b[6])
         || !(8..=248).contains(&b[7])
@@ -267,6 +335,7 @@ fn part(block: usize, b: &[u8]) -> Option<Part> {
         bulk: true,
         defaults: false,
         mix: mix(b),
+        controls: controls(b),
     })
 }
 
@@ -296,10 +365,29 @@ fn direct(block: usize, b: &[u8]) -> Option<Part> {
         (h, l) if h <= 15 && l <= 15 => 16 * h + l,
         _ => 0,
     };
+    // The defaults apply only to a stand-alone tone selection. Missing
+    // portions of archival bulk images must never be silently filled in.
+    let mut route_data = [0u8; 112];
+    route_data[38] = read(0x1f, 16);
+    route_data[39] = read(0x20, 17);
+    for i in 0..6 {
+        let base = 128 + 16 * i;
+        let offset = 40 + i * 12;
+        let row = &mut route_data[offset..offset + 12];
+        for (k, &default) in [64, 64, 64, 64, 0, 0, 0, 64, 0, 0, 0].iter().enumerate() {
+            let value = match (i, k) {
+                (0, 4) => 10,
+                (1, 0) => 66,
+                _ => default,
+            };
+            row[k + usize::from(k >= 3)] = read(base + k, value);
+        }
+    }
     let settings = if b[0x16..0x1f].iter().any(|&n| n != UNKNOWN)
         || b[0x21..=0x22].iter().any(|&n| n != UNKNOWN)
         || b[0x30..0x38].iter().any(|&n| n != UNKNOWN)
         || b[0x40..0x4c].iter().any(|&n| n != UNKNOWN)
+        || b[0x90] != UNKNOWN
     {
         let mut raw = [64; 112];
         raw[6] = read(0x16, 64);
@@ -312,7 +400,7 @@ fn direct(block: usize, b: &[u8]) -> Option<Part> {
         raw[13] = read(0x1e, 127);
         raw[14] = read(0x21, 0);
         raw[15] = read(0x22, 40);
-        raw[52] = 66;
+        raw[52] = route_data[52];
         for i in 0..12 {
             raw[26 + i] = read(0x40 + i, 64)
         }
@@ -336,6 +424,7 @@ fn direct(block: usize, b: &[u8]) -> Option<Part> {
         bulk: false,
         defaults: b[2] == UNKNOWN || b[0x15] == UNKNOWN,
         mix: settings,
+        controls: controls(&route_data),
     })
 }
 
@@ -343,6 +432,7 @@ enum Area {
     Patch,
     Drum(usize),
     Direct(usize),
+    Controllers(usize),
 }
 struct Write {
     unit: u8,
@@ -379,10 +469,11 @@ fn parse(p: &[u8]) -> Result<Packet<Write>, &'static str> {
         0x49 if page <= 31 => (Area::Drum(page >> 4), (page & 15) * 128 + off, DRUM),
         0x49 => return Err("Invalid Sound Canvas drum map."),
         0x40 if (16..32).contains(&page) => (Area::Direct(page - 16), off, 128),
+        0x40 if (32..48).contains(&page) => (Area::Controllers(page - 32), 128 + off, 256),
         _ => return Ok(Packet::Ignore),
     };
     if start + body.len() > len
-        || (!matches!(area, Area::Direct(_)) && body.iter().any(|&n| n > 15))
+        || (!matches!(area, Area::Direct(_) | Area::Controllers(_)) && body.iter().any(|&n| n > 15))
     {
         return Err("Invalid Sound Canvas address or nibble data.");
     }
@@ -444,10 +535,10 @@ impl Image {
                 store(&mut self.patch, w)
             }
             Area::Drum(m) => store(&mut self.drums[m], w),
-            Area::Direct(block) => store(
+            Area::Direct(block) | Area::Controllers(block) => store(
                 self.direct
                     .entry(block)
-                    .or_insert_with(|| vec![UNKNOWN; 128]),
+                    .or_insert_with(|| vec![UNKNOWN; 256]),
                 w,
             ),
         }
@@ -582,7 +673,7 @@ pub fn inspect(song: &SongData) -> Option<Setup> {
                             marker(block, 144 + block * 224 + 3, 0x48 * 16384)
                         }
                     }
-                    Area::Drum(_) => (),
+                    Area::Drum(_) | Area::Controllers(_) => (),
                 }
                 if loads[index].replace(m.file_tick).is_some() {
                     repeats.insert(m.slot);

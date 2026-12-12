@@ -12,6 +12,7 @@ export type SendMix = {
   pan: number;
   reverb: number;
   chorus: number;
+  cutoff: number;
 };
 function level(ctx: Context, value: number) {
   const gain = ctx.createGain();
@@ -142,6 +143,7 @@ type Strip = {
   reverbLevel: GainNode;
   chorusLevel: GainNode;
   taps: Map<number, AudioNode>;
+  cutoff?: ConstantSourceNode;
 };
 function automate(param: AudioParam, value: number, t: number, init = false) {
   if (init) param.value = value;
@@ -179,7 +181,14 @@ export class CanvasEffects {
     reverbLevel.connect(bus.reverb);
     chorus.connect(chorusLevel);
     chorusLevel.connect(bus.chorus);
+    const c = part.controls;
+    const cutoff =
+      c && [c.wheel, c.bend, c.pressure, c.cc1, c.cc2].some((r) => r.cutoff)
+        ? ctx.createConstantSource()
+        : undefined;
+    if (cutoff) cutoff.start();
     const strip = {
+      cutoff,
       bus,
       busId,
       reverb,
@@ -195,6 +204,7 @@ export class CanvasEffects {
   mix(ch: number, mix: SendMix, t: number, init = false) {
     const strip = this.strips.get(ch);
     if (!strip) return;
+    if (strip.cutoff) automate(strip.cutoff.offset, mix.cutoff, t, init);
     for (const name of ["reverb", "chorus"] as const) {
       automate(strip[name].pan, mix.pan, t, init);
       const node = name === "reverb" ? strip.reverbLevel : strip.chorusLevel;
@@ -222,12 +232,13 @@ export class CanvasEffects {
     const input = p === 64 ? level(ctx, 1) : pan(ctx, (p - 64) / 63);
     let feed: AudioNode = input;
     const tone = part.mix?.tone;
-    if (tone && (tone[2] || tone[3])) {
+    if (strip.cutoff || (tone && (tone[2] || tone[3]))) {
       const f = filter(
         ctx,
-        6400 * 2 ** (tone[2] / 22),
-        Math.max(-6, Math.min(12, tone[3] / 4)),
+        6400 * 2 ** ((tone?.[2] ?? 0) / 22),
+        Math.max(-6, Math.min(12, (tone?.[3] ?? 0) / 4)),
       );
+      strip.cutoff?.connect(f.detune);
       input.connect(f);
       feed = f;
     }
@@ -256,6 +267,7 @@ export class CanvasEffects {
     this.strips.delete(ch);
     const nodes = Array.from(strip.taps.values());
     for (const node of nodes) node.disconnect();
+    strip.cutoff?.stop();
     strip.reverbLevel.disconnect();
     strip.chorusLevel.disconnect();
     if (--strip.bus.users === 0) {

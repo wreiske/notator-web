@@ -62,7 +62,14 @@ fn patch() -> Vec<u8> {
         ]);
         p[16..38].fill(64);
         p[26] = 52;
+        p[38..40].copy_from_slice(&[16, 17]);
+        for n in 0..6 {
+            p[40 + n * 12..52 + n * 12].copy_from_slice(&[64, 64, 64, 0, 64, 0, 0, 0, 64, 0, 0, 0]);
+        }
+        p[45] = 10;
         p[52] = 76;
+        p[69] = 7;
+        p[89] = 31;
     }
     b[72 + 5] = 0xd0; // map 2, single, poly
     b[72 + 112 + 5] = 1; // mono, limited
@@ -98,6 +105,12 @@ fn high_first_nibbles_can_cross_a_packet_boundary_and_a_base_128_page() {
     assert_eq!(lib.parts.len(), 16);
     let p = &lib.parts[0];
     let mix = p.mix.as_ref().unwrap();
+    let ctrl = p.controls.as_ref().unwrap();
+    assert_eq!(ctrl.cc, [16, 17]);
+    assert_eq!(ctrl.wheel.lfo[0].pitch, 10);
+    assert_eq!(ctrl.bend.pitch, 12);
+    assert_eq!(ctrl.pressure.lfo[0].pitch, 7);
+    assert_eq!(ctrl.cc1.cutoff, -33);
     assert_eq!(
         (p.number, p.channel, p.program, p.receive, p.poly, p.assign),
         (1, 1, 35, 253, false, 1)
@@ -207,6 +220,25 @@ fn standalone_assignments_and_backups_use_the_right_track_port_and_device() {
     ));
     assert_eq!(image.to_bytes(), bytes);
 }
+#[test]
+fn controller_destinations_have_independent_addressing_and_defaults() {
+    let bank = parse(&[
+        packet(5, 64, 0x12 * 128, &[0, 71]),
+        packet(5, 64, 0x22 * 128 + 4, &[24]),
+        packet(5, 64, 0x22 * 128 + 0x10, &[76]),
+        packet(5, 64, 0x22 * 128 + 0x20, &[61, 70, 48]),
+        packet(5, 64, 0x22 * 128 + 0x5a, &[42]),
+    ]);
+    let p = &bank[0].parts[0];
+    let ctrl = p.controls.as_ref().unwrap();
+    assert_eq!(ctrl.cc, [16, 17]);
+    assert_eq!(ctrl.wheel.lfo[0].pitch, 24);
+    assert_eq!(ctrl.pressure.pitch, -3);
+    assert_eq!((ctrl.pressure.cutoff, ctrl.pressure.amplitude), (6, -16));
+    assert_eq!(ctrl.cc2.lfo[1].amplitude, 42);
+    assert_eq!(p.mix.as_ref().unwrap().bend, Some(12));
+}
+
 #[test]
 fn program_order_is_retained_when_a_tone_write_splits_a_tick() {
     let mut image = new_song();

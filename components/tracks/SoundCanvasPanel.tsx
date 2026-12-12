@@ -10,6 +10,7 @@ import {
   gsKitPart,
   gsReceivesNotes,
   gsTriggers,
+  type GsControls,
   type GsLibrary,
   type GsPart,
   type GsSetup,
@@ -56,6 +57,53 @@ function disabled(p: GsPart) {
     ...pedals.filter((_, i) => !(p.pedals & (128 >> i))),
   ];
 }
+function Controls({ c }: { c: GsControls }) {
+  const sources = [
+    ["Mod wheel", c.wheel],
+    ["Pitch bend", c.bend],
+    ["Channel pressure", c.pressure],
+    ["Key pressure", c.key],
+    ["CC " + c.cc[0], c.cc1],
+    ["CC " + c.cc[1], c.cc2],
+  ] as const;
+  return (
+    <details>
+      <summary className="cursor-pointer text-notator-accent">
+        Controller destinations
+      </summary>
+      <dl className="my-1 grid grid-cols-[auto_1fr] gap-x-3">
+        {sources.map(([name, r], i) => {
+          const targets = [
+            r.pitch && "Pitch " + r.pitch + " st",
+            r.cutoff && "Cutoff " + r.cutoff,
+            r.amplitude && "Level " + r.amplitude,
+            ...r.lfo.flatMap((lfo, j) => {
+              const params = [
+                lfo.rate && "rate " + lfo.rate,
+                lfo.pitch && "pitch " + lfo.pitch,
+                lfo.filter && "filter " + lfo.filter,
+                lfo.amplitude && "level " + lfo.amplitude,
+              ].filter(Boolean);
+              return params.length
+                ? ["LFO " + (j + 1) + " · " + params.join(", ")]
+                : [];
+            }),
+          ].filter(Boolean);
+          return (
+            <div className="contents" key={i}>
+              <dt>{name}</dt>
+              <dd>{targets.join(" · ") || "Unassigned"}</dd>
+            </div>
+          );
+        })}
+      </dl>
+      <p>
+        Depths use the device’s values. The local synth approximates these
+        controls.
+      </p>
+    </details>
+  );
+}
 function Settings({ p, library }: { p: GsPart; library: GsLibrary }) {
   const mix = p.mix;
   const common = library.common;
@@ -83,6 +131,7 @@ function Settings({ p, library }: { p: GsPart; library: GsLibrary }) {
         </>
       )}
       {!!off.length && <p>Filtered · {off.join(", ")}</p>}
+      {p.controls && <Controls c={p.controls} />}
       <details>
         <summary className="cursor-pointer text-notator-accent">
           Tuning, effects and reserve

@@ -70,6 +70,7 @@ async function signal(opts = {}) {
     rhythm: opts.pad ? 1 : 0,
     poly: true,
     assign: 2,
+    controls: opts.controls,
     receive: 255,
     pedals: 255,
     mix: {
@@ -314,3 +315,61 @@ if (process.env.SON_GS_PAIRS)
     assert.ok(banks && parts && keys && peak > 0);
     t.diagnostic(JSON.stringify({ banks, parts, keys, peak }));
   });
+
+function routes() {
+  const wave = { rate: 0, pitch: 0, filter: 0, amplitude: 0 };
+  const off = { pitch: 0, cutoff: 0, amplitude: 0, lfo: [wave, wave] };
+  return {
+    cc: [16, 17],
+    wheel: { ...off, lfo: [{ ...wave, pitch: 10 }, wave] },
+    bend: { ...off, pitch: 2 },
+    pressure: off,
+    key: off,
+    cc1: { ...off, pitch: 12 },
+    cc2: { ...off, amplitude: -64 },
+  };
+}
+test("modulation on held notes changes pitch at the right time, respecting filters and neutral pressure", async () => {
+  const opts = { mix: { reverb: 0, chorus: 0 }, controls: routes() };
+  const base = await signal(opts);
+  const pressure = await signal({
+    ...opts,
+    before: (s) => s.channelPressure(0, 127, 0.02),
+  });
+  assert.equal(rms(difference(base, pressure), 0, 0.2), 0);
+  const live = await signal({
+    ...opts,
+    before: (s) => {
+      s.noteOn(0, 60, 94, 0.1, 4);
+      s.controlChange(0, 1, 127, 0.117);
+    },
+    after: (s) => {
+      assert.equal(s.vibrato.size, 1);
+    },
+  });
+  const pair = await signal({
+    ...opts,
+    before: (s) => s.noteOn(0, 60, 94, 0.1, 4),
+  });
+  const d = difference(live, pair);
+  assert.equal(rms(d, 0, 0.115), 0);
+  assert.ok(rms(d, 0.126, 0.158) > 0.00005);
+  const filtered = await signal({
+    ...opts,
+    before: (s) => {
+      s.profiles.get(0).gs.pedals &= 127;
+      s.controlChange(0, 1, 127, 0.04);
+    },
+  });
+  assert.equal(rms(difference(base, filtered), 0, 0.2), 0);
+  const cc1 = await signal({
+    ...opts,
+    before: (s) => s.controlChange(0, 16, 127, 0.02),
+  });
+  assert.ok(rms(difference(base, cc1), 0.1, 0.14) > 0.01);
+  const cc2 = await signal({
+    ...opts,
+    before: (s) => s.controlChange(0, 17, 127, 0.02),
+  });
+  assert.ok(rms(cc2, 0.1, 0.14) < 1e-7);
+});
