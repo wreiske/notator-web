@@ -48,6 +48,9 @@ pub struct TimingPreview {
     /// Signed position from bar one, source key, channel and velocity.
     pub before: Vec<(i32, u8, u8, u8)>,
     pub after: Vec<(i32, u8, u8, u8)>,
+    /// Source event ID, status, key, channel, old/new signed file ticks
+    /// and old/new values. Only visible changes are reported.
+    pub changes: Vec<(usize, u8, u8, u8, i32, i32, u8, u8)>,
     pub adaptive: Option<AdaptiveReport>,
 }
 
@@ -87,7 +90,12 @@ fn template(img: &mut SonImage, index: u8, entry: &UserGrooveEntry) -> Result<()
 }
 
 impl TimingEdit {
-    fn run(&self, img: &mut SonImage, slot: u16) -> Result<Option<AdaptiveReport>, &'static str> {
+    fn run(
+        &self,
+        img: &mut SonImage,
+        slot: u16,
+        ids: &mut [usize],
+    ) -> Result<Option<AdaptiveReport>, &'static str> {
         let ok = match self {
             Self::Adaptive { index, set } => {
                 if !(11..=18).contains(index) {
@@ -101,7 +109,7 @@ impl TimingEdit {
                 {
                     return Err("This song has no matching Adaptive Groove set.");
                 }
-                let report = adaptive::adaptive_with_report(img, slot, *index)
+                let report = adaptive::adaptive_tracking(img, slot, *index, ids)
                     .ok_or("Adaptive Groove is unavailable.")?;
                 return Ok(Some(report));
             }
@@ -119,7 +127,7 @@ impl TimingEdit {
                     img.set_param_u8(quantize::P_CAPTURE_RANGE, *range);
                     img.set_param_u8(quantize::P_CAPTURE_WEAK, 100 - strength);
                 }
-                quantize::quantize_track(img, slot, *index, mode)
+                quantize::quantize_track_tracking(img, slot, *index, mode, ids)
             }
             Self::Groove {
                 index,
@@ -132,7 +140,15 @@ impl TimingEdit {
                         entry.as_ref().ok_or("Select a user groove template.")?,
                     )?;
                 }
-                quantize::groove_track(img, slot, *index)
+                quantize::groove_track_range_tracking(
+                    img,
+                    slot,
+                    *index,
+                    None,
+                    true,
+                    QuantizeMode::MusicalII,
+                    ids,
+                )
             }
             Self::Dynamic {
                 index,
@@ -142,7 +158,7 @@ impl TimingEdit {
                 quantize::dynamic_track(img, slot, *index).is_some()
             }
             Self::Humanize { amount, seed } => {
-                quantize::humanize_track(img, slot, (*amount).into(), *seed)
+                quantize::humanize_track_tracking(img, slot, (*amount).into(), *seed, ids)
             }
         };
         ok.then_some(None)
@@ -166,7 +182,8 @@ pub fn timing_edit(
     }
     let before = attacks(t);
     let mut next = img.clone();
-    let adaptive = cmd.run(&mut next, slot)?;
+    let mut ids = (0..t.events.len()).collect::<Vec<_>>();
+    let adaptive = cmd.run(&mut next, slot, &mut ids)?;
     let changed = next.track(slot).ok_or("Track unavailable.")?;
     let mut hash = std::collections::hash_map::DefaultHasher::new();
     for doc in [&*img, &next] {
@@ -174,7 +191,25 @@ pub fn timing_edit(
         doc.params[0x32d..0x370].hash(&mut hash);
         doc.blob(SLOT_SETUP).hash(&mut hash);
     }
+    let mut changes = Vec::new();
+    for (id, new) in ids.into_iter().zip(&changed.events) {
+        let old = &t.events[id];
+        if old.position() != new.position() || old.data2() != new.data2() {
+            changes.push((
+                id,
+                old.status(),
+                old.data1(),
+                old.channel(),
+                old.position() as i32 - TICK_ORIGIN as i32,
+                new.position() as i32 - TICK_ORIGIN as i32,
+                old.data2(),
+                new.data2(),
+            ));
+        }
+    }
+    changes.sort_unstable_by_key(|c| c.0);
     let preview = TimingPreview {
+        changes,
         revision: format!("{:016x}", hash.finish()),
         ppq: img.ticks_per_quarter(),
         before,

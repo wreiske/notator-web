@@ -12,7 +12,7 @@ use son_parser::upgrade::upgrade;
 #[test]
 fn synthetic_groove_edits_match_321() {
     let fixture = include_str!("fixtures/groove321.txt");
-    assert_eq!(fixture.lines().count(), 648);
+    assert_eq!(fixture.lines().count(), 828);
     let mut errors = Vec::new();
     for row in fixture.lines() {
         let fields: Vec<_> = row.split_whitespace().collect();
@@ -118,6 +118,31 @@ fn audition_cancel_apply_and_undo_a_user_template() {
             .after,
         p.after
     );
+    assert_eq!(undo_track(&mut img), Some(SLOT));
+    assert_eq!(img.track(SLOT), Some(&track));
+}
+
+#[test]
+fn timing_preview_follows_source_ids_through_boundary_and_sort() {
+    use son_parser::functions::undo_track;
+    use son_parser::image::TICK_ORIGIN;
+    use son_parser::timing::{timing_edit, TimingEdit};
+    let mut img = probe(1, 12, "quantize", 10, 1);
+    let track = img.track(SLOT).unwrap().clone();
+    let cmd = TimingEdit::Quantize {
+        index: 10,
+        mode: 1,
+        range: 0,
+        strength: 100,
+    };
+    let preview = timing_edit(&mut img, SLOT, &cmd, None).unwrap();
+    let first = preview.changes[0];
+    let origin = TICK_ORIGIN as i32;
+    assert_eq!(first, (0, 9, 7, 4, -origin, 0xffff8 - origin, 83, 83));
+    assert_eq!(preview.after.last().unwrap().0, first.5);
+    assert_eq!(img.track(SLOT), Some(&track));
+    let applied = timing_edit(&mut img, SLOT, &cmd, Some(&preview.revision)).unwrap();
+    assert_eq!(applied.changes, preview.changes);
     assert_eq!(undo_track(&mut img), Some(SLOT));
     assert_eq!(img.track(SLOT), Some(&track));
 }

@@ -68,23 +68,12 @@ impl Sim<'_> {
         None
     }
     fn dequantize(&mut self, i: usize) {
-        let mut d = ((self.ev[i].quant() as i64) << 3) - 0x80;
-        let pos = self.ev[i].position() as i64;
-        if let Some(j) = self.releases[i] {
-            d += self.ev[j].quant() as i64 - 0x10;
-            let mut off = self.ev[j].position() as i64 - d;
-            if pos - d >= off {
-                off = pos - d + 1;
-            }
-            self.ev[j].set_position(off.clamp(0, END) as u32);
-            set_quant(&mut self.ev[j], 0x10);
-        }
-        self.ev[i].set_position((pos - d).clamp(0, END) as u32);
-        set_quant(&mut self.ev[i], 0x10);
+        // The first pass writes the original position to the track. The
+        // search reads it back through the same 20-bit field.
+        crate::quantize::dequantize(self.ev, i, self.releases[i], true);
     }
     /// Move a note-on to `new`, measured from its original position (C:3bd86).
     fn set_pos(&mut self, i: usize, new: i64) {
-        let new = new.clamp(0, END);
         let mut d = ((self.ev[i].quant() as i64) << 3) - 0x80;
         let off = self.releases[i];
         if let Some(j) = off {
@@ -94,7 +83,7 @@ impl Sim<'_> {
         let pos = self.ev[i].position() as i64;
         let delta = new - (pos - d);
         let f = (0x80 + delta) >> 3;
-        self.ev[i].set_position(new as u32);
+        self.ev[i].set_position(crate::quantize::timing_position(new));
         set_quant(&mut self.ev[i], (f & 0x1F) as u8);
         if let Some(j) = off {
             set_quant(&mut self.ev[j], ((s16(delta) - s16(f << 3) - 0x70) & 0x1F) as u8);
@@ -102,7 +91,7 @@ impl Sim<'_> {
             if new >= op && new < 0xF_FF00 {
                 op = new + if self.hi { 0x2F } else { 0x17 };
             }
-            self.ev[j].set_position(op.clamp(0, END) as u32);
+            self.ev[j].set_position(crate::quantize::timing_position(op));
         }
     }
     fn smooth(&mut self, disp: i64) {
@@ -508,6 +497,15 @@ pub fn adaptive_quantize_track(img: &mut SonImage, slot: u16, index: u8) -> bool
 }
 
 pub fn adaptive_with_report(img: &mut SonImage, slot: u16, index: u8) -> Option<AdaptiveReport> {
+    adaptive_tracking(img, slot, index, &mut [])
+}
+
+pub(crate) fn adaptive_tracking(
+    img: &mut SonImage,
+    slot: u16,
+    index: u8,
+    ids: &mut [usize],
+) -> Option<AdaptiveReport> {
     if !(11..=18).contains(&index) {
         return None;
     }
@@ -550,6 +548,6 @@ pub fn adaptive_with_report(img: &mut SonImage, slot: u16, index: u8) -> Option<
     };
     sim.go();
     let report = sim.report;
-    crate::quantize::resort(t);
+    crate::quantize::resort_tracking(t, ids);
     Some(report)
 }

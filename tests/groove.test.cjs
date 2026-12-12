@@ -17,6 +17,7 @@ const {
 } = require("../lib/son-parser/wasm-adapter.ts");
 const {
   timingChanges,
+  boundaryJump,
   timingWindows,
   adaptiveIssues,
   rhythmGuide,
@@ -73,6 +74,22 @@ test("preview is read-only, identical to Apply, and track Undo restores timing",
     const preview = doc.timingEdit(1, 5, cmd);
     assert.deepEqual(doc.toBytes(), bytes);
     assert.ok(timingChanges(preview) > 0, JSON.stringify(cmd));
+    const changed = preview.changes.filter(
+      ([, status, , , , , val]) => status === 9 && val,
+    );
+    assert.ok(changed.length > 0);
+    assert.equal(boundaryJump(preview), undefined);
+    const after = preview.before.map((n) => [...n]);
+    for (const [, , key, channel, a, b, from, to] of changed) {
+      const n = after.find(
+        ([tick, k, ch, v]) =>
+          tick === a && key === k && ch === channel && v === from,
+      );
+      assert.ok(n);
+      n[0] = b;
+      n[3] = to;
+    }
+    assert.deepEqual(after.sort(), [...preview.after].sort());
     assert.deepEqual(doc.timingEdit(1, 5, cmd, preview.revision), preview);
     const saved = await openSonDocument(doc.toBytes().slice());
     assert.deepEqual(
@@ -194,4 +211,27 @@ test("all four Groove Design panels render without triggering an edit", async (t
     }
   }
   assert.deepEqual(doc.toBytes(), before);
+});
+
+test("timing inspector explains file wraps and identifies releases and controllers", () => {
+  const { GroovePreview } = require("../components/dialogs/GroovePreview.tsx");
+  const preview = {
+    revision: "abc",
+    ppq: 192,
+    before: [[-7680, 60, 2, 70]],
+    after: [[1040888, 60, 2, 70]],
+    changes: [
+      [0, 9, 60, 2, -7680, 1040888, 70, 70],
+      [1, 9, 60, 2, 20, 24, 0, 0],
+      [2, 11, 64, 2, 24, 30, 42, 42],
+    ],
+  };
+  const html = renderToStaticMarkup(
+    createElement(GroovePreview, { preview, bpm: 112 }),
+  );
+  assert.match(html, /across the file boundary/);
+  assert.match(html, /C4 off · Ch 3/);
+  assert.match(html, /CC 64 · Ch 3/);
+  assert.match(html, /Show tick 1040888/);
+  assert.equal(timingChanges(preview), 1);
 });

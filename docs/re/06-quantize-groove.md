@@ -640,3 +640,24 @@ checked against data.
   menu object order in `CR3.RSC` matching the string order.
 * NOTATOR.FTN (score module) is not disassembled; it may read header +4 for display, which
   does not affect playback.
+
+
+## 7. Tests against saved edits in version 3.21
+
+See [the original-program comparisons](../../tools/oracle/321.md#applying-commands-to-a-whole-collection)
+for the procedure and results. Direct edits cover the original 20-bit time field
+including both ends. These observations refine the algorithms above.
+
+* At C:30cb6..30cd6 the first record has its own status check. Modes 0..4 accept status 9
+  even with zero velocity. An explicit 8 at that position is skipped even by mode 3.
+  All events and Humanize include the initial record irrespective of status. Subsequent
+  records use the normal masks. In Humanize the initial record consumes a random number.
+* N:152ec can locate a release whose raw tick is zero. C:3114e and C:31220 interpret the
+  result as a failed match. A release at bar 1, tick 0 has raw tick 0x1E00 and is unaffected.
+* C:31100 returns a signed position for the following grid calculation. Only storage in
+  the event wraps to the low 20 bits. An early positive displacement can move an event
+  through tick zero. The web inspector preserves the source index during swaps and flags
+  this wrap. Rust reserves 0xFFFFF for the track terminator, limiting a collision to 0xFFFFE
+  to prevent truncation.
+* In 1/1536, Free scales its endpoints and walks in single file ticks. It can land on odd
+  ticks. The grid walk is forward only, including when a subsequent note shifts backward.

@@ -31,6 +31,19 @@ def cases():
         for variant in range(2):
             for amount in (1, 7, 20, 40, 55, 99, 100):
                 yield scale, variant, 'humanize', amount, 0
+        for variant in range(6, 12):
+            for mode in range(6):
+                yield scale, variant, 'quantize', 4, mode
+            yield scale, variant, 'adaptive', 16, 0
+            yield scale, variant, 'groove', -3, 0
+            yield scale, variant, 'humanize', 47, 0
+        for variant in range(12, 16):
+            for mode in [1, 3, 5]:
+                for index in [4, 10]:
+                    yield scale, variant, 'quantize', index, mode
+            yield scale, variant, 'adaptive', 16, 0
+            yield scale, variant, 'groove', -3, 0
+            yield scale, variant, 'humanize', 47, 0
         for variant in (2, 3):
             for index in range(11):
                 yield scale, variant, 'quantize', index, 2

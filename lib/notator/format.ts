@@ -195,7 +195,7 @@ export function formatSmpte(seconds: number, fps: number = 25): string {
   return `${String(hrs).padStart(2, "0")}:${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}:${String(frames).padStart(2, "0")}`;
 }
 
-/** Convert MIDI note number (0..127) to note name (C-2..G8, Notator C3 = 60). */
+/** Convert MIDI note number (0..127) to note name (C-1..G9, middle C = C4). */
 export function midiNoteName(note: number): string {
   const names = [
     "C",

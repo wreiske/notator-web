@@ -1024,3 +1024,15 @@ first-note-at-+30 template produced 182 targets on the `x - 1` placeholder.
   not traced.
 * Whether the UI lets a set hold user-groove values at all (the set editor was not read).
   The quantize code accepts them.
+
+
+## 10. Original application checks
+
+[Direct, repeatable edit tests](../../tools/oracle/321.md#known-timing-inputs)
+complement section 7. Applying the eight Adaptive sets across 7,425 tracks produced
+the same header and ordered events as the 3.21 saves on all 7,425. Each track was
+assigned one set. The synthetic cases separately exercise user grids, ties, interruptions
+and two passes. The dequantization pass writes the low 20 bits of each restored position.
+The search reads that field back. Clamping to the start or end before the search changed
+every later note on one track in the comparison. The editor reports the first incomplete
+window and keeps the unedited track when 3.21 would stop partway through.

@@ -85,6 +85,46 @@ pub fn probe(scale: u32, variant: u32, kind: &str, value: i8, arg: u8) -> SonIma
             }
         }
     }
+    // The 3.21 filter is entered through a special first-record path.
+    // Cover both encodings of a leading release, displaced channel data
+    // and the exact same events after a non-note.
+    if (6..12).contains(&variant) {
+        let lead = T - 97;
+        let mut intro = |status, key, dt, data2| {
+            t.insert_event(Event::new(status, key, lead + dt, data2, 3, 23));
+        };
+        match variant {
+            6 => intro(9, 42, 0, 0),
+            7 => intro(8, 42, 0, 62),
+            8 => intro(11, 42, 0, 44),
+            9 => intro(7, 3, 0, 1),
+            10 => {
+                intro(11, 42, 0, 47);
+                intro(9, 42, 13, 0);
+            }
+            11 => {
+                intro(8, 42, 0, 44);
+                intro(9, 42, 13, 0);
+                intro(8, 42, 31, 64);
+            }
+            _ => unreachable!(),
+        }
+    }
+    // A note edited near tick zero can move through the 20-bit boundary.
+    // Also probe release position zero, the "no partner" return value.
+    if variant >= 12 {
+        let (at, q, release) = match variant {
+            12 => (0, 17, Some(10)),
+            13 => (0, 12, Some(0)),
+            14 => (8, 22, None),
+            15 => (0xF_FFE0, 10, Some(0xF_FFF2)),
+            _ => unreachable!(),
+        };
+        t.insert_event(Event::new(9, 7, at, 83, 4, q));
+        if let Some(end) = release {
+            t.insert_event(Event::new(8, 7, end, 39, 4, 16));
+        }
+    }
     let idx = if kind == "groove" && value > 0 {
         value as usize - 1
     } else {

@@ -1,5 +1,6 @@
 import type {
   TimingAttack,
+  TimingChange,
   TimingPreview,
   UserGrooveEntry,
   AdaptiveGrooveSet,
@@ -87,9 +88,18 @@ export function adaptiveIssues(
     : `Irregular Qua-Slots. Enable a segment that fits the 192-tick window, such as ${ppq === 384 ? "1/8" : "1/4"}.`;
 }
 
+export const changedAttack = (c: TimingChange) => c[1] === 9 && c[6] !== 0;
+
+// Half the 20-bit file is hundreds of bars even at the highest PPQ.
+// Ordinary quantize or groove shifts cannot span this distance.
+export function boundaryJump({ changes }: TimingPreview) {
+  return changes.find((c) => Math.abs(c[4] - c[5]) >= 0x80000);
+}
+
 /** Number of attacks actually changed, accounting for same-time chords,
  * duplicates and reordering by the Atari insertion sort. */
-export function timingChanges({ before, after }: TimingPreview) {
+export function timingChanges({ before, after, changes }: TimingPreview) {
+  if (changes) return changes.filter(changedAttack).length;
   const counts = new Map<string, number>();
   for (const n of before) {
     const k = n.join("/");

@@ -1190,7 +1190,12 @@ export type TimingEdit =
   | {kind: "humanize"; amount: number; seed: number};
 
 export type TimingAttack = [fileTick: number, key: number, channel: number, velocity: number];
+export type TimingChange = [
+  sourceIndex: number, status: number, key: number, channel: number,
+  oldTick: number, newTick: number, oldValue: number, newValue: number,
+];
 export interface TimingPreview {
+  changes: TimingChange[];
   revision: string;
   ppq: number;
   before: TimingAttack[];

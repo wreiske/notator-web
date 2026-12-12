@@ -94,7 +94,7 @@ pub(crate) fn note_off_of(events: &[Event], on: usize) -> Option<usize> {
 /// Move an event back by its stored displacement (C:31100). `linked`:
 /// the note-off shares the note-on's displacement (modes 0-2, grooves);
 /// otherwise it carries its own.
-pub(crate) fn dequantize(events: &mut [Event], at: usize, off: Option<usize>, linked: bool) {
+pub(crate) fn dequantize(events: &mut [Event], at: usize, off: Option<usize>, linked: bool) -> i64 {
     let mut d = ((events[at].quant() as i64) << 3) - 0x80;
     let pos = events[at].position() as i64;
     if let Some(j) = off {
@@ -109,21 +109,32 @@ pub(crate) fn dequantize(events: &mut [Event], at: usize, off: Option<usize>, li
         if orig_on >= off_pos {
             off_pos = orig_on + 1;
         }
-        events[j].set_position(off_pos.clamp(0, 0xF_FFFE) as u32);
+        events[j].set_position(timing_position(off_pos));
         set_quant(&mut events[j], F_NONE);
     }
-    events[at].set_position((pos - d).clamp(0, 0xF_FFFE) as u32);
+    events[at].set_position(timing_position(pos - d));
     set_quant(&mut events[at], F_NONE);
+    pos - d
+}
+
+// CREATOR does the arithmetic in a signed long, then writes the low
+// twenty bits. A displacement before absolute tick zero wraps to the
+// far end of the file. Never emit 0xFFFFF, which would truncate the track.
+pub(crate) fn timing_position(tick: i64) -> u32 {
+    ((tick as u32) & 0xF_FFFF).min(0xF_FFFE)
 }
 
 /// Move an event to `new`, remembering the displacement (C:311be). With
 /// `linked` a note's note-off follows so the length is kept; otherwise it
 /// is only kept from preceding the note-on. Returns the displacement.
 pub(crate) fn set_position(events: &mut [Event], at: usize, off: Option<usize>, new: i64, fix: u8, linked: bool) -> i64 {
-    let new = new.clamp(0, 0xF_FFFE);
-    let delta = new - events[at].position() as i64;
+    set_position_from(events, at, off, events[at].position() as i64, new, fix, linked)
+}
+
+fn set_position_from(events: &mut [Event], at: usize, off: Option<usize>, previous: i64, new: i64, fix: u8, linked: bool) -> i64 {
+    let delta = new - previous;
     let f = (delta + 0x80) >> 3;
-    events[at].set_position(new as u32);
+    events[at].set_position(timing_position(new));
     set_quant(&mut events[at], (f & 0x1F) as u8);
     if let Some(j) = off {
         if linked {
@@ -136,9 +147,9 @@ pub(crate) fn set_position(events: &mut [Event], at: usize, off: Option<usize>, 
                     _ => {}
                 }
             }
-            events[j].set_position(off_pos.clamp(0, 0xF_FFFE) as u32);
+            events[j].set_position(timing_position(off_pos));
         } else if new > events[j].position() as i64 {
-            events[j].set_position(new as u32);
+            events[j].set_position(timing_position(new));
         }
     }
     delta
@@ -158,6 +169,13 @@ pub(crate) fn set_position(events: &mut [Event], at: usize, off: Option<usize>, 
 ///   - if both are note-offs (`N:0x1564c`), their 5-bit quantize memories `f`
 ///     are exchanged so each stays with its LIFO partner.
 pub(crate) fn resort(t: &mut TrackBlock) {
+    resort_tracking(t, &mut [])
+}
+
+/// Preserve source IDs for the preview through every swap, including
+/// reordered releases of overlapping notes. Empty outside previews.
+pub(crate) fn resort_tracking(t: &mut TrackBlock, ids: &mut [usize]) {
+    debug_assert!(ids.is_empty() || ids.len() == t.events.len());
     let off = |e: &Event| e.status() == 8 || (e.status() == 9 && e.lead[4] & 0xFE == 0);
     let on = |e: &Event| e.status() == 9 && e.lead[4] & 0xFE != 0;
     let ev = &mut t.events;
@@ -191,6 +209,9 @@ pub(crate) fn resort(t: &mut TrackBlock) {
             ev[k].set_position(e_pos);
         } else {
             ev.swap(k, k + 1);
+            if !ids.is_empty() {
+                ids.swap(k, k + 1);
+            }
             if same && off(&ev[k]) && off(&ev[k + 1]) {
                 let (fe, fp) = (ev[k].quant(), ev[k + 1].quant());
                 set_quant(&mut ev[k], fp);
@@ -206,7 +227,9 @@ pub(crate) fn resort(t: &mut TrackBlock) {
 pub(crate) fn paired_releases(t: &TrackBlock) -> Vec<Option<usize>> {
     let mut map = vec![None; t.events.len()];
     for n in t.notes() {
-        map[n.on_index] = n.off_index;
+        // N:152ec returns the position. Zero is also the failure code
+        // that C:3114e and C:31220 test after a match.
+        map[n.on_index] = n.off_index.filter(|&j| t.events[j].position() != 0);
     }
     map
 }
@@ -216,8 +239,12 @@ pub(crate) fn paired_releases(t: &TrackBlock) -> Vec<Option<usize>> {
 /// [`crate::adaptive`]). Clears the track's groove, as the program does.
 /// False for missing tracks and for songs without adaptive sets.
 pub fn quantize_track(img: &mut SonImage, slot: u16, index: u8, mode: QuantizeMode) -> bool {
+    quantize_track_tracking(img, slot, index, mode, &mut [])
+}
+
+pub(crate) fn quantize_track_tracking(img: &mut SonImage, slot: u16, index: u8, mode: QuantizeMode, ids: &mut [usize]) -> bool {
     if index > QUANTIZE_OFF {
-        return crate::adaptive::adaptive_quantize_track(img, slot, index);
+        return crate::adaptive::adaptive_tracking(img, slot, index, ids).is_some();
     }
     let Some(mut grid) = quantize_grid(img, index).map(|g| g as i64) else { return false };
     let Some(t) = img.track_mut(slot) else { return false };
@@ -243,14 +270,16 @@ pub fn quantize_track(img: &mut SonImage, slot: u16, index: u8, mode: QuantizeMo
         let ev = &t.events[i];
         let visit = match mode {
             QuantizeMode::All => true,
+            // C:30cb6..30cce checks the initial status nibble directly.
+            // Only subsequent items use C:28564's velocity-aware mask.
+            _ if i == 0 => ev.status() == 9,
             QuantizeMode::OnAndOff => ev.is_note_on() || ev.is_note_off(),
             _ => ev.is_note_on(),
         };
         if !visit {
             continue;
         }
-        dequantize(&mut t.events, i, off, linked);
-        let pos = t.events[i].position() as i64;
+        let pos = dequantize(&mut t.events, i, off, linked);
         let mut new = (pos + half + carry) / grid * grid;
         if mode == QuantizeMode::Capture {
             let d = new - pos;
@@ -258,17 +287,17 @@ pub fn quantize_track(img: &mut SonImage, slot: u16, index: u8, mode: QuantizeMo
                 if weak != 0 {
                     new -= d * weak / 100;
                 }
-                carry += set_position(&mut t.events, i, off, new, fix, linked);
+                carry += set_position_from(&mut t.events, i, off, pos, new, fix, linked);
             }
         } else {
-            carry += set_position(&mut t.events, i, off, new, fix, linked);
+            carry += set_position_from(&mut t.events, i, off, pos, new, fix, linked);
             if mode != QuantizeMode::MusicalII {
                 carry = 0;
             }
         }
         carry = (carry / 2).clamp(-quarter, quarter);
     }
-    resort(t);
+    resort_tracking(t, ids);
     true
 }
 
@@ -328,16 +357,22 @@ pub fn length_track(img: &mut SonImage, slot: u16, op: LengthOp, value: u32) -> 
 /// either way (C:30bfc mode 9). The program calls XBIOS 17. Accept a
 /// seed so a take can use the same sequence as a reference Atari run.
 pub fn humanize_track(img: &mut SonImage, slot: u16, amount: u32, seed: u32) -> bool {
+    humanize_track_tracking(img, slot, amount, seed, &mut [])
+}
+
+pub(crate) fn humanize_track_tracking(img: &mut SonImage, slot: u16, amount: u32, seed: u32, ids: &mut [usize]) -> bool {
     let Some(t) = img.track_mut(slot) else { return false };
     let amount = amount.min(100) as i64;
     let mut state = seed;
-    for note in t.notes() {
-        let (on, off) = (note.on_index, note.off_index);
+    // Mode 9 bypasses the initial status test entirely (C:30cb6).
+    // The first record consumes a random number even on a controller.
+    for (on, off) in paired_releases(t).into_iter().enumerate() {
+        if on > 0 && !t.events[on].is_note_on() { continue; }
         let r = (crate::functions::events::tos_random_next(&mut state) & 0x7FFF) as i64;
         let pos = t.events[on].position() as i64;
         set_position(&mut t.events, on, off, pos + amount * r / 0x7FFF - amount / 2, 2, true);
     }
-    resort(t);
+    resort_tracking(t, ids);
     true
 }
 
@@ -572,6 +607,18 @@ pub fn groove_track_range(
     write_groove_hdr: bool,
     quantize_mode: QuantizeMode,
 ) -> bool {
+    groove_track_range_tracking(img, slot, groove, range_ticks, write_groove_hdr, quantize_mode, &mut [])
+}
+
+pub(crate) fn groove_track_range_tracking(
+    img: &mut SonImage,
+    slot: u16,
+    groove: i8,
+    range_ticks: Option<(u32, u32)>,
+    write_groove_hdr: bool,
+    quantize_mode: QuantizeMode,
+    ids: &mut [usize],
+) -> bool {
     if !(-18..=16).contains(&groove) || img.track(slot).is_none() {
         return false;
     }
@@ -585,7 +632,7 @@ pub fn groove_track_range(
                 t.header[H_GROOVE] = 0;
             }
         }
-        return quantize_track(img, slot, q, quantize_mode);
+        return quantize_track_tracking(img, slot, q, quantize_mode, ids);
     }
     let m = (img.ticks_per_quarter() / 192) as i64;
     // Built-in grooves: a fixed cyclic grid. User grooves: the template walk.
@@ -610,16 +657,17 @@ pub fn groove_track_range(
     let weak = 100 - strength.min(100);
     let max_carry = (range / 2).clamp(0, 0x30);
     let mut carry = 0i64;
-    for note in t.notes() {
-        let (on, off) = (note.on_index, note.off_index);
+    for (on, off) in paired_releases(t).into_iter().enumerate() {
+        if !t.events[on].is_note_on() {
+            continue;
+        }
         if let Some((start, _)) = range_ticks {
             let raw_pos = t.events[on].position();
             if raw_pos < start {
                 continue;
             }
         }
-        dequantize(&mut t.events, on, off, true);
-        let pos = t.events[on].position() as i64;
+        let pos = dequantize(&mut t.events, on, off, true);
         let p = pos + carry;
         let (prev, next) = match (&mut grid, &mut walk) {
             (Some(g), _) => g.around(p),
@@ -637,7 +685,7 @@ pub fn groove_track_range(
             if weak != 0 {
                 target -= (target - pos) * weak / 100;
             }
-            carry += set_position(&mut t.events, on, off, target, 1, true);
+            carry += set_position_from(&mut t.events, on, off, pos, target, 1, true);
         }
         carry = (carry / 2).clamp(-max_carry, max_carry);
         // C:0x320c4..0x320d2 checks range_end AFTER grooving on the post-groove position.
@@ -647,7 +695,7 @@ pub fn groove_track_range(
             }
         }
     }
-    resort(t);
+    resort_tracking(t, ids);
     true
 }
 
