@@ -40,6 +40,8 @@ import type {
 } from "@/lib/son-parser/types";
 import {
   eventPosition,
+  afterTimingEdit,
+  canTimeEvent,
   filterEvents,
   filters,
   FIRST_TICK,
@@ -92,7 +94,7 @@ export function EventListEditor({
   const [graphic, setGraphic] = useState(true);
   const [releases, setReleases] = useState(false);
   const [beam, setBeam] = useState<BeamPreview>();
-  const [grid, setGrid] = useState(16);
+  const [grid, setGrid] = useState(snapshot.formatDivision ?? 16);
   const snap = grid ? (768 * scale) / grid : 1;
   const controls = useRef<MatrixControl>(null);
   const [query, setQuery] = useState("");
@@ -100,6 +102,7 @@ export function EventListEditor({
   const [channel, setChannel] = useState(-1);
   const [page, setPage] = useState(0);
   const [selected, setSelected] = useState<Set<number>>(() => new Set());
+  const [deleting, setDeleting] = useState(false);
   const [delta, setDelta] = useState(192 * scale);
   const [inserting, setInserting] = useState(false);
   const [error, setError] = useState("");
@@ -116,7 +119,9 @@ export function EventListEditor({
   }
   const learn = learning && !!midiIn && !inserting;
   const entry = learn ? cursorEntry?.entry : undefined;
-  const [focus, setFocus] = useState(-1);
+  const [focus, setFocus] = useState(() =>
+    !cursor ? (events[0]?.index ?? -1) : -1,
+  );
   const [copyField, setCopyField] = useState<FastField>("data1");
   const [review, setReview] = useState<"delete" | "keep" | null>(null);
   const list = useRef<HTMLDivElement>(null);
@@ -144,6 +149,7 @@ export function EventListEditor({
     : events[focus]?.fileTick;
   const toggle = (indices: number[], include: boolean) => {
     setReview(null);
+    setDeleting(false);
     const next = new Set(selected);
     for (const i of indices)
       if (include) next.add(i);
@@ -158,6 +164,7 @@ export function EventListEditor({
     if (list.current) list.current.scrollTop = 0;
   };
   const reset = () => {
+    setDeleting(false);
     setSelected(new Set());
     setFocus(-1);
     jump();
@@ -174,12 +181,19 @@ export function EventListEditor({
     try {
       const { snapshot: next, index } = onApply(command);
       setError("");
-      if (snapshot.revision === next.revision && command.kind !== "fast")
+      if (
+        snapshot.revision === next.revision &&
+        command.kind !== "fast" &&
+        command.kind !== "quantize"
+      )
         return;
       setSelected(new Set());
+      setDeleting(false);
       setFocus(index);
       const moved =
         command.kind === "matrix" ||
+        command.kind === "quickInsert" ||
+        command.kind === "quantize" ||
         command.kind === "fast" ||
         command.kind === "shift" ||
         command.kind === "insert" ||
@@ -196,10 +210,19 @@ export function EventListEditor({
         ).filter((e) => releases || !e.note || attack(e) || e.partner == null);
         const target = next.events[index];
         const destination =
-          !releases && target?.note && !attack(target) && target.partner != null
-            ? target.partner
-            : index;
+          command.kind === "quantize"
+            ? afterTimingEdit(filtered, index)
+            : !releases &&
+                target?.note &&
+                !attack(target) &&
+                target.partner != null
+              ? target.partner
+              : index;
         const pos = filtered.findIndex((e) => e.index === destination);
+        if (destination < 0) {
+          jump();
+          return;
+        }
         if (pos < 0) clearFilters();
         setFocus(destination);
         const rowNumber =
@@ -282,6 +305,27 @@ export function EventListEditor({
         ?.scrollIntoView({ block: "nearest" }),
     );
   }
+  const focused = rows.includes(events[focus]) ? events[focus] : undefined;
+  const singleEdit = !learn && !inserting && !stepActive && !selection.length;
+  const canTime = singleEdit && canTimeEvent(focused);
+  function quantize(restore: boolean) {
+    if (!canTime || (!grid && !restore)) return;
+    edit({ kind: "quantize", index: focus, division: grid, restore });
+  }
+  function markForDelete() {
+    if (!focused?.movable || (selection.length && !deleting)) return;
+    setSelected(new Set([...selected, focus]));
+    setDeleting(true);
+    list.current?.focus({ preventScroll: true });
+    const next = shown.find(
+      (row) =>
+        row.index > focus &&
+        row.movable &&
+        !selected.has(row.index) &&
+        row.index !== focused.partner,
+    );
+    if (next) locate(next.index);
+  }
   function shortcut(e: KeyboardEvent<HTMLDialogElement>) {
     if (
       e.defaultPrevented ||
@@ -302,6 +346,25 @@ export function EventListEditor({
       else if (single && e.code === "KeyK" && !learn && !inserting)
         setMatrix(!matrix);
       else if (single && e.code === "KeyG") setGraphic(!graphic);
+      else if (!mod && !e.repeat && e.code === "KeyQ" && singleEdit)
+        quantize(e.shiftKey);
+      else if (!mod && !e.repeat && e.code === "Insert" && singleEdit) {
+        if (focused || !events.length)
+          edit({
+            kind: "quickInsert",
+            index: focused?.index,
+            note: e.shiftKey,
+          });
+      } else if (single && e.code === "Delete" && !inserting && !learn)
+        markForDelete();
+      else if (
+        single &&
+        e.code === "Space" &&
+        deleting &&
+        selection.length &&
+        e.target === list.current
+      )
+        edit({ kind: "delete", indices: selection });
       else if (!mod && e.code === "KeyZ" && controls.current)
         controls.current.zoom(e.shiftKey ? 1 : -1);
       else if (!mod && e.code === "KeyC" && controls.current)
@@ -528,6 +591,7 @@ export function EventListEditor({
               type="button"
               className={button + " border-notator-accent text-notator-accent"}
               aria-expanded={inserting}
+              title="Open the composer. Insert adds CC 1 and Shift+Insert adds a note at the cursor."
               onClick={() => {
                 setReview(null);
                 setLearning(false);
@@ -599,23 +663,6 @@ export function EventListEditor({
         >
           Graphic · G
         </button>
-        {(graphic || matrix) && (
-          <label className="flex items-center gap-1">
-            Snap
-            <select
-              className={select}
-              value={grid}
-              onChange={(e) => setGrid(Number(e.target.value))}
-            >
-              <option value={0}>Off</option>
-              {matrixSnap.map((n) => (
-                <option key={n} value={n}>
-                  1/{n}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
         <label className="flex items-center gap-1">
           <input
             type="checkbox"
@@ -705,6 +752,51 @@ export function EventListEditor({
           </div>
         )}
       </div>
+      {!learn && !inserting && (
+        <div className="flex shrink-0 items-center gap-1.5 overflow-x-auto border-b border-notator-border bg-notator-surface px-3 py-1.5 text-[11px] whitespace-nowrap">
+          <label className="flex items-center gap-1.5">
+            Snap
+            <select
+              className={select}
+              value={grid}
+              title="Initial snap follows the song’s display format"
+              onChange={(e) => setGrid(Number(e.target.value))}
+            >
+              <option value={0}>Off</option>
+              {matrixSnap.map((n) => (
+                <option key={n} value={n}>
+                  1/{n}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button
+            type="button"
+            className={button}
+            aria-keyshortcuts="Q"
+            disabled={!canTime || !grid}
+            onClick={() => quantize(false)}
+            title="Snap this event from its recorded position and advance"
+          >
+            Quantize · Q
+          </button>
+          <button
+            type="button"
+            className={button}
+            aria-keyshortcuts="Shift+Q"
+            disabled={!canTime}
+            onClick={() => quantize(true)}
+            title="Restore the timing stored in this event. Use Undo for an exact reversal."
+          >
+            Dequant · ⇧Q
+          </button>
+          <span className="text-notator-text-muted ml-1 text-[10px]">
+            {focused
+              ? eventPosition(focused.fileTick, scale, signatures)
+              : "Select an event"}
+          </span>
+        </div>
+      )}
       {!learn && !inserting && !selection.length && (
         <div className="flex h-11 shrink-0 items-center overflow-x-auto border-b border-notator-border bg-notator-panel px-3 text-[11px] whitespace-nowrap text-notator-text-muted">
           {beam?.revision === snapshot.revision ? (
@@ -731,7 +823,7 @@ export function EventListEditor({
       {selection.length > 0 && (
         <div className="flex flex-wrap items-center gap-2 border-b border-notator-border bg-notator-accent/5 px-3 py-2">
           <span className="font-semibold text-notator-accent">
-            {selection.length} selected
+            {selection.length} {deleting ? "marked for deletion" : "selected"}
           </span>
           <label>
             Shift{" "}
@@ -774,12 +866,17 @@ export function EventListEditor({
             Delete
           </button>
           <span className="text-[10px] text-notator-text-dim">
-            Paired notes include both ends.
+            {deleting
+              ? "Space deletes the marked events. Clear cancels."
+              : "Paired notes include both ends."}
           </span>
           <button
             type="button"
             className={button + " ml-auto"}
-            onClick={() => setSelected(new Set())}
+            onClick={() => {
+              setDeleting(false);
+              setSelected(new Set());
+            }}
           >
             Clear
           </button>
@@ -807,6 +904,7 @@ export function EventListEditor({
       <div
         className={`min-h-28 flex-1 overflow-auto overscroll-contain ${matrix && !learn && !inserting ? "max-h-[32dvh]" : "max-h-[58dvh]"}`}
         ref={list}
+        tabIndex={-1}
       >
         <table
           className={`w-full text-left text-[11px] tabular-nums ${graphic ? "min-w-[936px]" : "min-w-[765px]"}`}

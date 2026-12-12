@@ -24,12 +24,15 @@ Use the horizontal piano roll to edit the source behind repeated notes. Open **E
 | Capture | Reference |
 | --- | --- |
 | [Matrix and graphic rows](../tools/oracle/321.md#matrix-and-the-graphic-event-list) | 295 gestures including off-grid boundaries, chord lengths, zoom, sampling and both tick resolutions |
+| [Single events](../tools/oracle/321.md#single-events-in-the-list-and-matrix) | 196 Q, Shift+Q, Insert, Shift+Insert and deletion saves, including chords and both resolutions |
 | [Hyper Edit](../tools/oracle/321.md#hyper-edit) | 120 gestures and instrument operations |
 | [Step Input](../tools/oracle/321.md#midi-step-input) | 40 cases and 328 saved records |
 | [MIDI In](../tools/oracle/321.md#midi-in-in-the-event-list) | 33 captures of MIDI edits to event fields |
 | [Fast Transform, Delete and Keep](../tools/oracle/321.md#fast-transform-and-delete--keep) | 89 original saves |
 | [Transform, Delete and TransCOPY](../tools/oracle/321.md#transform-delete-and-transcopy) | 23,844 archive track comparisons |
 | [Realtime Transform](../tools/oracle/321.md#realtime-transform) | 55 monitored and recorded input runs |
+
+In the event list, **Q** quantizes the current event to Snap and advances. Snap initially follows the file's display format. **Shift+Q** restores the offset stored in the file. Use **Undo** for an exact reversal since some offsets exceed the available bits. **Insert** adds a controller, **Shift+Insert** adds a note and **Delete** marks events for **Space** to remove. Closing cancels unconfirmed marks.
 
 Within a gesture, Rust checks source identity and revision before committing to the track. Edits to an occurrence of a linked or looping note stay on its source. The web editor uses explicit controls for some Atari mouse gestures. For example a held right button in Matrix does not repeatedly create and erase a stationary note.
 

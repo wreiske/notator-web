@@ -8,7 +8,7 @@ import { FIRST_TICK, LAST_TICK } from "./event-list";
 import { signatureAtTick } from "./format";
 
 export const matrixZoom = [16, 32, 48, 64, 96, 128, 192, 256, 384, 768];
-export const matrixSnap = [4, 8, 12, 16, 24, 32, 48, 64, 96, 128, 192, 384];
+export const matrixSnap = [4, 6, 8, 12, 16, 24, 32, 48, 64, 96, 128, 192, 384];
 export type MatrixStroke = Extract<EventEdit, { kind: "matrix" }>;
 export type MatrixPoint = { key: number; fileTick: number };
 export type Attack = MatrixNote & { index: number };

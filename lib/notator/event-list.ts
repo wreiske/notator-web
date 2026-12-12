@@ -127,6 +127,16 @@ export function fileTickForBar(
   );
 }
 
+/** Quantize advances from the new position, skipping any filtered rows.
+ * If the event moved past the end, keep the last row selected. */
+export function afterTimingEdit(rows: EventInfo[], index: number): number {
+  return rows.find((row) => row.index > index)?.index ?? rows.at(-1)?.index ?? -1;
+}
+
+export function canTimeEvent(row?: EventInfo) {
+  return !!row?.movable && ((row.status === 9 && row.data2 > 0) || (row.status >= 10 && row.status <= 14));
+}
+
 export function filterEvents(
   events: EventInfo[],
   filter: Filter,

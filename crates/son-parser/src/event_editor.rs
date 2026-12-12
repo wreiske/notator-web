@@ -23,6 +23,8 @@ type EditResult<T> = Result<T, &'static str>;
 pub struct EventSnapshot {
     pub source_slot: u16,
     pub file_tick_scale: u32,
+    /// FORMAT from the song header. Zero means single file ticks.
+    pub format_division: u16,
     pub revision: String,
     pub events: Vec<EventInfo>,
     pub can_undo: bool,
@@ -34,6 +36,10 @@ pub fn snapshot(img: &SonImage, slot: u16) -> Option<EventSnapshot> {
         source_slot,
         revision,
         file_tick_scale: img.ticks_per_quarter() / 192,
+        format_division: match crate::record::display_grid_ticks(img) {
+            1 => 0,
+            ticks => (img.ticks_per_quarter() * 4 / ticks) as u16,
+        },
         events: track_events(img, &t),
         can_undo: img.param_u16(0x24) == source_slot,
     })
@@ -154,6 +160,15 @@ pub enum FastAction {
     )
 )]
 pub enum EventEdit {
+    Quantize {
+        index: usize,
+        division: u16,
+        restore: bool,
+    },
+    QuickInsert {
+        index: Option<usize>,
+        note: bool,
+    },
     Matrix {
         notes: Vec<MatrixNote>,
         erase: Vec<usize>,
@@ -350,6 +365,69 @@ fn insert(img: &SonImage, t: &mut TrackBlock, at: u32, record: Insert) -> EditRe
         _ => return Err(INVALID),
     };
     Ok(t.insert_event(event))
+}
+
+/// E / Q quantizes one event from its recorded position. Unlike the
+/// track quantizer it uses the full FORMAT interval even at 384 PPQN.
+/// Return the moved event so the cursor can advance in the new order.
+fn quantize_one(
+    img: &SonImage,
+    track: &mut TrackBlock,
+    index: usize,
+    division: u16,
+    restore: bool,
+) -> EditResult<Option<usize>> {
+    use crate::quantize::{dequantize, note_off_of, resort_tracking, set_position_from};
+    let event = track.events.get(index).ok_or(STALE)?;
+    if !event.is_note_on() && !(10..=14).contains(&event.status()) {
+        return Err(READ_ONLY);
+    }
+    let whole = img.ticks_per_quarter() * 4;
+    let grid = match division as u32 {
+        0 => 1,
+        d if d >= 4 && whole % d == 0 => i64::from(whole / d),
+        _ => return Err(INVALID),
+    };
+    let off = if event.is_note_on() {
+        note_off_of(&track.events, index)
+    } else {
+        None
+    };
+    let pos = dequantize(&mut track.events, index, off, true);
+    if !restore && grid > 1 {
+        let new = (pos + grid / 2) / grid * grid;
+        set_position_from(&mut track.events, index, off, pos, new, 3, true);
+    }
+    let mut ids: Vec<_> = (0..track.events.len()).collect();
+    resort_tracking(track, &mut ids);
+    Ok(ids.iter().position(|&id| id == index))
+}
+
+fn quick_insert(
+    img: &SonImage,
+    track: &mut TrackBlock,
+    index: Option<usize>,
+    note: bool,
+) -> EditResult<usize> {
+    let (i, pos) = match index {
+        Some(i) => (i, track.events.get(i).ok_or(STALE)?.position()),
+        None if track.events.is_empty() => (0, TICK_ORIGIN),
+        None => return Err(STALE),
+    };
+    // The shortcut writes immediately before the cursor and then
+    // reorders notes by pitch. Inserting after equal-time records changes
+    // the order for same-pitch attacks and adjacent controller changes.
+    if note {
+        let length = 95 * (img.ticks_per_quarter() / 192);
+        let end = position(i64::from(pos) - i64::from(TICK_ORIGIN) + i64::from(length))?;
+        track.events.insert(i, Event::new(9, 64, pos, 64, 0, 16));
+        track.insert_event(Event::new(9, 64, end, 0, 0, 16));
+    } else {
+        track.events.insert(i, Event::new(11, 1, pos, 0, 0, 16));
+    }
+    let mut ids: Vec<_> = (0..track.events.len()).collect();
+    crate::quantize::resort_tracking(track, &mut ids);
+    ids.iter().position(|&id| id == i).ok_or(INVALID)
 }
 
 fn shift(
@@ -559,8 +637,12 @@ fn fast(
     set.result_data2 = Result16::Field(-4);
     set.result_length = -1;
     if deleting {
-        if src.status() == 7 && action == FastAction::Keep
-            && track.events.iter().any(|ev| ev.status() == 7 && !movable(ev))
+        if src.status() == 7
+            && action == FastAction::Keep
+            && track
+                .events
+                .iter()
+                .any(|ev| ev.status() == 7 && !movable(ev))
         {
             return Err("This track includes protected setup or timing data.");
         }
@@ -631,6 +713,12 @@ pub fn apply(
     }
     let mut t = data.into_owned();
     let selected = match edit {
+        EventEdit::Quantize {
+            index,
+            division,
+            restore,
+        } => quantize_one(img, &mut t, index, division, restore)?,
+        EventEdit::QuickInsert { index, note } => Some(quick_insert(img, &mut t, index, note)?),
         EventEdit::Matrix { notes, erase } => matrix(&mut t, &notes, &erase)?,
         EventEdit::Fast {
             index,

@@ -453,6 +453,8 @@ export interface EventInfo {
 }
 
 export interface EventSnapshot {
+  /** Initial display FORMAT. Zero is a single unrounded file tick. */
+  formatDivision: number;
   sourceSlot: number;
   fileTickScale: number;
   revision: string;
@@ -483,6 +485,8 @@ export interface MatrixNote {
   channel: number;
 }
 export type EventEdit =
+  | { kind: "quantize"; index: number; division: number; restore: boolean }
+  | { kind: "quickInsert"; index?: number; note: boolean }
   | { kind: "matrix"; notes: MatrixNote[]; erase: number[] }
   | { kind: "fast"; index: number; field: FastField; action: FastAction }
   | { kind: "midiInput"; index: number; column: MidiColumn; bytes: number[] }
