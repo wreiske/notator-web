@@ -226,6 +226,10 @@ export interface EngravedMeasure {
   keyFifths: number;
   /** Last position on the sheet falls inside a source measure. */
   clippedEnd?: boolean;
+  /** Automatic page wrapping continued this measure from the preceding system. */
+  continued?: boolean;
+  /** A following system contains the rest of this measure and its closing barline. */
+  openEnd?: boolean;
   /** Horizontal room reserved before the beat for a mid-bar clef / key change. */
   signWidths: Map<number, number>;
   tailSpace?: number;

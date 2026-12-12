@@ -94,3 +94,11 @@ With automatic clefs and Select active, drag the clef up or down. A normal drag 
 | Rest correction | R | +0x26 bit 5, inverted |
 
 For the original controls, see the [Notator SL manual](https://storage.atari-source.org/atari/mirrors/atari-midi/C-Lab_Notator-SL-v3-Manual.pdf), chapter 11 on score display, particularly the sections on staff distances, vocal mode, groups and miniature staves. The bytes above were measured by editing synthetic scores in 3.21. Layout changes on a ghost use its own header. Multi-part changes have a grouped undo in the current document session. The saved .SON retains the lead part in the single Notator undo slot.
+
+### Bars that continue on another line
+
+In automatic layout a single wide bar can run over several lines or pages. Page Preview first tries a whole bar. If it cannot fit one, the position of the last available quarter-note boundary determines the break. Leave the right side open and resume with the next beat on the following line. **Fix page** writes a count only for lines that reach a barline. A saved number of bars on a line takes priority over automatic wrapping.
+
+In a synthetic 180 dpi part, a bar of sixteen sixteenth notes on a 352-dot sheet broke after the fourth and twelfth notes. The next line ended at the barline. The first Format Part event after **F** landed at tick 576. The editor keeps one event per attack as the page width changes. Hit testing, selection, note beams and text all use the offset of each continuation.
+
+A deliberate exception applies to unusually narrow pages. On a 216-dot sheet the original printed the first three sixteenths, then printed the same three again in a full beat. On a 128-dot sheet even a single quarter note could repeat without advancing the bar. The web layout advances by a shorter subdivision or one column in those cases. The [printer checks](../../tools/oracle/321.md#staff-and-continuation-positions) keep these safety cases separate.

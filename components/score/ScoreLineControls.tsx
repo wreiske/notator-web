@@ -53,7 +53,11 @@ export function ScoreLineControls({
         s.firstTick <= selectedTick &&
         selectedTick < s.endTick,
     ) ?? lines[0];
+  const canFix = current?.page.systems.some(
+    (s) => !s.scores[0].measures.at(-1)?.openEnd,
+  );
   const apply = (action: FormatAction) => {
+    if (action === "fix" && !canFix) return;
     if (!current || !meta?.revision) return;
     const { page, i, system } = current;
     try {
@@ -98,7 +102,9 @@ export function ScoreLineControls({
   const count = system.scores[0].measures.length;
   const fixed = system.scores[0].lineLengths?.has(system.firstTick);
   const neighbor = page.systems[i + 1];
+  const partial = system.scores[0].measures.at(-1)?.openEnd;
   const canGrow =
+    !partial &&
     !system.final &&
     count < 127 &&
     (!local || !neighbor || neighbor.scores[0].measures.length > 1);
@@ -142,7 +148,7 @@ export function ScoreLineControls({
         </button>
         <span className="inline-flex min-w-14 items-center justify-center gap-1 tabular-nums">
           {fixed && <Lock size={10} aria-label="Saved" />}
-          {count} {count === 1 ? "bar" : "bars"}
+          {partial ? "Partial bar" : count + (count === 1 ? " bar" : " bars")}
         </span>
         <button
           type="button"
@@ -167,7 +173,12 @@ export function ScoreLineControls({
         <button
           type="button"
           className={button + " text-notator-accent"}
-          title="Save the current page’s line breaks in the song (F)"
+          disabled={!canFix}
+          title={
+            canFix
+              ? "Save lines that end at barlines (F)"
+              : "No line on this page ends at a barline"
+          }
           onClick={() => apply("fix")}
         >
           <Lock size={11} aria-hidden />

@@ -913,7 +913,7 @@ export function ScoreView({
                   <g key={measure.index} data-bar={measure.barNumber} data-track={score.trackSlot}>
                     {/* Bar number above top staff (honors PrintPageLayout step & offset) */}
                     {(() => {
-                      if (system && tIdx) return null;
+                      if (measure.continued || (system && tIdx)) return null;
                       const displayBar = system
                         ? printedBarNumber(measure.barNumber, mIdx === 0, printLayout)
                         : measure.barNumber;
@@ -945,7 +945,7 @@ export function ScoreView({
                       const timeSigX = metrics
                         ? mx + Math.max(5, Math.min(
                             measure.contentStartX - stemOffset * 3,
-                            ((changes[0]?.changeClef ? layout.spec.clef : 0) + layout.spec.unit) / (metrics.scale*factor)
+                            ((changes[0]?.changeClef ? geometry.metrics.clef : 0) + geometry.metrics.unit) / (metrics.scale*factor)
                               + (changes[0]?.changeKey && changes[0].keyFifths ? 9 * Math.abs(changes[0].keyFifths) + 6 : 0),
                           )) - 4
                         : mx + measure.contentStartX - 24;
@@ -1439,7 +1439,7 @@ export function ScoreView({
                       );
                     })}
 
-                    {layout.spec.join && tIdx>0 && <line data-joined-bar={measure.barNumber}
+                    {!measure.openEnd && layout.spec.join && tIdx>0 && <line data-joined-bar={measure.barNumber}
                       x1={mEndX+rule/2} x2={mEndX+rule/2}
                       y1={trackLayouts[tIdx-1].bottom/factor} y2={firstTopY}
                       stroke={pal.barLine} strokeWidth={rule||1.4}/>}
@@ -1447,13 +1447,13 @@ export function ScoreView({
                       <Barline key={s.instance} x={s.tick===measure.startTick?mx:s.tick===measure.startTick+measure.lengthTicks?mEndX:mx+s.xInMeasure}
                         top={firstTopY} bottom={lastBottomY} kind={s.value} color={pal.barLine} onClick={clickMark(s)}/>
                     )}
-                    {!measure.symbols.some(s=>s.subtype===56 && s.tick===measure.startTick+measure.lengthTicks) &&
+                    {!measure.openEnd && !measure.symbols.some(s=>s.subtype===56 && s.tick===measure.startTick+measure.lengthTicks) &&
                       !score.measures[mIdx+1]?.symbols.some(s=>s.subtype===56 && s.tick===measure.startTick+measure.lengthTicks) &&
                       (metrics
                         ? <line x1={mEndX + rule / 2} x2={mEndX + rule / 2} y1={firstTopY} y2={lastBottomY + hairline}
                             stroke={pal.barLine} strokeWidth={rule} />
                         : <Barline x={mEndX} top={firstTopY} bottom={lastBottomY} kind={isLastMeasure?8:undefined} color={pal.barLine}/>)}
-                    {changeStaff && tIdx>0&&!measure.symbols.some(s=>s.subtype===56) &&
+                    {!measure.openEnd && changeStaff && tIdx>0&&!measure.symbols.some(s=>s.subtype===56) &&
                       <rect data-join-handle={measure.barNumber} x={mEndX-3/factor} y={firstTopY}
                         width={6/factor} height={lastBottomY-firstTopY} fill="transparent"
                         className="cursor-pointer" onClick={e=>{

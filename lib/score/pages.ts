@@ -12,6 +12,7 @@ import {
   type PrintMetrics,
   type PrintSurface,
 } from "./print-spacing";
+import { fitFirstBar, barSection } from "./bar-wrap";
 import { staffLayout } from "./staff-layout";
 import { cancelledFifths, staffAt, type StaffChange } from "./notation";
 
@@ -125,10 +126,13 @@ function placeScore(
   position: number,
   first: number,
   placed: PlacedBar[],
+  from: number,
+  to: number,
   line: number,
   layout?: PrintPageLayout | null,
 ): EngravedTrackScore {
   const slice = score.measures.slice(first, first + placed.length);
+  if (from || to) slice[0] = barSection(slice[0], from, to, score.staffIds);
   const startTick = slice[0].startTick;
   const last = slice[slice.length - 1];
   const endTick = last.startTick + last.lengthTicks;
@@ -344,15 +348,24 @@ export function paginateScore(
   const endPad = dpi ? 0 : 6;
   const target = (available / nominal - labels - endPad) * metrics.scale;
   const bars = ms.map((_, i) =>
-    printBar(scores, i, minDistance, metrics, dpi ? staffs.parts.at(-1)?.unit : undefined),
+    printBar(
+      scores,
+      i,
+      minDistance,
+      metrics,
+      dpi ? staffs.parts.at(-1)?.unit : undefined,
+    ),
   );
   const pages: ScorePage[] = [];
   let top = 0,
-    line = 0;
+    line = 0,
+    from = 0;
   for (let first = 0; first < ms.length; line++) {
     // A saved Format Part / Format Score applies only at the current
     // starting tick. Marks inside this line cannot split it prematurely.
-    const fixed = scores[0].lineLengths?.get(ms[first].startTick) ?? perLine;
+    const firstTick = ms[first].startTick + from;
+    const fixed = scores[0].lineLengths?.get(firstTick) ?? perLine;
+    let continuation = 0;
     let natural = 0,
       rigid = 0;
     const row: LineMeasure[] = [];
@@ -360,21 +373,37 @@ export function paginateScore(
       const i = first + row.length;
       const { prefix, clef } = barPrefix(
         scores,
-        ms[i],
+        from && !row.length
+          ? { ...ms[i], startTick: firstTick, showTimeSig: false }
+          : ms[i],
         !row.length,
         line,
         metrics,
         layout,
       );
-      const bar = bars[i];
+      let bar = bars[i];
+      if (
+        !row.length &&
+        (from || (!fixed && prefix + bar.width > target + 1e-6))
+      ) {
+        const fit = fitFirstBar(
+          bar,
+          from,
+          fixed ? Infinity : target - prefix,
+          metrics.unit,
+        );
+        bar = fit.bar;
+        continuation = fit.next;
+      }
       const next = natural + prefix + bar.width;
       if (row.length && (fixed ? row.length >= fixed : next > target + 1e-6))
         break;
       natural = next;
       rigid += clef;
       row.push({ ...bar, prefix, clef });
+      if (continuation) break;
     }
-    const after = first + row.length;
+    const after = first + (continuation ? 0 : row.length);
     const final = after === ms.length;
     const justify = fixed > 0 || !final || layout?.flag3efBit1;
     const ratio = (target - rigid) / Math.max(1, natural - rigid);
@@ -422,15 +451,24 @@ export function paginateScore(
     }
     let position = 0;
     const printed = scores.map((score) => {
-      const out = placeScore(score, position, first, placed, line, layout);
+      const out = placeScore(
+        score,
+        position,
+        first,
+        placed,
+        from,
+        continuation,
+        line,
+        layout,
+      );
       position += score.staffIds.length;
       return out;
     });
-    const last = ms[after - 1];
+    const last = printed[0].measures.at(-1)!;
     pages[pages.length - 1].systems.push({
       index: line,
       scores: printed,
-      firstTick: ms[first].startTick,
+      firstTick,
       endTick: last.startTick + last.lengthTicks,
       labels,
       scale,
@@ -440,6 +478,7 @@ export function paginateScore(
     });
     top += dpi ? staffs.dots : scale * height + 20;
     first = after;
+    from = continuation;
   }
   return pages;
 }

@@ -27,7 +27,14 @@ export function formatEdit(
   const set = { kind: "set" as const, fullScore };
   switch (action) {
     case "fix":
-      return { ...set, lines: page.systems.map(row) };
+      // A continuation without a closing barline is not a complete
+      // line in Format Part/Score. Preserve its automatic flow.
+      return {
+        ...set,
+        lines: page.systems
+          .filter((s) => !s.scores[0].measures.at(-1)?.openEnd)
+          .map(row),
+      };
     case "release":
       return { ...set, lines: [], remove: [current.fileTick] };
     case "releasePage":
@@ -37,6 +44,8 @@ export function formatEdit(
         remove: page.systems.map((s) => row(s).fileTick),
       };
   }
+  if (system.scores[0].measures.at(-1)?.openEnd)
+    throw Error("This bar continues on the next line.");
   const delta = action === "grow" ? 1 : -1;
   const changed = { ...current, bars: current.bars + delta };
   if (changed.bars < 1 || changed.bars > 127)
@@ -45,7 +54,8 @@ export function formatEdit(
     return { ...set, lines: [changed], reflowFrom: current.fileTick + 1 };
   }
   const next = page.systems[line + 1];
-  if (!next) return { ...set, lines: [changed] };
+  if (!next || next.scores[0].measures.at(-1)?.openEnd)
+    return { ...set, lines: [changed] };
   const here = system.scores[0].measures;
   const following = next.scores[0].measures;
   const size = following.length - delta;

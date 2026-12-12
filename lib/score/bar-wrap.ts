@@ -1,0 +1,110 @@
+import type { EngravedItem, EngravedMeasure, StaffId } from "./engraver";
+import type { PrintBar } from "./print-spacing";
+
+/** Automatic Page Preview can continue a single over-wide bar. A forced
+ * number of bars instead sets the whole line's justification. The extra
+ * column before the closing barline is charged only on the final piece. */
+export function fitFirstBar(
+  bar: PrintBar,
+  from: number,
+  budget: number,
+  unit: number,
+) {
+  const a = bar.anchors;
+  const first = from ? a.findIndex((p) => p.tick === from) : 0;
+  if (first < 0) throw Error("Missing continuation column.");
+  const final = a.length - 1;
+  const origin = first ? a[first].x - 1.5 * unit : 0;
+  const remaining = bar.width - origin;
+  let stop = final;
+  let width = remaining;
+  if (remaining > budget + 1e-6 && first + 1 < final) {
+    let beat = 0,
+      halfBeat = 0,
+      latest = 0;
+    for (let j = first + 1; j < final; j++) {
+      if (a[j].x - origin - 1.5 * unit > budget + 1e-6) break;
+      latest = j;
+      if (a[j].tick % 192 === 0) beat = j;
+      else if (a[j].tick % 96 === 0) halfBeat = j;
+    }
+    // A sub-beat sheet can be too small for even one quarter. Advance
+    // at least one actual column so no attack is repeated indefinitely.
+    stop = beat || halfBeat || latest || first + 1;
+    width = Math.max(unit * 2, a[stop].x - origin - 1.5 * unit);
+  }
+  const next = stop === final ? 0 : a[stop].tick;
+  if (!from && !next) return { bar, next };
+  const anchors = a
+    .slice(first, stop)
+    .map((c) => ({ tick: c.tick - from, x: c.x - origin }));
+  anchors.push({ tick: a[stop].tick - from, x: width });
+  return { bar: { width, anchors }, next };
+}
+
+/** Items and beam references are indexed inside a measure, by voice.
+ * Do not drop a second voice when it begins before a later voice's tail. */
+function staffSection(
+  staff: EngravedMeasure["staves"][StaffId],
+  from: number,
+  to: number,
+) {
+  const indices = new Map<number, number>();
+  const items: EngravedItem[] = [];
+  for (const [i, item] of staff.items.entries()) {
+    if (item.tickInMeasure < from || item.tickInMeasure >= to) continue;
+    indices.set(i, items.length);
+    const tickInMeasure = item.tickInMeasure - from;
+    items.push(
+      item.kind === "chord"
+        ? { ...item, tickInMeasure, beamGroupId: -1 }
+        : { ...item, tickInMeasure },
+    );
+  }
+  const beams: typeof staff.beams = [];
+  for (const b of staff.beams) {
+    const itemIndices = b.itemIndices.flatMap((i) =>
+      indices.has(i) ? [indices.get(i)!] : [],
+    );
+    if (itemIndices.length < 2) continue;
+    const id = beams.length;
+    for (const i of itemIndices) {
+      const item = items[i];
+      if (item.kind === "chord") item.beamGroupId = id;
+    }
+    beams.push({ ...b, id, itemIndices });
+  }
+  const tuplets = staff.tuplets?.flatMap((t) => {
+    const start = indices.get(t.startItemIdx),
+      end = indices.get(t.endItemIdx);
+    return start == null || end == null
+      ? []
+      : [{ ...t, startItemIdx: start, endItemIdx: end }];
+  });
+  return { items, beams, tuplets };
+}
+
+export function barSection(
+  m: EngravedMeasure,
+  from: number,
+  to: number,
+  ids: StaffId[],
+): EngravedMeasure {
+  if (!from && !to) return m;
+  const stop = to || m.lengthTicks;
+  const staves = { ...m.staves };
+  for (const id of ids) staves[id] = staffSection(staves[id], from, stop);
+  const startTick = m.startTick + from;
+  return {
+    ...m,
+    startTick,
+    lengthTicks: stop - from,
+    showTimeSig: !from && m.showTimeSig,
+    continued: !!from,
+    openEnd: !!to,
+    staves,
+    symbols: m.symbols.filter(
+      (s) => s.tick >= startTick && (!to || s.tick < m.startTick + stop),
+    ),
+  };
+}
