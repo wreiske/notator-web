@@ -1,4 +1,4 @@
-use son_parser::event_editor::{apply, snapshot, EventEdit as E, Field as F, Insert};
+use son_parser::event_editor::{apply, snapshot, EventEdit as E, Field as F, Insert, MatrixNote};
 use son_parser::file_ops::new_song;
 use son_parser::image::{track_slot, Event, SonImage, TICK_ORIGIN as T};
 use son_parser::options::P_HI_RES_1536;
@@ -257,4 +257,203 @@ fn the_list_keeps_split_sysex_and_loop_markers_together() {
         .is_err());
         assert_eq!(img.to_bytes(), bytes);
     }
+}
+
+#[test]
+fn matrix_changes_only_selected_pairs_including_the_signed_pickup() {
+    let mut img = new_song();
+    img.set_param_u8(P_HI_RES_1536, 1);
+    let (src, ghost) = (track_slot(1, 3), track_slot(4, 5));
+    img.create_track(src);
+    img.create_track(ghost);
+    img.track_mut(ghost).unwrap().header[0x14..0x16].copy_from_slice(&src.to_be_bytes());
+    let mut on = Event::new(9, 60, T - 17, 100, 3, 14);
+    on.ext.push(Event::pack_ext([42, 3, 7, 8, 9, 5], 6));
+    let cc = Event::new(11, 64, T + 1, 127, 3, 10);
+    img.track_mut(src).unwrap().events = vec![
+        on.clone(),
+        cc.clone(),
+        Event::new(8, 60, T + 7, 71, 3, 15),
+        Event::new(9, 65, T + 9, 85, 3, 16),
+        Event::new(9, 65, T + 14, 0, 3, 16),
+        Event::new(9, 90, T + 41, 96, 3, 12),
+    ];
+    let old = img.track(src).unwrap().clone();
+    let link = img.track(ghost).unwrap().clone();
+    let s = snapshot(&img, ghost).unwrap();
+    let stamp = MatrixNote {
+        index: Some(0),
+        copy_from: None,
+        file_tick: -9,
+        length: Some(18),
+        key: 65,
+        velocity: 83,
+        channel: 3,
+    };
+    let stroke = E::Matrix {
+        notes: vec![
+            stamp.clone(),
+            MatrixNote {
+                index: None,
+                copy_from: Some(0),
+                file_tick: 17,
+                length: Some(5),
+                key: 68,
+                ..stamp
+            },
+        ],
+        erase: vec![],
+    };
+    assert_eq!(edit(&mut img, ghost, stroke.clone()), Some(5));
+    let t = img.track(src).unwrap();
+    assert_eq!(
+        t.notes()
+            .iter()
+            .map(|n| (n.start, n.end))
+            .collect::<Vec<_>>(),
+        [
+            (T - 9, Some(T + 9)),
+            (T + 9, Some(T + 14)),
+            (T + 17, Some(T + 22)),
+            (T + 41, None)
+        ]
+    );
+    for i in [0, 5] {
+        assert_eq!(t.events[i].ext, on.ext);
+    }
+    for i in [2, 6] {
+        assert_eq!(t.events[i].status(), 8);
+        assert_eq!(t.events[i].data2(), 71);
+    }
+    assert_eq!(t.events[1], cc);
+    assert_eq!(t.events[7], old.events[5]);
+    assert_eq!(img.track(ghost).unwrap(), &link);
+    check_reopen(&img, ghost);
+    let after = img.to_bytes();
+    assert!(apply(&mut img, ghost, src, &s.revision, stroke).is_err());
+    assert_eq!(img.to_bytes(), after);
+    edit(&mut img, ghost, E::Undo);
+    assert_eq!(img.track(src).unwrap(), &old);
+    edit(&mut img, ghost, E::Undo);
+    let moved = img.track(src).unwrap().clone();
+    let removed = edit(
+        &mut img,
+        ghost,
+        E::Matrix {
+            notes: vec![],
+            erase: vec![0, 5],
+        },
+    );
+    assert_eq!(removed, Some(0));
+    assert_eq!(
+        img.track(src).unwrap().events,
+        vec![
+            cc,
+            old.events[3].clone(),
+            old.events[4].clone(),
+            old.events[5].clone()
+        ]
+    );
+    edit(&mut img, ghost, E::Undo);
+    assert_eq!(img.track(src).unwrap(), &moved);
+}
+
+#[test]
+fn invalid_matrix_strokes_do_not_consume_undo_or_apply_an_earlier_stamp() {
+    let mut img = new_song();
+    let slot = track_slot(1, 0);
+    let note = MatrixNote {
+        index: None,
+        copy_from: None,
+        file_tick: 11,
+        length: Some(79),
+        key: 50,
+        velocity: 96,
+        channel: 1,
+    };
+    let add = E::Matrix {
+        notes: vec![note.clone()],
+        erase: vec![],
+    };
+    assert_eq!(edit(&mut img, slot, add), Some(0));
+    let s = snapshot(&img, slot).unwrap();
+    let before = img.to_bytes();
+    for (invalid, erase) in [
+        (
+            MatrixNote {
+                index: Some(1),
+                ..note
+            },
+            vec![],
+        ),
+        (
+            MatrixNote {
+                index: Some(0),
+                length: None,
+                ..note
+            },
+            vec![],
+        ),
+        (
+            MatrixNote {
+                index: Some(0),
+                ..note
+            },
+            vec![0],
+        ),
+        (
+            MatrixNote {
+                index: Some(0),
+                copy_from: Some(0),
+                ..note
+            },
+            vec![],
+        ),
+        (
+            MatrixNote {
+                copy_from: Some(5),
+                ..note
+            },
+            vec![],
+        ),
+        (
+            MatrixNote {
+                file_tick: 0xffffe,
+                ..note
+            },
+            vec![],
+        ),
+        (
+            MatrixNote {
+                file_tick: -(T as i32) - 1,
+                ..note
+            },
+            vec![],
+        ),
+        (
+            MatrixNote {
+                length: Some(u32::MAX),
+                ..note
+            },
+            vec![],
+        ),
+        (
+            MatrixNote {
+                velocity: 0,
+                ..note
+            },
+            vec![],
+        ),
+        (note.clone(), vec![1]),
+        (note.clone(), vec![0, 0]),
+    ] {
+        let stroke = E::Matrix {
+            notes: vec![note.clone(), invalid],
+            erase,
+        };
+        assert!(apply(&mut img, slot, slot, &s.revision, stroke).is_err());
+        assert_eq!(img.to_bytes(), before);
+    }
+    edit(&mut img, slot, E::Undo);
+    assert!(img.track(slot).is_none());
 }

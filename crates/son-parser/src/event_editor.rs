@@ -2,7 +2,7 @@
 //! file ticks. Commands are validated before touching the document or Undo.
 use crate::edit::{track_events, with_optional_track, with_track_undo, EventInfo};
 use crate::image::{Event, SonImage, TrackBlock, TICK_ORIGIN};
-use crate::roll::{source, LAST_TICK};
+use crate::roll::{self, source, RollNote, LAST_TICK};
 use crate::score::{build_symbol, set_symbol_text, NewSymbol};
 use crate::tempo::{
     decode_relative_tempo_event, decode_tempo_event, encode_tempo_event, TempoEvent,
@@ -154,6 +154,10 @@ pub enum FastAction {
     )
 )]
 pub enum EventEdit {
+    Matrix {
+        notes: Vec<MatrixNote>,
+        erase: Vec<usize>,
+    },
     Fast {
         index: usize,
         field: Field,
@@ -186,6 +190,71 @@ pub enum EventEdit {
         indices: Vec<usize>,
     },
     Undo,
+}
+
+/// A note drawn in Matrix or changed in the graphic event list. Source
+/// references are always indices in the same pre-gesture snapshot.
+#[derive(Debug, Clone)]
+#[cfg_attr(
+    feature = "wasm",
+    derive(serde::Deserialize),
+    serde(rename_all = "camelCase")
+)]
+pub struct MatrixNote {
+    pub index: Option<usize>,
+    pub copy_from: Option<usize>,
+    pub file_tick: i32,
+    pub length: Option<u32>,
+    pub key: u8,
+    pub velocity: u8,
+    pub channel: u8,
+}
+
+fn matrix(t: &mut TrackBlock, notes: &[MatrixNote], erase: &[usize]) -> EditResult<Option<usize>> {
+    if notes.is_empty() && erase.is_empty() {
+        return Err("Select or draw a note.");
+    }
+    let links = partners(t);
+    let mut changes = Vec::with_capacity(notes.len());
+    for n in notes {
+        let start = position(n.file_tick.into())?;
+        let end = n
+            .length
+            .map(|length| position(i64::from(n.file_tick) + i64::from(length)))
+            .transpose()?;
+        let template = n.index.or(n.copy_from);
+        let off = template
+            .and_then(|i| links.get(i).copied().flatten())
+            .map(|i| &t.events[i]);
+        if end.is_none() && (template.is_none() || off.is_some()) {
+            return Err("A new or paired note must have a release.");
+        }
+        changes.push(RollNote {
+            event_index: n.index,
+            copy_from: n.copy_from,
+            start_file_tick: start,
+            end_file_tick: end,
+            key: n.key,
+            velocity: n.velocity,
+            channel: n.channel,
+            release_velocity: off.map_or(0, Event::data2),
+            via_note_on: off.is_none_or(|e| e.status() == 9),
+        });
+    }
+    let (_, updated) = roll::batch(t, &changes, roll::Mode::Matrix { erase })?;
+    if let Some(updated) = updated {
+        *t = updated;
+    }
+    if let Some(n) = changes.last() {
+        return Ok(t.events.iter().rposition(|ev| {
+            ev.is_note_on()
+                && ev.position() == n.start_file_tick
+                && ev.channel() == n.channel
+                && ev.data1() == n.key
+                && ev.data2() == n.velocity
+        }));
+    }
+    Ok(t.events.len().checked_sub(1).map(|last| erase[0].min(last)))
 }
 
 fn position(tick: i64) -> EditResult<u32> {
@@ -562,6 +631,7 @@ pub fn apply(
     }
     let mut t = data.into_owned();
     let selected = match edit {
+        EventEdit::Matrix { notes, erase } => matrix(&mut t, &notes, &erase)?,
         EventEdit::Fast {
             index,
             field,

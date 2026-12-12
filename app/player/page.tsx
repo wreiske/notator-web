@@ -294,6 +294,7 @@ function PlayerContent() {
     drumNames?: string[];
     name: string;
     snapshot: EventSnapshot;
+    matrix: boolean;
   } | null>(null);
   const [arrangeDialog, setArrangeDialog] = useState<{ selected: number } | null>(null);
   const [showSongSettings, setShowSongSettings] = useState(false);
@@ -1422,6 +1423,30 @@ function PlayerContent() {
     setArrangeDialog({ selected: Math.max(0, selected) });
   }, [currentArrangementIndex]);
 
+  const handleOpenEventList = useCallback(
+    (trackIndex: number, matrix = false) => {
+      const track = song?.tracks[trackIndex];
+      const doc = docRef.current;
+      if (!track || !doc) return;
+      const target = resolveTrackTarget(activePatternIndex, track.trackIndex);
+      try {
+        const snapshot = doc.eventSnapshot(target.pattern, target.track);
+        const name = track.name || `Track ${track.trackIndex + 1}`;
+        setEventList({
+          ...target,
+          matrix,
+          name: track.params.ghostOf ? `${name} · linked source` : name,
+          drumNames: doc.trackStaffStyle(target.pattern, target.track)?.drumStaff
+            ? doc.drumMap()?.names : undefined,
+          snapshot,
+        });
+      } catch (err) {
+        showNotice(err instanceof Error ? err.message : "Could not open the event list.");
+      }
+    },
+    [song, activePatternIndex, showNotice],
+  );
+
   // Global keyboard shortcuts (Notator transport + Undo + Save + QWERTY recording)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -1458,6 +1483,11 @@ function PlayerContent() {
 
       // Step Input handles its own keyboard while its panel is active.
       if (stepInputActive) return;
+      if (e.code === "KeyE" && !e.shiftKey && !editing && docRef.current && selectedTrackIndex >= 0) {
+        e.preventDefault();
+        handleOpenEventList(selectedTrackIndex);
+        return;
+      }
       if (e.code === "KeyK" && !e.shiftKey && !recordArmed && !punchActive && docRef.current) {
         e.preventDefault();
         openArrange();
@@ -1554,6 +1584,9 @@ function PlayerContent() {
     };
   }, [
     editor,
+    editing,
+    selectedTrackIndex,
+    handleOpenEventList,
     openTiming,
     openProcess,
     openArrange,
@@ -2229,29 +2262,6 @@ function PlayerContent() {
       });
     },
     [song, activePatternIndex, editDocument],
-  );
-
-  const handleOpenEventList = useCallback(
-    (trackIndex: number) => {
-      const track = song?.tracks[trackIndex];
-      const doc = docRef.current;
-      if (!track || !doc) return;
-      const target = resolveTrackTarget(activePatternIndex, track.trackIndex);
-      try {
-        const snapshot = doc.eventSnapshot(target.pattern, target.track);
-        const name = track.name || `Track ${track.trackIndex + 1}`;
-        setEventList({
-          ...target,
-          name: track.params.ghostOf ? `${name} · linked source` : name,
-          drumNames: doc.trackStaffStyle(target.pattern, target.track)?.drumStaff
-            ? doc.drumMap()?.names : undefined,
-          snapshot,
-        });
-      } catch (err) {
-        showNotice(err instanceof Error ? err.message : "Could not open the event list.");
-      }
-    },
-    [song, activePatternIndex, showNotice],
   );
 
   const editEvents = useCallback(
@@ -3082,6 +3092,7 @@ function PlayerContent() {
         onOpenScoreEditor={() => setShowScoreEditor(true)}
         onOpenPianoRoll={() => handleOpenEditor(selectedTrackIndex)}
         onOpenEventList={() => handleOpenEventList(selectedTrackIndex)}
+        onOpenMatrix={() => handleOpenEventList(selectedTrackIndex, true)}
         onOpenArrangement={() => openArrange()}
         onOpenSongSettings={() => setShowSongSettings(true)}
         onOpenProcessData={(tab) => openProcess(tab ?? "data")}
@@ -3768,6 +3779,8 @@ function PlayerContent() {
               eventMidiRef.current = send ? {pattern:eventList.pattern,track:eventList.track,send} : null;
             },
           } : undefined}
+          stepActive={stepInputActive}
+          initialMatrix={eventList.matrix}
           trackName={eventList.name}
           drumNames={eventList.drumNames}
           snapshot={eventList.snapshot}

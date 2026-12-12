@@ -10,6 +10,9 @@ import {
   type KeyboardEvent,
 } from "react";
 import { fastKey, fastSummary, fastSource } from "@/lib/notator/fast-events";
+import { EventBeam, type BeamPreview } from "./EventBeam";
+import { EventMatrix, type MatrixControl } from "./EventMatrix";
+import { attack, matrixSnap } from "@/lib/notator/event-graphics";
 import { FastEventBar } from "./FastEventBar";
 import {
   MidiEntry,
@@ -49,6 +52,8 @@ import { EventComposer, EventFields } from "./EventFields";
 
 interface EventListEditorProps {
   stepHost?: StepHost;
+  stepActive?: boolean;
+  initialMatrix?: boolean;
   midiIn?: MidiLearnHost;
   trackName: string;
   drumNames?: string[];
@@ -69,6 +74,8 @@ const select =
 
 export function EventListEditor({
   stepHost,
+  stepActive,
+  initialMatrix = false,
   midiIn,
   trackName,
   drumNames,
@@ -81,6 +88,13 @@ export function EventListEditor({
   onClose,
 }: EventListEditorProps) {
   const { events, fileTickScale: scale } = snapshot;
+  const [matrix, setMatrix] = useState(initialMatrix);
+  const [graphic, setGraphic] = useState(true);
+  const [releases, setReleases] = useState(false);
+  const [beam, setBeam] = useState<BeamPreview>();
+  const [grid, setGrid] = useState(16);
+  const snap = grid ? (768 * scale) / grid : 1;
+  const controls = useRef<MatrixControl>(null);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Filter>("All");
   const [channel, setChannel] = useState(-1);
@@ -116,8 +130,8 @@ export function EventListEditor({
         scale,
         signatures,
         drumNames,
-      ),
-    [events, filter, query, channel, scale, signatures, drumNames],
+      ).filter((e) => releases || !e.note || attack(e) || e.partner == null),
+    [events, filter, query, channel, scale, signatures, drumNames, releases],
   );
   const pages = Math.max(1, Math.ceil(shown.length / PAGE));
   const current = Math.min(page, pages - 1);
@@ -165,6 +179,7 @@ export function EventListEditor({
       setSelected(new Set());
       setFocus(index);
       const moved =
+        command.kind === "matrix" ||
         command.kind === "fast" ||
         command.kind === "shift" ||
         command.kind === "insert" ||
@@ -178,16 +193,27 @@ export function EventListEditor({
           scale,
           signatures,
           drumNames,
-        );
-        const pos = filtered.findIndex((e) => e.index === index);
-        if (pos < 0) {
-          clearFilters();
-          setFocus(index);
-        }
-        setPage(Math.floor((pos < 0 ? index : pos) / PAGE));
+        ).filter((e) => releases || !e.note || attack(e) || e.partner == null);
+        const target = next.events[index];
+        const destination =
+          !releases && target?.note && !attack(target) && target.partner != null
+            ? target.partner
+            : index;
+        const pos = filtered.findIndex((e) => e.index === destination);
+        if (pos < 0) clearFilters();
+        setFocus(destination);
+        const rowNumber =
+          pos >= 0
+            ? pos
+            : next.events
+                .slice(0, destination)
+                .filter(
+                  (e) => releases || !e.note || attack(e) || e.partner == null,
+                ).length;
+        setPage(Math.floor(rowNumber / PAGE));
         requestAnimationFrame(() => {
           const row = list.current?.querySelector<HTMLElement>(
-            `[data-event="${index}"]`,
+            `[data-event="${destination}"]`,
           );
           row?.scrollIntoView({ block: "nearest" });
           if (
@@ -244,17 +270,65 @@ export function EventListEditor({
     } else if (!info.fields[field] || !info.following) return;
     edit({ kind: "fast", field, index: focus, action });
   }
-  function shortcut(e: KeyboardEvent<HTMLDivElement>) {
+  function locate(index: number) {
+    const pos = shown.findIndex((e) => e.index === index);
+    if (pos < 0) return;
+    setReview(null);
+    setFocus(index);
+    setPage(Math.floor(pos / PAGE));
+    requestAnimationFrame(() =>
+      list.current
+        ?.querySelector('[data-event="' + index + '"]')
+        ?.scrollIntoView({ block: "nearest" }),
+    );
+  }
+  function shortcut(e: KeyboardEvent<HTMLDialogElement>) {
     if (
-      onHyper && e.code === "KeyJ" && !e.repeat && !e.defaultPrevented &&
-      !e.metaKey && !e.ctrlKey && !e.altKey && !e.nativeEvent.isComposing &&
-      e.target instanceof HTMLElement &&
-      !e.target.closest("input,select,textarea,[contenteditable]")
+      e.defaultPrevented ||
+      e.nativeEvent.isComposing ||
+      stepActive ||
+      !(e.target instanceof Element)
+    )
+      return;
+    if (
+      !e.target.closest("input,select,textarea,[contenteditable]") &&
+      !e.altKey
     ) {
+      const mod = e.metaKey || e.ctrlKey;
+      const single = !mod && !e.shiftKey && !e.repeat;
+      const up = e.code === "ArrowUp";
+      if (single && e.code === "KeyE") onClose();
+      else if (single && e.code === "KeyJ" && onHyper) onHyper();
+      else if (single && e.code === "KeyK" && !learn && !inserting)
+        setMatrix(!matrix);
+      else if (single && e.code === "KeyG") setGraphic(!graphic);
+      else if (!mod && e.code === "KeyZ" && controls.current)
+        controls.current.zoom(e.shiftKey ? 1 : -1);
+      else if (!mod && e.code === "KeyC" && controls.current)
+        controls.current.scroll(1, e.shiftKey);
+      else if (mod && e.code === "KeyZ" && !e.repeat) {
+        if (snapshot.canUndo) edit({ kind: "undo" });
+      } else if (mod && e.code === "Home" && shown.length)
+        locate(shown[e.shiftKey ? shown.length - 1 : 0].index);
+      else if (
+        !mod &&
+        (up || e.code === "ArrowDown") &&
+        shown.length &&
+        !learn
+      ) {
+        const currentRow = shown.findIndex((item) => item.index === focus);
+        const next =
+          currentRow === -1
+            ? current * PAGE
+            : currentRow + (up ? -1 : 1) * (e.shiftKey ? PAGE : 1);
+        locate(shown[Math.max(0, Math.min(shown.length - 1, next))].index);
+      } else return fastShortcut(e);
       e.preventDefault();
-      onHyper();
       return;
     }
+    fastShortcut(e);
+  }
+  function fastShortcut(e: KeyboardEvent<HTMLDialogElement>) {
     if (
       !fastVisible ||
       e.defaultPrevented ||
@@ -335,7 +409,8 @@ export function EventListEditor({
       onClose={onClose}
       title={`Events · ${trackName}`}
       subtitle={`${events.length.toLocaleString()} events · ${192 * scale} ticks per quarter`}
-      widthClass="w-[1000px]"
+      onKeyDown={shortcut}
+      widthClass={graphic || matrix ? "w-[1180px]" : "w-[1000px]"}
       bodyClassName="p-0 flex flex-col"
       id="event-list-dialog"
       closeButtonId="event-list-close"
@@ -474,7 +549,12 @@ export function EventListEditor({
               Undo / Redo
             </button>
             {onHyper && (
-              <button type="button" className={button} onClick={onHyper} aria-keyshortcuts="J">
+              <button
+                type="button"
+                className={button}
+                onClick={onHyper}
+                aria-keyshortcuts="J"
+              >
                 Hyper Edit · J
               </button>
             )}
@@ -492,7 +572,61 @@ export function EventListEditor({
         </>
       }
     >
-      <div className="flex flex-wrap items-center gap-2 border-b border-notator-border bg-notator-surface/60 px-3 py-2">
+      <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-notator-border bg-notator-surface/60 px-3 py-2">
+        <button
+          type="button"
+          data-dialog-focus
+          className={
+            button +
+            " aria-pressed:border-notator-cyan aria-pressed:text-notator-cyan"
+          }
+          onClick={() => setMatrix(!matrix)}
+          aria-pressed={matrix}
+          aria-keyshortcuts="K"
+          disabled={learn || inserting}
+        >
+          Matrix · K
+        </button>
+        <button
+          type="button"
+          className={
+            button +
+            " aria-pressed:border-notator-cyan aria-pressed:text-notator-cyan"
+          }
+          onClick={() => setGraphic(!graphic)}
+          aria-pressed={graphic}
+          aria-keyshortcuts="G"
+        >
+          Graphic · G
+        </button>
+        {(graphic || matrix) && (
+          <label className="flex items-center gap-1">
+            Snap
+            <select
+              className={select}
+              value={grid}
+              onChange={(e) => setGrid(Number(e.target.value))}
+            >
+              <option value={0}>Off</option>
+              {matrixSnap.map((n) => (
+                <option key={n} value={n}>
+                  1/{n}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        <label className="flex items-center gap-1">
+          <input
+            type="checkbox"
+            checked={releases}
+            onChange={(e) => {
+              setReleases(e.target.checked);
+              reset();
+            }}
+          />
+          Note offs
+        </label>
         <label className="relative min-w-32 flex-1">
           <Search
             size={13}
@@ -572,11 +706,10 @@ export function EventListEditor({
         )}
       </div>
       {!learn && !inserting && !selection.length && (
-        <div
-          onKeyDownCapture={shortcut}
-          className="flex h-11 shrink-0 items-center overflow-x-auto border-b border-notator-border bg-notator-panel px-3 text-[11px] whitespace-nowrap text-notator-text-muted"
-        >
-          {fastVisible && info ? (
+        <div className="flex h-11 shrink-0 items-center overflow-x-auto border-b border-notator-border bg-notator-panel px-3 text-[11px] whitespace-nowrap text-notator-text-muted">
+          {beam?.revision === snapshot.revision ? (
+            <span className="text-notator-cyan">{beam.title}</span>
+          ) : fastVisible && info ? (
             <FastEventBar
               source={fastEvent}
               summary={info}
@@ -672,12 +805,11 @@ export function EventListEditor({
         </div>
       )}
       <div
-        className="min-h-24 max-h-[58dvh] flex-1 overflow-auto overscroll-contain"
+        className={`min-h-28 flex-1 overflow-auto overscroll-contain ${matrix && !learn && !inserting ? "max-h-[32dvh]" : "max-h-[58dvh]"}`}
         ref={list}
-        onKeyDownCapture={shortcut}
       >
         <table
-          className="w-full min-w-[765px] text-left text-[11px] tabular-nums"
+          className={`w-full text-left text-[11px] tabular-nums ${graphic ? "min-w-[936px]" : "min-w-[765px]"}`}
           id="event-list-table"
         >
           <thead className="sticky top-0 z-10 bg-notator-surface text-[10px] text-notator-text-dim">
@@ -696,6 +828,9 @@ export function EventListEditor({
                   }
                 />
               </th>
+              {graphic && (
+                <th className="w-40 px-1 py-2 font-medium">Within bar</th>
+              )}
               {[
                 "Position",
                 "File tick",
@@ -717,9 +852,10 @@ export function EventListEditor({
               <tr
                 key={e.index}
                 data-event={e.index}
+                aria-current={focus === e.index ? "true" : undefined}
                 onFocusCapture={(event) => chooseCell(e, event.target)}
                 onPointerDown={(event) => chooseCell(e, event.target)}
-                className={`border-t border-notator-border/50 ${selected.has(e.index) ? "bg-notator-accent/10" : focus === e.index ? "bg-notator-cyan/5" : "hover:bg-notator-surface-hover"}`}
+                className={`scroll-mt-9 border-t border-notator-border/50 ${selected.has(e.index) ? "bg-notator-accent/10" : focus === e.index ? "bg-notator-cyan/5" : "hover:bg-notator-surface-hover"}`}
               >
                 <td className="px-2">
                   <input
@@ -730,6 +866,21 @@ export function EventListEditor({
                     onChange={(v) => toggle([e.index], v.target.checked)}
                   />
                 </td>
+                {graphic && (
+                  <td className="min-w-36 px-1">
+                    <EventBeam
+                      event={e}
+                      selected={focus === e.index}
+                      snapshot={snapshot}
+                      rows={rows}
+                      signatures={signatures}
+                      snap={snap}
+                      preview={beam}
+                      setPreview={setBeam}
+                      edit={edit}
+                    />
+                  </td>
+                )}
                 <td className="whitespace-nowrap px-2 text-notator-text-dim">
                   {eventPosition(e.fileTick, scale, signatures)}
                 </td>
@@ -821,7 +972,7 @@ export function EventListEditor({
             {!rows.length && (
               <tr>
                 <td
-                  colSpan={9}
+                  colSpan={graphic ? 10 : 9}
                   className="px-3 py-8 text-center text-notator-text-dim"
                 >
                   {events.length ? (
@@ -844,6 +995,24 @@ export function EventListEditor({
           </tbody>
         </table>
       </div>
+      {matrix && !learn && !inserting && (
+        <EventMatrix
+          ref={controls}
+          snapshot={snapshot}
+          shown={shown}
+          signatures={signatures}
+          focus={focus}
+          cursor={cursor}
+          snap={snap}
+          channel={channel}
+          drumNames={drumNames}
+          select={locate}
+          audition={
+            stepHost && !stepHost.blocked ? stepHost.audition : undefined
+          }
+          edit={edit}
+        />
+      )}
     </NativeDialog>
   );
 }

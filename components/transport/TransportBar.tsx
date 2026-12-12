@@ -128,6 +128,7 @@ interface TransportBarProps {
   onOpenScoreEditor?: () => void;
   onOpenPianoRoll?: () => void;
   onOpenEventList?: () => void;
+  onOpenMatrix?: () => void;
   onOpenArrangement?: () => void;
   onOpenSongSettings?: () => void;
   onRenamePattern?: () => void;
@@ -271,6 +272,7 @@ export function TransportBar({
   onOpenScoreEditor,
   onOpenPianoRoll,
   onOpenEventList,
+  onOpenMatrix,
   onOpenArrangement,
   onOpenSongSettings,
   onRenamePattern,
@@ -780,13 +782,19 @@ export function TransportBar({
             suffix: "S",
           },
           {
-            label: "Piano Roll / Matrix…",
+            label: "Piano Roll…",
             onClick: onOpenPianoRoll,
             disabled: !hasSong || !onOpenPianoRoll,
-            suffix: "E",
+          },
+          {
+            label: "Matrix Editor…",
+            onClick: onOpenMatrix,
+            disabled: !hasSong || !onOpenMatrix,
+            suffix: "E, K",
           },
           {
             label: "Event List…",
+            suffix: "E",
             onClick: onOpenEventList,
             disabled: !hasSong || !onOpenEventList,
           },
@@ -920,6 +928,7 @@ export function TransportBar({
       onOpenScoreEditor,
       onOpenPianoRoll,
       onOpenEventList,
+      onOpenMatrix,
       onOpenArrangement,
       onOpenSongSettings,
       onRenamePattern,
@@ -1281,11 +1290,22 @@ export function TransportBar({
                 type="button"
                 onClick={onOpenPianoRoll}
                 className="notator-btn hidden rounded border-notator-border bg-notator-bg px-2 py-0.5 text-[9px] text-notator-text-muted hover:border-notator-accent hover:text-notator-accent sm:inline"
-                title="Open Piano Roll / Matrix Editor"
-                id="toolbar-matrix-btn"
+                title="Open Piano Roll"
+                id="toolbar-piano-roll-btn"
               >
-                MATRIX
+                ROLL
               </button>
+              {onOpenMatrix && (
+                <button
+                  type="button"
+                  onClick={onOpenMatrix}
+                  className="notator-btn hidden rounded border-notator-border bg-notator-bg px-2 py-0.5 text-[9px] text-notator-text-muted hover:border-notator-accent hover:text-notator-accent lg:inline"
+                  title="Open Matrix with Event List (E, K)"
+                  id="toolbar-matrix-btn"
+                >
+                  MATRIX
+                </button>
+              )}
               <button
                 type="button"
                 onClick={onOpenNotepad}

@@ -72,20 +72,20 @@ pub(crate) fn revision(img: &SonImage, slot: u16, t: &TrackBlock) -> String {
     format!("{hash:016x}")
 }
 
-fn editable(t: &TrackBlock) -> impl Iterator<Item = Note> {
+fn editable(t: &TrackBlock, origin: u32) -> impl Iterator<Item = Note> {
     // Preserve lead-ins and damaged (backwards) pairs outside the edit set.
     t.notes()
         .into_iter()
-        .filter(|n| n.start >= TICK_ORIGIN && n.end.is_none_or(|end| end >= n.start))
+        .filter(move |n| n.start >= origin && n.end.is_none_or(|end| end >= n.start))
 }
 
-fn read_note(t: &TrackBlock, n: &Note) -> RollNote {
+fn read_note(t: &TrackBlock, n: &Note, origin: u32) -> RollNote {
     let off = n.off_index.map(|i| &t.events[i]);
     RollNote {
         event_index: Some(n.on_index),
         copy_from: None,
-        start_file_tick: n.start - TICK_ORIGIN,
-        end_file_tick: n.end.map(|end| end - TICK_ORIGIN),
+        start_file_tick: n.start - origin,
+        end_file_tick: n.end.map(|end| end - origin),
         key: n.key,
         velocity: n.velocity,
         channel: n.channel,
@@ -118,7 +118,9 @@ pub fn snapshot(img: &SonImage, slot: u16) -> Option<RollSnapshot> {
         file_tick_scale: img.ticks_per_quarter() / VIEW_TPQ,
         loop_file_ticks: file_loop_ticks(t),
         default_channel: effective_channel(t, index),
-        notes: editable(t).map(|n| read_note(t, &n)).collect(),
+        notes: editable(t, TICK_ORIGIN)
+            .map(|n| read_note(t, &n, TICK_ORIGIN))
+            .collect(),
     })
 }
 
@@ -139,7 +141,40 @@ pub fn apply(
     if src != expected_source || rev != expected_revision {
         return Err(STALE);
     }
-    let originals: HashMap<_, _> = editable(t).map(|n| (n.on_index, n)).collect();
+    let (summary, updated) = batch(t, notes, Mode::Roll)?;
+    let Some(updated) = updated else {
+        return Ok(summary);
+    };
+    if matches!(data, Cow::Owned(_)) {
+        crate::edit::with_optional_track(img, src, |img, slot| {
+            img.track_mut(slot)?.events = updated.events;
+            Some(())
+        })
+        .ok_or("Unable to create track.")?;
+    } else if *t != updated {
+        crate::functions::commit_track_unmarked(img, src, updated);
+    }
+    Ok(summary)
+}
+
+/// A full piano roll starts at bar 1. Matrix changes just the indicated
+/// events, including pickups. Its internal coordinates start at raw tick 0.
+pub(crate) enum Mode<'a> {
+    Roll,
+    Matrix { erase: &'a [usize] },
+}
+
+pub(crate) fn batch(
+    t: &TrackBlock,
+    notes: &[RollNote],
+    mode: Mode<'_>,
+) -> Result<(EditSummary, Option<TrackBlock>), &'static str> {
+    let origin = match mode {
+        Mode::Roll => TICK_ORIGIN,
+        Mode::Matrix { .. } => 0,
+    };
+    let last = TICK_ORIGIN + LAST_TICK - origin;
+    let originals: HashMap<_, _> = editable(t, origin).map(|n| (n.on_index, n)).collect();
     let mut used = HashSet::new();
     let mut summary = EditSummary {
         kept: 0,
@@ -161,9 +196,9 @@ pub fn apply(
         {
             return Err("Invalid note, channel or velocity.");
         }
-        if n.start_file_tick > LAST_TICK
+        if n.start_file_tick > last
             || n.end_file_tick
-                .is_some_and(|end| end < n.start_file_tick || end > LAST_TICK)
+                .is_some_and(|end| end < n.start_file_tick || end > last)
         {
             return Err("Note extends outside the song's time range.");
         }
@@ -172,7 +207,7 @@ pub fn apply(
                 return Err("Duplicate or ambiguous note reference.");
             }
             let old = originals.get(&index).ok_or(STALE)?;
-            if n == &read_note(t, old) {
+            if n == &read_note(t, old, origin) {
                 summary.kept += 1;
                 continue;
             }
@@ -186,7 +221,7 @@ pub fn apply(
             .or(n.copy_from)
             .map(|i| originals.get(&i).ok_or(STALE))
             .transpose()?;
-        let start = TICK_ORIGIN + n.start_file_tick;
+        let start = origin + n.start_file_tick;
         let moved = template.is_none_or(|old| old.start != start) || n.event_index.is_none();
         let old_off = template.and_then(|old| old.off_index);
         let new_pair = template.is_some_and(|old| {
@@ -201,7 +236,10 @@ pub fn apply(
                 modified.insert(i, None);
             }
             let ends_earlier = ev.is_note_off() && ev.position() > start;
-            additions.entry(ev.position()).or_default().push((ev, ends_earlier));
+            additions
+                .entry(ev.position())
+                .or_default()
+                .push((ev, ends_earlier));
         };
         let mut on = template
             .map(|old| t.events[old.on_index].clone())
@@ -215,7 +253,7 @@ pub fn apply(
         }
         stage(n.event_index, on);
         if let Some(end) = n.end_file_tick {
-            let end = TICK_ORIGIN + end;
+            let end = origin + end;
             let mut off = old_off
                 .map(|i| t.events[i].clone())
                 .unwrap_or_else(|| Event::new(9, n.key, end, 0, n.channel, 0x10));
@@ -232,15 +270,30 @@ pub fn apply(
             modified.insert(i, None);
         }
     }
-    for n in originals.values().filter(|n| !used.contains(&n.on_index)) {
+    let mut remove = |n: &Note| {
         summary.deleted += 1;
         modified.insert(n.on_index, None);
         if let Some(i) = n.off_index {
             modified.insert(i, None);
         }
+    };
+    match mode {
+        Mode::Roll => {
+            for n in originals.values().filter(|n| !used.contains(&n.on_index)) {
+                remove(n);
+            }
+        }
+        Mode::Matrix { erase } => {
+            for &index in erase {
+                if !used.insert(index) {
+                    return Err("A note cannot be changed and erased in the same stroke.");
+                }
+                remove(originals.get(&index).ok_or(STALE)?);
+            }
+        }
     }
     if summary.changed + summary.inserted + summary.deleted == 0 {
-        return Ok(summary);
+        return Ok((summary, None));
     }
 
     // Merge by position once per batch. Equal-time insertions use the editor's
@@ -267,14 +320,5 @@ pub fn apply(
         flush(&mut events, group);
     }
     updated.events = events;
-    if matches!(data, Cow::Owned(_)) {
-        crate::edit::with_optional_track(img, src, |img, slot| {
-            img.track_mut(slot)?.events = updated.events;
-            Some(())
-        })
-        .ok_or("Unable to create track.")?;
-    } else if *t != updated {
-        crate::functions::commit_track_unmarked(img, src, updated);
-    }
-    Ok(summary)
+    Ok((summary, Some(updated)))
 }

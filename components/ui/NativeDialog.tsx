@@ -1,7 +1,7 @@
 "use client";
 
 import { X } from "lucide-react";
-import { useId, useLayoutEffect, useRef, type ReactNode } from "react";
+import { useId, useLayoutEffect, useRef, type KeyboardEventHandler, type ReactNode } from "react";
 
 interface NativeDialogProps {
   open: boolean;
@@ -17,6 +17,7 @@ interface NativeDialogProps {
   id?: string;
   closeButtonId?: string;
   describedBy?: string;
+  onKeyDown?: KeyboardEventHandler<HTMLDialogElement>;
 }
 
 /**
@@ -37,6 +38,7 @@ export function NativeDialog({
   id,
   closeButtonId,
   describedBy,
+  onKeyDown,
 }: NativeDialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const pressedBackdrop = useRef(false);
@@ -69,6 +71,7 @@ export function NativeDialog({
       ref={ref}
       id={id}
       aria-labelledby={titleId}
+      onKeyDown={onKeyDown}
       aria-describedby={describedBy}
       className={`notator-native-dialog ${widthClass} flex flex-col`}
       onCancel={(e) => {

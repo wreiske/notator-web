@@ -473,7 +473,17 @@ export type EventField =
 export type MidiColumn = "both" | "data1" | "data2";
 export type FastAction = "next" | "all" | "delete" | "keep";
 export type FastField = "channel" | "data1" | "data2" | "length";
+export interface MatrixNote {
+  index?: number;
+  copyFrom?: number;
+  fileTick: number;
+  length?: number;
+  key: number;
+  velocity: number;
+  channel: number;
+}
 export type EventEdit =
+  | { kind: "matrix"; notes: MatrixNote[]; erase: number[] }
   | { kind: "fast"; index: number; field: FastField; action: FastAction }
   | { kind: "midiInput"; index: number; column: MidiColumn; bytes: number[] }
   | { kind: "insert"; fileTick: number; record: InsertRecord }

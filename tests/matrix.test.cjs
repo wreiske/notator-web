@@ -1,0 +1,139 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { createElement } = require("react");
+const { renderToStaticMarkup } = require("react-dom/server");
+const { openSonDocument } = require("../tools/oracle/midi-corpus.cjs");
+const {
+  cases,
+  source,
+  actual,
+  digest,
+} = require("../tools/oracle/matrix321.cjs");
+const expected = require("./fixtures/matrix321.json");
+const { EventListEditor } = require("../components/tracks/EventListEditor.tsx");
+const g = require("../lib/notator/event-graphics.ts");
+
+test("295 Atari Matrix and graphic gestures match every event byte", async () => {
+  assert.equal(Object.keys(cases).length, 295);
+  assert.deepEqual(Object.keys(expected), Object.keys(cases));
+  for (const [name, p] of Object.entries(cases)) {
+    const bytes = await actual(p);
+    assert.equal(digest(bytes), expected[name], name);
+  }
+});
+test("the event list and Matrix read the same three source notes with independent controls", async (t) => {
+  for (const hi of [false, true]) {
+    // The 144 default rows cover only 1,152 file ticks. The last note
+    // starts at 780 in normal files and at 1,560 in high resolution.
+    const shown = hi ? 2 : 3;
+    const d = await openSonDocument(await source({ hi, cc: true }));
+    t.after(() => d.close());
+    const snapshot = d.eventSnapshot(1, 0);
+    const ui = renderToStaticMarkup(
+      createElement(EventListEditor, {
+        initialMatrix: true,
+        trackName: "Test",
+        snapshot,
+        signatures: [],
+        cursor: 0,
+        onReload() {},
+        onApply() {},
+        onClose() {},
+      }),
+    );
+    assert.match(ui, /aria-label="Matrix editor"/);
+    assert.match(ui, /aria-label="Zoom in"/);
+    assert.match(ui, /aria-keyshortcuts="K"/);
+    assert.match(ui, /aria-keyshortcuts="G"/);
+    assert.equal((ui.match(/data-beam=/g) ?? []).length, 4);
+    assert.equal((ui.match(/data-note=/g) ?? []).length, shown);
+    assert.equal((ui.match(/data-gate=/g) ?? []).length, 3);
+    assert.equal((ui.match(/data-resize=/g) ?? []).length, shown);
+    assert(!ui.match(/NaN|Infinity/));
+    assert.equal(snapshot.events.length, 7);
+  }
+});
+test("at either file resolution, a pickup and changing meter keep precise boundaries in the vertical ruler", () => {
+  const sigs = [
+    { tick: 0, bar: 0, numerator: 4, denominator: 4, barTicks: 768 },
+    { tick: 768, bar: 1, numerator: 7, denominator: 8, barTicks: 672 },
+  ];
+  for (const scale of [1, 2]) {
+    assert.equal(g.barAt(sigs, scale, -1).start, -768 * scale);
+    const lines = g.matrixLines(sigs, scale, -100, 1600 * scale, 48 * scale);
+    assert.deepEqual(
+      lines.filter((l) => l.label).map((l) => [l.tick, l.label]),
+      [
+        [0, "1"],
+        [768 * scale, "2"],
+        [1440 * scale, "3"],
+      ],
+    );
+    assert.equal(
+      lines.filter(
+        (l) => l.beat && l.tick >= 768 * scale && l.tick < 1440 * scale,
+      ).length,
+      7,
+    );
+    assert.equal(g.barAt(sigs, scale, 1440 * scale - 1).bar, 2);
+    assert.equal(g.matrixPoint(60, -1, 0, 0, 768, 1).fileTick, -1);
+    assert.equal(
+      g.matrixPoint(60, -1, 12, 0, 768, 48 * scale).fileTick,
+      -48 * scale,
+    );
+    assert.equal(g.matrixPoint(66, 0, 490, 191, 768, 1).key, 127);
+  }
+});
+test("vertical and horizontal gestures preserve the untouched fields and a velocity cannot turn into a release", () => {
+  const src = {
+    index: 0,
+    fileTick: 1,
+    key: 42,
+    velocity: 17,
+    channel: 12,
+    length: 87,
+  };
+  assert.equal(g.matrixDrag(src, "time", 4, 8, 1).fileTick, 33);
+  assert.deepEqual(g.matrixDrag(src, "pitch", -500, 8, 1), { ...src, key: 0 });
+  assert.equal(g.matrixDrag(src, "velocity", 500, 8, 1).velocity, 1);
+  assert.equal(g.matrixDrag(src, "velocity", -500, 8, 1).velocity, 127);
+  assert.equal(g.matrixDrag(src, "length", -15, 8, 1).length, 0);
+  assert.equal(g.matrixDrag(src, "length", 10, 8, 1).length, 167);
+  const dots = [0, 48, 96].map((fileTick) => ({ key: 65, fileTick }));
+  assert.deepEqual(
+    g.paintNotes(dots, src).notes.map((n) => n.fileTick),
+    [96],
+  );
+  assert.deepEqual(
+    g.paintNotes(dots, src, undefined, true).notes.map((n) => n.fileTick),
+    [96],
+  );
+  assert.deepEqual(
+    g.paintNotes(dots.slice(0, 2), src, undefined, true).notes,
+    [],
+  );
+});
+test("one gesture can draw across a same-key release and survive a save, reopen and undo", async (t) => {
+  const doc = await openSonDocument(await source({}));
+  t.after(() => doc.close());
+  const before = doc.eventSnapshot(1, 0);
+  const edit = g.paintNotes(
+    [
+      { key: 64, fileTick: 205 },
+      { key: 64, fileTick: 277 },
+    ],
+    { length: 72, velocity: 120, channel: 0 },
+  );
+  const index = doc.applyEventEdit(1, 0, before, edit);
+  const after = doc.eventSnapshot(1, 0);
+  assert.equal(after.events[index].fileTick, 277);
+  assert.equal(after.events[index - 1].fileTick, 277);
+  assert(!g.attack(after.events[index - 1]));
+  assert.equal(after.events[index].partner, index + 1);
+  assert.equal(g.matrixSource(after.events, index + 1).index, index);
+  const reopened = await openSonDocument(doc.toBytes());
+  t.after(() => reopened.close());
+  assert.deepEqual(reopened.eventList(1, 0), after.events);
+  doc.applyEventEdit(1, 0, after, { kind: "undo" });
+  assert.deepEqual(doc.eventList(1, 0), before.events);
+});
