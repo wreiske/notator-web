@@ -319,6 +319,14 @@ export class SonDocument {
      */
     notepad(): any;
     /**
+     * A bounded clip of a running pattern, in file ticks.
+     */
+    openPatternTracks(pattern: number, from: number, length: number): any;
+    /**
+     * A bounded continuation of the final Arrange entry, in file ticks.
+     */
+    openRowTracks(from: number, length: number): any;
+    /**
      * Put the remembered track into a slot, replacing what is there.
      */
     pasteTrack(pattern: number, track: number): boolean;
@@ -876,6 +884,8 @@ export interface InitOutput {
     readonly sondocument_normalizeTrack: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
     readonly sondocument_noteAttributes: (a: number, b: number, c: number, d: number) => [number, number, number];
     readonly sondocument_notepad: (a: number) => [number, number, number];
+    readonly sondocument_openPatternTracks: (a: number, b: number, c: number, d: number) => [number, number, number];
+    readonly sondocument_openRowTracks: (a: number, b: number, c: number) => [number, number, number];
     readonly sondocument_pasteTrack: (a: number, b: number, c: number) => [number, number, number];
     readonly sondocument_patternTempoMap: (a: number, b: number) => [number, number, number];
     readonly sondocument_patternTracks: (a: number, b: number) => [number, number, number];

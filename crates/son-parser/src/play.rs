@@ -46,8 +46,13 @@ pub struct PlayTrack {
     pub file_ticks: Vec<u32>,
 }
 
+/// Records in the last 16 file ticks of a pickup can be read on wrap.
+pub(crate) const WRAP_KEEP: i32 = 16;
+
 mod schedule;
-pub use schedule::{pattern_tempo_map, pattern_tracks, row_tracks, tempo_map};
+pub use schedule::{
+    open_pattern_tracks, open_row_tracks, pattern_tempo_map, pattern_tracks, row_tracks, tempo_map,
+};
 
 /// Apply Arrange transpose matching `N:0x14b22` and `N:0x14ab6`:
 /// - `NoteOn` / `NoteOff`: skipped if bit `out_ch` is set in `off_mask` (`hdr 0x042 + 4*port`).

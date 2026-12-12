@@ -1,0 +1,418 @@
+// Offline differential test. The Atari writes to a file via midi321.py.
+// The browser scheduler runs against a virtual clock and memory-only MIDI outputs.
+// No song names, dumps, or notes are written to the console.
+const {
+  readFileSync,
+  existsSync,
+  writeFileSync,
+  mkdirSync,
+  mkdtempSync,
+  renameSync,
+} = require("node:fs");
+const { join, resolve } = require("node:path");
+const { createHash } = require("node:crypto");
+const { promisify } = require("node:util");
+const execFile = promisify(require("node:child_process").execFile);
+const assert = require("node:assert/strict");
+require("../../tests/register.cjs");
+const { wire } = require("./midi-reference.cjs");
+const { PlaybackEngine } = require("../../lib/playback/engine.ts");
+const { TempoClock } = require("../../lib/playback/tempo-clock.ts");
+const {
+  openSonDocument,
+  livePlaybackSource,
+} = require("../../lib/son-parser/wasm-adapter.ts");
+require("../../lib/son-parser-wasm/son_parser.js").initSync({
+  module: readFileSync(
+    join(__dirname, "../../lib/son-parser-wasm/son_parser_bg.wasm"),
+  ),
+});
+
+const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
+const readJson = (path) => JSON.parse(readFileSync(path, "utf8"));
+
+function sequence(song, doc) {
+  const arrange = song.arrangeMode && song.arrangement.length > 0;
+  const start = arrange ? song.startTick : 0;
+  const stop = arrange ? song.stopTick : null;
+  const last = arrange && song.arrangement.at(-1);
+  const end = last
+    ? last.tickPosition + last.lengthTicks
+    : Math.max(
+        song.totalTicks,
+        song.tracks32Mode
+          ? (song.patterns[song.activePatternIndex + 1]?.totalTicks ?? 0)
+          : 0,
+      );
+  const clock = new TempoClock(
+    arrange ? song.tempoMap : doc.patternTempoMap(song.activePatternIndex),
+    song.tempo,
+    song.ticksPerBeat,
+  );
+  return { start, stop, end, clock };
+}
+
+async function record(job, doc, song) {
+  const { start, end, clock } = sequence(song, doc);
+  const duration = clock.seconds(end) - clock.seconds(start);
+  const seconds = Math.max(18, Math.ceil(duration) + 13);
+  assert.ok(seconds <= 599, "This piece exceeds the 600-second recorder limit");
+  const flags = doc.notepad()?.autoOpen ? ["--dismiss"] : [];
+  for (const length of [seconds, seconds + 1]) {
+    const folder = join(mkdtempSync(join(job.work, ".capture-")), "recording");
+    await execFile(
+      "python3",
+      [
+        "-B",
+        join(__dirname, "midi321.py"),
+        job.src,
+        "--work",
+        folder,
+        "--seconds",
+        String(length),
+        ...flags,
+      ],
+      { timeout: 155000 },
+    );
+    const path = join(folder, "midi.txt");
+    try {
+      wire(path);
+    } catch (error) {
+      if (length > seconds || !error.message.includes("ended during"))
+        throw error;
+      console.warn(job.id, "ended mid-message, extending by one second");
+      continue;
+    }
+    writeFileSync(
+      join(folder, "capture.json"),
+      JSON.stringify({
+        sha256: job.sha256,
+        seconds: length,
+        wire: digest(readFileSync(path)),
+      }),
+    );
+    renameSync(folder, job.dest);
+    return;
+  }
+}
+
+async function openJob(job, fn) {
+  const bytes = readFileSync(job.src);
+  assert.equal(digest(bytes), job.sha256, "The input differs from check321.py");
+  const doc = await openSonDocument(bytes);
+  try {
+    const song = doc.songData();
+    assert.ok(
+      !song.transport.cycle,
+      "Disable cycling before capturing a linear reference",
+    );
+    return await fn(job, doc, song);
+  } finally {
+    doc.close();
+  }
+}
+
+async function main() {
+  const [input, output, action, ...ids] = process.argv.slice(2);
+  if (!input || !output || !["record", "compare"].includes(action))
+    throw Error(
+      "Usage: node tools/oracle/midi-corpus.cjs RESAVE-DIRECTORY CAPTURE-DIRECTORY record|compare [001 002 ...]",
+    );
+  const work = resolve(output);
+  const manifest = readJson(join(input, "manifest.json"));
+  const jobs = (ids.length ? ids : Object.keys(manifest).sort()).map((id) => {
+    assert.match(id, /^[0-9]{3}$/);
+    assert.match(manifest[id], /^[0-9a-f]{64}$/);
+    return {
+      id,
+      sha256: manifest[id],
+      work,
+      src: resolve(input, id + ".in.SON"),
+      dest: join(work, id),
+    };
+  });
+  assert.ok(jobs.length);
+  if (action === "record") {
+    mkdirSync(work, { recursive: true });
+    const queue = jobs.slice();
+    let failed = 0;
+    async function worker() {
+      while (queue.length) {
+        const job = queue.shift();
+        try {
+          if (existsSync(job.dest)) {
+            assert.equal(
+              readJson(join(job.dest, "capture.json")).sha256,
+              job.sha256,
+              "Choose a fresh capture folder",
+            );
+            continue;
+          }
+          await openJob(job, record);
+          console.log(job.id, "recorded");
+        } catch (e) {
+          console.error(job.id, e.message);
+          failed++;
+        }
+      }
+    }
+    await Promise.all([worker(), worker()]);
+    assert.equal(failed, 0, "Incomplete recordings");
+  } else {
+    await compare(jobs);
+  }
+}
+main().catch((e) => {
+  console.error(e.message);
+  process.exitCode = 1;
+});
+async function playback(doc, song, start, end) {
+  let time = 0,
+    late = 0,
+    step = 0;
+  const engine = new PlaybackEngine(),
+    synth = engine.getSynth(),
+    old = performance.now;
+  const actual = [],
+    immediate = [],
+    transport = [],
+    clocks = [],
+    spp = [];
+  const ctx = {
+    get currentTime() {
+      return 11 + time / 1000;
+    },
+  };
+  const sink = {
+    id: "A",
+    clear() {},
+    send(bytes, when) {
+      if (when === undefined) {
+        immediate.push(bytes);
+        return;
+      }
+      if (when + 0.00001 < time) late++;
+      actual.push({ time: when, bytes });
+    },
+  };
+  const spare = { id: "other", send() {}, clear() {} };
+  try {
+    performance.now = () => time;
+    for (const key of [
+      "init",
+      "panic",
+      "playClick",
+      "resetControllers",
+      "preloadForSong",
+    ])
+      synth[key] = () => {};
+    synth.getAudioContext = () => ctx;
+    engine.loadSong(
+      song,
+      livePlaybackSource(() => doc),
+    );
+    engine.setMidiOutput(sink, (port) => (port === 0 ? sink : spare));
+    engine.setLocateChaseProvider((tick, arr, pat) =>
+      doc.locateChase(tick, arr, pat, false),
+    );
+    engine.setEndingMode("untilStop");
+    engine.setMidiClockEnabled(!doc.songFlags().midiClockTxOff);
+    if (!song.transport.midiTiming?.clockPort)
+      engine.setMidiClockTransport({
+        sendSpp: (b) => spp.push(b),
+        sendRealtime: (b, ts) =>
+          b === 248 ? clocks.push(ts) : transport.push(b),
+      });
+    immediate.length = 0;
+    await engine.start();
+    assert.equal(engine.getState(), "playing");
+    const clock = engine.clock;
+    const zero = clock.seconds(start);
+    const finish = (clock.seconds(end) - zero) * 1000;
+    while (engine.getState() === "playing" && time < finish + 200) {
+      clearTimeout(engine.schedulerTimer);
+      time += [20, 23, 106, 38, 131, 31, 80, 44, 94][step++ % 9];
+      engine.scheduleLoop();
+    }
+    const scale = song.fileTickScale || 1;
+    for (const m of actual) {
+      const pos = clock.tick(zero + m.time / 1000) * scale;
+      m.tick = Math.round(pos) / scale;
+      assert.ok(
+        Math.abs(Math.round(pos) - pos) < 0.0001,
+        "Off-grid scheduling",
+      );
+    }
+    actual.sort((a, b) => a.time - b.time);
+    let closed = engine.getState() === "stopped";
+    return {
+      messages: actual.filter(
+        (m) => m.tick < end || (closed && m.tick === end),
+      ),
+      clocks: clocks.filter(
+        (t) => t < finish - 0.0001 || (closed && Math.abs(t - finish) < 0.0001),
+      ),
+      immediate: immediate.slice(),
+      transport: transport.slice(),
+      spp,
+      late,
+      closed,
+    };
+  } finally {
+    engine.destroy();
+    performance.now = old;
+  }
+}
+
+function summarize(times) {
+  times.sort((a, b) => a - b);
+  const value = (f) =>
+    Number((times[Math.floor((times.length - 1) * f)] ?? 0).toFixed(3));
+  return {
+    samples: times.length,
+    median: value(0.5),
+    p99: value(0.99),
+    max: value(1),
+  };
+}
+
+async function compare(jobs) {
+  const results = {
+    runs: 0,
+    stops: 0,
+    messages: 0,
+    noteOns: 0,
+    dumps: 0,
+    dumpBytes: 0,
+    clockPulses: 0,
+    zeroPositionBeforeStart: 0,
+  };
+  const relative = [],
+    absolute = [],
+    setup = [],
+    clockless = [],
+    durations = [];
+  const combined = createHash("sha256");
+  for (const job of jobs) {
+    try {
+      await openJob(job, async ({ dest, sha256 }, doc, song) => {
+        const meta = readJson(join(dest, "capture.json")),
+          path = join(dest, "midi.txt");
+        assert.equal(meta.sha256, sha256, "Different source song");
+        assert.equal(digest(readFileSync(path)), meta.wire, "Damaged capture");
+        const original = wire(path);
+        const { messages, clocks, transport } = original;
+        const { start, stop, clock } = sequence(song, doc);
+        // Compare open rows/patterns until the end of the recorded pulse train.
+        // For a clock routed off Port A, use the requested capture duration.
+        const end =
+          stop ??
+          (clocks.length
+            ? start + clocks.length * 8
+            : Math.floor(clock.tick(clock.seconds(start) + meta.seconds)) + 1);
+        const browser = await playback(doc, song, start, end);
+        assert.equal(browser.late, 0, "Past-due timestamp");
+        assert.equal(browser.closed, stop != null, "Stop marker");
+        assert.deepEqual(browser.transport, transport, "Start/Continue/Stop");
+        assert.equal(browser.clocks.length, clocks.length, "F8 count");
+        const spp = [];
+        if (messages[0]?.bytes[0] === 242) {
+          const [, lo, hi] = messages.shift().bytes;
+          const value = lo + (hi << 7);
+          // 3.21 can emit an extra zero SPP just before FA depending on
+          // when the key press reaches the emulator. Count it separately.
+          if (!value && transport[0] === 250 && !browser.spp.length)
+            results.zeroPositionBeforeStart++;
+          else spp.push(value);
+        }
+        assert.deepEqual(browser.spp, spp, "Song position");
+        if (browser.closed) {
+          results.stops++;
+          const panic = messages.splice(-16).map((m) => m.bytes);
+          assert.deepEqual(
+            panic,
+            Array.from({ length: 16 }, (_, i) => [176 + i, 123, 0]),
+            "Terminal All Notes Off",
+          );
+          assert.deepEqual(
+            browser.immediate.filter((b) => b[1] === 123).slice(-16),
+            panic,
+          );
+        }
+        // Live Stop/seek/unload also clear sustain to protect real hardware.
+        for (const [s, c, v] of browser.immediate)
+          assert.ok(
+            (s & 240) === 176 && [64, 123].includes(c) && v === 0,
+            "Unexpected immediate send",
+          );
+        assert.equal(
+          browser.messages.length,
+          messages.length,
+          "Scheduled message count",
+        );
+        const baseline =
+          clocks[0] ?? messages[0]?.time - browser.messages[0]?.time;
+        const hash = createHash("sha256");
+        for (const [i, m] of messages.entries()) {
+          const actual = browser.messages[i];
+          assert.ok(
+            m.bytes.length === actual.bytes.length &&
+              m.bytes.every((v, k) => v === actual.bytes[k]),
+            "Different message at index " + i + " (tick " + actual.tick + ")",
+          );
+          hash.update(Buffer.from(m.bytes));
+          if (m.bytes[0] >> 4 === 9 && m.bytes[2]) results.noteOns++;
+          const dump = m.bytes[0] === 240;
+          if (dump) {
+            results.dumps++;
+            results.dumpBytes += m.bytes.length;
+          }
+          // A multi-KiB dump occupies a serial link and can hold up F8.
+          // Keep every measurement, but report dump starts separately.
+          const deviation = Math.abs(m.time - baseline - actual.time);
+          absolute.push(deviation);
+          if (!clocks.length) {
+            clockless.push(deviation);
+            continue;
+          }
+          const beat = (actual.tick - start) / 8,
+            j = Math.floor(beat);
+          assert.ok(j >= 0 && j < clocks.length, "Missing F8 position");
+          const pulse =
+            clocks[j] + (beat - j) * ((clocks[j + 1] ?? clocks[j]) - clocks[j]);
+          (dump ? setup : relative).push(Math.abs(m.time - pulse));
+        }
+        if (clocks.length > 1)
+          durations.push(
+            Math.abs(
+              clocks.at(-1) -
+                clocks[0] -
+                (browser.clocks.at(-1) - browser.clocks[0]),
+            ),
+          );
+        results.runs++;
+        results.messages += messages.length;
+        results.clockPulses += clocks.length;
+        combined.update(hash.digest());
+      });
+    } catch (e) {
+      console.error(job.id, e.message);
+      process.exitCode = 1;
+    }
+  }
+  console.log(
+    JSON.stringify(
+      {
+        ...results,
+        sequence: combined.digest("hex"),
+        clockRelativeMs: summarize(relative),
+        dumpStartVsClockMs: summarize(setup),
+        firstToLastPulseMs: summarize(durations),
+        alignedWireMs: summarize(absolute),
+        withoutClockMs: summarize(clockless),
+      },
+      null,
+      2,
+    ),
+  );
+}

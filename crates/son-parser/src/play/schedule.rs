@@ -3,7 +3,7 @@
 use super::{transposed, PlayTrack};
 use crate::types::*;
 
-const WRAP_KEEP: i64 = 16;
+const WRAP_KEEP: i64 = super::WRAP_KEEP as i64;
 
 #[derive(Clone, Copy)]
 struct Window {
@@ -39,7 +39,11 @@ impl Window {
             emit(first);
         }
         let base = tick.max(0) - self.offset(track);
-        let mut n = ((-prior - base + len - 1) / len).max(i64::from(tick < 0));
+        // Only the last occurrence before the window can affect the
+        // initial mute state. Do not walk every pass since playback began.
+        let mut n = ((-prior - base + len - 1) / len)
+            .max((-1 - base).div_euclid(len))
+            .max(i64::from(tick < 0));
         while base + n * len < self.len {
             emit(base + n * len);
             n += 1;
@@ -115,8 +119,10 @@ struct Voice<'a> {
 
 impl Voice<'_> {
     fn release(&mut self, t: i64) {
-        // N:14cb6..14ce4 scans the pitch bitset from the top down.
-        self.held.sort_unstable();
+        // N:14db8 rotates each channel by 16 before marking the
+        // bitset. N:14cb6..14ce4 scans it from the top down. Preserve
+        // both releases if two channels alias the same ST bit.
+        self.held.sort_by_key(|&(key, ch)| (key as u16 + (ch as u16) * 16) & 127);
         for (note, ch) in self.held.drain(..).rev() {
             let off = NoteOffEvent {
                 tick: 0,
@@ -182,7 +188,10 @@ impl Voice<'_> {
         let limit = w.len + i64::from(w.final_pass);
         let lp = pos.loop_len as i64;
         let offset = w.offset(track);
-        let mut cycle = if lp > 0 { offset.max(0) / lp } else { 0 };
+        let edge = pos.loop_edge as i64;
+        // When the flag falls on a window boundary, its releases belong
+        // to the new window, interleaved with the other tracks there.
+        let mut cycle = if lp > 0 { (offset - (edge - lp) - 1).max(0) / lp } else { 0 };
         loop {
             let base = cycle * lp - offset;
             let earliest = if cycle == 0 {
@@ -193,7 +202,7 @@ impl Voice<'_> {
             if base + earliest >= limit {
                 break;
             }
-            let wraps = lp > 0 && base + lp <= w.len;
+            let wraps = lp > 0 && (base + edge < w.len || (!w.continues && base + edge == w.len));
             let from = if wraps || !w.continues || !self.changes.is_empty() {
                 -w.prior
             } else {
@@ -202,21 +211,22 @@ impl Voice<'_> {
             for (idx, &tick) in pos.lead_in.iter().enumerate() {
                 let t = if cycle == 0 {
                     base + tick as i64
-                } else if tick as i64 >= -WRAP_KEEP {
-                    base
                 } else {
-                    continue;
+                    let repeat = pos.repeated_lead[idx];
+                    if repeat < 0 {
+                        continue;
+                    }
+                    base + repeat as i64
                 };
                 if (from..limit).contains(&t) {
                     self.event(&track.lead_in[idx], track.lead_in_channels[idx], t);
                 }
             }
-            let first = pos
-                .main
-                .partition_point(|&tick| (tick as i64) + base < from);
-            for (idx, &tick) in pos.main.iter().enumerate().skip(first) {
+            let ticks = if cycle == 0 { &pos.main } else { &pos.repeated };
+            let first = ticks.partition_point(|&tick| (tick as i64) + base < from);
+            for (idx, &tick) in ticks.iter().enumerate().skip(first) {
                 let t = base + tick as i64;
-                if t >= limit || (lp > 0 && tick as i64 >= lp) {
+                if t >= limit || (lp > 0 && tick as i64 >= edge) {
                     break;
                 }
                 self.event(&track.played[idx], track.played_channels[idx], t);
@@ -225,8 +235,8 @@ impl Voice<'_> {
                 break;
             }
             if wraps {
-                self.advance(base + lp);
-                self.release(base + lp);
+                self.advance(base + edge);
+                self.release(base + edge);
             }
             cycle += 1;
         }
@@ -396,6 +406,57 @@ pub fn row_tracks(song: &SongData, row: usize) -> Vec<PlayTrack> {
     let mut out = Vec::new();
     row_banks(song, row, |b| b.play(&mut out));
     out
+}
+
+/// A bounded window into the final row when no P_PATT 0 follows it.
+/// Input and output are relative to the row start and the window start,
+/// respectively, in file ticks. No implicit release at the window boundary.
+pub fn open_row_tracks(
+    song: &SongData,
+    from_file_tick: u32,
+    file_count: u32,
+) -> Result<Vec<PlayTrack>, &'static str> {
+    if song.stop_file_tick.is_some() || song.arrangement.is_empty() {
+        return Err("This arrangement has no open final row.");
+    }
+    window_tracks(song, None, from_file_tick, file_count)
+}
+
+/// In ARRANGE --, one-shot tracks do not restart when a shorter loop wraps.
+pub fn open_pattern_tracks(
+    song: &SongData,
+    pattern: usize,
+    from_file_tick: u32,
+    file_count: u32,
+) -> Result<Vec<PlayTrack>, &'static str> {
+    if pattern == 0 || pattern >= song.patterns.len() {
+        return Err("Invalid pattern number.");
+    }
+    window_tracks(song, Some(pattern), from_file_tick, file_count)
+}
+
+fn window_tracks(
+    song: &SongData,
+    pattern: Option<usize>,
+    from: u32,
+    count: u32,
+) -> Result<Vec<PlayTrack>, &'static str> {
+    if !(1..=6144).contains(&count) || from > i32::MAX as u32 - 0x20_0000 {
+        return Err("Invalid playback window.");
+    }
+    let mut out = Vec::new();
+    let play = |mut bank: Bank<'_>| {
+        bank.w.offset += from as i64;
+        bank.w.prior += from as i64;
+        bank.w.len = count as i64;
+        bank.w.continues = true;
+        bank.play(&mut out);
+    };
+    match pattern {
+        Some(index) => pattern_banks(song, index, play),
+        None => row_banks(song, song.arrangement.len() - 1, play),
+    }
+    Ok(out)
 }
 
 /// Keep muted tracks in the pattern view so UI indices remain stable.

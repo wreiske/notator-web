@@ -92,6 +92,8 @@ function loadWasm(): Promise<WasmModule> {
 
 /** An open .SON file. Patterns are addressed by number (0-99), tracks 0-15. */
 export interface SonDocument extends PlaySource {
+  openRowTracks(fromFileTick: number, fileCount: number): PlayTrack[];
+  openPatternTracks(pattern: number, fromFileTick: number, fileCount: number): PlayTrack[];
   /** Current contents as app-facing song data. */
   songData(): SongData;
   /** Serialise to .SON file bytes. */
@@ -613,6 +615,8 @@ export function livePlaybackSource(current: () => SonDocument | null): Required<
   return {
     mixerBytes: (event, muted, level) => current()?.mixerBytes?.(event, muted, level) ?? null,
     rowTracks: row => current()?.rowTracks(row) ?? [],
+    openRowTracks: (from, count) => current()?.openRowTracks(from, count) ?? [],
+    openPatternTracks: (pattern, from, count) => current()?.openPatternTracks(pattern, from, count) ?? [],
     patternTracks: pattern => current()?.patternTracks(pattern) ?? [],
     patternTempoMap: pattern => current()?.patternTempoMap(pattern) ?? [],
   };
@@ -654,6 +658,8 @@ function wrapDoc(doc: InstanceType<WasmModule["SonDocument"]>, mod: WasmModule):
       return { kept, changed, deleted, inserted };
     },
     rowTracks: (row) => playTracks(doc.rowTracks(row) as PlayTrack[], scale),
+    openRowTracks: (from, count) => playTracks(doc.openRowTracks(from, count) as PlayTrack[], scale),
+    openPatternTracks: (pattern, from, count) => playTracks(doc.openPatternTracks(pattern, from, count) as PlayTrack[], scale),
     patternTracks: (pattern) => playTracks(doc.patternTracks(pattern) as PlayTrack[], scale),
     patternTempoMap: (pattern) => doc.patternTempoMap(pattern) as TempoChange[],
     renamePattern: (pattern, name) => doc.renamePattern(pattern, name),

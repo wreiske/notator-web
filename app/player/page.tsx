@@ -89,6 +89,7 @@ import type {
 import {
   PlaybackEngine,
   type PlaybackState,
+  type EndingMode,
   type RecordMode,
   type SyncMode,
 } from "@/lib/playback/engine";
@@ -247,6 +248,7 @@ function PlayerContent() {
     if (track) setPreferredTrackSlot(track.trackIndex);
   }, [song?.tracks]);
   const [loopEnabled, setLoopEnabled] = useState(false);
+  const [endingMode, setEndingMode] = useState<EndingMode>("auto");
   const [showTimeline, setShowTimeline] = useState(true);
 
   // Locator state (song-absolute in Arrange mode, pattern-relative in Pattern mode)
@@ -650,9 +652,9 @@ function PlayerContent() {
       setArrangeMode(initialArrange);
 
       const t = data.transport;
-      const fileLoop =
-        data.headerConfig.loopEnabled || (!initialArrange && !t?.cycle);
-      setLoopEnabled(fileLoop);
+      // CYCLE and track loops are independent of whole-song repeat.
+      setLoopEnabled(false);
+      setEndingMode("auto");
       setCycleEnabled(!!t?.cycle);
       setAutodropEnabled(!!t?.autodrop);
       setClickEnabled(!!t?.playClick);
@@ -667,11 +669,15 @@ function PlayerContent() {
       if (engineRef.current) {
         engineRef.current.loadSong(data, livePlaybackSource(() => docRef.current));
         engineRef.current.setTempo(data.tempo);
-        engineRef.current.setLoop(fileLoop);
+        engineRef.current.setLoop(false);
         engineRef.current.setClickEnabled(!!t?.playClick);
       }
       previous?.close();
 
+      if (!initialArrange && !initialTracks.length) {
+        const first = data.patterns.find(p => p.index > 1 && p.tracks.length);
+        if (first) showNotice(`Pattern 1 is empty. Select Pattern ${first.index} to hear the first tracks.`);
+      }
       if (data.warnings.length > 0) {
         setError(data.warnings.join(" "));
       }
@@ -1044,6 +1050,17 @@ function PlayerContent() {
     }
     engineRef.current?.setArrangeMode(next);
   }, [arrangeMode, captureEdit]);
+
+  const handleCycleEnding = useCallback(() => {
+    const next = endingMode === "auto" ? "untilStop" : endingMode === "untilStop" ? "finite" : "auto";
+    setEndingMode(next);
+    engineRef.current?.setEndingMode(next);
+    showNotice({
+      auto: "Follow track loops until you press Stop.",
+      untilStop: "Keep the clock running until you press Stop.",
+      finite: "Stop after one pass, including the final track loops.",
+    }[next]);
+  }, [endingMode, showNotice]);
 
   const handleToggleLoop = useCallback(() => {
     const next = !loopEnabled;
@@ -1806,6 +1823,10 @@ function PlayerContent() {
     if (!engine || !song || !track) return;
     if (engine.isRecordingActive() || stepInputActive) {
       showNotice("Finish recording or step input before editing the track.");
+      return;
+    }
+    if (track.recovered) {
+      showNotice("This track has a damaged ending. The intact part can play, and the original bytes are preserved.");
       return;
     }
     const target = pianoRollTarget(
@@ -2820,6 +2841,9 @@ function PlayerContent() {
         smpteFps={smpteFps}
         arrangeMode={arrangeMode}
         loopEnabled={loopEnabled}
+        endingMode={(arrangeMode && song.arrangement.length ? song.stopTick == null : patternLengthOverride == null)
+          ? endingMode : undefined}
+        onCycleEnding={handleCycleEnding}
         cycleEnabled={cycleEnabled}
         autodropEnabled={autodropEnabled}
         clickEnabled={clickEnabled}

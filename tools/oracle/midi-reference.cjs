@@ -13,8 +13,9 @@ const samples = {
   DRUMMAP: "drum",
 };
 
-function capture(folder, name) {
-  const input = readFileSync(join(folder, name === "probe" ? "probe" : samples[name], "midi.txt"), "utf8");
+function wire(path) {
+  const input = readFileSync(path, "utf8");
+  const transport = [];
   const messages = [],
     clocks = [];
   let status = 0,
@@ -26,6 +27,7 @@ function capture(folder, name) {
     const byte = parseInt(hex, 16);
     const time = (+scanline * 224000) / 8021247;
     if (byte === 0xf8) clocks.push(time);
+    if ([0xfa, 0xfb, 0xfc].includes(byte)) transport.push(byte);
     if (byte >= 0xf8) continue; // Interleaved real-time, including Clock and Active Sensing.
     if (byte >= 0x80) {
       if (byte === 0xf7 && status === 0xf0) {
@@ -56,7 +58,13 @@ function capture(folder, name) {
       if (status >= 0xf0) status = 0;
     }
   }
-  assert.equal(data.length, 0);
+  assert.equal(data.length, 0, "Capture ended during a MIDI message");
+  assert.notEqual(status, 0xf0, "Capture ended during a dump");
+  return { messages, clocks, transport };
+}
+
+function capture(folder, name) {
+  const { messages, clocks } = wire(join(folder, name === "probe" ? "probe" : samples[name], "midi.txt"));
   if (name === "DRUMMAP") {
     // This tutorial has MIDI Click on and no stop marker. The ST keeps
     // ticking even after the last musical event. Separate only that click.
@@ -106,6 +114,7 @@ function fingerprint(messages) {
     messages: messages.length,
     sha256: hash(bytes),
     perKey: hash(notes),
+    sequence: hash(messages.map((m) => key(m.bytes)).join("\n")),
   };
 }
 
@@ -161,4 +170,4 @@ if (require.main === module) {
   );
   process.stdout.write(JSON.stringify(result, null, 2) + "\n");
 }
-module.exports = { capture, fingerprint, timing };
+module.exports = { capture, fingerprint, timing, wire };

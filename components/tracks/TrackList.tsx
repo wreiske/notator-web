@@ -397,11 +397,12 @@ const TrackGrid = memo(function TrackGrid({
               const instName =
                 instrumentNames[track.channel % 16]?.trim() || "";
               const displayName = track.name || `Track ${trackNum}`;
+              const readOnly = track.recovered ? "Recovered track · Playback only" : undefined;
 
               return (
                 <tr
                   key={`slot-${slotIndex}`}
-                  draggable={!isRenaming && !!onDropTrackSlot}
+                  draggable={!isRenaming && !readOnly && !!onDropTrackSlot}
                   aria-current={isSelected ? "true" : undefined}
                   onDragStart={(e) => {
                     setDraggingSlot(slotIndex);
@@ -417,7 +418,7 @@ const TrackGrid = memo(function TrackGrid({
                   onDragLeave={() => {
                     if (dropTargetSlot === slotIndex) setDropTargetSlot(null);
                   }}
-                  onDrop={(e) => handleDropOnSlot(e, slotIndex, track)}
+                  onDrop={(e) => readOnly ? e.preventDefault() : handleDropOnSlot(e, slotIndex, track)}
                   onDragEnd={() => {
                     setDraggingSlot(null);
                     setDropTargetSlot(null);
@@ -426,7 +427,7 @@ const TrackGrid = memo(function TrackGrid({
                   onContextMenu={(e) => {
                     e.preventDefault();
                     onSelectTrack(arrayIndex);
-                    onTrackContextMenu?.(arrayIndex, e.clientX, e.clientY);
+                    if (!readOnly) onTrackContextMenu?.(arrayIndex, e.clientX, e.clientY);
                   }}
                   onDoubleClick={(e) => {
                     if (!(e.target as HTMLElement).closest("button, input")) onTrackDoubleClick?.(arrayIndex);
@@ -448,7 +449,7 @@ const TrackGrid = memo(function TrackGrid({
                       type="button"
                       aria-label={`Select track ${trackNum}, ${displayName}`}
                       aria-pressed={isSelected}
-                      title={`Select track ${trackNum} · Double-click to edit`}
+                      title={readOnly ?? `Select track ${trackNum} · Double-click to edit`}
                       onDoubleClick={() => onTrackDoubleClick?.(arrayIndex)}
                       className="min-h-6 w-full hover:underline"
                     >
@@ -500,19 +501,24 @@ const TrackGrid = memo(function TrackGrid({
                       <div className="flex items-center gap-1 min-w-0">
                         <button
                           type="button"
-                          aria-label={onRenameTrack ? `Rename track ${trackNum}, ${displayName}` : undefined}
+                          aria-label={readOnly ?? (onRenameTrack ? `Rename track ${trackNum}, ${displayName}` : undefined)}
                           className="min-h-6 cursor-text truncate hover:underline"
                           onClick={(e) => {
                             e.stopPropagation();
                             onSelectTrack(arrayIndex);
-                            if (onRenameTrack) {
+                            if (onRenameTrack && !readOnly) {
                               startRename(arrayIndex, track.name || "");
                             }
                           }}
-                          title="Click name to rename (max 8 chars)"
+                          title={readOnly ?? "Click name to rename (max 8 chars)"}
                         >
                           {displayName}
                         </button>
+                        {readOnly && (
+                          <span className="rounded border border-current px-1 text-[9px]" title={readOnly}>
+                            Recovered
+                          </span>
+                        )}
                         {track.params.ghostOf !== 0 && (
                           <span
                             className={isSelected ? "rounded bg-white/20 px-1 text-[8px]" : "rounded bg-notator-cyan/20 px-1 text-[8px] text-notator-cyan"}

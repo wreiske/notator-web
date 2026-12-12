@@ -292,6 +292,37 @@ impl TrackBlock {
         }
     }
 
+    /// Playback-only salvage for an occupied pattern slot whose end mark
+    /// was lost. Stop at the first questionable record and never cross the
+    /// next slot. No recovered byte may become a SysEx or a device command.
+    /// The authoritative image keeps the exact opaque block.
+    pub(crate) fn channel_prefix(raw: &[u8]) -> Option<Self> {
+        let size = *raw.get(2)? as usize;
+        if !matches!(size, LEGACY_TRACK_HEADER_LEN | TRACK_HEADER_LEN) || raw.len() < size {
+            return None;
+        }
+        let mut header = [0; TRACK_HEADER_LEN];
+        header[LEGACY_TRACK_HEADER_LEN..].copy_from_slice(&LEGACY_DISPLAY);
+        header[..size].copy_from_slice(&raw[..size]);
+        if header[3] >> 5 > 5 || header[3] & 31 > 16 || header[20..22] != [0, 0] {
+            return None;
+        }
+        let mut track = Self::empty(header);
+        let mut prev = 0;
+        for record in raw[size..].chunks_exact(RECORD_LEN) {
+            if is_extension(record) || is_end_mark(record) {
+                break;
+            }
+            let event = Event { lead: record.try_into().ok()?, ext: Vec::new() };
+            if !(8..=14).contains(&event.status()) || event.position() < prev {
+                break;
+            }
+            prev = event.position();
+            track.events.push(event);
+        }
+        (!track.events.is_empty()).then_some(track)
+    }
+
     // Preserve a short header until an edit actually needs the new fields.
     // The pointer table and the writer must use the same length.
     fn encoded_header_len(&self) -> usize {

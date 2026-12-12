@@ -75,7 +75,7 @@ fn loop_closes_on_the_boundary_and_lead_in_plays_only_once_per_wrap() {
             (12, 3, "on"),
             (24, 8, "off"),
             (192, 3, "off"),
-            (192, 3, "pc"),
+            (193, 3, "pc"),
             (204, 3, "on"),
             (216, 8, "off"),
             (384, 3, "off"),
@@ -371,4 +371,165 @@ fn an_odd_arrange_split_preserves_half_ticks_and_an_unreplaced_chain_gets_its_la
     let tr = row_tracks(&song, 1).remove(0);
     assert_eq!(tr.file_ticks, [2, 2]);
     assert!(matches!(tr.events.as_slice(), [TrackEvent::NoteOn(_), TrackEvent::NoteOff(_)]));
+}
+
+#[test]
+fn a_damaged_slot_can_sound_its_channel_prefix_but_cannot_invent_setup_commands_or_modify_the_image() {
+    let mut img = song_with_track(1, &[
+        Event::new(9, 42, TICK_ORIGIN + 1, 123, 0, 16),
+        Event::new(8, 42, TICK_ORIGIN + 90, 64, 0, 16),
+        Event::new(7, 100, TICK_ORIGIN + 150, 123, 8, 16),
+        Event::new(9, 70, TICK_ORIGIN + 170, 123, 0, 16),
+    ]);
+    // Deliberately remove the sentinel. The bytes must remain isolated
+    // from the following valid track in the same file.
+    let slot = track_slot(1, 0);
+    img.track_mut(slot).unwrap().end_mark = [79, 30, 129, 8, 50, 144];
+    img.create_track(slot + 1);
+    let original = img.to_bytes();
+    let parsed = SonImage::parse(&original).unwrap();
+    assert!(parsed.track(slot).is_none());
+    let song = build_song_data(&parsed);
+    assert_eq!(song.warnings.len(), 1);
+    let tracks = row_tracks(&song, 0);
+    assert!(matches!(tracks[0].events.as_slice(), [TrackEvent::NoteOn(_), TrackEvent::NoteOff(_)]));
+    assert!(parsed.track(slot + 1).is_some());
+    assert_eq!(parsed.to_bytes(), original);
+}
+
+#[test]
+fn a_final_open_row_can_stream_for_hours_without_retriggering_held_or_one_shot_events() {
+    use son_parser::play::open_row_tracks;
+    let mut img = song_with_track(1, &[
+        Event::new(9, 36, TICK_ORIGIN, 100, 8, 16),
+        Event::new(8, 36, TICK_ORIGIN + 65, 48, 8, 16),
+        Event::new(4, 0, TICK_ORIGIN + 192, 0, 0, 0),
+    ]);
+    let slot = track_slot(1, 1);
+    img.create_track(slot);
+    img.track_mut(slot).unwrap().events = vec![
+        Event::new(9, 62, TICK_ORIGIN + 20, 70, 3, 16),
+        Event::new(8, 62, TICK_ORIGIN + 330, 60, 3, 16),
+    ];
+    let song = build_song_data(&img);
+    let a = open_row_tracks(&song, 0, 50).unwrap();
+    assert_eq!(a[0].events.len(), 1);
+    assert_eq!(a[1].events.len(), 1);
+    let b = open_row_tracks(&song, 50, 320).unwrap();
+    assert_eq!(b[0].events.iter().map(TrackEvent::tick).collect::<Vec<_>>(), [15, 142, 207]);
+    assert_eq!(b[1].events.len(), 1);
+    assert_eq!(b[1].events[0].tick(), 280);
+    let c = open_row_tracks(&song, 192 * 1_000_000, 192).unwrap();
+    assert_eq!(c[0].events.len(), 2);
+    assert!(c[1].events.is_empty());
+    assert!(open_row_tracks(&song, 1, 0).is_err());
+    assert!(open_row_tracks(&song, 1, 6145).is_err());
+    arrange(&mut img, 768, 0, 0);
+    assert!(open_row_tracks(&build_song_data(&img), 768, 96).is_err());
+}
+
+#[test]
+fn pattern_mode_starts_on_one_and_streams_only_the_stored_loops() {
+    use son_parser::play::open_pattern_tracks;
+    let mut img = song_with_track(1, &[
+        Event::new(9, 45, TICK_ORIGIN + 101, 80, 1, 16),
+        Event::new(8, 45, TICK_ORIGIN + 103, 64, 1, 16),
+        Event::new(4, 0, TICK_ORIGIN + 192, 0, 0, 0),
+    ]);
+    img.set_param_u8(0x324, 0);
+    img.set_param_u8(0x326, 2);
+    img.set_param_u8(0x32f, 1);
+    let slot = track_slot(1, 1);
+    img.create_track(slot);
+    img.track_mut(slot).unwrap().events = vec![
+        Event::new(9, 52, TICK_ORIGIN + 101, 80, 1, 16),
+        Event::new(8, 52, TICK_ORIGIN + 293, 64, 1, 16),
+    ];
+    let song = build_song_data(&img);
+    assert!(!song.arrange_mode);
+    assert_eq!(song.active_pattern_index, 1);
+    let tr = open_pattern_tracks(&song, 1, 192, 192).unwrap();
+    assert_eq!(tr[0].file_ticks, [101, 103]);
+    assert_eq!(tr[1].file_ticks, [101]);
+    assert!(matches!(tr[1].events[0], TrackEvent::NoteOff(_)));
+    assert!(open_pattern_tracks(&song, 0, 0, 192).is_err());
+    assert!(open_pattern_tracks(&song, 100, 0, 192).is_err());
+}
+
+#[test]
+fn start_plays_the_silent_fraction_of_the_first_arranged_bar() {
+    // The 16 ST runs emitted FA for the first bar, or F2/Spp + FB beyond it.
+    for dt in [1, 48, 192, 287, 384, 576, 720, 767, 768, 769, 816, 1152, 1536, 1600, 2304, 3072] {
+        let mut img = song_with_track(1, &[]);
+        img.track_mut(SLOT_ARRANGE).unwrap().events.clear();
+        arrange(&mut img, dt, 0, 1);
+        let song = build_song_data(&img);
+        assert_eq!(song.start_tick, dt / 768 * 768);
+        assert_eq!(song.arrangement[0].tick_position, dt);
+    }
+}
+
+#[test]
+fn silent_records_use_interrupts_and_cutoff_scans_the_rotated_channel_bitset() {
+    let img = song_with_track(1, &[
+        Event::new(7, 61, TICK_ORIGIN, 0, 0, 16),
+        Event::new(8, 60, TICK_ORIGIN, 32, 4, 16),
+        Event::new(9, 52, TICK_ORIGIN, 100, 4, 16),
+        Event::new(9, 88, TICK_ORIGIN, 80, 4, 16),
+        Event::new(9, 64, TICK_ORIGIN, 80, 4, 16),
+    ]);
+    let mut img = img;
+    arrange(&mut img, 192, 0, 0);
+    let song = build_song_data(&img);
+    let tr = row_tracks(&song, 0).remove(0);
+    assert_eq!(tr.events.iter().map(TrackEvent::tick).collect::<Vec<_>>(), [1, 1, 1, 1, 192, 192, 192]);
+    let released: Vec<_> = tr.events.iter().filter_map(|e| match e {
+        TrackEvent::NoteOff(o) => Some(o.note),
+        _ => None,
+    }).collect();
+    assert_eq!(released, [60, 52, 88, 64]);
+}
+
+#[test]
+fn the_flag_and_a_pickup_release_consume_ticks_at_each_loop_without_drifting() {
+    use son_parser::play::open_row_tracks;
+    let img = song_with_track(1, &[
+        Event::new(9, 46, TICK_ORIGIN - 96, 100, 9, 16),
+        Event::new(8, 46, TICK_ORIGIN - 1, 64, 9, 16),
+        Event::new(9, 42, TICK_ORIGIN, 100, 9, 16),
+        Event::new(8, 42, TICK_ORIGIN + 66, 64, 9, 16),
+        Event::new(4, 0, TICK_ORIGIN + 192, 0, 0, 0),
+    ]);
+    let song = build_song_data(&img);
+    let tr = open_row_tracks(&song, 0, 576).unwrap().remove(0);
+    assert_eq!(tr.events.iter().map(TrackEvent::tick).collect::<Vec<_>>(), [0, 66, 193, 193, 258, 385, 385, 450]);
+    assert!(matches!(&tr.events[2], TrackEvent::NoteOff(e) if e.note == 46));
+    let tr = open_row_tracks(&song, 192, 192).unwrap().remove(0);
+    assert_eq!(tr.events.iter().map(TrackEvent::tick).collect::<Vec<_>>(), [1, 1, 66]);
+}
+
+#[test]
+fn six_stored_releases_delay_the_first_chord_after_the_loop_flag_by_five_ticks() {
+    use son_parser::play::open_pattern_tracks;
+    let mut events = Vec::new();
+    for k in 55..=61 {
+        events.push(Event::new(9, k, TICK_ORIGIN, 80, 1, 16));
+    }
+    for k in 55..=60 {
+        events.push(Event::new(8, k, TICK_ORIGIN + 191, 64, 1, 16));
+    }
+    events.push(Event::new(4, 0, TICK_ORIGIN + 192, 0, 0, 0));
+    for hi in [0, 1] {
+        let mut img = song_with_track(1, &events);
+        img.set_param_u8(0x32f, hi);
+        let song = build_song_data(&img);
+        for tick in [192, 384, 192_000] {
+            let tr = open_pattern_tracks(&song, 1, tick - 1, 16).unwrap().remove(0);
+            let ticks: Vec<_> = tr.events.iter().enumerate().map(|(i, e)| {
+                tr.file_ticks.get(i).copied().unwrap_or_else(|| e.tick())
+            }).collect();
+            assert_eq!(ticks, [0, 1, 2, 3, 4, 5, 6, 6, 6, 6, 6, 6, 6, 6]);
+            assert!(matches!(&tr.events[6], TrackEvent::NoteOff(e) if e.via_note_on && e.note == 61));
+        }
+    }
 }

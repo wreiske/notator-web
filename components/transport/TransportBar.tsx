@@ -5,7 +5,7 @@ import Link from "next/link";
 import { DEMO_FILES } from "@/lib/notator/demos";
 import { ThemeSwitcher } from "@/components/ui/ThemeSwitcher";
 import { NotatorMark } from "@/components/ui/NotatorMark";
-import type { PlaybackState } from "@/lib/playback/engine";
+import type { EndingMode, PlaybackState } from "@/lib/playback/engine";
 import type {
   SignatureChange,
   SongFlags,
@@ -67,6 +67,8 @@ interface TransportBarProps {
   smpteFps?: number;
   arrangeMode: boolean;
   loopEnabled: boolean;
+  endingMode?: EndingMode;
+  onCycleEnding?: () => void;
   cycleEnabled: boolean;
   autodropEnabled: boolean;
   clickEnabled: boolean;
@@ -202,6 +204,8 @@ export function TransportBar({
   smpteFps = 1,
   arrangeMode,
   loopEnabled,
+  endingMode,
+  onCycleEnding,
   cycleEnabled,
   autodropEnabled,
   clickEnabled,
@@ -593,6 +597,12 @@ export function TransportBar({
             onClick: onToggleLoop,
             disabled: !hasSong,
           },
+          ...(endingMode ? [{
+            label: "Playback end",
+            suffix: { auto: "Follow track loops", untilStop: "Manual stop", finite: "Play once" }[endingMode],
+            onClick: onCycleEnding,
+            disabled: loopEnabled || !onCycleEnding,
+          }] : []),
           {
             label: clickEnabled ? "✓ Metronome Click" : "   Metronome Click",
             onClick: onToggleClick,
@@ -793,6 +803,8 @@ export function TransportBar({
       onNewArrange,
       arrangeMode,
       loopEnabled,
+      endingMode,
+      onCycleEnding,
       cycleEnabled,
       autodropEnabled,
       clickEnabled,

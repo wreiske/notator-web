@@ -257,6 +257,26 @@ impl SonDocument {
         to_js(&play::row_tracks(self.song(), row))
     }
 
+    /// A bounded continuation of the final Arrange entry, in file ticks.
+    #[wasm_bindgen(js_name = openRowTracks)]
+    pub fn open_row_tracks(&mut self, from: u32, length: u32) -> Result<JsValue, JsError> {
+        let tracks = play::open_row_tracks(self.song(), from, length).map_err(JsError::new)?;
+        to_js(&tracks)
+    }
+
+    /// A bounded clip of a running pattern, in file ticks.
+    #[wasm_bindgen(js_name = openPatternTracks)]
+    pub fn open_pattern_tracks(
+        &mut self,
+        pattern: usize,
+        from: u32,
+        length: u32,
+    ) -> Result<JsValue, JsError> {
+        let tracks = play::open_pattern_tracks(self.song(), pattern, from, length)
+            .map_err(JsError::new)?;
+        to_js(&tracks)
+    }
+
     /// What pattern `pattern` plays on its own: an array of PlayTrack objects.
     #[wasm_bindgen(js_name = patternTracks)]
     pub fn pattern_tracks(&mut self, pattern: usize) -> Result<JsValue, JsError> {

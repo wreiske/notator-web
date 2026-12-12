@@ -78,7 +78,24 @@ fn hardware_message(img: &SonImage, ev: &Event) -> Option<HardwareMessage> {
     })
 }
 
-fn view_events_with_channels(img: &SonImage, t: &TrackBlock, part: Part) -> Vec<(TrackEvent, u8, i32)> {
+/// A silent record (text, rest, flag, etc.) still occupies a position in
+/// the ST's per-track interrupt queue. Keep it until timing is resolved.
+struct Pending {
+    payload: Option<TrackEvent>,
+    channel: u8,
+    tick: i32,
+    immediate: bool,
+}
+
+impl Pending {
+    fn due(&self, previous: i32) -> i32 {
+        // N:17c10..17c48. Only a positive note-on or a pseudo-event
+        // (P_USER or status 3) may share the preceding interrupt.
+        self.tick.max(previous + i32::from(!self.immediate))
+    }
+}
+
+fn view_events_with_channels(img: &SonImage, t: &TrackBlock, part: Part) -> Vec<Pending> {
     let mut out = Vec::new();
     let mut consumed = 0;
     for (index, ev) in t.events.iter().enumerate() {
@@ -98,7 +115,12 @@ fn view_events_with_channels(img: &SonImage, t: &TrackBlock, part: Part) -> Vec<
             Part::LeadIn if !early => continue,
             Part::LeadIn => (TICK_ORIGIN - ev.position()).div_ceil(scale(img)),
         };
-        let ch = ev.channel();
+        let mut record = Pending {
+            payload: None,
+            channel: ev.channel(),
+            tick: ev.position() as i32 - TICK_ORIGIN as i32,
+            immediate: matches!(ev.status(), 3 | 7) || (ev.status() == 9 && ev.data2() != 0),
+        };
         let e = match ev.status() {
             8 => TrackEvent::NoteOff(NoteOffEvent { tick, note: ev.data1(), velocity: ev.data2(), via_note_on: false }),
             9 if ev.data2() == 0 => TrackEvent::NoteOff(NoteOffEvent { tick, note: ev.data1(), velocity: 0, via_note_on: true }),
@@ -117,11 +139,15 @@ fn view_events_with_channels(img: &SonImage, t: &TrackBlock, part: Part) -> Vec<
                 TrackEvent::SysEx(packet)
             }
             _ => {
-                let Some(message) = hardware_message(img, ev) else { continue };
+                let Some(message) = hardware_message(img, ev) else {
+                    out.push(record);
+                    continue;
+                };
                 TrackEvent::Hardware(HardwareEvent { tick, message })
             }
         };
-        out.push((e, ch, ev.position() as i32 - TICK_ORIGIN as i32));
+        record.payload = Some(e);
+        out.push(record);
     }
     // Clamping pre-roll events to 0 keeps order; hi-res halving keeps order.
     out
@@ -142,14 +168,32 @@ fn view_track(img: &SonImage, slot: u16, t: &TrackBlock) -> Track {
     let mut main_with_ch = view_events_with_channels(img, source, Part::Main);
     let mut lead_in_with_ch = view_events_with_channels(img, source, Part::LeadIn);
     let events: Vec<TrackEvent> = main_with_ch.iter()
-        .filter(|(e, _, _)| !matches!(e, TrackEvent::Hardware(_)))
-        .map(|(e, _, _)| e.clone()).collect();
+        .filter_map(|e| e.payload.as_ref())
+        .filter(|e| !matches!(e, TrackEvent::Hardware(_)))
+        .cloned().collect();
     // Keep the editor's file order, but make even out-of-order imports safe
     // for binary search during playback. Equal ticks retain their MIDI order.
-    main_with_ch.sort_by_key(|(_, _, tick)| *tick);
-    lead_in_with_ch.sort_by_key(|(_, _, tick)| *tick);
-    let (played, played_channels, main) = played_events(&p, &main_with_ch);
-    let (lead_in, lead_in_channels, early) = played_events(&p, &lead_in_with_ch);
+    main_with_ch.sort_by_key(|e| e.tick);
+    lead_in_with_ch.sort_by_key(|e| e.tick);
+    let loop_len = file_loop_ticks(source) as i32;
+    // The loop flag itself consumes one interrupt after all the events
+    // before it. The next pass is still anchored at the stored loop point.
+    let mut loop_edge = loop_len;
+    if loop_len > 0 {
+        let mut last = i32::MIN;
+        for e in main_with_ch.iter().take_while(|e| e.tick < loop_len) {
+            last = e.due(last);
+        }
+        loop_edge = loop_len.max(last + 1);
+    }
+    let mut repeat = (loop_len > 0).then_some(LoopPass {
+        last: loop_edge - loop_len,
+        ticks: Vec::new(),
+    });
+    let (lead_in, lead_in_channels, early) = played_events(&p, &lead_in_with_ch, repeat.as_mut());
+    let repeated_lead = repeat.as_mut().map(|r| std::mem::take(&mut r.ticks)).unwrap_or_default();
+    let (played, played_channels, main) = played_events(&p, &main_with_ch, repeat.as_mut());
+    let repeated = repeat.map(|r| r.ticks).unwrap_or_default();
     // N:0x17b62: port_off = (trk_hdr[0x03] & 0xE0) >> 3 -> song_hdr[0x042 + port_off].
     let off_mask = img.param_u16(crate::song::P_ARR_TRANSPOSE_OFF + 4 * (p.port as usize).min(5));
     Track {
@@ -157,6 +201,7 @@ fn view_track(img: &SonImage, slot: u16, t: &TrackBlock) -> Track {
         channel,
         track_index,
         slot,
+        recovered: img.track(slot).is_none(),
         track_config: Some(TrackConfig {
             filters: TrackFilters {
                 channel_filter: p.channel_filter,
@@ -177,7 +222,7 @@ fn view_track(img: &SonImage, slot: u16, t: &TrackBlock) -> Track {
         // value in quarter notes.
         loop_ticks: loop_ticks(img, source),
         timing: PlaybackTiming {
-            main, lead_in: early, loop_len: file_loop_ticks(source) as i32,
+            main, lead_in: early, loop_len, loop_edge, repeated, repeated_lead,
             mutes: source.events.iter().filter_map(|ev| {
                 if ev.status() != 7 || !matches!(ev.data1(), 3 | 4) || !(1..=16).contains(&ev.data2()) {
                     return None;
@@ -271,13 +316,19 @@ pub fn played_note(p: &crate::song::TrackParams, note: &Note) -> Option<(u8, u8,
     ))
 }
 
+struct LoopPass {
+    last: i32,
+    ticks: Vec<i32>,
+}
+
 /// A track's events as the engine sends them (N:0x1464c, N:0x14aea ff.):
 /// event-type filters, channel filter (`trk_hdr+0x00 bit 1`), note range,
 /// transpose, compress and velocity. Notes on keys 0 and 127 are never sent.
 /// Also returns each surviving event's final output MIDI channel (0..=15).
 fn played_events(
     p: &crate::song::TrackParams,
-    events: &[(TrackEvent, u8, i32)],
+    events: &[Pending],
+    mut repeat: Option<&mut LoopPass>,
 ) -> (Vec<TrackEvent>, Vec<u8>, Vec<i32>) {
     let filtered = |bit: u8| p.event_filter >> bit & 1 != 0;
     let in_range = |key: u8| p.highest_note == 0 || (p.lowest_note..=p.highest_note).contains(&key);
@@ -285,22 +336,20 @@ fn played_events(
     let mut channels = Vec::with_capacity(events.len());
     let mut ticks = Vec::with_capacity(events.len());
     let mut previous = i32::MIN;
-    for (ev, raw_ch, tick) in events {
-        // N:17c10..17c48. After an event, only positive note-ons and
-        // pseudo-events (P_USER or status 3) can share that interrupt.
-        // This is per physical track, in file ticks even at 384 PPQN.
-        let immediate = matches!(ev, TrackEvent::NoteOn(_) |
-            TrackEvent::Hardware(HardwareEvent { message:
-                HardwareMessage::Rmg { .. } | HardwareMessage::SongSelect { .. } |
-                HardwareMessage::MidiByte { .. } | HardwareMessage::ClockSwitch { .. } |
-                HardwareMessage::Handshake { .. }, .. }));
-        let due = (*tick).max(previous + i32::from(!immediate));
-        previous = due;
+    for event in events {
+        previous = event.due(previous);
+        let wrapped = event.tick >= -crate::play::WRAP_KEEP;
+        if let Some(pass) = &mut repeat {
+            if wrapped {
+                pass.last = event.due(pass.last);
+            }
+        }
+        let Some(ev) = &event.payload else { continue };
         let mut ev = ev.clone();
         // N:0x1464c..0x1467e: channel filter applies to all channel messages (0x80..0xE0)
         // when forced channel != 0; SysEx (0xF0) bypasses N:0x1464c completely.
         let bypass_channel = matches!(ev, TrackEvent::SysEx(_) | TrackEvent::Hardware(_));
-        let Some(out_ch) = output_channel(p, *raw_ch, bypass_channel) else { continue };
+        let Some(out_ch) = output_channel(p, event.channel, bypass_channel) else { continue };
         let keep = match &mut ev {
             TrackEvent::NoteOn(e) => {
                 let ok = note_in_range(p, e.note);
@@ -332,7 +381,10 @@ fn played_events(
         if keep {
             out.push(ev);
             channels.push(out_ch);
-            ticks.push(due);
+            ticks.push(previous);
+            if let Some(pass) = &mut repeat {
+                pass.ticks.push(if wrapped { pass.last } else { -1 });
+            }
         }
     }
     (out, channels, ticks)
@@ -408,9 +460,25 @@ pub fn build_song_data(img: &SonImage) -> SongData {
         .collect();
     let mut slots: Vec<u16> = img.blocks.iter().map(|b| b.slot).filter(|&s| s >= SLOT_FIRST_TRACK).collect();
     slots.sort_unstable();
+    let mut warnings = Vec::new();
     for slot in slots {
-        let Some(t) = img.track(slot) else { continue };
         let pi = ((slot - SLOT_FIRST_TRACK) / TRACKS_PER_PATTERN) as usize;
+        if pi >= patterns.len() { continue; }
+        let recovered;
+        let t = if let Some(t) = img.track(slot) {
+            t
+        } else {
+            let Some(prefix) = img.blob(slot).and_then(TrackBlock::channel_prefix) else { continue };
+            recovered = prefix;
+            if warnings.len() < 4 {
+                let num = (slot - SLOT_FIRST_TRACK) % TRACKS_PER_PATTERN + 1;
+                warnings.push(format!(
+                    "Pattern {pi}, track {num} has no end marker. Recovered {} events for playback only. The original track bytes are preserved.",
+                    recovered.events.len(),
+                ));
+            }
+            &recovered
+        };
         let track = view_track(img, slot, t);
         let last = track.events.iter().chain(&track.played).map(TrackEvent::tick).max().unwrap_or(0);
         let pat = &mut patterns[pi];
@@ -582,15 +650,17 @@ pub fn build_song_data(img: &SonImage) -> SongData {
         }
     }
 
-    // Open on the first arrangement row, else the first pattern with tracks.
-    let active = arrangement
-        .first()
-        .map(|e| e.pattern_index)
-        .or_else(|| patterns.iter().skip(1).find(|p| !p.tracks.is_empty()).map(|p| p.index))
-        .unwrap_or(1)
-        .min(patterns.len() - 1);
+    // On loading a song with ARRANGE --, 3.21 selects Pattern 1 even
+    // when it is empty, irrespective of the last-edit byte at 0x326 or
+    // the first P_PATT on the arrange track.
+    let arrange_mode = img.param_u8(0x324) != 0;
+    let active = if arrange_mode {
+        arrangement.first().map_or(1, |row| row.pattern_index)
+    } else {
+        1
+    }
+    .min(patterns.len() - 1);
     let transport = img.transport();
-    let warnings = Vec::new();
     // Note: `hdr 0x32B bit 2` (`Delay in ms`) is purely a UI display mode
     // (`C:0x38a4a`); `trk_hdr + 0x10` is ALWAYS stored and played in file ticks.
     let tracks = patterns[active].tracks.clone();
@@ -599,6 +669,9 @@ pub fn build_song_data(img: &SonImage) -> SongData {
         tracks,
         patterns,
         active_pattern_index: active,
+        start_tick: arrangement.first().map_or(0, |r| {
+            r.tick_position - crate::edit::bar_at(&signatures, r.tick_position).1
+        }),
         arrangement,
         stop_tick: stop.map(|pos| to_view_tick(img, pos)),
         stop_file_tick: stop.map(|pos| pos.saturating_sub(TICK_ORIGIN)),
@@ -626,7 +699,7 @@ pub fn build_song_data(img: &SonImage) -> SongData {
         file_tick_scale: scale(img) as u8,
         transport,
         signatures,
-        arrange_mode: img.param_u8(0x324) != 0,
+        arrange_mode,
         tracks_32_mode,
         true_program,
         true_volume,

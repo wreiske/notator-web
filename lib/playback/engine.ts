@@ -80,6 +80,11 @@ export interface PlaybackCallbacks {
   onExternalTempoChange?: (bpm: number) => void;
 }
 
+/** Manual stop is useful when using Notator as the clock master. */
+export type EndingMode = "auto" | "untilStop" | "finite";
+const WINDOW_TICKS = 1536;
+const windowStart = (tick: number) => Math.max(0, Math.floor(tick / WINDOW_TICKS)) * WINDOW_TICKS;
+
 export type SyncMode = "internal" | "midiClock";
 export type RecordMode = "overdub" | "fresh" | "tempo";
 
@@ -103,6 +108,10 @@ export interface MidiClockTransport {
 }
 
 interface ScheduledTrack {
+  /** Start of this Rust playback window relative to the row or pattern. */
+  windowStart?: number;
+  /** The P_PATT 0 chain is flushed before other chains' last pass. */
+  stopFirst?: boolean;
   /** Events to play, ticks relative to the start of the entry */
   events: TrackEvent[];
   /** Per-event MIDI output channel (0..15) aligned 1:1 with `events` */
@@ -128,7 +137,8 @@ interface Span {
   row: number;
   base: number;
   tracks: ScheduledTrack[];
-  transition: "start" | "row" | "loop" | "cycle" | "tempo";
+  transition: "start" | "row" | "loop" | "cycle" | "tempo" | "window";
+  windowEnd?: number;
   time: number;
   origin: number;
   scale: number;
@@ -254,6 +264,7 @@ export class PlaybackEngine {
   /** User override for Pattern LENGTH in Pattern mode: null = auto, 0 = no limit, >0 = ticks */
   private patternLengthOverride: number | null = null;
   private loopEnabled: boolean = false;
+  private endingMode: EndingMode = "auto";
 
   // Tempo map
   private clock = new TempoClock([], 120, 192);
@@ -611,6 +622,7 @@ export class PlaybackEngine {
 
   /** Set Pattern LENGTH override in Pattern mode (null = auto from pattern, 0 = no limit, >0 = ticks) */
   setPatternLengthTicks(ticks: number | null): void {
+    if (ticks === this.patternLengthOverride) return;
     this.patternLengthOverride = ticks;
     if (!this.song || this.isUsingArrangement()) return;
     const pattern = this.song.patterns.find(
@@ -618,6 +630,7 @@ export class PlaybackEngine {
     );
     if (pattern) {
       this.currentEntryTotalTicks = this.resolvePatternLength(pattern);
+      this.refreshEnding();
     }
   }
 
@@ -672,6 +685,8 @@ export class PlaybackEngine {
     this.synth.setDrumChannels(new Set([GM_KIT]));
     this.synth.resetControllers();
     this.patternLengthOverride = null;
+    this.endingMode = "auto";
+    this.loopEnabled = false;
     this.editorLoopStart = -1;
     this.editorLoopEnd = -1;
     this.editorLength = null;
@@ -716,6 +731,7 @@ export class PlaybackEngine {
     if (this.isUsingArrangement()) {
       this.currentArrangementIndex = 0;
       this.loadArrangementEntry(0);
+      this.pausePosition = this.rowStart(0);
     } else {
       this.currentArrangementIndex = -1;
       this.currentEntryTickPosition = 0;
@@ -731,7 +747,7 @@ export class PlaybackEngine {
       this.callbacks.onPatternChange?.(this.currentPatternIndex);
     }
 
-    this.emitPosition(0);
+    this.emitPosition(this.pausePosition);
     this.callbacks.onStateChange?.("stopped");
     this.preloadSongInstruments();
   }
@@ -786,7 +802,27 @@ export class PlaybackEngine {
 
   /** Set pattern/song loop mode */
   setLoop(enabled: boolean): void {
+    if (this.loopEnabled === enabled) return;
     this.loopEnabled = enabled;
+    this.refreshEnding();
+  }
+
+  setEndingMode(mode: EndingMode): void {
+    if (this.endingMode === mode) return;
+    this.endingMode = mode;
+    this.refreshEnding();
+  }
+
+  private refreshEnding(): void {
+    if (!this.song || this.editorLength !== null) return;
+    // A loop, its release, or the beginning of another window can already
+    // be in the output queue. Rebuild from the audible position.
+    if (this.state === "playing") this.seekSongTick(this.getSongTick());
+    else {
+      this.resetTrackState();
+      this.pausePosition = Math.min(this.pausePosition, this.playUntil(this.currentArrangementIndex));
+      this.resetTrackStateFromTick(this.pausePosition);
+    }
   }
 
   getLoop(): boolean {
@@ -837,6 +873,7 @@ export class PlaybackEngine {
     this.launchId++;
     this.cancelCountIn();
     this.editorLength = Math.max(1, length);
+    if (this.scheduledTracks[0]?.windowStart !== undefined) this.resetTrackState();
     this.setLoopRegion(-1, -1);
   }
 
@@ -1073,10 +1110,7 @@ export class PlaybackEngine {
   /** Seek to an entry-relative tick inside the current arrangement row or pattern */
   seekTo(tick: number): void {
     if (!this.song) return;
-    const maxTick =
-      this.currentEntryTotalTicks > 0
-        ? this.currentEntryTotalTicks
-        : Math.max(tick, 0);
+    const maxTick = this.editorLength ?? this.playUntil(this.currentArrangementIndex);
     const clampedTick = Math.max(0, Math.min(tick, maxTick));
 
     if (this.state === "playing") {
@@ -1119,13 +1153,15 @@ export class PlaybackEngine {
 
     const targetIdx = this.rowAt(clamped);
     const row = this.song.arrangement[targetIdx];
-    const rel = Math.max(0, clamped - row.tickPosition);
+    // The first row can start part way into a bar. Keep its clock lead-in
+    // negative only in row-relative coordinates, never in song time.
+    const rel = Math.max(this.rowStart(targetIdx), clamped - row.tickPosition);
     const wasPlaying = this.state === "playing";
     this.stopScheduler();
     if (wasPlaying) this.silenceAll();
 
     this.loadArrangementEntry(targetIdx);
-    const relClamped = Math.min(rel, this.currentEntryTotalTicks);
+    const relClamped = Math.min(rel, this.editorLength ?? this.playUntil(targetIdx));
     this.resetTrackStateFromTick(relClamped);
     this.applyLocateChase(this.currentEntryTickPosition + relClamped);
 
@@ -1389,10 +1425,11 @@ export class PlaybackEngine {
       this.pausePosition = 0;
       if (this.song && this.song.arrangement.length > 0) {
         this.loadArrangementEntry(0);
+        this.pausePosition = this.rowStart(0);
       } else {
         this.resetTrackState();
       }
-      this.emitPosition(0);
+      this.emitPosition(this.pausePosition);
     } else {
       this.pausePosition = rewindTick;
       this.resetTrackState();
@@ -1516,7 +1553,7 @@ export class PlaybackEngine {
   private tickAt(span: Span, time: number): number {
     const ticks = this.clock.tick((time - span.origin) * span.scale);
     const scale = this.song?.fileTickScale || 1;
-    return Math.max(0, Math.floor((ticks - span.base) * scale + 1e-7) / scale);
+    return Math.max(this.rowStart(span.row), Math.floor((ticks - span.base) * scale + 1e-7) / scale);
   }
 
   private makeSpan(
@@ -1537,6 +1574,7 @@ export class PlaybackEngine {
       time,
       scale,
       nextTick: from,
+      windowEnd: this.windowed(row) ? windowStart(from) + WINDOW_TICKS : undefined,
       origin: time - this.clock.seconds(base + from) / scale,
     };
   }
@@ -1557,11 +1595,69 @@ export class PlaybackEngine {
     this.scheduleLoop();
   }
 
+  private rowStart(row: number): number {
+    if (row !== 0 || this.editorLength !== null || this.song?.startTick == null) return 0;
+    return this.song.startTick - (this.song.arrangement[0]?.tickPosition ?? 0);
+  }
+
   private rowLength(row: number): number {
     const entry = this.song?.arrangement[row];
     return entry
       ? entry.lengthTicks || entry.length * (this.song?.ticksPerMeasure || 768)
       : this.currentEntryTotalTicks;
+  }
+
+  /** Whole-song repeat, editor preview and explicit stops always win.
+   * The legacy UI's calculated length is a useful estimate, not a P_PATT 0. */
+  private openEnd(row: number): boolean {
+    const song = this.song;
+    if (!song || this.editorLength !== null) return false;
+    if (row < 0) {
+      if (!this.source?.openPatternTracks || !this.currentPatternIndex) return false;
+      if (this.patternLengthOverride !== null) return this.patternLengthOverride === 0;
+    } else if (!this.source?.openRowTracks || row !== song.arrangement.length - 1 || song.stopTick != null) {
+      return false;
+    }
+    if (this.loopEnabled || this.endingMode === "finite") return false;
+    if (this.endingMode === "untilStop") return true;
+    const loops = (index: number, mask = 0) =>
+      (song.patterns[index]?.index === index ? song.patterns[index] : song.patterns.find(p => p.index === index))
+        ?.tracks.some(t => t.loopTicks > 0 && !t.params?.muted &&
+        (mask & (1 << t.trackIndex)) === 0);
+    if (row < 0) return !!(loops(this.currentPatternIndex) ||
+      (song.tracks32Mode && loops(this.currentPatternIndex + 1)));
+    return !!song.arrangement[row]?.chains?.some(c =>
+      loops(c.pattern, c.muteMask) ||
+      (song.tracks32Mode && c.upperActive && loops(c.pattern + 1, c.muteMaskHi)));
+  }
+
+  private playUntil(row: number): number {
+    return this.openEnd(row) ? Infinity : this.rowLength(row) || Infinity;
+  }
+
+  private windowed(row: number): boolean {
+    // A user-defined pattern can be longer than the last stored note.
+    return this.openEnd(row) ||
+      (row < 0 && this.editorLength === null && !!this.currentPatternIndex &&
+        !!this.source?.openPatternTracks && !!this.patternLengthOverride);
+  }
+
+  private window(row: number, tick: number): PlayTrack[] {
+    const first = windowStart(tick);
+    const scale = this.song?.fileTickScale || 1;
+    const start = first * scale;
+    if (start < 0 || start > 0x7fdfffff || !Number.isFinite(start)) return [];
+    const length = WINDOW_TICKS * scale;
+    const tracks = row < 0
+      ? this.source?.openPatternTracks?.(this.currentPatternIndex, start, length)
+      : this.source?.openRowTracks?.(start, length);
+    if (!first) return tracks ?? [];
+    // The scheduler and visible playhead stay relative to the entire entry.
+    return (tracks ?? []).map(track => ({
+      ...track,
+      offsetTicks: track.offsetTicks - first,
+      events: track.events.map(event => ({ ...event, tick: event.tick + first })),
+    }));
   }
 
   private rowAt(tick: number): number {
@@ -1575,7 +1671,7 @@ export class PlaybackEngine {
   /** End is exclusive except for releases. Determine the next musical position
    * without changing what the user sees or where incoming notes are recorded. */
   private boundary(span: Span) {
-    const length = this.rowLength(span.row) || Infinity;
+    const length = Math.min(this.playUntil(span.row), span.windowEnd ?? Infinity);
     if (this.editorLength !== null) {
       const start = this.editorLoopStart;
       const end = Math.min(this.editorLoopEnd, this.editorLength);
@@ -1626,35 +1722,40 @@ export class PlaybackEngine {
     if (loopTo !== null) {
       if (cycle && row >= 0) {
         row = this.rowAt(loopTo);
-        from = Math.max(0, loopTo - rows[row].tickPosition);
+        from = Math.max(this.rowStart(row), loopTo - rows[row].tickPosition);
       } else from = loopTo;
       if (cycle) transition = "cycle";
     } else if (this.editorLength !== null) {
       return null;
+    } else if (span.windowEnd === end && end < this.playUntil(row)) {
+      transition = "window";
+      from = end;
     } else if (row >= 0 && row + 1 < rows.length) {
       row++;
       if (rows[row].patternIndex === 0 && !rows[row].chains?.length)
         return null;
       transition = "row";
     } else if (this.loopEnabled) {
-      if (row >= 0) row = 0;
+      if (row >= 0) {
+        row = 0;
+        from = this.rowStart(0);
+      }
     } else return null;
 
     // Reuse immutable Rust event arrays for repeated patterns/short cycles.
-    const tracks =
-      row === span.row
-        ? span.tracks.map((t) => ({
-            ...t,
-            nextEventIndex: 0,
-            active: new Map<number, number>(),
-          }))
-        : this.entryTracks(rows[row]);
+    const tracks = row === span.row &&
+      (span.windowEnd === undefined || span.windowEnd === windowStart(from) + WINDOW_TICKS)
+      ? span.tracks.map(t => ({ ...t, nextEventIndex: 0, active: new Map<number, number>() }))
+      : row < 0
+        ? this.patternTracks(this.song.patterns[this.currentPatternIndex], undefined, from)
+        : this.entryTracks(rows[row], undefined, from);
     if (from > 0) this.resetTrackStateFromTick(from, tracks);
     for (const old of span.tracks) {
       if (!old.active.size) continue;
       const carry =
-        transition === "row" &&
-        tracks.find((t) => t.key === old.key && t.offset === old.offset + end);
+        (transition === "row" || transition === "window") &&
+        tracks.find(t => t.key === old.key &&
+          (transition === "window" || t.offset === old.offset + end));
       if (carry) carry.active = old.active;
       else this.releaseTrack(old, time);
     }
@@ -1678,13 +1779,13 @@ export class PlaybackEngine {
     const last = rows.length - 1;
     const songEnd =
       tail.row >= 0
-        ? rows[last].tickPosition + this.rowLength(last)
-        : this.currentEntryTotalTicks || Infinity;
+        ? rows[last].tickPosition + this.playUntil(last)
+        : this.playUntil(-1);
     const boundary = this.boundary(tail);
     let end = songEnd;
     let repeat = this.loopEnabled
       ? tail.row >= 0
-        ? rows[0].tickPosition
+        ? rows[0].tickPosition + this.rowStart(0)
         : 0
       : null;
     if (boundary.loopTo !== null && !boundary.cycle) {
@@ -1780,7 +1881,7 @@ export class PlaybackEngine {
       }
       const until = Math.min(end, this.tickAt(tail, horizon));
       if (until >= tail.nextTick) {
-        this.scheduleEvents(tail, until, end, now);
+        this.scheduleEvents(tail, until, end, now, loopTo === null);
         tail.nextTick = until + 1 / (this.song.fileTickScale || 1);
       }
       if (until < end) break;
@@ -1833,13 +1934,20 @@ export class PlaybackEngine {
     until: number,
     end: number,
     now: number,
+    linear: boolean,
   ): void {
-    const absStart = span.base + span.nextTick;
-    const absEnd = span.base + Math.min(until, end - 1 / (this.song?.fileTickScale || 1));
+    // The click and F8 arrive before the Arrange interrupt releases
+    // held keys. Include a contiguous boundary in the earlier row, once.
+    const step = 1 / (this.song?.fileTickScale || 1);
+    const changed = span.transition === "row" && span.nextTick === 0;
+    const absStart = span.base + (changed ? step : span.nextTick);
+    const absEnd = span.base + Math.min(until, end - step);
+    const nextRow = linear && this.editorLength === null && span.row >= 0 &&
+      until >= end && this.song?.arrangement[span.row + 1]?.tickPosition === span.base + end;
     const terminal = span.row >= 0 && this.editorLength === null && !this.loopEnabled &&
       !(this.cycleEnabled && this.rightLocator > this.leftLocator) &&
       this.song?.stopTick === span.base + end && until >= end;
-    const lastPulse = terminal ? span.base + end : absEnd;
+    const lastPulse = terminal || nextRow ? span.base + end : absEnd;
     let pulse = Math.ceil(absStart / 8) * 8;
     // The ST sends a due F8 before processing events at that tick,
     // including the pulse at an explicit terminal P_PATT 0.
@@ -1854,25 +1962,27 @@ export class PlaybackEngine {
     while (this.clockSwitches.length > 1 && this.clockSwitches[1].time <= now)
       this.clockSwitches.shift();
     if (this.clickEnabled) {
-      let tick = absStart;
-      while (tick <= absEnd) {
-        const sig = this.signatureAt(tick);
+      // Click phase follows the absolute beat grid. A meter change
+      // takes effect after the click due at its own interrupt.
+      let tick = Math.ceil(absStart);
+      while (tick <= lastPulse) {
+        const sig = this.signatureAt(Math.max(0, tick - 1));
         const start = sig?.tick ?? 0;
         const count = Math.max(1, sig?.numerator ?? 4);
         const beat = Math.max(
           1,
           (sig?.barTicks || this.song?.ticksPerMeasure || 768) / count,
         );
-        const index = Math.ceil((tick - start) / beat);
-        const click = Math.round(start + index * beat);
+        const click = Math.round(Math.ceil(tick / beat) * beat);
+        const index = Math.floor((click - start) / beat);
         const change = this.song?.signatures?.find(
-          (s) => s.tick > tick && s.tick <= click,
+          (s) => s.tick > 0 && s.tick >= tick && s.tick < click,
         );
         if (change) {
-          tick = change.tick;
+          tick = change.tick + 1;
           continue;
         }
-        if (click > absEnd) break;
+        if (click > lastPulse) break;
         const when = this.timeAt(span, click - span.base);
         if (when >= now - 0.025) {
           this.playClick(index % count === 0, when);
@@ -1907,7 +2017,8 @@ export class PlaybackEngine {
     }
     // Preserve Rust's ordering for equally timed attacks and releases, even
     // when converting 1/1536 file ticks has collapsed them to one view tick.
-    events.sort((a, b) => a.event.tick - b.event.tick);
+    events.sort((a, b) => a.event.tick - b.event.tick ||
+      (terminal && a.event.tick === end ? Number(!!b.track.stopFirst) - Number(!!a.track.stopFirst) : 0));
     for (const { track, event, channel } of events) {
       if (pulse <= span.base + event.tick) clocksThrough(span.base + event.tick);
       const when = this.timeAt(span, event.tick);
@@ -2227,8 +2338,11 @@ export class PlaybackEngine {
     return (lower?.tracks.length ?? 0) + index - 16;
   }
 
-  private patternTracks(pattern: Pattern, preview?: PlayTrack[]): ScheduledTrack[] {
-    const played = preview ?? this.source?.patternTracks(pattern.index) ?? [];
+  private patternTracks(pattern: Pattern, preview?: PlayTrack[], from = 0): ScheduledTrack[] {
+    const streaming = !preview && this.windowed(-1);
+    const played = preview ?? (streaming
+      ? this.window(-1, from)
+      : this.source?.patternTracks(pattern.index) ?? []);
     const pMap = this.source?.patternTempoMap(pattern.index);
     this.clock = new TempoClock(
       pMap ?? [],
@@ -2237,6 +2351,7 @@ export class PlaybackEngine {
     );
     return played.map((t) => {
       return {
+        windowStart: streaming ? windowStart(from) : undefined,
         events: t.events,
         eventChannels: t.eventChannels,
         nextEventIndex: 0,
@@ -2251,11 +2366,12 @@ export class PlaybackEngine {
     });
   }
 
-  private entryTracks(entry: ArrangementEntry, preview?: PlayTrack[]): ScheduledTrack[] {
+  private entryTracks(entry: ArrangementEntry, preview?: PlayTrack[], from = 0): ScheduledTrack[] {
     if (!this.song || !this.source) return [];
     const index = this.song.arrangement.indexOf(entry);
     if (index < 0) return [];
-    const rows = preview ?? this.source.rowTracks(index);
+    const streaming = !preview && this.windowed(index);
+    const rows = preview ?? (streaming ? this.window(index, from) : this.source.rowTracks(index));
     const shown =
       entry.chains?.find((c) => c.pattern === entry.patternIndex)?.chain ??
       rows.find((r) => r.pattern === entry.patternIndex)?.chain;
@@ -2265,6 +2381,8 @@ export class PlaybackEngine {
           ? this.uiIndex(entry.patternIndex, r.indexInPattern)
           : -1;
       return {
+        windowStart: streaming ? windowStart(from) : undefined,
+        stopFirst: !!((this.song?.stopMask ?? 0) & (1 << r.chain)),
         events: r.events,
         eventChannels: r.eventChannels,
         nextEventIndex: 0,
@@ -2301,6 +2419,14 @@ export class PlaybackEngine {
     tick: number,
     tracks = this.scheduledTracks,
   ): void {
+    const row = this.currentArrangementIndex;
+    if (tracks === this.scheduledTracks && this.song && this.windowed(row) &&
+        tracks[0]?.windowStart !== windowStart(tick)) {
+      tracks = row < 0
+        ? this.patternTracks(this.song.patterns[this.currentPatternIndex], undefined, tick)
+        : this.entryTracks(this.song.arrangement[row], undefined, tick);
+      this.scheduledTracks = tracks;
+    }
     for (const track of tracks) {
       track.active.clear();
       let lo = 0;

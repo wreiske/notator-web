@@ -734,10 +734,13 @@ mod tests {
         assert_eq!(
             track_bytes(&midi, 2),
             [
-                0, 0x90, 60, 100, 0, 0x99, 36, 100, 0, 0x98, 72, 100,
-                30, 0xb8, 0, 2, 1, 0xb8, 32, 7, 5, 0xc8, 42,
-                12, 0xb8, 11, 81, 0, 0xb0, 64, 127,
-                48, 0x80, 60, 0, 0, 0x89, 36, 0, 0, 0x88, 72, 0,
+                // The four suppressed setup events occupy ticks 0..=3.
+                // 3.21 allows the chord on tick 3, then sends the pair
+                // of controllers at 48,49 and the releases at 96,97,98.
+                3, 0x90, 60, 100, 0, 0x99, 36, 100, 0, 0x98, 72, 100,
+                27, 0xb8, 0, 2, 1, 0xb8, 32, 7, 5, 0xc8, 42,
+                12, 0xb8, 11, 81, 1, 0xb0, 64, 127,
+                47, 0x80, 60, 0, 1, 0x89, 36, 0, 1, 0x88, 72, 0,
                 0, 0xff, 0x2f, 0,
             ]
         );

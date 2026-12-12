@@ -11,7 +11,7 @@ function track(events, slot = 0, offsetTicks = 0) {
 
 // Inject independent audio and wall clocks. A pump represents one timer callback,
 // so tests can simulate long frames without sleeping or needing a MIDI device.
-function setup(t, rows, length = 192, options = {}) {
+function setup(t, rows, length = 192, options = {}, source = {}) {
   let time = 0;
   const output = [], clicks = [], activity = [], displayed = [], clocks = [];
   const engine = new PlaybackEngine();
@@ -35,6 +35,7 @@ function setup(t, rows, length = 192, options = {}) {
   };
   engine.loadSong(song, {
     rowTracks: i => rows[i], patternTracks: () => rows[0], patternTempoMap: () => song.tempoMap,
+    ...source,
   });
   engine.setCallbacks({
     onArrangementChange: i => displayed.push(i),
@@ -366,4 +367,161 @@ test("a future switch is cancelled by pause, and a shared file cannot enable or 
   engine.setAllowSongSysEx(false);
   await engine.start();
   assert.equal(clocks.length,0);
+});
+
+test("Start keeps the silent part of the first bar through pause and play", async t => {
+  const { engine, output, pump, clocks, clicks } = setup(t, [[track([on(0), off(18)])]], 96, {
+    arrangement: [{ patternIndex: 1, tickPosition: 288, lengthTicks: 96, chains: [] }],
+    startTick: 0, stopTick: 384,
+  });
+  engine.setMidiClockEnabled(true);
+  engine.setClickEnabled(true);
+  await engine.start();
+  assert.equal(engine.getSongTick(), 0);
+  assert.equal(engine.getPatternTick(), 0);
+  near(clocks[0], 0);
+  near(clicks[0], 0);
+  pump(0.25);
+  assert.equal(engine.getSongTick(), 96);
+  engine.pause();
+  pump(0.5);
+  await engine.play();
+  assert.equal(engine.getSongTick(), 96);
+  assert.equal(output.length, 0);
+  pump(0.875);
+  near(output[0][2], 1);
+  pump(1.25);
+  assert.equal(engine.getState(), "stopped");
+  assert.equal(engine.getSongTick(), 0);
+});
+
+function streaming(t, arrangeMode, stopTick) {
+  const calls = [];
+  const make = (from, count) => {
+    calls.push([from, count]);
+    assert.equal(count, 3072);
+    const events = from ? [off(0.5), on(24, 62)] : [on(0, 43), off(2, 43), on(1535.5)];
+    return [track(events, 0, from / 2)];
+  };
+  const tracks = [{ ...track([on(0, 42), off(24, 42)]), loopTicks: 192, trackIndex: 0, params: {} }];
+  const result = setup(t, [tracks], 192, {
+    stopTick, arrangeMode, fileTickScale: 2,
+    patterns: [{ index: 0, tracks: [] }, { index: 1, totalTicks: 192, tracks }],
+    arrangement: [{ patternIndex: 1, tickPosition: 0, lengthTicks: 192, chains: [{
+      chain: 0, pattern: 1, offsetTicks: 0, muteMask: 0,
+    }] }],
+  }, {
+    openRowTracks: make,
+    openPatternTracks: (pattern, ...args) => {
+      assert.equal(pattern, 1);
+      return make(...args);
+    },
+  });
+  return { ...result, calls };
+}
+
+for (const arrange of [true, false]) {
+  test(`stored loops stream across windows at 384 PPQN in ${arrange ? "Arrange" : "Pattern"} mode`, async t => {
+    const { engine, output, pump, calls } = streaming(t, arrange);
+    await engine.start();
+    for (let i = 1; i <= 42; i++) pump(i / 10);
+    assert.deepEqual(output.map(x => x.slice(0, 2)), [
+      ["on", 43], ["off", 43], ["on", 60], ["off", 60], ["on", 62],
+    ]);
+    near(output[2][2], 1535.5 / 384);
+    near(output[3][2], 1536.5 / 384);
+    assert.deepEqual(calls.at(-1), [3072, 3072]);
+    engine.pause();
+    engine.seekSongTick(1536000);
+    assert.equal(engine.getSongTick(), 1536000);
+    assert.deepEqual(calls.at(-1), [3072000, 3072]);
+    await engine.play();
+    assert.equal(output.at(-1)[1], 62);
+    const n = calls.length;
+    pump(400.2);
+    assert.equal(engine.getState(), "playing");
+    assert.equal(calls.length, n + 1, "one direct locate after suspension");
+    engine.setEndingMode("finite");
+    pump(400.22);
+    assert.equal(engine.getState(), "stopped");
+  });
+}
+
+test("manual stop never overrides a real P_PATT 0 or an editor audition", async t => {
+  const { engine, pump, calls, output } = streaming(t, true, 192);
+  engine.setEndingMode("untilStop");
+  await engine.start();
+  pump(0.52);
+  assert.equal(engine.getState(), "stopped");
+  assert.equal(calls.length, 0);
+  assert.equal(output[0][1], 42);
+  engine.setArrangeMode(false);
+  engine.beginEditor(192);
+  engine.prepareEditorPlayback([track([on(0, 77)])]);
+  await engine.play();
+  pump(1.05);
+  assert.notEqual(engine.getState(), "playing");
+  assert.equal(output.findLast(x => x[0] === "on")[1], 77);
+  engine.endEditor();
+  engine.setPatternLengthTicks(0);
+  await engine.play();
+  pump(3.5);
+  assert.equal(engine.getState(), "playing");
+});
+
+test("a locator returning to an earlier playback window reloads the earlier events", async t => {
+  const { engine, pump, output } = streaming(t, true);
+  engine.setLocators(0, 1596);
+  engine.setCycle(true);
+  await engine.start();
+  for (let i = 1; i <= 44; i++) pump(i / 10);
+  assert.deepEqual(output.filter(v => v[0] === "on").map(v => v[1]), [43, 60, 62, 43]);
+  near(output.findLast(v => v[0] === "on")[2], 1596 / 384);
+});
+
+test("P_PATT 0 closes its own chain before the remaining chains play their final tick", async t => {
+  const { engine, pump, output } = setup(t, [[
+    track([on(0, 62), off(96, 62)]),
+    { ...track([on(0, 65), off(96, 65)], 1), chain: 1 },
+  ]], 96, { stopTick: 96, stopMask: 2 });
+  await engine.start();
+  pump(0.2);
+  assert.deepEqual(output.map(x => x.slice(0, 2)), [["on",62],["on",65],["off",65],["off",62]]);
+});
+
+test("the ST click and F8 precede row releases, including at the terminal bar", async t => {
+  const { engine, pump, clocks } = setup(t, [
+    [track([on(0), off(192)])], [track([on(0, 61), off(192, 61)])],
+  ], 192, {
+    transport: { playClick: true, midiClick: true, midiTiming: { port: 0, channel: 15, note: 35, velocity: 84 } },
+    stopTick: 384,
+  });
+  const sent = [];
+  engine.setMidiOutput({id: "A", send(bytes, when) {
+    if (when !== undefined) sent.push([Math.round(when), bytes[1]]);
+  }});
+  engine.setMidiClockEnabled(true);
+  await engine.start();
+  for (let i = 1; i <= 20; i++) pump(i / 20);
+  assert.deepEqual(sent, [
+    [0, 35], [0, 35], [0, 60],
+    [500, 35], [500, 35], [500, 60], [500, 61],
+    [1000, 35], [1000, 35], [1000, 61],
+  ]);
+  assert.equal(clocks.length, 49);
+});
+
+test("meter changes retain the absolute click phase and affect the next tick", async t => {
+  const { engine, pump, clicks } = setup(t, [[track([])]], 960, {
+    signatures: [
+      { tick: 0, numerator: 5, denominator: 16, barTicks: 240 },
+      { tick: 240, numerator: 1, denominator: 2, barTicks: 384 },
+      { tick: 624, numerator: 3, denominator: 16, barTicks: 144 },
+    ],
+  });
+  engine.setClickEnabled(true);
+  await engine.start();
+  for (let i = 1; i <= 25; i++) pump(i / 10);
+  assert.deepEqual(clicks.map(t => Math.round(t * 384)),
+    [0, 48, 96, 144, 192, 240, 384, 672, 720, 768, 816, 864, 912]);
 });

@@ -29,13 +29,15 @@ pub struct SongData {
     pub patterns: Vec<Pattern>,
     pub active_pattern_index: usize,
     pub arrangement: Vec<ArrangementEntry>,
+    /// Bar boundary where START begins in Arrange mode. A partial bar
+    /// before the first P_PATT is heard as silence with clock and click.
+    pub start_tick: u32,
     /// An explicit P_PATT 0 ends playback at this view tick. Otherwise
     /// the last visible row is an estimate of a useful listening window.
     pub stop_tick: Option<u32>,
     pub stop_file_tick: Option<u32>,
     /// Chains replaced on the stopping tick do not get the final interrupt.
-    #[cfg_attr(feature = "wasm", serde(skip))]
-    pub(crate) stop_mask: u8,
+    pub stop_mask: u8,
     pub ticks_per_beat: u16,
     pub ticks_per_measure: u16,
     pub total_ticks: u32,
@@ -139,6 +141,8 @@ pub struct TrackConfig {
 #[cfg_attr(feature = "wasm", serde(rename_all = "camelCase"))]
 pub struct Track {
     pub name: String,
+    /// An unterminated slot. The intact prefix is playable but read-only.
+    pub recovered: bool,
     /// Effective MIDI channel, 0-15.
     pub channel: u8,
     /// Position within the pattern, 0-15.
@@ -260,8 +264,22 @@ pub(crate) struct PlaybackTiming {
     pub main: Vec<i32>,
     pub lead_in: Vec<i32>,
     pub loop_len: i32,
+    /// Actual P_FLAG interrupt relative to loop start. Concurrent
+    /// releases can occupy interrupts beyond the nominal wrap point.
+    pub loop_edge: i32,
+    /// File ticks for subsequent passes, adjusted for P_FLAG processing.
+    pub repeated: Vec<i32>,
+    pub repeated_lead: Vec<i32>,
     /// File tick, target track (0..15), mute on/off.
     pub mutes: Vec<(i32, u8, bool)>,
+}
+
+impl Track {
+    /// Exact signed positions after interrupt scheduling, parallel to
+    /// `lead_in` then `played`. Excludes track delay and arrangement offsets.
+    pub fn playback_file_ticks(&self) -> impl Iterator<Item = i32> + '_ {
+        self.timing.lead_in.iter().chain(&self.timing.main).copied()
+    }
 }
 
 /// These messages belong to the device, not to the internal GM voices.

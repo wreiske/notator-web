@@ -81,6 +81,8 @@ export interface TrackParams {
 }
 
 export interface Track {
+  /** Only the intact prefix could be decoded. Preserve the original slot. */
+  recovered?: boolean;
   name: string;
   /** Effective MIDI channel, 0-15 */
   channel: number;
@@ -179,8 +181,12 @@ export interface SongData {
   patterns: Pattern[];
   activePatternIndex: number;
   arrangement: ArrangementEntry[];
+  /** 3.21 START locates the bar containing the first Arrange entry. */
+  startTick?: number;
   /** Explicit P_PATT 0. Missing when the last chain runs until manual Stop. */
   stopTick?: number | null;
+  /** Chains replaced at the first P_PATT 0 in this song. */
+  stopMask?: number;
   stopFileTick?: number | null;
   ticksPerBeat: number;
   ticksPerMeasure: number;
@@ -367,6 +373,9 @@ export interface PlayTrack {
 export interface PlaySource {
   mixerBytes?(event: MidiMixerEvent, muted: boolean, restoredLevel?: number): number[] | null;
   rowTracks(row: number): PlayTrack[];
+  /** Bounded windows when no Pattern 0 ends the final row. */
+  openRowTracks?(fromFileTick: number, fileCount: number): PlayTrack[];
+  openPatternTracks?(pattern: number, fromFileTick: number, fileCount: number): PlayTrack[];
   patternTracks(pattern: number): PlayTrack[];
   /** Tempo over time when a pattern plays on its own */
   patternTempoMap(pattern: number): TempoChange[];

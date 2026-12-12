@@ -106,6 +106,14 @@ fn check(files: &[(PathBuf, Vec<u8>)]) -> (usize, usize) {
                     assert_eq!((result.kept, result.changed, result.deleted, result.inserted), (roll.notes.len(), 0, 0, 0));
                 }
                 let notes = editor_notes(tr, pat.total_ticks);
+                assert_eq!(tr.recovered, img.track(tr.slot).is_none());
+                if tr.recovered {
+                    assert!(img.blob(tr.slot).is_some());
+                    assert!(!song.warnings.is_empty());
+                    assert!(son_parser::roll::snapshot(&img, tr.slot).is_none());
+                    assert!(apply_notes(&mut img, tr.slot, &notes).is_none());
+                    continue;
+                }
                 if tr.params.ghost_of != 0 {
                     assert!(apply_notes(&mut img, tr.slot, &notes).is_none());
                     continue;
@@ -360,14 +368,14 @@ fn lead_in_events_play_only_with_an_upbeat() {
                 for tr in pat.tracks.iter().filter(|t| !t.lead_in.is_empty() && t.loop_ticks == 0) {
                     with_lead_in += 1;
                     let Some(out) = played.iter().find(|p| p.slot == tr.slot && p.chain == chain.chain as i8) else { continue };
-                    let delay = tr.params.delay as i64 / song.file_tick_scale.max(1) as i64;
-                    // Bar 1 of the pattern falls this many ticks into the row.
-                    let lead = delay - chain.offset_ticks as i64;
-                    let expect = tr.lead_in.iter().filter(|e| (0..entry.length_ticks as i64).contains(&(lead - e.tick() as i64))).count()
-                        + tr.played.iter().filter(|e| (0..entry.length_ticks as i64).contains(&(e.tick() as i64 + lead))).count();
+                    // Use exact scheduled file ticks. Stored view ticks round
+                    // away half-ticks and omit the serial delay between releases.
+                    let lead = tr.params.delay as i64 - chain.offset_file_ticks as i64;
+                    let len = entry.file_length_ticks as i64;
+                    let expect = tr.playback_file_ticks().filter(|&t| (0..len).contains(&(t as i64 + lead))).count();
                     let closing = out.events.iter().filter(|e| matches!(e, TrackEvent::NoteOff(_))).count();
-                    assert!(out.events.len() >= expect && out.events.len() <= expect + closing, "slot {} row {row}: {} events, expected {expect} (+{closing}), lead {lead}, len {}, lead_in {}, played {}", tr.slot, out.events.len(), entry.length_ticks, tr.lead_in.len(), tr.played.len());
-                    if lead > 0 && tr.lead_in.iter().any(|e| (e.tick() as i64) <= lead) {
+                    assert!(out.events.len() >= expect && out.events.len() <= expect + closing, "slot {} row {row}: {} events, expected {expect} (+{closing}), lead {lead}, len {len}, lead_in {}, played {}", tr.slot, out.events.len(), tr.lead_in.len(), tr.played.len());
+                    if lead > 0 && tr.playback_file_ticks().any(|t| (-lead..0).contains(&(t as i64))) {
                         heard += 1;
                     }
                 }
