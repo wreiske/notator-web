@@ -3,6 +3,7 @@
 import { createContext, useContext, useState, useRef, useEffect, useMemo, memo } from "react";
 import type { Track } from "@/lib/son-parser/types";
 import { midiNoteName, portLetter } from "@/lib/notator/format";
+import { ContextMenu } from "./ContextMenu";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
 
 /** Notator SL track name limit: 8 ASCII characters */
@@ -137,7 +138,6 @@ const TrackGrid = memo(function TrackGrid({
   } | null>(null);
 
   const renameInputRef = useRef<HTMLInputElement>(null);
-  const dropPopoverRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (renamingIndex !== null && renameInputRef.current) {
@@ -145,29 +145,6 @@ const TrackGrid = memo(function TrackGrid({
       renameInputRef.current.select();
     }
   }, [renamingIndex]);
-
-  // Dismiss drop action popover on outside click or Escape
-  useEffect(() => {
-    if (!pendingDrop) return;
-    dropPopoverRef.current?.querySelector("button")?.focus();
-    const onDown = (e: MouseEvent) => {
-      if (
-        dropPopoverRef.current &&
-        !dropPopoverRef.current.contains(e.target as Node)
-      ) {
-        setPendingDrop(null);
-      }
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setPendingDrop(null);
-    };
-    document.addEventListener("mousedown", onDown);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", onDown);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [pendingDrop]);
 
   const startRename = (index: number, currentName: string) => {
     setRenamingIndex(index);
@@ -537,7 +514,7 @@ const TrackGrid = memo(function TrackGrid({
                         </button>
                         {track.params.ghostOf !== 0 && (
                           <span
-                            className="rounded bg-notator-cyan/20 px-1 text-[8px] text-notator-cyan"
+                            className={isSelected ? "rounded bg-white/20 px-1 text-[8px]" : "rounded bg-notator-cyan/20 px-1 text-[8px] text-notator-cyan"}
                             title="Ghost Track"
                           >
                             G
@@ -545,7 +522,7 @@ const TrackGrid = memo(function TrackGrid({
                         )}
                         {track.symbols.length > 0 && (
                           <span
-                            className="text-[9px] text-notator-amber"
+                            className={isSelected ? "text-[9px]" : "text-[9px] text-notator-amber"}
                             title={`${track.symbols.length} score symbol(s)`}
                           >
                             𝄞
@@ -558,7 +535,7 @@ const TrackGrid = memo(function TrackGrid({
                   {/* Instrument Name / Type */}
                   <td title={instName} className={`${instrumentColumn} truncate border-r border-notator-border/40 px-2 text-[11px] text-notator-text-muted`}>
                     {isDrums ? (
-                      <span className="font-bold text-notator-amber">
+                      <span className={isSelected ? "font-bold" : "font-bold text-notator-amber"}>
                         {instName || "DRUMS"}
                       </span>
                     ) : instName ? (
@@ -610,7 +587,7 @@ const TrackGrid = memo(function TrackGrid({
                           ? "border-notator-red bg-notator-red text-notator-bg"
                           : isSelected
                             ? "border-white/40 text-white hover:bg-white/20"
-                            : "border-transparent text-notator-text-muted hover:border-notator-border-bright hover:text-white"
+                            : "border-transparent text-notator-text-muted hover:border-notator-border-bright hover:text-notator-text"
                       }`}
                       title={isMuted ? "Unmute" : "Mute"}
                       id={`track-mute-${arrayIndex}`}
@@ -634,7 +611,7 @@ const TrackGrid = memo(function TrackGrid({
                           ? "border-notator-amber bg-notator-amber text-notator-bg"
                           : isSelected
                             ? "border-white/40 text-white hover:bg-white/20"
-                            : "border-transparent text-notator-text-muted hover:border-notator-border-bright hover:text-white"
+                            : "border-transparent text-notator-text-muted hover:border-notator-border-bright hover:text-notator-text"
                       }`}
                       title={isSoloed ? "Unsolo" : "Solo"}
                       id={`track-solo-${arrayIndex}`}
@@ -657,7 +634,8 @@ const TrackGrid = memo(function TrackGrid({
                           rect.bottom,
                         );
                       }}
-                      className="h-6 w-full rounded text-sm hover:bg-notator-surface-active pointer-coarse:h-9"
+                      aria-haspopup="menu"
+                      className="h-6 w-full rounded text-sm hover:bg-notator-surface-active hover:text-notator-text pointer-coarse:h-9"
                       aria-label={`Open actions for Track ${trackNum}`}
                       id={`track-menu-btn-${arrayIndex}`}
                     >
@@ -719,17 +697,12 @@ const TrackGrid = memo(function TrackGrid({
 
       {/* Drag-and-Drop Occupied Slot Popover (Swap / Merge / Copy) */}
       {pendingDrop && onDropTrackSlot && (
-        <div
-          ref={dropPopoverRef}
-          role="menu"
-          className="notator-context-menu"
-          style={{
-            left: Math.max(4, Math.min(pendingDrop.x, window.innerWidth - 230)),
-            top: Math.max(4, Math.min(pendingDrop.y, window.innerHeight - 220)),
-            maxHeight: "calc(100dvh - 8px)",
-            overflowY: "auto",
-          }}
+        <ContextMenu
+          x={pendingDrop.x}
+          y={pendingDrop.y}
+          label="Drop track"
           id="track-drop-popover"
+          onClose={() => setPendingDrop(null)}
         >
           <div className="notator-context-menu-header">
             T{pendingDrop.srcSlot + 1} ({pendingDrop.srcName}) → T
@@ -784,7 +757,7 @@ const TrackGrid = memo(function TrackGrid({
           >
             Cancel
           </button>
-        </div>
+        </ContextMenu>
       )}
     </div>
   );

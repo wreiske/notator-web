@@ -268,9 +268,11 @@ export async function rateSong(songId: string, score: number) {
 
 // ─── Files API ───
 
-export async function listFiles(folder?: string, drive?: string) {
+/** Omit folder for the root, or pass null to search the entire selected drive. */
+export async function listFiles(folder?: string | null, drive?: string) {
   const params = new URLSearchParams();
-  if (folder) params.set("folder", folder);
+  if (folder === null) params.set("all", "1");
+  else if (folder) params.set("folder", folder);
   if (drive) params.set("drive", drive);
   return apiFetch<{
     files: FileRecord[];

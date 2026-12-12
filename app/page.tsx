@@ -11,12 +11,12 @@ import { DEMO_FILES } from "@/lib/notator/demos";
 import type { PlayTrack } from "@/lib/son-parser/types";
 
 const colors = [
-  "#75a2ff",
-  "#60dfb2",
-  "#b399ff",
-  "#f8c873",
-  "#67d9f1",
-  "#ff939c",
+  "var(--color-notator-accent)",
+  "var(--color-notator-green)",
+  "var(--color-notator-violet)",
+  "var(--color-notator-amber)",
+  "var(--color-notator-cyan)",
+  "var(--color-notator-red)",
 ];
 
 // Four bars of the first playing row, after Notator's setup bar. The preview
@@ -92,7 +92,7 @@ function DemoMatrix() {
     <Link
       href={`/player?demo=${demo.id}`}
       aria-label="Open Alexa’s Song in the player"
-      className="group block overflow-hidden rounded-lg border border-notator-border-bright bg-notator-panel font-mono shadow-2xl transition-colors hover:border-notator-accent"
+      className="group block overflow-hidden rounded-lg border border-notator-border-bright bg-notator-panel font-mono shadow-[var(--floating-shadow)] transition-colors hover:border-notator-accent"
     >
       <div className="flex items-center justify-between border-b border-notator-border bg-notator-surface px-4 py-3 text-xs font-bold">
         <span>{demo.name}</span>

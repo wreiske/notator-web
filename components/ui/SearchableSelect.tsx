@@ -1,13 +1,15 @@
 "use client";
 
 import {
-  useState,
-  useCallback,
-  useRef,
-  useEffect,
+  useId,
+  useLayoutEffect,
   useMemo,
+  useRef,
+  useState,
   type KeyboardEvent,
 } from "react";
+import { Check, ChevronDown } from "lucide-react";
+import { useAnchoredPopup } from "./useAnchoredPopup";
 
 export interface SearchableSelectOption {
   value: number;
@@ -32,262 +34,232 @@ export function SearchableSelect({
   ariaLabel,
   id,
 }: SearchableSelectProps) {
-  const [isOpen, setIsOpen] = useState(false);
-  const [dropUp, setDropUp] = useState(false);
-  const [search, setSearch] = useState("");
-  const [highlightIndex, setHighlightIndex] = useState(-1);
-  const containerRef = useRef<HTMLDivElement>(null);
+  const generatedId = useId();
+  const listId = `${id ?? generatedId}-list`;
   const inputRef = useRef<HTMLInputElement>(null);
-  const listRef = useRef<HTMLDivElement>(null);
-
-  // Current selected option label
-  const selectedOption = useMemo(
-    () => options.find((o) => o.value === value),
-    [options, value],
+  // A null query displays the committed value. An empty string shows all options.
+  const [query, setQuery] = useState<string | null>(null);
+  const [highlight, setHighlight] = useState(0);
+  const open = query !== null;
+  const { rootRef, panelRef } = useAnchoredPopup(open ? listId : null, () =>
+    setQuery(null),
   );
+  const selected = options.find((option) => option.value === value);
 
-  // Filter options by search
-  const filtered = useMemo(() => {
-    if (!search.trim()) return options;
-    const q = search.toLowerCase();
-    return options.filter(
-      (o) =>
-        o.label.toLowerCase().includes(q) ||
-        o.group?.toLowerCase().includes(q) ||
-        String(o.value).includes(q),
+  // Keyboard movement must follow the grouped visual order, even if the
+  // caller supplied interleaved groups.
+  const { groups, visible } = useMemo(() => {
+    const terms = query?.toLowerCase().trim().split(/\s+/) ?? [];
+    const byGroup = new Map<string, SearchableSelectOption[]>();
+    for (const option of options) {
+      const group = option.group ?? "";
+      const text = `${option.value} ${option.label} ${group}`.toLowerCase();
+      if (!terms.every((term) => text.includes(term))) continue;
+      if (!byGroup.has(group)) byGroup.set(group, []);
+      byGroup.get(group)!.push(option);
+    }
+    const visible: SearchableSelectOption[] = [];
+    const groups = Array.from(byGroup, ([group, items]) => {
+      const start = visible.length;
+      visible.push(...items);
+      return { group, items, start };
+    });
+    return { groups, visible };
+  }, [options, query]);
+
+  useLayoutEffect(() => {
+    if (query === null) {
+      // The next typed character should replace the label after Enter/Escape.
+      if (document.activeElement === inputRef.current)
+        inputRef.current?.select();
+      return;
+    }
+    const list = panelRef.current;
+    const item = list?.querySelector<HTMLElement>(
+      `[data-index="${highlight}"]`,
     );
-  }, [options, search]);
+    if (!list || !item) return;
+    // Scroll the list only. scrollIntoView can move the surrounding dialog.
+    const header = item.parentElement?.querySelector<HTMLElement>(
+      ".searchable-select-group",
+    );
+    const top =
+      item.getBoundingClientRect().top -
+      list.getBoundingClientRect().top -
+      list.clientTop;
+    const bottom = top + item.offsetHeight;
+    const inset = header?.offsetHeight ?? 0;
+    if (top < inset) list.scrollTop += top - inset;
+    else if (bottom > list.clientHeight)
+      list.scrollTop += bottom - list.clientHeight;
+  }, [highlight, query, panelRef]);
 
-  // Group filtered results
-  const grouped = useMemo(() => {
-    const groups: { group: string; items: SearchableSelectOption[] }[] = [];
-    const groupMap = new Map<string, SearchableSelectOption[]>();
+  function expand() {
+    const index = visible.findIndex((option) => option.value === value);
+    setHighlight(Math.max(index, 0));
+    setQuery("");
+  }
 
-    for (const opt of filtered) {
-      const g = opt.group ?? "";
-      if (!groupMap.has(g)) {
-        groupMap.set(g, []);
-      }
-      groupMap.get(g)!.push(opt);
+  function choose(option: SearchableSelectOption) {
+    setQuery(null);
+    inputRef.current?.focus({ preventScroll: true });
+    onChange(option.value);
+  }
+
+  function handleKeyDown(event: KeyboardEvent<HTMLInputElement>) {
+    event.stopPropagation();
+    if (event.nativeEvent.isComposing) return;
+    if (event.key === "Tab") {
+      setQuery(null);
+      return;
     }
-
-    for (const [group, items] of groupMap) {
-      groups.push({ group, items });
-    }
-    return groups;
-  }, [filtered]);
-
-  // Flat list for keyboard navigation
-  const flatFiltered = useMemo(() => filtered, [filtered]);
-
-  // Close on outside click
-  useEffect(() => {
-    if (!isOpen) return;
-
-    const handleClick = (e: MouseEvent) => {
-      if (
-        containerRef.current &&
-        !containerRef.current.contains(e.target as Node)
+    if (!open) {
+      if (["Enter", " ", "ArrowDown", "ArrowUp"].includes(event.key)) {
+        event.preventDefault();
+        expand();
+      } else if (
+        !event.ctrlKey &&
+        !event.metaKey &&
+        (event.key.length === 1 ||
+          event.key === "Delete" ||
+          event.key === "Backspace")
       ) {
-        setIsOpen(false);
-        setSearch("");
+        event.currentTarget.select();
       }
-    };
-    document.addEventListener("mousedown", handleClick);
-    return () => document.removeEventListener("mousedown", handleClick);
-  }, [isOpen]);
-
-  // Scroll highlighted item into view
-  useEffect(() => {
-    if (highlightIndex < 0 || !listRef.current) return;
-    const el = listRef.current.querySelector(
-      `[data-idx="${highlightIndex}"]`,
-    ) as HTMLElement;
-    if (el) {
-      el.scrollIntoView({ block: "nearest" });
+      return;
     }
-  }, [highlightIndex]);
-
-  const open = useCallback(() => {
-    const container = containerRef.current;
-    const bounds = container?.getBoundingClientRect();
-    const wrapper = container?.closest("dialog")?.getBoundingClientRect();
-    setDropUp(
-      !!bounds &&
-        !!wrapper &&
-        wrapper.bottom - bounds.bottom < 285 &&
-        bounds.top - wrapper.top > wrapper.bottom - bounds.bottom,
-    );
-    setIsOpen(true);
-    setSearch("");
-    setHighlightIndex(-1);
-    // Focus input after render
-    requestAnimationFrame(() => inputRef.current?.focus());
-  }, []);
-
-  const selectOption = useCallback(
-    (opt: SearchableSelectOption) => {
-      onChange(opt.value);
-      setIsOpen(false);
-      setSearch("");
-    },
-    [onChange],
-  );
-
-  const handleKeyDown = useCallback(
-    (e: KeyboardEvent) => {
-      if (!isOpen) {
-        if (e.key === "Enter" || e.key === " " || e.key === "ArrowDown") {
-          e.preventDefault();
-          open();
-        }
-        return;
-      }
-
-      switch (e.key) {
-        case "ArrowDown":
-          e.preventDefault();
-          setHighlightIndex((prev) =>
-            Math.min(prev + 1, flatFiltered.length - 1),
-          );
-          break;
-        case "ArrowUp":
-          e.preventDefault();
-          setHighlightIndex((prev) => Math.max(prev - 1, 0));
-          break;
-        case "Enter":
-          e.preventDefault();
-          if (highlightIndex >= 0 && highlightIndex < flatFiltered.length) {
-            selectOption(flatFiltered[highlightIndex]);
-          }
-          break;
-        case "Tab":
-          setIsOpen(false);
-          setSearch("");
-          break;
-        case "Escape":
-          e.preventDefault();
-          e.stopPropagation();
-          setIsOpen(false);
-          setSearch("");
-          break;
-      }
-    },
-    [isOpen, open, highlightIndex, flatFiltered, selectOption],
-  );
+    if (event.key === "Enter") {
+      event.preventDefault();
+      if (visible[highlight]) choose(visible[highlight]);
+      return;
+    }
+    const delta = { ArrowUp: -1, ArrowDown: 1, PageUp: -6, PageDown: 6 }[
+      event.key
+    ];
+    if (delta !== undefined) {
+      event.preventDefault();
+      setHighlight(
+        Math.max(0, Math.min(visible.length - 1, highlight + delta)),
+      );
+    } else if (!query && (event.key === "Home" || event.key === "End")) {
+      event.preventDefault();
+      setHighlight(event.key === "Home" ? 0 : Math.max(0, visible.length - 1));
+    }
+  }
 
   return (
-    <div className="searchable-select" ref={containerRef} id={id}>
-      {/* Trigger / display button */}
-      {!isOpen ? (
-        <button
-          type="button"
-          className="searchable-select-trigger"
-          aria-label={
-            ariaLabel
-              ? `${ariaLabel}, ${selectedOption?.label ?? placeholder}`
-              : undefined
-          }
-          aria-haspopup="listbox"
-          onClick={open}
-          onKeyDown={handleKeyDown}
-          title={selectedOption?.label}
-        >
-          <span className="searchable-select-trigger-label">
-            {selectedOption
-              ? `${selectedOption.value}. ${selectedOption.label}`
-              : placeholder}
-          </span>
-          <span className="searchable-select-trigger-arrow">▾</span>
-        </button>
-      ) : (
-        <div className="searchable-select-input-wrap">
-          <input
-            ref={inputRef}
-            type="text"
-            className="searchable-select-input"
-            placeholder={placeholder}
-            role="combobox"
-            aria-label={ariaLabel ?? placeholder}
-            aria-expanded="true"
-            aria-controls={`${id}-list`}
-            aria-activedescendant={
-              highlightIndex >= 0 && flatFiltered[highlightIndex]
-                ? `${id}-opt-${highlightIndex}`
-                : undefined
-            }
-            value={search}
-            onChange={(e) => {
-              setSearch(e.target.value);
-              setHighlightIndex(0);
-            }}
-            onKeyDown={handleKeyDown}
-            autoComplete="off"
-            spellCheck={false}
-          />
-          {search && (
-            <span className="searchable-select-count">{filtered.length}</span>
-          )}
-        </div>
-      )}
-
-      {/* Dropdown list */}
-      {isOpen && (
+    <div className="searchable-select" ref={rootRef} id={id}>
+      <input
+        ref={inputRef}
+        type="text"
+        className="searchable-select-input"
+        placeholder={placeholder}
+        title={selected?.label}
+        role="combobox"
+        aria-label={ariaLabel ?? placeholder}
+        aria-expanded={open}
+        aria-autocomplete="list"
+        aria-controls={open ? listId : undefined}
+        aria-activedescendant={
+          open && visible[highlight] ? `${listId}-opt-${highlight}` : undefined
+        }
+        value={
+          query ?? (selected ? `${selected.value}. ${selected.label}` : "")
+        }
+        onClick={() => {
+          if (!open) expand();
+        }}
+        onFocus={(event) => {
+          if (!open) event.currentTarget.select();
+        }}
+        onChange={(event) => {
+          setQuery(event.target.value);
+          setHighlight(0);
+        }}
+        onKeyDown={handleKeyDown}
+        autoComplete="off"
+        spellCheck={false}
+      />
+      <button
+        type="button"
+        tabIndex={-1}
+        className="searchable-select-toggle"
+        aria-label={open ? "Close options" : "Show options"}
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={() => {
+          inputRef.current?.focus({ preventScroll: true });
+          if (open) setQuery(null);
+          else expand();
+        }}
+      >
+        <ChevronDown
+          aria-hidden="true"
+          size={14}
+          className={open ? "rotate-180" : undefined}
+        />
+      </button>
+      <span className="sr-only" role="status">
+        {open && (visible.length ? `${visible.length} options` : "No matches")}
+      </span>
+      {open && (
         <div
-          className="searchable-select-dropdown"
-          ref={listRef}
-          id={`${id}-list`}
+          popover="manual"
+          className="notator-popup searchable-select-dropdown"
+          ref={panelRef}
+          id={listId}
           role="listbox"
-          style={
-            dropUp
-              ? {
-                  top: "auto",
-                  bottom: "100%",
-                  borderTop: "1px solid var(--color-notator-accent)",
-                }
-              : undefined
-          }
+          aria-label={ariaLabel ?? placeholder}
+          onMouseDown={(event) => event.preventDefault()}
         >
-          {flatFiltered.length === 0 ? (
-            <div className="searchable-select-empty">No matches</div>
-          ) : (
-            grouped.map(({ group, items }) => (
-              <div key={group || "__ungrouped"}>
-                {group && (
-                  <div className="searchable-select-group">{group}</div>
-                )}
-                {items.map((opt) => {
-                  const idx = flatFiltered.indexOf(opt);
-                  const isHighlighted = idx === highlightIndex;
-                  const isSelected = opt.value === value;
-                  return (
-                    <div
-                      key={opt.value}
-                      data-idx={idx}
-                      role="option"
-                      aria-selected={isSelected}
-                      id={`${id}-opt-${idx}`}
-                      className={`searchable-select-option ${isHighlighted ? "searchable-select-option-hl" : ""} ${isSelected ? "searchable-select-option-sel" : ""}`}
-                      onClick={() => selectOption(opt)}
-                      onMouseEnter={() => setHighlightIndex(idx)}
-                    >
-                      <span className="searchable-select-option-id">
-                        {opt.value}
-                      </span>
-                      <span className="searchable-select-option-name">
-                        {opt.label}
-                      </span>
-                      {isSelected && (
-                        <span className="searchable-select-option-check">
-                          ✓
-                        </span>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            ))
+          {!visible.length && (
+            <div
+              role="option"
+              aria-disabled="true"
+              aria-selected="false"
+              className="searchable-select-empty"
+            >
+              No matches
+            </div>
           )}
+          {groups.map(({ group, items, start }) => (
+            <div
+              key={group}
+              role={group ? "group" : undefined}
+              aria-label={group || undefined}
+            >
+              {group && (
+                <div aria-hidden="true" className="searchable-select-group">
+                  {group}
+                </div>
+              )}
+              {items.map((option, offset) => {
+                const index = start + offset;
+                return (
+                  <div
+                    key={option.value}
+                    data-index={index}
+                    data-highlighted={index === highlight}
+                    role="option"
+                    aria-selected={option.value === value}
+                    id={`${listId}-opt-${index}`}
+                    className="searchable-select-option"
+                    onClick={() => choose(option)}
+                    onPointerMove={(event) => {
+                      if (event.pointerType === "mouse") setHighlight(index);
+                    }}
+                  >
+                    <span className="searchable-select-number">
+                      {option.value}
+                    </span>
+                    <span className="min-w-0 flex-1">{option.label}</span>
+                    {option.value === value && (
+                      <Check aria-hidden="true" size={15} />
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          ))}
         </div>
       )}
     </div>

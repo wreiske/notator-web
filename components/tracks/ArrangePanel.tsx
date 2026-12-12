@@ -12,6 +12,7 @@ import {
   formatPatternLength,
   signatureAtTick,
 } from "@/lib/notator/format";
+import { ContextMenu } from "./ContextMenu";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
 
 interface ArrangePanelProps {
@@ -133,7 +134,6 @@ const ArrangeWorkspace = memo(function ArrangeWorkspace({
 
   const activeRowRef = useRef<HTMLTableRowElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
-  const rowMenuRef = useRef<HTMLDivElement>(null);
 
   // CATCH: auto-scroll active Arrange row into view
   useEffect(() => {
@@ -147,29 +147,6 @@ const ArrangeWorkspace = memo(function ArrangeWorkspace({
     if (target.top < visibleTop) list.scrollTop += target.top - visibleTop;
     else if (target.bottom > bounds.bottom) list.scrollTop += target.bottom - bounds.bottom;
   }, [currentArrangementIndex, catchEnabled, viewTab]);
-
-  // Close Arrange row context menu on outside click or Escape
-  useEffect(() => {
-    if (!rowMenu) return;
-    rowMenuRef.current?.querySelector("button")?.focus();
-    const onDown = (e: MouseEvent) => {
-      if (
-        rowMenuRef.current &&
-        !rowMenuRef.current.contains(e.target as Node)
-      ) {
-        setRowMenu(null);
-      }
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setRowMenu(null);
-    };
-    document.addEventListener("mousedown", onDown);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", onDown);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [rowMenu]);
 
   // Selected arrangement entry & its lead chain raw data (for MUTE strip, UP BEAT, TRANSPOSE)
   const selectedRow = arrangement[currentArrangementIndex] ?? null;
@@ -404,7 +381,7 @@ const ArrangeWorkspace = memo(function ArrangeWorkspace({
                             const r = e.currentTarget.getBoundingClientRect();
                             setRowMenu({ x: r.right, y: r.bottom, rowIndex: idx });
                           }}
-                          className="size-6 rounded text-sm hover:bg-notator-surface-active"
+                          className="size-6 rounded text-sm hover:bg-notator-surface-active hover:text-notator-text"
                           aria-haspopup="menu"
                           aria-expanded={rowMenu?.rowIndex === idx}
                           aria-label={`Actions for Arrange bar ${entry.bar}`}
@@ -524,7 +501,7 @@ const ArrangeWorkspace = memo(function ArrangeWorkspace({
                         <button
                           type="button"
                           aria-label={`Rename pattern ${pat.index}`}
-                          className="size-6 rounded opacity-60 hover:bg-notator-surface-active group-hover:opacity-100 focus-visible:opacity-100"
+                          className="size-6 rounded opacity-60 hover:bg-notator-surface-active hover:text-notator-text group-hover:opacity-100 focus-visible:opacity-100"
                           onClick={(e) => {
                             e.stopPropagation();
                             rename();
@@ -570,7 +547,7 @@ const ArrangeWorkspace = memo(function ArrangeWorkspace({
                 onClick={() =>
                   onJumpArrangement(Math.max(0, currentArrangementIndex - 1))
                 }
-                className="size-6 rounded border border-notator-border bg-notator-bg text-sm text-notator-text-muted hover:text-white disabled:opacity-30"
+                className="size-6 rounded border border-notator-border bg-notator-bg text-sm text-notator-text-muted hover:text-notator-text disabled:opacity-30"
                 aria-label="Previous Arrange row"
               >
                 ↑
@@ -586,7 +563,7 @@ const ArrangeWorkspace = memo(function ArrangeWorkspace({
                     ),
                   )
                 }
-                className="size-6 rounded border border-notator-border bg-notator-bg text-sm text-notator-text-muted hover:text-white disabled:opacity-30"
+                className="size-6 rounded border border-notator-border bg-notator-bg text-sm text-notator-text-muted hover:text-notator-text disabled:opacity-30"
                 aria-label="Next Arrange row"
               >
                 ↓
@@ -697,16 +674,11 @@ const ArrangeWorkspace = memo(function ArrangeWorkspace({
 
       {/* Right-click context menu for Arrange rows */}
       {rowMenu && (
-        <div
-          ref={rowMenuRef}
-          role="menu"
-          className="notator-context-menu"
-          style={{
-            left: Math.max(4, Math.min(rowMenu.x, window.innerWidth - 218)),
-            top: Math.max(4, Math.min(rowMenu.y, window.innerHeight - 300)),
-            maxHeight: "calc(100dvh - 8px)",
-            overflowY: "auto",
-          }}
+        <ContextMenu
+          x={rowMenu.x}
+          y={rowMenu.y}
+          label="Arrange row actions"
+          onClose={() => setRowMenu(null)}
         >
           <div className="notator-context-menu-header">
             Arrange Bar {arrangement[rowMenu.rowIndex]?.bar ?? ""}
@@ -779,7 +751,7 @@ const ArrangeWorkspace = memo(function ArrangeWorkspace({
           >
             Delete Row
           </button>
-        </div>
+        </ContextMenu>
       )}
     </>
   );

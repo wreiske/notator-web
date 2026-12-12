@@ -1,0 +1,265 @@
+/* Native popups inherit the resolved document color scheme. Keep the system
+   picker, including on touch screens. Only replace the closed-state arrow. */
+@layer base {
+  select {
+    min-width: 0;
+    max-width: 100%;
+    color: var(--color-notator-text);
+    background-color: var(--color-notator-bg);
+  }
+  input:is([type="checkbox"], [type="radio"], [type="range"]) {
+    accent-color: var(--color-notator-accent);
+  }
+  input::placeholder,
+  textarea::placeholder {
+    color: var(--color-notator-text-dim);
+  }
+}
+
+select option,
+select optgroup {
+  color: var(--color-notator-text);
+  background-color: var(--color-notator-panel);
+}
+
+select option:disabled {
+  color: var(--color-notator-text-dim);
+}
+
+select:not([multiple], [size], .appearance-none) {
+  appearance: none;
+  padding-inline-end: 1.9em;
+  background-image:
+    linear-gradient(
+      45deg,
+      transparent 36%,
+      currentColor 38% 62%,
+      transparent 64%
+    ),
+    linear-gradient(
+      -45deg,
+      transparent 36%,
+      currentColor 38% 62%,
+      transparent 64%
+    );
+  background-position:
+    right 0.92em center,
+    right 0.55em center;
+  background-size: 0.43em 0.43em;
+  background-repeat: no-repeat;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+select:enabled {
+  cursor: pointer;
+}
+select:enabled:is(:hover, :focus) {
+  border-color: var(--color-notator-accent);
+}
+select:disabled {
+  cursor: not-allowed;
+}
+@media (forced-colors: active) {
+  select:not([multiple], [size], .appearance-none) {
+    appearance: auto;
+    background-image: none;
+    padding-inline-end: 0.5em;
+  }
+}
+
+:is(a[href], textarea, select, input, [role="button"]):focus-visible {
+  outline: 2px solid var(--color-notator-accent);
+  outline-offset: 1px;
+}
+
+/* Inset the focus ring in tight, horizontally scrolling toolbars. */
+:is(.notator-popup, .notator-segments, [role="menubar"])
+  :is(button, a):focus-visible {
+  outline-offset: -2px;
+}
+
+.notator-popup.notator-menu-dropdown {
+  position: fixed;
+  inset: auto;
+  width: max-content;
+  min-width: min(210px, var(--popup-width, 100vw - 16px));
+  padding: 4px;
+  border-radius: 8px;
+  box-shadow: var(--floating-shadow);
+  font-family: var(--font-mono);
+}
+.notator-menu-trigger[aria-expanded] {
+  border-radius: 5px;
+}
+.notator-menu-trigger[aria-expanded="true"]:focus-visible,
+.notator-segments[data-variant="pill"] [aria-selected="true"]:focus-visible {
+  outline-color: white;
+}
+.notator-popup .notator-menu-item {
+  gap: 4px;
+  min-height: 30px;
+  padding-inline: 10px;
+  border-radius: 5px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.notator-popup .notator-menu-item:enabled:is(:hover, :focus-visible) {
+  background: var(--color-notator-highlight);
+  color: white;
+  outline-color: white;
+}
+.notator-popup .notator-menu-item:disabled {
+  opacity: 0.7;
+}
+
+/* Instrument picker. The input stays mounted during search and selection. */
+.searchable-select {
+  position: relative;
+  width: 100%;
+  min-width: 0;
+}
+.searchable-select .searchable-select-input {
+  display: block;
+  width: 100%;
+  min-height: 28px;
+  padding: 4px 26px 4px 8px;
+  border: 1px solid var(--color-notator-border-bright);
+  border-radius: 5px;
+  background: var(--color-notator-bg);
+  color: var(--color-notator-text);
+  font: inherit;
+  text-overflow: ellipsis;
+}
+.searchable-select-input[aria-expanded="false"] {
+  cursor: pointer;
+}
+.searchable-select-input:is(:hover, :focus) {
+  border-color: var(--color-notator-accent);
+}
+.searchable-select-toggle {
+  position: absolute;
+  inset: 0 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  color: var(--color-notator-text-muted);
+}
+.searchable-select-toggle:hover {
+  color: var(--color-notator-accent);
+}
+.notator-popup.searchable-select-dropdown {
+  width: max(260px, var(--anchor-width));
+  max-height: min(290px, var(--popup-height));
+  padding: 0 4px 4px;
+  border-radius: 8px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+.searchable-select-group {
+  position: sticky;
+  top: 0;
+  padding: 7px 8px 5px;
+  background: var(--color-notator-panel);
+  color: var(--color-notator-text-dim);
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+.searchable-select-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 5px;
+  cursor: pointer;
+}
+.searchable-select-option[aria-selected="true"] {
+  font-weight: 700;
+  color: var(--color-notator-accent);
+}
+.searchable-select-option[data-highlighted="true"] {
+  color: white;
+  background: var(--color-notator-highlight);
+}
+.searchable-select-number {
+  min-width: 3ch;
+  text-align: right;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.85;
+}
+.searchable-select-empty {
+  padding: 12px 8px;
+  color: var(--color-notator-text-muted);
+  text-align: center;
+}
+
+/* No spinner overlays in the editor's narrow numeric cells. Arrow keys and
+   native range validation still work. */
+input.notator-commit-number {
+  appearance: textfield;
+}
+.notator-commit-number::-webkit-inner-spin-button,
+.notator-commit-number::-webkit-outer-spin-button {
+  appearance: none;
+  margin: 0;
+}
+
+dialog.notator-native-dialog[open] {
+  border-width: 1px;
+  border-radius: 12px;
+  box-shadow: var(--floating-shadow);
+}
+dialog.notator-native-dialog:not([open]) {
+  display: none;
+}
+html:has(dialog.notator-native-dialog:modal) {
+  overflow: hidden;
+}
+.notator-native-dialog > .notator-dialog-titlebar {
+  flex-shrink: 0;
+  min-height: 44px;
+  padding: 6px 8px 6px 14px;
+  background: var(--color-notator-surface);
+  border-bottom: 1px solid var(--color-notator-border);
+  color: var(--color-notator-text);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  letter-spacing: normal;
+}
+.notator-native-dialog .notator-dialog-close {
+  width: 30px;
+  height: 30px;
+  border: 0;
+  border-radius: 6px;
+  color: var(--color-notator-text-muted);
+}
+.notator-native-dialog .notator-dialog-close:hover {
+  color: var(--color-notator-text);
+  background-color: var(--color-notator-surface-hover);
+}
+
+@media (pointer: coarse) {
+  .notator-popup .notator-menu-item,
+  .searchable-select-option,
+  .searchable-select .searchable-select-input {
+    min-height: 40px;
+  }
+  .searchable-select .searchable-select-input {
+    padding-inline-end: 36px;
+    font-size: 16px;
+  }
+  .searchable-select-toggle {
+    width: 36px;
+  }
+  .notator-native-dialog .notator-dialog-close,
+  .notator-native-dialog .notator-dialog-footer > button {
+    min-height: 38px;
+    min-width: 38px;
+  }
+  .notator-segments > button,
+  .notator-native-dialog :is(select, .notator-commit-number) {
+    min-height: 32px;
+  }
+}

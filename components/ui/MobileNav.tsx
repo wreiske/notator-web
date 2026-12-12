@@ -1,178 +1,101 @@
 "use client";
 
-/**
- * MobileNav — Shared responsive navigation for marketing pages
- *
- * - Desktop (≥640px): Inline links
- * - Mobile (<640px): Hamburger drawer
- */
-
-import { useState, useEffect } from "react";
+import { useId, useState } from "react";
 import Link from "next/link";
-import { useAuth } from "@/lib/auth/AuthContext";
+import { ArrowUpRight, Folder, Globe, Menu, Music2, X } from "lucide-react";
 import { NotatorMark } from "./NotatorMark";
+import { ThemeSwitcher } from "./ThemeSwitcher";
 import { UserMenu } from "@/components/auth/UserMenu";
+import { useAnchoredPopup } from "./useAnchoredPopup";
 
-interface MobileNavProps {
+const links = [
+  { href: "/player", label: "Player", Icon: Music2, page: "player" },
+  { href: "/community", label: "Community", Icon: Globe, page: "community" },
+  { href: "/files", label: "My Files", Icon: Folder, page: "files" },
+  {
+    href: "https://github.com/wreiske/notator-web",
+    label: "GitHub",
+    Icon: ArrowUpRight,
+    page: "github",
+  },
+];
+
+export function MobileNav({
+  onLoginClick,
+  activePage,
+}: {
   onLoginClick: () => void;
-  /** Active page for highlight */
   activePage?: "home" | "player" | "community" | "files";
-}
-
-export function MobileNav({ onLoginClick, activePage }: MobileNavProps) {
-  const { isAuthenticated } = useAuth();
-  const [isOpen, setIsOpen] = useState(false);
-
-  // Close on escape
-  useEffect(() => {
-    const handleEsc = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setIsOpen(false);
-    };
-    if (isOpen) document.addEventListener("keydown", handleEsc);
-    return () => document.removeEventListener("keydown", handleEsc);
-  }, [isOpen]);
-
-  // Prevent body scroll when menu open
-  useEffect(() => {
-    if (isOpen) {
-      document.body.style.overflow = "hidden";
-    } else {
-      document.body.style.overflow = "";
-    }
-    return () => {
-      document.body.style.overflow = "";
-    };
-  }, [isOpen]);
-
-  const navLinks = [
-    { href: "/player", label: "Player", icon: "▶", page: "player" as const },
-    {
-      href: "/community",
-      label: "Community",
-      icon: "♫",
-      page: "community" as const,
-    },
-    { href: "/files", label: "My Files", icon: "▤", page: "files" as const },
-    {
-      href: "https://github.com/wreiske/notator-web",
-      label: "GitHub",
-      icon: "⌨",
-      page: undefined,
-      external: true,
-    },
-  ];
-
+}) {
+  const [open, setOpen] = useState(false);
+  const { rootRef, panelRef } = useAnchoredPopup(
+    open ? 1 : null,
+    () => setOpen(false),
+    "end",
+  );
+  const id = useId();
+  const navigation = links.map(({ href, label, Icon, page }) => (
+    <Link
+      key={href}
+      href={href}
+      aria-current={activePage === page ? "page" : undefined}
+      onClick={() => setOpen(false)}
+      className="flex items-center gap-2 rounded-md px-3 py-2.5 text-sm font-medium text-notator-text-muted hover:bg-notator-surface-hover hover:text-notator-text aria-[current=page]:bg-notator-accent/10 aria-[current=page]:text-notator-accent md:py-2"
+      {...(page === "github"
+        ? { target: "_blank", rel: "noopener noreferrer" }
+        : {})}
+    >
+      <Icon size={16} className="md:hidden" />
+      {label}
+      {page === "github" && (
+        <ArrowUpRight size={13} className="hidden md:block" />
+      )}
+    </Link>
+  ));
   return (
-    <nav className="border-b border-notator-border bg-notator-surface/50 px-4 py-2 sm:px-6">
-      <div className="mx-auto flex max-w-5xl items-center justify-between">
-        {/* Logo */}
-        <Link href="/" className="flex items-center gap-2">
-          <NotatorMark />
-          <span className="text-sm font-bold text-notator-text">
-            Notator Online
+    <nav
+      aria-label="Main"
+      className="border-b border-notator-border bg-notator-panel px-3 font-sans sm:px-6"
+    >
+      <div className="mx-auto flex min-h-15 max-w-[71rem] items-center gap-1 sm:gap-3">
+        <Link
+          href="/"
+          className="mr-auto flex items-center gap-2 text-[15px] font-semibold tracking-tight"
+          aria-label="Notator Online home"
+        >
+          <NotatorMark size={30} />
+          <span>
+            Notator<span className="max-[360px]:hidden"> Online</span>
           </span>
         </Link>
-
-        {/* Desktop nav */}
-        <div className="flex items-center gap-3 sm:gap-4">
-          {navLinks.map((link) => (
-            <Link
-              key={link.href}
-              href={link.href}
-              className={`hidden sm:inline text-xs transition-colors hover:text-notator-accent ${
-                activePage === link.page
-                  ? "text-notator-accent"
-                  : "text-notator-text-dim"
-              }`}
-              {...(link.external
-                ? { target: "_blank", rel: "noopener noreferrer" }
-                : {})}
-            >
-              {link.label}
-            </Link>
-          ))}
-          <UserMenu onLoginClick={onLoginClick} />
+        <div className="mr-1 hidden items-center gap-1 border-r border-notator-border pr-4 md:flex">
+          {navigation}
+        </div>
+        <ThemeSwitcher />
+        <UserMenu onLoginClick={onLoginClick} />
+        <div className="md:hidden" ref={rootRef}>
           <button
-            onClick={() => setIsOpen(!isOpen)}
-            className="flex h-10 w-10 sm:hidden items-center justify-center rounded border border-notator-border text-notator-text-dim transition-colors hover:border-notator-accent hover:text-notator-text"
+            className="flex size-10 items-center justify-center rounded-md text-notator-text-muted hover:bg-notator-surface-hover"
             aria-label="Toggle menu"
             id="mobile-menu-toggle"
+            aria-controls={open ? id : undefined}
+            aria-expanded={open}
+            onClick={() => setOpen(!open)}
           >
-            {isOpen ? (
-              <svg
-                width="20"
-                height="20"
-                viewBox="0 0 20 20"
-                fill="currentColor"
-              >
-                <path d="M5.293 5.293a1 1 0 011.414 0L10 8.586l3.293-3.293a1 1 0 111.414 1.414L11.414 10l3.293 3.293a1 1 0 01-1.414 1.414L10 11.414l-3.293 3.293a1 1 0 01-1.414-1.414L8.586 10 5.293 6.707a1 1 0 010-1.414z" />
-              </svg>
-            ) : (
-              <svg
-                width="20"
-                height="20"
-                viewBox="0 0 20 20"
-                fill="currentColor"
-              >
-                <path d="M3 5h14a1 1 0 110 2H3a1 1 0 010-2zm0 4h14a1 1 0 110 2H3a1 1 0 010-2zm0 4h14a1 1 0 110 2H3a1 1 0 010-2z" />
-              </svg>
-            )}
+            {open ? <X size={20} /> : <Menu size={20} />}
           </button>
+          {open && (
+            <div
+              popover="manual"
+              className="notator-popup w-60 p-2"
+              id={id}
+              ref={panelRef}
+            >
+              {navigation}
+            </div>
+          )}
         </div>
       </div>
-
-      {/* Mobile drawer */}
-      {isOpen && (
-        <>
-          {/* Backdrop */}
-          <div
-            className="fixed inset-0 z-40 bg-black/50 sm:hidden"
-            onClick={() => setIsOpen(false)}
-          />
-          {/* Drawer */}
-          <div
-            className="fixed inset-x-0 top-[45px] z-50 border-b border-notator-border bg-notator-panel p-4 sm:hidden"
-            style={{ animation: "notator-fade-in 0.15s ease" }}
-          >
-            <div className="flex flex-col gap-1">
-              {navLinks.map((link) => (
-                <Link
-                  key={link.href}
-                  href={link.href}
-                  onClick={() => setIsOpen(false)}
-                  className={`flex items-center gap-3 rounded px-4 py-3 text-sm font-bold transition-colors hover:bg-notator-surface-hover ${
-                    activePage === link.page
-                      ? "bg-notator-accent/10 text-notator-accent"
-                      : "text-notator-text-muted"
-                  }`}
-                  {...(link.external
-                    ? { target: "_blank", rel: "noopener noreferrer" }
-                    : {})}
-                >
-                  <span className="text-base">{link.icon}</span>
-                  {link.label}
-                </Link>
-              ))}
-
-              {!isAuthenticated && (
-                <>
-                  <div className="my-2 h-px bg-notator-border" />
-                  <button
-                    onClick={() => {
-                      setIsOpen(false);
-                      onLoginClick();
-                    }}
-                    className="notator-btn flex items-center justify-center gap-2 rounded border-notator-accent bg-notator-accent px-4 py-3 text-sm text-white transition-all hover:bg-notator-accent-hover"
-                    id="mobile-nav-signin"
-                  >
-                    Continue with email
-                  </button>
-                </>
-              )}
-            </div>
-          </div>
-        </>
-      )}
     </nav>
   );
 }

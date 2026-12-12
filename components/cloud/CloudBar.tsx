@@ -7,6 +7,8 @@ import {
   useSyncExternalStore,
   type RefObject,
 } from "react";
+import Link from "next/link";
+import { FolderOpen, History as HistoryIcon } from "lucide-react";
 import { NativeDialog } from "@/components/ui/NativeDialog";
 import { communityDate } from "@/lib/auth/api";
 import type { PlaybackEngine } from "@/lib/playback/engine";
@@ -20,8 +22,14 @@ import {
 } from "@/lib/cloud/live";
 
 const button =
-  "rounded border border-notator-border-bright bg-notator-surface px-2 py-1 font-semibold hover:border-notator-accent disabled:opacity-50";
-const colors = ["#94b4ff", "#71dbb6", "#f9c17b", "#f9a3dc", "#a4e6f7"];
+  "inline-flex shrink-0 items-center gap-1.5 rounded-md border border-notator-border bg-notator-surface px-2 py-1 font-semibold hover:border-notator-accent hover:bg-notator-surface-hover disabled:opacity-50";
+const colors = [
+  "var(--color-notator-accent)",
+  "var(--color-notator-green)",
+  "var(--color-notator-amber)",
+  "var(--color-notator-red)",
+  "var(--color-notator-cyan)",
+];
 const color = (id: string) =>
   colors[(id.charCodeAt(0) + id.charCodeAt(id.length - 1)) % colors.length];
 
@@ -242,6 +250,7 @@ function RevisionHistory({
 
 interface Props {
   file: CloudSession;
+  drive: string | null;
   engine: RefObject<PlaybackEngine | null>;
   song: SongData;
   onCopy: (name: string) => Promise<void>;
@@ -251,6 +260,7 @@ interface Props {
 
 export function CloudBar({
   file,
+  drive,
   engine,
   song,
   onCopy,
@@ -351,6 +361,7 @@ export function CloudBar({
   }, [file, engine, revoked]);
 
   const role = status.role;
+  const sharedDrive = role === "owner" ? null : drive;
   const uploading =
     status.phase === "saving" ||
     status.phase === "restoring" ||
@@ -380,9 +391,17 @@ export function CloudBar({
   return (
     <>
       <section
-        className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-notator-border bg-notator-panel px-2.5 py-1 font-sans text-[11px]"
+        className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-notator-border bg-notator-panel px-2.5 py-1 font-sans text-xs sm:gap-x-3"
         aria-label="Cloud collaboration"
       >
+        <Link
+          href={sharedDrive ? "/files?drive=" + encodeURIComponent(sharedDrive) : "/files"}
+          className={button + " text-notator-accent"}
+          title={sharedDrive ? "Return to shared drive" : "Go to My files"}
+        >
+          <FolderOpen size={14} aria-hidden />
+          {sharedDrive ? "Shared drive" : "My files"}
+        </Link>
         <span
           role="status"
           className={
@@ -391,11 +410,12 @@ export function CloudBar({
               : "text-notator-green"
           }
         >
-          {label} · r{status.revision}
+          {label} · <span className="tabular-nums">r{status.revision}</span>
         </span>
         {!revoked && (
           <>
             <button className={button} onClick={() => setHistory(true)}>
+              <HistoryIcon size={14} aria-hidden />
               History
             </button>
             <span
@@ -422,7 +442,7 @@ export function CloudBar({
                     ))
                 : "Connecting…"}
             </span>
-            <label className="ml-auto inline-flex items-center gap-1">
+            <label className="ml-auto inline-flex cursor-pointer items-center gap-1.5 py-1">
               <input
                 type="checkbox"
                 checked={cursors}
@@ -434,7 +454,7 @@ export function CloudBar({
               Share cursors
             </label>
             <label
-              className="inline-flex items-center gap-1"
+              className="inline-flex cursor-pointer items-center gap-1.5 py-1"
               title="Follow start, pause, stop and locate actions. Recording stays local."
             >
               <input

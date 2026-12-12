@@ -112,7 +112,7 @@ export function ScoreEditorModal({
   const [staffMode, setStaffMode] = useState<StaffMode>("auto");
   const [displayQuantize, setDisplayQuantize] = useState<number>(48);
   const [keyFifths, setKeyFifths] = useState<number | null>(null);
-  const [theme, setTheme] = useState<ScoreTheme>("atari");
+  const [theme, setTheme] = useState<ScoreTheme>("auto");
   const [zoom, setZoom] = useState<number>(1.05);
   const [catchPlayhead, setCatchPlayhead] = useState(true);
   const [showEventSplit, setShowEventSplit] = useState(false);
@@ -137,7 +137,7 @@ export function ScoreEditorModal({
   // Close on Escape (unless textPrompt is open)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !textPrompt) {
+      if (e.key === "Escape" && !textPrompt && !e.defaultPrevented && !(e.target instanceof HTMLSelectElement)) {
         onClose();
       }
     };
@@ -434,7 +434,7 @@ export function ScoreEditorModal({
         className="flex flex-col gap-1 border-b-2 border-notator-border-bright bg-notator-surface px-2.5 py-1.5 text-[10px]"
       >
         {/* Row 1: Title, Track, Transport & Close */}
-        <div className="flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
           <span className="shrink-0 font-bold tracking-wider text-notator-accent">
             𝄞 SCORE
           </span>
@@ -442,7 +442,7 @@ export function ScoreEditorModal({
           <select
             value={selectedTrackIndex}
             onChange={(e) => onSelectTrack(Number(e.target.value))}
-            className="notator-piano-roll-select min-w-0 max-w-[135px] truncate sm:max-w-none"
+            className="notator-piano-roll-select min-w-0 max-w-[135px] truncate sm:max-w-[32vw]"
             aria-label="Active score track"
             id="score-track-select"
           >
@@ -494,7 +494,7 @@ export function ScoreEditorModal({
             <button
               type="button"
               onClick={onClose}
-              className="notator-btn rounded border-notator-red/70 bg-notator-red/15 px-2.5 py-0.5 text-[9px] text-notator-red hover:bg-notator-red hover:text-white"
+              className="notator-btn rounded border-notator-red/70 bg-notator-red/15 px-2.5 py-0.5 text-[9px] text-notator-red hover:bg-notator-red hover:text-notator-text-inverse"
               id="btn-close-score-editor"
             >
               ✕ CLOSE
@@ -578,6 +578,7 @@ export function ScoreEditorModal({
             aria-label="Score visual theme"
             id="score-theme-select"
           >
+            <option value="auto">Match app</option>
             <option value="atari">Atari ST (B/W)</option>
             <option value="paper">Sheet Paper</option>
             <option value="blueprint">Notator Blue</option>
@@ -651,7 +652,7 @@ export function ScoreEditorModal({
           <button
             type="button"
             onClick={handleExportSvg}
-            className="notator-btn shrink-0 rounded border-notator-border bg-notator-bg px-2 py-0.5 text-[9px] text-notator-text-muted hover:border-notator-accent hover:text-white"
+            className="notator-btn shrink-0 rounded border-notator-border bg-notator-bg px-2 py-0.5 text-[9px] text-notator-text-muted hover:border-notator-accent hover:text-notator-text"
             id="btn-export-score-svg"
           >
             SVG
@@ -659,7 +660,7 @@ export function ScoreEditorModal({
           <button
             type="button"
             onClick={handlePrint}
-            className="notator-btn shrink-0 rounded border-notator-border bg-notator-bg px-2 py-0.5 text-[9px] text-notator-text-muted hover:border-notator-accent hover:text-white"
+            className="notator-btn shrink-0 rounded border-notator-border bg-notator-bg px-2 py-0.5 text-[9px] text-notator-text-muted hover:border-notator-accent hover:text-notator-text"
           >
             PRINT
           </button>
@@ -775,17 +776,7 @@ export function ScoreEditorModal({
           )}
 
           {/* Engraved Music Score Canvas */}
-          <div
-            className="flex-1 overflow-auto"
-            style={{
-              backgroundColor:
-                theme === "atari"
-                  ? "#ffffff"
-                  : theme === "paper"
-                    ? "#fbf9f1"
-                    : "#070b26",
-            }}
-          >
+          <div className="flex-1 overflow-auto bg-notator-bg">
             <ScoreView
               tracks={displayedTracks}
               signatures={signatures}

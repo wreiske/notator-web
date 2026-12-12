@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { ContextMenu, ContextSubmenu } from "./ContextMenu";
 
 interface TrackContextMenuProps {
   x: number;
@@ -76,70 +76,6 @@ export function TrackContextMenu({
   onMoveToPattern,
   onClose,
 }: TrackContextMenuProps) {
-  const menuRef = useRef<HTMLDivElement>(null);
-  const [pos, setPos] = useState({ left: x, top: y });
-
-  // Measure actual rendered size and clamp within viewport
-  useEffect(() => {
-    const el = menuRef.current;
-    if (!el) return;
-    const rect = el.getBoundingClientRect();
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
-    setPos({
-      left: Math.max(8, Math.min(x, vw - rect.width - 8)),
-      top: Math.max(8, Math.min(y, vh - rect.height - 8)),
-    });
-    // Focus first interactive menu item
-    const first = el.querySelector<HTMLButtonElement>(
-      'button[role="menuitem"]:not(:disabled)',
-    );
-    first?.focus();
-  }, [x, y]);
-
-  useEffect(() => {
-    const handleKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        onClose();
-        return;
-      }
-      const el = menuRef.current;
-      if (!el) return;
-      const items = Array.from(
-        el.querySelectorAll<HTMLButtonElement>(
-          ':scope > button[role="menuitem"]:not(:disabled)',
-        ),
-      );
-      if (items.length === 0) return;
-      const idx = items.indexOf(document.activeElement as HTMLButtonElement);
-      if (e.key === "ArrowDown") {
-        e.preventDefault();
-        items[(idx + 1) % items.length]?.focus();
-      } else if (e.key === "ArrowUp") {
-        e.preventDefault();
-        items[(idx - 1 + items.length) % items.length]?.focus();
-      } else if (e.key === "Home") {
-        e.preventDefault();
-        items[0]?.focus();
-      } else if (e.key === "End") {
-        e.preventDefault();
-        items[items.length - 1]?.focus();
-      }
-    };
-    const handleClick = (e: MouseEvent) => {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
-        onClose();
-      }
-    };
-    document.addEventListener("keydown", handleKey);
-    document.addEventListener("mousedown", handleClick);
-    return () => {
-      document.removeEventListener("keydown", handleKey);
-      document.removeEventListener("mousedown", handleClick);
-    };
-  }, [onClose]);
-
   const otherPatterns = patterns.filter((p) => p.index !== activePatternIndex);
 
   const run = (fn: () => void) => () => {
@@ -148,13 +84,12 @@ export function TrackContextMenu({
   };
 
   return (
-    <div
-      ref={menuRef}
-      role="menu"
-      aria-label={`Actions for Track ${trackSlotNum}`}
-      className="notator-context-menu max-h-[82vh] overflow-y-auto"
-      style={{ left: pos.left, top: pos.top }}
+    <ContextMenu
+      x={x}
+      y={y}
+      label={`Actions for Track ${trackSlotNum}`}
       id="track-context-menu"
+      onClose={onClose}
     >
       <div className="notator-context-menu-header">
         <span className="truncate">
@@ -250,64 +185,57 @@ export function TrackContextMenu({
         Process Data…
       </button>
 
-      <div className="notator-submenu-container">
-        <div className="notator-menu-item notator-submenu-trigger">
-          <span className="mr-2 text-notator-text-dim">⚡</span>
-          Quick Functions
-          <span className="ml-auto pl-3 text-notator-text-dim">▸</span>
-        </div>
-        <div className="notator-submenu" role="menu">
-          <button
-            type="button"
-            role="menuitem"
-            className="notator-menu-item"
-            onClick={run(onDoubleSpeed)}
-          >
-            Double Speed (2×)
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            className="notator-menu-item"
-            onClick={run(onHalfSpeed)}
-          >
-            Half Speed (½×)
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            className="notator-menu-item"
-            onClick={run(onForceLegato)}
-          >
-            Force Legato
-          </button>
-          <div className="notator-menu-separator" />
-          <button
-            type="button"
-            role="menuitem"
-            className="notator-menu-item"
-            onClick={run(onExtractOneLine)}
-          >
-            Extract One Line
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            className="notator-menu-item"
-            onClick={run(onExtractAllLines)}
-          >
-            Extract All Lines
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            className="notator-menu-item"
-            onClick={run(onLinesToChannels)}
-          >
-            Lines to Channels
-          </button>
-        </div>
-      </div>
+      <ContextSubmenu id="ctx-quick-functions" label="Quick Functions" icon="⚡">
+        <button
+          type="button"
+          role="menuitem"
+          className="notator-menu-item"
+          onClick={run(onDoubleSpeed)}
+        >
+          Double Speed (2×)
+        </button>
+        <button
+          type="button"
+          role="menuitem"
+          className="notator-menu-item"
+          onClick={run(onHalfSpeed)}
+        >
+          Half Speed (½×)
+        </button>
+        <button
+          type="button"
+          role="menuitem"
+          className="notator-menu-item"
+          onClick={run(onForceLegato)}
+        >
+          Force Legato
+        </button>
+        <div className="notator-menu-separator" />
+        <button
+          type="button"
+          role="menuitem"
+          className="notator-menu-item"
+          onClick={run(onExtractOneLine)}
+        >
+          Extract One Line
+        </button>
+        <button
+          type="button"
+          role="menuitem"
+          className="notator-menu-item"
+          onClick={run(onExtractAllLines)}
+        >
+          Extract All Lines
+        </button>
+        <button
+          type="button"
+          role="menuitem"
+          className="notator-menu-item"
+          onClick={run(onLinesToChannels)}
+        >
+          Lines to Channels
+        </button>
+      </ContextSubmenu>
 
       <div className="notator-menu-separator" role="separator" />
 
@@ -357,28 +285,21 @@ export function TrackContextMenu({
       </button>
 
       {otherPatterns.length > 0 && (
-        <div className="notator-submenu-container" id="ctx-move-to-pattern">
-          <div className="notator-menu-item notator-submenu-trigger">
-            <span className="mr-2 text-notator-text-dim">→</span>
-            Move to Pattern
-            <span className="ml-auto pl-3 text-notator-text-dim">▸</span>
-          </div>
-          <div className="notator-submenu" role="menu">
-            {otherPatterns.map((pat) => (
-              <button
-                key={pat.index}
-                type="button"
-                role="menuitem"
-                className="notator-menu-item"
-                onClick={run(() => onMoveToPattern(pat.index))}
-                id={`ctx-move-pattern-${pat.index}`}
-              >
-                <span className="mr-2 text-notator-text-dim">{pat.index}</span>
-                {pat.name}
-              </button>
-            ))}
-          </div>
-        </div>
+        <ContextSubmenu id="ctx-move-to-pattern" label="Move to Pattern" icon="→">
+          {otherPatterns.map((pat) => (
+            <button
+              key={pat.index}
+              type="button"
+              role="menuitem"
+              className="notator-menu-item"
+              onClick={run(() => onMoveToPattern(pat.index))}
+              id={`ctx-move-pattern-${pat.index}`}
+            >
+              <span className="mr-2 text-notator-text-dim">{pat.index}</span>
+              {pat.name}
+            </button>
+          ))}
+        </ContextSubmenu>
       )}
 
       <div className="notator-menu-separator" role="separator" />
@@ -418,6 +339,6 @@ export function TrackContextMenu({
         <span className="mr-2 text-notator-red">✕</span>
         <span className="text-notator-red">Delete Track (Undoable)</span>
       </button>
-    </div>
+    </ContextMenu>
   );
 }

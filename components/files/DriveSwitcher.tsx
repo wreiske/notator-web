@@ -1,5 +1,6 @@
 "use client";
 
+import { UserPlus, HardDrive } from "lucide-react";
 import { useEffect, useState } from "react";
 import { apiFetch } from "@/lib/auth/api";
 import { useAuth } from "@/lib/auth/AuthContext";
@@ -129,12 +130,19 @@ export function DriveSwitcher({
   return (
     <section
       aria-label="Drive access"
-      className="my-5 flex min-w-0 flex-wrap items-center gap-3 font-sans"
+      className="flex min-w-0 max-w-full flex-wrap items-center gap-2 font-sans"
     >
-      <label className="flex min-w-0 max-w-full items-center gap-3 text-sm font-medium">
-        Drive
+      <label className="relative flex min-w-0 max-w-full items-center text-sm font-medium max-sm:flex-1">
+        <span className="sr-only">Drive</span>
+        <HardDrive
+          className="pointer-events-none absolute left-3 text-notator-text-dim"
+          size={16}
+        />
         <select
-          className={field + " max-w-[min(24rem,65vw)]"}
+          className={
+            field +
+            " h-10 max-w-[min(26rem,82vw)] bg-notator-panel pl-9 max-sm:w-full max-sm:max-w-full"
+          }
           value={currentId}
           onChange={(event) => onChange(event.target.value)}
         >
@@ -158,7 +166,7 @@ export function DriveSwitcher({
       {own && (
         <button
           type="button"
-          className={button}
+          className={button + " inline-flex h-10 items-center gap-2"}
           onClick={() => {
             setError("");
             setNotice("");
@@ -168,15 +176,9 @@ export function DriveSwitcher({
             setRefresh((value) => value + 1);
           }}
         >
+          <UserPlus size={16} />
           Share drive{data?.members.length ? " · " + data.members.length : ""}
         </button>
-      )}
-      {shared && (
-        <span className="text-sm text-notator-cyan">
-          {shared.role === "editor"
-            ? "Editor · Changes save to this drive"
-            : "Viewer · Read only"}
-        </span>
       )}
       {!open && retry}
       {own && open && (
@@ -213,7 +215,7 @@ export function DriveSwitcher({
                     className={field}
                     type="email"
                     required
-                    autoFocus
+                    data-dialog-focus=""
                     disabled={busy}
                     value={email}
                     maxLength={254}

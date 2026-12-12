@@ -3,6 +3,7 @@ import { Geist, Geist_Mono } from "next/font/google";
 import { Providers } from "@/components/Providers";
 import { TitleBar } from "@/components/ui/TitleBar";
 import "./globals.css";
+import "./controls.css";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -54,7 +55,22 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" className="dark">
+    <html lang="en" suppressHydrationWarning>
+      <head>
+        {/* Resolve before the first paint, including on a cold static export. */}
+        <script
+          dangerouslySetInnerHTML={{
+            __html: `(() => {
+          let theme;
+          try { theme = localStorage.getItem("notator.theme"); } catch {}
+          if (theme !== "light" && theme !== "dark") {
+            theme = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+          }
+          document.documentElement.dataset.theme = theme;
+        })();`,
+          }}
+        />
+      </head>
       <body
         className={`${geistSans.variable} ${geistMono.variable} antialiased flex flex-col h-[100dvh] overflow-hidden`}
       >

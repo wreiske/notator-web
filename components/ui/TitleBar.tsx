@@ -47,7 +47,7 @@ export function TitleBar() {
         >
           {/* Minimize */}
           <button
-            className="flex w-11 items-center justify-center transition-colors hover:bg-white/10"
+            className="flex w-11 items-center justify-center transition-colors hover:bg-notator-surface-hover"
             onClick={() => window.electronAPI?.minimizeWindow()}
             aria-label="Minimize"
             id="titlebar-minimize"
@@ -59,7 +59,7 @@ export function TitleBar() {
 
           {/* Maximize / Restore */}
           <button
-            className="flex w-11 items-center justify-center transition-colors hover:bg-white/10"
+            className="flex w-11 items-center justify-center transition-colors hover:bg-notator-surface-hover"
             onClick={() => window.electronAPI?.maximizeWindow()}
             aria-label="Maximize"
             id="titlebar-maximize"

@@ -24,7 +24,7 @@ export const onRequestGet: PagesFunction<Env> = async ({
   const user = data.user as UserRecord | null;
   if (!user) return errorResponse("Authentication required", 401);
   const params = new URL(request.url).searchParams;
-  const folder = params.get("folder") || "/";
+  const folder = params.get("all") === "1" ? null : params.get("folder") || "/";
   const owner = params.get("drive") || user.id;
   const role = await driveRole(env, owner, user);
   if (!role)
@@ -41,7 +41,8 @@ export const onRequestGet: PagesFunction<Env> = async ({
       `SELECT f.id,f.user_id,f.filename,f.folder,f.file_size,f.revision,
       f.created_at, ${own ? "f.is_shared,f.share_token," : ""} c.metadata
       FROM user_files f LEFT JOIN file_catalog c ON c.file_id=f.id
-      WHERE f.user_id=?1 AND ${access} AND f.folder=?4 ORDER BY f.filename,c.source_path,f.id`,
+      WHERE f.user_id=?1 AND ${access} AND (?4 IS NULL OR f.folder=?4)
+      ORDER BY f.filename,c.source_path,f.id`,
     )
       .bind(...args, folder)
       .all<{ metadata: string | null }>(),

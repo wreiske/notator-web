@@ -60,12 +60,17 @@ function PromptDialogBody({
       title={request.title}
       widthClass="w-[420px]"
       id="notator-prompt-dialog"
+      describedBy={request.message ? "notator-prompt-message" : undefined}
+      bodyClassName="p-4"
       footer={
         <>
           <button
             type="button"
             onClick={onClose}
-            className="notator-btn rounded border-notator-border bg-notator-bg px-3 py-1.5 text-[10px] text-notator-text-dim hover:text-notator-text"
+            data-dialog-focus={
+              request.danger && !request.fields?.length ? "" : undefined
+            }
+            className="min-h-9 rounded-md px-3 py-1.5 font-sans text-sm font-medium text-notator-text-muted hover:bg-notator-surface-hover hover:text-notator-text"
           >
             {request.cancelLabel ?? "Cancel"}
           </button>
@@ -76,7 +81,7 @@ function PromptDialogBody({
                 request.onSecondary?.();
                 onClose();
               }}
-              className="notator-btn rounded border-notator-border-bright bg-notator-surface px-3 py-1.5 text-[10px] text-notator-text hover:border-notator-accent"
+              className="min-h-9 rounded-md border border-notator-border-bright bg-notator-panel px-3 py-1.5 font-sans text-sm font-medium text-notator-text hover:border-notator-accent"
             >
               {request.secondaryLabel}
             </button>
@@ -84,10 +89,13 @@ function PromptDialogBody({
           <button
             type="submit"
             form="notator-prompt-form"
-            className={`notator-btn rounded px-4 py-1.5 text-[10px] text-white ${
+            data-dialog-focus={
+              !request.danger && !request.fields?.length ? "" : undefined
+            }
+            className={`min-h-9 rounded-md px-4 py-1.5 font-sans text-sm font-semibold ${
               request.danger
-                ? "border-notator-red bg-notator-red hover:bg-notator-red/90"
-                : "border-notator-accent bg-notator-accent hover:bg-notator-accent-hover"
+                ? "bg-notator-red text-notator-text-inverse hover:brightness-110"
+                : "bg-notator-highlight text-white hover:brightness-110"
             }`}
             id="notator-prompt-confirm"
           >
@@ -99,22 +107,25 @@ function PromptDialogBody({
       <form
         id="notator-prompt-form"
         onSubmit={handleSubmit}
-        className="space-y-3"
+        className="space-y-3 font-sans"
       >
         {request.message && (
-          <p className="whitespace-pre-line text-xs leading-relaxed text-notator-text-muted">
+          <p
+            id="notator-prompt-message"
+            className="whitespace-pre-line wrap-anywhere text-sm leading-relaxed text-notator-text-muted"
+          >
             {request.message}
           </p>
         )}
 
         {(request.fields ?? []).map((field, idx) => (
           <label key={field.key} className="block space-y-1">
-            <span className="block text-[10px] font-bold uppercase tracking-wider text-notator-text-dim">
+            <span className="block text-sm font-medium text-notator-text">
               {field.label}
             </span>
             <input
               type={field.type}
-              autoFocus={idx === 0}
+              data-dialog-focus={idx === 0 ? "" : undefined}
               min={field.min}
               max={field.max}
               maxLength={field.maxLength}
@@ -124,7 +135,7 @@ function PromptDialogBody({
                 setValues((prev) => ({ ...prev, [field.key]: e.target.value }))
               }
               onKeyDown={(e) => e.stopPropagation()}
-              className="w-full rounded border border-notator-border-bright bg-notator-bg px-2.5 py-1.5 font-mono text-xs text-notator-text outline-none focus:border-notator-accent"
+              className="min-h-10 w-full rounded-md border border-notator-border-bright bg-notator-bg px-3 py-2 text-base text-notator-text focus:border-notator-accent sm:text-sm"
               id={`prompt-field-${field.key}`}
             />
           </label>

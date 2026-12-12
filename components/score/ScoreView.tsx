@@ -34,8 +34,9 @@ import {
   type StaffId,
 } from "@/lib/score/engraver";
 import { midiNoteName } from "@/lib/notator/format";
+import { useTheme } from "@/components/ui/ThemeSwitcher";
 
-export type ScoreTheme = "blueprint" | "atari" | "paper";
+export type ScoreTheme = "auto" | "blueprint" | "atari" | "paper";
 
 export type ScoreTool =
   | "select"
@@ -116,7 +117,7 @@ const DYNAMICS_LABELS = ["ppp", "pp", "p", "mp", "mf", "f", "ff", "fff"];
 const ACCENT_GLYPHS = [">", ".", "—", "^", "sfz", "𝄐"];
 
 const THEME_PALETTE: Record<
-  ScoreTheme,
+  Exclude<ScoreTheme, "auto">,
   {
     bg: string;
     ink: string;
@@ -469,7 +470,7 @@ export function ScoreView({
   currentTick,
   isPlaying,
   options,
-  theme = "blueprint",
+  theme = "auto",
   zoom = 1,
   catchPlayhead = true,
   compact = false,
@@ -500,7 +501,12 @@ export function ScoreView({
     staff: StaffId;
   } | null>(null);
 
-  const pal = THEME_PALETTE[theme];
+  // Resolve to literal colors so an exported SVG is self-contained.
+  const { resolvedTheme } = useTheme();
+  const scoreTheme = theme === "auto"
+    ? resolvedTheme === "light" ? "atari" : "blueprint"
+    : theme;
+  const pal = THEME_PALETTE[scoreTheme];
 
   // Engrave all tracks and align multi-track beats, barlines, and tickAnchors identically
   const engravedTracks: EngravedTrackScore[] = useMemo(() => {
@@ -1865,7 +1871,7 @@ export function ScoreView({
       <div
         ref={scrollRef}
         className="relative flex min-h-full w-full flex-col items-center gap-6 overflow-y-auto p-4 sm:p-6"
-        style={{ backgroundColor: theme === "blueprint" ? "#05081d" : "#d8d6cf" }}
+        style={{ backgroundColor: scoreTheme === "blueprint" ? "#05081d" : "#d8d6cf" }}
         id="notator-score-pages"
       >
         {pageGroups.map((systems, pageIdx) => {

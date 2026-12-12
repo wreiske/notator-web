@@ -305,7 +305,7 @@ export function TransportControlsPanel({
           onClick={onToggleRecord}
           className={`notator-btn px-1.5 py-2 text-[10px] ${
             recordingActive
-              ? "border-notator-red bg-notator-red text-white animate-pulse"
+              ? "border-notator-red bg-notator-red text-notator-text-inverse"
               : recordArmed
                 ? "border-notator-red bg-notator-red/25 text-notator-red"
                 : "border-transparent text-notator-btn-record/80 hover:bg-notator-red/10 hover:text-notator-red"
@@ -327,7 +327,7 @@ export function TransportControlsPanel({
                 ? "● RECORDING SLOT 1"
                 : "● REC ARMED"}
           </div>
-          <div className="flex items-center gap-1">
+          <div className="flex flex-wrap items-center gap-1">
             {onChangeRecordMode && (
               <select
                 id="select-record-mode"
@@ -338,7 +338,7 @@ export function TransportControlsPanel({
                     e.target.value as "overdub" | "fresh" | "tempo",
                   )
                 }
-                className="flex-1 rounded border border-notator-red/40 bg-notator-bg px-1 py-0.5 text-[8px] font-bold text-notator-text"
+                className="grow rounded border border-notator-red/40 bg-notator-bg px-1 py-0.5 text-[8px] font-bold text-notator-text"
               >
                 <option value="overdub">OVERDUB</option>
                 <option value="fresh">FRESH</option>
@@ -351,7 +351,7 @@ export function TransportControlsPanel({
                 aria-label="Count-in bars"
                 value={countInBars}
                 onChange={(e) => onChangeCountInBars(Number(e.target.value))}
-                className="rounded border border-notator-red/40 bg-notator-bg px-1 py-0.5 text-[8px] font-bold text-notator-text"
+                className="grow rounded border border-notator-red/40 bg-notator-bg px-1 py-0.5 text-[8px] font-bold text-notator-text"
               >
                 <option value={0}>Pre: 0</option>
                 <option value={1}>Pre: 1B</option>
@@ -368,7 +368,7 @@ export function TransportControlsPanel({
       {/* ── STEP-TIME INPUT (`IN` — C:0x1d1ba) ── */}
       {onToggleStepInput && (
         <div className="border-b border-notator-border/40 px-2 py-1.5 space-y-1">
-          <div className="flex items-center gap-1">
+          <div className="flex flex-wrap items-center gap-1">
             <button
               type="button"
               id="btn-step-input"

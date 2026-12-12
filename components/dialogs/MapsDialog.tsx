@@ -5,6 +5,7 @@ import type { DrumMapData } from "@/lib/son-parser/types";
 import { NativeDialog } from "@/components/ui/NativeDialog";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import { midiNoteName } from "@/lib/notator/format";
+import { useCanvasColors } from "@/components/tracks/useCanvasColors";
 
 interface MapsDialogProps {
   open: boolean;
@@ -47,6 +48,7 @@ export function MapsDialog({
   const [drumFilter, setDrumFilter] = useState("");
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const colors = useCanvasColors();
 
   const switchMap = (idx: number) => {
     setMapIndex(idx);
@@ -64,11 +66,11 @@ export function MapsDialog({
     const w = canvas.width;
     const h = canvas.height;
 
-    ctx.fillStyle = "#060a26";
+    ctx.fillStyle = colors.bg;
     ctx.fillRect(0, 0, w, h);
 
     // Reference grid + diagonal identity line
-    ctx.strokeStyle = "rgba(68, 102, 204, 0.25)";
+    ctx.strokeStyle = colors.grid;
     ctx.lineWidth = 1;
     for (let i = 1; i < 4; i++) {
       const gx = (w * i) / 4;
@@ -80,7 +82,7 @@ export function MapsDialog({
       ctx.lineTo(w, gy);
       ctx.stroke();
     }
-    ctx.strokeStyle = "rgba(160, 176, 221, 0.2)";
+    ctx.strokeStyle = colors.bar;
     ctx.beginPath();
     ctx.moveTo(0, h);
     ctx.lineTo(w, 0);
@@ -91,10 +93,10 @@ export function MapsDialog({
     for (let i = 0; i < 128; i++) {
       const v = values[i] ?? i;
       const barH = (v / 127) * (h - 6);
-      ctx.fillStyle = i % 16 === 0 ? "#44ddff" : "#4488ff";
+      ctx.fillStyle = i % 16 === 0 ? colors.active : colors.accent;
       ctx.fillRect(i * barW, h - barH, Math.max(1, barW - 0.5), barH);
     }
-  }, [values]);
+  }, [values, colors]);
 
   useEffect(() => {
     if (tab === "universal") drawCurve();

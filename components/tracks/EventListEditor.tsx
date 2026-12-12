@@ -136,7 +136,7 @@ export function EventListEditor({
       closeButtonId="event-list-close"
       footer={
         <div className="flex w-full flex-wrap items-center gap-2 text-[10px]">
-          <span className="text-notator-text-dim">INSERT</span>
+          <label htmlFor="event-insert-kind" className="text-notator-text-muted">INSERT</label>
           <select
             className="rounded border border-notator-border bg-notator-bg px-1.5 py-1 text-notator-text"
             value={newStatus}
@@ -179,7 +179,7 @@ export function EventListEditor({
           />
           <button
             type="button"
-            className="notator-btn rounded border-notator-accent bg-notator-accent/15 px-2.5 py-1 text-notator-accent hover:bg-notator-accent hover:text-white disabled:opacity-30"
+            className="notator-btn rounded border-notator-accent bg-notator-accent/15 px-2.5 py-1 text-notator-accent hover:bg-notator-highlight hover:text-white disabled:opacity-30"
             id="event-insert"
             disabled={
               !!newSymbol?.text &&

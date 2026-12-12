@@ -10,6 +10,7 @@ import { extractRawNotes, type StaffMode } from "@/lib/score/engraver";
 import { formatNotatorPos, signatureAtTick } from "@/lib/notator/format";
 import { ScoreView, type ScoreTheme } from "@/components/score/ScoreView";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
+import { useCanvasColors } from "./useCanvasColors";
 
 interface NotationTimelineProps {
   tracks: Track[];
@@ -65,7 +66,8 @@ export function NotationTimeline({
   const [viewMode, setViewMode] = useState<"score" | "matrix">("score");
   const [staffMode, setStaffMode] = useState<StaffMode>("auto");
   const [displayQuantize, setDisplayQuantize] = useState<number>(48);
-  const [scoreTheme, setScoreTheme] = useState<ScoreTheme>("blueprint");
+  const [scoreTheme, setScoreTheme] = useState<ScoreTheme>("auto");
+  const colors = useCanvasColors();
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -145,7 +147,7 @@ export function NotationTimeline({
     ctx.save();
     ctx.scale(dpr, dpr);
 
-    ctx.fillStyle = "#060922";
+    ctx.fillStyle = colors.bg;
     ctx.fillRect(0, 0, width, height);
 
     const drawWidth = width - PADDING_X * 2;
@@ -161,8 +163,8 @@ export function NotationTimeline({
       : [{ tick: 0, bar: 0, barTicks: ticksPerMeasure }];
     let nextLabelX = 0;
     ctx.font = "10px 'IBM Plex Mono', monospace";
-    ctx.strokeStyle = "rgba(110, 144, 241, 0.3)";
-    ctx.fillStyle = "#a0b0dd";
+    ctx.strokeStyle = colors.grid;
+    ctx.fillStyle = colors.label;
     for (const [index, meter] of meters.entries()) {
       const end = Math.min(matrixTicks, meters[index + 1]?.tick ?? matrixTicks);
       const barTicks = Math.max(1, meter.barTicks || 768);
@@ -186,7 +188,7 @@ export function NotationTimeline({
       const x = tickToX(n.startTick);
       const w = Math.max(2, tickToX(n.endTick) - x);
       const y = noteToY(n.note) - noteH / 2;
-      ctx.fillStyle = "rgba(80, 120, 220, 0.35)";
+      ctx.fillStyle = colors.otherTrack;
       ctx.fillRect(x, y, w, noteH);
     }
     for (const n of notes) {
@@ -194,13 +196,14 @@ export function NotationTimeline({
       const x = tickToX(n.startTick);
       const w = Math.max(3, tickToX(n.endTick) - x);
       const y = noteToY(n.note) - noteH / 2;
-      const alpha = 0.55 + (n.velocity / 127) * 0.45;
-      ctx.fillStyle = `rgba(68, 221, 255, ${alpha})`;
+      ctx.globalAlpha = 0.7 + (n.velocity / 127) * 0.3;
+      ctx.fillStyle = colors.active;
       ctx.fillRect(x, y, w, noteH + 1);
     }
 
     ctx.restore();
   }, [
+    colors,
     notes,
     minNote,
     maxNote,
@@ -317,6 +320,7 @@ export function NotationTimeline({
                   className="notator-piano-roll-select"
                   aria-label="Docked score theme"
                 >
+                  <option value="auto">Match app</option>
                   <option value="blueprint">Blue</option>
                   <option value="atari">Atari B/W</option>
                   <option value="paper">Paper</option>

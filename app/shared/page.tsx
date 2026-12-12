@@ -8,6 +8,7 @@ import { useState, useEffect, useCallback, Suspense } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
 import { downloadSharedFile } from "@/lib/auth/api";
 import { parseSongData } from "@/lib/son-parser/wasm-adapter";
+import { ThemeSwitcher } from "@/components/ui/ThemeSwitcher";
 import Link from "next/link";
 
 function SharedContent() {
@@ -193,6 +194,7 @@ export default function SharedFilePage() {
         </div>
       }
     >
+      <div className="fixed right-4 top-4"><ThemeSwitcher /></div>
       <SharedContent />
     </Suspense>
   );

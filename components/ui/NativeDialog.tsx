@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useRef, type ReactNode } from "react";
+import { X } from "lucide-react";
+import { useId, useLayoutEffect, useRef, type ReactNode } from "react";
 
 interface NativeDialogProps {
   open: boolean;
@@ -15,6 +16,7 @@ interface NativeDialogProps {
   footer?: ReactNode;
   id?: string;
   closeButtonId?: string;
+  describedBy?: string;
 }
 
 /**
@@ -34,19 +36,30 @@ export function NativeDialog({
   footer,
   id,
   closeButtonId,
+  describedBy,
 }: NativeDialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
+  const pressedBackdrop = useRef(false);
+  const generatedId = useId();
+  const titleId = `${id ?? generatedId}-title`;
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const dialog = ref.current;
-    if (!dialog) return;
-    if (open) {
-      if (!dialog.open) {
-        dialog.showModal();
-      }
-    } else if (dialog.open) {
+    if (!open || !dialog) return;
+    const opener = document.activeElement;
+    if (!dialog.open) dialog.showModal();
+    dialog.querySelector<HTMLElement>("[data-dialog-focus]")?.focus();
+    return () => {
       dialog.close();
-    }
+      // React can detach the dialog before the browser restores focus.
+      if (
+        document.activeElement === document.body &&
+        opener instanceof HTMLElement &&
+        opener.isConnected
+      ) {
+        opener.focus({ preventScroll: true });
+      }
+    };
   }, [open]);
 
   if (!open) return null;
@@ -55,28 +68,35 @@ export function NativeDialog({
     <dialog
       ref={ref}
       id={id}
-      aria-labelledby={id ? `${id}-title` : undefined}
+      aria-labelledby={titleId}
+      aria-describedby={describedBy}
       className={`notator-native-dialog ${widthClass} flex flex-col`}
       onCancel={(e) => {
         e.preventDefault();
         onClose();
       }}
+      onPointerDown={(e) => {
+        pressedBackdrop.current = e.target === e.currentTarget;
+      }}
       onClick={(e) => {
-        if (e.target === ref.current) {
+        if (!pressedBackdrop.current || e.target !== e.currentTarget) return;
+        const rect = e.currentTarget.getBoundingClientRect();
+        if (
+          e.clientX < rect.left ||
+          e.clientX > rect.right ||
+          e.clientY < rect.top ||
+          e.clientY > rect.bottom
+        )
           onClose();
-        }
       }}
     >
       <div className="notator-dialog-titlebar justify-between gap-2">
         <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
-          <span
-            id={id ? `${id}-title` : undefined}
-            className="truncate font-bold uppercase tracking-wider"
-          >
+          <h2 id={titleId} className="wrap-anywhere font-semibold">
             {title}
-          </span>
+          </h2>
           {subtitle && (
-            <span className="truncate text-[10px] text-white/75">
+            <span className="truncate text-xs text-notator-text-muted">
               {subtitle}
             </span>
           )}
@@ -88,16 +108,18 @@ export function NativeDialog({
           className="notator-dialog-close"
           aria-label={`Close ${title}`}
         >
-          ✕
+          <X aria-hidden="true" size={17} />
         </button>
       </div>
 
-      <div className={`min-h-0 flex-1 overflow-y-auto text-[11px] ${bodyClassName}`}>
+      <div
+        className={`min-h-0 flex-1 overflow-y-auto overscroll-contain text-[11px] ${bodyClassName}`}
+      >
         {children}
       </div>
 
       {footer && (
-        <div className="flex flex-wrap items-center justify-end gap-2 border-t border-notator-border bg-notator-surface px-3 py-2">
+        <div className="notator-dialog-footer flex max-h-[35dvh] shrink-0 flex-wrap items-center justify-end gap-2 overflow-y-auto border-t border-notator-border bg-notator-surface px-3 py-2">
           {footer}
         </div>
       )}

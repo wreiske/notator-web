@@ -3,6 +3,7 @@
 import { useState, useMemo, useEffect, useRef } from "react";
 import Link from "next/link";
 import { DEMO_FILES } from "@/lib/notator/demos";
+import { ThemeSwitcher } from "@/components/ui/ThemeSwitcher";
 import { NotatorMark } from "@/components/ui/NotatorMark";
 import type { PlaybackState } from "@/lib/playback/engine";
 import type {
@@ -281,7 +282,7 @@ export function TransportBar({
   useEffect(() => {
     function shortcuts(e: KeyboardEvent) {
       if (e.key !== "?" || e.defaultPrevented || e.ctrlKey || e.metaKey ||
-          (e.target as HTMLElement)?.closest("input, textarea, select, dialog, [contenteditable]")) return;
+          (e.target as HTMLElement)?.closest("input, textarea, select, dialog, [role=dialog], [role=menu], [contenteditable]")) return;
       e.preventDefault();
       setShortcutsOpen(true);
     }
@@ -899,6 +900,7 @@ export function TransportBar({
           <button type="button" onClick={onSaveSon} className="menu-action" title="Save .SON file (Ctrl or ⌘ S)">Save</button>
         )}
         <button type="button" onClick={() => setShortcutsOpen(true)} className="menu-action" aria-label="Keyboard shortcuts" title="Keyboard shortcuts (?)">?</button>
+        <ThemeSwitcher compact />
         <span className="ml-2 hidden shrink-0 tracking-[.2em] text-notator-text-muted lg:inline">NOTATOR SL <b className="text-notator-accent">3.21</b></span>
       </div>
 

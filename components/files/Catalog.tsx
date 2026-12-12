@@ -1,212 +1,189 @@
 import type { Catalog } from "@/lib/archive/catalog";
-import type { FileRecord } from "@/lib/auth/api";
+import { communityDate, type FileRecord } from "@/lib/auth/api";
+import {
+  FileMusic,
+  FileWarning,
+  ListMusic,
+  Piano,
+  SlidersHorizontal,
+} from "lucide-react";
 
-export const emptyFilters = {
-  category: "",
-  hardware: "",
-  instruments: "",
-  disk: "",
-  speed: "",
-  copies: "",
+export const playerLink = (file: FileRecord, shared: boolean) =>
+  "/player?file=" +
+  encodeURIComponent(file.id) +
+  (shared ? "&drive=" + encodeURIComponent(file.user_id) : "");
+
+export const diskLabel = (s: string) => s.replace(/^disk_0*/, "Disk ");
+export const formatSize = (n: number | null) =>
+  !n
+    ? "0 MB"
+    : n < 1024
+      ? n + " B"
+      : n < 1024 * 1024
+        ? Math.ceil(n / 1024) + " KB"
+        : Number((n / (1024 * 1024)).toFixed(2)) + " MB";
+
+const styles = {
+  Arrangement: { Icon: ListMusic, color: "text-notator-accent" },
+  Patterns: { Icon: Piano, color: "text-notator-violet" },
+  Setup: { Icon: SlidersHorizontal, color: "text-notator-green" },
+  "Needs recovery": { Icon: FileWarning, color: "text-notator-amber" },
+  Song: { Icon: FileMusic, color: "text-notator-cyan" },
 };
-type Filters = typeof emptyFilters;
-const diskLabel = (s: string) => s.replace(/^disk_0*/, "Disk ");
-function speed(bpm: number) {
-  return bpm < 80
-    ? "Below 80 BPM"
-    : bpm < 120
-      ? "80–119 BPM"
-      : bpm < 150
-        ? "120–149 BPM"
-        : "150+ BPM";
-}
-export function matchesFile(file: FileRecord, query: string, f: Filters) {
-  const c = file.catalog;
-  if (f.category && f.category !== c?.category) return false;
-  if (f.disk && f.disk !== c?.disk) return false;
-  if (f.hardware && !c?.hardware?.includes(f.hardware)) return false;
-  if (f.instruments && !c?.instruments?.includes(f.instruments)) return false;
-  if (f.speed && (!c?.bpm || speed(c.bpm) !== f.speed)) return false;
-  if (f.copies && !c?.copies?.length) return false;
-  const parts = [
-    file.filename,
-    c?.category,
-    c?.disk,
-    c?.disk && diskLabel(c.disk),
-    c?.bpm,
-    c?.meter,
-    c?.diskDate,
-    c?.hardware,
-    c?.instruments,
-    c?.sections,
-    c?.tracks,
-    c?.sysex ? "sysex" : "",
-    c?.notepad ? "notepad" : "",
-  ]
-    .flat()
-    .join(" ")
-    .toLowerCase();
-  return query
-    .trim()
-    .toLowerCase()
-    .split(/\s+/)
-    .every((word) => parts.includes(word));
-}
 
-export function ArchiveFilters({
-  files,
-  matched,
-  filters,
-  setFilters,
-  reset,
+export function FileIcon({
+  catalog,
+  cover,
 }: {
-  files: FileRecord[];
-  matched: number;
-  filters: Filters;
-  setFilters: (f: Filters) => void;
-  reset: () => void;
+  catalog?: Catalog;
+  cover?: boolean;
 }) {
-  const catalog = files.flatMap((f) => (f.catalog ? [f.catalog] : []));
-  if (!catalog.length) return null;
-  const options = [
-    ["hardware", "All hardware", catalog.flatMap((c) => c.hardware ?? [])],
-    [
-      "instruments",
-      "All instruments",
-      catalog.flatMap((c) => c.instruments ?? []),
-    ],
-    ["disk", "All disks", catalog.map((c) => c.disk)],
-    [
-      "speed",
-      "All tempos",
-      catalog.flatMap((c) => (c.bpm ? [speed(c.bpm)] : [])),
-    ],
-  ] as const;
-  const counts = new Map<string, number>();
-  for (const c of catalog)
-    counts.set(c.category, (counts.get(c.category) ?? 0) + 1);
-  const copies = catalog.filter((c) => c.copies?.length).length;
+  const { Icon, color } = styles[catalog?.category ?? "Song"] ?? styles.Song;
+  if (!cover)
+    return (
+      <span
+        aria-hidden
+        className={
+          "flex size-10 shrink-0 items-center justify-center rounded-[10px] bg-current/10 " +
+          color
+        }
+      >
+        <Icon size={21} strokeWidth={1.7} />
+      </span>
+    );
+  // A 3½-inch disk label, color coded by the type of file.
   return (
-    <section
-      aria-label="Archive filters"
-      className="mb-4 space-y-3 rounded-lg border border-notator-border bg-notator-panel p-4"
-    >
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h2 className="font-medium">Floppy archive</h2>
-        <span role="status" className="font-mono text-xs text-notator-cyan">
-          {matched} of {files.length} files
+    <div className={"drive-cover " + color} aria-hidden>
+      <svg viewBox="0 0 100 100" width="84" height="84" fill="currentColor">
+        <path
+          d="M8 3H80L97 20V92Q97 97 92 97H8Q3 97 3 92V8Q3 3 8 3Z"
+          fillRule="evenodd"
+        />
+        <path
+          d="M22 3h52v27q0 4-4 4H26q-4 0-4-4Z"
+          fill="var(--color-notator-text)"
+          opacity=".35"
+        />
+        <path d="M30 3h44v27q0 4-4 4H34q-4 0-4-4Z" fill="#dce5f5" />
+        <path d="M58 7h10v21H58z" fill="#2d3c56" />
+        <path d="M17 97V48q0-4 4-4h58q4 0 4 4v49z" fill="#f6f9ff" />
+        <path
+          d="M17 85h66v6H17zM7 86h6v6H7zM87 86h6v6h-6z"
+          fill="#283850"
+          opacity=".7"
+        />
+        <path d="M23 55H77M23 64H77M23 73H77" stroke="#b5c6df" />
+        <path
+          d="M26 65h8m3-8h12m-5 15h9m3-7h13"
+          stroke="#304b82"
+          strokeWidth="4"
+        />
+      </svg>
+      {catalog?.disk && (
+        <span className="absolute top-3 left-4 font-mono text-xs font-medium">
+          {diskLabel(catalog.disk)}
         </span>
-      </div>
-      <div className="flex flex-wrap items-center gap-1.5">
-        {["", ...counts.keys()].map((k) => (
-          <button
-            key={k}
-            aria-pressed={filters.category === k}
-            className="rounded px-3 py-1.5 text-sm text-notator-text-muted hover:text-white aria-pressed:bg-notator-surface-active aria-pressed:text-notator-cyan"
-            onClick={() => setFilters({ ...filters, category: k })}
-          >
-            {k || "All"} · {k ? counts.get(k) : files.length}
-          </button>
-        ))}
-      </div>
-      <div className="flex flex-wrap items-center gap-2">
-        {options.map(([key, title, values]) => (
-          <select
-            key={key}
-            value={filters[key]}
-            aria-label={title}
-            className="max-w-full min-w-0 rounded border border-notator-border-bright bg-notator-bg p-2 text-sm"
-            onChange={(e) => setFilters({ ...filters, [key]: e.target.value })}
-          >
-            <option value="">{title}</option>
-            {[...new Set(values)]
-              .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
-              .map((v) => (
-                <option key={v} value={v}>
-                  {key === "disk" ? diskLabel(v) : v}
-                </option>
-              ))}
-          </select>
-        ))}
-        {copies > 0 && (
-          <label className="flex items-center gap-2 px-1 text-sm">
-            <input
-              type="checkbox"
-              checked={!!filters.copies}
-              onChange={(e) =>
-                setFilters({
-                  ...filters,
-                  copies: e.target.checked ? "yes" : "",
-                })
-              }
-            />
-            Has exact copies
-          </label>
-        )}
-        <button
-          className="ml-auto rounded px-2 py-1 text-sm text-notator-accent hover:underline"
-          onClick={reset}
-        >
-          Clear filters
-        </button>
-      </div>
-    </section>
+      )}
+    </div>
   );
 }
-export function CatalogDetail({ c }: { c: Catalog }) {
+
+function details(c: Catalog) {
+  return [
+    ["Original disk", diskLabel(c.disk)],
+    ["Disk timestamp", c.diskDate],
+    [
+      "Tempo & meter",
+      [c.bpm && c.bpm + " BPM", c.meter, c.bars && c.bars + " bars"]
+        .filter(Boolean)
+        .join(" · "),
+    ],
+    ["Hardware", c.hardware?.join(" · ")],
+    ["Instruments¹", c.instruments?.join(" · ")],
+    ["Sections", c.sections?.join(", ")],
+    ["Tracks", c.tracks?.join(", ")],
+    [
+      "Sequence",
+      [
+        c.notes != null && c.notes.toLocaleString() + " notes",
+        c.channels != null && c.channels + " channels",
+        c.patternCount != null && c.patternCount + " patterns",
+      ]
+        .filter(Boolean)
+        .join(" · "),
+    ],
+    [
+      "Setup",
+      [
+        c.programs != null && c.programs + " program changes",
+        c.sysex != null && c.sysex + " SysEx messages",
+        c.notepad && "Notepad",
+      ]
+        .filter(Boolean)
+        .join(" · "),
+    ],
+    ["Identical originals", c.copies?.join(", ")],
+  ];
+}
+
+export function CatalogDetail({ file }: { file: FileRecord }) {
+  const c = file.catalog;
+  const rows = [
+    [
+      "File",
+      [
+        formatSize(file.file_size),
+        "Revision " + file.revision,
+        communityDate(file.created_at),
+      ].join(" · "),
+    ],
+    ["Folder", file.folder === "/" ? null : file.folder],
+    ...(c ? details(c) : []),
+  ];
   return (
-    <div className="mt-1.5 space-y-1 text-xs leading-relaxed text-notator-text-muted">
-      <p className="flex flex-wrap gap-x-3 font-mono">
-        <span className="text-notator-cyan">{diskLabel(c.disk)}</span>
-        <span>{c.category}</span>
-        {!!c.bpm && <span>{c.bpm} BPM</span>}
-        {!!c.meter && <span>{c.meter}</span>}
-        {!!c.bars && <span>{c.bars} bars</span>}
-        {!!c.copies?.length && (
-          <span className="text-notator-amber">Exact copy</span>
-        )}
-      </p>
-      {c.issue ? (
-        <p className="text-notator-amber">
+    <div className="space-y-4 font-sans text-sm">
+      <div className="flex items-center gap-3">
+        <FileIcon catalog={c} />
+        <div>
+          <h2 className="text-lg font-semibold wrap-anywhere">
+            {file.filename}
+          </h2>
+          <p className="text-sm text-notator-text-dim">
+            {c?.category ?? "Notator song"}
+          </p>
+        </div>
+      </div>
+      {c?.issue && (
+        <p className="rounded-lg bg-notator-amber/10 p-3 text-notator-amber">
           {c.issue}. Original preserved.
           {c.alternate
             ? " Same filename on " + diskLabel(c.alternate) + "."
             : ""}
         </p>
-      ) : (
-        <>
-          {!!c.hardware?.length && (
-            <p className="text-notator-green">{c.hardware.join(" · ")}</p>
-          )}
-          {!!c.instruments?.length && <p>{c.instruments.join(" · ")}</p>}
-          <details>
-            <summary className="cursor-pointer text-notator-accent">
-              Original file details
-            </summary>
-            <div className="mt-1 space-y-1 border-l border-notator-border pl-3">
-              <p>
-                {c.notes?.toLocaleString()} notes · {c.channels} channels ·{" "}
-                {c.patternCount} patterns
-              </p>
-              <p>
-                {c.programs} program changes · {c.sysex} SysEx messages
-                {c.notepad ? " · Notepad" : ""}
-              </p>
-              {!!c.sections?.length && (
-                <p>Sections · {c.sections.join(", ")}</p>
-              )}
-              {!!c.tracks?.length && <p>Tracks · {c.tracks.join(", ")}</p>}
-              {c.diskDate && <p>Disk timestamp · {c.diskDate}</p>}
-              {c.copies?.map((copy) => (
-                <p key={copy}>Identical original · {copy}</p>
-              ))}
-              <p>
-                Instrument families are estimates from the original setup and
-                track names.
-              </p>
+      )}
+      {c && file.revision > 1 && (
+        <p className="text-notator-text-muted">
+          Catalog information describes the original version.
+        </p>
+      )}
+      <dl className="divide-y divide-notator-border border-y border-notator-border">
+        {rows.map(([key, value]) =>
+          value ? (
+            <div
+              key={key}
+              className="grid gap-1 py-2.5 sm:grid-cols-[8rem_1fr] sm:gap-2"
+            >
+              <dt className="text-notator-text-dim">{key}</dt>
+              <dd className="min-w-0 wrap-anywhere">{value}</dd>
             </div>
-          </details>
-        </>
+          ) : null,
+        )}
+      </dl>
+      {!!c?.instruments?.length && (
+        <p className="text-xs text-notator-text-dim">
+          ¹ Instrument families are estimated from the original setup and track
+          names.
+        </p>
       )}
     </div>
   );

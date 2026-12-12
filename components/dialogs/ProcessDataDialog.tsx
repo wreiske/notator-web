@@ -314,6 +314,7 @@ export function ProcessDataDialog({
             </label>
             <div className="flex items-center gap-1.5">
               <select
+                aria-label="Quantize grid"
                 value={pd.quantizeIdx ?? 4}
                 onChange={(e) =>
                   setPd({
@@ -331,6 +332,7 @@ export function ProcessDataDialog({
                 ))}
               </select>
               <select
+                aria-label="Quantize mode"
                 value={pd.quantizeMode ?? "musicalII"}
                 onChange={(e) =>
                   setPd({
@@ -521,6 +523,7 @@ export function ProcessDataDialog({
               <span>Pitch</span>
               <div className="flex items-center gap-1">
                 <select
+                  aria-label="Pitch filter"
                   value={na.pitchMode ?? "all"}
                   onChange={(e) =>
                     setNa({
@@ -562,6 +565,7 @@ export function ProcessDataDialog({
               <span>Velocity</span>
               <div className="flex items-center gap-1">
                 <select
+                  aria-label="Velocity filter"
                   value={na.velocityMode ?? "all"}
                   onChange={(e) =>
                     setNa({

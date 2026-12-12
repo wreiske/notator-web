@@ -446,6 +446,7 @@ export function GrooveDesignDialog({
                             </td>
                             <td className="px-2 py-0.5">
                               <select
+                                aria-label={`Trial grid for slot ${j + 1}`}
                                 value={activeAdapt.cand[j]}
                                 onChange={(e) => {
                                   const next = structuredClone(adaptiveSets);
@@ -465,6 +466,7 @@ export function GrooveDesignDialog({
                             </td>
                             <td className="px-2 py-0.5">
                               <select
+                                aria-label={`Segment length for slot ${j + 1}`}
                                 value={activeAdapt.len[j]}
                                 onChange={(e) => {
                                   const next = structuredClone(adaptiveSets);
@@ -532,6 +534,7 @@ export function GrooveDesignDialog({
                             </td>
                             <td className="px-2 py-0.5">
                               <select
+                                aria-label={`Output quantize for slot ${j + 1}`}
                                 value={activeAdapt.outQuant[j]}
                                 onChange={(e) => {
                                   const next = structuredClone(adaptiveSets);

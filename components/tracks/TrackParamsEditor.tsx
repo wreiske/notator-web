@@ -86,7 +86,7 @@ const GROOVES = [
 ];
 
 const selectClass =
-  "rounded border border-notator-border bg-notator-bg px-1 py-0.5 text-[10px] text-notator-text disabled:opacity-40";
+  "w-24 min-w-0 rounded border border-notator-border bg-notator-bg px-1 py-0.5 text-[10px] text-notator-text disabled:opacity-40";
 
 export function TrackParamsEditor({
   params,
@@ -136,10 +136,10 @@ export function TrackParamsEditor({
   const groove = params.groove > 127 ? params.groove - 256 : params.groove;
 
   const row = (label: string, control: React.ReactNode) => (
-    <div className="flex items-center justify-between border-t border-notator-border/40 px-2.5 py-0.5 text-[10px]">
-      <span className="truncate text-notator-text-dim">{label}</span>
+    <label className="flex items-center justify-between gap-1 border-t border-notator-border/40 px-2 py-0.5 text-[10px] focus-within:bg-notator-surface-hover">
+      <span className="shrink-0 text-notator-text-muted">{label}</span>
       {control}
-    </div>
+    </label>
   );
 
   const handleDefault = () => {
@@ -297,7 +297,7 @@ export function TrackParamsEditor({
 
       {row(
         delayInMs ? "DELAY (ms)" : "DELAY",
-        <div className="flex items-center gap-1">
+        <span className="flex min-w-0 flex-wrap items-center justify-end gap-1">
           {delayMsLabel && (
             <span className="text-[9px] text-notator-cyan tabular-nums">
               {delayMsLabel}
@@ -311,7 +311,7 @@ export function TrackParamsEditor({
             disabled={disabled}
             onCommit={(delay) => onChange({ ...params, delay })}
           />
-        </div>,
+        </span>,
       )}
 
       {row(
@@ -367,7 +367,7 @@ export function TrackParamsEditor({
           <button
             type="button"
             onClick={onOpenScore}
-            className="notator-btn rounded border-notator-highlight-bright bg-notator-highlight px-1.5 py-1.5 text-[10px] text-white hover:bg-notator-accent"
+            className="notator-btn rounded border-notator-highlight-bright bg-notator-highlight px-1.5 py-1.5 text-[10px] text-white hover:brightness-110"
             title="Open Music Score Editor for this track"
             id="btn-param-score"
           >

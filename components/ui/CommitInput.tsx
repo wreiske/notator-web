@@ -1,6 +1,34 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState, type ChangeEvent, type KeyboardEvent } from "react";
+
+/** Buffer a draft until blur or Enter. Escape cancels only this edit, including
+ * when the field is inside a modal. */
+function useDraft(value: string, onCommit: (next: string) => void) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const cancel = useRef(false);
+  return {
+    value: draft ?? value,
+    onChange(event: ChangeEvent<HTMLInputElement>) {
+      setDraft(event.target.value);
+    },
+    onBlur() {
+      const changed = !cancel.current && draft !== null && draft !== value;
+      cancel.current = false;
+      setDraft(null);
+      if (changed) onCommit(draft);
+    },
+    onKeyDown(event: KeyboardEvent<HTMLInputElement>) {
+      event.stopPropagation();
+      if (event.nativeEvent.isComposing) return;
+      if (event.key !== "Enter" && event.key !== "Escape") return;
+      event.preventDefault();
+      // blur() runs synchronously, before React flushes state updates.
+      cancel.current = event.key === "Escape";
+      event.currentTarget.blur();
+    },
+  };
+}
 
 interface CommitNumberInputProps {
   id?: string;
@@ -14,10 +42,6 @@ interface CommitNumberInputProps {
   onCommit: (value: number) => void;
 }
 
-/**
- * Shared numeric input that buffers edits until blur/Enter, clamps to `[min, max]`,
- * reverts cleanly on Escape, and stops keyboard shortcut propagation.
- */
 export function CommitNumberInput({
   id,
   value,
@@ -29,36 +53,27 @@ export function CommitNumberInput({
   ariaLabel,
   onCommit,
 }: CommitNumberInputProps) {
-  const [draft, setDraft] = useState<string | null>(null);
-
-  const commit = () => {
-    if (draft === null) return;
-    const v = Math.max(min, Math.min(max, Math.round(Number(draft))));
-    setDraft(null);
-    if (Number.isFinite(v) && v !== value) onCommit(v);
-  };
+  const input = useDraft(String(value), (draft) => {
+    // Browsers report an empty string for incomplete numbers like "-".
+    if (!draft.trim()) return;
+    const number = Number(draft);
+    if (!Number.isFinite(number)) return;
+    const next = Math.max(min, Math.min(max, Math.round(number)));
+    if (next !== value) onCommit(next);
+  });
 
   return (
     <input
       id={id}
       type="number"
+      inputMode={min >= 0 ? "numeric" : undefined}
       aria-label={ariaLabel}
-      className={`rounded border border-notator-border bg-notator-bg px-1 py-0.5 text-right text-[10px] tabular-nums text-notator-text disabled:opacity-40 ${className}`}
+      className={`notator-commit-number rounded border border-notator-border bg-notator-bg px-1 py-0.5 text-right text-[10px] tabular-nums text-notator-text hover:enabled:border-notator-border-bright disabled:opacity-60 ${className}`}
       style={width !== undefined ? { width } : undefined}
-      value={draft ?? value}
       min={min}
       max={max}
       disabled={disabled}
-      onChange={(e) => setDraft(e.target.value)}
-      onBlur={commit}
-      onKeyDown={(e) => {
-        if (e.key === "Enter") (e.target as HTMLInputElement).blur();
-        else if (e.key === "Escape") {
-          setDraft(null);
-          (e.target as HTMLInputElement).blur();
-        }
-        e.stopPropagation();
-      }}
+      {...input}
     />
   );
 }
@@ -74,9 +89,6 @@ interface CommitTextInputProps {
   onCommit: (value: string) => void;
 }
 
-/**
- * Shared text input that buffers edits until blur/Enter and reverts on Escape.
- */
 export function CommitTextInput({
   id,
   value,
@@ -87,14 +99,7 @@ export function CommitTextInput({
   ariaLabel,
   onCommit,
 }: CommitTextInputProps) {
-  const [draft, setDraft] = useState<string | null>(null);
-
-  const commit = () => {
-    if (draft === null) return;
-    const next = draft;
-    setDraft(null);
-    if (next !== value) onCommit(next);
-  };
+  const input = useDraft(value, onCommit);
 
   return (
     <input
@@ -104,18 +109,8 @@ export function CommitTextInput({
       maxLength={maxLength}
       placeholder={placeholder}
       disabled={disabled}
-      className={`rounded border border-notator-border bg-notator-bg px-1.5 py-0.5 text-[10px] text-notator-text disabled:opacity-40 ${className}`}
-      value={draft ?? value}
-      onChange={(e) => setDraft(e.target.value)}
-      onBlur={commit}
-      onKeyDown={(e) => {
-        if (e.key === "Enter") (e.target as HTMLInputElement).blur();
-        else if (e.key === "Escape") {
-          setDraft(null);
-          (e.target as HTMLInputElement).blur();
-        }
-        e.stopPropagation();
-      }}
+      className={`rounded border border-notator-border bg-notator-bg px-1.5 py-0.5 text-[10px] text-notator-text hover:enabled:border-notator-border-bright disabled:opacity-60 ${className}`}
+      {...input}
     />
   );
 }

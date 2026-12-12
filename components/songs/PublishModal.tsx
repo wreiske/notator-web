@@ -252,7 +252,7 @@ function PublishModalBody({
           <label>
             Song title
             <input
-              autoFocus
+              data-dialog-focus=""
               required
               maxLength={100}
               className={field}

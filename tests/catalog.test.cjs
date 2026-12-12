@@ -2,6 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { createEnv } = require("./worker-fixture.cjs");
 const { scan } = require("../scripts/catalog-archive.cjs");
+const { listFiles } = require("../lib/auth/api.ts");
 const list = require("../functions/api/files/index.ts").onRequestGet;
 const download =
   require("../functions/api/files/[id]/download.ts").onRequestGet;
@@ -74,6 +75,41 @@ test("private listing and download require membership and never give editors lin
   assert.equal((await as("e", list)).status, 404);
   assert.equal((await as("e", download)).status, 404);
 });
+test("all folders is opt-in and stays inside the selected private drive", async (t) => {
+  const env = createEnv();
+  t.after(() => env.DB.close());
+  await env.DB.exec(`
+    INSERT INTO users (id,email) VALUES ('o','o@example.test'),('v','v@example.test');
+    INSERT INTO user_files(id,user_id,filename,folder,file_size,r2_key,share_token) VALUES
+      ('root','o','A.son','/',3,'key1',NULL),
+      ('child','o','B.son','/Mixes & demos',3,'key2','secret'),
+      ('other','v','C.son','/Elsewhere',3,'key3',NULL);
+    INSERT INTO drive_members(owner_id,email,role) VALUES ('o','v@example.test','viewer');
+  `);
+  let user = { id: "v", email: "v@example.test" };
+  t.mock.method(globalThis, "fetch", (path) =>
+    list({
+      env,
+      request: new Request(new URL(path, "https://notator.online")),
+      data: { user },
+    }),
+  );
+  const ids = (data) => data.files.map((file) => file.id);
+  assert.deepEqual(ids(await listFiles(undefined, "o")), ["root"]);
+  assert.deepEqual(ids(await listFiles("/Mixes & demos", "o")), ["child"]);
+  assert.deepEqual(ids(await listFiles(null)), ["other"]);
+  const all = await listFiles(null, "o");
+  assert.deepEqual(ids(all), ["root", "child"]);
+  assert.deepEqual(all.folders, ["/", "/Mixes & demos"]);
+  assert.equal(all.role, "viewer");
+  assert.ok(all.files.every((file) => !("share_token" in file)));
+  assert.equal("storage" in all, false);
+  await env.DB.exec("DELETE FROM drive_members");
+  await assert.rejects(listFiles(null, "o"), { status: 404 });
+  user = null;
+  await assert.rejects(listFiles(null, "o"), { status: 401 });
+});
+
 test("presence relay replaces forged identities and refuses arbitrary commands", () => {
   const peer = { id: "one", name: "Peer", role: "viewer" };
   const cursor = relay(

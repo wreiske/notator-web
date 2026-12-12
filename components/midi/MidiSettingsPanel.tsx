@@ -71,7 +71,7 @@ export function MidiSettingsPanel({ midi, onClose }: MidiSettingsPanelProps) {
       open
       onClose={onClose}
       title="MIDI Settings"
-      widthClass="w-[500px]"
+      widthClass="w-[560px]"
       bodyClassName="p-0"
       id="midi-settings-dialog"
       closeButtonId="midi-settings-close"
@@ -114,11 +114,11 @@ export function MidiSettingsPanel({ midi, onClose }: MidiSettingsPanelProps) {
 
         {midi.initialized && (
           <>
-            <div className="border-b border-notator-border/30 px-4 py-3">
+            <div className="border-b border-notator-border px-4 py-3">
               <div className="mb-1.5 flex items-center justify-between">
                 <label
                   htmlFor="midi-output-select"
-                  className="text-[9px] font-bold uppercase tracking-widest text-notator-text-dim"
+                  className="text-[11px] font-bold uppercase tracking-wider text-notator-text-muted"
                 >
                   Output Device
                 </label>
@@ -132,13 +132,13 @@ export function MidiSettingsPanel({ midi, onClose }: MidiSettingsPanelProps) {
                           : "bg-notator-text-dim/30"
                     }`}
                   />
-                  <span className="text-[8px] text-notator-text-dim">OUT</span>
+                  <span className="text-[10px] text-notator-text-dim">OUT</span>
                 </div>
               </div>
               <select
                 value={midi.selectedOutputId ?? ""}
                 onChange={handleOutputChange}
-                className="w-full rounded border border-notator-border bg-notator-bg px-2 py-1.5 text-xs text-notator-text outline-none focus:border-notator-accent"
+                className="w-full rounded border border-notator-border bg-notator-bg px-2 py-1.5 text-xs text-notator-text"
                 id="midi-output-select"
               >
                 <option value="">GM Synth (Built-in)</option>
@@ -155,11 +155,11 @@ export function MidiSettingsPanel({ midi, onClose }: MidiSettingsPanelProps) {
               </select>
             </div>
 
-            <div className="border-b border-notator-border/30 px-4 py-3">
+            <div className="border-b border-notator-border px-4 py-3">
               <div className="mb-1.5 flex items-center justify-between">
                 <label
                   htmlFor="midi-input-select"
-                  className="text-[9px] font-bold uppercase tracking-widest text-notator-text-dim"
+                  className="text-[11px] font-bold uppercase tracking-wider text-notator-text-muted"
                 >
                   Input Device
                 </label>
@@ -173,13 +173,13 @@ export function MidiSettingsPanel({ midi, onClose }: MidiSettingsPanelProps) {
                           : "bg-notator-text-dim/30"
                     }`}
                   />
-                  <span className="text-[8px] text-notator-text-dim">IN</span>
+                  <span className="text-[10px] text-notator-text-dim">IN</span>
                 </div>
               </div>
               <select
                 value={midi.selectedInputId ?? ""}
                 onChange={handleInputChange}
-                className="w-full rounded border border-notator-border bg-notator-bg px-2 py-1.5 text-xs text-notator-text outline-none focus:border-notator-accent"
+                className="w-full rounded border border-notator-border bg-notator-bg px-2 py-1.5 text-xs text-notator-text"
                 id="midi-input-select"
               >
                 <option value="">None</option>
@@ -196,24 +196,24 @@ export function MidiSettingsPanel({ midi, onClose }: MidiSettingsPanelProps) {
               </select>
             </div>
 
-            <div className="border-b border-notator-border/30 px-4 py-3">
+            <div className="border-b border-notator-border px-4 py-3">
               <div className="mb-1.5 flex items-center justify-between">
-                <span className="text-[9px] font-bold uppercase tracking-widest text-notator-text-dim">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-notator-text-muted">
                   6-Port Output Routing (Ports A–F)
                 </span>
-                <span className="text-[8px] text-notator-text-dim">
+                <span className="text-[10px] text-notator-text-dim">
                   Export / Unitor
                 </span>
               </div>
-              <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+              <div className="grid grid-cols-1 gap-x-4 gap-y-2.5 sm:grid-cols-2">
                 {NOTATOR_PORT_LABELS.map((label, portIdx) => (
                   <div
                     key={label}
-                    className="flex items-center gap-1.5 rounded border border-notator-border/40 bg-notator-bg/60 px-2 py-1"
+                    className="flex min-w-0 flex-col gap-1"
                   >
                     <label
                       htmlFor={`midi-port-select-${portIdx}`}
-                      className="w-16 shrink-0 text-[9px] font-bold text-notator-text-dim"
+                      className="text-[11px] text-notator-text-muted"
                     >
                       {label}
                     </label>
@@ -226,7 +226,7 @@ export function MidiSettingsPanel({ midi, onClose }: MidiSettingsPanelProps) {
                           e.target.value === "" ? null : e.target.value,
                         )
                       }
-                      className="min-w-0 flex-1 rounded border border-notator-border/60 bg-notator-bg px-1.5 py-0.5 text-[10px] text-notator-text outline-none focus:border-notator-accent"
+                      className="w-full rounded border border-notator-border bg-notator-bg px-2 py-1.5 text-xs text-notator-text"
                     >
                       <option value="">Default Output</option>
                       <option value={PORT_OUTPUT_SYNTH}>
@@ -248,12 +248,12 @@ export function MidiSettingsPanel({ midi, onClose }: MidiSettingsPanelProps) {
               </div>
             </div>
 
-            <div className="flex border-b border-notator-border/30">
+            <div className="flex border-b border-notator-border">
               <button
                 type="button"
                 aria-pressed={midi.midiThruEnabled}
                 onClick={midi.toggleMidiThru}
-                className={`flex-1 border-r border-notator-border/30 px-3 py-2.5 text-left text-[10px] transition-colors ${
+                className={`flex-1 border-r border-notator-border px-3 py-2.5 text-left text-xs transition-colors ${
                   midi.midiThruEnabled
                     ? "bg-notator-accent/15 text-notator-accent"
                     : "text-notator-text-dim hover:text-notator-text"
@@ -263,11 +263,11 @@ export function MidiSettingsPanel({ midi, onClose }: MidiSettingsPanelProps) {
               >
                 <div className="flex items-center justify-between">
                   <span className="font-bold">MIDI THRU</span>
-                  <span className="text-[8px]">
+                  <span className="text-[10px]">
                     {midi.midiThruEnabled ? "ON" : "OFF"}
                   </span>
                 </div>
-                <div className="mt-0.5 text-[8px] text-notator-text-dim">
+                <div className="mt-0.5 text-[10px] text-notator-text-dim">
                   Forward input → output
                 </div>
               </button>
@@ -276,7 +276,7 @@ export function MidiSettingsPanel({ midi, onClose }: MidiSettingsPanelProps) {
                 type="button"
                 aria-pressed={midi.sysexEnabled}
                 onClick={() => midi.toggleSysex()}
-                className={`flex-1 px-3 py-2.5 text-left text-[10px] transition-colors ${
+                className={`flex-1 px-3 py-2.5 text-left text-xs transition-colors ${
                   midi.sysexEnabled
                     ? "bg-notator-accent/15 text-notator-accent"
                     : "text-notator-text-dim hover:text-notator-text"
@@ -286,11 +286,11 @@ export function MidiSettingsPanel({ midi, onClose }: MidiSettingsPanelProps) {
               >
                 <div className="flex items-center justify-between">
                   <span className="font-bold">SYSEX</span>
-                  <span className="text-[8px]">
+                  <span className="text-[10px]">
                     {midi.sysexEnabled ? "ON" : "OFF"}
                   </span>
                 </div>
-                <div className="mt-0.5 text-[8px] text-notator-text-dim">
+                <div className="mt-0.5 text-[10px] text-notator-text-dim">
                   System Exclusive msgs
                 </div>
               </button>
@@ -309,7 +309,7 @@ export function MidiSettingsPanel({ midi, onClose }: MidiSettingsPanelProps) {
             </div>
 
             {(midi.inputs.length > 0 || midi.outputs.length > 0) && (
-              <div className="border-t border-notator-border/30 px-4 py-2 text-[9px] text-notator-text-dim">
+              <div className="border-t border-notator-border px-4 py-2 text-[9px] text-notator-text-dim">
                 {midi.inputs.length} input
                 {midi.inputs.length !== 1 ? "s" : ""}, {midi.outputs.length}{" "}
                 output

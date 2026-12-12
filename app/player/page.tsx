@@ -106,6 +106,7 @@ import { midiNoteName, portLetter } from "@/lib/notator/format";
 
 import { DEMO_FILES } from "@/lib/notator/demos";
 import Link from "next/link";
+import { ChevronRight, FolderOpen, Plus } from "lucide-react";
 
 /** QWERTY-to-MIDI mapping (C4 = 60 .. C5 = 72) when Record/Punch is armed */
 const QWERTY_MIDI: Record<string, number> = {
@@ -2615,10 +2616,22 @@ function PlayerContent() {
                 Notator SL and Creator files open locally in your browser.
               </p>
             </div>
-            <button type="button" id="landing-new-song-btn" onClick={handleNewSong}
-              className="rounded border border-notator-border-bright bg-notator-surface px-4 py-2.5 text-xs font-bold hover:border-notator-accent">
-              + New blank song
-            </button>
+            <div className="flex flex-wrap items-center gap-2 font-sans text-sm font-semibold">
+              <Link
+                href="/files"
+                className="inline-flex items-center gap-2 rounded-lg border border-notator-border-bright bg-notator-panel px-3 py-2 text-notator-accent hover:border-notator-accent hover:bg-notator-surface"
+              >
+                <FolderOpen size={16} aria-hidden /> My files
+              </Link>
+              <button
+                type="button"
+                id="landing-new-song-btn"
+                onClick={handleNewSong}
+                className="inline-flex items-center gap-2 rounded-lg border border-notator-border-bright bg-notator-panel px-3 py-2 hover:border-notator-accent hover:bg-notator-surface"
+              >
+                <Plus size={16} aria-hidden /> New blank song
+              </button>
+            </div>
           </div>
           <FileDropZone onFileLoad={handleFileLoad} onError={setError} />
           {searchParams.has("file") && !checkingLogin && !isAuthenticated && (
@@ -2641,15 +2654,15 @@ function PlayerContent() {
           <div className="grid gap-2 sm:grid-cols-2">
             {DEMO_FILES.map(({ name, path, desc, bpm }, i) => (
               <button key={name} type="button" onClick={() => handleDemoLoad(path, name)}
-                className="group flex items-center gap-3 rounded border border-notator-border bg-notator-surface px-3 py-2.5 text-left hover:border-notator-accent hover:bg-notator-surface-hover"
+                className="group flex items-center gap-3 rounded-lg border border-notator-border bg-notator-panel px-3 py-3 text-left hover:border-notator-accent hover:bg-notator-surface-hover"
                 id={`demo-${name.replace(/\./g, "-")}`}>
-                <span className="text-xs text-notator-text-dim">0{i + 1}</span>
-                <span className="flex-1">
+                <span className="text-xs tabular-nums text-notator-text-dim">{String(i + 1).padStart(2, "0")}</span>
+                <span className="min-w-0 flex-1">
                   <span className="block text-sm font-bold group-hover:text-notator-accent">{name}</span>
-                  <span className="block text-xs text-notator-text-muted">{desc}</span>
+                  <span className="block font-sans text-xs text-notator-text-muted">{desc}</span>
                 </span>
                 <span className="text-[11px] text-notator-text-muted">{bpm} BPM</span>
-                <span className="text-notator-accent" aria-hidden="true">↗</span>
+                <ChevronRight size={16} className="text-notator-text-dim group-hover:text-notator-accent" aria-hidden />
               </button>
             ))}
           </div>
@@ -2867,7 +2880,7 @@ function PlayerContent() {
       />
 
       {cloud ? (
-        <CloudBar key={cloud.id} file={cloud} engine={engineRef} song={song} busy={editing}
+        <CloudBar key={cloud.id} file={cloud} drive={searchParams.get("drive")} engine={engineRef} song={song} busy={editing}
           onCopy={saveCopy} download={handleSaveSon} />
       ) : isAuthenticated && (
         <div className="flex items-center gap-3 border-b border-notator-border bg-notator-panel px-2.5 py-1 font-sans text-[11px]">

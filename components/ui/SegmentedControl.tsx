@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef } from "react";
+import { useLayoutEffect, useRef, type KeyboardEvent } from "react";
 
 export interface SegmentedOption<T extends string> {
   value: T;
@@ -18,12 +18,6 @@ interface SegmentedControlProps<T extends string> {
   className?: string;
 }
 
-/**
- * Shared accessible segmented tab/mode control (`role="tablist"` + `role="tab"`).
- * Keeps tabs on a single horizontal row (scrollable if tight), supports ArrowLeft/
- * ArrowRight/Home/End keyboard navigation, and marks active tabs with both shape
- * (underline/border) and contrast rather than color alone.
- */
 export function SegmentedControl<T extends string>({
   options,
   value,
@@ -33,91 +27,71 @@ export function SegmentedControl<T extends string>({
   className = "",
 }: SegmentedControlProps<T>) {
   const listRef = useRef<HTMLDivElement>(null);
+  const bar = variant === "bar";
+  const selected = options.findIndex((option) => option.value === value);
 
-  const handleKeyDown = (e: React.KeyboardEvent, idx: number) => {
-    let nextIdx = -1;
-    if (e.key === "ArrowRight") nextIdx = (idx + 1) % options.length;
-    else if (e.key === "ArrowLeft")
-      nextIdx = (idx - 1 + options.length) % options.length;
-    else if (e.key === "Home") nextIdx = 0;
-    else if (e.key === "End") nextIdx = options.length - 1;
-    if (nextIdx < 0) return;
+  // Long tab lists can open with the selected item off-screen. Scroll just the
+  // tab strip, keeping the surrounding editor or dialog stationary.
+  useLayoutEffect(() => {
+    const list = listRef.current;
+    const tab = list?.children[selected];
+    if (!list || !tab || list.scrollWidth <= list.clientWidth) return;
+    const bounds = list.getBoundingClientRect();
+    const active = tab.getBoundingClientRect();
+    if (active.left < bounds.left)
+      list.scrollLeft += active.left - bounds.left - 3;
+    else if (active.right > bounds.right)
+      list.scrollLeft += active.right - bounds.right + 3;
+  }, [selected]);
 
-    e.preventDefault();
-    onChange(options[nextIdx].value);
-    const buttons = listRef.current?.querySelectorAll<HTMLButtonElement>(
-      '[role="tab"]',
-    );
-    buttons?.[nextIdx]?.focus();
-  };
-
-  if (variant === "bar") {
-    return (
-      <div
-        ref={listRef}
-        role="tablist"
-        aria-label={ariaLabel}
-        className={`flex flex-nowrap overflow-x-auto no-scrollbar border-b border-notator-border bg-notator-surface ${className}`}
-        style={{ scrollSnapType: "inline proximity" }}
-      >
-        {options.map((opt, idx) => {
-          const active = opt.value === value;
-          return (
-            <button
-              key={opt.value}
-              type="button"
-              role="tab"
-              id={opt.id}
-              aria-selected={active}
-              tabIndex={active ? 0 : -1}
-              onClick={() => onChange(opt.value)}
-              onKeyDown={(e) => handleKeyDown(e, idx)}
-              style={{ scrollSnapAlign: "start" }}
-              className={`relative flex-1 shrink-0 whitespace-nowrap px-3 py-2.5 text-xs font-bold tracking-wide transition-colors ${
-                active
-                  ? "bg-notator-surface-active text-notator-accent after:absolute after:inset-x-0 after:bottom-0 after:border-b-2 after:border-notator-accent"
-                  : "text-notator-text-dim hover:text-notator-text"
-              }`}
-            >
-              {opt.label}
-            </button>
-          );
-        })}
-      </div>
-    );
+  function handleKeyDown(event: KeyboardEvent, index: number) {
+    if (event.key === "Tab") event.stopPropagation();
+    let next: number;
+    if (event.key === "ArrowRight") next = (index + 1) % options.length;
+    else if (event.key === "ArrowLeft")
+      next = (index - 1 + options.length) % options.length;
+    else if (event.key === "Home") next = 0;
+    else if (event.key === "End") next = options.length - 1;
+    else return;
+    event.preventDefault();
+    event.stopPropagation();
+    listRef.current
+      ?.querySelectorAll<HTMLButtonElement>('[role="tab"]')
+      [next]?.focus({ preventScroll: true });
+    onChange(options[next].value);
   }
 
   return (
     <div
       ref={listRef}
       role="tablist"
+      data-variant={variant}
       aria-label={ariaLabel}
-      className={`inline-flex max-w-full shrink-0 flex-nowrap items-center overflow-x-auto no-scrollbar rounded border border-notator-border bg-notator-bg p-0.5 text-[10px] ${className}`}
-      style={{ scrollSnapType: "inline proximity" }}
+      className={`notator-segments no-scrollbar min-w-0 max-w-full flex-nowrap overflow-x-auto ${
+        bar
+          ? "flex border-b border-notator-border bg-notator-surface"
+          : "inline-flex items-center rounded-md border border-notator-border bg-notator-bg p-0.5 text-[10px]"
+      } ${className}`}
     >
-      {options.map((opt, idx) => {
-        const active = opt.value === value;
-        return (
-          <button
-            key={opt.value}
-            type="button"
-            role="tab"
-            id={opt.id}
-            aria-selected={active}
-            tabIndex={active ? 0 : -1}
-            onClick={() => onChange(opt.value)}
-            onKeyDown={(e) => handleKeyDown(e, idx)}
-            style={{ scrollSnapAlign: "start" }}
-            className={`shrink-0 whitespace-nowrap rounded px-2 py-0.5 font-bold transition-colors ${
-              active
-                ? "border border-notator-border-bright bg-notator-highlight text-white"
-                : "border border-transparent text-notator-text-dim hover:text-notator-text"
-            }`}
-          >
-            {opt.label}
-          </button>
-        );
-      })}
+      {options.map((option, index) => (
+        <button
+          key={option.value}
+          type="button"
+          role="tab"
+          id={option.id}
+          aria-selected={selected === index}
+          tabIndex={Math.max(0, selected) === index ? 0 : -1}
+          onClick={() => onChange(option.value)}
+          onKeyDown={(event) => handleKeyDown(event, index)}
+          className={`shrink-0 whitespace-nowrap font-bold text-notator-text-muted transition-colors hover:bg-notator-surface-hover hover:text-notator-text ${
+            bar
+              ? "flex-1 border-b-2 border-transparent px-3 py-2.5 text-xs tracking-wide aria-selected:border-notator-accent aria-selected:bg-notator-surface-active aria-selected:text-notator-accent"
+              : "rounded border border-transparent px-2 py-0.5 aria-selected:border-notator-highlight aria-selected:bg-notator-highlight aria-selected:text-white"
+          }`}
+        >
+          {option.label}
+        </button>
+      ))}
     </div>
   );
 }

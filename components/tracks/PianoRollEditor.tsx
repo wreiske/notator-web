@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useCallback, useRef, useEffect, useMemo } from "react";
+import { useCanvasColors } from "./useCanvasColors";
 import type {
   Track,
   TrackEvent,
@@ -181,6 +182,7 @@ export function PianoRollEditor({
   isSoloed,
   onToggleSolo,
 }: PianoRollEditorProps) {
+  const colors = useCanvasColors();
   // ─── State ────────────────────────────────────────────────────────
   const [notes, setNotes] = useState<EditorNote[]>(() =>
     resolveNotes(track.events, totalTicks),
@@ -188,6 +190,7 @@ export function PianoRollEditor({
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
   const [tool, setTool] = useState<Tool>("pointer");
   const [snapIndex, setSnapIndex] = useState(3); // default 1/8
+  const [mobileInspector, setMobileInspector] = useState(false);
   const [isDirty, setIsDirty] = useState(false);
 
   // ─── Undo / Redo history ──────────────────────────────────────────
@@ -359,38 +362,38 @@ export function PianoRollEditor({
     if (!ctx) return;
 
     const dpr = window.devicePixelRatio || 1;
-    canvas.width = canvasWidth * dpr;
+    canvas.width = Math.round(canvasWidth * dpr);
     canvas.height = canvasHeight * dpr;
     canvas.style.width = `${canvasWidth}px`;
     canvas.style.height = `${canvasHeight}px`;
     ctx.scale(dpr, dpr);
 
     // Background
-    ctx.fillStyle = "#080828";
+    ctx.fillStyle = colors.bg;
     ctx.fillRect(0, 0, canvasWidth, canvasHeight);
 
     // ─── Piano key gutter ─────────────────────────────────────────
     for (let n = 127; n >= 0; n--) {
       const y = noteToY(n);
       const black = isBlackKey(n);
-      ctx.fillStyle = black ? "#0a0a30" : "#0e1647";
+      ctx.fillStyle = black ? colors.blackKey : colors.key;
       ctx.fillRect(0, y, GUTTER_WIDTH - 1, NOTE_HEIGHT);
 
       // Note labels at every C and selected octave boundaries
       if (n % 12 === 0) {
-        ctx.fillStyle = "#8899cc";
+        ctx.fillStyle = colors.label;
         ctx.font = "bold 9px 'IBM Plex Mono', monospace";
         ctx.fillText(noteName(n), 4, y + NOTE_HEIGHT - 3);
       }
 
       // Row background (alternating)
       if (black) {
-        ctx.fillStyle = "rgba(0,0,0,0.15)";
+        ctx.fillStyle = colors.blackLane;
         ctx.fillRect(GUTTER_WIDTH, y, canvasWidth - GUTTER_WIDTH, NOTE_HEIGHT);
       }
 
       // Horizontal grid lines
-      ctx.strokeStyle = n % 12 === 0 ? "#2a3f9955" : "#2a3f9920";
+      ctx.strokeStyle = n % 12 === 0 ? colors.grid : colors.subgrid;
       ctx.beginPath();
       ctx.moveTo(GUTTER_WIDTH, y + NOTE_HEIGHT);
       ctx.lineTo(canvasWidth, y + NOTE_HEIGHT);
@@ -398,7 +401,7 @@ export function PianoRollEditor({
     }
 
     // Gutter separator
-    ctx.strokeStyle = "#4466cc";
+    ctx.strokeStyle = colors.bar;
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.moveTo(GUTTER_WIDTH - 0.5, 0);
@@ -415,7 +418,7 @@ export function PianoRollEditor({
       if (x > canvasWidth) break;
 
       const isBar = b % beatsPerMeasure === 0;
-      ctx.strokeStyle = isBar ? "#4466cc66" : "#2a3f9933";
+      ctx.strokeStyle = isBar ? colors.bar : colors.grid;
       ctx.lineWidth = isBar ? 1 : 0.5;
       ctx.beginPath();
       ctx.moveTo(x, 0);
@@ -424,7 +427,7 @@ export function PianoRollEditor({
 
       // Bar numbers
       if (isBar) {
-        ctx.fillStyle = "#6678aa";
+        ctx.fillStyle = colors.label;
         ctx.font = "9px 'IBM Plex Mono', monospace";
         ctx.fillText(String(b / beatsPerMeasure + 1), x + 3, 12);
       }
@@ -439,7 +442,7 @@ export function PianoRollEditor({
           const tick = b * ticksPerBeat + (s * ticksPerBeat) / subBeats;
           const x = tickToX(tick);
           if (x > canvasWidth) break;
-          ctx.strokeStyle = "#2a3f9918";
+          ctx.strokeStyle = colors.subgrid;
           ctx.lineWidth = 0.5;
           ctx.beginPath();
           ctx.moveTo(x, 0);
@@ -464,21 +467,13 @@ export function PianoRollEditor({
       );
       const isSelected = selectedIds.has(n.id);
 
-      // Color based on velocity
-      const velRatio = n.velocity / 127;
-      const r = Math.round(60 + velRatio * 195);
-      const g = Math.round(40 + velRatio * 60);
-      const b_val = Math.round(40 + velRatio * 60);
-
-      if (isSelected) {
-        ctx.fillStyle = "#ffbb44dd";
-        ctx.strokeStyle = "#ffffff";
-        ctx.lineWidth = 1.5;
-      } else {
-        ctx.fillStyle = `rgba(${r},${g},${b_val},0.85)`;
-        ctx.strokeStyle = `rgba(${r + 40},${g + 40},${b_val + 40},0.6)`;
-        ctx.lineWidth = 1;
-      }
+      // Keep note names readable even at full velocity.
+      const velocity = n.velocity / 127;
+      ctx.fillStyle = isSelected
+        ? colors.selection
+        : `hsl(${342 + 18 * velocity} 62% ${32 + 14 * velocity}%)`;
+      ctx.strokeStyle = isSelected ? colors.selectionEdge : colors.playhead;
+      ctx.lineWidth = isSelected ? 1.5 : 1;
 
       // Note body
       const radius = 2;
@@ -508,10 +503,10 @@ export function PianoRollEditor({
       const mw = Math.abs(marquee.endX - marquee.startX);
       const mh = Math.abs(marquee.endY - marquee.startY);
 
-      ctx.fillStyle = "rgba(100, 150, 255, 0.12)";
+      ctx.fillStyle = colors.accent + "24";
       ctx.fillRect(mx, my, mw, mh);
 
-      ctx.strokeStyle = "rgba(100, 150, 255, 0.6)";
+      ctx.strokeStyle = colors.accent;
       ctx.lineWidth = 1;
       ctx.setLineDash([4, 3]);
       ctx.strokeRect(mx, my, mw, mh);
@@ -520,6 +515,7 @@ export function PianoRollEditor({
 
     // NOTE: Playback cursor is drawn on the overlay canvas via rAF.
   }, [
+    colors,
     notes,
     selectedIds,
     canvasWidth,
@@ -541,7 +537,7 @@ export function PianoRollEditor({
     if (!ctx) return;
 
     const dpr = window.devicePixelRatio || 1;
-    canvas.width = canvasWidth * dpr;
+    canvas.width = Math.round(canvasWidth * dpr);
     canvas.height = VELOCITY_HEIGHT * dpr;
     canvas.style.width = `${canvasWidth}px`;
     canvas.style.height = `${VELOCITY_HEIGHT}px`;
@@ -550,16 +546,16 @@ export function PianoRollEditor({
     const PAD = 4; // top/bottom padding inside velocity lane
     const drawH = VELOCITY_HEIGHT - PAD * 2; // usable drawing height
 
-    ctx.fillStyle = "#050520";
+    ctx.fillStyle = colors.panel;
     ctx.fillRect(0, 0, canvasWidth, VELOCITY_HEIGHT);
 
     // Label
-    ctx.fillStyle = "#6678aa";
+    ctx.fillStyle = colors.label;
     ctx.font = "8px 'IBM Plex Mono', monospace";
     ctx.fillText("VEL", 4, 10);
 
     // Separator
-    ctx.strokeStyle = "#4466cc";
+    ctx.strokeStyle = colors.bar;
     ctx.beginPath();
     ctx.moveTo(GUTTER_WIDTH - 0.5, 0);
     ctx.lineTo(GUTTER_WIDTH - 0.5, VELOCITY_HEIGHT);
@@ -569,7 +565,7 @@ export function PianoRollEditor({
     const guideLevels = [32, 64, 96, 127];
     for (const level of guideLevels) {
       const gy = VELOCITY_HEIGHT - PAD - (level / 127) * drawH;
-      ctx.strokeStyle = "#2a3f9930";
+      ctx.strokeStyle = colors.grid;
       ctx.lineWidth = 0.5;
       ctx.setLineDash([3, 4]);
       ctx.beginPath();
@@ -578,7 +574,7 @@ export function PianoRollEditor({
       ctx.stroke();
       ctx.setLineDash([]);
       // Guide label in gutter
-      ctx.fillStyle = "#4466aa55";
+      ctx.fillStyle = colors.label;
       ctx.font = "7px 'IBM Plex Mono', monospace";
       ctx.fillText(String(level), 4, gy + 3);
     }
@@ -594,13 +590,10 @@ export function PianoRollEditor({
       // Velocity color gradient: low=blue, mid=green, high=orange/red
       let barColor: string;
       if (isSelected) {
-        barColor = "#ffbb44dd";
+        barColor = colors.selection;
       } else {
         const v = n.velocity / 127;
-        if (v < 0.4) barColor = `rgba(68, 136, 255, ${0.6 + v})`;
-        else if (v < 0.75) barColor = `rgba(68, 200, 136, ${0.5 + v * 0.5})`;
-        else
-          barColor = `rgba(255, ${Math.round(180 - v * 80)}, 68, ${0.7 + v * 0.3})`;
+        barColor = v < 0.4 ? colors.accent : v < 0.75 ? colors.loop : colors.playhead;
       }
 
       ctx.fillStyle = barColor;
@@ -608,7 +601,7 @@ export function PianoRollEditor({
 
       // Velocity value label on top of bar (if selected)
       if (isSelected) {
-        ctx.fillStyle = "#ffdd88";
+        ctx.fillStyle = colors.selectionEdge;
         ctx.font = "bold 7px 'IBM Plex Mono', monospace";
         ctx.textAlign = "center";
         ctx.fillText(String(n.velocity), x, VELOCITY_HEIGHT - PAD - barH - 3);
@@ -619,7 +612,7 @@ export function PianoRollEditor({
     // Velocity draw guide line (horizontal line at mouse Y)
     if (velDraw.mouseY >= 0) {
       const gy = velDraw.mouseY;
-      ctx.strokeStyle = "#ffbb4488";
+      ctx.strokeStyle = colors.selectionEdge;
       ctx.lineWidth = 1;
       ctx.setLineDash([5, 3]);
       ctx.beginPath();
@@ -636,12 +629,12 @@ export function PianoRollEditor({
         ),
       );
       // Tooltip near mouse
-      ctx.fillStyle = "#0c0c3dee";
+      ctx.fillStyle = colors.bg;
       ctx.fillRect(velDraw.mouseX + 10, gy - 10, 32, 16);
-      ctx.strokeStyle = "#ffbb44";
+      ctx.strokeStyle = colors.selectionEdge;
       ctx.lineWidth = 1;
       ctx.strokeRect(velDraw.mouseX + 10, gy - 10, 32, 16);
-      ctx.fillStyle = "#ffbb44";
+      ctx.fillStyle = colors.selectionEdge;
       ctx.font = "bold 9px 'IBM Plex Mono', monospace";
       ctx.textAlign = "center";
       ctx.fillText(String(velFromY), velDraw.mouseX + 26, gy + 2);
@@ -650,7 +643,7 @@ export function PianoRollEditor({
     }
 
     // NOTE: Playback cursor in velocity lane drawn on overlay via rAF.
-  }, [notes, selectedIds, canvasWidth, tickToX, velDraw]);
+  }, [colors, notes, selectedIds, canvasWidth, tickToX, velDraw]);
 
   // ─── Note preview ─────────────────────────────────────────────────
   const previewNote = useCallback(
@@ -679,35 +672,35 @@ export function PianoRollEditor({
     if (!ctx) return;
 
     const dpr = window.devicePixelRatio || 1;
-    canvas.width = canvasWidth * dpr;
+    canvas.width = Math.round(canvasWidth * dpr);
     canvas.height = RULER_HEIGHT * dpr;
     canvas.style.width = `${canvasWidth}px`;
     canvas.style.height = `${RULER_HEIGHT}px`;
     ctx.scale(dpr, dpr);
 
     // Background
-    ctx.fillStyle = "#0a0a35";
+    ctx.fillStyle = colors.panel;
     ctx.fillRect(0, 0, canvasWidth, RULER_HEIGHT);
 
     // Gutter area
-    ctx.fillStyle = "#060624";
+    ctx.fillStyle = colors.key;
     ctx.fillRect(0, 0, GUTTER_WIDTH, RULER_HEIGHT);
 
     // Loop region highlight
     if (loopEnabled && loopStart >= 0 && loopEnd > loopStart) {
       const x1 = tickToX(loopStart);
       const x2 = tickToX(loopEnd);
-      ctx.fillStyle = "rgba(68, 204, 136, 0.15)";
+      ctx.fillStyle = colors.loop + "24";
       ctx.fillRect(x1, 0, x2 - x1, RULER_HEIGHT);
 
       // Loop markers
-      ctx.fillStyle = "#44cc88";
+      ctx.fillStyle = colors.loop;
       ctx.fillRect(x1 - 1, 0, 3, RULER_HEIGHT);
       ctx.fillRect(x2 - 1, 0, 3, RULER_HEIGHT);
 
       // Loop flags
       ctx.font = "bold 8px 'IBM Plex Mono', monospace";
-      ctx.fillStyle = "#44cc88";
+      ctx.fillStyle = colors.loop;
       ctx.fillText("L", x1 + 4, 10);
       ctx.fillText("R", x2 - 10, 10);
     }
@@ -722,7 +715,7 @@ export function PianoRollEditor({
       if (x > canvasWidth) break;
 
       const isBar = b % beatsPerMeasure === 0;
-      ctx.strokeStyle = isBar ? "#4466cc88" : "#2a3f9944";
+      ctx.strokeStyle = isBar ? colors.bar : colors.grid;
       ctx.lineWidth = isBar ? 1 : 0.5;
       ctx.beginPath();
       ctx.moveTo(x, isBar ? 0 : RULER_HEIGHT - 6);
@@ -730,7 +723,7 @@ export function PianoRollEditor({
       ctx.stroke();
 
       if (isBar) {
-        ctx.fillStyle = "#8899cc";
+        ctx.fillStyle = colors.label;
         ctx.font = "bold 9px 'IBM Plex Mono', monospace";
         ctx.fillText(String(b / beatsPerMeasure + 1), x + 3, RULER_HEIGHT - 6);
       }
@@ -739,6 +732,7 @@ export function PianoRollEditor({
 
     // NOTE: Playback cursor in ruler drawn on overlay via rAF.
   }, [
+    colors,
     canvasWidth,
     ticksPerMeasure,
     ticksPerBeat,
@@ -766,19 +760,28 @@ export function PianoRollEditor({
   // without causing React re-renders or expensive full canvas redraws.
   useEffect(() => {
     let running = true;
+    let lastTick = NaN;
+    let lastRatio = 0;
 
     const drawOverlays = () => {
       if (!running) return;
+      cursorRafRef.current = requestAnimationFrame(drawOverlays);
       const tick = currentTickRef.current;
+      const dpr = window.devicePixelRatio || 1;
+      if (tick === lastTick && dpr === lastRatio) return;
+      lastTick = tick;
+      lastRatio = dpr;
+      // Canvas dimensions are integers. Comparing to a fractional CSS scale
+      // would otherwise reallocate all three overlays on every frame.
+      const pixelWidth = Math.round(canvasWidth * dpr);
 
       // ── Main grid overlay (cursor + active note glow) ──
       const overlay = overlayCanvasRef.current;
       if (overlay) {
         const ctx = overlay.getContext("2d");
         if (ctx) {
-          const dpr = window.devicePixelRatio || 1;
-          if (overlay.width !== canvasWidth * dpr) {
-            overlay.width = canvasWidth * dpr;
+          if (overlay.width !== pixelWidth) {
+            overlay.width = pixelWidth;
             overlay.height = canvasHeight * dpr;
             overlay.style.width = `${canvasWidth}px`;
             overlay.style.height = `${canvasHeight}px`;
@@ -792,7 +795,7 @@ export function PianoRollEditor({
               for (const n of notes) {
                 if (tick >= n.startTick && tick < n.endTick) {
                   const y = noteToY(n.note);
-                  ctx.fillStyle = "rgba(0, 220, 255, 0.06)";
+                  ctx.fillStyle = colors.active + "1c";
                   ctx.fillRect(
                     GUTTER_WIDTH,
                     y,
@@ -812,11 +815,9 @@ export function PianoRollEditor({
                     ((n.endTick - n.startTick) / ticksPerBeat) *
                       PIXELS_PER_BEAT,
                   );
-                  const velRatio = n.velocity / 127;
-
-                  ctx.shadowColor = "rgba(0, 220, 255, 0.8)";
+                  ctx.shadowColor = colors.active + "99";
                   ctx.shadowBlur = 12;
-                  ctx.fillStyle = `rgba(0, 230, 255, ${0.85 + velRatio * 0.15})`;
+                  ctx.fillStyle = colors.active;
                   ctx.strokeStyle = "#ffffff";
                   ctx.lineWidth = 1.5;
                   ctx.beginPath();
@@ -832,7 +833,7 @@ export function PianoRollEditor({
             // Cursor line
             const cx = tickToX(tick);
             if (cx >= GUTTER_WIDTH && cx <= canvasWidth) {
-              ctx.strokeStyle = "#ff556688";
+              ctx.strokeStyle = colors.playhead + "cf";
               ctx.lineWidth = 1.5;
               ctx.beginPath();
               ctx.moveTo(cx, 0);
@@ -848,9 +849,8 @@ export function PianoRollEditor({
       if (velOv) {
         const ctx = velOv.getContext("2d");
         if (ctx) {
-          const dpr = window.devicePixelRatio || 1;
-          if (velOv.width !== canvasWidth * dpr) {
-            velOv.width = canvasWidth * dpr;
+          if (velOv.width !== pixelWidth) {
+            velOv.width = pixelWidth;
             velOv.height = VELOCITY_HEIGHT * dpr;
             velOv.style.width = `${canvasWidth}px`;
             velOv.style.height = `${VELOCITY_HEIGHT}px`;
@@ -860,7 +860,7 @@ export function PianoRollEditor({
           if (tick > 0) {
             const cx = tickToX(tick);
             if (cx >= GUTTER_WIDTH && cx <= canvasWidth) {
-              ctx.strokeStyle = "#ff556688";
+              ctx.strokeStyle = colors.playhead + "cf";
               ctx.lineWidth = 1.5;
               ctx.beginPath();
               ctx.moveTo(cx, 0);
@@ -876,9 +876,8 @@ export function PianoRollEditor({
       if (rulerOv) {
         const ctx = rulerOv.getContext("2d");
         if (ctx) {
-          const dpr = window.devicePixelRatio || 1;
-          if (rulerOv.width !== canvasWidth * dpr) {
-            rulerOv.width = canvasWidth * dpr;
+          if (rulerOv.width !== pixelWidth) {
+            rulerOv.width = pixelWidth;
             rulerOv.height = RULER_HEIGHT * dpr;
             rulerOv.style.width = `${canvasWidth}px`;
             rulerOv.style.height = `${RULER_HEIGHT}px`;
@@ -888,7 +887,7 @@ export function PianoRollEditor({
           if (tick > 0) {
             const cx = tickToX(tick);
             if (cx >= GUTTER_WIDTH && cx <= canvasWidth) {
-              ctx.strokeStyle = "#ff5566";
+              ctx.strokeStyle = colors.playhead;
               ctx.lineWidth = 2;
               ctx.beginPath();
               ctx.moveTo(cx, 0);
@@ -896,7 +895,7 @@ export function PianoRollEditor({
               ctx.stroke();
 
               // Triangle cursor head
-              ctx.fillStyle = "#ff5566";
+              ctx.fillStyle = colors.playhead;
               ctx.beginPath();
               ctx.moveTo(cx - 4, 0);
               ctx.lineTo(cx + 4, 0);
@@ -907,8 +906,6 @@ export function PianoRollEditor({
           }
         }
       }
-
-      cursorRafRef.current = requestAnimationFrame(drawOverlays);
     };
 
     cursorRafRef.current = requestAnimationFrame(drawOverlays);
@@ -917,6 +914,7 @@ export function PianoRollEditor({
       cancelAnimationFrame(cursorRafRef.current);
     };
   }, [
+    colors,
     notes,
     canvasWidth,
     canvasHeight,
@@ -1435,7 +1433,11 @@ export function PianoRollEditor({
   // ─── Keyboard shortcuts ───────────────────────────────────────────
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      // Space = play/pause (always, regardless of selection)
+      // Arrow keys and Space belong to a focused selector, not the notes.
+      const target = e.target as HTMLElement;
+      if (e.defaultPrevented || e.isComposing || target.isContentEditable ||
+          target.closest("input, textarea, select, [role=menu]")) return;
+      if (e.code === "Space" && target.closest("button, a")) return;
       // Undo: ⌘Z
       if ((e.metaKey || e.ctrlKey) && e.key === "z" && !e.shiftKey) {
         e.preventDefault();
@@ -1654,23 +1656,24 @@ export function PianoRollEditor({
       id="piano-roll-editor"
     >
       {/* ─── TOOLBAR ──────────────────────────────────────────────── */}
-      <div className="notator-piano-roll-toolbar">
-        <div className="flex items-center gap-3">
-          <span className="text-[10px] font-bold uppercase tracking-widest text-notator-text-dim">
+      <div className="notator-piano-roll-toolbar max-h-[46dvh] flex-wrap overflow-y-auto">
+        <div className="flex min-w-0 items-center gap-3 max-sm:flex-1">
+          <span className="hidden text-[10px] font-bold uppercase tracking-widest text-notator-text-dim sm:block">
             Edit
           </span>
-          <span className="text-[12px] font-bold text-notator-text">
+          <span className="truncate text-[12px] font-bold text-notator-text">
             Track {trackIndex + 1}: {track.name || "---"}
           </span>
-          <span className="text-[10px] text-notator-text-dim">
+          <span className="hidden text-[10px] text-notator-text-dim sm:block">
             {notes.length} notes
           </span>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-2 max-lg:order-last max-lg:w-full">
           {/* Transport controls */}
           <div className="flex gap-1">
             <button
+              aria-label="Stop"
               onClick={onStop}
               className="notator-piano-roll-tool-btn"
               title="Stop"
@@ -1679,6 +1682,7 @@ export function PianoRollEditor({
               ■
             </button>
             <button
+              aria-label={isPlaying ? "Pause" : "Play"}
               onClick={isPlaying ? onPause : onPlay}
               className={`notator-piano-roll-tool-btn ${isPlaying ? "notator-piano-roll-tool-active" : ""}`}
               title={isPlaying ? "Pause" : "Play"}
@@ -1688,15 +1692,17 @@ export function PianoRollEditor({
             </button>
           </div>
 
-          <span className="text-[9px] text-notator-text-dim ml-1">
+          <span className="ml-1 hidden text-[10px] text-notator-text-dim sm:inline">
             {formatPosition(currentTick)}
           </span>
 
           {/* Divider */}
-          <span className="text-notator-border">|</span>
+          <span className="hidden text-notator-border sm:inline" aria-hidden>|</span>
 
           {/* Loop toggle */}
           <button
+            aria-label="Loop"
+            aria-pressed={loopEnabled}
             onClick={onToggleLoop}
             className={`notator-piano-roll-tool-btn ${
               loopEnabled ? "notator-piano-roll-tool-active" : ""
@@ -1709,18 +1715,18 @@ export function PianoRollEditor({
 
           {/* Solo toggle */}
           <button
+            aria-label="Solo"
             onClick={onToggleSolo}
-            className={`notator-piano-roll-tool-btn ${
-              isSoloed ? "notator-piano-roll-tool-active" : ""
-            }`}
+            aria-pressed={isSoloed}
+            className="notator-piano-roll-tool-btn"
             title="Solo this track (S)"
             id="pr-solo"
             style={
               isSoloed
                 ? {
-                    borderColor: "#ffbb44",
-                    color: "#ffbb44",
-                    background: "rgba(255,187,68,0.15)",
+                    borderColor: "var(--color-notator-amber)",
+                    color: "var(--color-notator-amber)",
+                    background: "color-mix(in srgb, var(--color-notator-amber) 12%, transparent)",
                   }
                 : undefined
             }
@@ -1729,7 +1735,7 @@ export function PianoRollEditor({
           </button>
 
           {/* Snap selector */}
-          <span className="text-[9px] text-notator-text-dim">SNAP</span>
+          <label htmlFor="snap-select" className="text-[10px] text-notator-text-muted">Snap</label>
           <select
             value={snapIndex}
             onChange={(e) => setSnapIndex(Number(e.target.value))}
@@ -1748,6 +1754,8 @@ export function PianoRollEditor({
             {(["pointer", "draw", "erase"] as Tool[]).map((t) => (
               <button
                 key={t}
+                aria-pressed={tool === t}
+                aria-label={t}
                 onClick={() => setTool(t)}
                 className={`notator-piano-roll-tool-btn ${
                   tool === t ? "notator-piano-roll-tool-active" : ""
@@ -1759,6 +1767,15 @@ export function PianoRollEditor({
               </button>
             ))}
           </div>
+          <button
+            type="button"
+            className="rounded border border-notator-border px-2 py-1 text-[11px] font-bold text-notator-text-muted aria-expanded:bg-notator-surface-active aria-expanded:text-notator-text sm:hidden"
+            aria-expanded={mobileInspector}
+            aria-controls="piano-roll-inspector"
+            onClick={() => setMobileInspector((open) => !open)}
+          >
+            Inspector
+          </button>
         </div>
 
         <div className="flex items-center gap-2">
@@ -1786,7 +1803,10 @@ export function PianoRollEditor({
       {/* ─── BODY ─────────────────────────────────────────────────── */}
       <div className="flex flex-1 overflow-hidden">
         {/* ─── SIDEBAR ──────────────────────────────────────────── */}
-        <div className="notator-piano-roll-sidebar">
+        <div
+          id="piano-roll-inspector"
+          className={`notator-piano-roll-sidebar ${mobileInspector ? "" : "max-sm:hidden"}`}
+        >
           {/* Note Inspector */}
           <div className="px-3 py-2 border-b border-notator-border">
             <div className="text-[9px] font-bold uppercase tracking-widest text-notator-text-dim mb-2">

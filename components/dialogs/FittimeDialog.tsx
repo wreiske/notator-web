@@ -99,8 +99,9 @@ export function FittimeDialog({
     >
       <div className="space-y-3">
         <div className="flex items-center justify-between rounded border border-notator-border bg-notator-surface px-2.5 py-1.5">
-          <span className="text-notator-text-dim">SMPTE Frame Rate</span>
+          <label htmlFor="fit-frame-rate" className="text-notator-text-muted">SMPTE Frame Rate</label>
           <select
+            id="fit-frame-rate"
             value={smpteFps}
             onChange={(e) => onChangeFps(Number(e.target.value))}
             className="rounded border border-notator-border bg-notator-bg px-2 py-0.5 text-[10px] text-notator-text"

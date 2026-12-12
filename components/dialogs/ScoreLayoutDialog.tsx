@@ -642,6 +642,7 @@ export function ScoreLayoutDialog({
                           />
                         </label>
                         <select
+                          aria-label={`Stem direction for voice ${idx + 1}`}
                           value={v.stemDir}
                           onChange={(e) => {
                             const next = structuredClone(staffStyle);
@@ -779,6 +780,7 @@ export function ScoreLayoutDialog({
                                   className="w-10 rounded border border-notator-border bg-notator-surface px-1 text-[9px] tabular-nums"
                                 />
                                 <select
+                                  aria-label={`Font scale for style ${idx + 1}, tier ${tier + 1}`}
                                   value={st.scales[tier]}
                                   onChange={(e) => {
                                     const next = structuredClone(fontStyles);

@@ -7,7 +7,7 @@
  * the original C-Lab Notator SL 3.21 blue/white display.
  */
 
-@theme inline {
+@theme static {
   /* Core blues — derived from the Atari ST Notator palette */
   --color-notator-bg: #0c1322;
   --color-notator-bg-deep: #080e19;
@@ -47,10 +47,66 @@
   --color-notator-btn-stop: #ff818b;
   --color-notator-btn-record: #ff4444;
 
-  /* Font */
+  --color-notator-violet: #bda7ff;
+}
+
+@theme inline {
   --font-sans: var(--font-geist-sans), system-ui, sans-serif;
   --font-mono: var(--font-geist-mono), "IBM Plex Mono", "Menlo", "Monaco", "Cascadia Mono", monospace;
 }
+
+/* Apply the same resolved palette to native controls, popovers and the editor. */
+:root {
+  color-scheme: dark;
+  --floating-shadow: 0 16px 48px #0006, 0 2px 8px #0003;
+}
+:root[data-theme="light"] {
+  color-scheme: light;
+  --color-notator-bg: #f9fbff;
+  --color-notator-bg-deep: #f3f6fb;
+  --color-notator-panel: #ffffff;
+  --color-notator-surface: #edf2fa;
+  --color-notator-surface-hover: #e2ebf8;
+  --color-notator-surface-active: #dae7ff;
+  --color-notator-border: #d2ddeb;
+  --color-notator-border-bright: #9eafc8;
+  --color-notator-highlight: #3159c7;
+  --color-notator-highlight-bright: #4c72d6;
+  --color-notator-selection: #c8dafe;
+  --color-notator-text: #15243e;
+  --color-notator-text-muted: #384d6d;
+  --color-notator-text-dim: #52647e;
+  --color-notator-text-inverse: #fff;
+  --color-notator-accent: #2f56be;
+  --color-notator-accent-hover: #2649ab;
+  --color-notator-green: #067455;
+  --color-notator-red: #bc3046;
+  --color-notator-amber: #965006;
+  --color-notator-cyan: #046983;
+  --color-notator-violet: #7340b5;
+  --color-notator-btn-start: var(--color-notator-green);
+  --color-notator-btn-cont: var(--color-notator-accent);
+  --color-notator-btn-stop: var(--color-notator-red);
+  --color-notator-btn-record: #c22532;
+  --floating-shadow: 0 12px 40px #23376820, 0 2px 8px #23376810;
+}
+
+.notator-popup {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  max-height: var(--popup-height);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  font-family: var(--font-sans);
+  border: 1px solid var(--color-notator-border);
+  border-radius: 12px;
+  color: var(--color-notator-text);
+  background: var(--color-notator-panel);
+  box-shadow: var(--floating-shadow);
+  z-index: 210;
+}
+:root[data-theme="light"] .notator-lcd { box-shadow: inset 0 1px 2px #1d396714; }
 
 /* Base html/body */
 html {
@@ -85,7 +141,7 @@ body {
 /* Selection */
 ::selection {
   background: var(--color-notator-highlight);
-  color: var(--color-notator-text);
+  color: white;
 }
 
 /* Pixel-perfect borders for the retro feel */
@@ -135,7 +191,7 @@ body {
 }
 
 .notator-menu-trigger-active {
-  color: var(--color-notator-text) !important;
+  color: white !important;
   background: var(--color-notator-highlight) !important;
   border-color: var(--color-notator-border-bright);
 }
@@ -277,14 +333,15 @@ body {
 
 .notator-context-menu {
   position: fixed;
+  inset: auto;
+  margin: 0;
+  color: var(--color-notator-text);
   z-index: 300;
   min-width: 210px;
   padding: 3px 0;
   background: var(--color-notator-panel);
   border: 1px solid var(--color-notator-border-bright);
-  box-shadow:
-    3px 3px 0 rgba(0, 0, 0, 0.5),
-    inset 0 0 0 1px var(--color-notator-border);
+  box-shadow: var(--floating-shadow);
   font-family: var(--font-mono);
   font-size: 11px;
   animation: notator-scale-in 0.1s ease;
@@ -303,35 +360,8 @@ body {
   margin-bottom: 3px;
 }
 
-/* Submenu container */
-.notator-submenu-container {
-  position: relative;
-}
-
-.notator-submenu {
-  display: none;
-  position: absolute;
-  left: 100%;
-  top: -3px;
-  min-width: 180px;
-  padding: 3px 0;
-  background: var(--color-notator-panel);
-  border: 1px solid var(--color-notator-border-bright);
-  box-shadow:
-    3px 3px 0 rgba(0, 0, 0, 0.5),
-    inset 0 0 0 1px var(--color-notator-border);
-  font-family: var(--font-mono);
-  font-size: 11px;
-  max-height: 300px;
-  overflow-y: auto;
-}
-
-.notator-submenu-container:hover > .notator-submenu {
-  display: block;
-}
-
-.notator-submenu-trigger {
-  cursor: pointer;
+.notator-menu-item:enabled:is(:hover,:focus-visible) span {
+  color: inherit;
 }
 
 /* ═══ Piano Roll Editor ═══ */
@@ -405,7 +435,7 @@ body {
 }
 
 .notator-piano-roll-tool-active {
-  background: var(--color-notator-accent) !important;
+  background: var(--color-notator-highlight) !important;
   color: white !important;
   border-color: var(--color-notator-accent) !important;
 }
@@ -428,10 +458,10 @@ body {
   border-color: var(--color-notator-accent);
   filter: brightness(1.2);
 }
-.map-auto { background: var(--color-notator-green); border-color: transparent; color: #062a1f; }
+.map-auto { background: var(--color-notator-green); border-color: transparent; color: var(--color-notator-text-inverse); }
 .map-apply { background: var(--color-notator-highlight); color: white; }
 .map-small:disabled { opacity: .25; }
-.map-kit[aria-pressed="true"] { background: var(--color-notator-amber); color: #2e1b04; border-color: transparent; }
+.map-kit[aria-pressed="true"] { background: var(--color-notator-amber); color: var(--color-notator-text-inverse); border-color: transparent; }
 .map-revert { font-size: 17px; }
 .map-grid {
   display: grid;
@@ -455,10 +485,7 @@ body {
 .map-row[data-pinned="true"] { border-left-color: var(--color-notator-green); background: rgb(96 223 178 / 5%); }
 .map-source { font-weight: 700; font-variant-numeric: tabular-nums; }
 .map-volume, .map-pan { display: flex; align-items: center; gap: 5px; color: var(--color-notator-text-muted); }
-.map-grid input { min-width: 0; flex: 1; width: 0; height: 22px; accent-color: var(--color-notator-accent); }
-.map-grid .searchable-select { min-width: 0; }
-.map-grid .searchable-select-trigger { font-size: 11px; min-height: 27px; }
-.map-grid .searchable-select-dropdown { max-height: min(230px, 34dvh); }
+.map-grid input[type="range"] { min-width: 0; flex: 1; width: 0; height: 22px; accent-color: var(--color-notator-accent); }
 @media (max-width: 767px) {
   .map-heading { display: none; }
   .map-grid {
@@ -478,180 +505,7 @@ body {
   .map-revert { grid-area: reset; }
   .map-patch { grid-area: patch; }
   .map-action { padding-inline: 10px; }
-  .map-grid .searchable-select-trigger, .map-small { min-height: 32px; }
-}
-
-/* ═══ Searchable Select ═══ */
-
-.searchable-select {
-  position: relative;
-  width: 100%;
-}
-
-/* Trigger button (closed state) */
-.searchable-select-trigger {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  width: 100%;
-  box-sizing: border-box;
-  font-family: var(--font-mono);
-  font-size: 10px;
-  padding: 4px 8px;
-  background: var(--color-notator-bg);
-  color: var(--color-notator-text);
-  border: 1px solid var(--color-notator-border);
-  border-radius: 3px;
-  cursor: pointer;
-  text-align: left;
-  gap: 4px;
-  transition: border-color 0.15s;
-}
-
-.searchable-select-trigger:hover {
-  border-color: var(--color-notator-accent);
-}
-
-.searchable-select-trigger:focus {
-  outline: none;
-  border-color: var(--color-notator-accent);
-  box-shadow: 0 0 0 1px var(--color-notator-accent);
-}
-
-.searchable-select-trigger-label {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  flex: 1;
-  min-width: 0;
-}
-
-.searchable-select-trigger-arrow {
-  font-size: 9px;
-  color: var(--color-notator-text-dim);
-  flex-shrink: 0;
-}
-
-/* Search input (open state) */
-.searchable-select-input-wrap {
-  display: flex;
-  align-items: center;
-  width: 100%;
-  box-sizing: border-box;
-  background: var(--color-notator-bg);
-  border: 1px solid var(--color-notator-accent);
-  border-radius: 3px 3px 0 0;
-  box-shadow: 0 0 0 1px var(--color-notator-accent);
-}
-
-.searchable-select-input {
-  flex: 1;
-  min-width: 0;
-  font-family: var(--font-mono);
-  font-size: 10px;
-  padding: 4px 8px;
-  background: transparent;
-  color: var(--color-notator-text);
-  border: none;
-  outline: none;
-}
-
-.searchable-select-input::placeholder {
-  color: var(--color-notator-text-dim);
-}
-
-.searchable-select-count {
-  font-size: 8px;
-  font-weight: 700;
-  color: var(--color-notator-text-dim);
-  padding-right: 6px;
-  flex-shrink: 0;
-}
-
-/* Dropdown panel */
-.searchable-select-dropdown {
-  position: absolute;
-  top: 100%;
-  left: -1px;
-  right: -1px;
-  z-index: 100;
-  max-height: 240px;
-  overflow-y: auto;
-  background: var(--color-notator-panel);
-  border: 1px solid var(--color-notator-accent);
-  border-top: none;
-  border-radius: 0 0 3px 3px;
-  box-shadow:
-    0 8px 24px rgba(0, 0, 0, 0.5),
-    0 0 0 1px var(--color-notator-accent);
-}
-
-/* Group header */
-.searchable-select-group {
-  font-size: 8px;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.1em;
-  color: var(--color-notator-text-dim);
-  padding: 6px 8px 2px;
-  background: var(--color-notator-surface);
-  position: sticky;
-  top: 0;
-  z-index: 1;
-}
-
-/* Option row */
-.searchable-select-option {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 8px;
-  font-size: 10px;
-  cursor: pointer;
-  transition: background 0.05s;
-  color: var(--color-notator-text);
-}
-
-.searchable-select-option:hover,
-.searchable-select-option-hl {
-  background: var(--color-notator-surface-hover);
-}
-
-.searchable-select-option-sel {
-  color: var(--color-notator-accent);
-  font-weight: 700;
-}
-
-.searchable-select-option-id {
-  font-size: 9px;
-  color: var(--color-notator-text-dim);
-  min-width: 20px;
-  text-align: right;
-  flex-shrink: 0;
-  font-variant-numeric: tabular-nums;
-}
-
-.searchable-select-option-name {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.searchable-select-option-check {
-  font-size: 10px;
-  color: var(--color-notator-accent);
-  flex-shrink: 0;
-}
-
-/* Empty state */
-.searchable-select-empty {
-  padding: 12px 8px;
-  font-size: 10px;
-  color: var(--color-notator-text-dim);
-  text-align: center;
-  font-style: italic;
+  .map-small { min-height: 32px; }
 }
 
 /* ═══ Focus Visibility (Modern Web Guidance) ═══ */
@@ -812,12 +666,12 @@ button:disabled { cursor: default; }
 }
 .transport-keys button span { font-size: 10px; }
 #transport-start, #panel-transport-start {
-  color: #071e1d;
+  color: var(--color-notator-text-inverse);
   background: var(--color-notator-green);
   border-color: var(--color-notator-green);
 }
-#transport-start:hover, #panel-transport-start:hover { background: #8bf9cf; }
-#transport-stop:hover, #panel-transport-stop:hover { background: #562437; color: #ffc0c9; }
+#transport-start:hover, #panel-transport-start:hover { filter: brightness(1.1); }
+#transport-stop:hover, #panel-transport-stop:hover { background: var(--color-notator-red); color: var(--color-notator-text-inverse); }
 #transport-cont:hover, #panel-transport-cont:hover { background: var(--color-notator-highlight); color: white; }
 .play-state { min-width: 68px; }
 .play-state > span { font-size: 10px; }

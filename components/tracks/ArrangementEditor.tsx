@@ -45,7 +45,7 @@ export function ArrangementEditor({
         <>
           <button
             type="button"
-            className="notator-btn mr-auto rounded border-notator-accent bg-notator-accent/15 px-3 py-1 text-[10px] text-notator-accent hover:bg-notator-accent hover:text-white"
+            className="notator-btn mr-auto rounded border-notator-accent bg-notator-accent/15 px-3 py-1 text-[10px] text-notator-accent hover:bg-notator-highlight hover:text-white"
             id="arrangement-add"
             onClick={() =>
               onInsert({
