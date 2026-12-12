@@ -13,7 +13,10 @@ import { NativeDialog } from "@/components/ui/NativeDialog";
 import { ReferenceGrid, TimecodeInput } from "./SyncReference";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
 
-export type TempoSyncTab = "ref" | "transform" | "tap";
+import { TapeSync } from "./TapeSync";
+import type { TapeInput } from "@/lib/midi/ltc";
+
+export type TempoSyncTab = "ref" | "transform" | "tap" | "tape";
 
 interface TempoSyncDialogProps {
   open: boolean;
@@ -27,6 +30,8 @@ interface TempoSyncDialogProps {
   currentTick: number;
   isPlaying: boolean;
   initialTab?: TempoSyncTab;
+  tape: TapeInput;
+  onTape: (device:string,channel:number)=>void;
   onDocumentMutated: () => void;
   onTap: () => TapTempoResult | undefined;
   onSeek: (tick:number) => void;
@@ -55,6 +60,8 @@ export function TempoSyncDialog({
   currentTick,
   isPlaying,
   initialTab = "ref",
+  tape,
+  onTape,
   onDocumentMutated,
   onTap,
   onSeek,
@@ -133,6 +140,14 @@ export function TempoSyncDialog({
     refreshFromDoc();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, initialTab, doc]);
+
+  const setFollow = (enabled:boolean) => {
+    if (!enabled) tape.stop();
+    doc.setSongFlags({...doc.songFlags(),displaySyncMode:enabled ? 2 : 0});
+    refreshFromDoc();
+    onDocumentMutated();
+    setStatus(enabled ? "Timecode sync enabled." : "Using the internal clock.");
+  };
 
   const handleLoadRef = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -304,6 +319,7 @@ export function TempoSyncDialog({
               { value: "ref", label: "Sync Ref", id: "tab-tempo-ref" },
               { value: "transform", label: "Transform", id: "tab-tempo-transform" },
               { value: "tap", label: "Tap Tempo", id: "tab-tempo-tap" },
+              { value: "tape", label: "Tape", id: "tab-tempo-tape" },
             ]}
           />
           <input
@@ -314,6 +330,10 @@ export function TempoSyncDialog({
             className="hidden"
           />
         </div>
+
+        {tab === "tape" && <TapeSync input={tape} start={onTape} doc={doc} reference={refData}
+          indexed={indexed} following={followMtc} playing={isPlaying} setFollow={setFollow}
+          openRef={()=>setTab("ref")}/>}
 
         {/* ── Tab 1: Sync Reference Track (Slot 5 / .REF) ── */}
         {tab === "ref" && (
@@ -385,14 +405,8 @@ export function TempoSyncDialog({
               <label className="flex items-center gap-2 text-[12px] font-medium">
                 <input type="checkbox" checked={followMtc}
                   disabled={isPlaying || (!indexed && !followMtc)}
-                  onChange={event=>{
-                    const enabled = event.target.checked;
-                    doc.setSongFlags({...doc.songFlags(),displaySyncMode: enabled ? 2 : 0});
-                    refreshFromDoc();
-                    onDocumentMutated();
-                    setStatus(enabled ? "Waiting for MIDI Time Code on ST In." : "Using the internal clock.");
-                  }}/>
-                Follow MIDI Time Code on ST In
+                  onChange={event=>setFollow(event.target.checked)}/>
+                Follow timecode (ST In or Tape)
               </label>
               <p className="mt-1 text-[11px] leading-relaxed text-notator-text-dim">
                 {isPlaying ? "Stop playback to change sync." : !indexed

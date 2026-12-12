@@ -61,6 +61,7 @@ import type {
   TempoChange,
   TempoInterpreterConfig,
   TimecodeReading,
+  LtcReading,
   TempoTransformOp,
   ThruOutput,
   ThruProcessResult,
@@ -476,6 +477,10 @@ export interface SonDocument extends PlaySource {
   deleteRefTrack(): boolean;
   smoothAndRebuildRef(): number;
   hasTimecode(): boolean;
+  clearLtc(): void;
+  readLtcEdges(edges: Uint32Array, rate: number): LtcReading[];
+  ltcSamples(code: number, frames: number, rate: number): number;
+  ltcPcm(code: number, first: number, rate: number, offset: number, count: number): Int16Array<ArrayBuffer>;
   clearMtc(): void;
   readMtc(bytes: number[] | Uint8Array, timestampMs: number): TimecodeReading | null;
   formatTimecode(code: number, sf: number, precise?: boolean): string;
@@ -1084,6 +1089,11 @@ function wrapDoc(doc: InstanceType<WasmModule["SonDocument"]>, mod: WasmModule):
     deleteRefTrack: () => doc.deleteRefTrack(),
     smoothAndRebuildRef: () => doc.smoothAndRebuildRef(),
     hasTimecode: () => doc.hasTimecode(),
+    clearLtc: () => doc.clearLtc(),
+    readLtcEdges: (edges, rate) => doc.readLtcEdges(edges, rate) as LtcReading[],
+    ltcSamples: (code, frames, rate) => mod.ltcSamples(code, frames, rate),
+    ltcPcm: (code, first, rate, offset, count) =>
+      mod.ltcPcm(code, first, rate, offset, count) as Int16Array<ArrayBuffer>,
     clearMtc: () => doc.clearMtc(),
     readMtc: (bytes, timestampMs) =>
       doc.readMtc(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes), timestampMs) as TimecodeReading | null,

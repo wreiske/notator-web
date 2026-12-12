@@ -136,7 +136,8 @@ interface TransportBarProps {
   onOpenCopyTools?: (
     tab?: "track" | "segment" | "pattern" | "arrange" | "arr2pat",
   ) => void;
-  onOpenTempoSync?: (tab?: "ref" | "transform" | "tap") => void;
+  onOpenTempoSync?: (tab?: "ref" | "transform" | "tap" | "tape") => void;
+  tapeActive?: boolean;
   onOpenRmgHyper?: (tab?: "rmg" | "hyper" | "loadSetup") => void;
   onOpenSysexEditor?: () => void;
   onOpenScoreLayout?: (tab?: "print" | "staff" | "fonts" | "notes") => void;
@@ -282,6 +283,7 @@ export function TransportBar({
   onOpenGrooveDesign,
   onOpenMidiMixer,
   syncMode = "internal",
+  tapeActive = false,
   clockState = "internal",
   onToggleSyncMode,
   onToggleHiRes1536,
@@ -292,13 +294,15 @@ export function TransportBar({
   onTrackFunction,
 }: TransportBarProps) {
   const followingClock = clockState === "locked" || clockState === "waiting";
+  const tc = tapeActive ? "LTC" : "MTC";
   const clockLabel = syncMode === "tap" ? "TAP SYNC" : syncMode === "internal" ? "intern"
-    : syncMode === "mtc" ? (clockState === "locked" ? "MTC LOCK" : clockState === "local" ? "LOCAL" :
-      clockState === "waiting" ? "MTC WAIT" : "MTC")
+    : syncMode === "mtc" ? (clockState === "locked" ? tc + " LOCK" : clockState === "local" ? "LOCAL" :
+      clockState === "waiting" ? tc + " WAIT" : tc)
     : clockState === "locked" ? "LOCKED"
     : clockState === "waiting" ? "WAITING"
     : clockState === "local" ? "LOCAL" : "MIDI CLK";
   const clockHelp = syncMode === "tap" ? "Following MIDI taps. Click for internal clock."
+    : tapeActive ? "Listening to tape. Click for internal clock."
     : syncMode === "mtc" ? "Follow MIDI Time Code on ST In using the Sync Reference. Click for internal clock."
     : syncMode === "internal" ? "Switch to external MIDI Clock"
     : clockState === "locked" ? "Following MIDI Clock on ST In. Click for internal clock."
@@ -598,7 +602,12 @@ export function TransportBar({
             disabled: !hasSong || !onToggleSyncMode,
           },
           {
-            label: syncMode === "mtc" ? "✓ MIDI Time Code…" : "MIDI Time Code…",
+            label: tapeActive ? "✓ Tape sync & LTC…" : "Tape sync & LTC…",
+            onClick: () => onOpenTempoSync?.("tape"),
+            disabled: !hasSong || !onOpenTempoSync,
+          },
+          {
+            label: syncMode === "mtc" && !tapeActive ? "✓ MIDI Time Code…" : "MIDI Time Code…",
             onClick: () => onOpenTempoSync?.("ref"),
             disabled: !hasSong || !onOpenTempoSync,
           },
@@ -911,6 +920,7 @@ export function TransportBar({
       onOpenGrooveDesign,
       onOpenMidiMixer,
       syncMode,
+      tapeActive,
       onToggleSyncMode,
       quantizeMode,
       onQuantizeMode,

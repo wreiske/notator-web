@@ -32,6 +32,7 @@ pub mod song;
 pub mod sysex;
 pub mod tempo;
 pub mod timecode;
+pub mod ltc;
 pub mod timing;
 pub mod types;
 pub mod upgrade;

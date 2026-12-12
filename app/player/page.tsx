@@ -2,6 +2,7 @@
 
 import {
   useState,
+  useSyncExternalStore,
   useCallback,
   useMemo,
   useRef,
@@ -10,6 +11,8 @@ import {
   type ChangeEvent,
 } from "react";
 import { PlaybackDisplay, followPlayback } from "@/components/transport/PlaybackDisplay";
+import { TapeBar } from "@/components/dialogs/TapeSync";
+import { TapeInput } from "@/lib/midi/ltc";
 import { triggerDownload } from "@/lib/notator/download";
 import { useSearchParams } from "next/navigation";
 import { OpenSongDialog, type SongChoice } from "@/components/files/OpenSongDialog";
@@ -187,6 +190,8 @@ function PlayerContent() {
 
   // The open .SON file. `song` is a view of it, rebuilt after every edit.
   const docRef = useRef<SonDocument | null>(null);
+  const [tape] = useState(()=>new TapeInput());
+  const tapeActive = useSyncExternalStore(tape.subscribe,tape.active,tape.active);
   const [dirty, setDirty] = useState(false);
   const [song, setSong] = useState<SongData | null>(null);
   const [songName, setSongName] = useState("");
@@ -384,6 +389,31 @@ function PlayerContent() {
     if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
     noticeTimerRef.current = setTimeout(() => setStatusNotice(null), 3500);
   }, []);
+
+  useEffect(()=>{
+    const stop = () => tape.stop();
+    window.addEventListener("pagehide",stop);
+    return ()=>{ window.removeEventListener("pagehide",stop); stop(); };
+  },[tape]);
+
+  useEffect(()=>{
+    if (tape.active() && (editor || stepInputActive || syncMode!=="mtc" ||
+        !tape.owns(docRef.current) || !docRef.current?.hasTimecode())) tape.stop();
+  },[editor,stepInputActive,syncMode,tape,song]);
+
+  const startTape = useCallback((device:string,channel:number)=>{
+    const doc=docRef.current;
+    const engine=engineRef.current;
+    if (!engine || !doc || editor || stepInputActive || !doc.hasTimecode()) return;
+    const current=()=>doc===docRef.current && engine===engineRef.current && engine.getSyncMode()==="mtc";
+    void tape.listen(doc,device,channel,current,
+      (packet,ms)=>{void engine.onTimecode(packet,ms);},
+      ()=>{
+        if (!current()) return;
+        if (engine.getClockState()==="locked" || engine.getClockState()==="waiting") engine.pause();
+        doc.clearMtc();
+      });
+  },[editor,stepInputActive,tape]);
 
   const syncDocMeta = useCallback((doc: SonDocument) => {
     setRawArrangeEntries(doc.arrangeEntries());
@@ -1554,7 +1584,7 @@ function PlayerContent() {
           (status === 0xf1 || (status === 0xf0 && msg.data.length === 10 &&
             msg.data[1] === 0x7f && msg.data[3] === 1 && msg.data[4] === 1))) {
         // Keep sync packets off both Thru paths and the recorded performance.
-        if (!editor && !stepInputActiveRef.current) {
+        if (!editor && !stepInputActiveRef.current && !tape.active()) {
           const reading = docRef.current?.readMtc(msg.data, msg.timestamp);
           if (reading) void engine.onTimecode(reading, msg.timestamp);
         }
@@ -1655,7 +1685,7 @@ function PlayerContent() {
       detach();
     };
   }, [refreshFromDocument, handleToggleCycle, handleCont, handleStart, handleStop, handleStepBars,
-    handleTogglePunch, handleDrop, handleTempoTap, editor]);
+    handleTogglePunch, handleDrop, handleTempoTap, editor, tape]);
 
   // ─── Pattern & Arrangement Actions ──────────────────────────────────
 
@@ -3077,6 +3107,7 @@ function PlayerContent() {
         onOpenGrooveDesign={openTiming}
         onOpenMidiMixer={() => setShowMidiMixer(true)}
         syncMode={syncMode}
+        tapeActive={tapeActive}
         clockState={clockState}
         onToggleSyncMode={handleToggleSyncMode}
         onRenamePattern={() => {
@@ -3147,6 +3178,8 @@ function PlayerContent() {
           <span className="text-notator-text-muted">Save a private copy to enable autosave and revision history.</span>
         </div>
       )}
+
+      <TapeBar input={tape} onOpen={()=>setTempoSyncDialog("tape")}/>
 
       {/* Mobile / Tablet panel tabs (< lg) using shared accessible SegmentedControl */}
       <div className="lg:hidden">
@@ -3999,6 +4032,8 @@ function PlayerContent() {
           rightLocator={rightLocator}
           isPlaying={playbackState === "playing"}
           initialTab={tempoSyncDialog}
+          tape={tape}
+          onTape={startTape}
           onDocumentMutated={() => refreshFromDocument(activePatternIndex)}
           onTap={() => handleTempoTap()}
           onSeek={handleSeekSong}

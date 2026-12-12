@@ -56,6 +56,7 @@ export class MidiPulseClock {
 }
 
 export interface TimecodeRun {
+  step: 1 | 2;
   frame: number;
   fpsCode: number;
   window: TimecodeWindow;

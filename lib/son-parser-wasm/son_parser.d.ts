@@ -59,6 +59,7 @@ export class SonDocument {
      * Change the meter at a later bar line, or remove it with numerator 0.
      */
     changeMeter(tick: number, numerator: number, denominator: number): boolean;
+    clearLtc(): void;
     clearMtc(): void;
     /**
      * Pattern Copy (`0xB4`, `C:0x2dcd6`).
@@ -393,6 +394,7 @@ export class SonDocument {
      * Groove sets 1-8 (false when the song has none).
      */
     quantizeTrack(pattern: number, track: number, index: number, mode: number): boolean;
+    readLtcEdges(edges: Uint32Array, rate: number): any;
     /**
      * Complete frames received from the selected sync interface.
      * Only issue a playback window if the reference is monotone and
@@ -822,6 +824,10 @@ export function export_midi_wasm(data: Uint8Array, song_name: string): Uint8Arra
 
 export function formatTimecode(code: number, sf: number, precise: boolean): string;
 
+export function ltcPcm(code: number, first: number, rate: number, offset: number, count: number): Int16Array;
+
+export function ltcSamples(code: number, frames: number, rate: number): number;
+
 /**
  * Convert a Notator `MidiMixerEvent` (`P_FLAG`/`P_LEVEL`) into exact 3-byte hardware Pitch Bend (`N:0x115f0`).
  */
@@ -862,6 +868,8 @@ export interface InitOutput {
     readonly delayTicksToTenthsMs: (a: number, b: number, c: number) => number;
     readonly export_midi_wasm: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly formatTimecode: (a: number, b: number, c: number) => [number, number];
+    readonly ltcPcm: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
+    readonly ltcSamples: (a: number, b: number, c: number) => number;
     readonly midiMixerToPitchBend: (a: any, b: number, c: number) => [number, number, number];
     readonly parseGdosFont: (a: number, b: number) => [number, number, number];
     readonly parseTimecode: (a: number, b: number, c: number) => number;
@@ -880,6 +888,7 @@ export interface InitOutput {
     readonly sondocument_arrangeEntries: (a: number) => [number, number, number];
     readonly sondocument_arrangeTransposeDisabledMask: (a: number, b: number) => number;
     readonly sondocument_changeMeter: (a: number, b: number, c: number, d: number) => number;
+    readonly sondocument_clearLtc: (a: number) => void;
     readonly sondocument_clearMtc: (a: number) => void;
     readonly sondocument_copyPattern: (a: number, b: number, c: number, d: number, e: number) => number;
     readonly sondocument_copyTrack321: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number];
@@ -962,6 +971,7 @@ export interface InitOutput {
     readonly sondocument_processData: (a: number, b: number, c: number, d: any) => [number, number, number];
     readonly sondocument_processNoteAttributes: (a: number, b: number, c: number, d: any) => [number, number, number];
     readonly sondocument_quantizeTrack: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
+    readonly sondocument_readLtcEdges: (a: number, b: number, c: number, d: number) => [number, number, number];
     readonly sondocument_readMtc: (a: number, b: number, c: number, d: number) => [number, number, number];
     readonly sondocument_reassembleSysexStreams: (a: number, b: number, c: number) => [number, number, number];
     readonly sondocument_recordCancel: (a: number) => void;

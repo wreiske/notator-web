@@ -308,11 +308,16 @@ impl Reference {
     }
 
     pub fn locate(&self, p: Position) -> Option<Window> {
-        if p.fps != self.fps {
+        self.locate_span(p, 2)
+    }
+
+    /// Quarter-frame groups span two frames. LTC labels span one.
+    pub fn locate_span(&self, p: Position, step: u8) -> Option<Window> {
+        if p.fps != self.fps || step == 0 {
             return None;
         }
         let sf = p.frame.checked_mul(SUBFRAMES)?;
-        let next_sf = sf.saturating_add(2 * SUBFRAMES).min(self.end());
+        let next_sf = sf.saturating_add(u32::from(step) * SUBFRAMES).min(self.end());
         // A reference can start between two full MTC readings. Reserve
         // the first attack at its authored offset instead of skipping it.
         let from = if p.direction == 1 && sf < self.start() && next_sf > self.start() {

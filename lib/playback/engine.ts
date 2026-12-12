@@ -641,10 +641,10 @@ export class PlaybackEngine {
       if (window && window.tick >= 0 && Number.isFinite(window.tick)) this.seekSongTick(window.tick);
       return;
     }
-    const point = {frame, fpsCode, window, timestamp};
+    const point = {frame, fpsCode, window, timestamp, step:packet.step ?? 2};
     const adjacent = (p?: TimecodeRun) => p && fpsCode === p.fpsCode &&
       timestamp >= p.timestamp && timestamp - p.timestamp < 180 &&
-      p.frame + 2 === frame && p.window.through === window.tick;
+      p.step === point.step && p.frame + p.step === frame && p.window.through === window.tick;
     // Stop holds until a new locate, interruption or discontinuity.
     if (adjacent(this.ignoredTimecode)) {
       this.ignoredTimecode = point;

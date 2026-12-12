@@ -261,8 +261,8 @@ test("a pre-roll crossing the reference start keeps the first attack at its subf
 // Optional corpus check. Use the archived 25-fps one-hour reference with a
 // 94 BPM guide and a different song tempo. No wall clock or hardware needed.
 const source = process.env.SON_321_PAL_REF;
-test(
-  "follow every message and outgoing clock in the 801-point reference",
+for (const input of ["MTC", "LTC"]) test(
+  "follow every message and outgoing clock in the 801-point reference via " + input,
   { skip: !source },
   async (t) => {
     const doc = await openSonDocument(require("node:fs").readFileSync(source));
@@ -297,14 +297,37 @@ test(
     engine.setMidiOutput(sink, (p) => (p === 0 ? sink : spare));
     engine.setMidiClockEnabled(true);
     engine.setLocateChaseProvider((a, b, c) => doc.locateChase(a, b, c, false));
-    for (let i = 0; i < 4000; i++) {
-      const at = i * 0.08;
-      pump(at);
-      for (const m of stream(hour + i * 2 - 2)) {
-        const r = doc.readMtc(m, at * 1000);
-        if (r) await engine.onTimecode(r, at * 1000);
+    if (input === "MTC") {
+      for (let i = 0; i < 4000; i++) {
+        const at = i * 0.08;
+        pump(at);
+        for (const m of stream(hour + i * 2 - 2)) {
+          const r = doc.readMtc(m, at * 1000);
+          if (r) await engine.onTimecode(r, at * 1000);
+        }
+        if (engine.getState() === "stopped" && i > 0) break;
       }
-      if (engine.getState() === "stopped" && i > 0) break;
+    } else {
+      const sr = 48000;
+      let high = false;
+      for (let i = 0; i < 320; i++) {
+        const pcm = doc.ltcPcm(1, hour - 5, sr, i * sr, sr);
+        const edges = [];
+        for (let j = 0; j < pcm.length; j++) {
+          if (high ? pcm[j] < -550 : pcm[j] > 550) {
+            high = !high;
+            edges.push(i * sr + j);
+          }
+        }
+        for (const packet of doc.readLtcEdges(Uint32Array.from(edges), sr)) {
+          const at = packet.edge / sr - 0.2;
+          if (at < 0) continue;
+          pump(at);
+          await engine.onTimecode(packet, at * 1000);
+          if (engine.getState() === "stopped") break;
+        }
+        if (engine.getState() === "stopped") break;
+      }
     }
     assert.equal(engine.getState(), "stopped");
     recv.sort((a, b) => a.time - b.time);

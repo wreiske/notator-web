@@ -5,6 +5,7 @@
 //! `toBytes()`. Patterns are addressed by number (0-99), tracks 0-15.
 
 use crate::image::*;
+use crate::ltc;
 use crate::options;
 use crate::record;
 use crate::rmg;
@@ -145,6 +146,7 @@ pub struct SonDocument {
     /// Tempo Interpreter / Tap Tempo runtime state (`N:0x10d4a`).
     tap_state: Option<tempo::TempoInterpreterState>,
     mtc: timecode::Reader,
+    ltc: ltc::Reader,
 }
 
 #[wasm_bindgen(js_name = formatTimecode)]
@@ -155,6 +157,30 @@ pub fn format_timecode(code:u8, sf:u32, precise:bool) -> String {
 #[wasm_bindgen(js_name = parseTimecode)]
 pub fn parse_timecode(code: u8, label: &str) -> i32 {
     timecode::parse(options::SmpteFps::from_code(code), label).map_or(-1, |v| v as i32)
+}
+
+#[wasm_bindgen(js_name = ltcSamples)]
+pub fn ltc_samples(code: u8, frames: u32, rate: u32) -> f64 {
+    ltc::sample_count(options::SmpteFps::from_code(code), frames, rate) as f64
+}
+
+#[wasm_bindgen(js_name = ltcPcm)]
+pub fn ltc_pcm(code: u8, first: u32, rate: u32, offset: u32, count: u32) -> Result<Vec<i16>, JsError> {
+    ltc::stripe(options::SmpteFps::from_code(code), first, rate, offset, count)
+        .ok_or_else(|| err("Invalid sample rate or block size for LTC"))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Reading {
+    fps_code: u8,
+    frame: u32,
+    direction: i8,
+    step: u8,
+    edge: Option<u32>,
+    speed: f64,
+    window: Option<timecode::Window>,
+    issue: Option<&'static str>,
 }
 
 fn err(msg: &str) -> JsError {
@@ -213,6 +239,7 @@ impl SonDocument {
             step_input: None,
             tap_state: None,
             mtc: timecode::Reader::default(),
+            ltc: ltc::Reader::default(),
         })
     }
 
@@ -228,6 +255,7 @@ impl SonDocument {
             step_input: None,
             tap_state: None,
             mtc: timecode::Reader::default(),
+            ltc: ltc::Reader::default(),
         }
     }
 
@@ -2109,27 +2137,45 @@ impl SonDocument {
     /// matches the incoming standard. Full Frame and reverse are locates.
     #[wasm_bindgen(js_name = readMtc)]
     pub fn read_mtc(&mut self, bytes: &[u8], timestamp_ms: f64) -> Result<JsValue, JsError> {
-        #[derive(Serialize)]
-        #[serde(rename_all = "camelCase")]
-        struct Reading {
-            fps_code: u8,
-            frame: u32,
-            direction: i8,
-            window: Option<timecode::Window>,
-            issue: Option<&'static str>,
-        }
         let Some(p) = self.mtc.feed(bytes, timestamp_ms) else {
             return Ok(JsValue::NULL);
         };
+        to_js(&self.timecode_reading(p, None, 1.))
+    }
+
+    #[wasm_bindgen(js_name = clearLtc)]
+    pub fn clear_ltc(&mut self) { self.ltc.clear(); }
+
+    #[wasm_bindgen(js_name = readLtcEdges)]
+    pub fn read_ltc_edges(&mut self, edges: &[u32], rate: u32) -> Result<JsValue, JsError> {
+        let fps = self.song().reference.as_ref().map(|r| r.fps)
+            .unwrap_or_else(|| options::SmpteFps::from_image(&self.image));
+        let mut packets = Vec::new();
+        for &edge in edges {
+            if let Some(r) = self.ltc.edge(fps, rate, edge) {
+                packets.push(self.timecode_reading(r.position, Some(r.edge), r.speed));
+            }
+        }
+        to_js(&packets)
+    }
+
+    fn timecode_reading(&mut self, p: timecode::Position, edge: Option<u32>, speed: f64) -> Reading {
+        let step = if edge.is_some() { 1 } else { 2 };
         let reference = self.song().reference.as_ref();
-        let window = reference.and_then(|r| r.locate(p));
+        let mut window = reference.and_then(|r| r.locate_span(p, step));
+        if let Some(w) = window.as_mut() {
+            w.bpm *= speed;
+            w.delay /= speed;
+            w.seconds /= speed;
+            w.end_phase /= speed;
+        }
         let issue = match reference {
             None => Some("reference"),
             Some(r) if r.fps != p.fps => Some("rate"),
             Some(_) if window.is_none() => Some("range"),
             _ => None,
         };
-        to_js(&Reading { fps_code: p.fps as u8, frame:p.frame, direction:p.direction, window, issue })
+        Reading { fps_code: p.fps as u8, frame:p.frame, direction:p.direction, step, edge, speed, window, issue }
     }
 
     #[wasm_bindgen(js_name = hasTimecode)]

@@ -792,11 +792,20 @@ export interface TimecodeWindow {
 }
 
 export interface TimecodeReading {
+  step?: 1 | 2;
+  edge?: number;
+  speed?: number;
   fpsCode: number;
   frame: number;
   direction: -1 | 0 | 1;
   window?: TimecodeWindow | null;
   issue?: "reference" | "rate" | "range" | null;
+}
+
+export interface LtcReading extends TimecodeReading {
+  step: 1;
+  edge: number;
+  speed: number;
 }
 
 export interface RefTrackHeader {
