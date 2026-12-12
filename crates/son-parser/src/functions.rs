@@ -15,6 +15,7 @@ pub mod events;
 pub mod lines;
 pub mod locators;
 pub mod process;
+mod resort;
 
 /// The engine's sort after a function (trap 0x1e, `NOTATOR.PRG` 0x1551c).
 /// Unlike the quantize path it always runs. Each event moves towards the
@@ -31,6 +32,14 @@ pub(crate) fn resort_with_pitch_order(t: &mut TrackBlock, high_first: bool) {
 
 pub(crate) fn resort_tracking(t: &mut TrackBlock, high_first: bool, ids: &mut [usize]) {
     debug_assert!(ids.is_empty() || ids.len() == t.events.len());
+    if t.events.len() >= 256 {
+        resort::large(&mut t.events, high_first, ids);
+    } else {
+        insertion_sort(t, high_first, ids);
+    }
+}
+
+fn insertion_sort(t: &mut TrackBlock, high_first: bool, ids: &mut [usize]) {
     let off = |e: &Event| e.status() == 8 || (e.status() == 9 && e.lead[4] & 0xFE == 0);
     let ev = &mut t.events;
     for i in 1..ev.len() {
