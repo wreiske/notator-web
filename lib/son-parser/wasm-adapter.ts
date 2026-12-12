@@ -410,6 +410,8 @@ export interface SonDocument extends PlaySource {
   ): void;
   /** Already in the recording track's coordinates. Make every take undoable. */
   recordInPattern(cycle: boolean, left: number, release: number, transpose: number): void;
+  recordTempo(viewTick: number, bpm: number): boolean;
+  recordMute(viewTick: number, slot: number, muted: boolean): boolean;
   recordIngestMidi(
     inputPort: number,
     viewTick: number,
@@ -481,6 +483,8 @@ export interface SonDocument extends PlaySource {
     endViewTick: number,
     op: TempoTransformOp,
   ): number;
+  tapStepConfig(index: number): TempoInterpreterConfig;
+  acceptsTempoTap(port: number, status: number, key: number, velocity: number): boolean;
   tempoInterpreter(): TempoInterpreterConfig | null;
   setTempoInterpreter(cfg: TempoInterpreterConfig): boolean;
   tapTempo(
@@ -955,6 +959,8 @@ function wrapDoc(doc: InstanceType<WasmModule["SonDocument"]>, mod: WasmModule):
       doc.recordStart(mode, pattern, track, channelize, arrangeTranspose),
     recordInPattern: (cycle, left, release, transpose) =>
       doc.recordInPattern(cycle, left, release, transpose),
+    recordTempo: (tick, bpm) => doc.recordTempo(tick, bpm),
+    recordMute: (tick, slot, muted) => doc.recordMute(tick, slot, muted),
     recordIngestMidi: (inputPort, viewTick, bytes) =>
       thruResult(
         doc.recordIngestMidi(
@@ -1066,11 +1072,17 @@ function wrapDoc(doc: InstanceType<WasmModule["SonDocument"]>, mod: WasmModule):
       doc.smpteToTick(smpteSubframes, snapToFrame),
     transformTempoEvents: (pattern, track, startViewTick, endViewTick, op) =>
       doc.transformTempoEvents(pattern, track, startViewTick, endViewTick, op),
+    tapStepConfig: index => doc.tapStepConfig(index) as TempoInterpreterConfig,
+    acceptsTempoTap: (port,status,key,velocity) => doc.acceptsTempoTap(port,status,key,velocity),
     tempoInterpreter: () =>
       doc.tempoInterpreter() as TempoInterpreterConfig | null,
     setTempoInterpreter: (cfg) => doc.setTempoInterpreter(cfg),
-    tapTempo: (timestampMs, curViewTick, playing) =>
-      doc.tapTempo(timestampMs, curViewTick, playing) as TapTempoResult,
+    tapTempo: (timestampMs, curViewTick, playing) => {
+      const result = doc.tapTempo(timestampMs, curViewTick, playing) as TapTempoResult;
+      if (result.snappedTick != null) result.snappedTick = (result.snappedTick - 7680) / scale;
+      if (result.commandTick != null) result.commandTick = (result.commandTick - 7680) / scale;
+      return result;
+    },
     tapTempoReset: () => doc.tapTempoReset(),
 
     // Loop 9

@@ -43,11 +43,10 @@ export function recordingBackend(host: Host): RecordingBackend {
         host.error("Select an editable source track before recording.");
         return false;
       }
-      const take = mode !== "tempo" && !source ? "fresh" : mode;
-      const slot =
-        take === "tempo"
-          ? 5
-          : (source?.slot ?? 16 + target.pattern * 16 + track);
+      // The screen recorder writes P_USER 1 to the selected track.
+      // Slot 5 holds .REF SMPTE anchors and must remain untouched.
+      const take = !source ? "fresh" : mode === "tempo" ? "overdub" : mode;
+      const slot = source?.slot ?? 16 + target.pattern * 16 + track;
       doc.recordStart(take, target.pattern, track, false, window.transpose);
       doc.recordInPattern(
         window.cycle,
@@ -55,7 +54,7 @@ export function recordingBackend(host: Host): RecordingBackend {
         window.release,
         window.transpose,
       );
-      doc.recordCycleReplace(!!window.replace);
+      doc.recordCycleReplace(mode !== "tempo" && !!window.replace);
       owner = doc;
       clip = undefined;
       if (
@@ -88,6 +87,8 @@ export function recordingBackend(host: Host): RecordingBackend {
       }
       return { slot };
     },
+    tempo: (tick, bpm) => current()?.recordTempo(tick, bpm) ?? false,
+    mute: (tick, slot, muted) => current()?.recordMute(tick, slot, muted) ?? false,
     ingestMidi: (viewTick, bytes, port = 0) =>
       current()?.recordIngestMidi(port, viewTick, bytes).thru,
     punchIn(viewTick) {

@@ -94,7 +94,11 @@ export type EndingMode = "auto" | "untilStop" | "finite";
 const WINDOW_TICKS = 1536;
 const windowStart = (tick: number) => Math.max(0, Math.floor(tick / WINDOW_TICKS)) * WINDOW_TICKS;
 
-export type SyncMode = "internal" | "midiClock";
+export type SyncMode = "internal" | "midiClock" | "tap";
+
+export function songSyncMode(value?: number): SyncMode {
+  return value === 255 ? "tap" : value === 1 ? "midiClock" : "internal";
+}
 export type RecordMode = "overdub" | "fresh" | "tempo";
 
 /** Rust Slot-1 Real-Time Recording backend (`crates/son-parser/src/record.rs`). */
@@ -123,6 +127,8 @@ export interface RecordingBackend {
     patternIndex: number,
     window: RecordingWindow,
   ) => boolean | void | { slot: number };
+  tempo?: (viewTick: number, bpm: number) => boolean;
+  mute?: (viewTick: number, slot: number, muted: boolean) => boolean;
   ingestMidi: (viewTick: number, bytes: number[], inputPort?: number) => ThruOutput[] | void;
   punchIn: (viewTick: number) => void;
   punchOut: (viewTick: number) => void;
@@ -177,6 +183,8 @@ interface Span {
   tracks: ScheduledTrack[];
   transition: "start" | "row" | "loop" | "cycle" | "tempo" | "window";
   windowEnd?: number;
+  /** Approach the new tap phase without re-sending the lookahead queue. */
+  glide?: { target: number; until: number };
   time: number;
   origin: number;
   scale: number;
@@ -191,6 +199,10 @@ export class PlaybackEngine {
   // Tempo
   private baseSongTempo: number = 120;
   private tempo: number = 120;
+  private tapAnchor?: {
+    time: number; origin: number; scale: number; row: number;
+    pending: boolean; until: number; early?: number;
+  };
 
   // Output
   private synth: SynthFallback = new SynthFallback();
@@ -246,7 +258,7 @@ export class PlaybackEngine {
   // a switch that was still in the lookahead queue.
   private clockSwitches: { time: number; enabled: boolean }[] = [];
   private clockAt(time: number) {
-    if (this.syncMode !== "internal") return false;
+    if (this.syncMode === "midiClock") return false;
     for (let i = this.clockSwitches.length - 1; i >= 0; i--) {
       if (this.clockSwitches[i].time <= time) return this.clockSwitches[i].enabled;
     }
@@ -260,6 +272,13 @@ export class PlaybackEngine {
   }
   private midiClockTransport: MidiClockTransport | null = null;
   private syncMode: SyncMode = "internal";
+  private tapRunning = false;
+
+  /** Manual Start temporarily uses internal sync until Stop. */
+  acceptsMidiTaps(): boolean {
+    return this.syncMode === "tap" && this.editorLength === null &&
+      (this.state !== "playing" || this.tapRunning);
+  }
   private readonly midiPulses = new MidiPulseClock();
   private external: ExternalRun | null = null;
   private externalResume = false;
@@ -452,6 +471,7 @@ export class PlaybackEngine {
     if (this.syncMode === mode) return;
     if (this.external) this.pause();
     this.syncMode = mode;
+    this.tapRunning = false;
     this.externalResume = false;
     this.midiPulses.clear();
     this.reportClock();
@@ -471,7 +491,7 @@ export class PlaybackEngine {
 
   private reportClock() {
     const state: ClockState =
-      this.syncMode === "internal" ? "internal" :
+      this.syncMode !== "midiClock" ? "internal" :
       !this.external ? (this.state === "playing" ? "local" : "ready") :
       this.external.waiting ? "waiting" : "locked";
     if (this.clockState !== state) {
@@ -1251,37 +1271,76 @@ export class PlaybackEngine {
     return entry?.chains.find(c => c.pattern === entry.patternIndex)?.transpose ?? 0;
   }
 
-  private takeTick(timestampMs?: number): number {
-    const take = this.take;
-    if (!take) return this.getPatternTick();
+  /** Sample the input point from the event clock, including delayed callbacks. */
+  private inputTime(timestampMs?: number) {
+    const lag = timestampMs != null && Number.isFinite(timestampMs)
+      ? Math.max(0, performance.now() - timestampMs) / 1000 : 0;
+    return this.now() - lag;
+  }
+
+  /** The incoming note and command use the ST clock immediately. Output
+   * already sent to Web MIDI or Web Audio cannot be cancelled per note. */
+  adjustTap(timestampMs: number, bpm: number, snappedTick?: number | null) {
+    if (this.external || this.editorLength != null || !this.song) return;
+    const tick = this.inputSongTick(timestampMs);
+    const time = this.inputTime(timestampMs);
+    this.setTempo(bpm);
+    if (this.state !== "playing" || this.countIn || !this.spans.length) return;
+    const scale = this.getTempoScale();
+    const position = snappedTick ?? tick;
+    const row = this.spans[0].row;
+    this.tapAnchor = {
+      time, origin: time - this.clock.seconds(position) / scale,
+      scale, row, pending: true, until: Infinity, early: position > tick ? tick : undefined,
+    };
+  }
+
+  inputSongTick(timestampMs?: number): number {
     let songTick = this.getSongTick();
     const spans = this.spans;
     if (this.state === "playing" && spans.length) {
       // MIDIEvent.timeStamp and performance.now() share a clock. Use
       // event receipt time even if the main thread was busy rendering.
-      const lag = timestampMs != null && Number.isFinite(timestampMs)
-        ? Math.max(0, performance.now() - timestampMs) / 1000 : 0;
-      const time = this.now() - lag;
+      const time = this.inputTime(timestampMs);
       let span = spans[0];
       for (let i = 1; i < spans.length && spans[i].time <= time + 1e-9; i++) {
         span = spans[i];
         this.advanceRecording(span);
       }
       const scale = this.song?.fileTickScale || 1;
-      songTick = span.pulse ? span.base + this.tickAt(span, time)
-        : Math.floor(this.clock.tick((time - span.origin) * span.scale) * scale + 1e-7) / scale;
-      // Do not back-date an out-of-order packet to before Punch In.
-      if (take.auto) songTick = Math.min(this.rightLocator, songTick);
-      songTick = Math.max(take.songStart, songTick);
+      const anchor = this.tapAnchor;
+      if (anchor && time >= anchor.time && time < anchor.until && span.row === anchor.row) {
+        songTick = anchor.early != null && time - anchor.time < 1e-5
+          ? anchor.early : Math.floor(this.clock.tick((time - anchor.origin) * anchor.scale) * scale + 1e-7) / scale;
+      } else if (span.pulse || span.glide) {
+        songTick = span.base + this.tickAt(span, time);
+      } else {
+        songTick = Math.floor(this.clock.tick((time - span.origin) * span.scale) * scale + 1e-7) / scale;
+      }
     }
-    return songTick + take.offset;
+    return songTick;
+  }
+
+  private takeTick(timestampMs?: number): number {
+    const tick = this.inputSongTick(timestampMs);
+    const take = this.take;
+    if (!take) return this.getPatternTick();
+    return Math.max(take.songStart, take.auto ? Math.min(this.rightLocator, tick) : tick) + take.offset;
+  }
+
+  recordTempo(bpm: number, songTick = this.inputSongTick()): boolean {
+    const take = this.take;
+    if (!take || !this.backendSessionOpen || !this.recordingBackend?.tempo ||
+        (take.auto && songTick >= this.rightLocator)) return false;
+    const tick = Math.max(take.songStart, songTick) + take.offset;
+    return this.recordingBackend.tempo(tick, bpm);
   }
 
   /** Returns true when the recorder also took ownership of monitoring. */
   recordIncomingMidi(bytes: number[], inputPort = 0, timestampMs?: number, monitor = false): boolean {
     if (bytes.length === 0 || !this.song || this.editorLength !== null) return false;
     if (!this.recordingNow && this.isRecordingActive()) this.syncRecordingState();
-    if (!this.recordingNow || !this.take) return false;
+    if (!this.recordingNow || !this.take || this.take.mode === "tempo") return false;
     const tick = this.takeTick(timestampMs);
     if (this.take.auto && tick - this.take.offset >= this.rightLocator) return false;
     if (this.recordingBackend && this.backendSessionOpen) {
@@ -1310,7 +1369,7 @@ export class PlaybackEngine {
     velocity: number,
     channel: number = 0,
   ): void {
-    if (!this.isRecordingActive()) return;
+    if (!this.isRecordingActive() || this.take?.mode === "tempo") return;
     const tick = this.takeTick();
     const key = note & 0x7f;
     const vel = Math.max(1, Math.min(127, velocity));
@@ -1333,6 +1392,7 @@ export class PlaybackEngine {
 
   /** Feed an incoming MIDI Note Off, including zero-velocity Note On. */
   recordIncomingNoteOff(note: number, channel = 0, release = 0, viaNoteOn = false): void {
+    if (this.take?.mode === "tempo") return;
     const key = note & 0x7f;
     const velocity = viaNoteOn ? 0 : release & 127;
     const tick = this.takeTick();
@@ -1359,7 +1419,7 @@ export class PlaybackEngine {
     if (this.backendSessionOpen) return;
     const mode = this.punchActive ? "punch" : this.dropActive ? "overdub" : this.recordMode;
     const auto = mode === "punch" && this.autodropEnabled && !this.dropActive;
-    const offset = mode === "tempo" ? 0 : this.currentLeadPatternOffset - this.currentEntryTickPosition;
+    const offset = this.currentLeadPatternOffset - this.currentEntryTickPosition;
     const songStart = auto ? this.leftLocator : this.countIn?.first ?? this.getSongTick();
     const take: ActiveTake = { pattern: this.currentPatternIndex, offset, songStart, mode, auto };
     this.take = take;
@@ -1551,6 +1611,11 @@ export class PlaybackEngine {
       // Immediately silence any sounding notes on the newly muted track
       this.silenceMutedTracks();
     }
+    if (this.take && this.take.mode !== "tempo" && this.backendSessionOpen) {
+      const tick = this.takeTick();
+      if (!this.take.auto || tick - this.take.offset < this.rightLocator)
+        this.recordingBackend?.mute?.(tick, slot, this.mutedTracks.has(slot));
+    }
   }
 
   /** Toggle solo for the track in file slot `slot` */
@@ -1599,7 +1664,7 @@ export class PlaybackEngine {
    * Notator `START` (Numpad `0`):
    * Always starts playback from Left Locator (when Cycle is ON) or Bar 1 / tick 0.
    */
-  async start(): Promise<void> {
+  async start(fromTap = false): Promise<void> {
     if (!this.song) return;
     if (this.external || this.state === "playing") this.pause();
     this.externalResume = false;
@@ -1627,6 +1692,7 @@ export class PlaybackEngine {
       this.applyLocateChase(clamped);
     }
 
+    this.tapRunning = fromTap;
     this.state = "playing";
     if (this.midiClockEnabled && this.midiClockTransport) {
       // A song may begin with its first row at a later bar. The ST
@@ -1641,7 +1707,7 @@ export class PlaybackEngine {
       }
     }
     this.callbacks.onStateChange?.("playing");
-    this.beginScheduling(this.pausePosition, this.recordArmed && this.countInTicks > 0);
+    this.beginScheduling(this.pausePosition, !fromTap && this.recordArmed && this.countInTicks > 0);
   }
 
   /**
@@ -1729,6 +1795,7 @@ export class PlaybackEngine {
     this.launchId++;
     this.external = null;
     this.externalResume = false;
+    this.tapRunning = false;
     const wasPlaying = this.state === "playing";
     const wasRecording = this.recordingNow;
     const heldTick = wasPlaying ? this.getCurrentTick() : this.pausePosition;
@@ -1900,6 +1967,10 @@ export class PlaybackEngine {
   private timeAt(span: Span, tick: number): number {
     if (span.pulse) return span.time + (tick - span.pulse.from) * span.pulse.secondsPerTick;
     const time = span.origin + this.clock.seconds(span.base + tick) / span.scale;
+    if (span.glide && time < span.glide.until) {
+      const { target, until } = span.glide;
+      return span.time + (time - target) * (until - span.time) / (until - target);
+    }
     return span.transition === "cycle" ? Math.max(span.time, time) : time;
   }
 
@@ -1918,6 +1989,10 @@ export class PlaybackEngine {
       return Math.min(through, Math.floor(position * scale + 1e-7) / scale);
     }
     if (this.countIn && span === this.spans[0] && time < span.time) return this.countIn.start - span.base;
+    if (span.glide && time < span.glide.until) {
+      const { target, until } = span.glide;
+      time = target + (time - span.time) * (until - target) / (until - span.time);
+    }
     const ticks = this.clock.tick((time - span.origin) * span.scale);
     return Math.max(this.rowStart(span.row), Math.floor((ticks - span.base) * scale + 1e-7) / scale);
   }
@@ -2154,7 +2229,7 @@ export class PlaybackEngine {
     // scheduling in the past or replay the skipped region.
     const time = Math.max(span.time, this.timeAt(span, end));
     const timing = cycle ? this.classicTiming : null;
-    if (timing && this.syncMode === "internal" && this.clockAt(time)) {
+    if (timing && this.syncMode !== "midiClock" && this.clockAt(time)) {
       // N:174fe. The two pulses in the pre-roll go out before SPP.
       const ts = this.midiTime(time);
       this.midiClockTransport?.sendRealtime(0xf8, ts);
@@ -2347,7 +2422,8 @@ export class PlaybackEngine {
       let tail = this.spans[this.spans.length - 1];
       if (this.countIn && tail.time > horizon) break;
       const { end, loopTo, cycle } = this.boundary(tail);
-      if (!tail.pulse && tail.scale !== this.getTempoScale() && tail.nextTick < end) {
+      const tap = this.tapAnchor;
+      if (!tail.pulse && (tail.scale !== this.getTempoScale() || tap?.pending) && tail.nextTick < end) {
         // Already queued events cannot be retimed. Apply live changes at the
         // first unscheduled tick, preserving phase without dropping voices.
         tail = this.makeSpan(
@@ -2357,6 +2433,17 @@ export class PlaybackEngine {
           tail.tracks,
           "tempo",
         );
+        if (tap?.pending) {
+          tap.pending = false;
+          const target = tap.origin + this.clock.seconds(tail.base + tail.nextTick) / tail.scale;
+          const delta = target - tail.time;
+          // Never drag phase through a wrap, locate or another pattern.
+          if (tap.row === tail.row && Math.abs(delta) < 0.45) {
+            tail.origin = tap.origin;
+            tap.until = Math.max(tail.time, target) + Math.max(0.06, Math.abs(delta));
+            tail.glide = { target, until: tap.until };
+          } else this.tapAnchor = undefined;
+        }
         this.spans.push(tail);
       }
       const until = Math.min(end, tail.pulse?.through ?? this.tickAt(tail, horizon));
@@ -2438,7 +2525,7 @@ export class PlaybackEngine {
     // The ST sends a due F8 before processing events at that tick,
     // including the pulse at an explicit terminal P_PATT 0.
     const clocksThrough = (limit: number) => {
-      if (!this.midiClockTransport || this.syncMode !== "internal") return;
+      if (!this.midiClockTransport || this.syncMode === "midiClock") return;
       for (; pulse <= Math.min(limit, lastPulse); pulse += 8) {
         const when = this.timeAt(span, pulse - span.base);
         if (when >= now - 0.01 && this.clockAt(when))
@@ -2674,12 +2761,12 @@ export class PlaybackEngine {
       const message = event.message;
       const time = whenSecs === undefined ? undefined : this.midiTime(whenSecs);
       if (message.kind === "clockSwitch") {
-        if (this.syncMode === "internal")
+        if (this.syncMode !== "midiClock")
           this.clockSwitches.push({ time: whenSecs ?? this.now(), enabled: message.enabled });
       } else if (message.kind === "midiByte") {
         // Only complete real-time messages. Do not issue arbitrary
         // status/data fragments or device resets via Web MIDI.
-        if (this.syncMode === "internal" && [0xf8, 0xfa, 0xfb, 0xfc].includes(message.value))
+        if (this.syncMode !== "midiClock" && [0xf8, 0xfa, 0xfb, 0xfc].includes(message.value))
           this.resolveOutput(port)?.send([message.value], time);
       } else if (message.kind === "mixer") {
         this.devices.mixer(message.event, this.source, this.resolveOutput(0), time);
@@ -2815,6 +2902,7 @@ export class PlaybackEngine {
   }
 
   private stopScheduler(): void {
+    this.tapAnchor = undefined;
     this.cancelCountIn();
     if (this.clockSwitches.length) {
       const now = this.now();

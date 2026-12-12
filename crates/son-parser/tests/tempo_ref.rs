@@ -226,10 +226,11 @@ fn copy_track_tempo_smooth_transform_and_tap_interpreter() {
     assert!(!tap.on_tap(&cfg, 1300, TICK_ORIGIN, 10_000, false).start_playback); // 1 left
     let go = tap.on_tap(&cfg, 1400, TICK_ORIGIN, 10_000, false);
     assert!(go.start_playback);
-    assert_eq!(go.bpm100, Some(12_000));
-    // Playing tap 5 ticks early (within window=18) -> speeds up by `5 << 2 = 20` centi-BPM (`120.20 BPM`)!
+    assert_eq!(go.bpm100, Some(12_004)); // D0=1 on the final pre-tap.
+    // Playing tap 5 ticks early (within window=18) -> speeds up by `5 << 2 = 20` centi-BPM (`120.24 BPM`)!
     let adj = tap.on_tap(&cfg, 1500, TICK_ORIGIN + 192 - 5, 12_000, false);
-    assert_eq!(adj.bpm100, Some(12_020));
+    assert_eq!(adj.bpm100, Some(12_024));
+    assert_eq!(adj.command_tick, Some(TICK_ORIGIN + 197));
 }
 
 #[test]
@@ -306,5 +307,5 @@ fn loop8_judge_regression_cases() {
     assert!(!tap1.on_tap(&cfg, 1000, TICK_ORIGIN, 12_000, false).start_playback);
     let go30 = tap1.on_tap(&cfg, 1400, TICK_ORIGIN, 12_000, false);
     assert!(go30.start_playback);
-    assert_eq!(go30.bpm100, Some(3000));
+    assert_eq!(go30.bpm100, Some(3002));
 }

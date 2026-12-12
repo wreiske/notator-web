@@ -142,7 +142,7 @@ interface TransportBarProps {
   onOpenMidiOptions?: (tab?: "thru" | "flags" | "transpose" | "meaning") => void;
   onOpenGrooveDesign?: (tab?: "user" | "adaptive" | "quantize" | "preset") => void;
   onOpenMidiMixer?: () => void;
-  syncMode?: "internal" | "midiClock";
+  syncMode?: "internal" | "midiClock" | "tap";
   clockState?: ClockState;
   onToggleSyncMode?: () => void;
   // Flags
@@ -290,11 +290,12 @@ export function TransportBar({
   onTrackFunction,
 }: TransportBarProps) {
   const followingClock = clockState === "locked" || clockState === "waiting";
-  const clockLabel = syncMode === "internal" ? "intern"
+  const clockLabel = syncMode === "tap" ? "TAP SYNC" : syncMode === "internal" ? "intern"
     : clockState === "locked" ? "LOCKED"
     : clockState === "waiting" ? "WAITING"
     : clockState === "local" ? "LOCAL" : "MIDI CLK";
-  const clockHelp = syncMode === "internal" ? "Switch to external MIDI Clock"
+  const clockHelp = syncMode === "tap" ? "Following MIDI taps. Click for internal clock."
+    : syncMode === "internal" ? "Switch to external MIDI Clock"
     : clockState === "locked" ? "Following MIDI Clock on ST In. Click for internal clock."
     : clockState === "waiting" ? "Clock stopped. Waiting for more pulses on ST In."
     : clockState === "local" ? "Playing locally until the next external Start or Continue."
@@ -589,6 +590,11 @@ export function TransportBar({
                 : "   Sync: External MIDI Clock",
             onClick: onToggleSyncMode,
             disabled: !hasSong || !onToggleSyncMode,
+          },
+          {
+            label: syncMode === "tap" ? "✓ Tap Sync…" : "Tap Sync…",
+            onClick: () => onOpenTempoSync?.("tap"),
+            disabled: !hasSong || !onOpenTempoSync,
           },
           {
             label: "MIDI Options, Thru & Chase…",
@@ -1015,10 +1021,10 @@ export function TransportBar({
             type="button"
             disabled={!hasSong || !onToggleSyncMode}
             onClick={onToggleSyncMode}
-            aria-pressed={syncMode === "midiClock"}
+            aria-pressed={syncMode !== "internal"}
             aria-label={clockHelp}
             className={`notator-lcd w-[70px] shrink-0 rounded px-1.5 py-0.5 text-[10px] font-bold transition-colors ${
-              syncMode === "midiClock"
+              syncMode !== "internal"
                 ? "border-notator-amber text-notator-amber"
                 : "text-notator-text-dim hover:text-notator-text"
             }`}

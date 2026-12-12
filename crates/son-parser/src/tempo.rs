@@ -212,8 +212,12 @@ pub enum TempoTransformOp {
 #[cfg_attr(feature = "wasm", derive(Serialize, Deserialize))]
 #[cfg_attr(feature = "wasm", serde(rename_all = "camelCase"))]
 pub struct TempoInterpreterConfig {
-    /// `+0x05` bit 7 (`N:0x1a02b`, default `0x9F`, word `+0x04..+0x05` mask `0x0080`).
+    /// N:17dac/17fca accepts positive Note On statuses from 0x90
+    /// through the unsigned byte at N:1a02b. The transport must also
+    /// be in Tap Sync (signed 0x325 = -1, C:439b2).
     pub active: bool,
+    #[cfg_attr(feature = "wasm", serde(default))]
+    pub midi_input_last_channel: u8,
     /// `+0x06` bit 7 (`N:0x1a02c`, free-sync / window disabled).
     pub window_disabled: bool,
     /// `+0x07` (`N:0x1a02d`, `0..=255`).
@@ -245,9 +249,11 @@ pub struct TempoInterpreterConfig {
     pub smooth_no_snap: bool,
     /// `+0x1C` low nibble (`0x90 | ch`).
     pub midi_trigger_channel: u8,
-    /// `+0x1D` (`1..=126`).
+    /// N:18d00 generates a synthetic 8-tick Note On with this key
+    /// and velocity. These two bytes are independent, not a range.
+    #[cfg_attr(feature = "wasm", serde(rename = "midiNote", alias = "midiMinNote"))]
     pub midi_min_note: u8,
-    /// `+0x1E` (`1..=127`).
+    #[cfg_attr(feature = "wasm", serde(rename = "midiVelocity", alias = "midiMaxNote"))]
     pub midi_max_note: u8,
     #[cfg_attr(feature = "wasm", serde(skip))]
     pub raw: [u8; 32],
@@ -265,9 +271,15 @@ impl Default for TempoInterpreterConfig {
 }
 
 impl TempoInterpreterConfig {
+    pub fn accepts_tap(&self, status: u8, velocity: u8) -> bool {
+        self.active && (0x90..=(0x90 | (self.midi_input_last_channel & 15))).contains(&status)
+            && (1..=127).contains(&velocity)
+    }
+
     pub fn from_raw(raw: [u8; 32]) -> Self {
         Self {
-            active: raw[0x05] & 0x80 != 0,
+            active: raw[0x05] >= 0x90,
+            midi_input_last_channel: if raw[0x05] > 0x9f { 15 } else { raw[0x05] & 15 },
             window_disabled: raw[0x06] & 0x80 != 0,
             window_ticks: raw[0x07],
             tap_step_ticks: u16::from_be_bytes([raw[0x08], raw[0x09]]),
@@ -291,7 +303,10 @@ impl TempoInterpreterConfig {
 
     pub fn to_raw(&self) -> [u8; 32] {
         let mut r = self.raw;
-        r[0x05] = (r[0x05] & !0x80) | ((self.active as u8) << 7);
+        let old = Self::from_raw(self.raw);
+        if old.active != self.active || old.midi_input_last_channel != self.midi_input_last_channel {
+            r[0x05] = (if self.active { 0x90 } else { r[0x05] & 0x70 }) | (self.midi_input_last_channel & 15);
+        }
         r[0x06] = (r[0x06] & !0x80) | ((self.window_disabled as u8) << 7);
         r[0x07] = self.window_ticks;
         r[0x08..0x0A].copy_from_slice(&self.tap_step_ticks.to_be_bytes());
@@ -1203,6 +1218,9 @@ pub struct TapResult {
     pub bpm100: Option<u16>,
     /// Snapped playhead raw tick (if `!cfg.smooth_no_snap` and snap occurred).
     pub snapped_tick: Option<u32>,
+    /// Raw song position for P_USER 1. An early tap does not take
+    /// effect until the timer reaches the next grid boundary.
+    pub command_tick: Option<u32>,
     /// Remaining pre-taps before start (`0` when running or armed immediately).
     pub pre_taps_remaining: u16,
 }
@@ -1260,6 +1278,7 @@ impl TempoInterpreterState {
                     start_playback: true,
                     bpm100: None,
                     snapped_tick: None,
+                    command_tick: Some(cur_tick),
                     pre_taps_remaining: 0,
                 };
             }
@@ -1272,6 +1291,7 @@ impl TempoInterpreterState {
                     start_playback: false,
                     bpm100: None,
                     snapped_tick: None,
+                    command_tick: None,
                     pre_taps_remaining: self.pre_taps_remaining,
                 };
             }
@@ -1287,6 +1307,7 @@ impl TempoInterpreterState {
                         start_playback: false,
                         bpm100: None,
                         snapped_tick: None,
+                        command_tick: None,
                         pre_taps_remaining: self.pre_taps_remaining,
                     };
                 }
@@ -1295,6 +1316,7 @@ impl TempoInterpreterState {
                     start_playback: false,
                     bpm100: None,
                     snapped_tick: None,
+                    command_tick: None,
                     pre_taps_remaining: self.pre_taps_remaining,
                 };
             }
@@ -1305,6 +1327,7 @@ impl TempoInterpreterState {
                     start_playback: false,
                     bpm100: None,
                     snapped_tick: None,
+                    command_tick: None,
                     pre_taps_remaining: 0,
                 };
             }
@@ -1319,10 +1342,15 @@ impl TempoInterpreterState {
                     start_playback: false,
                     bpm100: None,
                     snapped_tick: None,
+                    command_tick: None,
                     pre_taps_remaining: 0,
                 };
             }
-            self.live_bpm100 = bpm100 as u16;
+            // The final pre-tap leaves D0.w = 1. After calculating the
+            // quotient N:10e76 branches into N:10f36, applying a single
+            // tick of early correction before recording the first tempo.
+            let kick = (1u16 << cfg.response_shift.min(8)).min(cfg.max_step_bpm100.min(999));
+            self.live_bpm100 = (bpm100 as u16 + kick).min(BPM100_MAX);
             self.playing = true;
             self.prev_tap_tick = cur_tick;
             self.expected_tap_tick = cur_tick.saturating_add(tap_step);
@@ -1330,6 +1358,7 @@ impl TempoInterpreterState {
                 start_playback: true,
                 bpm100: Some(self.live_bpm100),
                 snapped_tick: None,
+                command_tick: Some(cur_tick),
                 pre_taps_remaining: 0,
             };
         }
@@ -1337,12 +1366,17 @@ impl TempoInterpreterState {
         // 2. Playing state (`N:0x10e82..0x10fa4` & `N:0x15ad2..0x15ae2`):
         // Advance grid boundaries `(prev_tap_tick, expected_tap_tick)` across missed beats
         // without destroying grid alignment!
+        if cur_tick < self.prev_tap_tick {
+            // A seek or cycle can cross a previous tap point backwards.
+            self.prev_tap_tick = TICK_ORIGIN.min(cur_tick);
+            self.expected_tap_tick = self.prev_tap_tick.saturating_add(tap_step);
+        }
         if self.expected_tap_tick <= self.prev_tap_tick {
             self.expected_tap_tick = self.prev_tap_tick.saturating_add(tap_step);
         }
-        while cur_tick >= self.expected_tap_tick {
-            self.prev_tap_tick = self.expected_tap_tick;
-            self.expected_tap_tick = self.expected_tap_tick.saturating_add(tap_step);
+        if cur_tick >= self.expected_tap_tick {
+            self.prev_tap_tick = cur_tick - (cur_tick - self.expected_tap_tick) % tap_step;
+            self.expected_tap_tick = self.prev_tap_tick.saturating_add(tap_step);
         }
 
         // `N:0x10f42`: fallback to `song_bpm100` ONLY when `live_bpm100 == 0`
@@ -1369,6 +1403,7 @@ impl TempoInterpreterState {
                 start_playback: false,
                 bpm100: Some(next_bpm),
                 snapped_tick: Some(snap_to),
+                command_tick: Some(snap_to),
                 pre_taps_remaining: 0,
             };
         }
@@ -1386,6 +1421,7 @@ impl TempoInterpreterState {
                 start_playback: false,
                 bpm100: Some(next_bpm),
                 snapped_tick: snapped,
+                command_tick: Some(snapped.unwrap_or(cur_tick)),
                 pre_taps_remaining: 0,
             };
         }
@@ -1403,6 +1439,9 @@ impl TempoInterpreterState {
                 start_playback: false,
                 bpm100: Some(next_bpm),
                 snapped_tick: snapped,
+                // N:15a80..15ac6 consumes the pending advance. Smooth
+                // mode advances just one interrupt instead of the full gap.
+                command_tick: Some(snap_to.saturating_add(if cfg.smooth_no_snap { 1 } else { early_rem })),
                 pre_taps_remaining: 0,
             };
         }
@@ -1412,6 +1451,7 @@ impl TempoInterpreterState {
             start_playback: false,
             bpm100: None,
             snapped_tick: None,
+            command_tick: None,
             pre_taps_remaining: 0,
         }
     }

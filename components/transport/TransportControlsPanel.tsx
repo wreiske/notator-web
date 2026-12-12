@@ -394,7 +394,7 @@ export function TransportControlsPanel({
           {cycleEnabled && recordingActive && recordMode !== "tempo" && onDeleteLayer &&
             <CycleLayers state={recordingLayers} onDelete={onDeleteLayer} />}
           <p className="text-[10px] leading-snug text-notator-text-dim">
-            {recordMode === "tempo" ? "Tempo track" : "MIDI or keys A–K"} · Stop or Drop saves the take.
+            {recordMode === "tempo" ? "Tempo only on this track" : "MIDI or keys A–K"} · Stop or Drop saves the take.
           </p>
         </div>
       )}

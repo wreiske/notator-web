@@ -8,6 +8,11 @@ export class SonDocument {
     free(): void;
     [Symbol.dispose](): void;
     /**
+     * The hardware input filter precedes the interrupt-level tap detector.
+     * MIDI remote commands are interpreted later, in the main loop.
+     */
+    acceptsTempoTap(input_port: number, status: number, key: number, velocity: number): boolean;
+    /**
      * Read all 8 Adaptive Groove sets (`Slot 7 +0x2868`), or `null` if Slot 7 is absent.
      */
     adaptiveGrooveSets(): any;
@@ -420,6 +425,7 @@ export class SonDocument {
      * This query runs on input and must not allocate a new object per byte.
      */
     recordLayerState(): number;
+    recordMute(view_tick: number, target_slot: number, muted: boolean): boolean;
     /**
      * Notify active recording session of target-track playback notes (`N:0x19ffc`) for punch-in clipping.
      */
@@ -445,6 +451,7 @@ export class SonDocument {
      * Transport start tick in view ticks with optional Count-In (`C:0x17ad4`).
      */
     recordStartTick(use_count_in: boolean, arrange_mode: boolean, current_view_tick: number): number;
+    recordTempo(view_tick: number, bpm: number): boolean;
     /**
      * Read Slot 5 Reference Track (`{ header, events }`), or `null` if unallocated.
      */
@@ -693,6 +700,11 @@ export class SonDocument {
      */
     swapTracks(src_pattern: number, src_track: number, dst_pattern: number, dst_track: number): boolean;
     /**
+     * Compute the Atari dialog's three dependent parameters together.
+     * The finest step is one file tick, even in 1536 mode.
+     */
+    tapStepConfig(index: number): any;
+    /**
      * Process one live Tap Tempo tap (`N:0x10d4a..0x10fa4`). `timestampMs` is monotonic ms.
      */
     tapTempo(timestamp_ms: number, cur_view_tick: number, playing: boolean): any;
@@ -841,6 +853,7 @@ export interface InitOutput {
     readonly parseGdosFont: (a: number, b: number) => [number, number, number];
     readonly parse_son_wasm: (a: number, b: number) => [number, number, number];
     readonly rolandChecksum: (a: number, b: number) => number;
+    readonly sondocument_acceptsTempoTap: (a: number, b: number, c: number, d: number, e: number) => number;
     readonly sondocument_adaptiveGrooveSets: (a: number) => [number, number, number];
     readonly sondocument_addMidiMixerEvent: (a: number, b: number, c: number, d: number, e: any) => [number, number, number];
     readonly sondocument_addSymbol: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => [number, number, number];
@@ -942,12 +955,14 @@ export interface InitOutput {
     readonly sondocument_recordInPattern: (a: number, b: number, c: number, d: number, e: number) => [number, number];
     readonly sondocument_recordIngestMidi: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
     readonly sondocument_recordLayerState: (a: number) => number;
+    readonly sondocument_recordMute: (a: number, b: number, c: number, d: number) => number;
     readonly sondocument_recordNotePlayback: (a: number, b: number, c: number, d: number) => void;
     readonly sondocument_recordPreview: (a: number, b: number, c: number) => [number, number, number];
     readonly sondocument_recordPunchIn: (a: number, b: number) => [number, number, number];
     readonly sondocument_recordPunchOut: (a: number, b: number) => [number, number, number];
     readonly sondocument_recordStart: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number];
     readonly sondocument_recordStartTick: (a: number, b: number, c: number, d: number) => number;
+    readonly sondocument_recordTempo: (a: number, b: number, c: number) => number;
     readonly sondocument_refTrack: (a: number) => [number, number, number];
     readonly sondocument_renamePattern: (a: number, b: number, c: number, d: number) => number;
     readonly sondocument_renameTrack: (a: number, b: number, c: number, d: number, e: number) => [number, number];
@@ -1008,6 +1023,7 @@ export interface InitOutput {
     readonly sondocument_stepInputMidi: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number];
     readonly sondocument_stepInputState: (a: number) => [number, number, number];
     readonly sondocument_swapTracks: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
+    readonly sondocument_tapStepConfig: (a: number, b: number) => [number, number, number];
     readonly sondocument_tapTempo: (a: number, b: number, c: number, d: number) => [number, number, number];
     readonly sondocument_tapTempoReset: (a: number) => void;
     readonly sondocument_tempo: (a: number) => number;

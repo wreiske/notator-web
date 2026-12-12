@@ -90,6 +90,7 @@ import type {
 import type { ClockState } from "@/lib/playback/midi-clock";
 import {
   PlaybackEngine,
+  songSyncMode,
   type PlaybackState,
   type EndingMode,
   type RecordMode,
@@ -100,6 +101,8 @@ import { ArrangementEditor } from "@/components/tracks/ArrangementEditor";
 import { SongSettingsDialog } from "@/components/tracks/SongSettingsDialog";
 import { TrackParamsEditor } from "@/components/tracks/TrackParamsEditor";
 import { recordingBackend } from "@/lib/playback/recording";
+import { tempoTap } from "@/lib/midi/tempo-tap";
+import type { MidiInputMessage } from "@/lib/midi/midi-manager";
 import { keyRemote, type RemoteCommand } from "@/lib/midi/key-remote";
 import { downloadMidi } from "@/lib/midi/midi-file-export";
 import { useAuth } from "@/lib/auth/AuthContext";
@@ -232,7 +235,7 @@ function PlayerContent() {
   const [recordMode, setRecordMode] = useState<RecordMode>("overdub");
   const [countInBars, setCountInBars] = useState(0);
   const [countInBeatsRemaining, setCountInBeatsRemaining] = useState(0);
-  const syncMode: SyncMode = songFlags?.displaySyncMode === 1 ? "midiClock" : "internal";
+  const syncMode: SyncMode = songSyncMode(songFlags?.displaySyncMode);
   const [clockState, setClockState] = useState<ClockState>("internal");
   const [masterTempo, setMasterTempo] = useState(120);
   const [stepInputActive, setStepInputActive] = useState(false);
@@ -386,7 +389,8 @@ function PlayerContent() {
     setRawArrangeEntries(doc.arrangeEntries());
     const flags = doc.songFlags();
     setSongFlags(flags);
-    engineRef.current?.setSyncMode(flags.displaySyncMode === 1 ? "midiClock" : "internal");
+    songFlagsRef.current = flags;
+    engineRef.current?.setSyncMode(songSyncMode(flags.displaySyncMode));
     setSmpteFps(doc.smpteFps());
     const np = doc.notepad();
     setHasNotepad(
@@ -443,7 +447,10 @@ function PlayerContent() {
       onDeviceNotice: showNotice,
       onStateChange: (state: PlaybackState) => {
         setPlaybackState(state);
-        if (state !== "playing") display.clear();
+        if (state !== "playing") {
+          display.clear();
+          docRef.current?.tapTempoReset();
+        }
       },
       onPositionChange: display.position,
       onTrackEvent: display.pulse,
@@ -993,6 +1000,7 @@ function PlayerContent() {
     });
   }, []);
   const handleStop = useCallback(() => {
+    docRef.current?.tapTempoReset();
     engineRef.current?.stop(false);
     cloudRef.current?.transport("stop");
   }, []);
@@ -1018,11 +1026,35 @@ function PlayerContent() {
     if (state === "locked" || state === "waiting") return;
     const clamped = Math.max(25, Math.min(250, bpm));
     setTempo(clamped);
+    const engine = engineRef.current;
+    if (engine?.isRecordingActive()) {
+      engine.recordTempo(clamped);
+      engine.setTempo(clamped);
+      return;
+    }
     if (docRef.current) {
       docRef.current.setTempo(clamped);
       captureEdit();
     }
     engineRef.current?.setTempo(clamped);
+  }, [captureEdit]);
+
+  const handleTempoTap = useCallback((message?: MidiInputMessage, remote = false) => {
+    const doc = docRef.current;
+    const engine = engineRef.current;
+    if (!doc || !engine) return;
+    return tempoTap(doc, engine, {
+      current: () => docRef.current,
+      tempo(bpm, save) {
+        setTempo(bpm);
+        if (save && !message) {
+          doc.setTempo(bpm);
+          captureEdit();
+        }
+      },
+      started: () => cloudRef.current?.transport("play"),
+      error: setError,
+    }, message, remote);
   }, [captureEdit]);
 
   const handleToggleArrangeMode = useCallback(() => {
@@ -1136,6 +1168,7 @@ function PlayerContent() {
     const doc = docRef.current;
     if (!doc) return;
     const external = syncMode === "internal";
+    doc.tapTempoReset();
     doc.setSongFlags({ ...doc.songFlags(), displaySyncMode: external ? 1 : 0 });
     syncDocMeta(doc);
     captureEdit();
@@ -1482,6 +1515,11 @@ function PlayerContent() {
           engine.setRecordMode("fresh");
           setRecordMode("fresh");
           engine.setRecordArmed(true);
+          if (engine.getSyncMode() !== "internal") {
+            docRef.current?.tapTempoReset();
+            void engine.initSynth();
+            return;
+          }
           return handleStart();
         case "Punch": return handleTogglePunch();
         case "Continue": return handleCont();
@@ -1504,7 +1542,15 @@ function PlayerContent() {
       if (engine?.receiveDeviceReply(msg.data, msg.port ?? 0, msg.timestamp)) return true;
       const flags = songFlagsRef.current;
       const doc = docRef.current;
-      return !!(engine && doc && flags && keyRemote(doc, flags, msg, runRemote));
+      if (!engine || !doc || !flags) return false;
+      let command: RemoteCommand | undefined;
+      const consumed = keyRemote(doc, flags, msg, action => { command = action; });
+      if (!editor && !stepInputActiveRef.current && engine.getSyncMode() === "tap" &&
+          (msg.data[0] >> 4) === 9 && msg.data[2] > 0 && (!consumed || command === "Stop")) {
+        handleTempoTap(msg, consumed);
+      }
+      if (command) runRemote(command);
+      return consumed;
     });
     const handleMidiIn = (...args: unknown[]) => {
       const msg = args[0] as import("@/lib/midi/midi-manager").MidiInputMessage;
@@ -1588,7 +1634,7 @@ function PlayerContent() {
       detach();
     };
   }, [refreshFromDocument, handleToggleCycle, handleCont, handleStart, handleStop, handleStepBars,
-    handleTogglePunch, handleDrop, editor]);
+    handleTogglePunch, handleDrop, handleTempoTap, editor]);
 
   // ─── Pattern & Arrangement Actions ──────────────────────────────────
 
@@ -3936,8 +3982,7 @@ function PlayerContent() {
           isPlaying={playbackState === "playing"}
           initialTab={tempoSyncDialog}
           onDocumentMutated={() => refreshFromDocument(activePatternIndex)}
-          onTempoLiveChange={handleTempoChange}
-          onStartPlayback={handleStart}
+          onTap={() => handleTempoTap()}
           onClose={() => setTempoSyncDialog(null)}
         />
       )}

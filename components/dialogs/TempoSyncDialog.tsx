@@ -5,6 +5,7 @@ import type {
   RefTrackData,
   SongData,
   TempoInterpreterConfig,
+  TapTempoResult,
   TempoTransformOp,
 } from "@/lib/son-parser/types";
 import type { SonDocument } from "@/lib/son-parser/wasm-adapter";
@@ -26,8 +27,7 @@ interface TempoSyncDialogProps {
   isPlaying: boolean;
   initialTab?: TempoSyncTab;
   onDocumentMutated: () => void;
-  onTempoLiveChange?: (bpm: number) => void;
-  onStartPlayback?: () => void;
+  onTap: () => TapTempoResult | undefined;
   onClose: () => void;
 }
 
@@ -53,26 +53,8 @@ function formatSmpte(subframes: number, fpsCode: number): string {
   return `${p(hh)}:${p(mm)}:${p(ss)}:${p(ff)}.${p(sf)}`;
 }
 
-const DEFAULT_INTERP: TempoInterpreterConfig = {
-  active: true,
-  windowDisabled: false,
-  windowTicks: 96,
-  tapStepTicks: 192,
-  tapStepIndex: 2,
-  responseShift: 1,
-  maxStepBpm100: 1500,
-  tapClickSound: true,
-  adjustClickSound: false,
-  ctrlFlag: false,
-  audioTriggerAlways: false,
-  preTapCount: 4,
-  debounceTicks: 24,
-  recordTempo: false,
-  smoothNoSnap: false,
-  midiTriggerChannel: 0,
-  midiMinNote: 0,
-  midiMaxNote: 127,
-};
+const STEPS = ["1/4","1/4 triplet","1/8","1/8 triplet","1/16","1/16 triplet",
+  "1/32","1/32 triplet","1/64","1/64 triplet","One tick"];
 
 export function TempoSyncDialog({
   open,
@@ -87,8 +69,7 @@ export function TempoSyncDialog({
   isPlaying,
   initialTab = "ref",
   onDocumentMutated,
-  onTempoLiveChange,
-  onStartPlayback,
+  onTap,
   onClose,
 }: TempoSyncDialogProps) {
   const [tab, setTab] = useState<TempoSyncTab>(initialTab);
@@ -129,7 +110,9 @@ export function TempoSyncDialog({
   const [constBpm, setConstBpm] = useState(song.tempo || 120);
 
   // Tap Tempo / Interpreter state
-  const [interp, setInterp] = useState<TempoInterpreterConfig>(DEFAULT_INTERP);
+  const [interp, setInterp] = useState<TempoInterpreterConfig>(() => doc.tapStepConfig(0));
+  const [tapSync, setTapSync] = useState(false);
+  const [canSaveTap, setCanSaveTap] = useState(false);
   const [lastTapBpm, setLastTapBpm] = useState<number | null>(null);
   const [preTapsRemaining, setPreTapsRemaining] = useState<number>(0);
   const [tapCount, setTapCount] = useState(0);
@@ -140,11 +123,10 @@ export function TempoSyncDialog({
     } catch {
       setRefData(null);
     }
-    try {
-      setInterp(doc.tempoInterpreter() ?? DEFAULT_INTERP);
-    } catch {
-      setInterp(DEFAULT_INTERP);
-    }
+    const stored = doc.tempoInterpreter();
+    setTapSync(doc.songFlags().displaySyncMode === 255);
+    setCanSaveTap(!!stored);
+    setInterp(stored?.tapStepTicks ? stored : doc.tapStepConfig(0));
   };
 
   useEffect(() => {
@@ -270,22 +252,20 @@ export function TempoSyncDialog({
 
   const handleTap = () => {
     try {
-      const res = doc.tapTempo(performance.now(), currentTick, isPlaying);
+      const res = onTap();
+      if (!res) return setStatus("Switch to the internal clock before tapping.");
       setTapCount((c) => c + 1);
       setPreTapsRemaining(res.preTapsRemaining ?? 0);
       if (typeof res.bpm100 === "number" && Number.isFinite(res.bpm100)) {
         const bpm = res.bpm100 / 100;
         setLastTapBpm(bpm);
-        onTempoLiveChange?.(bpm);
-        setStatus(`Measured ${bpm.toFixed(2)} BPM (Notator N:0x10d4a).`);
+        setStatus(`Measured ${bpm.toFixed(2)} BPM.`);
       } else if ((res.preTapsRemaining ?? 0) > 0) {
         setStatus(
           `Pre-tap countdown: ${res.preTapsRemaining} more tap${res.preTapsRemaining === 1 ? "" : "s"} to lock tempo.`,
         );
       }
-      if (res.startPlayback) {
-        onStartPlayback?.();
-      }
+      if (res.startPlayback && res.bpm100 == null) setStatus("Playback started.");
     } catch (err) {
       setStatus(`Tap failed: ${err instanceof Error ? err.message : String(err)}`);
     }
@@ -296,7 +276,7 @@ export function TempoSyncDialog({
       open={open}
       onClose={onClose}
       title="Sync Reference, Tempo Transform & Tap Tempo"
-      subtitle="Slot 5 (.REF) · C:0x3d0a6 · N:0x10d4a"
+      subtitle="Reference track · Tempo changes · Tap Sync"
       widthClass="w-[660px]"
       id="tempo-sync-dialog"
       footer={
@@ -831,23 +811,32 @@ export function TempoSyncDialog({
 
             <div className="rounded border border-notator-border/70 bg-notator-surface/40 p-2.5 space-y-2">
               <div className="text-[10px] font-bold uppercase tracking-wider text-notator-text-dim">
-                Tempo Interpreter Parameters (Slot 7 +0x1258)
+                Tempo Interpreter
               </div>
+              <label className="flex items-center gap-2 text-[12px] font-medium">
+                <input type="checkbox" checked={tapSync}
+                  onChange={event => setTapSync(event.target.checked)} />
+                Use Tap Sync for this song
+              </label>
+              <p className="text-[11px] leading-relaxed text-notator-text-dim">
+                {tapSync && interp.active
+                  ? `MIDI notes on ${interp.midiInputLastChannel ? "channels 1–" : "channel "}${interp.midiInputLastChannel+1} set the pulse. ${interp.preTapCount ? "After "+interp.preTapCount+" pre-taps, the next tap starts playback." : "The first tap starts playback."}`
+                  : "The Tap button works without MIDI. Enable Tap Sync and MIDI input to follow a keyboard."}
+                {" "}Save changes before testing. Trigger settings are stored for Atari audio input.
+              </p>
               <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                 <label className="flex flex-col gap-0.5 text-[9px] text-notator-text-dim">
-                  Tap Step (ticks)
+                  Tap step
                   <select
-                    value={interp.tapStepTicks}
-                    onChange={(e) =>
-                      setInterp({ ...interp, tapStepTicks: Number(e.target.value) })
-                    }
+                    value={interp.tapStepIndex}
+                    onChange={(e) => {
+                      const {tapStepTicks,tapStepIndex,windowTicks,debounceTicks} =
+                        doc.tapStepConfig(Number(e.target.value));
+                      setInterp({ ...interp, tapStepTicks, tapStepIndex, windowTicks, debounceTicks });
+                    }}
                     className="rounded border border-notator-border bg-notator-bg px-1.5 py-1 text-[10px] text-notator-text"
                   >
-                    <option value={768}>1/1 (768)</option>
-                    <option value={384}>1/2 (384)</option>
-                    <option value={192}>1/4 (192)</option>
-                    <option value={96}>1/8 (96)</option>
-                    <option value={48}>1/16 (48)</option>
+                    {STEPS.map((name,i) => <option key={name} value={i}>{name}</option>)}
                   </select>
                 </label>
                 <label className="flex flex-col gap-0.5 text-[9px] text-notator-text-dim">
@@ -856,6 +845,7 @@ export function TempoSyncDialog({
                     type="number"
                     min={0}
                     max={16}
+                    required
                     value={interp.preTapCount}
                     onChange={(e) =>
                       setInterp({ ...interp, preTapCount: Number(e.target.value) })
@@ -867,8 +857,8 @@ export function TempoSyncDialog({
                   Window (ticks)
                   <input
                     type="number"
-                    min={1}
-                    max={768}
+                    min={0}
+                    max={255}
                     value={interp.windowTicks}
                     onChange={(e) =>
                       setInterp({ ...interp, windowTicks: Number(e.target.value) })
@@ -880,24 +870,25 @@ export function TempoSyncDialog({
                   Max Step (BPM)
                   <input
                     type="number"
-                    min={1}
-                    max={100}
-                    value={Math.round(interp.maxStepBpm100 / 100)}
+                    min={0}
+                    max={9.99}
+                    step={0.01}
+                    value={interp.maxStepBpm100 / 100}
                     onChange={(e) =>
                       setInterp({
                         ...interp,
-                        maxStepBpm100: Number(e.target.value) * 100,
+                        maxStepBpm100: Math.round(Number(e.target.value) * 100),
                       })
                     }
                     className="rounded border border-notator-border bg-notator-bg px-1.5 py-1 text-[10px] tabular-nums"
                   />
                 </label>
                 <label className="flex flex-col gap-0.5 text-[9px] text-notator-text-dim">
-                  Smoothing (0–4)
+                  Response (0–8)
                   <input
                     type="number"
                     min={0}
-                    max={4}
+                    max={8}
                     value={interp.responseShift}
                     onChange={(e) =>
                       setInterp({ ...interp, responseShift: Number(e.target.value) })
@@ -906,43 +897,51 @@ export function TempoSyncDialog({
                   />
                 </label>
                 <label className="flex flex-col gap-0.5 text-[9px] text-notator-text-dim">
-                  MIDI Trigger Ch
+                  MIDI In through
+                  <select value={interp.midiInputLastChannel}
+                    onChange={e => setInterp({...interp,midiInputLastChannel:Number(e.target.value)})}
+                    className="rounded border border-notator-border bg-notator-bg px-1.5 py-1 text-[10px] text-notator-text">
+                    {Array.from({length:16},(_,i)=><option key={i} value={i}>Channel {i+1}</option>)}
+                  </select>
+                </label>
+                <label className="flex flex-col gap-0.5 text-[9px] text-notator-text-dim">
+                  Trigger channel
                   <input
                     type="number"
-                    min={0}
+                    min={1}
                     max={16}
-                    value={interp.midiTriggerChannel}
+                    value={interp.midiTriggerChannel+1}
                     onChange={(e) =>
                       setInterp({
                         ...interp,
-                        midiTriggerChannel: Number(e.target.value),
+                        midiTriggerChannel: Number(e.target.value) - 1,
                       })
                     }
                     className="rounded border border-notator-border bg-notator-bg px-1.5 py-1 text-[10px] tabular-nums"
                   />
                 </label>
                 <label className="flex flex-col gap-0.5 text-[9px] text-notator-text-dim">
-                  Min MIDI Note
+                  Trigger note
                   <input
                     type="number"
-                    min={0}
-                    max={127}
-                    value={interp.midiMinNote}
+                    min={1}
+                    max={126}
+                    value={interp.midiNote}
                     onChange={(e) =>
-                      setInterp({ ...interp, midiMinNote: Number(e.target.value) })
+                      setInterp({ ...interp, midiNote: Number(e.target.value) })
                     }
                     className="rounded border border-notator-border bg-notator-bg px-1.5 py-1 text-[10px] tabular-nums"
                   />
                 </label>
                 <label className="flex flex-col gap-0.5 text-[9px] text-notator-text-dim">
-                  Max MIDI Note
+                  Trigger velocity
                   <input
                     type="number"
-                    min={0}
+                    min={1}
                     max={127}
-                    value={interp.midiMaxNote}
+                    value={interp.midiVelocity}
                     onChange={(e) =>
-                      setInterp({ ...interp, midiMaxNote: Number(e.target.value) })
+                      setInterp({ ...interp, midiVelocity: Number(e.target.value) })
                     }
                     className="rounded border border-notator-border bg-notator-bg px-1.5 py-1 text-[10px] tabular-nums"
                   />
@@ -951,10 +950,11 @@ export function TempoSyncDialog({
               <div className="flex flex-wrap gap-3 text-[10px]">
                 {(
                   [
-                    ["active", "Active"],
+                    ["active", "MIDI input"],
                     ["recordTempo", "Record Tempo"],
                     ["smoothNoSnap", "Smooth (No Snap)"],
-                    ["tapClickSound", "Tap Click"],
+                    ["tapClickSound", "Tap click"],
+                    ["adjustClickSound", "Adjustment click"],
                     ["windowDisabled", "Window Off"],
                   ] as const
                 ).map(([key, label]) => (
@@ -972,14 +972,28 @@ export function TempoSyncDialog({
               </div>
               <button
                 type="button"
-                onClick={() => {
-                  doc.setTempoInterpreter(interp);
-                  onDocumentMutated();
-                  setStatus("Saved Tempo Interpreter configuration to Slot 7.");
+                disabled={!canSaveTap || isPlaying}
+                onClick={(e) => {
+                  const fields = e.currentTarget.parentElement?.querySelectorAll<HTMLInputElement>("input[type=number]");
+                  if (fields && Array.from(fields).some(field => !field.reportValidity()))
+                    return;
+                  try {
+                    if (!doc.setTempoInterpreter(interp)) return setStatus("No interpreter storage in this song.");
+                    const flags = doc.songFlags();
+                    if (tapSync !== (flags.displaySyncMode === 255))
+                      doc.setSongFlags({...flags,displaySyncMode:tapSync ? 255 : 0});
+                    onDocumentMutated();
+                    setTapCount(0);
+                    setPreTapsRemaining(0);
+                    setLastTapBpm(null);
+                    setStatus("Saved the interpreter settings in this song.");
+                  } catch (e) {
+                    setStatus(e instanceof Error ? e.message : "Could not save interpreter settings.");
+                  }
                 }}
                 className="notator-btn rounded border-notator-cyan/60 bg-notator-cyan/15 px-3 py-1 text-[10px] text-notator-cyan"
               >
-                Save Interpreter Config
+                {isPlaying ? "Stop to save settings" : canSaveTap ? "Save settings" : "No interpreter storage in this song"}
               </button>
             </div>
           </div>

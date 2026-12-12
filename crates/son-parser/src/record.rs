@@ -804,7 +804,7 @@ impl RecordSession {
                 control: ctrl,
             };
         };
-        if !self.punch_active {
+        if !self.punch_active || self.mode == RecordMode::TempoTrack {
             return ThruProcessResult {
                 recordable: false,
                 thru: thru_out,
@@ -840,6 +840,37 @@ impl RecordSession {
             thru: thru_out,
             control: ctrl,
         }
+    }
+
+    /// Screen recording (Notator SL manual 1.2.1, N:184ec..18574).
+    /// Tempo-only changes have a 0xC0 extension, no SMPTE anchor.
+    pub fn capture_tempo(&mut self, tick: u32, bpm_10000: u32) -> bool {
+        if !self.punch_active || !(250_000..=2_500_000).contains(&bpm_10000) {
+            return false;
+        }
+        let event = crate::tempo::encode_tempo_event(&crate::tempo::TempoEvent {
+            tick: tick.min(MAX_EVENT_TICK),
+            tempo_10000: bpm_10000,
+            smpte_subframes: None,
+            legacy_6byte: false,
+            quant: 0x10,
+        });
+        self.slot1_events.push(event);
+        true
+    }
+
+    /// Screen mutes are 1-based track numbers in the same 16-track bank.
+    pub fn capture_mute(&mut self, tick: u32, target: u16, muted: bool) -> bool {
+        if !self.punch_active || self.mode == RecordMode::TempoTrack || target < SLOT_FIRST_TRACK
+            || target >= SLOT_COUNT as u16 || self.target_slot / 16 != target / 16
+        {
+            return false;
+        }
+        self.slot1_events.push(Event::new(
+            7, if muted { 3 } else { 4 }, tick.min(MAX_EVENT_TICK),
+            (target % 16) as u8 + 1, 0, 0x10,
+        ));
+        true
     }
 
     /// Manual or Autodrop Punch-In (`N:0x145ca(1)`):

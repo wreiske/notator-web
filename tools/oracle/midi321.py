@@ -2,6 +2,7 @@
 """Capture MIDI or the score editor from 3.21. Never opens a host MIDI device."""
 import argparse
 import importlib.util
+import json
 import os
 from pathlib import Path
 import re
@@ -67,6 +68,31 @@ def export(trace, output, raw):
     output.write_text(''.join(rows))
 
 
+# 3.21, STE 4 MB, EmuTOS 1.3. Read timers at entry to each branch of
+# the tap handler. Emulated HZ_200 can miss interrupts under load.
+# Host time, VBL and HZ_200 cannot be substituted for one another.
+def tap_trace(init, root):
+    marker = root / 'timer.ini'
+    marker.write_text('m $4ba-$4be\nm $2013e-$20142\n')
+    for address in (0x10da6, 0x10e82):
+        runtime = address + 0x5f94
+        init.write(f'b pc = ${runtime:x} && VBL > {START_FRAME} :trace :file {marker} :noinit\n')
+
+
+def tap_inputs(log, target):
+    taps = []
+    playing = None
+    for line in log.read_bytes().splitlines():
+        if b'pc = $16d3a' in line or b'pc = $16e16' in line:
+            playing = b'16e16' in line
+        elif line.startswith(b'000004BA:'):
+            timer = int(b''.join(line.split()[1:5]), 16)
+        elif line.startswith(b'0002013E:'):
+            tick = int(b''.join(line.split()[1:5]), 16)
+            taps.append(dict(playing=playing, hz200=timer, fileTick=tick - 7680))
+    target.write_text(json.dumps(taps) + '\n')
+
+
 def instrument(hatari, work, options):
     """Use the adapter's isolated boot, with a private control socket and MIDI file."""
     with tempfile.TemporaryDirectory(dir='/tmp') as tmp:
@@ -87,6 +113,9 @@ def instrument(hatari, work, options):
             signals.append((START_FRAME + 240, 'keypress 25'))  # P opens Page Preview
         boot = Path(options[options.index('--parse')+1])
         with boot.open('a') as init:
+            taps = bool(os.getenv('ORACLE_TAPS'))
+            if taps:
+                tap_trace(init, root)
             for frame, _ in signals:
                 marker = root / f'{frame}.ini'
                 marker.write_text(f'screenshot {root}/{frame}.png\n')
@@ -97,7 +126,9 @@ def instrument(hatari, work, options):
             server.bind(endpoint)
             server.listen()
             server.settimeout(10)
-            process = subprocess.Popen(cmd)
+            log = root / 'debug'
+            with log.open('wb') as debug:
+                process = subprocess.Popen(cmd, stderr=debug if taps else None)
             try:
                 conn, _ = server.accept()
                 with conn:
@@ -119,6 +150,8 @@ def instrument(hatari, work, options):
                     process.kill()
                     process.wait()
         (work / 'start.png').write_bytes((root / f'{START_FRAME}.png').read_bytes())
+        if taps:
+            tap_inputs(log, work / 'taps.json')
         if stream:
             export_input(trace, work / 'input.txt', data)
         if not score:
@@ -136,7 +169,12 @@ def main():
     parser.add_argument('--save-result', action='store_true', help='Keep the emulator resave as result.SON in the new work folder')
     parser.add_argument('--preview', action='store_true', help='Capture Page Preview from the score editor')
     parser.add_argument('--input', type=Path, help='Send a raw MIDI stream to the emulated ST instead of pressing Start')
+    parser.add_argument('--taps', action='store_true', help='Capture ST timer values at the tap interpreter')
     args = parser.parse_args()
+    if args.taps:
+        os.environ['ORACLE_TAPS'] = '1'
+    else:
+        os.environ.pop('ORACLE_TAPS', None)
     if args.input:
         if args.score or args.preview or not args.input.is_file():
             parser.error('A MIDI input file can only be used in playback mode')

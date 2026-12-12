@@ -828,13 +828,15 @@ export interface TempoInterpreterConfig {
   recordTempo: boolean;
   smoothNoSnap: boolean;
   midiTriggerChannel: number;
-  midiMinNote: number;
-  midiMaxNote: number;
+  midiInputLastChannel: number;
+  midiNote: number;
+  midiVelocity: number;
 }
 
 export interface TapTempoResult {
   bpm100?: number | null;
   snappedTick?: number | null;
+  commandTick?: number | null;
   startPlayback: boolean;
   preTapsRemaining: number;
 }

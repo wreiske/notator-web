@@ -1726,6 +1726,20 @@ impl SonDocument {
         to_js(&res)
     }
 
+    #[wasm_bindgen(js_name = recordTempo)]
+    pub fn record_tempo(&mut self, view_tick: f64, bpm: f64) -> bool {
+        let tick = self.raw_time(view_tick);
+        self.rec_session.as_mut().is_some_and(|s| {
+            bpm.is_finite() && s.capture_tempo(tick, (bpm * 10000.).round() as u32)
+        })
+    }
+
+    #[wasm_bindgen(js_name = recordMute)]
+    pub fn record_mute(&mut self, view_tick: f64, target_slot: u16, muted: bool) -> bool {
+        let tick = self.raw_time(view_tick);
+        self.rec_session.as_mut().is_some_and(|s| s.capture_mute(tick, target_slot, muted))
+    }
+
     /// Notify active recording session of target-track playback notes (`N:0x19ffc`) for punch-in clipping.
     #[wasm_bindgen(js_name = recordNotePlayback)]
     pub fn record_note_playback(&mut self, is_on: bool, pitch: u8, ch: u8) {
@@ -2091,6 +2105,30 @@ impl SonDocument {
         }
     }
 
+    /// Compute the Atari dialog's three dependent parameters together.
+    /// The finest step is one file tick, even in 1536 mode.
+    #[wasm_bindgen(js_name = tapStepConfig)]
+    pub fn tap_step_config(&self, index: u8) -> Result<JsValue, JsError> {
+        let mut cfg = tempo::TempoInterpreterConfig::default();
+        cfg.apply_step_index(index, self.image.ticks_per_quarter() > 192);
+        to_js(&cfg)
+    }
+
+    /// The hardware input filter precedes the interrupt-level tap detector.
+    /// MIDI remote commands are interpreted later, in the main loop.
+    #[wasm_bindgen(js_name = acceptsTempoTap)]
+    pub fn accepts_tempo_tap(&self, input_port: u8, status: u8, key: u8, velocity: u8) -> bool {
+        if input_port > 2 || key > 127 ||
+            options::SongFlags::from_image(&self.image).display_sync_mode != 255
+        {
+            return false;
+        }
+        tempo::read_tempo_interpreter(&self.image).is_some_and(|cfg| {
+            cfg.tap_step_ticks > 0 && cfg.accepts_tap(status, velocity)
+        }) && !options::InputHandling::from_image(&self.image)
+            .is_some_and(|i| i.ports[input_port as usize].drops_midi(status, key))
+    }
+
     /// Write 32-byte Tempo Interpreter config to Slot 7 (`+0x1258`).
     #[wasm_bindgen(js_name = setTempoInterpreter)]
     pub fn set_tempo_interpreter(&mut self, cfg: JsValue) -> Result<bool, JsError> {
@@ -2100,6 +2138,7 @@ impl SonDocument {
         }
         let ok = tempo::write_tempo_interpreter(&mut self.image, &c);
         if ok {
+            self.tap_state = None;
             self.song = None;
         }
         Ok(ok)
@@ -2107,8 +2146,14 @@ impl SonDocument {
 
     /// Process one live Tap Tempo tap (`N:0x10d4a..0x10fa4`). `timestampMs` is monotonic ms.
     #[wasm_bindgen(js_name = tapTempo)]
-    pub fn tap_tempo(&mut self, timestamp_ms: f64, cur_view_tick: u32, playing: bool) -> Result<JsValue, JsError> {
-        let cfg = tempo::read_tempo_interpreter(&self.image).unwrap_or_default();
+    pub fn tap_tempo(&mut self, timestamp_ms: f64, cur_view_tick: f64, playing: bool) -> Result<JsValue, JsError> {
+        let cfg = tempo::read_tempo_interpreter(&self.image)
+            .filter(|c| c.tap_step_ticks != 0).unwrap_or_else(|| {
+                let mut c = tempo::TempoInterpreterConfig::default();
+                c.apply_step_index(0, self.image.ticks_per_quarter() > 192);
+                c
+            });
+        let cur_raw = self.raw_time(cur_view_tick);
         let hi_res = self.image.ticks_per_quarter() > 192;
         let song_bpm100 = (self.image.tempo_bpm() * 100.0).round() as u16;
         let st = self
@@ -2116,14 +2161,9 @@ impl SonDocument {
             .get_or_insert_with(|| tempo::TempoInterpreterState::new(song_bpm100));
         st.playing = playing;
         let hz_200 = (timestamp_ms.max(0.0) / 5.0).round() as u32;
-        let cur_raw = view::to_raw_position(&self.image, cur_view_tick);
         let res = st.on_tap(&cfg, hz_200, cur_raw, song_bpm100, hi_res);
-        if let Some(bpm100) = res.bpm100 {
-            if !playing && res.start_playback {
-                self.image.set_param_u32(options::P_TEMPO_PRECISE, (bpm100 as u32) * 100);
-                self.song = None;
-            }
-        }
+        // The caller decides whether to change the global tempo, write a
+        // P_USER command in the ongoing take or audition without saving.
         to_js(&res)
     }
 
