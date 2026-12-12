@@ -390,7 +390,7 @@ export function TrackParamsEditor({
             disabled={disabled}
             onClick={onDoQuantize}
             className="notator-btn rounded border-notator-border bg-notator-bg px-1 py-1 text-[9px] text-notator-text-muted hover:border-notator-cyan hover:text-notator-cyan disabled:opacity-40"
-            title="Normalize / Do Quantize — permanently bake track params into note events"
+            title="Do Quantize — preview a grid on the track or a range"
             id="btn-do-quantize"
           >
             DO QUANT

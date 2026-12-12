@@ -26,6 +26,11 @@ pub mod process;
 /// memories `f` are exchanged so that each stays with its position
 /// (`N:0x1569c`, `N:0x155bc`).
 pub(crate) fn resort_with_pitch_order(t: &mut TrackBlock, high_first: bool) {
+    resort_tracking(t, high_first, &mut []);
+}
+
+fn resort_tracking(t: &mut TrackBlock, high_first: bool, ids: &mut [usize]) {
+    debug_assert!(ids.is_empty() || ids.len() == t.events.len());
     let off = |e: &Event| e.status() == 8 || (e.status() == 9 && e.lead[4] & 0xFE == 0);
     let ev = &mut t.events;
     for i in 1..ev.len() {
@@ -45,6 +50,9 @@ pub(crate) fn resort_with_pitch_order(t: &mut TrackBlock, high_first: bool) {
                 break;
             }
             ev.swap(j - 1, j);
+            if !ids.is_empty() {
+                ids.swap(j - 1, j);
+            }
             let (e, p) = (&ev[j - 1], &ev[j]);
             if e.ext.is_empty()
                 && p.ext.is_empty()
@@ -458,14 +466,17 @@ pub(crate) fn mark_deleted(e: &mut Event) {
     e.lead[4] = 0;
 }
 
+fn is_deleted(e: &Event) -> bool {
+    e.lead[0] == 0x7F && e.lead[1] & 0xF0 == 0
+}
+
 /// Trap 0x22 (`N:0x1571c`): drop every lead record whose byte 0 is 0x7F and
 /// whose status nibble is 0 (the mark of [`mark_deleted`]), together with the
 /// extension records after it. Extension records before the first lead go
 /// too.
 pub(crate) fn compact(t: &mut TrackBlock) {
     t.leading_ext.clear();
-    t.events
-        .retain(|e| !(e.lead[0] == 0x7F && e.lead[1] & 0xF0 == 0));
+    t.events.retain(|e| !is_deleted(e));
 }
 
 /// Beat length in ticks for the song's signature denominator (`C:0x436ba`,

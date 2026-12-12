@@ -2,10 +2,10 @@
 //! (`C:0x19f0e`), and `Process Note Attributes` (`C:0x3afec` -> `C:0x3b092`)
 //! matching Notator SL 3.21.
 
-use crate::functions::{compact, mark_deleted, mark_name_occupied, resort, snapshot_undo};
+use crate::functions::{compact, mark_deleted, mark_name_occupied, resort_tracking, snapshot_undo};
 use crate::image::*;
 use crate::quantize::{
-    dequantize, groove_track_range, note_off_of, quantize_grid, set_position_from, set_quant,
+    dequantize, groove_track_range_tracking, note_off_of, quantize_grid, set_position_from, set_quant,
     QuantizeMode, F_NONE, P_CAPTURE_RANGE, P_CAPTURE_WEAK, QUANTIZE_OFF,
 };
 
@@ -282,7 +282,7 @@ pub struct ProcessSession {
 
 impl ProcessSession {
     pub fn run(&mut self, img: &mut SonImage, slot: u16, params: &ProcessDataParams) -> bool {
-        process_in_session(img, slot, params, &mut self.yamaha_channel)
+        process_in_session(img, slot, params, &mut self.yamaha_channel, &mut Vec::new())
     }
 }
 
@@ -291,6 +291,7 @@ fn process_in_session(
     slot: u16,
     params: &ProcessDataParams,
     yamaha_channel: &mut u8,
+    ids: &mut Vec<usize>,
 ) -> bool {
     if img.track(slot).is_none_or(|t| t.events.is_empty()) {
         return false;
@@ -362,7 +363,7 @@ fn process_in_session(
         // C:2eee4 checks the range before decoding status. A quantized
         // release marked for deletion still terminates the scan if it
         // moved beyond the right edge.
-        if t.events[i].lead[0] == 0x7F && t.events[i].lead[1] & 0xF0 == 0 {
+        if super::is_deleted(&t.events[i]) {
             continue;
         }
         let st = t.events[i].status();
@@ -524,8 +525,10 @@ fn process_in_session(
         }
     }
 
+    // Before the first sort each id is still its source index.
+    ids.retain(|&i| !super::is_deleted(&t.events[i]));
     compact(t);
-    resort(t);
+    resort_tracking(t, false, ids);
     true
 }
 
@@ -538,6 +541,12 @@ fn process_in_session(
 /// Unlike [`normalize_track`], does **not** reset track header parameters
 /// (except `C:0x323ca` sets `hdr[4] = 10` when `en_groove && !en_range && groove != 0`).
 pub fn process_data(img: &mut SonImage, slot: u16, params: &ProcessDataParams) -> bool {
+    process_data_tracking(img, slot, params, &mut Vec::new())
+}
+
+pub(crate) fn process_data_tracking(
+    img: &mut SonImage, slot: u16, params: &ProcessDataParams, ids: &mut Vec<usize>,
+) -> bool {
     if img.track(slot).is_none_or(|t| t.events.is_empty()) {
         return false;
     }
@@ -549,7 +558,7 @@ pub fn process_data(img: &mut SonImage, slot: u16, params: &ProcessDataParams) -
         eff.cresc_end = 127;
     }
     snapshot_undo(img, slot);
-    process_data_raw(img, slot, &eff);
+    process_in_session(img, slot, &eff, &mut 0, ids);
     mark_name_occupied(img, slot, b"*Process");
     if eff.en_groove {
         let range = if eff.en_range {
@@ -559,7 +568,7 @@ pub fn process_data(img: &mut SonImage, slot: u16, params: &ProcessDataParams) -
         } else {
             None
         };
-        groove_track_range(img, slot, eff.groove, range, false, eff.quantize_mode);
+        groove_track_range_tracking(img, slot, eff.groove, range, false, eff.quantize_mode, ids);
     }
     true
 }
@@ -576,6 +585,12 @@ pub fn process_data(img: &mut SonImage, slot: u16, params: &ProcessDataParams) -
 ///   and rename, clears any parameter enable flag where `slot` and `other` have
 ///   identical header values, and clears `hdr[3] &= 0xE0` when channel differed.
 pub fn normalize_track(img: &mut SonImage, slot: u16, against: Option<u16>) -> bool {
+    normalize_tracking(img, slot, against, &mut Vec::new())
+}
+
+pub(crate) fn normalize_tracking(
+    img: &mut SonImage, slot: u16, against: Option<u16>, ids: &mut Vec<usize>,
+) -> bool {
     let Some(mut params) = ProcessDataParams::from_track(img, slot) else {
         return false;
     };
@@ -621,7 +636,7 @@ pub fn normalize_track(img: &mut SonImage, slot: u16, against: Option<u16>) -> b
     let eff_comp = params.en_compress && params.compress != 0;
     let eff_delay = params.en_delay && params.delay != 0;
 
-    let ran = process_data_raw(img, slot, &params);
+    let ran = process_in_session(img, slot, &params, &mut 0, ids);
     if let Some(t) = img.track_mut(slot) {
         if ran {
             if eff_ch && against.is_some() {

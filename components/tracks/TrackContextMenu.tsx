@@ -172,7 +172,7 @@ export function TrackContextMenu({
         id="ctx-normalize"
       >
         <span className="mr-2 text-notator-cyan">✓</span>
-        Normalize (Do Quantize)
+        Normalize Track…
       </button>
       <button
         type="button"

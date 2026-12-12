@@ -484,7 +484,7 @@ export function TransportBar({
             disabled: !hasSong || !onOpenProcessData,
           },
           {
-            label: "Normalize Track (Do Quantize)",
+            label: "Normalize Track…",
             onClick: () => onTrackFunction?.("normalize"),
             disabled: !hasSong || !onTrackFunction,
           },

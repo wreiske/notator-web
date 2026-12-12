@@ -642,6 +642,39 @@ export interface NoteAttrParams {
   attr10Glyph?: number | null;
 }
 
+export type BatchEdit =
+  | { kind: "data"; params: ProcessDataParams }
+  | { kind: "attrs"; params: NoteAttrParams }
+  | { kind: "normalize" };
+
+export type BatchEvent = [fileTick: number, data1: number, channel: number, data2: number, quant: number];
+
+export interface BatchPreview {
+  revision: string;
+  sourceSlot: number;
+  name: string;
+  ppq: number;
+  header: Required<ProcessDataParams>;
+  channelActive: boolean;
+  changed: boolean;
+  headerChanged: boolean;
+  reordered: boolean;
+  events: number;
+  notes: number;
+  removed: number;
+  removedNotes: number;
+  systemExclusive: number;
+  unpairedBefore: number;
+  unpairedAfter: number;
+  examples: Array<{
+    index: number;
+    kind: string;
+    before: BatchEvent;
+    after?: BatchEvent | null;
+    notation: boolean;
+  }>;
+}
+
 export interface NotepadData {
   lines: string[];
   autoOpen: boolean;

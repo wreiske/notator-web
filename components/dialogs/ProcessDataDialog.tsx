@@ -1,696 +1,359 @@
 "use client";
 
-import { useState } from "react";
-import type {
-  AttrFilterMode,
-  NoteAttrParams,
-  ProcessDataParams,
-  QuantizeModeName,
-  Track,
-} from "@/lib/son-parser/types";
+import { useMemo, useState } from "react";
+import type { BatchEdit, BatchPreview } from "@/lib/son-parser/types";
+import type { SonDocument } from "@/lib/son-parser/wasm-adapter";
+import {
+  describeChange,
+  initialAttrs,
+  initialData,
+  loadHeader,
+  type ProcessTab,
+  type ProcessTarget,
+} from "@/lib/notator/processing";
 import { NativeDialog } from "@/components/ui/NativeDialog";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
+import { AttributeFields, DataFields } from "./ProcessFields";
 
-interface ProcessDataDialogProps {
-  open: boolean;
-  initialTab?: "data" | "attrs";
-  track: Track | null;
-  leftLocator: number;
-  rightLocator: number;
-  onApplyProcessData: (params: ProcessDataParams) => void;
-  onApplyNoteAttrs: (params: NoteAttrParams) => void;
+interface Props {
+  doc: SonDocument;
+  target: ProcessTarget;
+  onApply: (report: BatchPreview) => void;
   onClose: () => void;
 }
+const button =
+  "notator-btn rounded-md border-notator-border bg-notator-panel px-3 py-1.5 text-xs text-notator-text-muted hover:border-notator-border-bright disabled:opacity-50";
 
-const QUANTIZE_NAMES = [
-  "1/4",
-  "1/6",
-  "1/8",
-  "1/12",
-  "1/16",
-  "1/24",
-  "1/32",
-  "1/48",
-  "1/64",
-  "1/96",
-  "off",
-];
+function warnings(p: BatchPreview) {
+  const lines = [];
+  if (p.removed)
+    lines.push(
+      `Removes ${p.removed} events, including ${p.removedNotes} note starts.`,
+    );
+  if (p.unpairedAfter > p.unpairedBefore)
+    lines.push(
+      `Unmatched note events increase from ${p.unpairedBefore} to ${p.unpairedAfter}. Try filtering keys before changing channel.`,
+    );
+  if (p.systemExclusive)
+    lines.push(
+      `Changes ${p.systemExclusive} SysEx ${p.systemExclusive === 1 ? "event" : "events"}. Check device addressing before sending setup data.`,
+    );
+  return lines;
+}
 
-const QUANTIZE_MODES: [QuantizeModeName, string][] = [
-  ["musicalI", "Musical I"],
-  ["musicalII", "Musical II"],
-  ["capture", "Capture"],
-  ["onAndOff", "On & Off"],
-  ["on", "Note On"],
-  ["all", "All"],
-];
+function Preview({
+  report: p,
+  tab,
+}: {
+  report: BatchPreview;
+  tab: ProcessTab;
+}) {
+  const h = p.header;
+  return (
+    <aside
+      className="min-w-0 space-y-3 rounded-lg border border-notator-border bg-notator-panel p-3 text-xs text-notator-text-muted md:sticky md:top-0 md:self-start"
+      aria-label="Changes to this track"
+    >
+      <div>
+        <h3 className="mb-2 font-semibold text-notator-text">Preview</h3>
+        <div className="grid grid-cols-2 gap-2 tabular-nums">
+          {[
+            [p.notes, "Note starts"],
+            [p.events, "All events"],
+          ].map(([n, label]) => (
+            <div
+              key={label}
+              className="rounded-md bg-notator-surface px-2 py-2"
+            >
+              <div className="text-lg font-semibold leading-6 text-notator-cyan">
+                {n.toLocaleString()}
+              </div>
+              {label}
+            </div>
+          ))}
+        </div>
+      </div>
+      {!p.changed && (
+        <p>
+          {tab === "normalize"
+            ? "No changes from the current track settings."
+            : "Choose settings to see the affected events. No changes yet."}
+        </p>
+      )}
+      {p.examples.length > 0 && (
+        <div className="space-y-1.5">
+          <p className="text-[11px] font-medium text-notator-text-dim">
+            First changes · source ticks
+          </p>
+          <ul className="divide-y divide-notator-border text-[11px] tabular-nums">
+            {p.examples.map((example) => {
+              const change = describeChange(example);
+              return (
+                <li
+                  key={example.index}
+                  className="flex items-baseline justify-between gap-2 py-1.5"
+                >
+                  <span
+                    className="shrink-0"
+                    title={"Event " + (example.index + 1)}
+                  >
+                    {change.label}
+                  </span>
+                  <span
+                    className={
+                      "text-right " +
+                      (example.after ? "text-notator-text" : "text-notator-red")
+                    }
+                  >
+                    {change.result}
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      )}
+      {p.reordered && <p>Event order changes.</p>}
+      {p.headerChanged && <p>Track settings change.</p>}
+      {tab === "data" &&
+      (h.delay ||
+        h.transpose ||
+        h.velocityOff ||
+        h.compress ||
+        h.keyHighest ||
+        p.channelActive) ? (
+        <p className="leading-relaxed">
+          Track playback settings stay active. Use Normalize to write those
+          settings into events and reset the offsets.
+        </p>
+      ) : null}
+      <p className="text-[11px] leading-relaxed text-notator-text-dim">
+        Edits affect the source track and every repeat. Track Undo restores the
+        previous version.
+      </p>
+    </aside>
+  );
+}
 
-export function ProcessDataDialog({
-  open,
-  initialTab = "data",
-  track,
-  leftLocator,
-  rightLocator,
-  onApplyProcessData,
-  onApplyNoteAttrs,
-  onClose,
-}: ProcessDataDialogProps) {
-  const [tab, setTab] = useState<"data" | "attrs">(initialTab);
+function Normalize({ report: p }: { report: BatchPreview }) {
+  const h = p.header;
+  const rows = [
+    ["Channel", p.channelActive ? h.channel : "Original"],
+    ["Transpose", h.transpose + " semitones"],
+    ["Velocity offset", h.velocityOff],
+    ["Dynamics", h.compress],
+    ["Delay", h.delay + " ticks"],
+    ["Keys to keep", h.keyHighest ? h.keyLowest + " – " + h.keyHighest : "All"],
+  ];
+  return (
+    <div className="space-y-3 text-xs text-notator-text-muted">
+      <p className="leading-relaxed">
+        Apply playback settings to the whole track. Transpose, velocity,
+        dynamics, delay and key limits reset. The output channel stays selected.
+      </p>
+      <dl className="divide-y divide-notator-border rounded-lg border border-notator-border bg-notator-panel">
+        {rows.map(([name, value]) => (
+          <div
+            key={name}
+            className="flex items-center justify-between gap-2 px-3 py-3"
+          >
+            <dt>{name}</dt>
+            <dd className="font-medium tabular-nums text-notator-text">
+              {value}
+            </dd>
+          </div>
+        ))}
+      </dl>
+      <p>Quantize and groove stay as recorded.</p>
+    </div>
+  );
+}
 
-  // Process Data state
-  const [pd, setPd] = useState<ProcessDataParams>({
-    channel: track?.params.channel ?? 1,
-    quantizeIdx: track?.params.quantize ?? 4,
-    quantizeMode: "musicalII",
-    transpose: 0,
-    velocityOff: 0,
-    compress: 0,
-    keyLowest: 0,
-    keyHighest: 127,
-    delay: 0,
-    rangeStart: leftLocator,
-    rangeEnd: rightLocator > leftLocator ? rightLocator : 768 * 4,
-    crescStart: 64,
-    crescEnd: 115,
-    groove: 0,
-    enChannel: false,
-    enQuantize: false,
-    enTranspose: false,
-    enVelocity: false,
-    enCompress: false,
-    enKeyRange: false,
-    enDelay: false,
-    enRange: false,
-    enCrescendo: false,
-    enSubtickReset: false,
-    enGroove: false,
-  });
-
-  // Process Note Attributes state
-  const [na, setNa] = useState<NoteAttrParams>({
-    channelEqual: null,
-    pitchMode: "all",
-    pitchLo: 0,
-    pitchHi: 127,
-    pitchAnyOctave: false,
-    velocityMode: "all",
-    velocityLo: 1,
-    velocityHi: 127,
-    positionMode: "all",
-    positionStart: leftLocator,
-    positionEnd: rightLocator > leftLocator ? rightLocator : 768 * 4,
-    lengthMode: "all",
-    lengthLo: 0,
-    lengthHi: 768,
-    attr1Enharmonic: null,
-    attr6Dir: null,
-    attr7Stem: null,
-    attr8Glyph: null,
-  });
-
-  const handleLoadFromTrack = () => {
-    if (!track) return;
-    const p = track.params;
-    const grooveSigned = p.groove > 127 ? p.groove - 256 : p.groove;
-    setPd((prev) => ({
-      ...prev,
-      channel: p.channel || 1,
-      enChannel: p.channel > 0,
-      quantizeIdx: p.quantize,
-      enQuantize: p.quantize !== 10,
-      transpose: p.transpose,
-      enTranspose: p.transpose !== 0,
-      velocityOff: p.velocity,
-      enVelocity: p.velocity !== 0,
-      compress: p.compress,
-      enCompress: p.compress !== 0,
-      keyLowest: p.lowestNote,
-      keyHighest: p.highestNote,
-      enKeyRange: p.lowestNote > 0 || p.highestNote < 127,
-      delay: p.delay,
-      enDelay: p.delay !== 0,
-      groove: grooveSigned,
-      enGroove: grooveSigned !== 0,
-    }));
+export function ProcessDataDialog({ doc, target, onApply, onClose }: Props) {
+  const [tab, setTab] = useState<ProcessTab>(target.initialTab);
+  const [data, setData] = useState(() => initialData(target));
+  const [attrs, setAttrs] = useState(() => initialAttrs(target));
+  const [retry, setRetry] = useState(0);
+  const [failure, setFailure] = useState("");
+  const { pattern, track } = target;
+  const command = useMemo<BatchEdit>(
+    () =>
+      tab === "normalize"
+        ? { kind: "normalize" }
+        : tab === "attrs"
+          ? { kind: "attrs", params: attrs }
+          : { kind: "data", params: data },
+    [attrs, data, tab],
+  );
+  const result = useMemo(() => {
+    try {
+      return {
+        preview: doc.batchEdit(pattern, track, command),
+        grooves: doc.userGrooves(),
+        attempt: retry,
+      };
+    } catch (err) {
+      return {
+        error: err instanceof Error ? err.message : String(err),
+        attempt: retry,
+      };
+    }
+  }, [doc, pattern, track, command, retry]);
+  const p = result.preview;
+  const source = p?.sourceSlot ?? (pattern + 1) * 16 + track;
+  const sourceName = `P${Math.floor(source / 16) - 1} · T${1 + (source % 16)}`;
+  const linked = source !== (pattern + 1) * 16 + track;
+  const risks = p ? warnings(p) : [];
+  const apply = () => {
+    if (!p?.changed || failure) return;
+    try {
+      const report = doc.batchEdit(pattern, track, command, p.revision);
+      onApply(report);
+    } catch (err) {
+      setFailure(
+        err instanceof Error ? err.message : "Could not apply this edit.",
+      );
+    }
   };
-
-  const inp =
-    "w-16 rounded border border-notator-border bg-notator-bg px-1.5 py-0.5 text-right text-[10px] tabular-nums text-notator-text";
-  const sel =
-    "rounded border border-notator-border bg-notator-bg px-1.5 py-0.5 text-[10px] text-notator-text";
-
+  const reset = () => {
+    if (tab === "data") setData(initialData(target));
+    if (tab === "attrs") setAttrs(initialAttrs(target));
+    setFailure("");
+    setRetry((n) => n + 1);
+  };
   return (
     <NativeDialog
-      open={open}
+      open
       onClose={onClose}
-      title="Functions — Process Track"
-      subtitle={track ? `T${track.trackIndex + 1}: ${track.name}` : undefined}
-      widthClass="w-[560px]"
       id="process-data-dialog"
+      title="Process Track"
+      subtitle={
+        (linked ? "Linked source · " : "") +
+        sourceName +
+        (p?.name ? " · " + p.name : "") +
+        " · " +
+        target.ppq +
+        " PPQ"
+      }
+      widthClass="w-[810px]"
+      bodyClassName="p-3 sm:p-4"
       footer={
         <>
-          {tab === "data" && track && (
+          {(failure || result.error || risks.length > 0) && (
+            <div
+              role="alert"
+              className="w-full space-y-1 text-xs text-notator-amber"
+            >
+              {failure || result.error || risks.map((w) => <p key={w}>{w}</p>)}
+            </div>
+          )}
+          <span
+            aria-live="polite"
+            className="mr-auto text-[11px] text-notator-text-muted tabular-nums"
+          >
+            {p?.changed ? p.events + " events affected" : "No changes"}
+          </span>
+          {failure ? (
             <button
               type="button"
-              onClick={handleLoadFromTrack}
-              className="notator-btn mr-auto rounded border-notator-cyan/70 bg-notator-cyan/10 px-3 py-1 text-[10px] text-notator-cyan hover:bg-notator-cyan/20"
+              className={button}
+              onClick={() => {
+                setFailure("");
+                setRetry((n) => n + 1);
+              }}
             >
-              From Track Params
+              Refresh preview
             </button>
-          )}
-          <button
-            type="button"
-            onClick={onClose}
-            className="notator-btn rounded border-notator-border bg-notator-bg px-3 py-1 text-[10px] text-notator-text-dim"
-          >
+          ) : null}
+          <button type="button" className={button} onClick={onClose}>
             Cancel
           </button>
           <button
             type="button"
-            disabled={!track}
-            onClick={() => {
-              if (tab === "data") onApplyProcessData(pd);
-              else onApplyNoteAttrs(na);
-              onClose();
-            }}
-            className="notator-btn rounded border-notator-accent bg-notator-accent px-4 py-1 text-[10px] text-white disabled:opacity-40"
-            id="btn-apply-process"
+            className="notator-btn rounded-md border-notator-highlight bg-notator-highlight px-4 py-1.5 text-xs font-medium text-white disabled:opacity-50"
+            disabled={!p?.changed || !!failure}
+            onClick={apply}
           >
-            Process Track
+            {tab === "normalize"
+              ? "Normalize track"
+              : tab === "data"
+                ? "Apply changes"
+                : "Apply notation"}
           </button>
         </>
       }
     >
-      {/* Tabs */}
-      <div className="mb-3 border-b border-notator-border pb-2">
-        <SegmentedControl
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <SegmentedControl<ProcessTab>
           ariaLabel="Process track mode"
           value={tab}
           onChange={setTab}
           options={[
             { value: "data", label: "Process Data" },
-            { value: "attrs", label: "Process Note Attributes" },
+            { value: "attrs", label: "Note Attributes" },
+            { value: "normalize", label: "Normalize" },
           ]}
         />
+        {tab !== "normalize" && (
+          <div className="ml-auto flex gap-1">
+            {tab === "data" && (
+              <button
+                className={button}
+                type="button"
+                disabled={!p}
+                onClick={() => {
+                  if (p) setData(loadHeader(target, p));
+                }}
+              >
+                Load track settings
+              </button>
+            )}
+            <button type="button" className={button} onClick={reset}>
+              Reset
+            </button>
+          </div>
+        )}
       </div>
-
-      {tab === "data" ? (
-        <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
-          <label className="flex items-center justify-between rounded border border-notator-border/50 bg-notator-surface/50 px-2 py-1">
-            <span className="flex items-center gap-1.5">
-              <input
-                type="checkbox"
-                checked={!!pd.enChannel}
-                onChange={(e) => setPd({ ...pd, enChannel: e.target.checked })}
-              />
-              Channel
-            </span>
-            <input
-              type="number"
-              min={1}
-              max={16}
-              value={pd.channel ?? 1}
-              onChange={(e) =>
-                setPd({
-                  ...pd,
-                  channel: Number(e.target.value),
-                  enChannel: true,
-                })
-              }
-              className={inp}
-            />
-          </label>
-
-          <label className="flex items-center justify-between rounded border border-notator-border/50 bg-notator-surface/50 px-2 py-1">
-            <span className="flex items-center gap-1.5">
-              <input
-                type="checkbox"
-                checked={!!pd.enTranspose}
-                onChange={(e) =>
-                  setPd({ ...pd, enTranspose: e.target.checked })
-                }
-              />
-              Transpose
-            </span>
-            <input
-              type="number"
-              min={-96}
-              max={96}
-              value={pd.transpose ?? 0}
-              onChange={(e) =>
-                setPd({
-                  ...pd,
-                  transpose: Number(e.target.value),
-                  enTranspose: true,
-                })
-              }
-              className={inp}
-            />
-          </label>
-
-          <label className="flex items-center justify-between rounded border border-notator-border/50 bg-notator-surface/50 px-2 py-1">
-            <span className="flex items-center gap-1.5">
-              <input
-                type="checkbox"
-                checked={!!pd.enVelocity}
-                onChange={(e) => setPd({ ...pd, enVelocity: e.target.checked })}
-              />
-              Velocity +/-
-            </span>
-            <input
-              type="number"
-              min={-127}
-              max={127}
-              value={pd.velocityOff ?? 0}
-              onChange={(e) =>
-                setPd({
-                  ...pd,
-                  velocityOff: Number(e.target.value),
-                  enVelocity: true,
-                })
-              }
-              className={inp}
-            />
-          </label>
-
-          <label className="flex items-center justify-between rounded border border-notator-border/50 bg-notator-surface/50 px-2 py-1">
-            <span className="flex items-center gap-1.5">
-              <input
-                type="checkbox"
-                checked={!!pd.enCompress}
-                onChange={(e) => setPd({ ...pd, enCompress: e.target.checked })}
-              />
-              Compress
-            </span>
-            <select
-              value={pd.compress ?? 0}
-              onChange={(e) =>
-                setPd({
-                  ...pd,
-                  compress: Number(e.target.value),
-                  enCompress: true,
-                })
-              }
-              className={sel}
-            >
-              <option value={-2}>-1:4</option>
-              <option value={-1}>-1:2</option>
-              <option value={0}>---</option>
-              <option value={1}>1:2</option>
-              <option value={2}>1:4</option>
-              <option value={3}>1:8</option>
-              <option value={4}>fix</option>
-            </select>
-          </label>
-
-          <div className="flex items-center justify-between rounded border border-notator-border/50 bg-notator-surface/50 px-2 py-1 sm:col-span-2">
-            <label className="flex items-center gap-1.5">
-              <input
-                type="checkbox"
-                checked={!!pd.enQuantize}
-                onChange={(e) => setPd({ ...pd, enQuantize: e.target.checked })}
-              />
-              Quantize
-            </label>
-            <div className="flex items-center gap-1.5">
-              <select
-                aria-label="Quantize grid"
-                value={pd.quantizeIdx ?? 4}
-                onChange={(e) =>
-                  setPd({
-                    ...pd,
-                    quantizeIdx: Number(e.target.value),
-                    enQuantize: true,
-                  })
-                }
-                className={sel}
-              >
-                {QUANTIZE_NAMES.map((q, i) => (
-                  <option key={q} value={i}>
-                    {q}
-                  </option>
-                ))}
-              </select>
-              <select
-                aria-label="Quantize mode"
-                value={pd.quantizeMode ?? "musicalII"}
-                onChange={(e) =>
-                  setPd({
-                    ...pd,
-                    quantizeMode: e.target.value as QuantizeModeName,
-                    enQuantize: true,
-                  })
-                }
-                className={sel}
-              >
-                {QUANTIZE_MODES.map(([val, lbl]) => (
-                  <option key={val} value={val}>
-                    {lbl}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-
-          <label className="flex items-center justify-between rounded border border-notator-border/50 bg-notator-surface/50 px-2 py-1">
-            <span className="flex items-center gap-1.5">
-              <input
-                type="checkbox"
-                checked={!!pd.enDelay}
-                onChange={(e) => setPd({ ...pd, enDelay: e.target.checked })}
-              />
-              Delay (ticks)
-            </span>
-            <input
-              type="number"
-              min={-768}
-              max={768}
-              value={pd.delay ?? 0}
-              onChange={(e) =>
-                setPd({ ...pd, delay: Number(e.target.value), enDelay: true })
-              }
-              className={inp}
-            />
-          </label>
-
-          <label className="flex items-center justify-between rounded border border-notator-border/50 bg-notator-surface/50 px-2 py-1">
-            <span className="flex items-center gap-1.5">
-              <input
-                type="checkbox"
-                checked={!!pd.enSubtickReset}
-                onChange={(e) =>
-                  setPd({ ...pd, enSubtickReset: e.target.checked })
-                }
-              />
-              Reset Subticks
-            </span>
-            <span className="text-[9px] text-notator-text-dim">1/1536→768</span>
-          </label>
-
-          <div className="flex items-center justify-between rounded border border-notator-border/50 bg-notator-surface/50 px-2 py-1 sm:col-span-2">
-            <label className="flex items-center gap-1.5">
-              <input
-                type="checkbox"
-                checked={!!pd.enKeyRange}
-                onChange={(e) => setPd({ ...pd, enKeyRange: e.target.checked })}
-              />
-              Key Range Filter
-            </label>
-            <div className="flex items-center gap-1">
-              <input
-                type="number"
-                min={0}
-                max={127}
-                value={pd.keyLowest ?? 0}
-                onChange={(e) =>
-                  setPd({
-                    ...pd,
-                    keyLowest: Number(e.target.value),
-                    enKeyRange: true,
-                  })
-                }
-                className={inp}
-              />
-              <span>–</span>
-              <input
-                type="number"
-                min={0}
-                max={127}
-                value={pd.keyHighest ?? 127}
-                onChange={(e) =>
-                  setPd({
-                    ...pd,
-                    keyHighest: Number(e.target.value),
-                    enKeyRange: true,
-                  })
-                }
-                className={inp}
-              />
-            </div>
-          </div>
-
-          <div className="flex items-center justify-between rounded border border-notator-border/50 bg-notator-surface/50 px-2 py-1 sm:col-span-2">
-            <label className="flex items-center gap-1.5">
-              <input
-                type="checkbox"
-                checked={!!pd.enRange}
-                onChange={(e) => setPd({ ...pd, enRange: e.target.checked })}
-              />
-              Tick Range
-            </label>
-            <div className="flex items-center gap-1">
-              <input
-                type="number"
-                min={0}
-                value={pd.rangeStart ?? 0}
-                onChange={(e) =>
-                  setPd({
-                    ...pd,
-                    rangeStart: Number(e.target.value),
-                    enRange: true,
-                  })
-                }
-                className="w-20 rounded border border-notator-border bg-notator-bg px-1.5 py-0.5 text-right text-[10px]"
-              />
-              <span>–</span>
-              <input
-                type="number"
-                min={0}
-                value={pd.rangeEnd ?? 3072}
-                onChange={(e) =>
-                  setPd({
-                    ...pd,
-                    rangeEnd: Number(e.target.value),
-                    enRange: true,
-                  })
-                }
-                className="w-20 rounded border border-notator-border bg-notator-bg px-1.5 py-0.5 text-right text-[10px]"
-              />
-            </div>
-          </div>
-
-          <div className="flex items-center justify-between rounded border border-notator-border/50 bg-notator-surface/50 px-2 py-1 sm:col-span-2">
-            <label className="flex items-center gap-1.5">
-              <input
-                type="checkbox"
-                checked={!!pd.enCrescendo}
-                onChange={(e) =>
-                  setPd({ ...pd, enCrescendo: e.target.checked })
-                }
-              />
-              Velocity Crescendo
-            </label>
-            <div className="flex items-center gap-1">
-              <input
-                type="number"
-                min={1}
-                max={127}
-                value={pd.crescStart ?? 64}
-                onChange={(e) =>
-                  setPd({
-                    ...pd,
-                    crescStart: Number(e.target.value),
-                    enCrescendo: true,
-                  })
-                }
-                className={inp}
-              />
-              <span>→</span>
-              <input
-                type="number"
-                min={1}
-                max={127}
-                value={pd.crescEnd ?? 115}
-                onChange={(e) =>
-                  setPd({
-                    ...pd,
-                    crescEnd: Number(e.target.value),
-                    enCrescendo: true,
-                  })
-                }
-                className={inp}
-              />
-            </div>
-          </div>
-        </div>
-      ) : (
-        <div className="space-y-2.5">
-          <div className="text-[10px] font-bold uppercase tracking-wider text-notator-text-dim">
-            Note Selection Filter
-          </div>
-          <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
-            <div className="flex items-center justify-between rounded border border-notator-border/50 bg-notator-surface/50 px-2 py-1">
-              <span>Pitch</span>
-              <div className="flex items-center gap-1">
-                <select
-                  aria-label="Pitch filter"
-                  value={na.pitchMode ?? "all"}
-                  onChange={(e) =>
-                    setNa({
-                      ...na,
-                      pitchMode: e.target.value as AttrFilterMode,
-                    })
-                  }
-                  className={sel}
-                >
-                  <option value="all">All</option>
-                  <option value="equal">Equal</option>
-                  <option value="inside">Inside</option>
-                  <option value="outside">Outside</option>
-                </select>
-                <input
-                  type="number"
-                  min={0}
-                  max={127}
-                  value={na.pitchLo ?? 0}
-                  onChange={(e) =>
-                    setNa({ ...na, pitchLo: Number(e.target.value) })
-                  }
-                  className="w-12 rounded border border-notator-border bg-notator-bg px-1 py-0.5 text-right text-[10px]"
-                />
-                <input
-                  type="number"
-                  min={0}
-                  max={127}
-                  value={na.pitchHi ?? 127}
-                  onChange={(e) =>
-                    setNa({ ...na, pitchHi: Number(e.target.value) })
-                  }
-                  className="w-12 rounded border border-notator-border bg-notator-bg px-1 py-0.5 text-right text-[10px]"
-                />
-              </div>
-            </div>
-
-            <div className="flex items-center justify-between rounded border border-notator-border/50 bg-notator-surface/50 px-2 py-1">
-              <span>Velocity</span>
-              <div className="flex items-center gap-1">
-                <select
-                  aria-label="Velocity filter"
-                  value={na.velocityMode ?? "all"}
-                  onChange={(e) =>
-                    setNa({
-                      ...na,
-                      velocityMode: e.target.value as AttrFilterMode,
-                    })
-                  }
-                  className={sel}
-                >
-                  <option value="all">All</option>
-                  <option value="equal">Equal</option>
-                  <option value="inside">Inside</option>
-                  <option value="outside">Outside</option>
-                </select>
-                <input
-                  type="number"
-                  min={1}
-                  max={127}
-                  value={na.velocityLo ?? 1}
-                  onChange={(e) =>
-                    setNa({ ...na, velocityLo: Number(e.target.value) })
-                  }
-                  className="w-12 rounded border border-notator-border bg-notator-bg px-1 py-0.5 text-right text-[10px]"
-                />
-                <input
-                  type="number"
-                  min={1}
-                  max={127}
-                  value={na.velocityHi ?? 127}
-                  onChange={(e) =>
-                    setNa({ ...na, velocityHi: Number(e.target.value) })
-                  }
-                  className="w-12 rounded border border-notator-border bg-notator-bg px-1 py-0.5 text-right text-[10px]"
-                />
-              </div>
-            </div>
-          </div>
-
-          <div className="text-[10px] font-bold uppercase tracking-wider text-notator-text-dim pt-1">
-            Score Notation Attributes to Set
-          </div>
-          <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
-            <label className="flex items-center justify-between rounded border border-notator-border/50 bg-notator-surface/50 px-2 py-1">
-              <span>Enharmonic</span>
-              <select
-                value={na.attr1Enharmonic ?? ""}
-                onChange={(e) =>
-                  setNa({
-                    ...na,
-                    attr1Enharmonic:
-                      e.target.value === "" ? null : Number(e.target.value),
-                  })
-                }
-                className={sel}
-              >
-                <option value="">(Unchanged)</option>
-                <option value={0}>Default</option>
-                <option value={1}>Sharp ♯</option>
-                <option value={2}>Flat ♭</option>
-                <option value={3}>Natural ♮</option>
-              </select>
-            </label>
-
-            <label className="flex items-center justify-between rounded border border-notator-border/50 bg-notator-surface/50 px-2 py-1">
-              <span>Stem Direction</span>
-              <select
-                value={na.attr6Dir ?? ""}
-                onChange={(e) =>
-                  setNa({
-                    ...na,
-                    attr6Dir:
-                      e.target.value === "" ? null : Number(e.target.value),
-                  })
-                }
-                className={sel}
-              >
-                <option value="">(Unchanged)</option>
-                <option value={0}>Auto</option>
-                <option value={1}>Up</option>
-                <option value={2}>Down</option>
-              </select>
-            </label>
-
-            <label className="flex items-center justify-between rounded border border-notator-border/50 bg-notator-surface/50 px-2 py-1">
-              <span>Hide Stem</span>
-              <select
-                value={na.attr7Stem ?? ""}
-                onChange={(e) =>
-                  setNa({
-                    ...na,
-                    attr7Stem:
-                      e.target.value === "" ? null : Number(e.target.value),
-                  })
-                }
-                className={sel}
-              >
-                <option value="">(Unchanged)</option>
-                <option value={0}>Show Stem</option>
-                <option value={1}>No Stem</option>
-              </select>
-            </label>
-
-            <label className="flex items-center justify-between rounded border border-notator-border/50 bg-notator-surface/50 px-2 py-1">
-              <span>Notehead Glyph</span>
-              <select
-                value={na.attr8Glyph ?? ""}
-                onChange={(e) =>
-                  setNa({
-                    ...na,
-                    attr8Glyph:
-                      e.target.value === "" ? null : Number(e.target.value),
-                  })
-                }
-                className={sel}
-              >
-                <option value="">(Unchanged)</option>
-                <option value={0}>Normal</option>
-                <option value={1}>Cross (×)</option>
-                <option value={2}>Diamond (◇)</option>
-                <option value={3}>Slash (/)</option>
-              </select>
-            </label>
-          </div>
-        </div>
+      {linked && (
+        <p className="mb-3 text-xs text-notator-amber">
+          This is a linked track. Changes apply to {sourceName} and all its
+          copies.
+        </p>
       )}
+      <div className="grid items-start gap-3 md:grid-cols-[minmax(0,1fr)_268px]">
+        <section className="min-w-0">
+          {tab !== "normalize" && (
+            <p className="mb-2 text-[11px] leading-relaxed text-notator-text-muted">
+              File ticks start at 0 in bar 1. Position ranges exclude the end
+              tick.{" "}
+              {target.fromLocators
+                ? "Initial range follows the locators."
+                : "Initial range covers this pattern."}
+            </p>
+          )}
+          {tab === "data" && (
+            <DataFields
+              p={data}
+              grooves={result.grooves ?? []}
+              patch={(change) => setData((prev) => ({ ...prev, ...change }))}
+            />
+          )}
+          {tab === "attrs" && (
+            <AttributeFields
+              p={attrs}
+              patch={(change) => setAttrs((prev) => ({ ...prev, ...change }))}
+            />
+          )}
+          {tab === "normalize" && p && <Normalize report={p} />}
+        </section>
+        {p ? (
+          <Preview report={p} tab={tab} />
+        ) : (
+          <p className="text-xs text-notator-text-muted">
+            Check settings to preview changes.
+          </p>
+        )}
+      </div>
     </NativeDialog>
   );
 }

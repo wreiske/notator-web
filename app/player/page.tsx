@@ -36,6 +36,7 @@ import { NotationTimeline } from "@/components/tracks/NotationTimeline";
 import { printScore, type PrintFromLayout } from "@/components/score/score-output";
 import { ScoreEditorModal } from "@/components/score/ScoreEditorModal";
 import { NotepadDialog } from "@/components/dialogs/NotepadDialog";
+import { processTarget, type ProcessTarget, type ProcessTab } from "@/lib/notator/processing";
 import { ProcessDataDialog } from "@/components/dialogs/ProcessDataDialog";
 import { FittimeDialog } from "@/components/dialogs/FittimeDialog";
 import { MapsDialog } from "@/components/dialogs/MapsDialog";
@@ -291,9 +292,7 @@ function PlayerContent() {
   const [showScoreEditor, setShowScoreEditor] = useState(false);
   const [showNotepad, setShowNotepad] = useState(false);
   const [showFittime, setShowFittime] = useState(false);
-  const [processDialog, setProcessDialog] = useState<"data" | "attrs" | null>(
-    null,
-  );
+  const [processDialog, setProcessDialog] = useState<ProcessTarget | null>(null);
   const [mapsDialog, setMapsDialog] = useState<"universal" | "drum" | null>(
     null,
   );
@@ -627,6 +626,7 @@ function PlayerContent() {
       setChannelMap(null);
       setChannelMapDialog(null);
       setGrooveDesignDialog(null);
+      setProcessDialog(null);
       setDirty(false);
       setError(null);
       setTrackClipboard(false);
@@ -764,6 +764,7 @@ function PlayerContent() {
             throw err;
           }
           old.close();
+          setProcessDialog(null);
           setDirty(false);
           showNotice("Loaded the latest saved revision.");
           return true;
@@ -2299,6 +2300,30 @@ function PlayerContent() {
     [song, activePatternIndex, selectedTrackIndex, refreshFromDocument],
   );
 
+  const openProcess = useCallback((tab: ProcessTab, index?: number, quickGrid = false) => {
+    const data = songRef.current;
+    const engine = engineRef.current;
+    const track = index == null
+      ? data?.tracks.find((t) => t.trackIndex === selectedTrackSlotRef.current)
+      : data?.tracks[index];
+    if (!data || !track || !docRef.current) {
+      showNotice("Select a track first.");
+      return;
+    }
+    if (engine?.isRecordingActive()) {
+      showNotice("Finish recording before processing the track.");
+      return;
+    }
+    const target = processTarget(data, track, engine?.isUsingArrangement() ? currentArrangementIndex : -1, leftLocator, rightLocator, tab);
+    if (!target) {
+      showNotice("Choose an intact source track to process.");
+      return;
+    }
+    if (quickGrid) target.quickGrid = track.params.quantize < 10 ? track.params.quantize : 4;
+    setContextMenu(null);
+    setProcessDialog(target);
+  }, [currentArrangementIndex, leftLocator, rightLocator, showNotice]);
+
   // Unified track function runner (Functions + Quantize + Context Menu)
   const runTrackFunction = useCallback(
     (kind: TrackFunction, overrideTrackIdx?: number) => {
@@ -2328,11 +2353,7 @@ function PlayerContent() {
       const displayTrackNum = track.trackIndex + 1;
 
       if (kind === "normalize") {
-        editDocument((doc) => {
-          if (doc.normalizeTrack(pattern, slot)) {
-            showNotice(`Normalized Track ${displayTrackNum} (Do Quantize)`);
-          }
-        });
+        openProcess("normalize", overrideTrackIdx);
         return;
       }
       if (kind === "extract-one-line") {
@@ -2561,7 +2582,7 @@ function PlayerContent() {
         },
       });
     },
-    [editDocument, showNotice],
+    [editDocument, openProcess, showNotice],
   );
 
   const openArrange = useCallback(() => {
@@ -2570,6 +2591,7 @@ function PlayerContent() {
   const openArrangeCopy = useCallback(() => setCopyDialog("arr2pat"), []);
   const closeSong = useCallback(() => {
     setGrooveDesignDialog(null);
+    setProcessDialog(null);
     loadId.current++;
     setShowSongPicker(false);
     attachDrive();
@@ -3081,7 +3103,7 @@ function PlayerContent() {
           setArrangeEntries(docRef.current?.arrangeEntries() ?? [])
         }
         onOpenSongSettings={() => setShowSongSettings(true)}
-        onOpenProcessData={(tab) => setProcessDialog(tab ?? "data")}
+        onOpenProcessData={(tab) => openProcess(tab ?? "data")}
         onOpenNotepad={() => setShowNotepad(true)}
         onOpenFittime={() => setShowFittime(true)}
         onOpenMaps={(tab) => setMapsDialog(tab ?? "universal")}
@@ -3383,7 +3405,7 @@ function PlayerContent() {
                     handleOpenEventList(selectedTrackIndex)
                   }
                   onDoQuantize={() =>
-                    runTrackFunction("normalize", selectedTrackIndex)
+                    openProcess("data", selectedTrackIndex, true)
                   }
                   onToggleMute={() => handleToggleMute(selectedTrackIndex)}
                   onToggleSolo={() => handleToggleSolo(selectedTrackIndex)}
@@ -3586,7 +3608,7 @@ function PlayerContent() {
           }
           onOpenProcessData={() => {
             selectTrack(contextMenu.trackIndex);
-            setProcessDialog("data");
+            openProcess("data", contextMenu.trackIndex);
           }}
           onDoubleSpeed={() =>
             runTrackFunction("double-speed", contextMenu.trackIndex)
@@ -3858,42 +3880,14 @@ function PlayerContent() {
         />
       )}
 
-      {processDialog && (
+      {processDialog && docRef.current && (
         <ProcessDataDialog
-          open
-          initialTab={processDialog}
-          track={selectedTrack}
-          leftLocator={leftLocator}
-          rightLocator={rightLocator}
-          onApplyProcessData={(params) => {
-            if (!selectedTrack || !selectedTrackTarget) return;
-            editDocument((doc) => {
-              if (
-                doc.processData(
-                  selectedTrackTarget.pattern,
-                  selectedTrackTarget.track,
-                  params,
-                )
-              ) {
-                showNotice(`Processed Track ${selectedTrack.trackIndex + 1}`);
-              }
-            });
-          }}
-          onApplyNoteAttrs={(params) => {
-            if (!selectedTrack || !selectedTrackTarget) return;
-            editDocument((doc) => {
-              if (
-                doc.processNoteAttributes(
-                  selectedTrackTarget.pattern,
-                  selectedTrackTarget.track,
-                  params,
-                )
-              ) {
-                showNotice(
-                  `Updated note attributes on Track ${selectedTrack.trackIndex + 1}`,
-                );
-              }
-            });
+          doc={docRef.current}
+          target={processDialog}
+          onApply={(report) => {
+            setProcessDialog(null);
+            refreshFromDocument(activePatternRef.current);
+            showNotice(`Updated P${Math.floor(report.sourceSlot / 16) - 1} · T${report.sourceSlot % 16 + 1}. Track Undo is available.`);
           }}
           onClose={() => setProcessDialog(null)}
         />

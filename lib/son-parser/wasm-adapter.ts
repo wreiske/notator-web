@@ -46,6 +46,8 @@ import type {
   RmgTemplate,
   RollNote,
   RollSnapshot,
+  BatchEdit,
+  BatchPreview,
   TimingEdit,
   TimingPreview,
   ScoreFonts,
@@ -601,6 +603,7 @@ export interface SonDocument extends PlaySource {
   trackScoreMetadata(pattern: number, track: number): TrackScoreMetadata;
   deleteScoreNote(pattern: number, track: number, eventIndex: number, tick: number, key: number): boolean;
   insertScoreNote(pattern: number, track: number, note: EditedNote, transpose: number): boolean;
+  batchEdit(pattern: number, track: number, command: BatchEdit, revision?: string): BatchPreview;
   timingEdit(pattern: number, track: number, command: TimingEdit, revision?: string): TimingPreview;
   userGrooves(): UserGrooveEntry[];
   setUserGroove(index: number, entry: UserGrooveEntry): boolean;
@@ -1214,6 +1217,8 @@ function wrapDoc(doc: InstanceType<WasmModule["SonDocument"]>, mod: WasmModule):
       doc.insertScoreNote(pattern, track, note, transpose),
     trackScoreMetadata: (pattern, track) =>
       doc.trackScoreMetadata(pattern, track) as TrackScoreMetadata,
+    batchEdit: (pattern, track, command, revision) =>
+      doc.batchEdit(pattern, track, command, revision) as BatchPreview,
     timingEdit: (pattern, track, command, revision) =>
       doc.timingEdit(pattern, track, command, revision) as TimingPreview,
     userGrooves: () => doc.userGrooves() as UserGrooveEntry[],

@@ -1269,6 +1269,20 @@ impl SonDocument {
 
     // ── Loop 4: Process Data, Normalize, Note Attributes & Lines ────────
 
+    /// Review changes to the physical track, then apply with the matching revision.
+    #[wasm_bindgen(js_name = batchEdit)]
+    pub fn batch_edit(
+        &mut self, pattern: u16, track: u16, command: JsValue, revision: Option<String>,
+    ) -> Result<JsValue, JsError> {
+        let slot = self.slot(pattern, track)?;
+        let cmd: crate::batch::BatchEdit = from_js(command)?;
+        let report = crate::batch::batch_edit(&mut self.image, slot, &cmd, revision.as_deref()).map_err(err)?;
+        if revision.is_some() && report.changed {
+            self.song = None;
+        }
+        to_js(&report)
+    }
+
     /// `Functions -> Process Data` (`C:0x1a0e4`).
     #[wasm_bindgen(js_name = processData)]
     pub fn process_data(&mut self, pattern: u16, track: u16, params: JsValue) -> Result<bool, JsError> {

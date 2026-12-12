@@ -57,6 +57,10 @@ export class SonDocument {
     arrangeTransposeDisabledMask(port: number): number;
     audioTrigger(ms: number): number;
     /**
+     * Review changes to the physical track, then apply with the matching revision.
+     */
+    batchEdit(pattern: number, track: number, command: any, revision?: string | null): any;
+    /**
      * Change the meter at a later bar line, or remove it with numerator 0.
      */
     changeMeter(tick: number, numerator: number, denominator: number): boolean;
@@ -899,6 +903,7 @@ export interface InitOutput {
     readonly sondocument_arrangeEntries: (a: number) => [number, number, number];
     readonly sondocument_arrangeTransposeDisabledMask: (a: number, b: number) => number;
     readonly sondocument_audioTrigger: (a: number, b: number) => number;
+    readonly sondocument_batchEdit: (a: number, b: number, c: number, d: any, e: number, f: number) => [number, number, number];
     readonly sondocument_changeMeter: (a: number, b: number, c: number, d: number) => number;
     readonly sondocument_clearLtc: (a: number) => void;
     readonly sondocument_clearMtc: (a: number) => void;

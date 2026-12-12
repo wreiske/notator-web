@@ -25,6 +25,7 @@ export const sondocument_arrangeCopy: (a: number, b: any) => [number, number, nu
 export const sondocument_arrangeEntries: (a: number) => [number, number, number];
 export const sondocument_arrangeTransposeDisabledMask: (a: number, b: number) => number;
 export const sondocument_audioTrigger: (a: number, b: number) => number;
+export const sondocument_batchEdit: (a: number, b: number, c: number, d: any, e: number, f: number) => [number, number, number];
 export const sondocument_changeMeter: (a: number, b: number, c: number, d: number) => number;
 export const sondocument_clearLtc: (a: number) => void;
 export const sondocument_clearMtc: (a: number) => void;
