@@ -132,7 +132,9 @@ pub fn clock_song(mode: u8) -> son_parser::image::SonImage {
             14 if mode >= 2 => (101, 0),
             _ => continue,
         };
-        track.events.push(Event::new(7, sub, t, byte & 127, (byte >> 4) & 8, 16));
+        track
+            .events
+            .push(Event::new(7, sub, t, byte & 127, (byte >> 4) & 8, 16));
     }
     img
 }
@@ -158,9 +160,40 @@ pub fn follow_song(hi_res: bool) -> son_parser::image::SonImage {
     img
 }
 
+/// An open three-beat tempo loop against a half-beat controller loop.
+/// Both cross the finite length estimate and window boundaries repeatedly.
+fn open_tempo(mode: u8) -> son_parser::image::SonImage {
+    let mut img = song();
+    img.set_param_u32(0x3f0, 1_200_000);
+    img.set_param_u8(0x324, mode & 1);
+    img.track_mut(SLOT_ARRANGE)
+        .unwrap()
+        .events
+        .retain(|e| e.position() <= T);
+    for i in 0..4 {
+        img.track_mut(track_slot(1, i)).unwrap().events.clear();
+    }
+    img.track_mut(track_slot(1, 0)).unwrap().events = vec![
+        Event::new(7, 1, T, 100, 0, 16),
+        Event::new(7, 1, T + 192, 22, 8, 16),
+        Event::new(4, 0, T + 576, 0, 0, 16),
+    ];
+    img.track_mut(track_slot(1, 1)).unwrap().events = vec![
+        Event::new(11, 11, T, 11, 0, 16),
+        Event::new(4, 0, T + 96, 0, 0, 16),
+    ];
+    if mode >= 2 {
+        assert!(son_parser::options::set_hi_res_1536(&mut img, true));
+    }
+    img
+}
+
 fn main() {
     let path = std::env::args_os().nth(1).expect("output file path");
     let image = match std::env::args().nth(2) {
+        Some(mode) if mode.starts_with("tempo-") => {
+            open_tempo(mode[6..].parse().expect("tempo mode 0..3"))
+        }
         Some(mode) if mode == "follow" => follow_song(false),
         Some(mode) if mode == "follow-384" => follow_song(true),
         Some(mode) => clock_song(mode.parse().expect("clock probe number (0..3)")),

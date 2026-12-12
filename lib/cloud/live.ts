@@ -22,6 +22,9 @@ export function followTransport(
     !Number.isSafeInteger(event.tick) ||
     event.tick < 0 ||
     event.tick > 0x7fffffff ||
+    // Never integrate an arbitrary number of loop windows on one remote
+    // seek. Allow the whole 20-bit file range ahead of a running song.
+    (event.tick > 0xffffe && event.tick - engine.getSongTick() > 0xffffe) ||
     !Number.isFinite(event.tempo) ||
     event.tempo < 25 ||
     event.tempo > 250 ||

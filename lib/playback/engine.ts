@@ -23,6 +23,7 @@ import type {
   PlayTrack,
   SignatureChange,
   SongData,
+  TempoChange,
   TrackEvent,
 } from "@/lib/son-parser/types";
 import { MidiPerformance, templateMessage } from "@/lib/midi/performance";
@@ -807,11 +808,6 @@ export class PlaybackEngine {
     if (song.channelConfig) {
       this.applyChannelConfig(song.channelConfig, new Set([GM_KIT]));
     }
-    this.clock = new TempoClock(
-      song.tempoMap ?? [],
-      this.baseSongTempo,
-      song.ticksPerBeat,
-    );
 
     // Transport flags stored in the .SON header
     if (song.transport) {
@@ -2229,14 +2225,40 @@ export class PlaybackEngine {
     return sig;
   }
 
+  private playbackClock(map: TempoChange[], pattern?: Pattern) {
+    const song = this.song!;
+    const last = song.arrangement.at(-1);
+    const scale = song.fileTickScale || 1;
+    const base = pattern ? 0 : (last?.tickPosition ?? 0);
+    const find = (index: number) => song.patterns[index]?.index === index
+      ? song.patterns[index] : song.patterns.find(p => p.index === index);
+    const upper = pattern && song.tracks32Mode && pattern.index <= 98
+      ? find(pattern.index + 1) : undefined;
+    const length = pattern
+      ? Math.max(pattern.totalTicks, upper?.totalTicks ?? 0)
+      : last?.lengthTicks ?? 0;
+    const repeats = (p?: Pattern) => p?.tracks.some(t =>
+      t.loopTicks > 0 && t.tempoEvents?.length && !t.params?.muted);
+    const looping = pattern ? repeats(pattern) || repeats(upper) :
+      song.stopTick == null && last?.chains?.some(c =>
+        repeats(find(c.pattern)) || (song.tracks32Mode && c.upperActive && repeats(find(c.pattern + 1))));
+    const read = this.source?.openTempoMap;
+    const tail = read && looping && length > 0 ? {
+      start: base + length,
+      length: WINDOW_TICKS,
+      read: (tick: number, count: number) => {
+        const from = (tick - base) * scale;
+        if (from < 0 || from > 0x7fdfffff) return [];
+        return read(pattern?.index, from, count * scale);
+      },
+    } : undefined;
+    return new TempoClock(map, this.baseSongTempo, song.ticksPerBeat, tail);
+  }
+
   private loadArrangementEntry(index: number): void {
     const entry = this.song?.arrangement[index];
     if (!entry || !this.song) return;
-    this.clock = new TempoClock(
-      this.song.tempoMap ?? [],
-      this.baseSongTempo,
-      this.song.ticksPerBeat,
-    );
+    this.clock = this.playbackClock(this.song.tempoMap ?? []);
     this.scheduledTracks = this.entryTracks(entry);
     this.activateRow(index);
   }
@@ -2501,12 +2523,10 @@ export class PlaybackEngine {
     const played = preview ?? (streaming
       ? this.window(-1, from)
       : this.source?.patternTracks(pattern.index) ?? []);
-    const pMap = this.source?.patternTempoMap(pattern.index);
-    this.clock = new TempoClock(
-      pMap ?? [],
-      this.baseSongTempo,
-      this.song?.ticksPerBeat || 192,
-    );
+    // Entering the next window keeps the accumulated tempo anchors.
+    if (!streaming || !from) {
+      this.clock = this.playbackClock(this.source?.patternTempoMap(pattern.index) ?? [], pattern);
+    }
     return played.map((t) => {
       return {
         windowStart: streaming ? windowStart(from) : undefined,

@@ -277,6 +277,19 @@ impl SonDocument {
         to_js(&tracks)
     }
 
+    /// Tempo changes from the same bounded banks as openRowTracks and openPatternTracks.
+    #[wasm_bindgen(js_name = openTempoMap)]
+    pub fn open_tempo_map(
+        &mut self,
+        pattern: Option<usize>,
+        from: u32,
+        length: u32,
+    ) -> Result<JsValue, JsError> {
+        let changes = play::open_tempo_map(self.song(), pattern, from, length)
+            .map_err(JsError::new)?;
+        to_js(&changes)
+    }
+
     /// What pattern `pattern` plays on its own: an array of PlayTrack objects.
     #[wasm_bindgen(js_name = patternTracks)]
     pub fn pattern_tracks(&mut self, pattern: usize) -> Result<JsValue, JsError> {

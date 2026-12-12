@@ -51,7 +51,7 @@ pub(crate) const WRAP_KEEP: i32 = 16;
 
 mod schedule;
 pub use schedule::{
-    open_pattern_tracks, open_row_tracks, pattern_tempo_map, pattern_tracks, row_tracks, tempo_map,
+    open_pattern_tracks, open_row_tracks, open_tempo_map, pattern_tempo_map, pattern_tracks, row_tracks, tempo_map,
 };
 
 /// Apply Arrange transpose matching `N:0x14b22` and `N:0x14ab6`:

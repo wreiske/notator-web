@@ -707,3 +707,46 @@ test("a delayed audio unlock locates directly without bursting missed setup mess
   assert.deepEqual(output.filter(e=>e[0]==="on").map(e=>e[1]),[49,50]);
   assert.equal(engine.getSongTick(),160);
 });
+
+test("an indefinite tempo track keeps phase on both sides of a window and through a seek", async t => {
+  const { TempoClock } = require("../lib/playback/tempo-clock.ts");
+  const changes = (start, length) => {
+    const out=[];
+    for(let i=start;i<start+length;i+=192) {
+      if(i%576===0 || i%576===192) out.push({tick:i-start,bpm:i%576===0?100:150});
+    }
+    return out;
+  };
+  const initial = changes(0,768);
+  const clock = new TempoClock(initial,120,192,{start:768,length:1536,read:changes});
+  const secs = tick => Math.floor(tick/576)*1.4+Math.min(192,tick%576)/320+Math.max(0,tick%576-192)/480;
+  for(const tick of [0,192,767.5,768,769,1536,2233,2304,1728000,2304.5,769,1700001,0]){
+    near(clock.seconds(tick),secs(tick));
+    near(clock.tick(secs(tick)),tick);
+    assert.equal(clock.bpm(tick,192),tick%576<192?100:150);
+  }
+  assert.ok(clock.recent.size<=3);
+  const calls=[];
+  const lane=track([]);
+  Object.assign(lane,{trackIndex:0,loopTicks:576,tempoEvents:initial});
+  const pattern={index:1,tracks:[lane],totalTicks:768};
+  const {engine,pump,output}=setup(t, [[lane]], 768,
+    {fileTickScale:2,arrangeMode:false,patterns:[{index:0,tracks:[]},pattern],tempoMap:initial},
+    {
+      openPatternTracks:()=>[track([on(0),off(1),on(768),off(769)])],
+      openTempoMap(pattern,start,length) {
+        calls.push([pattern,start,length]);
+        return changes(start/2,length/2);
+      }
+    });
+  await engine.start();
+  for(let i=1;i<=500;i++) pump(i*.045);
+  const notes=output.filter(e=>e[0]==="on");
+  assert.ok(notes.length>10);
+  for(const [i,note] of notes.entries()) near(note[2],secs(i*768));
+  assert.deepEqual(calls[0],[1,1536,3072]);
+  engine.seekSongTick(768);
+  assert.equal(engine.getEffectiveBpm(),150);
+  pump(22.9);
+  assert.equal(engine.getSongTick(),960);
+});

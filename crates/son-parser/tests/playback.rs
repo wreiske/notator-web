@@ -604,3 +604,34 @@ fn tempo_pickups_and_odd_file_ticks_survive_delays_and_export_at_384_ppqn() {
         1, 0xff, 0x51, 3, 0x09, 0x27, 0xc0, 1, 0xff, 0x51, 3, 0x0f, 0x42, 0x40
     ]));
 }
+
+#[test]
+fn looping_tempo_tracks_follow_the_same_window_as_open_patterns_and_arrange_rows() {
+    use son_parser::play::open_tempo_map;
+    let mut img = song_with_track(
+        1,
+        &[
+            Event::new(7, 1, TICK_ORIGIN, 100, 0, 16),
+            Event::new(7, 1, TICK_ORIGIN + 192, 22, 8, 16),
+            Event::new(4, 0, TICK_ORIGIN + 576, 0, 0, 16),
+        ],
+    );
+    for scale in [1, 2] {
+        if scale == 2 {
+            assert!(son_parser::options::set_hi_res_1536(&mut img, true));
+        }
+        let song = build_song_data(&img);
+        for pattern in [None, Some(1)] {
+            let changes = open_tempo_map(&song, pattern, 768 * scale, 1536 * scale).unwrap();
+            let map: Vec<_> = changes.iter().map(|e| (e.tick, e.bpm)).collect();
+            assert_eq!(map, [(0, 150.0), (384, 100.0), (576, 150.0), (960, 100.0), (1152, 150.0)]);
+            let far = open_tempo_map(&song, pattern, 115_200_000 * scale, 384 * scale).unwrap();
+            assert_eq!(far.len(), 2);
+            assert_eq!(far[1].file_tick, 192 * scale as i32);
+        }
+        assert!(open_tempo_map(&song, Some(0), 0, 1).is_err());
+        assert!(open_tempo_map(&song, None, 0, 6145).is_err());
+    }
+    arrange(&mut img, 3072, 0, 0);
+    assert!(open_tempo_map(&build_song_data(&img), None, 0, 1).is_err());
+}

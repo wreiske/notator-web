@@ -261,6 +261,7 @@ test("transport follows a valid play command without touching an armed recording
   const play = { action: "play", tick: 192, tempo: 96 };
   followTransport(engine, {}, play);
   followTransport(engine, {}, { ...play, tick: -1 });
+  followTransport({ ...engine, getSongTick: () => 0 }, {}, { ...play, tick: 0x7fffffff });
   followTransport({ ...engine, getRecordArmed: () => true }, {}, play);
   assert.deepEqual(calls, [["tempo", 96], ["seek", 192], ["play"]]);
 });

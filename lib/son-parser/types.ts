@@ -377,6 +377,7 @@ export interface PlaySource {
   /** Bounded windows when no Pattern 0 ends the final row. */
   openRowTracks?(fromFileTick: number, fileCount: number): PlayTrack[];
   openPatternTracks?(pattern: number, fromFileTick: number, fileCount: number): PlayTrack[];
+  openTempoMap?(pattern: number | undefined, fromFileTick: number, fileCount: number): TempoChange[];
   patternTracks(pattern: number): PlayTrack[];
   /** Tempo over time when a pattern plays on its own */
   patternTempoMap(pattern: number): TempoChange[];

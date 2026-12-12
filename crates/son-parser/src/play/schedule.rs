@@ -414,9 +414,6 @@ pub fn open_row_tracks(
     from_file_tick: u32,
     file_count: u32,
 ) -> Result<Vec<PlayTrack>, &'static str> {
-    if song.stop_file_tick.is_some() || song.arrangement.is_empty() {
-        return Err("This arrangement has no open final row.");
-    }
     window_tracks(song, None, from_file_tick, file_count)
 }
 
@@ -427,10 +424,35 @@ pub fn open_pattern_tracks(
     from_file_tick: u32,
     file_count: u32,
 ) -> Result<Vec<PlayTrack>, &'static str> {
-    if pattern == 0 || pattern >= song.patterns.len() {
-        return Err("Invalid pattern number.");
-    }
     window_tracks(song, Some(pattern), from_file_tick, file_count)
+}
+
+fn window_banks(
+    song: &SongData,
+    pattern: Option<usize>,
+    from: u32,
+    count: u32,
+    mut visit: impl FnMut(Bank<'_>),
+) -> Result<(), &'static str> {
+    if !(1..=6144).contains(&count) || from > i32::MAX as u32 - 0x20_0000 {
+        return Err("Invalid playback window.");
+    }
+    let play = |mut bank: Bank<'_>| {
+        bank.w.offset += from as i64;
+        bank.w.prior += from as i64;
+        bank.w.len = count as i64;
+        bank.w.continues = true;
+        visit(bank);
+    };
+    match pattern {
+        Some(index) if index > 0 && index < song.patterns.len() => pattern_banks(song, index, play),
+        Some(_) => return Err("Invalid pattern number."),
+        None if song.stop_file_tick.is_some() || song.arrangement.is_empty() => {
+            return Err("This arrangement has no open final row.");
+        }
+        None => row_banks(song, song.arrangement.len() - 1, play),
+    }
+    Ok(())
 }
 
 fn window_tracks(
@@ -439,22 +461,23 @@ fn window_tracks(
     from: u32,
     count: u32,
 ) -> Result<Vec<PlayTrack>, &'static str> {
-    if !(1..=6144).contains(&count) || from > i32::MAX as u32 - 0x20_0000 {
-        return Err("Invalid playback window.");
-    }
     let mut out = Vec::new();
-    let play = |mut bank: Bank<'_>| {
-        bank.w.offset += from as i64;
-        bank.w.prior += from as i64;
-        bank.w.len = count as i64;
-        bank.w.continues = true;
-        bank.play(&mut out);
-    };
-    match pattern {
-        Some(index) => pattern_banks(song, index, play),
-        None => row_banks(song, song.arrangement.len() - 1, play),
-    }
+    window_banks(song, pattern, from, count, |bank| bank.play(&mut out))?;
     Ok(out)
+}
+
+/// Changes relative to the start of an open playback window. Absence of a
+/// change means that the tempo in effect at the end of the previous window
+/// survives. Pattern None addresses the open final row of an arrangement.
+pub fn open_tempo_map(
+    song: &SongData,
+    pattern: Option<usize>,
+    from: u32,
+    count: u32,
+) -> Result<Vec<TempoChange>, &'static str> {
+    let mut out = Vec::new();
+    window_banks(song, pattern, from, count, |bank| bank.tempo(0, &mut out))?;
+    Ok(super::tidy(out))
 }
 
 /// Keep muted tracks in the pattern view so UI indices remain stable.
