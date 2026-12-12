@@ -463,6 +463,20 @@ impl SonDocument {
         Ok(())
     }
 
+    /// Preview on a scratch image, or apply only the reviewed result.
+    #[wasm_bindgen(js_name = timingEdit)]
+    pub fn timing_edit(
+        &mut self, pattern: u16, track: u16, command: JsValue, revision: Option<String>,
+    ) -> Result<JsValue, JsError> {
+        let slot = self.slot(pattern, track)?;
+        let cmd: crate::timing::TimingEdit = from_js(command)?;
+        let report = crate::timing::timing_edit(&mut self.image, slot, &cmd, revision.as_deref()).map_err(err)?;
+        if revision.is_some() {
+            self.song = None;
+        }
+        to_js(&report)
+    }
+
     /// Set a track's QUANTIZE: 0-9 = 1/4, 1/6, 1/8, 1/12, 1/16, 1/24, 1/32,
     /// 1/48, 1/64, 1/96; 10 = off (restores the original positions).
     /// `mode`: 0 Musical Quantize I, 1 II (the program's default),

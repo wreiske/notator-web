@@ -51,7 +51,7 @@ pub struct RollSnapshot {
     pub notes: Vec<RollNote>,
 }
 
-fn revision(img: &SonImage, slot: u16, t: &TrackBlock) -> String {
+pub(crate) fn revision(img: &SonImage, slot: u16, t: &TrackBlock) -> String {
     // An optimistic concurrency check, not a security boundary. Include the
     // physical slot, resolution, and extension records, never heap offsets.
     let mut hash = 0xcbf29ce484222325u64;

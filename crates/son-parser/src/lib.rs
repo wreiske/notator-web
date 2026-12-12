@@ -29,6 +29,7 @@ pub mod score_layout;
 pub mod song;
 pub mod sysex;
 pub mod tempo;
+pub mod timing;
 pub mod types;
 pub mod upgrade;
 pub mod view;

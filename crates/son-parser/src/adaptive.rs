@@ -9,7 +9,7 @@
 //! docs/re/07-adaptive-groove.md and tests/oracle_edits.rs for comparisons.
 
 use crate::image::*;
-use crate::quantize::{note_off_of, set_quant};
+use crate::quantize::{paired_releases, set_quant};
 
 const END: i64 = 0xF_FFFE;
 const INF: i64 = 0x7FFF_FFFF;
@@ -21,8 +21,19 @@ fn s16(x: i64) -> i64 {
     x as i16 as i64
 }
 
+/// Report the slots actually selected by the search, including an
+/// interrupted two-pass application (the Atari's Irregular Qua-Slots alert).
+#[derive(Default, Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "wasm", derive(serde::Serialize), serde(rename_all = "camelCase"))]
+pub struct AdaptiveReport {
+    pub chosen: [u32; 8],
+    pub irregular_file_tick: Option<i32>,
+}
+
 struct Sim<'a> {
+    report: AdaptiveReport,
     ev: &'a mut Vec<Event>,
+    releases: Vec<Option<usize>>,
     s: [i64; SET_LEN],
     hi: bool,
     table: [i64; 12],
@@ -59,7 +70,7 @@ impl Sim<'_> {
     fn dequantize(&mut self, i: usize) {
         let mut d = ((self.ev[i].quant() as i64) << 3) - 0x80;
         let pos = self.ev[i].position() as i64;
-        if let Some(j) = note_off_of(self.ev, i) {
+        if let Some(j) = self.releases[i] {
             d += self.ev[j].quant() as i64 - 0x10;
             let mut off = self.ev[j].position() as i64 - d;
             if pos - d >= off {
@@ -75,7 +86,7 @@ impl Sim<'_> {
     fn set_pos(&mut self, i: usize, new: i64) {
         let new = new.clamp(0, END);
         let mut d = ((self.ev[i].quant() as i64) << 3) - 0x80;
-        let off = note_off_of(self.ev, i);
+        let off = self.releases[i];
         if let Some(j) = off {
             d += self.ev[j].quant() as i64 - 0x10;
         }
@@ -340,7 +351,11 @@ impl Sim<'_> {
             if self.s[0x31] != 0 && q != cand {
                 self.seg(true, i, len + seg, cand, seg, rng);
             }
+            let first = i;
             i = self.seg(true, i, len + seg, q, seg, rng);
+            if i != first {
+                self.report.chosen[j] += 1;
+            }
             if self.count > 1 {
                 self.prevslot = j as i64;
             }
@@ -379,6 +394,7 @@ impl Sim<'_> {
                     break;
                 }
                 if retried {
+                    self.report.irregular_file_tick = Some(self.pos(first) as i32 - TICK_ORIGIN as i32);
                     return;
                 }
                 retried = true;
@@ -488,18 +504,26 @@ pub fn adaptive_set(img: &SonImage, set: usize) -> Option<[i8; SET_LEN]> {
 /// Quantize a track with Adaptive Groove set `index - 11` (QUANTIZE values
 /// 11-18). False when the song has no such set.
 pub fn adaptive_quantize_track(img: &mut SonImage, slot: u16, index: u8) -> bool {
-    if !(11..=18).contains(&index) || img.track(slot).is_none() {
-        return false;
+    adaptive_with_report(img, slot, index).is_some()
+}
+
+pub fn adaptive_with_report(img: &mut SonImage, slot: u16, index: u8) -> Option<AdaptiveReport> {
+    if !(11..=18).contains(&index) {
+        return None;
     }
-    let Some(set) = adaptive_set(img, index as usize - 11) else { return false };
+    let set = adaptive_set(img, index as usize - 11)?;
     let hi = img.ticks_per_quarter() == 384;
     let m = if hi { 2 } else { 1 };
     let mut table = [1i64; 12];
     for (t, v) in table.iter_mut().zip([192, 128, 96, 64, 48, 32, 24, 16, 12, 8]) {
         *t = v * m;
     }
-    let user: Vec<Option<crate::quantize::UserWalk>> = (0..16).map(|i| Some(crate::quantize::UserWalk::new(img, i))).collect();
-    let t = img.track_mut(slot).unwrap();
+    let user = (0..16).map(|i| {
+        let candidate = (i + 11) as i8;
+        (set[..8].contains(&candidate) || set[0x28..0x30].contains(&candidate))
+            .then(|| crate::quantize::UserWalk::new(img, i))
+    }).collect();
+    let t = img.track_mut(slot)?;
     t.header[8] = 0;
     t.header[4] = index;
     let mut s = [0i64; SET_LEN];
@@ -507,6 +531,8 @@ pub fn adaptive_quantize_track(img: &mut SonImage, slot: u16, index: u8) -> bool
         *o = b as i64;
     }
     let mut sim = Sim {
+        report: AdaptiveReport::default(),
+        releases: paired_releases(t),
         ev: &mut t.events,
         s,
         hi,
@@ -523,6 +549,7 @@ pub fn adaptive_quantize_track(img: &mut SonImage, slot: u16, index: u8) -> bool
         user,
     };
     sim.go();
+    let report = sim.report;
     crate::quantize::resort(t);
-    true
+    Some(report)
 }

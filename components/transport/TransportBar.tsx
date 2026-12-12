@@ -132,7 +132,7 @@ interface TransportBarProps {
   onOpenSysexEditor?: () => void;
   onOpenScoreLayout?: (tab?: "print" | "staff" | "fonts" | "notes") => void;
   onOpenMidiOptions?: (tab?: "thru" | "flags" | "transpose" | "meaning") => void;
-  onOpenGrooveDesign?: (tab?: "user" | "adaptive") => void;
+  onOpenGrooveDesign?: (tab?: "user" | "adaptive" | "quantize" | "preset") => void;
   onOpenMidiMixer?: () => void;
   syncMode?: "internal" | "midiClock";
   onToggleSyncMode?: () => void;
@@ -477,6 +477,11 @@ export function TransportBar({
       {
         label: "Quantize",
         items: [
+          {
+            label: "Preview quantize & capture…",
+            onClick: () => onOpenGrooveDesign?.("quantize"),
+            disabled: !hasSong || !onOpenGrooveDesign,
+          },
           ...QUANTIZE_MODES.map((label, mode) => ({
             label: (quantizeMode === mode ? "✓ " : "   ") + label,
             onClick: () => onQuantizeMode?.(mode),
@@ -489,6 +494,11 @@ export function TransportBar({
             disabled: !hasSong || !onTrackFunction,
           })),
           { label: "", separator: true },
+          {
+            label: "Groove presets…",
+            onClick: () => onOpenGrooveDesign?.("preset"),
+            disabled: !hasSong || !onOpenGrooveDesign,
+          },
           {
             label: "Groove Design / User Grooves…",
             onClick: () => onOpenGrooveDesign?.("user"),

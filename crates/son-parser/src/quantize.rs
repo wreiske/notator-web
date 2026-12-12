@@ -201,9 +201,14 @@ pub(crate) fn resort(t: &mut TrackBlock) {
     }
 }
 
-/// Note-ons of a track with their note-offs, in stored order.
-fn note_pairs(events: &[Event]) -> Vec<(usize, Option<usize>)> {
-    (0..events.len()).filter(|&i| events[i].is_note_on()).map(|i| (i, note_off_of(events, i))).collect()
+/// In these batch edits the event order and pairings stay fixed until
+/// resort(). A single LIFO pass covers dense nested notes and missing releases.
+pub(crate) fn paired_releases(t: &TrackBlock) -> Vec<Option<usize>> {
+    let mut map = vec![None; t.events.len()];
+    for n in t.notes() {
+        map[n.on_index] = n.off_index;
+    }
+    map
 }
 
 /// Set a track's QUANTIZE (0-9 = 1/4 .. 1/96, 10 = off, which restores the
@@ -232,9 +237,9 @@ pub fn quantize_track(img: &mut SonImage, slot: u16, index: u8, mode: QuantizeMo
     let mode = if mode == QuantizeMode::MusicalII && grid >= 0x80 { QuantizeMode::MusicalI } else { mode };
     let linked = (mode as u8) < 3;
     let (half, quarter) = (grid / 2, grid / 4);
-    let pairs: std::collections::HashMap<usize, Option<usize>> = note_pairs(&t.events).into_iter().collect();
+    let pairs = paired_releases(t);
     let mut carry = 0i64;
-    for i in 0..t.events.len() {
+    for (i, off) in pairs.into_iter().enumerate() {
         let ev = &t.events[i];
         let visit = match mode {
             QuantizeMode::All => true,
@@ -244,7 +249,6 @@ pub fn quantize_track(img: &mut SonImage, slot: u16, index: u8, mode: QuantizeMo
         if !visit {
             continue;
         }
-        let off = pairs.get(&i).copied().flatten();
         dequantize(&mut t.events, i, off, linked);
         let pos = t.events[i].position() as i64;
         let mut new = (pos + half + carry) / grid * grid;
@@ -294,7 +298,8 @@ pub enum LengthOp {
 pub fn length_track(img: &mut SonImage, slot: u16, op: LengthOp, value: u32) -> bool {
     let Some(t) = img.track_mut(slot) else { return false };
     let v = value.max(1) as i64;
-    for (on, off) in note_pairs(&t.events) {
+    for note in t.notes() {
+        let (on, off) = (note.on_index, note.off_index);
         let Some(off) = off else { continue };
         let start = t.events[on].position() as i64;
         let mut len = t.events[off].position() as i64 - start;
@@ -320,17 +325,15 @@ pub fn length_track(img: &mut SonImage, slot: u16, op: LengthOp, value: u32) -> 
 }
 
 /// Humanize: displace every note-on at random by up to `amount` / 2 ticks
-/// either way (C:30bfc mode 9). The program draws from its own random
-/// generator; here `seed` makes the result repeatable.
+/// either way (C:30bfc mode 9). The program calls XBIOS 17. Accept a
+/// seed so a take can use the same sequence as a reference Atari run.
 pub fn humanize_track(img: &mut SonImage, slot: u16, amount: u32, seed: u32) -> bool {
     let Some(t) = img.track_mut(slot) else { return false };
     let amount = amount.min(100) as i64;
-    let mut state = seed | 1;
-    for (on, off) in note_pairs(&t.events) {
-        state ^= state << 13;
-        state ^= state >> 17;
-        state ^= state << 5;
-        let r = (state & 0x7FFF) as i64;
+    let mut state = seed;
+    for note in t.notes() {
+        let (on, off) = (note.on_index, note.off_index);
+        let r = (crate::functions::events::tos_random_next(&mut state) & 0x7FFF) as i64;
         let pos = t.events[on].position() as i64;
         set_position(&mut t.events, on, off, pos + amount * r / 0x7FFF - amount / 2, 2, true);
     }
@@ -402,8 +405,9 @@ impl Grid {
 /// only `next` changes, so the last note is never a target for later notes.
 #[derive(Clone)]
 pub(crate) struct UserWalk {
-    /// Template events (lead records), in stored order.
-    tpl: Vec<Event>,
+    /// Trial and write passes restart the same walk many times. Share the
+    /// immutable notes and loop markers instead of copying the track per pass.
+    tpl: std::rc::Rc<[Event]>,
     tstart: usize,
     tcur: usize,
     base: i64,
@@ -421,7 +425,10 @@ impl UserWalk {
         let (tslot, _) = user_groove_source(img, i);
         // An empty, missing or out-of-range template gives no grid (the
         // program's result for 125 of 128 corpus memory layouts).
-        let tpl = img.track(tslot).map(|t| t.events.clone()).unwrap_or_default();
+        let tpl = img.track(tslot).into_iter().flat_map(|t| &t.events)
+            .filter(|e| e.is_note_on() || (e.status() == 4 && e.data1() == 0))
+            .map(|e| Event { lead: e.lead, ext: Vec::new() })
+            .collect::<std::rc::Rc<[_]>>();
         let range = img.param_u8(P_GROOVE_RANGE + i) as i8 as i64;
         let mut w = UserWalk { tpl, tstart: 0, tcur: 0, base: 0, prev: 0, next: 0xF_FFFE, prev_vel: 0, next_vel: 0, range };
         if let Some(k) = w.tpl.iter().position(|e| e.is_note_on()) {
@@ -445,12 +452,8 @@ impl UserWalk {
                 self.next_vel = 0;
                 break;
             };
-            let (st, note) = (ev.status(), ev.is_note_on());
-            if !note && st != 4 {
-                continue;
-            }
-            let mut ev = ev.clone();
-            if st == 4 && ev.data1() == 0 {
+            let mut ev = ev;
+            if ev.status() == 4 {
                 // Loop mark: start the template again one length later.
                 let lp = ev.position() as i64;
                 let len = lp - TICK_ORIGIN as i64;
@@ -461,7 +464,7 @@ impl UserWalk {
                 self.base += len;
                 cursor = self.tstart;
                 self.tcur = self.tstart;
-                ev = self.tpl[cursor].clone();
+                ev = &self.tpl[cursor];
                 if p > self.base + lp {
                     // Far behind: jump to the cycle `p` is in.
                     let x = p - p % len;
@@ -607,7 +610,8 @@ pub fn groove_track_range(
     let weak = 100 - strength.min(100);
     let max_carry = (range / 2).clamp(0, 0x30);
     let mut carry = 0i64;
-    for (on, off) in note_pairs(&t.events) {
+    for note in t.notes() {
+        let (on, off) = (note.on_index, note.off_index);
         if let Some((start, _)) = range_ticks {
             let raw_pos = t.events[on].position();
             if raw_pos < start {

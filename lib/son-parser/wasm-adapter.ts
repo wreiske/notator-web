@@ -44,6 +44,8 @@ import type {
   RmgTemplate,
   RollNote,
   RollSnapshot,
+  TimingEdit,
+  TimingPreview,
   ScoreFonts,
   ScoreFontStyles,
   SegmentCopyOptions,
@@ -562,6 +564,7 @@ export interface SonDocument extends PlaySource {
   trackScoreMetadata(pattern: number, track: number): TrackScoreMetadata;
   deleteScoreNote(pattern: number, track: number, eventIndex: number, tick: number, key: number): boolean;
   insertScoreNote(pattern: number, track: number, note: EditedNote, transpose: number): boolean;
+  timingEdit(pattern: number, track: number, command: TimingEdit, revision?: string): TimingPreview;
   userGrooves(): UserGrooveEntry[];
   setUserGroove(index: number, entry: UserGrooveEntry): boolean;
   adaptiveGrooveSets(): AdaptiveGrooveSet[] | null;
@@ -1034,6 +1037,8 @@ function wrapDoc(doc: InstanceType<WasmModule["SonDocument"]>, mod: WasmModule):
       doc.insertScoreNote(pattern, track, note, transpose),
     trackScoreMetadata: (pattern, track) =>
       doc.trackScoreMetadata(pattern, track) as TrackScoreMetadata,
+    timingEdit: (pattern, track, command, revision) =>
+      doc.timingEdit(pattern, track, command, revision) as TimingPreview,
     userGrooves: () => doc.userGrooves() as UserGrooveEntry[],
     setUserGroove: (index, entry) => doc.setUserGroove(index, entry),
     adaptiveGrooveSets: () =>

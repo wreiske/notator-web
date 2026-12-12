@@ -1079,6 +1079,22 @@ export interface AdaptiveGrooveSet {
   tailByte: number;
 }
 
+export type TimingEdit =
+  | {kind: "quantize"; index: number; mode: number; range: number; strength: number}
+  | {kind: "adaptive"; index: number; set: AdaptiveGrooveSet}
+  | {kind: "groove"; index: number; template?: UserGrooveEntry}
+  | {kind: "dynamic"; index: number; template: UserGrooveEntry}
+  | {kind: "humanize"; amount: number; seed: number};
+
+export type TimingAttack = [fileTick: number, key: number, channel: number, velocity: number];
+export interface TimingPreview {
+  revision: string;
+  ppq: number;
+  before: TimingAttack[];
+  after: TimingAttack[];
+  adaptive?: {chosen: number[]; irregularFileTick?: number};
+}
+
 export type MidiMixerEvent =
   | { kind: "trackLoop" }
   | { kind: "level"; index: number; level: number }

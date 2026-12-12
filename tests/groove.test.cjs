@@ -1,0 +1,197 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { readFileSync } = require("node:fs");
+const { join } = require("node:path");
+require("./register.cjs");
+const { renderToStaticMarkup } = require("react-dom/server");
+const { createElement } = require("react");
+const { initSync } = require("../lib/son-parser-wasm/son_parser.js");
+initSync({
+  module: readFileSync(
+    join(__dirname, "../lib/son-parser-wasm/son_parser_bg.wasm"),
+  ),
+});
+const {
+  newSonDocument,
+  openSonDocument,
+} = require("../lib/son-parser/wasm-adapter.ts");
+const {
+  timingChanges,
+  timingWindows,
+  adaptiveIssues,
+  rhythmGuide,
+  gridChoices,
+} = require("../lib/notator/timing.ts");
+const {
+  GrooveDesignDialog,
+} = require("../components/dialogs/GrooveDesignDialog.tsx");
+
+async function song(t) {
+  const doc = await newSonDocument();
+  t.after(() => doc.close());
+  const notes = (ticks, key) =>
+    ticks.map((start, i) => ({
+      start,
+      end: start + 15,
+      key,
+      velocity: i % 2 ? 110 : 40,
+    }));
+  doc.setTrackNotes(1, 1, notes([0, 54, 96, 151], 57));
+  doc.setTrackLoop(1, 1, 1);
+  doc.setTrackNotes(1, 5, notes([7, 47, 112, 145, 201, 233, 411], 37));
+  doc.setUserGroove(0, {
+    pattern: 1,
+    track: 1,
+    dynamic: 13,
+    range: 30,
+    strength: 88,
+  });
+  return doc;
+}
+
+test("preview is read-only, identical to Apply, and track Undo restores timing", async (t) => {
+  const doc = await song(t);
+  const template = doc.userGrooves()[0];
+  for (const cmd of [
+    ...Array.from({ length: 6 }, (_, mode) => ({
+      kind: "quantize",
+      mode,
+      index: 4,
+      range: 20,
+      strength: 65,
+    })),
+    { kind: "groove", index: -18 },
+    { kind: "groove", index: 1, template },
+    { kind: "dynamic", index: 1, template },
+    { kind: "humanize", amount: 51, seed: 872673 },
+    ...doc
+      .adaptiveGrooveSets()
+      .map((set, i) => ({ kind: "adaptive", index: i + 11, set })),
+  ]) {
+    const before = doc.pianoRoll(1, 5);
+    const bytes = doc.toBytes().slice();
+    const preview = doc.timingEdit(1, 5, cmd);
+    assert.deepEqual(doc.toBytes(), bytes);
+    assert.ok(timingChanges(preview) > 0, JSON.stringify(cmd));
+    assert.deepEqual(doc.timingEdit(1, 5, cmd, preview.revision), preview);
+    const saved = await openSonDocument(doc.toBytes().slice());
+    assert.deepEqual(
+      saved
+        .pianoRoll(1, 5)
+        .notes.map((n) => [n.startFileTick, n.key, n.channel, n.velocity]),
+      preview.after,
+    );
+    if (cmd.mode === 2)
+      assert.deepEqual(
+        [saved.songFlags().captureRange, saved.songFlags().captureWeak],
+        [20, 35],
+      );
+    saved.close();
+    assert.equal(doc.undoTrack(), before.sourceSlot);
+    const restored = doc.pianoRoll(1, 5);
+    if (cmd.kind === "dynamic") {
+      // 3.21's Dynamic command marks the backup track's name in the header.
+      assert.deepEqual(restored.notes, before.notes);
+      assert.match(
+        doc.songData().patterns[1].tracks.find((t) => t.trackIndex === 5).name,
+        /U$|^\*Undo\*/,
+      );
+    } else assert.deepEqual(restored, before);
+  }
+});
+
+test("different MIDI data, stale settings and invalid templates never overwrite a take", async (t) => {
+  const doc = await song(t);
+  const cmd = { kind: "groove", index: 1, template: doc.userGrooves()[0] };
+  const p = doc.timingEdit(1, 5, cmd);
+  doc.insertEvent(1, 5, 11, 1, 64, 127, 2);
+  const before = doc.toBytes().slice();
+  assert.throws(() => doc.timingEdit(1, 5, cmd, p.revision), /changed/);
+  assert.throws(
+    () =>
+      doc.timingEdit(1, 5, {
+        ...cmd,
+        template: { ...cmd.template, pattern: 72 },
+      }),
+    /containing notes/,
+  );
+  assert.deepEqual(doc.toBytes(), before);
+  const fresh = doc.timingEdit(1, 5, cmd);
+  const settings = doc.adaptiveGrooveSets()[1];
+  doc.setAdaptiveGrooveSet(1, { ...settings, name: "New" });
+  assert.throws(() => doc.timingEdit(1, 5, cmd, fresh.revision), /changed/);
+});
+
+test("Adaptive user slots, double pass and invalid window warnings", async (t) => {
+  const doc = await song(t);
+  const set = doc.adaptiveGrooveSets()[0];
+  const users = doc.userGrooves();
+  assert.equal(gridChoices(users, true).length, 45);
+  set.cand.fill(10);
+  assert.match(adaptiveIssues(set, users, 192), /Irregular/);
+  set.cand[0] = 11;
+  set.outQuant[0] = -3;
+  set.flag = 1;
+  set.len[0] = 0;
+  assert.match(adaptiveIssues(set, users, 384), /1\/8/);
+  set.len[0] = 2;
+  assert.equal(adaptiveIssues(set, users, 384), null);
+  const p = doc.timingEdit(1, 5, { kind: "adaptive", index: 11, set });
+  assert.ok(p.adaptive.chosen[0] > 0);
+  assert.equal(p.adaptive.irregularFileTick, undefined);
+  users[0].pattern = 0;
+  assert.match(adaptiveIssues(set, users, 192), /save a template/);
+});
+
+test("rhythm guide uses file PPQ, preserves accents, skips empty pages and cuts off at the boundary", () => {
+  const before = [
+    [-1, 60, 1, 91],
+    [0, 60, 2, 40],
+    [0, 61, 2, 81],
+    [384, 60, 1, 127],
+    [1536, 61, 2, 72],
+    [7001, 44, 9, 10],
+  ];
+  const after = [...before].reverse();
+  const p = { ppq: 384, before, after };
+  assert.deepEqual(timingWindows(p), {
+    starts: [-1536, 0, 1536, 6144],
+    length: 1536,
+  });
+  assert.equal(timingChanges(p), 0);
+  const samples = rhythmGuide(before, 0, 1536, 384, 120, 48000);
+  assert.equal(samples.length, 96000);
+  assert.equal(samples[0], 0);
+  assert.ok(samples[1] > 0 && samples[24001] > samples[1]);
+  assert.ok(samples.slice(2200, 24000).every((s) => s === 0));
+  assert.ok(samples.slice(26200).every((s) => s === 0));
+  assert.deepEqual(samples, rhythmGuide(after, 0, 1536, 384, 120, 48000));
+});
+
+test("all four Groove Design panels render without triggering an edit", async (t) => {
+  const doc = await song(t);
+  const songData = doc.songData();
+  const before = doc.toBytes().slice();
+  for (const initialTab of ["quantize", "preset", "user", "adaptive"]) {
+    const body = renderToStaticMarkup(
+      createElement(GrooveDesignDialog, {
+        doc,
+        open: true,
+        song: songData,
+        patternIndex: 1,
+        selectedTrack: 5,
+        initialTab,
+        onDocumentMutated: assert.fail,
+        onClose: assert.fail,
+      }),
+    );
+    assert.match(body, /P1 · T6/);
+    assert.match(body, /Timing preview/);
+    assert.match(body, /attacks changed/);
+    if (initialTab === "adaptive") {
+      assert.match(body, /Output grid for slot 8/);
+      assert.match(body, /User 16/);
+    }
+  }
+  assert.deepEqual(doc.toBytes(), before);
+});

@@ -169,6 +169,7 @@ export const sondocument_tempo: (a: number) => number;
 export const sondocument_tempoInterpreter: (a: number) => [number, number, number];
 export const sondocument_thruProcessMidi: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number, number];
 export const sondocument_tickToSmpte: (a: number, b: number) => number;
+export const sondocument_timingEdit: (a: number, b: number, c: number, d: any, e: number, f: number) => [number, number, number];
 export const sondocument_toBytes: (a: number) => [number, number];
 export const sondocument_trackDisplayParams: (a: number, b: number, c: number) => [number, number, number];
 export const sondocument_trackFunction: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number];

@@ -678,6 +678,10 @@ export class SonDocument {
      */
     tickToSmpte(view_tick: number): number;
     /**
+     * Preview on a scratch image, or apply only the reviewed result.
+     */
+    timingEdit(pattern: number, track: number, command: any, revision?: string | null): any;
+    /**
      * Serialise to `.SON` bytes.
      */
     toBytes(): Uint8Array;
@@ -958,6 +962,7 @@ export interface InitOutput {
     readonly sondocument_tempoInterpreter: (a: number) => [number, number, number];
     readonly sondocument_thruProcessMidi: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number, number];
     readonly sondocument_tickToSmpte: (a: number, b: number) => number;
+    readonly sondocument_timingEdit: (a: number, b: number, c: number, d: any, e: number, f: number) => [number, number, number];
     readonly sondocument_toBytes: (a: number) => [number, number];
     readonly sondocument_trackDisplayParams: (a: number, b: number, c: number) => [number, number, number];
     readonly sondocument_trackFunction: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number];
