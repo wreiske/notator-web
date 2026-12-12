@@ -363,3 +363,35 @@ fn loop10_corpus_rmg_hyper_zero_diff_and_v1_load_setup_gating() {
     }
     assert!(rmg_checked > 0 && hyper_checked > 0);
 }
+
+#[test]
+fn split_transmissions_preserve_reply_positions_and_file_order() {
+    use son_parser::types::{HardwareMessage, TrackEvent};
+    let mut img = son_parser::file_ops::new_song();
+    let slot = track_slot(1, 0);
+    img.create_track(slot);
+    let t = img.track_mut(slot).unwrap();
+    let packet = |n: u32| pack_sysex_event(TICK_ORIGIN + n, &[0x7d, n as u8, 0]).unwrap();
+    let wait = |n: u32, count| encode_sysex_handshake(
+        TICK_ORIGIN + n,
+        SysExHandshake::WaitBytesContinue { count },
+    );
+    t.events = vec![
+        packet(0), wait(1, 5), packet(2), wait(3, 0), packet(4),
+        encode_sysex_handshake(TICK_ORIGIN + 5, SysExHandshake::WaitBytesRestart {count: 3}),
+        packet(6),
+    ];
+    let bytes = img.to_bytes();
+    let song = son_parser::view::build_song_data(&img);
+    let tr = son_parser::play::pattern_tracks(&song, 1).remove(0);
+    assert_eq!(tr.events.len(), 3);
+    let TrackEvent::SysEx(first) = &tr.events[0] else { panic!("expected initial packet") };
+    assert_eq!(first.data, [0xf0,0x7d,0,0,0x7d,2,0,0x7d,4,0,0xf7]);
+    assert_eq!(first.waits, [(4,5),(7,0)]);
+    assert!(matches!(&tr.events[1], TrackEvent::Hardware(e) if matches!(e.message,
+        HardwareMessage::Handshake {handshake: SysExHandshake::WaitBytesRestart { count:3 }})));
+    assert!(matches!(&tr.events[2], TrackEvent::SysEx(p) if p.waits.is_empty() && p.tick == 6));
+    assert_eq!(img.to_bytes(), bytes);
+    assert_eq!(extract_bulk_dump(img.track(slot).unwrap()).len(), 7);
+    assert!(pack_sysex_event(0, &[0xf0, 0x7d, 0x80, 0xf7]).is_none());
+}

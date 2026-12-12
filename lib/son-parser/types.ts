@@ -275,6 +275,7 @@ export interface SysExEvent {
   tick: number;
   /** Complete message, F0 .. F7 */
   data: number[] | Uint8Array;
+  waits?: [number, number][];
 }
 
 /** A note as the editor hands it back for saving (view ticks). */
@@ -328,6 +329,7 @@ export interface PlayTrack {
 
 /** Where the playback engine gets what a row or a pattern plays. */
 export interface PlaySource {
+  mixerBytes?(event: MidiMixerEvent, muted: boolean, restoredLevel?: number): number[] | null;
   rowTracks(row: number): PlayTrack[];
   patternTracks(pattern: number): PlayTrack[];
   /** Tempo over time when a pattern plays on its own */
@@ -954,6 +956,9 @@ export type BulkDumpStep =
     };
 
 export interface SysExStream {
+  eventIndex: number;
+  lastEventIndex: number;
+  waits: [number, number][];
   tick: number;
   bytes: number[];
 }

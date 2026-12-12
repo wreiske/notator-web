@@ -212,3 +212,29 @@ test("mute cancels scheduled strikes and sustain on only the intended slot", asy
   synth.cancelClicks();
   assert.equal(sources[5].stopTime, 1.015);
 });
+
+test("pressure, pedal release and RPN bend range follow their own key and channel", async t=>{
+  const {synth,sources}=fixture(t);
+  await synth.init();
+  await synth.preloadForSong([0]);
+  synth.noteOn(1,60,90,1.02);
+  synth.noteOn(1,62,90,1.02);
+  synth.noteOn(0,60,90,1.02);
+  synth.polyPressure(1,60,127,1.03);
+  const [pressure,plain]=[...synth.voices[1]];
+  assert.deepEqual(pressure.pressure.gain.events,[["target",1.2,1.03,0.005]]);
+  assert.equal(plain.pressure,undefined);
+  assert.equal([...synth.voices[0]][0].pressure,undefined);
+  synth.channelPressure(1,127,1.04);
+  assert.deepEqual(synth.channelGains[1].gain.events.at(-1),["target",100/127*1.2,1.04,.005]);
+  synth.controlChange(1,101,0,1.05);
+  synth.controlChange(1,100,0,1.05);
+  synth.controlChange(1,6,12,1.05);
+  synth.controlChange(1,38,50,1.05);
+  synth.pitchWheel(1,4096,1.06);
+  assert.deepEqual(sources[0].detune.events.at(-1),["set",625,1.06]);
+  assert.deepEqual(sources[2].detune.events,[]);
+  synth.controlChange(1,121,0,1.07);
+  assert.deepEqual(pressure.pressure.gain.events.at(-1),["target",1,1.07,.005]);
+  assert.deepEqual(sources[0].detune.events.at(-1),["set",0,1.07]);
+});

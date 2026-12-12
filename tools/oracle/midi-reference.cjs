@@ -14,7 +14,7 @@ const samples = {
 };
 
 function capture(folder, name) {
-  const input = readFileSync(join(folder, samples[name], "midi.txt"), "utf8");
+  const input = readFileSync(join(folder, name === "probe" ? "probe" : samples[name], "midi.txt"), "utf8");
   const messages = [],
     clocks = [];
   let status = 0,

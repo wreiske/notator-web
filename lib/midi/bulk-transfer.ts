@@ -1,0 +1,268 @@
+import type {
+  BulkDumpStep,
+  SysExHandshake,
+  SysExStream,
+} from "@/lib/son-parser/types";
+
+/** The Rust decoder groups adjacent fragments. Offsets include the first F0. */
+export type DumpCommand =
+  | SysExHandshake
+  | {
+      kind: "packet";
+      bytes: number[];
+      waits?: [number, number][];
+    };
+
+export function dumpCommands(
+  steps: BulkDumpStep[],
+  streams: SysExStream[],
+): DumpCommand[] {
+  const byStart = new Map(streams.map((s) => [s.eventIndex, s]));
+  const commands: DumpCommand[] = [];
+  let last = -1;
+  for (const step of steps) {
+    if (step.eventIndex <= last) continue;
+    if (step.step === "handshake") {
+      commands.push(step.handshake);
+    } else {
+      const packet = byStart.get(step.eventIndex);
+      if (!packet) throw new Error("Cannot find the complete SysEx message.");
+      last = packet.lastEventIndex;
+      commands.push({
+        kind: "packet",
+        bytes: packet.bytes,
+        waits: packet.waits,
+      });
+    }
+  }
+  return commands;
+}
+
+export function validSysEx(bytes: number[]): boolean {
+  return (
+    bytes.length >= 3 &&
+    bytes[0] === 0xf0 &&
+    bytes.at(-1) === 0xf7 &&
+    bytes.every(
+      (v, i) =>
+        !i ||
+        i === bytes.length - 1 ||
+        (Number.isInteger(v) && v >= 0 && v < 128),
+    )
+  );
+}
+
+type Sink = {
+  /** Web MIDI accepts only complete messages. A raw duplex link can pause inside one. */
+  raw?: boolean;
+  send(bytes: number[], timestamp?: number): void | boolean;
+  error(reason: string): void;
+  progress?(status: string): void;
+};
+
+type Pending = {
+  command: { kind: "write"; bytes: number[] } | SysExHandshake;
+  due?: number;
+  slot?: number;
+};
+
+interface Wait {
+  slot?: number;
+  from: number;
+  until: number;
+  remaining: number;
+  eox: boolean;
+  timer?: ReturnType<typeof setTimeout>;
+}
+
+// N:14492 and N:148c4 use count-down loops on an 8 MHz 68000. Approximate
+// them with monotonic timers. The byte timeout restarts on every input byte.
+const BYTE_TIMEOUT_MS = 610;
+const EOX_UNIT_MS = 7;
+const MAX_QUEUE = 4096;
+
+/** One ordered transfer per physical output. Waits gate later device
+ * packets, leaving clock, notes and unrelated devices free to play. */
+export class BulkTransfer {
+  private queue: Pending[] = [];
+  private wait: Wait | null = null;
+  private ignore: { from: number; remaining: number; slot?: number } | null =
+    null;
+  private failed = false;
+  private finished?: () => void;
+
+  constructor(private readonly sink: Sink) {}
+
+  get waiting() {
+    return !!this.wait;
+  }
+  get aborted() {
+    return this.failed;
+  }
+
+  cancel() {
+    clearTimeout(this.wait?.timer);
+    this.wait = this.ignore = null;
+    this.finished = undefined;
+    this.queue.length = 0;
+    this.failed = false;
+  }
+
+  cancelMuted(audible: (slot: number) => boolean) {
+    const muted = (slot?: number) => slot !== undefined && !audible(slot);
+    if (
+      muted(this.wait?.slot) ||
+      muted(this.ignore?.slot) ||
+      this.queue.some((p) => muted(p.slot))
+    )
+      this.cancel();
+  }
+
+  private abort(message: string) {
+    this.cancel();
+    this.failed = true;
+    this.sink.error(message);
+  }
+
+  /** Preflight all packets in a manual send before sending the first byte. */
+  enqueue(
+    commands: DumpCommand[],
+    due?: number,
+    slot?: number,
+    finished?: () => void,
+  ) {
+    if (this.failed) return;
+    const push = (command: Pending["command"]) =>
+      this.queue.push({ command, due, slot });
+    for (const command of commands) {
+      if (command.kind === "waitBytesContinue") {
+        return this.abort(
+          "The split SysEx is missing an adjacent packet. Check the dump sequence.",
+        );
+      }
+      if (command.kind !== "packet") {
+        push(command);
+      } else {
+        const { bytes, waits } = command;
+        if (!validSysEx(bytes))
+          return this.abort("Invalid SysEx bytes. Transfer stopped.");
+        let start = 0;
+        for (const [offset, count] of waits ?? []) {
+          if (!count) continue;
+          if (!this.sink.raw) {
+            return this.abort(
+              "This dump waits for a reply inside a packet. Use a raw serial MIDI adapter in the SysEx editor.",
+            );
+          }
+          if (offset <= start || offset >= bytes.length - 1)
+            return this.abort("Invalid SysEx split position.");
+          push({ kind: "write", bytes: bytes.slice(start, offset) });
+          push({ kind: "waitBytesContinue", count });
+          start = offset;
+        }
+        push({ kind: "write", bytes: start ? bytes.slice(start) : bytes });
+      }
+      if (this.queue.length > MAX_QUEUE)
+        return this.abort("Too many packets waiting for a device reply.");
+    }
+    if (finished) this.finished = finished;
+    this.pump();
+  }
+
+  private pump() {
+    while (!this.wait && this.queue.length) {
+      const { command, due, slot } = this.queue.shift()!;
+      const now = performance.now();
+      const from = Math.max(now, due ?? now);
+      if (command.kind === "write") {
+        try {
+          if (
+            this.sink.send(
+              command.bytes,
+              due === undefined ? undefined : from,
+            ) === false
+          )
+            return this.abort(
+              "The MIDI output is unavailable. Check the selected port and SysEx permission.",
+            );
+        } catch {
+          return this.abort(
+            "Could not send the SysEx packet. Check the device connection.",
+          );
+        }
+      } else if (command.kind === "ignoreBytes") {
+        this.ignore = command.count
+          ? { from, remaining: command.count, slot }
+          : null;
+      } else {
+        const eox = command.kind === "waitEox";
+        const remaining = eox ? 1 : command.count;
+        if (!remaining) continue;
+        const timeout = eox
+          ? command.timeoutUnits * EOX_UNIT_MS
+          : BYTE_TIMEOUT_MS;
+        this.wait = { from, until: from + timeout, slot, eox, remaining };
+        this.armTimeout(this.wait);
+        this.sink.progress?.(
+          eox
+            ? "Waiting for end of SysEx…"
+            : `Waiting for ${remaining} MIDI input bytes…`,
+        );
+      }
+    }
+    if (!this.wait && !this.failed && this.finished) {
+      const done = this.finished;
+      this.finished = undefined;
+      done();
+    }
+  }
+
+  private armTimeout(wait: Wait) {
+    clearTimeout(wait.timer);
+    wait.timer = setTimeout(
+      () => {
+        if (this.wait === wait)
+          this.abort(
+            "The MIDI device did not reply in time. Transfer stopped.",
+          );
+      },
+      Math.max(0, wait.until - performance.now()),
+    );
+  }
+
+  /** Return true for a reply that must not be echoed or recorded. Input
+   * messages are atomic in Web MIDI. Realtime stays independent of SysEx. */
+  receive(
+    bytes: number[] | Uint8Array,
+    port = 0,
+    timestamp = performance.now(),
+  ): boolean {
+    if (this.failed || (!this.wait && !this.ignore)) return false;
+    let consumed = false;
+    for (const byte of bytes) {
+      if (byte >= 0xf8) continue;
+      const ignore = this.ignore;
+      if (!port && ignore && timestamp >= ignore.from) {
+        consumed = true;
+        if (!--ignore.remaining) this.ignore = null;
+      }
+      const w = this.wait;
+      if (!w || timestamp < w.from) continue;
+      if (timestamp > w.until) {
+        this.abort("The MIDI device did not reply in time. Transfer stopped.");
+        return consumed;
+      }
+      if (w.eox ? byte !== 0xf7 : port !== 0) continue;
+      consumed = true;
+      if (--w.remaining > 0) {
+        w.until = timestamp + BYTE_TIMEOUT_MS;
+        this.armTimeout(w);
+      } else {
+        clearTimeout(w.timer);
+        this.wait = null;
+        this.pump();
+      }
+    }
+    return consumed;
+  }
+}

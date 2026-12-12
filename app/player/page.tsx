@@ -451,6 +451,7 @@ function PlayerContent() {
     const engine = new PlaybackEngine();
     engine.setCallbacks({
       onError: setError,
+      onDeviceNotice: showNotice,
       onStateChange: (state: PlaybackState) => {
         setPlaybackState(state);
         if (state !== "playing") display.clear();
@@ -515,9 +516,21 @@ function PlayerContent() {
       },
     });
     engineRef.current = engine;
+    const midiManager = getMidiManager();
+    const detachConsumer = midiManager.setInputConsumer((msg) =>
+      engine.receiveDeviceReply(msg.data, msg.port ?? 0, msg.timestamp),
+    );
+    const onPanic = () => {
+      engine.pause();
+      engine.cancelDeviceTransfers();
+      engine.getSynth().panic();
+    };
+    midiManager.on("panic", onPanic);
     return () => {
       engine.setCallbacks({});
       cloudRef.current?.dispose();
+      midiManager.off("panic", onPanic);
+      detachConsumer();
       engine.destroy();
       display.dispose();
       engineRef.current = null;
@@ -1215,40 +1228,10 @@ function PlayerContent() {
 
   const handleSendRawMidi = useCallback(
     (bytes: number[]): boolean => {
-      if (bytes.length === 0) return false;
       if ((cloudRef.current || communitySource) && bytes[0] === 0xf0) return false;
-      const engine = engineRef.current;
-      if (midi.sendRaw(engine?.routeMidiBytes(bytes) ?? bytes)) return true;
-      // The built-in synth keeps the original source channels for mixing.
-      const status = bytes[0];
-      if (!engine || status >= 0xf0) return false;
-      const kind = status & 0xf0;
-      const ch = status & 0x0f;
-      if (kind === 0x90 && bytes.length >= 3) {
-        engine.initSynth().then(() =>
-          engine.getSynth().noteOn(ch, bytes[1], bytes[2]),
-        );
-        return true;
-      }
-      if (kind === 0x80 && bytes.length >= 2) {
-        engine.getSynth().noteOff(ch, bytes[1]);
-        return true;
-      }
-      if (kind === 0xb0 && bytes.length >= 3) {
-        engine.getSynth().controlChange(ch, bytes[1], bytes[2]);
-        return true;
-      }
-      if (kind === 0xc0 && bytes.length >= 2) {
-        engine.getSynth().programChange(ch, bytes[1]);
-        return true;
-      }
-      if (kind === 0xe0 && bytes.length >= 3) {
-        engine.getSynth().pitchWheel(ch, ((bytes[2] << 7) | bytes[1]) - 8192);
-        return true;
-      }
-      return false;
+      return engineRef.current?.liveMessage(bytes) ?? false;
     },
-    [midi, communitySource],
+    [communitySource],
   );
 
   // Save .SON
@@ -1510,7 +1493,7 @@ function PlayerContent() {
             0,
           );
           for (const out of res.thru) {
-            manager.sendRaw(engine.routeMidiBytes(out.bytes), out.port);
+            engine.liveMessage(out.bytes, out.port);
           }
           if (!res.recordable) return;
         } catch {
@@ -2901,7 +2884,7 @@ function PlayerContent() {
             : null
         }
         onToggleMidiThru={midi.toggleMidiThru}
-        onMidiPanic={() => { engineRef.current?.pause(); engineRef.current?.getSynth().panic(); midi.panic(); }}
+        onMidiPanic={midi.panic}
         onOpenMidiSettings={() => setShowMidiSettings(true)}
         onOpenChannelMap={() => setChannelMapDialog("manual")}
         onOpenScoreEditor={() => setShowScoreEditor(true)}
@@ -3977,9 +3960,13 @@ function PlayerContent() {
           song={song}
           patternIndex={selectedTrackTarget.pattern}
           selectedTrack={selectedTrackTarget.track}
-          sysexEnabled={!communitySource && midi.sysexEnabled}
+          local={!communitySource && !cloud}
+          sysexEnabled={midi.sysexEnabled}
           onEnableSysex={midi.toggleSysex}
-          onSendMidi={handleSendRawMidi}
+          onPause={() => engineRef.current?.pause()}
+          onSendDump={(port, commands, status) =>
+            engineRef.current?.sendDump(port, commands, status) ?? (() => {})
+          }
           onDocumentMutated={() => refreshFromDocument(activePatternIndex)}
           onClose={() => setShowSysexEditor(false)}
         />
@@ -4028,7 +4015,7 @@ function PlayerContent() {
           doc={docRef.current}
           patternIndex={selectedTrackTarget.pattern}
           selectedTrack={selectedTrackTarget.track}
-          onSendMidi={handleSendRawMidi}
+          onSendMidi={bytes => midi.sendRaw(bytes, 0)}
           onDocumentMutated={() => refreshFromDocument(activePatternIndex)}
           onClose={() => setShowMidiMixer(false)}
         />

@@ -2288,14 +2288,19 @@ impl SonDocument {
         struct JsStream {
             tick: u32,
             bytes: Vec<u8>,
+            event_index: usize,
+            last_event_index: usize,
+            waits: Vec<(usize, u8)>,
         }
         let slot = self.slot(pattern, track)?;
         let out: Vec<JsStream> = match self.image.track(slot) {
-            Some(t) => sysex::reassemble_sysex_streams(t)
-                .into_iter()
-                .map(|(raw, bytes)| JsStream {
-                    tick: view::to_view_tick(&self.image, raw),
-                    bytes,
+            Some(t) => sysex::transmissions(t)
+                .map(|(event_index, message, last_event_index)| JsStream {
+                    tick: view::to_view_tick(&self.image, message.tick),
+                    bytes: message.data,
+                    waits: message.waits,
+                    event_index,
+                    last_event_index,
                 })
                 .collect(),
             None => Vec::new(),

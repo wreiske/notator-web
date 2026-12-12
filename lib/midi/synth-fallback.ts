@@ -56,6 +56,12 @@ function defaultChannel() {
     expression: 127,
     pan: 64,
     bend: 0,
+    wheel: 0,
+    bendSemitones: 2,
+    bendCents: 0,
+    rpnMsb: 127,
+    rpnLsb: 127,
+    pressure: 0,
     sustain: false,
   };
 }
@@ -63,7 +69,11 @@ function defaultChannel() {
 type Channel = ReturnType<typeof defaultChannel>;
 
 function channelGain(state: Channel): number {
-  return (state.volume / 127) * (state.expression / 127);
+  // A small dynamic lift gives pressure an audible effect on fixed GM
+  // samples without replacing the instrument's own amplitude envelope.
+  return (
+    (state.volume / 127) * (state.expression / 127) * (1 + state.pressure / 635)
+  );
 }
 
 function channelPan(state: Channel): number {
@@ -74,6 +84,8 @@ interface Voice {
   source: AudioBufferSourceNode | OscillatorNode;
   gain: AudioParam;
   envelope?: Envelope;
+  output: GainNode;
+  pressure?: GainNode;
   note: number;
   /** File slot, or undefined for live preview and keyboard input. */
   slot?: number;
@@ -227,6 +239,24 @@ export class SynthFallback {
         state.sustain = val >= 64;
         if (!state.sustain) this.releaseSustained(ch, t);
         break;
+      case 101:
+        state.rpnMsb = val;
+        break;
+      case 100:
+        state.rpnLsb = val;
+        break;
+      case 98:
+      case 99: // NRPN selection cancels the active RPN.
+        state.rpnMsb = state.rpnLsb = 127;
+        break;
+      case 6:
+      case 38:
+        if (!state.rpnMsb && !state.rpnLsb) {
+          if (controller === 6) state.bendSemitones = val;
+          else state.bendCents = Math.min(99, val);
+          this.pitchWheel(ch, state.wheel, t);
+        }
+        break;
       case 120: // All sound off
       case 123: // All notes off
         state.sustain = false;
@@ -237,6 +267,11 @@ export class SynthFallback {
       case 121: // Reset all controllers
         state.expression = 127;
         state.sustain = false;
+        state.rpnMsb = state.rpnLsb = 127;
+        state.pressure = 0;
+        for (const voice of this.voices[ch]) {
+          voice.pressure?.gain.setTargetAtTime(1, t, 0.005);
+        }
         this.releaseSustained(ch, t);
         this.channelGains[ch]?.gain.setTargetAtTime(
           channelGain(state),
@@ -248,12 +283,52 @@ export class SynthFallback {
     }
   }
 
-  /** MIDI pitch bend (-8192..8191, ±2 semitones). */
+  channelPressure(channel: number, value: number, when?: number): void {
+    const ch = channel & 15;
+    const t = this.time(when);
+    const state = this.channelAt(ch, t, true);
+    state.pressure = value & 127;
+    this.channelGains[ch]?.gain.setTargetAtTime(channelGain(state), t, 0.005);
+  }
+
+  polyPressure(
+    channel: number,
+    key: number,
+    value: number,
+    when?: number,
+  ): void {
+    const t = this.time(when);
+    const ctx = this.audioContext;
+    if (!ctx) return;
+    for (const voice of this.voices[channel & 15]) {
+      if (
+        voice.note !== key ||
+        voice.start > t ||
+        voice.end <= t ||
+        voice.state === "released"
+      )
+        continue;
+      if (!voice.pressure) {
+        // Allocate only for keys actually receiving pressure. The pooled
+        // WebAudioFont envelope remains the destination of this voice.
+        voice.pressure = ctx.createGain();
+        voice.source.disconnect();
+        voice.source.connect(voice.pressure);
+        voice.pressure.connect(voice.output);
+      }
+      voice.pressure.gain.setTargetAtTime(1 + (value & 127) / 635, t, 0.005);
+    }
+  }
+
+  /** MIDI pitch bend (-8192..8191, default ±2 semitones, RPN 0). */
   pitchWheel(channel: number, value: number, when?: number): void {
     const ch = channel & 0x0f;
     const t = this.time(when);
-    const cents = (Math.max(-8192, Math.min(8191, value)) / 8192) * 200;
-    this.channelAt(ch, t, true).bend = cents;
+    const state = this.channelAt(ch, t, true);
+    state.wheel = Math.max(-8192, Math.min(8191, value));
+    const cents =
+      (state.wheel / 8192) * (state.bendSemitones * 100 + state.bendCents);
+    state.bend = cents;
     for (const voice of this.voices[ch]) {
       if (voice.state !== "released") {
         voice.source.detune?.setValueAtTime(cents, t);
@@ -307,6 +382,7 @@ export class SynthFallback {
       ? {
           source: envelope.audioBufferSourceNode,
           gain: envelope.gain,
+          output: envelope,
           envelope,
           note: nn,
           start: envelope.when,
@@ -356,7 +432,7 @@ export class SynthFallback {
     node.connect(target);
     source.start(t);
     source.stop(end);
-    return { source, gain, note, start: t, end, state: "held" };
+    return { source, gain, output: node, note, start: t, end, state: "held" };
   }
 
   noteOff(channel: number, note: number, when?: number, slot?: number): void {

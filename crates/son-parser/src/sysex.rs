@@ -92,6 +92,9 @@ pub fn pack_sysex_event(tick: u32, payload_or_framed: &[u8]) -> Option<Event> {
     if framed.last() != Some(&0xF7) {
         framed.push(0xF7);
     }
+    if framed.len() < 4 || framed[1..framed.len() - 1].iter().any(|&b| b > 127) {
+        return None;
+    }
     pack_midi_to_event(&framed, tick)
 }
 
@@ -151,38 +154,48 @@ pub fn extract_bulk_dump(t: &TrackBlock) -> Vec<BulkDumpStep> {
     out
 }
 
-/// Reassemble logical SysEx streams across `P_USER 126` (`WaitBytesContinue`) mid-packet splits
-/// (`N:0x1489c`: no `0xF7` or fresh `0xF0` emitted between segments), returning `(tick, framed_F0..F7)` pairs.
-pub fn reassemble_sysex_streams(t: &TrackBlock) -> Vec<(u32, Vec<u8>)> {
-    let mut streams: Vec<(u32, Vec<u8>)> = Vec::new();
-    let mut i = 0usize;
-    while i < t.events.len() {
-        let Some(first) = unpack_sysex_event(&t.events[i]) else {
-            i += 1;
-            continue;
+/// The original transmitter reads ahead across P_USER 126 and the
+/// immediately following packet without writing F7 or a second F0.
+/// Keep the offsets for a duplex byte stream. A message-only transport
+/// can still send a joined packet when every wait is zero.
+pub fn transmission(events: &[Event], tick: u32) -> Option<(crate::types::SysExEvent, usize)> {
+    let mut data = unpack_event_to_midi(events.first().filter(|ev| ev.status() == 15)?)?;
+    let mut waits = Vec::new();
+    let mut n = 1;
+    while let [pause, next, ..] = &events[n..] {
+        let Some(SysExHandshake::WaitBytesContinue { count }) = decode_sysex_handshake(pause) else {
+            break;
         };
-        let tick = first.tick;
-        let mut buf = vec![0xF0];
-        buf.extend_from_slice(&first.data);
-        i += 1;
-        // Continue concatenating while immediately followed by `P_USER 126` + another `0xF0`.
-        while i + 1 < t.events.len()
-            && matches!(
-                decode_sysex_handshake(&t.events[i]),
-                Some(SysExHandshake::WaitBytesContinue { .. })
-            )
-        {
-            if let Some(cont) = unpack_sysex_event(&t.events[i + 1]) {
-                buf.extend_from_slice(&cont.data);
-                i += 2;
-            } else {
-                break;
-            }
+        if next.status() != 15 {
+            break;
         }
-        buf.push(0xF7);
-        streams.push((tick, buf));
+        let part = unpack_event_to_midi(next)?;
+        data.pop(); // previous F7
+        waits.push((data.len(), count));
+        data.extend_from_slice(&part[1..]); // skip next F0
+        n += 2;
     }
-    streams
+    Some((crate::types::SysExEvent { tick, data, waits }, n))
+}
+
+pub fn transmissions(t: &TrackBlock) -> impl Iterator<Item = (usize, crate::types::SysExEvent, usize)> + '_ {
+    let mut i = 0;
+    std::iter::from_fn(move || {
+        while let Some(event) = t.events.get(i) {
+            let start = i;
+            if let Some((packet, n)) = transmission(&t.events[i..], event.position()) {
+                i += n;
+                return Some((start, packet, i - 1));
+            }
+            i += 1;
+        }
+        None
+    })
+}
+
+/// Each entry contains the file tick and complete F0..F7 bytes.
+pub fn reassemble_sysex_streams(t: &TrackBlock) -> Vec<(u32, Vec<u8>)> {
+    transmissions(t).map(|(_, msg, _)| (msg.tick, msg.data)).collect()
 }
 
 /// Exact Notator SL 3.21 MIDI Manufacturer ID lookup table (`C:0x2a022`, `C:0x44c6a..0x44f7b`,

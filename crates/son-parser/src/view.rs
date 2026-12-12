@@ -78,10 +78,20 @@ fn hardware_message(img: &SonImage, ev: &Event) -> Option<HardwareMessage> {
 
 fn view_events_with_channels(img: &SonImage, t: &TrackBlock, part: Part) -> Vec<(TrackEvent, u8, i32)> {
     let mut out = Vec::new();
-    for ev in &t.events {
+    let mut consumed = 0;
+    for (index, ev) in t.events.iter().enumerate() {
+        if index < consumed { continue; }
         let early = ev.position() < TICK_ORIGIN;
         let tick = match part {
-            Part::Main if early => continue,
+            Part::Main if early => {
+                // A logical transmission may cross the pickup boundary.
+                if ev.status() == 15 {
+                    if let Some((_, n)) = crate::sysex::transmission(&t.events[index..], 0) {
+                        consumed = index + n;
+                    }
+                }
+                continue;
+            }
             Part::Main => to_view_tick(img, ev.position()),
             Part::LeadIn if !early => continue,
             Part::LeadIn => (TICK_ORIGIN - ev.position()).div_ceil(scale(img)),
@@ -99,11 +109,11 @@ fn view_events_with_channels(img: &SonImage, t: &TrackBlock, part: Part) -> Vec<
                 tick,
                 value: (((ev.data2() as i16) << 7) | ev.data1() as i16) - 8192,
             }),
-            // Keep both lead bytes and any zero checksum, stripping only record flags.
-            0xF => TrackEvent::SysEx(SysExEvent {
-                tick,
-                data: crate::record::unpack_event_to_midi(ev).expect("SysEx status"),
-            }),
+            0xF => {
+                let Some((packet, n)) = crate::sysex::transmission(&t.events[index..], tick) else { continue };
+                consumed = index + n;
+                TrackEvent::SysEx(packet)
+            }
             _ => {
                 let Some(message) = hardware_message(img, ev) else { continue };
                 TrackEvent::Hardware(HardwareEvent { tick, message })

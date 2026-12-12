@@ -25,6 +25,8 @@ import type {
   SongData,
   TrackEvent,
 } from "@/lib/son-parser/types";
+import { MidiPerformance, templateMessage } from "@/lib/midi/performance";
+import type { DumpCommand } from "@/lib/midi/bulk-transfer";
 import { GM_KIT } from "@/lib/midi/channel-map";
 import { TempoClock } from "./tempo-clock";
 import { SynthFallback } from "@/lib/midi/synth-fallback";
@@ -38,13 +40,13 @@ import {
   panic as midiPanic,
   pitchWheel as midiPitchWheel,
   programChange as midiProgramChange,
-  sendSysEx as midiSendSysEx,
 } from "@/lib/midi/web-midi";
 
 export type PlaybackState = "stopped" | "playing" | "paused";
 
 export interface PlaybackCallbacks {
   onError?: (message: string) => void;
+  onDeviceNotice?: (message: string) => void;
   onStateChange?: (state: PlaybackState) => void;
   /**
    * Fires during playback and seeks.
@@ -149,8 +151,30 @@ export class PlaybackEngine {
   // Shared songs can contain device-memory writes. Parsing for display and
   // mapping is independent of whether the file may send SysEx to hardware.
   private allowSongSysEx = true;
+  private devices = new MidiPerformance((text) =>
+    (this.callbacks.onDeviceNotice ?? this.callbacks.onError)?.(text)
+  );
+
+  receiveDeviceReply(bytes: number[], port: number, timestamp: number): boolean {
+    return this.allowSongSysEx && this.devices.receive(bytes, port, timestamp);
+  }
+
+  sendDump(port: number, commands: DumpCommand[], status: (text: string, done: boolean) => void): () => void {
+    const out = this.resolveOutput(port);
+    if (!this.allowSongSysEx || !out || out.sysexEnabled === false) {
+      status("Open a local song and select a hardware output with SysEx enabled.", true);
+      return () => {};
+    }
+    if (this.state === "playing") this.pause();
+    return this.devices.manualDump(out, commands, status);
+  }
+
+  cancelDeviceTransfers(): void {
+    this.devices.cancelTransfers();
+  }
 
   setAllowSongSysEx(allowed: boolean) {
+    if (!allowed) this.devices.cancelTransfers();
     this.allowSongSysEx = allowed;
   }
 
@@ -290,7 +314,11 @@ export class PlaybackEngine {
     );
     const changed =
       this.midiOutput?.id !== output?.id ||
-      ports.some((next, p) => next?.id !== this.resolveOutput(p)?.id);
+      ports.some((next, p) => {
+        const before = this.resolveOutput(p);
+        return next?.id !== before?.id || next?.sysexEnabled !== before?.sysexEnabled;
+      });
+    if (changed) this.devices.cancelTransfers();
     const reroute = changed && this.state === "playing";
     const tick = this.getCurrentTick();
     if (reroute) {
@@ -496,27 +524,15 @@ export class PlaybackEngine {
 
     for (const msg of res.messages) {
       if (!msg.bytes || msg.bytes.length === 0) continue;
-      const status = msg.bytes[0];
-      const kind = status & 0xf0;
-      const ch = status & 0x0f;
-      if (!this.allowSongSysEx && status === 0xf0) continue;
-      if (this.skipProgram(ch, kind, msg.bytes[1])) continue;
-      const out = this.resolveOutput(msg.port ?? 0);
-      if (out) {
-        out.send(
-          this.routeMidiBytes(msg.bytes),
-          when === undefined ? undefined : this.midiTime(when),
-        );
-      } else {
-        if (kind === 0xc0 && msg.bytes.length >= 2) {
-          this.synth.programChange(ch, msg.bytes[1], when);
-        } else if (kind === 0xb0 && msg.bytes.length >= 3) {
-          this.synth.controlChange(ch, msg.bytes[1], msg.bytes[2], when);
-        } else if (kind === 0xe0 && msg.bytes.length >= 3) {
-          const val = ((msg.bytes[2] << 7) | msg.bytes[1]) - 8192;
-          this.synth.pitchWheel(ch, val, when);
+      if (msg.kind === "rmgSwitch") {
+        if (this.allowSongSysEx) {
+          this.devices.chaseMixer(msg.bytes, this.resolveOutput(0),
+            when === undefined ? undefined : this.midiTime(when));
         }
+        continue;
       }
+      const parsed = templateMessage(msg.bytes, 0);
+      if (parsed) this.dispatchEvent(parsed.channel, parsed.event, when, msg.port);
     }
   }
 
@@ -1180,6 +1196,7 @@ export class PlaybackEngine {
         this.releaseTrack(track);
       }
     }
+    this.devices.cancelMuted(slot => this.isTrackAudible(slot));
     for (const slot of slots) this.synth.silenceTrack(slot);
     // Send in insertion order at the exact attack time. Clearing the whole
     // port here would drop notes and clock pulses from other tracks.
@@ -1514,6 +1531,7 @@ export class PlaybackEngine {
   }
 
   private beginScheduling(from = 0): void {
+    this.devices.cancelTransfers();
     this.stopScheduler();
     this.prepareHardware();
     this.spans.push(
@@ -1858,11 +1876,12 @@ export class PlaybackEngine {
         track.nextEventIndex++;
         if (!audible || (event.tick >= end && event.type !== "note_off"))
           continue;
-        events.push({
-          track,
-          event,
-          channel: track.eventChannels?.[idx] ?? track.channel,
-        });
+        if (event.type === "hardware" && event.message.kind === "rmg") {
+          const parsed = templateMessage(event.message.bytes, event.tick);
+          if (parsed) events.push({track, ...parsed});
+        } else {
+          events.push({track, event, channel:track.eventChannels?.[idx] ?? track.channel});
+        }
       }
     }
     // Preserve Rust's ordering for equally timed attacks and releases, even
@@ -1966,6 +1985,17 @@ export class PlaybackEngine {
     this.callbacks.onPositionChange?.(entryTick, songTick, patternTick);
   }
 
+  /** Live keyboard Thru and RMG preview use the same routes as playback. */
+  liveMessage(bytes: number[], port = 0): boolean {
+    const parsed = templateMessage(bytes, 0);
+    if (!parsed) return false;
+    const out = this.resolveOutput(port);
+    if (parsed.event.type === "sysex" && (!this.allowSongSysEx || !out || out.sysexEnabled === false)) return false;
+    if (!out && parsed.event.type === "note_on" && !this.synth.getAudioContext()) void this.initSynth();
+    this.dispatchEvent(parsed.channel, parsed.event, undefined, port);
+    return true;
+  }
+
   /** Dispatch a single event to Web MIDI (routed by Notator Port A..F) or the internal GM synth */
   private dispatchEvent(
     channel: number,
@@ -1981,6 +2011,20 @@ export class PlaybackEngine {
       this.skipProgram(channel, 0xb0, event.controller)
     )
       return;
+    if (event.type === "hardware") {
+      if (!this.allowSongSysEx) return;
+      const message = event.message;
+      const time = whenSecs === undefined ? undefined : this.midiTime(whenSecs);
+      if (message.kind === "mixer") {
+        this.devices.mixer(message.event, this.source, this.resolveOutput(0), time);
+      } else {
+        const out = this.resolveOutput(port);
+        if (!out) return;
+        if (message.kind === "songSelect") out.send([0xf3, message.song & 127], time);
+        if (message.kind === "handshake") this.devices.queue(out, message.handshake, time, slot);
+      }
+      return;
+    }
     const out = this.resolveOutput(port);
     if (out) {
       // Track state remains keyed by the source, including synthetic note-offs.
@@ -2031,7 +2075,9 @@ export class PlaybackEngine {
           midiChannelPressure(out, channel, event.pressure, timestamp);
           break;
         case "sysex":
-          if (this.allowSongSysEx) midiSendSysEx(out, event.data, timestamp);
+          if (this.allowSongSysEx) this.devices.queue(out, {
+            kind:"packet", bytes:Array.from(event.data), waits:event.waits,
+          }, timestamp, slot);
           break;
       }
     } else {
@@ -2062,12 +2108,19 @@ export class PlaybackEngine {
         case "pitch_wheel":
           this.synth.pitchWheel(channel, event.value, whenSecs);
           break;
+        case "aftertouch":
+          this.synth.polyPressure(channel, event.note, event.pressure, whenSecs);
+          break;
+        case "channel_pressure":
+          this.synth.channelPressure(channel, event.pressure, whenSecs);
+          break;
       }
     }
   }
 
   /** Silence all active notes across internal synth and all mapped hardware ports */
   private silenceAll(): void {
+    this.devices.reset();
     this.pendingAttacks = [];
     this.synth.panic();
     const paniced = new Set<string>();

@@ -583,8 +583,9 @@ function playTracks(tracks: PlayTrack[]): PlayTrack[] {
   return tracks;
 }
 
-function wrapDoc(doc: InstanceType<WasmModule["SonDocument"]>): SonDocument {
+function wrapDoc(doc: InstanceType<WasmModule["SonDocument"]>, mod: WasmModule): SonDocument {
   return {
+    mixerBytes: (event, muted, level) => mod.midiMixerToPitchBend(event, muted, level) ?? null,
     songData: () => doc.songData() as SongData,
     toBytes: () => doc.toBytes(),
     setTrackNotes: (pattern, track, notes) => {
@@ -1008,7 +1009,7 @@ function wrapDoc(doc: InstanceType<WasmModule["SonDocument"]>): SonDocument {
 /** Create a fresh Notator SL 3.21 empty song (`File -> New Song`). */
 export async function newSonDocument(): Promise<SonDocument> {
   const mod = await loadWasm();
-  return wrapDoc(mod.SonDocument.newSong());
+  return wrapDoc(mod.SonDocument.newSong(), mod);
 }
 
 /** Parse .SON bytes into an editable document. Throws on invalid files. */
@@ -1016,7 +1017,7 @@ export async function openSonDocument(
   buffer: ArrayBuffer,
 ): Promise<SonDocument> {
   const mod = await loadWasm();
-  return wrapDoc(new mod.SonDocument(new Uint8Array(buffer)));
+  return wrapDoc(new mod.SonDocument(new Uint8Array(buffer)), mod);
 }
 
 /** Convert a track delay in file ticks to 0.1 ms units (`C:0x38a4a`). */

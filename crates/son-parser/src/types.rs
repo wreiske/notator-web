@@ -395,6 +395,10 @@ pub struct SysExEvent {
     pub tick: u32,
     /// Complete message, starting with 0xF0 and ending with 0xF7.
     pub data: Vec<u8>,
+    /// (offset in the framed message, number of ST input bytes to wait for).
+    /// A nonzero wait requires a link capable of sending a partial packet.
+    #[cfg_attr(feature = "wasm", serde(skip_serializing_if = "Vec::is_empty"))]
+    pub waits: Vec<(usize, u8)>,
 }
 
 /// Why a file could not be loaded.

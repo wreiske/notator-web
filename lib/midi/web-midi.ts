@@ -20,7 +20,7 @@ export interface MidiOutput {
   id: string;
   clear?: () => void;
   sysexEnabled?: boolean;
-  send: (data: number[], timestamp?: number) => void;
+  send: (data: number[], timestamp?: number) => void | boolean;
 }
 
 /** Check if Web MIDI API is available */

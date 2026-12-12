@@ -345,12 +345,12 @@ export class MidiManager {
       id: port.id,
       clear: () => clearPending(port),
       send: (data: number[], timestamp?: number) => {
-        if (data[0] === 0xf0 && !this.sysexEnabled) return;
+        if (!this.sysexEnabled && data.includes(0xf0)) return false;
         try {
           port.send(data, timestamp);
         } catch {
           // Disconnected or malformed messages must not stop the scheduler.
-          return;
+          return false;
         }
         this.emit("outputActivity");
       },

@@ -1,6 +1,12 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import {
+  dumpCommands,
+  validSysEx,
+  type DumpCommand,
+} from "@/lib/midi/bulk-transfer";
+import { sendSerialDump, serialAvailable } from "@/lib/midi/serial-dump";
 import type {
   BulkDumpStep,
   SongData,
@@ -13,6 +19,7 @@ import {
   xorChecksum,
   type SonDocument,
 } from "@/lib/son-parser/wasm-adapter";
+import { getMidiManager } from "@/lib/midi/midi-manager";
 import { NativeDialog } from "@/components/ui/NativeDialog";
 
 interface SysexEditorDialogProps {
@@ -23,7 +30,13 @@ interface SysexEditorDialogProps {
   selectedTrack: number;
   sysexEnabled: boolean;
   onEnableSysex: () => Promise<void>;
-  onSendMidi: (bytes: number[]) => boolean;
+  local: boolean;
+  onSendDump: (
+    port: number,
+    commands: DumpCommand[],
+    status: (message: string, done: boolean) => void,
+  ) => () => void;
+  onPause: () => void;
   onDocumentMutated: () => void;
   onClose: () => void;
 }
@@ -39,24 +52,87 @@ function parseHex(str: string): number[] {
     .trim()
     .split(/[\s,]+/)
     .filter(Boolean)
-    .map((t) => parseInt(t, 16))
-    .filter((n) => Number.isFinite(n) && n >= 0 && n <= 255);
+    .map((t) => (/^(?:0x)?[0-9a-f]{1,2}$/i.test(t) ? parseInt(t, 16) : NaN));
 }
 
 export function SysexEditorDialog({
   open,
   doc,
+  song,
   patternIndex,
   selectedTrack,
   sysexEnabled,
   onEnableSysex,
-  onSendMidi,
+  onSendDump,
+  onPause,
+  local,
   onDocumentMutated,
   onClose,
 }: SysexEditorDialogProps) {
   const [steps, setSteps] = useState<BulkDumpStep[]>([]);
   const [streams, setStreams] = useState<SysExStream[]>([]);
   const [status, setStatus] = useState<string | null>(null);
+
+  const [busy, setBusy] = useState(false);
+  const cancelSend = useRef<(() => void) | null>(null);
+  const port =
+    song.patterns
+      .find((p) => p.index === patternIndex)
+      ?.tracks.find((t) => t.trackIndex === selectedTrack)?.params?.port ?? 0;
+  const split = streams.some((s) => s.waits.some(([, count]) => count > 0));
+  const linked = new Set<number>();
+  for (const stream of streams) {
+    if (stream.lastEventIndex === stream.eventIndex) continue;
+    for (let i = stream.eventIndex; i <= stream.lastEventIndex; i++)
+      linked.add(i);
+  }
+
+  const send = (single?: SysExStream, serial = false) => {
+    if (!local || busy) return;
+    try {
+      const commands: DumpCommand[] = single
+        ? [{ kind: "packet", bytes: single.bytes, waits: single.waits }]
+        : dumpCommands(steps, streams);
+      setBusy(true);
+      if (!serial) {
+        cancelSend.current = onSendDump(port, commands, (text, done) => {
+          setStatus(text);
+          if (done) setBusy(false);
+        });
+        return;
+      }
+      onPause();
+      const controller = new AbortController();
+      cancelSend.current = () => controller.abort();
+      setStatus("Choose a dedicated 31,250 baud MIDI adapter.");
+      void sendSerialDump(commands, setStatus, controller.signal)
+        .then(() => setStatus("Serial transfer complete."))
+        .catch((e: unknown) => {
+          if (!controller.signal.aborted)
+            setStatus(
+              e instanceof Error ? e.message : "Serial transfer failed.",
+            );
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) setBusy(false);
+        });
+    } catch (e) {
+      setStatus(e instanceof Error ? e.message : "Invalid transfer sequence.");
+      setBusy(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!busy) return;
+    const manager = getMidiManager();
+    const cancel = () => {
+      cancelSend.current?.();
+      setStatus("Transfer cancelled.");
+      setBusy(false);
+    };
+    manager.on("panic", cancel);
+    return () => manager.off("panic", cancel);
+  }, [busy]);
 
   // Packet composer
   const [editingIndex, setEditingIndex] = useState<number | null>(null);
@@ -85,8 +161,13 @@ export function SysexEditorDialog({
     setEditingIndex(null);
     setStatus(null);
     reload();
+    setBusy(false);
+    return () => {
+      cancelSend.current?.();
+      cancelSend.current = null;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, patternIndex, selectedTrack]);
+  }, [open, patternIndex, selectedTrack, doc, local]);
 
   // Live manufacturer lookup
   useEffect(() => {
@@ -109,23 +190,47 @@ export function SysexEditorDialog({
 
   const handleSavePacket = () => {
     const bytes = parseHex(pktHex);
-    if (bytes.length < 2) {
-      setStatus("Enter at least 2 hex bytes (e.g., F0 41 ... F7).");
+    if (bytes[0] !== 0xf0) bytes.unshift(0xf0);
+    if (bytes.at(-1) !== 0xf7) bytes.push(0xf7);
+    if (
+      bytes.length < 4 ||
+      !validSysEx(bytes) ||
+      !Number.isSafeInteger(pktTick) ||
+      pktTick < 0
+    ) {
+      setStatus(
+        "Enter a valid tick and at least two 7-bit hex bytes. F0 and F7 framing is optional.",
+      );
       return;
     }
     try {
       if (editingIndex !== null) {
-        doc.updateSysexPacket(patternIndex, selectedTrack, editingIndex, bytes);
-        setStatus(`Updated SysEx packet #${editingIndex} (${bytes.length} bytes).`);
+        if (
+          !doc.updateSysexPacket(
+            patternIndex,
+            selectedTrack,
+            editingIndex,
+            bytes,
+          )
+        )
+          throw new Error("Packet changed. Reopen the editor.");
+        setStatus(
+          `Updated SysEx packet #${editingIndex} (${bytes.length} bytes).`,
+        );
         setEditingIndex(null);
       } else {
-        doc.addSysexPacket(patternIndex, selectedTrack, pktTick, bytes);
-        setStatus(`Inserted SysEx packet at tick ${pktTick} (${bytes.length} bytes).`);
+        if (doc.addSysexPacket(patternIndex, selectedTrack, pktTick, bytes) < 0)
+          throw new Error("Cannot add this packet.");
+        setStatus(
+          `Inserted SysEx packet at tick ${pktTick} (${bytes.length} bytes).`,
+        );
       }
       reload();
       onDocumentMutated();
     } catch (err) {
-      setStatus(`SysEx error: ${err instanceof Error ? err.message : String(err)}`);
+      setStatus(
+        `SysEx error: ${err instanceof Error ? err.message : String(err)}`,
+      );
     }
   };
 
@@ -146,6 +251,17 @@ export function SysexEditorDialog({
   };
 
   const handleAddHandshake = () => {
+    const max = hsKind.startsWith("waitBytes") ? 127 : 255;
+    if (
+      !Number.isInteger(hsValue) ||
+      hsValue < 0 ||
+      hsValue > max ||
+      !Number.isSafeInteger(hsTick) ||
+      hsTick < 0
+    ) {
+      setStatus(`Use an integer tick and a value between 0 and ${max}.`);
+      return;
+    }
     let hs: SysExHandshake;
     switch (hsKind) {
       case "ignoreBytes":
@@ -162,12 +278,15 @@ export function SysexEditorDialog({
         break;
     }
     try {
-      doc.addSysexHandshake(patternIndex, selectedTrack, hsTick, hs);
+      if (doc.addSysexHandshake(patternIndex, selectedTrack, hsTick, hs) < 0)
+        throw new Error("Cannot add this handshake.");
       reload();
       onDocumentMutated();
       setStatus(`Added P_USER handshake (${hsKind}) at tick ${hsTick}.`);
     } catch (err) {
-      setStatus(`Handshake error: ${err instanceof Error ? err.message : String(err)}`);
+      setStatus(
+        `Handshake error: ${err instanceof Error ? err.message : String(err)}`,
+      );
     }
   };
 
@@ -176,17 +295,33 @@ export function SysexEditorDialog({
       open={open}
       onClose={onClose}
       title="SysEx & Bulk Dump Editor"
-      subtitle={`P${patternIndex} T${selectedTrack + 1} · P_USER 120/125/126/127 · 49 Mfg IDs`}
+      subtitle={`P${patternIndex} T${selectedTrack + 1} · MIDI Port ${"ABCDEF"[port]}`}
       widthClass="w-[700px]"
       id="sysex-editor-dialog"
       footer={
         <>
           {status && (
-            <span className="mr-auto truncate text-[10px] text-notator-cyan">
+            <span
+              role="status"
+              className="mr-auto text-[11px] text-notator-cyan"
+            >
               {status}
             </span>
           )}
-          {!sysexEnabled && (
+          {busy && (
+            <button
+              type="button"
+              className="notator-btn rounded border-notator-red px-2 py-1 text-notator-red"
+              onClick={() => {
+                cancelSend.current?.();
+                setStatus("Transfer cancelled.");
+                setBusy(false);
+              }}
+            >
+              Cancel transfer
+            </button>
+          )}
+          {local && !sysexEnabled && !busy && (
             <button
               type="button"
               onClick={() => onEnableSysex()}
@@ -205,7 +340,35 @@ export function SysexEditorDialog({
         </>
       }
     >
-      <div className="space-y-3">
+      <fieldset disabled={busy} className="min-w-0 space-y-3">
+        {!local && (
+          <p className="text-xs text-notator-text-muted">
+            Transmission is disabled for cloud and shared songs. You can still
+            inspect and edit packets.
+          </p>
+        )}
+        {local && split && (
+          <div className="space-y-2 rounded border border-notator-border p-3 text-xs text-notator-text">
+            <p>
+              This device needs a reply during a packet. Web MIDI only accepts
+              complete packets. Use a dedicated duplex serial MIDI adapter at
+              31,250 baud.
+            </p>
+            {serialAvailable() ? (
+              <button
+                type="button"
+                className="notator-btn rounded border-notator-accent px-3 py-1 text-notator-accent"
+                onClick={() => send(undefined, true)}
+              >
+                Choose serial MIDI adapter and send
+              </button>
+            ) : (
+              <span className="text-notator-text-dim">
+                Web Serial is unavailable in this browser.
+              </span>
+            )}
+          </div>
+        )}
         {/* Bulk dump sequence list */}
         <div className="rounded border border-notator-border bg-notator-bg">
           <div className="flex items-center justify-between border-b border-notator-border bg-notator-surface px-2.5 py-1.5 text-[10px]">
@@ -213,23 +376,14 @@ export function SysexEditorDialog({
               Bulk Dump Sequence ({steps.length} steps · {streams.length} stream
               {streams.length === 1 ? "" : "s"})
             </span>
-            {streams.length > 0 && (
+            {local && !split && streams.length > 0 && (
               <button
                 type="button"
-                onClick={() => {
-                  let sent = 0;
-                  for (const s of streams) {
-                    if (onSendMidi(s.bytes)) sent++;
-                  }
-                  setStatus(
-                    sent > 0
-                      ? `Transmitted ${sent} reassembled SysEx stream(s).`
-                      : "Connect a hardware MIDI output with SysEx enabled to transmit.",
-                  );
-                }}
+                disabled={!sysexEnabled}
+                onClick={() => send()}
                 className="notator-btn rounded border-notator-green/70 bg-notator-green/15 px-2 py-0.5 text-[9px] text-notator-green"
               >
-                Transmit All Streams
+                Send sequence
               </button>
             )}
           </div>
@@ -270,7 +424,9 @@ export function SysexEditorDialog({
                           onClick={() => {
                             setEditingIndex(step.eventIndex);
                             setPktTick(step.message.tick);
-                            setPktHex(toHex(step.message.data));
+                            setPktHex(
+                              toHex([0xf0, ...step.message.data, 0xf7]),
+                            );
                           }}
                           className="notator-btn rounded border-notator-border bg-notator-surface px-2 py-0.5 text-[9px]"
                         >
@@ -278,13 +434,21 @@ export function SysexEditorDialog({
                         </button>
                         <button
                           type="button"
+                          disabled={
+                            !local ||
+                            !sysexEnabled ||
+                            linked.has(step.eventIndex)
+                          }
+                          title={
+                            linked.has(step.eventIndex)
+                              ? "Send split packets as a sequence"
+                              : "Send this complete packet"
+                          }
                           onClick={() => {
-                            const ok = onSendMidi(step.message.data);
-                            setStatus(
-                              ok
-                                ? `Sent ${step.message.data.length}-byte SysEx packet.`
-                                : "No connected Web MIDI output (or SysEx disabled).",
+                            const packet = streams.find(
+                              (s) => s.eventIndex === step.eventIndex,
                             );
+                            if (packet) send(packet);
                           }}
                           className="notator-btn rounded border-notator-green/60 bg-notator-green/10 px-2 py-0.5 text-[9px] text-notator-green"
                         >
@@ -437,7 +601,7 @@ export function SysexEditorDialog({
               <input
                 type="number"
                 min={0}
-                max={255}
+                max={hsKind.startsWith("waitBytes") ? 127 : 255}
                 value={hsValue}
                 onChange={(e) => setHsValue(Number(e.target.value))}
                 className="rounded border border-notator-border bg-notator-bg px-1.5 py-1 text-[10px] tabular-nums"
@@ -452,7 +616,7 @@ export function SysexEditorDialog({
             </button>
           </div>
         </div>
-      </div>
+      </fieldset>
     </NativeDialog>
   );
 }
