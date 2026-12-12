@@ -22,6 +22,12 @@ A browser-based player and parser for **Notator SL 3.21** `.SON` files, built wi
 - **My Files** — email code sign-in, 20 MB of free song storage, revocable links and optional Stripe subscriptions
 - **Community** — publish songs with original year, description, hardware and tags, then search and listen without an account
 
+## Editing a looping track
+
+Double-click a track to open the piano roll. **Repeats** shows the full arrangement row or pattern. Select any repeat to edit its source note across every pass. **Source** shows the stored notes, including silent notes beyond the loop marker. Saving keeps the loop intact.
+
+Use **Play** to audition the current draft. After further edits, pause and play again to hear them. **Loop** (L) repeats the entry or a region you mark on the ruler with Option/Alt-click and Shift-click. **Mute** (M) and **Solo** (S) also update the main mixer. **Cancel** discards note edits and keeps the mix settings.
+
 ## 🛠 Tech Stack
 
 | Layer     | Technology                                         |

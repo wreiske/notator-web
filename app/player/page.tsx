@@ -24,6 +24,7 @@ import {
 } from "@/components/tracks/TrackList";
 import { TrackContextMenu } from "@/components/tracks/TrackContextMenu";
 import { ArrangePanel } from "@/components/tracks/ArrangePanel";
+import { pianoRollTarget, type PianoRollTarget } from "@/lib/notator/piano-roll";
 import { PianoRollEditor } from "@/components/tracks/PianoRollEditor";
 import { NotationTimeline } from "@/components/tracks/NotationTimeline";
 import { ScoreEditorModal } from "@/components/score/ScoreEditorModal";
@@ -75,7 +76,6 @@ import type {
   SongData,
   SongFlags,
   Track,
-  TrackEvent as SonTrackEvent,
   TrackParams,
   TrackScoreMetadata,
 } from "@/lib/son-parser/types";
@@ -342,13 +342,12 @@ function PlayerContent() {
   const midi = useMidi(!!rmgHyperDialog);
 
   // Piano roll editor state
-  const [editingTrackIndex, setEditingTrackIndex] = useState<number | null>(
-    null,
-  );
+  const [editor, setEditor] = useState<PianoRollTarget | null>(null);
+  const [editorError, setEditorError] = useState("");
+  const previewRequest = useRef(0);
   const [editorLoopEnabled, setEditorLoopEnabled] = useState(false);
   const [editorLoopStart, setEditorLoopStart] = useState(-1);
   const [editorLoopEnd, setEditorLoopEnd] = useState(-1);
-  const [editorSoloed, setEditorSoloed] = useState(false);
 
   // Refs
   const engineRef = useRef<PlaybackEngine | null>(null);
@@ -366,7 +365,7 @@ function PlayerContent() {
 
   // Editors can hold unsaved drafts. Never rebind them to a newer document.
   const editing = !!(loadingFile || showSongPicker || recordingActive || recordArmed || punchActive ||
-    stepInputActive || editingTrackIndex !== null || contextMenu || eventList ||
+    stepInputActive || editor !== null || contextMenu || eventList ||
     arrangeEntries || showSongSettings || showScoreEditor || showNotepad ||
     showFittime || processDialog || mapsDialog || copyDialog || tempoSyncDialog ||
     rmgHyperDialog || showSysexEditor || scoreLayoutDialog || midiOptionsDialog ||
@@ -1288,7 +1287,7 @@ function PlayerContent() {
   // Global keyboard shortcuts (Notator transport + Undo + Save + QWERTY recording)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (editingTrackIndex !== null) return;
+      if (editor !== null) return;
       const target = e.target as HTMLElement;
       if (e.defaultPrevented || e.isComposing || target.isContentEditable ||
           target.closest('input, textarea, select, dialog, [role="dialog"], [role="menu"]')) return;
@@ -1424,7 +1423,7 @@ function PlayerContent() {
       window.removeEventListener("keyup", handleKeyUp);
     };
   }, [
-    editingTrackIndex,
+    editor,
     recordArmed,
     punchActive,
     stepInputActive,
@@ -1727,35 +1726,29 @@ function PlayerContent() {
     [song],
   );
 
-  const handleToggleMute = useCallback(
-    (index: number) => {
-      const slot = slotOf(index);
-      if (slot === null) return;
-      engineRef.current?.toggleMute(slot);
-      setMutedSlots((prev) => {
-        const next = new Set(prev);
-        if (next.has(slot)) next.delete(slot);
-        else next.add(slot);
-        return next;
-      });
-    },
-    [slotOf],
-  );
+  // Both the workstation and the piano roll control the same file slots.
+  const toggleMix = useCallback((slot: number, kind: "mute" | "solo") => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    if (kind === "mute") engine.toggleMute(slot);
+    else engine.toggleSolo(slot);
+    const update = kind === "mute" ? setMutedSlots : setSoloedSlots;
+    update(prev => {
+      const next = new Set(prev);
+      if (!next.delete(slot)) next.add(slot);
+      return next;
+    });
+  }, []);
 
-  const handleToggleSolo = useCallback(
-    (index: number) => {
-      const slot = slotOf(index);
-      if (slot === null) return;
-      engineRef.current?.toggleSolo(slot);
-      setSoloedSlots((prev) => {
-        const next = new Set(prev);
-        if (next.has(slot)) next.delete(slot);
-        else next.add(slot);
-        return next;
-      });
-    },
-    [slotOf],
-  );
+  const handleToggleMute = useCallback((index: number) => {
+    const slot = slotOf(index);
+    if (slot !== null) toggleMix(slot, "mute");
+  }, [slotOf, toggleMix]);
+
+  const handleToggleSolo = useCallback((index: number) => {
+    const slot = slotOf(index);
+    if (slot !== null) toggleMix(slot, "solo");
+  }, [slotOf, toggleMix]);
 
   const mutedTracks = useMemo(
     () =>
@@ -1824,45 +1817,97 @@ function PlayerContent() {
     [],
   );
 
-  const handleOpenEditor = useCallback((trackIndex: number) => {
-    if (trackIndex < 0) return;
-    setContextMenu(null);
-    setEditingTrackIndex(trackIndex);
-  }, []);
-
-  const handleSaveEditor = useCallback(
-    (trackIndex: number, _events: SonTrackEvent[], notes: EditedNote[]) => {
-      const track = song?.tracks[trackIndex];
-      const doc = docRef.current;
-      if (track && doc) {
-        const target = resolveTrackTarget(activePatternIndex, track.trackIndex);
-        try {
-          doc.setTrackNotes(target.pattern, target.track, notes);
-          refreshFromDocument(activePatternIndex);
-        } catch (err) {
-          setError(err instanceof Error ? err.message : "Could not save track");
-        }
-      }
-      setEditingTrackIndex(null);
-    },
-    [song, activePatternIndex, refreshFromDocument],
-  );
-
-  const handleCloseEditor = useCallback(() => {
+  const handleOpenEditor = useCallback((index: number) => {
     const engine = engineRef.current;
-    if (engine && playbackState !== "stopped") engine.stop(true);
-    engine?.setLoopRegion(-1, -1);
-    engine?.setLoop(loopEnabled);
+    const track = song?.tracks[index];
+    if (!engine || !song || !track) return;
+    if (engine.isRecordingActive() || stepInputActive) {
+      showNotice("Finish recording or step input before editing the track.");
+      return;
+    }
+    const target = pianoRollTarget(
+      song, track, engine.isUsingArrangement() ? currentArrangementIndex : -1,
+      engine.getPatternLengthOverride(),
+    );
+    if (!target) return;
+    setContextMenu(null);
+    setPreferredTrackSlot(track.trackIndex);
     setEditorLoopEnabled(false);
     setEditorLoopStart(-1);
     setEditorLoopEnd(-1);
-    if (editorSoloed && editingTrackIndex !== null) {
-      const slot = slotOf(editingTrackIndex);
-      if (slot !== null) engineRef.current?.toggleSolo(slot);
+    setEditorError("");
+    engine.beginEditor(target.length);
+    setEditor(target);
+  }, [song, currentArrangementIndex, stepInputActive, showNotice]);
+
+  const handleCloseEditor = useCallback(() => {
+    previewRequest.current++;
+    engineRef.current?.endEditor();
+    setEditor(null);
+  }, []);
+
+  const handleSaveEditor = useCallback((notes: EditedNote[]) => {
+    const doc = docRef.current;
+    if (!doc || !editor) return;
+    try {
+      const { filePattern, fileTrack, track } = editor;
+      const target = trackInputTarget(songRef.current, editor.pattern, track.trackIndex);
+      if (target?.source?.slot !== track.slot) throw Error("The original track is no longer available.");
+      const result = doc.setTrackNotes(filePattern, fileTrack, notes);
+      if (result.changed || result.inserted || result.deleted) {
+        refreshFromDocument(activePatternRef.current);
+      }
+      handleCloseEditor();
+    } catch (err) {
+      setEditorError(err instanceof Error ? err.message : "Could not save track");
     }
-    setEditorSoloed(false);
-    setEditingTrackIndex(null);
-  }, [playbackState, editorSoloed, editingTrackIndex, slotOf, loopEnabled]);
+  }, [editor, handleCloseEditor, refreshFromDocument]);
+
+  const playEditor = useCallback(async (draft?: EditedNote[]) => {
+    const engine = engineRef.current;
+    const doc = docRef.current;
+    if (!engine || !doc || !editor) return;
+    const request = ++previewRequest.current;
+    setEditorError("");
+    try {
+      // Audition edits through Rust, including the original event filters,
+      // loop marker, channel routing, delay and arrangement transposition.
+      if (draft) {
+        const copy = await openSonDocument(doc.toBytes().slice().buffer);
+        try {
+          if (request !== previewRequest.current || doc !== docRef.current) return;
+          copy.setTrackNotes(editor.filePattern, editor.fileTrack, draft);
+          engine.prepareEditorPlayback(editor.rowIndex < 0
+            ? copy.patternTracks(editor.pattern)
+            : copy.rowTracks(editor.rowIndex));
+        } finally {
+          copy.close();
+        }
+      } else {
+        engine.prepareEditorPlayback();
+      }
+      const {start, end} = engine.getLoopRegion();
+      const tick = engine.getCurrentTick();
+      if (start >= 0 && (tick < start || tick >= end)) engine.seekTo(start);
+      else if (tick >= editor.length) engine.seekTo(0);
+      await engine.play();
+    } catch (err) {
+      if (request === previewRequest.current) {
+        setEditorError(err instanceof Error ? err.message : "Could not preview this track.");
+      }
+    }
+  }, [editor]);
+
+  const updateEditorLoop = useCallback((enabled: boolean, start: number, end: number) => {
+    if (!editor) return;
+    setEditorLoopEnabled(enabled);
+    setEditorLoopStart(start);
+    setEditorLoopEnd(end);
+    engineRef.current?.setLoopRegion(
+      enabled ? Math.max(0, start) : -1,
+      enabled ? (end > 0 ? Math.min(end, editor.length) : editor.length) : -1,
+    );
+  }, [editor]);
 
   const activePreviewsRef = useRef<Map<number, ReturnType<typeof setTimeout>>>(
     new Map(),
@@ -1875,7 +1920,7 @@ function PlayerContent() {
       const synth = engine.getSynth();
       engine.initSynth().then(() => {
         const channel =
-          song?.tracks[editingTrackIndex ?? selectedTrackIndex]?.channel ?? 0;
+          editor?.track.channel ?? song?.tracks[selectedTrackIndex]?.channel ?? 0;
         const existingTimer = activePreviewsRef.current.get(note);
         if (existingTimer) {
           clearTimeout(existingTimer);
@@ -1889,12 +1934,12 @@ function PlayerContent() {
         activePreviewsRef.current.set(note, timer);
       });
     },
-    [song, editingTrackIndex, selectedTrackIndex],
+    [song, editor, selectedTrackIndex],
   );
 
   // Wire MIDI input to piano roll note preview
   useEffect(() => {
-    if (editingTrackIndex === null) return;
+    if (editor === null) return;
     const manager = getMidiManager();
     const handleMidiInput = (...args: unknown[]) => {
       const msg = args[0] as import("@/lib/midi/midi-manager").MidiInputMessage;
@@ -1911,7 +1956,7 @@ function PlayerContent() {
     return () => {
       manager.off("midiMessage", handleMidiInput);
     };
-  }, [editingTrackIndex, handlePreviewNote]);
+  }, [editor, handlePreviewNote]);
 
   const handleExportTrackMidi = useCallback(
     (trackIndex: number) => {
@@ -2435,6 +2480,8 @@ function PlayerContent() {
     transportRef.current = null;
     setChannelMap(null);
     setChannelMapDialog(null);
+    previewRequest.current++;
+    setEditor(null);
     docRef.current?.close();
     docRef.current = null;
     setSong(null);
@@ -3502,14 +3549,14 @@ function PlayerContent() {
       )}
 
       {/* Piano Roll Editor */}
-      {editingTrackIndex !== null && song.tracks[editingTrackIndex] && (
+      {editor && (
         <LivePianoRoll
           display={display}
-          track={song.tracks[editingTrackIndex]}
-          trackIndex={editingTrackIndex}
+          target={editor}
+          sound={soundLabels[editor.track.channel]}
+          error={editorError}
           ticksPerBeat={song.ticksPerBeat}
           ticksPerMeasure={song.ticksPerMeasure}
-          totalTicks={song.totalTicks}
           isPlaying={playbackState === "playing"}
           loopEnabled={editorLoopEnabled}
           loopStart={editorLoopStart}
@@ -3517,38 +3564,19 @@ function PlayerContent() {
           onSave={handleSaveEditor}
           onClose={handleCloseEditor}
           onPreviewNote={handlePreviewNote}
-          onSeek={(t) => {
-            engineRef.current?.seekTo(t);
-          }}
-          onPlay={() => {
-            engineRef.current?.play();
-          }}
-          onPause={() => {
-            engineRef.current?.pause();
-          }}
+          onSeek={(t) => engineRef.current?.seekTo(t)}
+          onPlay={playEditor}
+          onPause={() => engineRef.current?.pause()}
           onStop={() => {
-            engineRef.current?.stop(true);
+            previewRequest.current++;
+            engineRef.current?.stopEditor();
           }}
-          onToggleLoop={() =>
-            setEditorLoopEnabled((prev) => {
-              const next = !prev;
-              engineRef.current?.setLoop(next);
-              return next;
-            })
-          }
-          onSetLoopRegion={(s, e) => {
-            setEditorLoopStart(s);
-            setEditorLoopEnd(e);
-            engineRef.current?.setLoopRegion(s, e);
-          }}
-          isSoloed={editorSoloed}
-          onToggleSolo={() => {
-            if (editingTrackIndex === null) return;
-            const slot = slotOf(editingTrackIndex);
-            if (slot === null) return;
-            engineRef.current?.toggleSolo(slot);
-            setEditorSoloed((prev) => !prev);
-          }}
+          onToggleLoop={() => updateEditorLoop(!editorLoopEnabled, editorLoopStart, editorLoopEnd)}
+          onSetLoopRegion={(s, e) => updateEditorLoop(editorLoopEnabled, s, e)}
+          isMuted={mutedSlots.has(editor.track.slot)}
+          onToggleMute={() => toggleMix(editor.track.slot, "mute")}
+          isSoloed={soloedSlots.has(editor.track.slot)}
+          onToggleSolo={() => toggleMix(editor.track.slot, "solo")}
         />
       )}
 

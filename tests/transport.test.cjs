@@ -38,9 +38,9 @@ function setup(t, patterns) {
     onArrangeModeChange: enabled => modes.push(enabled),
   });
   t.after(() => engine.stop(true));
-  function advanceTo(ms) {
+  function advanceTo(ms, interval = 20) {
     while (elapsed < ms) {
-      const step = Math.min(20, ms - elapsed);
+      const step = Math.min(interval, ms - elapsed);
       elapsed += step;
       t.mock.timers.tick(step);
     }
@@ -116,6 +116,140 @@ test("the first Stop holds a later row and the second rewinds to row one", async
   await engine.cont();
   assert.deepEqual(output[0].slice(0, 2), ["on", 60]);
 });
+
+const attacks = output => output.filter(event => event[0] === "on").map(event => event[1]);
+
+test("a pending song Start cannot rewind a newly opened editor", async t => {
+  const { engine, output } = setup(t, twoPatterns);
+  engine.seekSongTick(240);
+  const starting = engine.start();
+  engine.beginEditor(192);
+  await starting;
+  assert.equal(engine.getSongTick(), 240);
+  assert.deepEqual(attacks(output), []);
+  engine.endEditor();
+});
+
+test("opening the piano roll retracts next-row lookahead and ends on the audible row", async t => {
+  const { engine, output, advanceTo } = setup(t, twoPatterns);
+  // Emulate the synth cancelling queued voices on a transport panic.
+  t.mock.method(engine.getSynth(), "panic", () => {
+    while (output.at(-1)?.[2] > performance.now() / 1000) output.pop();
+  });
+  await engine.start();
+  advanceTo(400);
+  assert.deepEqual(attacks(output), [60, 62], "row two is queued but not audible yet");
+  const before = engine.getCurrentTick();
+  engine.beginEditor(192);
+  assert.equal(engine.getCurrentTick(), before);
+  assert.equal(engine.getState(), "playing");
+  advanceTo(600);
+  assert.deepEqual(attacks(output), [60]);
+  assert.notEqual(engine.getState(), "playing");
+  assert.equal(engine.getSongTick(), 0);
+
+  engine.endEditor();
+  output.length = 0;
+  await engine.play();
+  advanceTo(1200);
+  assert.equal(engine.getCurrentEntryTickPosition(), 192);
+  assert.deepEqual(attacks(output), [60, 62]);
+});
+
+test("piano roll playback, region looping and Stop stay in row two, then restore the song cycle", async t => {
+  const { engine, output, advanceTo } = setup(t, [
+    twoPatterns[0],
+    [[on(24, 62), off(48, 62), on(120, 64), off(144, 64)]],
+    [[on(0, 65), off(48, 65)]],
+  ]);
+  engine.setLoop(true);
+  engine.setLocators(0, 288);
+  engine.setCycle(true);
+  engine.jumpToArrangementEntry(1);
+  engine.beginEditor(192);
+  await engine.play();
+  advanceTo(540);
+  assert.deepEqual(attacks(output), [62, 64], "the song locator halfway through this row is ignored");
+  assert.notEqual(engine.getState(), "playing");
+  assert.equal(engine.getSongTick(), 192);
+
+  output.length = 0;
+  engine.setLoopRegion(24, 96);
+  engine.seekTo(24);
+  await engine.play();
+  advanceTo(1040);
+  assert.equal(engine.getState(), "playing");
+  assert.equal(engine.getCurrentEntryTickPosition(), 192);
+  assert.deepEqual(attacks(output), [62, 62, 62, 62]);
+  engine.stopEditor();
+  assert.notEqual(engine.getState(), "playing");
+  assert.equal(engine.getSongTick(), 192 + 24);
+  engine.endEditor();
+  assert.equal(engine.getLoop(), true);
+  assert.equal(engine.getCycle(), true);
+  assert.deepEqual(engine.getLocators(), { left: 0, right: 288 });
+  assert.deepEqual(engine.getLoopRegion(), { start: -1, end: -1 });
+  output.length = 0;
+  await engine.play();
+  advanceTo(1280);
+  assert.equal(engine.getCurrentEntryTickPosition(), 0);
+  assert.deepEqual(attacks(output), [62, 60]);
+});
+
+test("changing the piano roll region live cancels queued wraps and a stalled timer stays in the row", async t => {
+  const { engine, advanceTo } = setup(t, twoPatterns);
+  engine.jumpToArrangementEntry(1);
+  engine.beginEditor(192);
+  await engine.play();
+  advanceTo(320);
+  engine.setLoopRegion(24, 72);
+  assert.equal(engine.getCurrentTick(), 24, "cursor beyond new end jumps to the region start");
+  advanceTo(1370, 1050); // 8 full 125 ms loops and 50 ms
+  assert.equal(engine.getCurrentEntryTickPosition(), 192);
+  assert.equal(engine.getCurrentTick(), 24 + 19);
+  engine.setLoopRegion(-1, -1);
+  advanceTo(1530);
+  assert.ok(engine.getCurrentTick() > 72, "the latest wrap was cancelled");
+  advanceTo(2530, 1000);
+  assert.notEqual(engine.getState(), "playing");
+  assert.equal(engine.getSongTick(), 192);
+});
+
+for (const mode of ["Arrange", "Pattern"]) {
+  test(`${mode} audition uses unsaved Rust tracks only inside the editor and shares the live mix`, async t => {
+    const phrase = note => [on(0, note), off(48, note)];
+    const { engine, output } = setup(t, [twoPatterns[0], [62, 69, 76].map(phrase)]);
+    if (mode === "Arrange") engine.jumpToArrangementEntry(1);
+    else engine.setCurrentPattern(2);
+    const preview = [80, 81, 82].map((note, slot) => ({
+      slot, channel: 0, pattern: 2, chain: mode === "Arrange" ? 0 : -1,
+      indexInPattern: slot, offsetTicks: 0, events: phrase(note),
+    }));
+    engine.toggleMute(0);
+    engine.beginEditor(192);
+    engine.prepareEditorPlayback(preview);
+    await engine.play();
+    assert.deepEqual(attacks(output), [81, 82], "mute set before opening remains in effect");
+
+    engine.stopEditor();
+    engine.toggleSolo(1);
+    output.length = 0;
+    await engine.play();
+    assert.deepEqual(attacks(output), [81], "Stop keeps the draft and solo isolates the requested file slot");
+
+    engine.endEditor();
+    assert.equal(engine.isUsingArrangement(), mode === "Arrange");
+    output.length = 0;
+    await engine.play();
+    assert.deepEqual(attacks(output), [69], "the source is restored and solo persists");
+    engine.pause();
+    engine.seekTo(0);
+    engine.toggleSolo(1);
+    output.length = 0;
+    await engine.play();
+    assert.deepEqual(attacks(output), [69, 76]);
+  });
+}
 
 test("same-tick releases and retriggers retain the order supplied by Rust", async t => {
   const { engine, output } = setup(t, [[[

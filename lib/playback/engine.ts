@@ -20,6 +20,7 @@ import type {
   LocateChaseResult,
   Pattern,
   PlaySource,
+  PlayTrack,
   SignatureChange,
   SongData,
   TrackEvent,
@@ -223,6 +224,7 @@ export class PlaybackEngine {
   /** Editor-specific override loop region (Piano Roll / Score); -1 when inactive */
   private editorLoopStart: number = -1;
   private editorLoopEnd: number = -1;
+  private editorLength: number | null = null;
 
   // Metronome Click
   private clickEnabled: boolean = false;
@@ -623,6 +625,7 @@ export class PlaybackEngine {
     this.patternLengthOverride = null;
     this.editorLoopStart = -1;
     this.editorLoopEnd = -1;
+    this.editorLength = null;
     this.callbacks.onStateChange?.("stopped");
     this.emitPosition(0);
   }
@@ -749,6 +752,7 @@ export class PlaybackEngine {
 
   private checkCyclePosition(): void {
     if (
+      this.editorLength !== null ||
       !this.cycleEnabled ||
       this.state !== "playing" ||
       this.rightLocator <= this.leftLocator
@@ -778,10 +782,49 @@ export class PlaybackEngine {
     return { left: this.leftLocator, right: this.rightLocator };
   }
 
-  /** Set editor loop region (Piano Roll / Score override). Pass -1 to clear. */
+  /** Audition only the open entry. Keep the song's loop and locators intact. */
+  beginEditor(length: number): void {
+    // An outstanding Start or count-in could otherwise rewind to the locators.
+    this.launchId++;
+    this.cancelCountIn();
+    this.editorLength = Math.max(1, length);
+    this.setLoopRegion(-1, -1);
+  }
+
+  /** Rust can render a draft into an independent set of playback events.
+   * Never retain the temporary document or write its data to the song. */
+  prepareEditorPlayback(tracks?: PlayTrack[]): void {
+    if (this.editorLength === null || this.state === "playing") return;
+    this.resetTrackState(tracks);
+  }
+
+  stopEditor(): void {
+    if (this.editorLength === null) return;
+    this.pause();
+    this.seekTo(Math.max(0, this.editorLoopStart));
+  }
+
+  endEditor(): void {
+    if (this.editorLength === null) return;
+    this.pause();
+    this.editorLength = null;
+    this.setLoopRegion(-1, -1);
+    this.resetTrackState();
+  }
+
+  /** Entry-relative ticks, independent of a track's stored P_FLAG. */
   setLoopRegion(startTick: number, endTick: number): void {
     this.editorLoopStart = startTick;
     this.editorLoopEnd = endTick;
+    if (this.editorLength !== null && this.state === "playing") {
+      // Invalidate any lookahead already queued across the new boundary.
+      const tail = this.spans.at(-1);
+      const end = endTick > startTick ? endTick : this.editorLength;
+      if (this.spans.length > 1 || (tail && tail.nextTick >= end)) {
+        const tick = this.getCurrentTick();
+        this.seekTo(tick >= end ? Math.max(0, startTick) : tick);
+      }
+    }
   }
 
   getLoopRegion(): { start: number; end: number } {
@@ -846,7 +889,7 @@ export class PlaybackEngine {
 
   /** Whether incoming MIDI notes are currently being captured */
   isRecordingActive(): boolean {
-    if (this.state !== "playing") return false;
+    if (this.editorLength !== null || this.state !== "playing") return false;
     if (!this.recordArmed && !this.punchActive) return false;
     if (this.autodropEnabled && this.rightLocator > this.leftLocator) {
       const pos = this.isUsingArrangement()
@@ -1484,6 +1527,13 @@ export class PlaybackEngine {
    * without changing what the user sees or where incoming notes are recorded. */
   private boundary(span: Span) {
     const length = this.rowLength(span.row) || Infinity;
+    if (this.editorLength !== null) {
+      const start = this.editorLoopStart;
+      const end = Math.min(this.editorLoopEnd, this.editorLength);
+      return start >= 0 && start < end
+        ? { end, loopTo: start, cycle: false }
+        : { end: this.editorLength, loopTo: null, cycle: false };
+    }
     const editorLoop =
       this.loopEnabled &&
       this.editorLoopStart >= 0 &&
@@ -1530,6 +1580,8 @@ export class PlaybackEngine {
         from = loopTo - rows[row].tickPosition;
       } else from = loopTo;
       if (cycle) transition = "cycle";
+    } else if (this.editorLength !== null) {
+      return null;
     } else if (row >= 0 && row + 1 < rows.length) {
       row++;
       if (rows[row].patternIndex === 0 && !rows[row].chains?.length)
@@ -1589,6 +1641,9 @@ export class PlaybackEngine {
     if (boundary.loopTo !== null && !boundary.cycle) {
       end = tail.base + boundary.end;
       repeat = tail.base + boundary.loopTo;
+    } else if (this.editorLength !== null) {
+      end = tail.base + boundary.end;
+      repeat = null;
     } else if (
       this.cycleEnabled &&
       this.rightLocator > this.leftLocator &&
@@ -1602,7 +1657,8 @@ export class PlaybackEngine {
     const finish = this.clock.seconds(end);
     if (seconds >= finish) {
       if (repeat === null || repeat >= end) {
-        this.stop(true);
+        if (this.editorLength !== null) this.stopEditor();
+        else this.stop(true);
         return;
       }
       const start = this.clock.seconds(repeat);
@@ -1682,7 +1738,8 @@ export class PlaybackEngine {
       const next = this.nextSpan(tail, end, loopTo, cycle);
       if (!next) {
         if (this.timeAt(tail, end) <= now) {
-          this.stop(true);
+          if (this.editorLength !== null) this.stopEditor();
+          else this.stop(true);
           return;
         }
         break;
@@ -2016,7 +2073,7 @@ export class PlaybackEngine {
     }
   }
 
-  private resetTrackState(): void {
+  private resetTrackState(preview?: PlayTrack[]): void {
     if (!this.song) {
       this.scheduledTracks = [];
       return;
@@ -2029,9 +2086,9 @@ export class PlaybackEngine {
       ? this.song.arrangement[this.currentArrangementIndex]
       : undefined;
     if (entry && entry.patternIndex === this.currentPatternIndex) {
-      this.scheduledTracks = this.entryTracks(entry);
+      this.scheduledTracks = this.entryTracks(entry, preview);
     } else if (pattern) {
-      this.scheduledTracks = this.patternTracks(pattern);
+      this.scheduledTracks = this.patternTracks(pattern, preview);
     } else {
       this.scheduledTracks = [];
     }
@@ -2051,8 +2108,8 @@ export class PlaybackEngine {
     return (lower?.tracks.length ?? 0) + index - 16;
   }
 
-  private patternTracks(pattern: Pattern): ScheduledTrack[] {
-    const played = this.source?.patternTracks(pattern.index) ?? [];
+  private patternTracks(pattern: Pattern, preview?: PlayTrack[]): ScheduledTrack[] {
+    const played = preview ?? this.source?.patternTracks(pattern.index) ?? [];
     const pMap = this.source?.patternTempoMap(pattern.index);
     this.clock = new TempoClock(
       pMap ?? [],
@@ -2075,11 +2132,11 @@ export class PlaybackEngine {
     });
   }
 
-  private entryTracks(entry: ArrangementEntry): ScheduledTrack[] {
+  private entryTracks(entry: ArrangementEntry, preview?: PlayTrack[]): ScheduledTrack[] {
     if (!this.song || !this.source) return [];
     const index = this.song.arrangement.indexOf(entry);
     if (index < 0) return [];
-    const rows = this.source.rowTracks(index);
+    const rows = preview ?? this.source.rowTracks(index);
     const shown =
       entry.chains?.find((c) => c.pattern === entry.patternIndex)?.chain ??
       rows.find((r) => r.pattern === entry.patternIndex)?.chain;

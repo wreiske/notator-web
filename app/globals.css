@@ -367,8 +367,19 @@ body {
 /* ═══ Piano Roll Editor ═══ */
 
 .notator-piano-roll-overlay {
+  --font-sans: var(--font-geist-sans, system-ui), sans-serif;
+  --font-mono: var(--font-geist-mono, Menlo), monospace;
   position: fixed;
   inset: 0;
+  width: 100%;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  padding: 0;
+  border: 0;
+  color: var(--color-notator-text);
+  overflow: hidden;
+  overscroll-behavior: contain;
   z-index: 400;
   display: flex;
   flex-direction: column;
@@ -377,22 +388,116 @@ body {
 }
 
 .notator-piano-roll-toolbar {
-  display: flex;
+  --key-size: 32px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center;
-  justify-content: space-between;
-  padding: 6px 12px;
+  gap: 8px 12px;
+  flex-shrink: 0;
+  max-height: 46dvh;
+  overflow-y: auto;
+  padding: 8px 12px;
+  font-family: var(--font-sans);
   background: var(--color-notator-surface);
   border-bottom: 1px solid var(--color-notator-border-bright);
-  gap: 12px;
-  flex-shrink: 0;
+}
+
+.notator-piano-roll-toolbar :is(button, select) {
+  height: var(--key-size);
+}
+.pr-controls, .pr-transport, .pr-tools {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.pr-controls { gap: 16px; }
+.pr-context {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  flex: none;
+  padding: 6px 12px;
+  background: var(--color-notator-panel);
+  border-bottom: 1px solid var(--color-notator-border);
+  font: 500 12px var(--font-sans);
+  color: var(--color-notator-text);
+  font-variant-numeric: tabular-nums;
+}
+.pr-views {
+  display: flex;
+  padding: 2px;
+  border: 1px solid var(--color-notator-border-bright);
+  background: var(--color-notator-bg-deep);
+  border-radius: 7px;
+}
+.pr-views button {
+  color: var(--color-notator-text-muted);
+  border-radius: 4px;
+  padding: 4px 10px;
+  font-weight: 600;
+}
+.pr-views button:hover { background: var(--color-notator-surface-hover); }
+.pr-views button[aria-pressed="true"] {
+  background: var(--color-notator-surface-active);
+  color: var(--color-notator-cyan);
+}
+.pr-tools { gap: 10px; }
+.pr-tools select { min-width: 62px; font-size: 12px; border-radius: 5px; }
+.pr-position {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 13ch;
+  height: var(--key-size);
+  border-radius: 5px;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-notator-cyan);
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+@media (max-width: 1023px) {
+  .notator-piano-roll-toolbar { grid-template-columns: minmax(0, 1fr) auto; }
+  .pr-controls { grid-area: 2 / 1 / 3 / -1; justify-content: space-between; }
+}
+@media (max-width: 639px) {
+  .pr-context { padding: 4px 8px; gap: 4px 8px; font-size: 11px; }
+  .pr-views button { padding: 6px 8px; }
+  .notator-piano-roll-toolbar { --key-size: 36px; padding: 6px 8px; gap: 6px; }
+  .pr-controls { flex-direction: column; align-items: stretch; gap: 6px; }
+  .pr-transport, .pr-tools { justify-content: space-between; gap: 4px; }
+  .pr-position { font-size: 12px; }
+}
+@media (max-width: 359px) {
+  .notator-piano-roll-toolbar { --key-size: 30px; }
+  .pr-position { font-size: 11px; }
 }
 
 .notator-piano-roll-sidebar {
-  width: 180px;
+  width: 194px;
   flex-shrink: 0;
+  font-family: var(--font-sans);
   background: var(--color-notator-panel);
   border-right: 1px solid var(--color-notator-border-bright);
   overflow-y: auto;
+}
+.notator-piano-roll-sidebar .notator-btn {
+  font: 600 11px var(--font-sans);
+  text-transform: none;
+  letter-spacing: 0;
+  padding: 6px 3px;
+  border-color: var(--color-notator-border-bright);
+  color: var(--color-notator-text);
+}
+.notator-piano-roll-sidebar .notator-btn:disabled { opacity: .55; }
+.notator-piano-roll-sidebar .notator-btn:hover:enabled,
+.notator-piano-roll-sidebar .notator-btn[aria-pressed="true"] {
+  background: var(--color-notator-surface-active);
+  color: var(--color-notator-cyan);
 }
 
 .notator-piano-roll-select {
@@ -414,19 +519,16 @@ body {
 }
 
 .notator-piano-roll-tool-btn {
-  font-family: var(--font-mono);
-  font-size: 12px;
-  width: 26px;
-  height: 24px;
+  width: var(--key-size);
   display: flex;
   align-items: center;
   justify-content: center;
   background: var(--color-notator-bg);
-  color: var(--color-notator-text-dim);
+  color: var(--color-notator-text-muted);
   border: 1px solid var(--color-notator-border);
-  border-radius: 3px;
+  border-radius: 5px;
   cursor: pointer;
-  transition: all 0.1s;
+  transition: background-color 100ms, border-color 100ms, color 100ms;
 }
 
 .notator-piano-roll-tool-btn:hover {
@@ -435,9 +537,22 @@ body {
 }
 
 .notator-piano-roll-tool-active {
-  background: var(--color-notator-highlight) !important;
-  color: white !important;
-  border-color: var(--color-notator-accent) !important;
+  background: var(--color-notator-highlight);
+  color: white;
+  border-color: var(--color-notator-highlight);
+}
+.notator-piano-roll-tool-active:hover { color: white; }
+.pr-mix {
+  width: 48px;
+  font-weight: 600;
+  font-size: 12px;
+}
+#pr-mute { --mix-color: var(--color-notator-red); }
+#pr-solo { --mix-color: var(--color-notator-amber); }
+.pr-mix[aria-pressed="true"] {
+  color: var(--color-notator-text-inverse);
+  background: var(--mix-color);
+  border-color: var(--mix-color);
 }
 /* ═══ Channel Map Editor ═══ */
 

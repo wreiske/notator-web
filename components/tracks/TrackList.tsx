@@ -448,7 +448,8 @@ const TrackGrid = memo(function TrackGrid({
                       type="button"
                       aria-label={`Select track ${trackNum}, ${displayName}`}
                       aria-pressed={isSelected}
-                      title={`Select track ${trackNum}`}
+                      title={`Select track ${trackNum} · Double-click to edit`}
+                      onDoubleClick={() => onTrackDoubleClick?.(arrayIndex)}
                       className="min-h-6 w-full hover:underline"
                     >
                       {trackNum}
