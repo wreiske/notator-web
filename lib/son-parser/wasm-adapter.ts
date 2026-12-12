@@ -408,6 +408,8 @@ export interface SonDocument extends PlaySource {
     channelize?: boolean,
     arrangeTranspose?: number,
   ): void;
+  /** Already in the recording track's coordinates. Make every take undoable. */
+  recordInPattern(cycle: boolean, left: number, release: number, transpose: number): void;
   recordIngestMidi(
     inputPort: number,
     viewTick: number,
@@ -416,6 +418,7 @@ export interface SonDocument extends PlaySource {
   recordNotePlayback(isOn: boolean, pitch: number, ch: number): void;
   recordPunchIn(viewTick: number): ThruOutput[];
   recordPunchOut(viewTick: number): ThruOutput[];
+  recordPreview(from: number, through: number): PlayTrack | null;
   recordCycleWrap(): { rewindViewTick: number; noteOffs: ThruOutput[] };
   recordCommit(): RecordCommitResult;
   recordCancel(): void;
@@ -947,6 +950,8 @@ function wrapDoc(doc: InstanceType<WasmModule["SonDocument"]>, mod: WasmModule):
       arrangeTranspose = 0,
     ) =>
       doc.recordStart(mode, pattern, track, channelize, arrangeTranspose),
+    recordInPattern: (cycle, left, release, transpose) =>
+      doc.recordInPattern(cycle, left, release, transpose),
     recordIngestMidi: (inputPort, viewTick, bytes) =>
       thruResult(
         doc.recordIngestMidi(
@@ -959,6 +964,10 @@ function wrapDoc(doc: InstanceType<WasmModule["SonDocument"]>, mod: WasmModule):
       doc.recordNotePlayback(isOn, pitch, ch),
     recordPunchIn: (viewTick) => doc.recordPunchIn(viewTick) as ThruOutput[],
     recordPunchOut: (viewTick) => doc.recordPunchOut(viewTick) as ThruOutput[],
+    recordPreview: (from, through) => {
+      const take = doc.recordPreview(from, through) as PlayTrack | null;
+      return take ? playTracks([take], scale)[0] : null;
+    },
     recordCycleWrap: () =>
       doc.recordCycleWrap() as {
         rewindViewTick: number;

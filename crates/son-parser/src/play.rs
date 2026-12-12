@@ -52,7 +52,7 @@ pub struct PlayTrack {
 pub(crate) const WRAP_KEEP: i32 = 16;
 
 mod schedule;
-pub(crate) use schedule::setup_timeline;
+pub(crate) use schedule::{recording_track, setup_timeline};
 pub use schedule::{
     open_pattern_tracks, open_row_tracks, open_tempo_map, pattern_tempo_map, pattern_tracks, row_tracks, tempo_map,
 };

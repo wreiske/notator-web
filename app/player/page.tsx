@@ -99,6 +99,7 @@ import { EventListEditor } from "@/components/tracks/EventListEditor";
 import { ArrangementEditor } from "@/components/tracks/ArrangementEditor";
 import { SongSettingsDialog } from "@/components/tracks/SongSettingsDialog";
 import { TrackParamsEditor } from "@/components/tracks/TrackParamsEditor";
+import { recordingBackend } from "@/lib/playback/recording";
 import { keyRemote, type RemoteCommand } from "@/lib/midi/key-remote";
 import { downloadMidi } from "@/lib/midi/midi-file-export";
 import { useAuth } from "@/lib/auth/AuthContext";
@@ -342,7 +343,9 @@ function PlayerContent() {
   const activePatternRef = useRef(0);
   const selectedTrackSlotRef = useRef(0);
   const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const heldQwertyNotesRef = useRef<Map<string, number>>(new Map());
+  const heldQwertyNotesRef = useRef<Map<string, {
+    note: number; ch: number; pattern: number; track: number; step: boolean;
+  }>>(new Map());
 
   // Editors can hold unsaved drafts. Never rebind them to a newer document.
   const editing = !!(loadingFile || showSongPicker || recordingActive || recordArmed || punchActive ||
@@ -499,6 +502,15 @@ function PlayerContent() {
     });
     engineRef.current = engine;
     const midiManager = getMidiManager();
+    engine.setRecordingBackend(recordingBackend({
+      doc: () => docRef.current,
+      song: () => songRef.current,
+      selected: () => selectedTrackSlotRef.current,
+      output: packet => { engine.liveMessage(packet.bytes, packet.port); },
+      refresh: refreshFromDocument,
+      notice: showNotice,
+      error: setError,
+    }));
     const onPanic = () => {
       engine.pause();
       engine.cancelDeviceTransfers();
@@ -533,53 +545,6 @@ function PlayerContent() {
       const doc = docRef.current;
       if (!doc) return null;
       return doc.locateChase(tick, isArr, pat, false);
-    });
-    engine.setRecordingBackend({
-      start: (mode, patIdx) => {
-        const doc = docRef.current;
-        if (!doc) return false;
-        const target = trackInputTarget(songRef.current, patIdx, selectedTrackSlotRef.current);
-        if (!target) {
-          setError("Select a track in the current pattern before recording.");
-          return false;
-        }
-        if (target.source?.recovered || target.source?.params?.ghostOf) {
-          setError("Select an editable source track before recording.");
-          return false;
-        }
-        const take = mode !== "tempo" && !target.source ? "fresh" : mode;
-        doc.recordStart(take, target.pattern, target.track, false, 0);
-        return true;
-      },
-      ingestMidi: (viewTick, bytes, port = 0) => {
-        const doc = docRef.current;
-        if (!doc) return;
-        doc.recordIngestMidi(port, viewTick, bytes);
-      },
-      punchIn: (viewTick) => {
-        docRef.current?.recordPunchIn(viewTick);
-      },
-      punchOut: (viewTick) => {
-        docRef.current?.recordPunchOut(viewTick);
-      },
-      cycleWrap: () => {
-        docRef.current?.recordCycleWrap();
-      },
-      commit: (patIdx) => {
-        const doc = docRef.current;
-        if (!doc) return 0;
-        const res = doc.recordCommit();
-        if (res.eventsWritten > 0) {
-          refreshFromDocument(patIdx);
-          showNotice(
-            `Committed ${res.eventsWritten} MIDI event${res.eventsWritten === 1 ? "" : "s"} to Slot ${res.committedSlot} (UNDO saved)`,
-          );
-        }
-        return res.eventsWritten;
-      },
-      cancel: () => {
-        docRef.current?.recordCancel();
-      },
     });
   }, [
     midi.selectedOutputId,
@@ -1380,8 +1345,11 @@ function PlayerContent() {
         const target = trackInputTarget(songRef.current, activePatternRef.current, selectedTrackSlotRef.current);
         if (!target) return;
         const ch = target.source?.channel ?? 0;
-        engine.initSynth().then(() => {
-          engine.getSynth().noteOn(ch, note, 100);
+        const held = { note, ch, pattern: target.pattern, track: target.track, step: stepInputActive };
+        heldQwertyNotesRef.current.set(lower, held);
+        engine.initSynth().then((ready) => {
+          if (ready && heldQwertyNotesRef.current.get(lower) === held)
+            engine.getSynth().noteOn(ch, note, 100);
         });
         if (stepInputActive && docRef.current) {
           docRef.current.stepInputMidi(
@@ -1394,7 +1362,6 @@ function PlayerContent() {
         } else {
           engine.recordIncomingNoteOn(note, 100, ch);
         }
-        heldQwertyNotesRef.current.set(lower, note);
         return;
       }
 
@@ -1437,19 +1404,17 @@ function PlayerContent() {
 
     const handleKeyUp = (e: KeyboardEvent) => {
       const lower = e.key.toLowerCase();
-      const note = heldQwertyNotesRef.current.get(lower);
-      if (note === undefined) return;
+      const held = heldQwertyNotesRef.current.get(lower);
+      if (!held) return;
       heldQwertyNotesRef.current.delete(lower);
       const engine = engineRef.current;
       if (!engine) return;
-      const target = trackInputTarget(songRef.current, activePatternRef.current, selectedTrackSlotRef.current);
-      const ch = target?.source?.channel ?? 0;
+      const { note, ch } = held;
       engine.getSynth().noteOff(ch, note);
-      if (stepInputActiveRef.current && docRef.current) {
-        if (!target) return;
+      if (held.step && stepInputActiveRef.current && docRef.current) {
         const nextCursor = docRef.current.stepInputMidi(
-          target.pattern,
-          target.track,
+          held.pattern,
+          held.track,
           0x80 | (ch & 0x0f),
           note,
           0,
@@ -1460,7 +1425,7 @@ function PlayerContent() {
           engine.seekTo(nextCursor);
         }
       } else {
-        engine.recordIncomingNoteOff(note, ch);
+        if (!held.step) engine.recordIncomingNoteOff(note, ch);
       }
     };
 
@@ -1549,6 +1514,12 @@ function PlayerContent() {
         return;
       }
 
+      // 2. A take owns its MIDI monitoring target, even after the
+      // visible row or selection changes. Raw Thru has its own route.
+      if (!stepInputActiveRef.current && engine.recordIncomingMidi(
+        msg.data, msg.port ?? 0, msg.timestamp, !manager.midiThruEnabled,
+      )) return;
+
       const target = trackInputTarget(songRef.current, activePatternRef.current, selectedTrackSlotRef.current);
       if (!target) return;
 
@@ -1560,7 +1531,7 @@ function PlayerContent() {
             target.track,
             msg.port ?? 0,
             msg.data,
-            0,
+            engine.getArrangeTranspose(),
           );
           for (const out of res.thru) {
             engine.liveMessage(out.bytes, out.port);
@@ -1595,10 +1566,6 @@ function PlayerContent() {
         }
       }
 
-      // 5. Real-Time Slot-1 Recording (ALL MIDI messages: Notes, CC, PB, PC, AT, SysEx)
-      if (engine.isRecordingActive()) {
-        engine.recordIncomingMidi(msg.data, msg.port);
-      }
     };
     manager.on("midiMessage", handleMidiIn);
     return () => {

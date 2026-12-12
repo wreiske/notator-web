@@ -104,8 +104,10 @@ export const sondocument_reassembleSysexStreams: (a: number, b: number, c: numbe
 export const sondocument_recordCancel: (a: number) => void;
 export const sondocument_recordCommit: (a: number) => [number, number, number];
 export const sondocument_recordCycleWrap: (a: number) => [number, number, number];
+export const sondocument_recordInPattern: (a: number, b: number, c: number, d: number, e: number) => [number, number];
 export const sondocument_recordIngestMidi: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
 export const sondocument_recordNotePlayback: (a: number, b: number, c: number, d: number) => void;
+export const sondocument_recordPreview: (a: number, b: number, c: number) => [number, number, number];
 export const sondocument_recordPunchIn: (a: number, b: number) => [number, number, number];
 export const sondocument_recordPunchOut: (a: number, b: number) => [number, number, number];
 export const sondocument_recordStart: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number];

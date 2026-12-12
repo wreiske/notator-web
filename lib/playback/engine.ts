@@ -25,6 +25,7 @@ import type {
   SignatureChange,
   SongData,
   TempoChange,
+  ThruOutput,
   TrackEvent,
 } from "@/lib/son-parser/types";
 import { MidiPerformance, templateMessage } from "@/lib/midi/performance";
@@ -96,15 +97,36 @@ export type SyncMode = "internal" | "midiClock";
 export type RecordMode = "overdub" | "fresh" | "tempo";
 
 /** Rust Slot-1 Real-Time Recording backend (`crates/son-parser/src/record.rs`). */
+export interface RecordingWindow {
+  cycle: boolean;
+  left: number;
+  release: number;
+  transpose: number;
+  audible: (slot: number) => boolean;
+}
+
+interface ActiveTake {
+  pattern: number;
+  offset: number;
+  songStart: number;
+  mode: RecordMode | "punch";
+  slot?: number;
+  auto: boolean;
+  changed?: boolean;
+}
+
 export interface RecordingBackend {
   start: (
     mode: "fresh" | "overdub" | "punch" | "tempo",
     patternIndex: number,
-  ) => boolean | void;
-  ingestMidi: (viewTick: number, bytes: number[], inputPort?: number) => void;
+    window: RecordingWindow,
+  ) => boolean | void | { slot: number };
+  ingestMidi: (viewTick: number, bytes: number[], inputPort?: number) => ThruOutput[] | void;
   punchIn: (viewTick: number) => void;
   punchOut: (viewTick: number) => void;
   cycleWrap: () => void;
+  preview?: (from: number, through: number) => PlayTrack | null;
+  targetSlot?: (pattern: number) => number | undefined;
   commit: (patternIndex: number) => number;
   cancel: () => void;
 }
@@ -115,6 +137,8 @@ export interface MidiClockTransport {
 }
 
 interface ScheduledTrack {
+  /** Temporary Slot 1. Never feed it back into the next preview. */
+  layer?: boolean;
   /** Start of this Rust playback window relative to the row or pattern. */
   windowStart?: number;
   /** The P_PATT 0 chain is flushed before other chains' last pass. */
@@ -241,7 +265,14 @@ export class PlaybackEngine {
   private backendSessionOpen: boolean = false;
   private recordMode: RecordMode = "overdub";
   private countInTicks: number = 0;
-  private countInTimer: ReturnType<typeof setTimeout> | null = null;
+  private countIn: {
+    start: number;
+    first: number;
+    nextClick: number;
+    beat: number;
+    numerator: number;
+    remaining: number;
+  } | null = null;
 
   // Scheduling
   private spans: Span[] = [];
@@ -302,6 +333,7 @@ export class PlaybackEngine {
   private dropActive = false;
   private autodropEnabled: boolean = false;
   private recordingNow: boolean = false;
+  private take: ActiveTake | null = null;
   private openRecordedNotes: Map<number, { start: number; velocity: number }[]> =
     new Map();
   private recordedNotes: EditedNote[] = [];
@@ -572,41 +604,50 @@ export class PlaybackEngine {
   }
 
   private cancelCountIn(): void {
-    if (this.countInTimer) {
-      clearTimeout(this.countInTimer);
-      this.countInTimer = null;
-      this.callbacks.onCountInChange?.(0);
-    }
+    if (!this.countIn) return;
+    this.countIn = null;
+    this.callbacks.onCountInChange?.(0);
   }
 
-  private runCountIn(thenStart: () => void): void {
-    this.cancelCountIn();
-    const sig = this.signatureAt(0);
-    const beatTicks = sig
-      ? sig.barTicks / Math.max(1, sig.numerator)
-      : this.song?.ticksPerBeat || 192;
-    const totalBeats = Math.max(1, Math.round(this.countInTicks / beatTicks));
+  /** Extend the first span backwards. Time zero, pickups, the first note,
+   * and the last count click share a single clock even on a delayed frame. */
+  private prepareCountIn(span: Span, from: number): void {
+    const start = span.base + from;
+    const first = Math.max(-7680 / (this.song?.fileTickScale || 1), start - this.countInTicks);
+    if (first >= start) return;
+    const sig = this.signatureAt(start);
     const numerator = Math.max(1, sig?.numerator ?? 4);
-    const beatMs = Math.max(
-      150,
-      (60000 / Math.max(25, this.getEffectiveBpm())) * (beatTicks / 192),
-    );
-
-    let step = 0;
-    const tickBeat = () => {
-      const remaining = totalBeats - step;
-      if (remaining <= 0) {
-        this.countInTimer = null;
-        this.callbacks.onCountInChange?.(0);
-        thenStart();
-        return;
-      }
-      this.callbacks.onCountInChange?.(remaining);
-      this.playClick(step % numerator === 0);
-      step++;
-      this.countInTimer = setTimeout(tickBeat, beatMs);
+    const beat = Math.max(1, (sig?.barTicks || this.song?.ticksPerMeasure || 768) / numerator);
+    const delay = (this.clock.seconds(start) - this.clock.seconds(first)) / span.scale;
+    span.time += delay;
+    span.origin += delay;
+    // At 3.21's first input interrupt the starting position has already
+    // advanced. The first click is the next strictly later grid beat.
+    this.countIn = {
+      start, first, nextClick: (Math.floor(first / beat) + 1) * beat,
+      beat, numerator, remaining: -1,
     };
-    tickBeat();
+  }
+
+  private scheduleCountIn(span: Span, now: number, horizon: number): void {
+    const count = this.countIn;
+    if (!count) return;
+    if (now >= span.time - 1e-9) {
+      this.cancelCountIn();
+      return;
+    }
+    const tick = this.clock.tick((now - span.origin) * span.scale);
+    const left = Math.max(1, Math.ceil((count.start - tick) / count.beat - 1e-7));
+    if (count.remaining !== left) {
+      count.remaining = left;
+      this.callbacks.onCountInChange?.(left);
+    }
+    while (count.nextClick < count.start) {
+      const when = this.timeAt(span, count.nextClick - span.base);
+      if (when > horizon) break;
+      if (when >= now - 0.025) this.playClick((count.nextClick / count.beat) % count.numerator === 0, when);
+      count.nextClick += count.beat;
+    }
   }
 
   private playClick(accent: boolean, when?: number): void {
@@ -615,11 +656,13 @@ export class PlaybackEngine {
     const out = midi && this.resolveOutput(midi.port);
     if (!midi || !out) {
       this.synth.playClick(accent, when);
-    } else if (midi.velocity > 0) {
-      // The Atari sends an immediate velocity-zero release on the same key.
+    } else {
+      // Zero is the saved default for each field independently. The ST
+      // follows the attack with an immediate velocity-zero release.
       const time = when === undefined ? undefined : this.midiTime(when);
-      midiNoteOn(out, midi.channel, midi.note, midi.velocity, time);
-      midiNoteOn(out, midi.channel, midi.note, 0, time);
+      const key = midi.note || 84;
+      midiNoteOn(out, midi.channel, key, midi.velocity || 64, time);
+      midiNoteOn(out, midi.channel, key, 0, time);
     }
   }
 
@@ -778,6 +821,7 @@ export class PlaybackEngine {
     this.punchActive = false;
     this.dropActive = false;
     this.recordingNow = false;
+    this.take = null;
     this.openRecordedNotes.clear();
     this.recordedNotes = [];
     this.scheduledTracks = [];
@@ -1095,7 +1139,7 @@ export class PlaybackEngine {
   }
 
   setRecordArmed(armed: boolean): void {
-    if (!armed) this.cancelCountIn();
+    if (!armed && this.countIn) return this.stop(true);
     this.recordArmed = armed;
     this.punchActive = false;
     this.dropActive = false;
@@ -1110,7 +1154,7 @@ export class PlaybackEngine {
   /** On occupied tracks Punch protects against accidental erasure.
    * It arms a replace operation. Drop or AutoDrop opens the gate. */
   setPunchActive(active: boolean, empty = false): void {
-    this.cancelCountIn();
+    if (this.countIn) this.stop(true);
     this.recordArmed = false;
     this.punchActive = active;
     this.dropActive = active && empty && !this.autodropEnabled;
@@ -1135,7 +1179,7 @@ export class PlaybackEngine {
    * With Punch armed, Drop replaces only the open interval. */
   toggleDrop(): boolean {
     if (!this.song || this.editorLength !== null) return false;
-    this.cancelCountIn();
+    if (this.countIn) { this.stop(true); return false; }
     if (this.recordingNow || this.recordArmed || this.dropActive) {
       this.recordArmed = false;
       this.dropActive = false;
@@ -1160,13 +1204,51 @@ export class PlaybackEngine {
     return false;
   }
 
-  /** Feed any raw incoming MIDI bytes (Notes, CC, PB, PC, AT, SysEx) into Rust Slot-1 recorder */
-  recordIncomingMidi(bytes: number[], inputPort = 0): void {
-    if (!this.isRecordingActive() || bytes.length === 0) return;
-    const tick = Math.max(0, this.getPatternTick());
+  /** Anchor the take once, including an Arrange continuation or upbeat.
+   * A later display row must never move already-recorded events. */
+  getArrangeTranspose(): number {
+    if (!this.isUsingArrangement()) return 0;
+    const entry = this.song?.arrangement[this.currentArrangementIndex];
+    return entry?.chains.find(c => c.pattern === entry.patternIndex)?.transpose ?? 0;
+  }
+
+  private takeTick(timestampMs?: number): number {
+    const take = this.take;
+    if (!take) return this.getPatternTick();
+    let songTick = this.getSongTick();
+    const spans = this.spans;
+    if (this.state === "playing" && spans.length) {
+      // MIDIEvent.timeStamp and performance.now() share a clock. Use
+      // event receipt time even if the main thread was busy rendering.
+      const lag = timestampMs != null && Number.isFinite(timestampMs)
+        ? Math.max(0, performance.now() - timestampMs) / 1000 : 0;
+      const time = this.now() - lag;
+      let span = spans[0];
+      for (let i = 1; i < spans.length && spans[i].time <= time; i++) span = spans[i];
+      const scale = this.song?.fileTickScale || 1;
+      songTick = span.pulse ? span.base + this.tickAt(span, time)
+        : Math.floor(this.clock.tick((time - span.origin) * span.scale) * scale + 1e-7) / scale;
+      // Do not back-date an out-of-order packet to before Punch In.
+      if (take.auto) songTick = Math.min(this.rightLocator, songTick);
+      songTick = Math.max(take.songStart, songTick);
+    }
+    return songTick + take.offset;
+  }
+
+  /** Returns true when the recorder also took ownership of monitoring. */
+  recordIncomingMidi(bytes: number[], inputPort = 0, timestampMs?: number, monitor = false): boolean {
+    if (bytes.length === 0 || !this.song || this.editorLength !== null) return false;
+    if (!this.recordingNow && this.isRecordingActive()) this.syncRecordingState();
+    if (!this.recordingNow || !this.take) return false;
+    const tick = this.takeTick(timestampMs);
+    if (this.take.auto && tick - this.take.offset >= this.rightLocator) return false;
     if (this.recordingBackend && this.backendSessionOpen) {
-      this.recordingBackend.ingestMidi(tick, bytes, inputPort);
-      return;
+      this.take.changed = true;
+      const outputs = this.recordingBackend.ingestMidi(tick, bytes, inputPort);
+      if (monitor && outputs) {
+        for (const out of outputs) this.liveMessage(out.bytes, out.port);
+      }
+      return true;
     }
     const status = bytes[0];
     const kind = status & 0xf0;
@@ -1176,6 +1258,7 @@ export class PlaybackEngine {
     } else if (kind === 0x80 && bytes.length >= 3) {
       this.recordIncomingNoteOff(bytes[1], status & 15, bytes[2]);
     }
+    return false;
   }
 
   /** Feed an incoming MIDI Note On (from Web MIDI or computer keyboard) */
@@ -1185,10 +1268,11 @@ export class PlaybackEngine {
     channel: number = 0,
   ): void {
     if (!this.isRecordingActive()) return;
-    const tick = Math.max(0, this.getPatternTick());
+    const tick = this.takeTick();
     const key = note & 0x7f;
     const vel = Math.max(1, Math.min(127, velocity));
     if (this.recordingBackend && this.backendSessionOpen) {
+      if (this.take) this.take.changed = true;
       this.recordingBackend.ingestMidi(tick, [
         0x90 | (channel & 0x0f),
         key,
@@ -1207,8 +1291,9 @@ export class PlaybackEngine {
   recordIncomingNoteOff(note: number, channel = 0, release = 0, viaNoteOn = false): void {
     const key = note & 0x7f;
     const velocity = viaNoteOn ? 0 : release & 127;
-    const tick = Math.max(0, this.getPatternTick());
+    const tick = this.takeTick();
     if (this.recordingBackend && this.backendSessionOpen) {
+      if (this.take) this.take.changed = true;
       this.recordingBackend.ingestMidi(tick, [
         (viaNoteOn ? 0x90 : 0x80) | (channel & 15), key, velocity,
       ]);
@@ -1226,23 +1311,44 @@ export class PlaybackEngine {
   }
 
   private beginRecordingSession(): void {
-    if (!this.recordingBackend || this.backendSessionOpen) return;
+    if (this.backendSessionOpen) return;
     const mode = this.punchActive ? "punch" : this.dropActive ? "overdub" : this.recordMode;
-    if (this.recordingBackend.start(mode, this.currentPatternIndex) === false) {
+    const auto = mode === "punch" && this.autodropEnabled && !this.dropActive;
+    const offset = mode === "tempo" ? 0 : this.currentLeadPatternOffset - this.currentEntryTickPosition;
+    const songStart = auto ? this.leftLocator : this.countIn?.first ?? this.getSongTick();
+    const take: ActiveTake = { pattern: this.currentPatternIndex, offset, songStart, mode, auto };
+    this.take = take;
+    if (!this.recordingBackend) return;
+    const target = this.recordingBackend.start(mode, take.pattern, {
+      cycle: this.cycleEnd !== null,
+      left: this.leftLocator + offset,
+      release: (this.cycleEnd ?? this.rightLocator) + offset,
+      transpose: this.getArrangeTranspose(),
+      audible: slot => this.isTrackAudible(slot),
+    });
+    if (target === false) {
+      this.take = null;
       this.recordingNow = this.recordArmed = this.punchActive = this.dropActive = false;
       this.publishArms();
       return;
     }
-    this.recordingBackend.punchIn(Math.max(0, this.getPatternTick()));
+    if (typeof target === "object") take.slot = target.slot;
+    if (take.slot != null && (mode === "fresh" || mode === "punch")) {
+      this.silenceMutedTracks(take.slot);
+    }
+    this.recordingBackend.punchIn(songStart + offset);
     this.backendSessionOpen = true;
   }
 
-  private flushRecordedTake(): void {
-    const endTick = Math.max(0, this.getPatternTick());
+  private flushRecordedTake(endTick = this.takeTick()): void {
+    const take = this.take;
+    this.take = null;
+    if (take?.auto) endTick = Math.min(endTick, this.rightLocator + take.offset);
+    const pattern = take?.pattern ?? this.currentPatternIndex;
     if (this.recordingBackend && this.backendSessionOpen) {
       this.backendSessionOpen = false;
       this.recordingBackend.punchOut(endTick);
-      this.recordingBackend.commit(this.currentPatternIndex);
+      this.recordingBackend.commit(pattern);
       return;
     }
     for (const [id, stack] of this.openRecordedNotes) {
@@ -1257,7 +1363,7 @@ export class PlaybackEngine {
     if (this.recordedNotes.length > 0) {
       const take = [...this.recordedNotes].sort((a, b) => a.start - b.start);
       this.recordedNotes = [];
-      this.callbacks.onRecordedTake?.(take, this.currentPatternIndex);
+      this.callbacks.onRecordedTake?.(take, pattern);
     }
   }
 
@@ -1410,21 +1516,22 @@ export class PlaybackEngine {
     this.silenceMutedTracks();
   }
 
-  private silenceMutedTracks(): void {
+  private silenceMutedTracks(replacing?: number): void {
+    const audible = (slot: number) => slot !== replacing && this.isTrackAudible(slot);
     const slots = new Set<number>();
     for (const span of this.spans) {
       for (const track of span.tracks) {
-        if (this.isTrackAudible(track.slot)) continue;
+        if (audible(track.slot)) continue;
         slots.add(track.slot);
         this.releaseTrack(track);
       }
     }
-    this.devices.cancelMuted(slot => this.isTrackAudible(slot));
+    this.devices.cancelMuted(slot => audible(slot));
     for (const slot of slots) this.synth.silenceTrack(slot);
     // Send in insertion order at the exact attack time. Clearing the whole
     // port here would drop notes and clock pulses from other tracks.
     this.pendingAttacks = this.pendingAttacks.filter((p) => {
-      if (this.isTrackAudible(p.slot)) return true;
+      if (audible(p.slot)) return true;
       midiNoteOff(p.out, p.channel, p.note, p.timestamp);
       return false;
     });
@@ -1456,46 +1563,37 @@ export class PlaybackEngine {
 
     this.state = "stopped";
     this.clockSwitches = [];
-    const launch = () => {
-      if (!this.song || id !== this.launchId) return;
-      const startTarget =
-        this.cycleEnabled && this.rightLocator > this.leftLocator
-          ? this.classicTiming?.start ?? this.leftLocator
-          : 0;
+    const startTarget =
+      this.cycleEnabled && this.rightLocator > this.leftLocator
+        ? this.classicTiming?.start ?? this.leftLocator
+        : 0;
 
-      if (this.isUsingArrangement()) {
-        this.state = "stopped";
-        this.seekSongTick(startTarget);
-      } else {
-        const clamped = Math.max(0, startTarget);
-        this.pausePosition = clamped;
-        this.resetTrackState();
-        if (clamped > 0) this.resetTrackStateFromTick(clamped);
-        this.applyLocateChase(clamped);
-      }
-
-      this.state = "playing";
-      if (this.midiClockEnabled && this.midiClockTransport) {
-        // A song may begin with its first row at a later bar. The ST
-        // locates the actual start position and sends Continue there.
-        const start = this.getSongTick();
-        if (start === 0) {
-          if (this.classicTiming && this.leftLocator > 0) this.midiClockTransport.sendSpp(0);
-          this.midiClockTransport.sendRealtime(0xfa); // MIDI Start
-        } else {
-          this.midiClockTransport.sendSpp(Math.floor(start / 48));
-          this.midiClockTransport.sendRealtime(0xfb); // MIDI Continue
-        }
-      }
-      this.callbacks.onStateChange?.("playing");
-      this.beginScheduling(this.pausePosition);
-    };
-
-    if (this.recordArmed && this.countInTicks > 0) {
-      this.runCountIn(launch);
-      return;
+    if (this.isUsingArrangement()) {
+      this.state = "stopped";
+      this.seekSongTick(startTarget);
+    } else {
+      const clamped = Math.max(0, startTarget);
+      this.pausePosition = clamped;
+      this.resetTrackState();
+      if (clamped > 0) this.resetTrackStateFromTick(clamped);
+      this.applyLocateChase(clamped);
     }
-    launch();
+
+    this.state = "playing";
+    if (this.midiClockEnabled && this.midiClockTransport) {
+      // A song may begin with its first row at a later bar. The ST
+      // locates the actual start position and sends Continue there.
+      const start = this.getSongTick();
+      if (start === 0) {
+        if (this.classicTiming && this.leftLocator > 0) this.midiClockTransport.sendSpp(0);
+        this.midiClockTransport.sendRealtime(0xfa); // MIDI Start
+      } else {
+        this.midiClockTransport.sendSpp(Math.floor(start / 48));
+        this.midiClockTransport.sendRealtime(0xfb); // MIDI Continue
+      }
+    }
+    this.callbacks.onStateChange?.("playing");
+    this.beginScheduling(this.pausePosition, this.recordArmed && this.countInTicks > 0);
   }
 
   /**
@@ -1541,6 +1639,7 @@ export class PlaybackEngine {
 
   /** Pause playback in place */
   pause(): void {
+    const endTake = this.recordingNow ? this.takeTick() : undefined;
     this.launchId++;
     this.cancelCountIn();
     const external = this.external;
@@ -1563,7 +1662,7 @@ export class PlaybackEngine {
       this.dropActive = false;
       this.publishArms();
       this.recordingNow = false;
-      this.flushRecordedTake();
+      this.flushRecordedTake(endTake);
       this.callbacks.onRecordingStateChange?.(false);
     }
     this.emitPosition(this.pausePosition);
@@ -1578,6 +1677,7 @@ export class PlaybackEngine {
    *   (if Cycle is active) or tick 0.
    */
   stop(forceRewind: boolean = false): void {
+    const endTake = this.recordingNow ? this.takeTick() : undefined;
     this.launchId++;
     this.external = null;
     this.externalResume = false;
@@ -1601,7 +1701,7 @@ export class PlaybackEngine {
 
     if (wasRecording) {
       this.recordingNow = false;
-      this.flushRecordedTake();
+      this.flushRecordedTake(endTake);
       this.callbacks.onRecordingStateChange?.(false);
     }
 
@@ -1769,6 +1869,7 @@ export class PlaybackEngine {
       const position = from + Math.max(0, time - span.time) / secondsPerTick;
       return Math.min(through, Math.floor(position * scale + 1e-7) / scale);
     }
+    if (this.countIn && span === this.spans[0] && time < span.time) return this.countIn.start - span.base;
     const ticks = this.clock.tick((time - span.origin) * span.scale);
     return Math.max(this.rowStart(span.row), Math.floor((ticks - span.base) * scale + 1e-7) / scale);
   }
@@ -1796,7 +1897,7 @@ export class PlaybackEngine {
     };
   }
 
-  private beginScheduling(from = 0): void {
+  private beginScheduling(from = 0, withCountIn = false): void {
     this.devices.cancelTransfers();
     this.stopScheduler();
     this.prepareHardware();
@@ -1805,6 +1906,7 @@ export class PlaybackEngine {
       this.isUsingArrangement() ? this.currentArrangementIndex : -1,
       from, this.now(), this.scheduledTracks, "start",
     );
+    if (withCountIn && !this.external) this.prepareCountIn(span, from);
     if (this.external?.ready) {
       span.pulse = {
         from,
@@ -1822,6 +1924,11 @@ export class PlaybackEngine {
       }
     }
     this.spans.push(span);
+    // Open the target before queuing even the first lookahead window.
+    if (this.recordArmed && !this.recordingNow) {
+      this.syncRecordingState();
+      if (withCountIn && !this.recordingNow) { this.stop(true); return; }
+    }
     this.scheduleLoop();
   }
 
@@ -1854,7 +1961,7 @@ export class PlaybackEngine {
       return false;
     }
     if (this.loopEnabled || this.endingMode === "finite") return false;
-    if (this.endingMode === "untilStop") return true;
+    if (this.endingMode === "untilStop" || this.recordArmed || this.recordingNow) return true;
     // A cycle can intentionally contain silence past the last note.
     const base = song.arrangement[row]?.tickPosition ?? 0;
     if (this.cycleEnd !== null && this.cycleEnd > base + this.rowLength(row)) return true;
@@ -1939,6 +2046,26 @@ export class PlaybackEngine {
     return { end: length, loopTo: null, cycle: false };
   }
 
+  /** Borrow an immutable projection during lookahead. The actual pass and
+   * held-key state advance only when the boundary reaches the audio clock. */
+  private takeLayer(row: number, from: number): ScheduledTrack | null {
+    const take = this.take;
+    const end = this.cycleEnd;
+    if (!take || end == null || take.mode === "tempo" || !this.recordingBackend?.preview)
+      return null;
+    const base = this.song?.arrangement[row]?.tickPosition ?? 0;
+    const track = this.recordingBackend.preview(base + from + take.offset, end + take.offset);
+    take.changed = false;
+    if (!track || !track.events.length) return null;
+    return {
+      layer: true, slot: track.slot, key: "take:" + track.slot,
+      channel: track.channel, port: track.port ?? 0, active: new Map(),
+      nextEventIndex: 0, uiIndex: this.scheduledTracks.find(t => t.slot === track.slot)?.uiIndex ?? -1,
+      offset: base + take.offset, eventChannels: track.eventChannels,
+      events: track.events.map(e => ({...e, tick:e.tick + from})),
+    };
+  }
+
   private nextSpan(
     span: Span,
     end: number,
@@ -1987,11 +2114,23 @@ export class PlaybackEngine {
     // Reuse immutable Rust event arrays for repeated patterns/short cycles.
     const tracks = row === span.row &&
       (span.windowEnd === undefined || span.windowEnd === windowStart(from) + WINDOW_TICKS)
-      ? span.tracks.map(t => ({ ...t, nextEventIndex: 0, active: new Map<number, number>() }))
+      ? span.tracks.filter(t => !t.layer).map(t => ({ ...t, nextEventIndex: 0, active: new Map<number, number>() }))
       : row < 0
         ? this.patternTracks(this.song.patterns[this.currentPatternIndex], undefined, from)
         : this.entryTracks(rows[row], undefined, from);
-    if (from > 0) this.resetTrackStateFromTick(from, tracks);
+    if (transition === "cycle") {
+      const layer = this.takeLayer(row, from);
+      if (layer) tracks.push(layer);
+    } else if (this.take && (transition === "window" || transition === "row")) {
+      const layer = span.tracks.find(t => t.layer);
+      if (layer) {
+        const delta = transition === "row" ? end : 0;
+        tracks.push({...layer, offset: layer.offset + delta,
+          events: delta ? layer.events.map(e => ({...e, tick:e.tick - delta})) : layer.events,
+          active: new Map(), nextEventIndex: 0 });
+      }
+    }
+    if (from > 0 || tracks.some(t => t.layer)) this.resetTrackStateFromTick(from, tracks);
     for (const old of span.tracks) {
       if (!old.active.size) continue;
       const carry =
@@ -2115,6 +2254,7 @@ export class PlaybackEngine {
         (p) => p.timestamp > nowMs,
       );
     const horizon = now + this.SCHEDULE_AHEAD_SECS;
+    this.scheduleCountIn(this.spans[0], now, horizon);
     const scheduled = this.spans[this.spans.length - 1];
     // Preserve sounding notes through shorter hiccups. A half-second
     // backlog beyond the lookahead warrants a full position chase.
@@ -2128,6 +2268,7 @@ export class PlaybackEngine {
     // Bound the work if a malformed song contains zero-duration rows.
     for (let i = 0; i < 256; i++) {
       let tail = this.spans[this.spans.length - 1];
+      if (this.countIn && tail.time > horizon) break;
       const { end, loopTo, cycle } = this.boundary(tail);
       if (!tail.pulse && tail.scale !== this.getTempoScale() && tail.nextTick < end) {
         // Already queued events cannot be retimed. Apply live changes at the
@@ -2169,6 +2310,23 @@ export class PlaybackEngine {
         this.backendSessionOpen
       ) {
         this.recordingBackend?.cycleWrap();
+        if (this.take) {
+          this.take.songStart = this.classicTiming?.rewind ?? this.leftLocator;
+          // An input near the right edge can arrive after queuing the
+          // next downbeat. Only replace events still ahead of the queue.
+          if (this.take.changed && this.spans.length === 1) {
+            const layer = this.takeLayer(live.row, this.take.songStart - live.base);
+            if (layer) {
+              const i = live.tracks.findIndex(t => t.layer);
+              this.resetTrackStateFromTick(live.nextTick, [layer]);
+              if (i < 0) live.tracks.push(layer);
+              else {
+                layer.active = live.tracks[i].active;
+                live.tracks[i] = layer;
+              }
+            }
+          }
+        }
       }
       if (live.row !== this.currentArrangementIndex && live.row >= 0) {
         this.activateRow(live.row);
@@ -2235,7 +2393,7 @@ export class PlaybackEngine {
     };
     while (this.clockSwitches.length > 1 && this.clockSwitches[1].time <= now)
       this.clockSwitches.shift();
-    if (this.clickEnabled) {
+    if (this.clickEnabled || (this.recordingNow && this.song?.transport)) {
       // Click phase follows the absolute beat grid. A meter change
       // takes effect after the click due at its own interrupt.
       let tick = Math.ceil(absStart);
@@ -2272,8 +2430,16 @@ export class PlaybackEngine {
       event: TrackEvent;
       channel: number;
     }[] = [];
+    const armed = this.punchActive && this.autodropEnabled && !this.take &&
+      this.leftLocator < this.rightLocator && absEnd >= this.leftLocator && absStart < this.rightLocator;
+    const autoSlot = armed ? this.recordingBackend?.targetSlot?.(
+      this.song?.arrangement[span.row]?.patternIndex ?? this.currentPatternIndex,
+    ) : undefined;
     for (const track of span.tracks) {
       const audible = this.isTrackAudible(track.slot);
+      const replace = !track.layer && track.slot === this.take?.slot &&
+        (this.take.mode === "fresh" || this.take.mode === "punch");
+      const inRange = !track.layer && (track.slot === autoSlot || (replace && this.take?.auto));
       while (track.nextEventIndex < track.events.length) {
         const idx = track.nextEventIndex;
         const event = track.events[idx];
@@ -2281,6 +2447,10 @@ export class PlaybackEngine {
         track.nextEventIndex++;
         if (!audible || (!terminal && event.tick >= end && (cut || event.type !== "note_off")))
           continue;
+        if (inRange) {
+          const pos = event.tick + span.base;
+          if (pos >= this.leftLocator && pos < this.rightLocator) continue;
+        } else if (replace) continue;
         if (event.type === "hardware" && event.message.kind === "rmg") {
           const parsed = templateMessage(event.message.bytes, event.tick);
           if (parsed) events.push({track, ...parsed});
@@ -2591,6 +2761,7 @@ export class PlaybackEngine {
   }
 
   private stopScheduler(): void {
+    this.cancelCountIn();
     if (this.clockSwitches.length) {
       const now = this.now();
       this.clockSwitches = this.clockSwitches.filter(s => s.time <= now).slice(-1);

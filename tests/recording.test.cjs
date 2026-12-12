@@ -1,0 +1,325 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { openSonDocument } = require("../tools/oracle/midi-corpus.cjs");
+const { newSonDocument } = require("../lib/son-parser/wasm-adapter.ts");
+const { recordingBackend } = require("../lib/playback/recording.ts");
+
+const window = {
+  cycle: false,
+  left: 0,
+  release: 768,
+  transpose: 0,
+  audible: () => true,
+};
+async function setup(t) {
+  const d = await newSonDocument();
+  t.after(() => d.close());
+  d.setInputHandling({
+    ...d.inputHandling(),
+    thruModeByte: 255,
+    sysexThru: true,
+  });
+  d.setArrangeMode(true);
+  d.setHiRes1536(true);
+  const outputs = [],
+    refresh = [],
+    notices = [];
+  const host = {
+    doc: () => d,
+    song: () => d.songData(),
+    selected: () => 0,
+    output: (o) => outputs.push(o),
+    refresh: (p) => refresh.push(p),
+    notice: (text) => notices.push(text),
+    error: assert.fail,
+  };
+  return {
+    d,
+    host,
+    backend: recordingBackend(host),
+    outputs,
+    refresh,
+    notices,
+  };
+}
+
+test("take on an empty track retains pickups and survives a save, Undo and Redo", async (t) => {
+  const { d, backend: b, host, refresh } = await setup(t);
+  host.selected = () => 1;
+  assert.deepEqual(b.start("overdub", 1, window), { slot: 33 });
+  b.punchIn(-384);
+  host.selected = () => 6;
+  assert.deepEqual(b.ingestMidi(-123.5, [0x95, 66, 116]), [
+    { port: 0, bytes: [0x90, 66, 116] },
+  ]);
+  b.ingestMidi(-40.5, [0x85, 66, 42]);
+  b.ingestMidi(-17.5, [0x95, 69, 81]);
+  b.ingestMidi(48.5, [0x85, 69, 41]);
+  b.punchOut(56.5);
+  assert.equal(b.commit(1), 4);
+  assert.deepEqual(refresh, [1]);
+  const copy = await openSonDocument(d.toBytes());
+  t.after(() => copy.close());
+  const events = copy.eventSnapshot(1, 1).events;
+  assert.deepEqual(
+    events.map((e) => [e.fileTick, e.channel, e.data2]),
+    [
+      [-247, 5, 116],
+      [-81, 5, 42],
+      [0, 5, 81],
+      [97, 5, 41],
+    ],
+  );
+  assert.equal(copy.undoTrack(), 33);
+  assert.deepEqual(copy.songData().patterns[1].tracks, []);
+  assert.equal(copy.undoTrack(), 33);
+  assert.deepEqual(copy.eventSnapshot(1, 1).events, events);
+});
+
+test("silent Punch edits are visible, persist, undo and leave Undo alone on a miss", async (t) => {
+  const { d, backend: b, refresh } = await setup(t);
+  d.setTrackNotes(1, 0, [
+    { start: 48, end: 64, key: 68, velocity: 67 },
+    { start: 96, end: 144, key: 70, velocity: 83 },
+  ]);
+  d.renameTrack(1, 0, "Custom");
+  b.start("punch", 1, window);
+  b.punchIn(28);
+  b.punchOut(88);
+  assert.equal(b.commit(1), 0);
+  assert.deepEqual(refresh, [1]);
+  assert.deepEqual(
+    d.pianoRoll(1, 0).notes.map((n) => n.key),
+    [70],
+  );
+  const before = d.toBytes();
+  b.start("punch", 1, window);
+  b.punchIn(32);
+  b.punchOut(48);
+  b.commit(1);
+  assert.deepEqual(refresh, [1]);
+  assert.deepEqual(d.toBytes(), before);
+  const copy = await openSonDocument(before);
+  t.after(() => copy.close());
+  assert.equal(copy.undoTrack(), 32);
+  assert.equal(copy.songData().tracks[0].name, "Custom");
+  assert.deepEqual(
+    copy.pianoRoll(1, 0).notes.map((n) => n.key),
+    [68, 70],
+  );
+  assert.equal(copy.undoTrack(), 32);
+  assert.deepEqual(
+    copy.pianoRoll(1, 0).notes.map((n) => n.key),
+    [70],
+  );
+});
+
+test("Punch boundaries release the right sounding notes but save source pitch, channel and tick", async (t) => {
+  const { d, backend: b, outputs } = await setup(t);
+  d.setTrackNotes(1, 0, [{ start: 48, end: 151, key: 59, velocity: 67 }]);
+  d.setTrackParams(1, 0, {
+    ...d.songData().patterns[1].tracks[0].params,
+    channel: 7,
+    port: 1,
+    transpose: 3,
+  });
+  d.setArrangeTransposeDisabledMask(1, 0);
+  b.start("punch", 1, { ...window, transpose: 4 });
+  b.punchIn(63.5);
+  assert.deepEqual(outputs, [{ port: 1, bytes: [0x96, 66, 0] }]);
+  assert.deepEqual(b.ingestMidi(71, [0x94, 64, 93], 1), [
+    { port: 1, bytes: [0x96, 71, 93] },
+  ]);
+  b.punchOut(182.5);
+  assert.deepEqual(outputs[1], { port: 1, bytes: [0x96, 71, 0] });
+  b.commit(1);
+  assert.deepEqual(
+    d
+      .eventSnapshot(1, 0)
+      .events.map((e) => [e.fileTick, e.channel, e.data1, e.data2]),
+    [
+      [96, 0, 59, 67],
+      [127, 0, 59, 0],
+      [142, 4, 64, 93],
+      [365, 4, 64, 0],
+    ],
+  );
+});
+
+test("a replaced document cannot receive a stale commit", async (t) => {
+  const { d, host, backend: b, refresh } = await setup(t);
+  const other = await newSonDocument();
+  t.after(() => other.close());
+  const before = d.toBytes(),
+    next = other.toBytes();
+  b.start("fresh", 1, window);
+  b.punchIn(0);
+  b.ingestMidi(84, [0x91, 65, 104]);
+  host.doc = () => other;
+  b.punchOut(166);
+  b.commit(1);
+  assert.deepEqual(d.toBytes(), before);
+  assert.deepEqual(other.toBytes(), next);
+  assert.deepEqual(refresh, []);
+});
+
+test("the pending Cycle preview keeps half ticks, layers and routing without modifying the song", async (t) => {
+  const { d, backend: b, outputs } = await setup(t);
+  d.setArrangeMode(false);
+  d.createTrack(1, 0);
+  d.setTrackParams(1, 0, {
+    ...d.songData().patterns[1].tracks[0].params,
+    channel: 10,
+    port: 3,
+    delay: 5,
+    velocity: 5,
+  });
+  const before = d.toBytes();
+  b.start("fresh", 1, { ...window, cycle: true, release: 384 });
+  b.punchIn(0);
+  b.ingestMidi(23, [0x91, 52, 91]);
+  b.ingestMidi(68, [0x81, 52, 50]);
+  const a = b.preview(0, 384);
+  assert.equal(a.port, 3);
+  assert.deepEqual(a.eventChannels, [9, 9]);
+  assert.deepEqual(
+    a.events.map((e) => [e.tick, e.note, e.velocity]),
+    [
+      [25.5, 52, 96],
+      [70.5, 52, 50],
+    ],
+  );
+  assert.deepEqual(d.toBytes(), before);
+  b.cycleWrap();
+  b.ingestMidi(82, [0x95, 64, 96]);
+  const held = b.preview(0, 384);
+  assert.deepEqual(
+    held.events.map((e) => e.tick),
+    [25.5, 70.5, 84.5, 384],
+  );
+  assert.deepEqual(d.toBytes(), before);
+  assert.deepEqual(outputs, []);
+  b.ingestMidi(124.5, [0x85, 64, 58]);
+  const two = b.preview(0, 384);
+  b.punchOut(192);
+  b.commit(1);
+  assert.deepEqual(d.patternTracks(1)[0].events, two.events);
+  assert.deepEqual(
+    d.eventSnapshot(1, 0).events.map((e) => e.channel),
+    [0, 0, 1, 1],
+  );
+  assert.equal(b.preview(0, 384), null);
+});
+
+const { setup: player, near } = require("./playback-fixture.cjs");
+const { livePlaybackSource } = require("../lib/son-parser/wasm-adapter.ts");
+
+test("the live Cycle includes late notes exactly once in subsequent passes and on commit", async (t) => {
+  const { d, backend, refresh } = await setup(t);
+  d.setArrangeMode(false);
+  d.setTrackNotes(1, 0, [{ start: 12, end: 16, key: 57, velocity: 75 }]);
+  d.setTransport({
+    ...d.songData().transport,
+    cycle: true,
+    leftLocator: 0,
+    rightLocator: 384,
+    countInTicks: 0,
+    playClick: false,
+    midiClick: false,
+  });
+  const { engine, pump, output } = player(t, [[]]);
+  engine.loadSong(
+    d.songData(),
+    livePlaybackSource(() => d),
+  );
+  engine.setClassicCycle(false);
+  engine.setRecordingBackend(backend);
+  engine.setRecordMode("fresh");
+  engine.setRecordArmed(true);
+  await engine.start();
+  function advance(start, end) {
+    for (let i = start; i <= end; i++) pump(i / 32);
+  }
+  advance(1, 4);
+  engine.recordIncomingMidi([0x95, 61, 89]);
+  advance(5, 8);
+  engine.recordIncomingMidi([0x85, 61, 42]);
+  advance(9, 29);
+  // Second pass already queued. A new note must still play late in it.
+  engine.recordIncomingMidi([0x94, 65, 82]);
+  advance(30, 31);
+  engine.recordIncomingMidi([0x84, 65, 44]);
+  advance(32, 49);
+  engine.recordIncomingMidi([0x9a, 67, 114]);
+  advance(50, 53);
+  engine.recordIncomingMidi([0x8a, 67, 37]);
+  advance(54, 91);
+  engine.stop();
+  const notes = output.filter((e) => e[0] === "on");
+  assert.deepEqual(
+    notes.map((e) => e[1]),
+    [61, 65, 61, 67, 65],
+  );
+  [1.125, 1 + 29 / 32, 2.125, 2 + 17 / 32, 2 + 29 / 32].forEach((at, i) =>
+    near(notes[i][2], at),
+  );
+  assert.deepEqual(refresh, [1]);
+  assert.deepEqual(
+    d.eventSnapshot(1, 0).events.map((e) => [e.channel, e.fileTick, e.data1]),
+    [
+      [0, 96, 61],
+      [0, 192, 61],
+      [1, 408, 67],
+      [1, 504, 67],
+      [0, 696, 65],
+      [0, 744, 65],
+    ],
+  );
+});
+
+test("automatic punch masks queued notes only within its range and clips the held source", async (t) => {
+  const { d, backend, outputs } = await setup(t);
+  d.setArrangeMode(false);
+  d.setTrackNotes(1, 0, [
+    { start: 0, end: 244, key: 59, velocity: 67 },
+    { start: 220, end: 236, key: 65, velocity: 99 },
+    { start: 313, end: 335, key: 68, velocity: 81 },
+  ]);
+  d.setTransport({
+    ...d.songData().transport,
+    autodrop: true,
+    leftLocator: 192,
+    rightLocator: 288,
+  });
+  const { engine, pump, output } = player(t, [[]]);
+  engine.loadSong(
+    d.songData(),
+    livePlaybackSource(() => d),
+  );
+  engine.setRecordingBackend(backend);
+  engine.setPunchActive(true);
+  await engine.start();
+  for (let i = 1; i <= 18; i++) pump(i / 32);
+  engine.recordIncomingMidi([0x91, 61, 93]);
+  for (let i = 19; i <= 29; i++) pump(i / 32);
+  engine.stop();
+  assert.deepEqual(
+    output.filter((e) => e[0] === "on").map((e) => e[1]),
+    [59, 68],
+  );
+  assert.deepEqual(
+    outputs.map((m) => m.bytes),
+    [
+      [0x90, 59, 0],
+      [0x90, 61, 0],
+    ],
+  );
+  assert.deepEqual(
+    d.pianoRoll(1, 0).notes.map((n) => [n.key, n.startFileTick, n.endFileTick]),
+    [
+      [59, 0, 384],
+      [61, 432, 576],
+      [68, 626, 670],
+    ],
+  );
+});

@@ -143,7 +143,7 @@ fn view_events_with_channels(img: &SonImage, t: &TrackBlock, part: Part) -> Vec<
     out
 }
 
-fn view_track(img: &SonImage, slot: u16, t: &TrackBlock) -> Track {
+pub(crate) fn view_track(img: &SonImage, slot: u16, t: &TrackBlock) -> Track {
     let track_index = ((slot - SLOT_FIRST_TRACK) % TRACKS_PER_PATTERN) as u8;
     let p = t.params();
     // A ghost track plays another track's events with its own parameters.

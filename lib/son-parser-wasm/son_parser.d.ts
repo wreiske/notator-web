@@ -404,6 +404,11 @@ export class SonDocument {
      */
     recordCycleWrap(): any;
     /**
+     * Pinned web editor. Its timeline is already relative to the target
+     * track, even when recording on a continuation row or an upbeat.
+     */
+    recordInPattern(cycle: boolean, left: number, release: number, transpose: number): void;
+    /**
      * Ingest a live MIDI message during recording (timestamp in signed view ticks relative to Bar 1,
      * allowing negative Count-In / Bar-1 anticipation ticks!).
      */
@@ -412,6 +417,11 @@ export class SonDocument {
      * Notify active recording session of target-track playback notes (`N:0x19ffc`) for punch-in clipping.
      */
     recordNotePlayback(is_on: boolean, pitch: number, ch: number): void;
+    /**
+     * Audition the temporary take only. Positions are local to the
+     * selected track, and output times are relative to the requested start.
+     */
+    recordPreview(from: number, through: number): any;
     /**
      * Trigger manual or Autodrop Punch-In (`N:0x145ca(1)`). Returns MIDI NoteOffs to send.
      */
@@ -920,8 +930,10 @@ export interface InitOutput {
     readonly sondocument_recordCancel: (a: number) => void;
     readonly sondocument_recordCommit: (a: number) => [number, number, number];
     readonly sondocument_recordCycleWrap: (a: number) => [number, number, number];
+    readonly sondocument_recordInPattern: (a: number, b: number, c: number, d: number, e: number) => [number, number];
     readonly sondocument_recordIngestMidi: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
     readonly sondocument_recordNotePlayback: (a: number, b: number, c: number, d: number) => void;
+    readonly sondocument_recordPreview: (a: number, b: number, c: number) => [number, number, number];
     readonly sondocument_recordPunchIn: (a: number, b: number) => [number, number, number];
     readonly sondocument_recordPunchOut: (a: number, b: number) => [number, number, number];
     readonly sondocument_recordStart: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number];

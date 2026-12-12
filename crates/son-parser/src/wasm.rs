@@ -1682,6 +1682,28 @@ impl SonDocument {
         Ok(())
     }
 
+    /// Pinned web editor. Its timeline is already relative to the target
+    /// track, even when recording on a continuation row or an upbeat.
+    #[wasm_bindgen(js_name = recordInPattern)]
+    pub fn record_in_pattern(
+        &mut self,
+        cycle: bool,
+        left: f64,
+        release: f64,
+        transpose: i8,
+    ) -> Result<(), JsError> {
+        let left = self.raw_time(left);
+        let release = self.raw_time(release);
+        let Some(sess) = &mut self.rec_session else {
+            return Err(err("no active recording session"));
+        };
+        sess.edit_in_pattern(cycle, left, release, transpose);
+        if let Some(thru) = &mut self.thru_proc {
+            thru.arrange_transpose = transpose;
+        }
+        Ok(())
+    }
+
     /// Ingest a live MIDI message during recording (timestamp in signed view ticks relative to Bar 1,
     /// allowing negative Count-In / Bar-1 anticipation ticks!).
     #[wasm_bindgen(js_name = recordIngestMidi)]
@@ -1732,6 +1754,16 @@ impl SonDocument {
         };
         let offs = sess.on_punch_out(raw_tick);
         to_js(&offs)
+    }
+
+    /// Audition the temporary take only. Positions are local to the
+    /// selected track, and output times are relative to the requested start.
+    #[wasm_bindgen(js_name = recordPreview)]
+    pub fn record_preview(&self, from: f64, through: f64) -> Result<JsValue, JsError> {
+        let track = self.rec_session.as_ref().and_then(|session| {
+            session.preview(&self.image, self.raw_time(from), self.raw_time(through))
+        });
+        to_js(&track)
     }
 
     /// Handle Cycle wrap during recording (`N:0x15ee2` + `C:0x1a666`).

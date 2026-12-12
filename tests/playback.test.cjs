@@ -1,62 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-require("./register.cjs");
-const { PlaybackEngine } = require("../lib/playback/engine.ts");
-
-const on = (tick, note = 60) => ({ type: "note_on", tick, note, velocity: 96 });
-const off = (tick, note = 60) => ({ type: "note_off", tick, note });
-function track(events, slot = 0, offsetTicks = 0) {
-  return { slot, channel: 0, pattern: 1, chain: 0, indexInPattern: slot, offsetTicks, events };
-}
-
-// Inject independent audio and wall clocks. A pump represents one timer callback,
-// so tests can simulate long frames without sleeping or needing a MIDI device.
-function setup(t, rows, length = 192, options = {}, source = {}) {
-  let time = 0;
-  const output = [], clicks = [], activity = [], displayed = [], clocks = [];
-  const engine = new PlaybackEngine();
-  const ctx = { get currentTime() { return 10 + time; } };
-  const synth = engine.getSynth();
-  t.mock.method(performance, "now", () => time * 1000);
-  for (const name of ["init", "panic", "resetControllers", "preloadForSong"]) {
-    t.mock.method(synth, name, () => {});
-  }
-  t.mock.method(synth, "getAudioContext", () => ctx);
-  t.mock.method(synth, "playClick", (_, when) => clicks.push(when - 10));
-  t.mock.method(synth, "noteOn", (_, key, vel, when) => output.push(["on", key, when - 10, time]));
-  t.mock.method(synth, "noteOff", (_, key, when) => output.push(["off", key, (when ?? ctx.currentTime) - 10, time]));
-  const song = {
-    ticksPerBeat: 192, ticksPerMeasure: 768, tempo: 120, activePatternIndex: 1,
-    patterns: [{ index: 1, tracks: rows[0], totalTicks: length }], tracks: rows[0],
-    arrangement: rows.map((_, i) => ({
-      patternIndex: 1, tickPosition: i * length, lengthTicks: length, chains: [],
-    })),
-    ...options,
-  };
-  engine.loadSong(song, {
-    rowTracks: i => rows[i], patternTracks: () => rows[0], patternTempoMap: () => song.tempoMap,
-    ...source,
-  });
-  engine.setCallbacks({
-    onArrangementChange: i => displayed.push(i),
-    onTrackEvent: (_, e) => activity.push(e.note),
-  });
-  engine.setMidiClockTransport({
-    sendSpp() {},
-    sendRealtime(status, timestamp) { if (status === 0xf8) clocks.push(timestamp / 1000); },
-  });
-  t.after(() => engine.stop(true));
-  function pump(at) {
-    time = at;
-    clearTimeout(engine.schedulerTimer);
-    engine.scheduleLoop();
-  }
-  return { engine, synth, output, clicks, activity, displayed, clocks, pump };
-}
-
-function near(actual, expected) {
-  assert.ok(Math.abs(actual - expected) < 0.000001, `${actual} ≠ ${expected}`);
-}
+const {setup,on,off,track,near}=require("./playback-fixture.cjs");
 
 test("a delayed timer over a row boundary still gives perfectly spaced downbeats", async t => {
   const { engine, pump, output, displayed, activity, clocks, clicks } = setup(t, [
@@ -894,4 +838,98 @@ test("an invalid recording target does not open a punch or fall through to anoth
   assert.equal(engine.getRecordArmed(),false);
   engine.recordIncomingMidi([0x90,73,95]);
   engine.stop();
+});
+
+test("signed pickups, click phase and a fractional count-in share the downbeat under jitter", async t=>{
+  const transport = {playClick:false,midiClick:false,countInTicks:250.5,cycle:false};
+  const {engine,output,pump,clocks,clicks}=setup(t,[[track([on(0)])]],1536,{fileTickScale:2,transport});
+  const marks=[], counts=[];
+  engine.setMidiClockEnabled(true);
+  engine.setCallbacks({onCountInChange:n=>counts.push(n)});
+  engine.setRecordingBackend({
+    start(){},punchIn:t=>marks.push(t),ingestMidi:t=>marks.push(t),
+    punchOut:t=>marks.push(t), cancel(){},commit(){return 2},
+  });
+  engine.setRecordArmed(true);
+  await engine.start();
+  assert.ok(engine.isRecordingActive());
+  assert.deepEqual(marks,[-250.5]);
+  assert.deepEqual(counts,[2]);
+  const first = 250.5/384;
+  for(const at of [.1,.22,.35,.47,.586]) pump(at);
+  engine.recordIncomingMidi([0x95,65,119],0,250);
+  assert.deepEqual(marks,[-250.5,-154.5]);
+  assert.equal(engine.getSongTick(),0);
+  assert.deepEqual(counts,[2,1]);
+  near(clicks[0],58.5/384);
+  near(clicks[1],first);
+  near(clocks[0],first);
+  near(output[0][2],first);
+  pump(.70);
+  engine.recordIncomingMidi([0x85,65,46],0,687.5);
+  assert.deepEqual(marks,[-250.5,-154.5,13.5]);
+  assert.deepEqual(counts,[2,1,0]);
+  assert.equal(engine.getSongTick(),18);
+  engine.stop();
+  assert.equal(marks.at(-1),18);
+});
+
+test("stopping during count-in closes a held pickup at the signed position and cancels launch", async t=>{
+  const {engine, output, pump}=setup(t,[[track([on(0)])]],1536);
+  engine.setCountInTicks(768);
+  const marks=[];
+  engine.setRecordingBackend({
+    start(){},punchIn:t=>marks.push(t),ingestMidi:t=>marks.push(t),
+    punchOut:t=>marks.push(t),cancel(){},commit(){marks.push("saved");return 2},
+  });
+  engine.setRecordArmed(true);
+  await engine.start();
+  pump(.125);
+  engine.recordIncomingNoteOn(66,111);
+  pump(.25);
+  engine.stop();
+  pump(2.3);
+  assert.deepEqual(marks,[-768,-720,-672,"saved"]);
+  assert.equal(engine.getState(),"stopped");
+  assert.deepEqual(output,[]);
+});
+
+test("recording clicks use the Atari defaults independently of the playback click switch",async t=>{
+  const transport = {playClick:false,midiClick:true,countInTicks:384,
+    midiTiming:{port:0,channel:2,note:0,velocity:0}};
+  const {engine,pump}=setup(t,[[track([])]],1536,{transport});
+  const packets=[];
+  engine.setMidiOutput({send(bytes,time){if(bytes[0]===0x92)packets.push([bytes,time])}});
+  engine.setRecordArmed(true);
+  await engine.start();
+  for(let i=1;i<=14;i++)pump(i/10);
+  assert.equal(packets.length,6);
+  for(let i=0;i<6;i++){
+    assert.deepEqual(packets[i][0],[0x92,84,i%2?0:64]);
+    near(packets[i][1],500*(1+(i>>1)));
+  }
+});
+
+test("a late input across an Arrange transition stays on its take's source timeline",async t=>{
+  const rows = [[track([])],[track([])],[track([])]];
+  const arrangement=rows.map((_,i)=>({
+    patternIndex:i<2?4:6,tickPosition:i*192,lengthTicks:192,
+    chains:[{pattern:i<2?4:6,offsetTicks:i===1?48.5:0,transpose:-5}]
+  }));
+  const {engine,pump}=setup(t,rows,192,{arrangement,fileTickScale:2});
+  const marks=[];
+  engine.setRecordingBackend({
+    start(mode,pat,win){marks.push([mode,pat,win.transpose])},
+    punchIn:t=>marks.push(t),ingestMidi:t=>marks.push(t),
+    punchOut:t=>marks.push(t),cancel(){},commit:p=>{marks.push(["saved",p]);return 2},
+  });
+  await engine.start();
+  for(let i=1;i<=6;i++)pump(i/10);
+  engine.toggleDrop();
+  pump(.81);
+  pump(1.05);
+  engine.recordIncomingMidi([0x95,66,93],0,875);
+  engine.recordIncomingMidi([0x85,66,62],0,1031.25);
+  engine.stop();
+  assert.deepEqual(marks,[["overdub",4,-5],86.5,192.5,252.5,259.5,["saved",4]]);
 });

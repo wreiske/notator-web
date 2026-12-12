@@ -577,6 +577,11 @@ pub struct RecordSession {
     /// Cycle takes tag events with the current pass, modulo sixteen, when
     /// playback is already forced to one output channel (N:14746..14770).
     pub cycle_layer: u8,
+    /// Hosts using a pinned source track supply local ticks and expect
+    /// Undo even when dropping in silence or creating a track.
+    editing: bool,
+    arrange_transpose: i8,
+    arrange_off: u16,
     pub locators: LocatorPair,
     /// Open punch-in tick (when `punch_active` in `PunchReplace` mode).
     punch_open_tick: Option<u32>,
@@ -631,6 +636,9 @@ impl RecordSession {
             autodrop,
             cycle,
             cycle_layer: 0,
+            editing: false,
+            arrange_transpose: 0,
+            arrange_off: crate::options::arrange_transpose_disabled_mask(img, track_port),
             locators: LocatorPair::from_image(img),
             punch_open_tick: None,
             punch_erased_ranges: Vec::new(),
@@ -643,6 +651,33 @@ impl RecordSession {
             track_port,
             track_forced_ch,
             track_transpose,
+        }
+    }
+
+    /// The player anchors every event to a single recording destination.
+    /// It already converted song to source time, including any continuation
+    /// offset. Do not shift these events a second time on commit.
+    pub fn edit_in_pattern(
+        &mut self,
+        cycle: bool,
+        left: u32,
+        release: u32,
+        transpose: i8,
+    ) {
+        self.editing = true;
+        self.arrange_mode = false;
+        self.arrange_transpose = transpose;
+        self.cycle = cycle && release > left;
+        self.locators.left_stored = left.saturating_sub(self.locators.preroll);
+        self.locators.right_stored = release;
+    }
+
+    fn sounding_key(&self, pitch: u8, channel: u8) -> u8 {
+        let key = shift_key(pitch, self.track_transpose);
+        if self.arrange_off & (1 << channel) == 0 {
+            shift_key(key, self.arrange_transpose)
+        } else {
+            key
         }
     }
 
@@ -730,14 +765,14 @@ impl RecordSession {
         self.punch_active = true;
         self.punch_open_tick = Some(tick);
         let mut offs = Vec::new();
-        for (pitch, ch) in self.active_playback_notes.drain(..) {
+        for (pitch, ch) in std::mem::take(&mut self.active_playback_notes) {
             self.slot1_events.push(Event::new(9, pitch, tick, 0, ch, 0x10));
             let out_ch = if self.track_forced_ch != 0 {
                 self.track_forced_ch.wrapping_sub(1) & 0x0F
             } else {
                 ch
             };
-            let sounding = shift_key(pitch, self.track_transpose);
+            let sounding = self.sounding_key(pitch, out_ch);
             offs.push(ThruOutput {
                 port: self.track_port,
                 bytes: vec![0x90 | out_ch, sounding, 0],
@@ -762,14 +797,14 @@ impl RecordSession {
 
     fn close_held_live_notes(&mut self, tick: u32) -> Vec<ThruOutput> {
         let mut offs = Vec::new();
-        for (pitch, ch) in self.active_live_notes.drain(..) {
+        for (pitch, ch) in std::mem::take(&mut self.active_live_notes) {
             self.slot1_events.push(Event::new(9, pitch, tick, 0, ch, 0x10));
             let out_ch = if self.track_forced_ch != 0 {
                 self.track_forced_ch.wrapping_sub(1) & 0x0F
             } else {
                 ch
             };
-            let sounding = shift_key(pitch, self.track_transpose);
+            let sounding = self.sounding_key(pitch, out_ch);
             offs.push(ThruOutput {
                 port: self.track_port,
                 bytes: vec![0x90 | out_ch, sounding, 0],
@@ -829,64 +864,8 @@ impl RecordSession {
         (rewind, offs)
     }
 
-    /// Commit recorded Slot 1 take to `img` (`C:0x2d672` + `C:0x3062e`).
-    pub fn commit(mut self, img: &mut SonImage) -> RecordCommitResult {
-        // Close any still-open punch range or held live notes.
-        let last_tick = self
-            .slot1_events
-            .last()
-            .map(|e| e.position())
-            .unwrap_or(TICK_ORIGIN);
-        if self.punch_active && self.mode == RecordMode::PunchReplace {
-            let _ = self.on_punch_out(last_tick);
-        } else {
-            let _ = self.close_held_live_notes(last_tick);
-        }
-
+    fn prepare_take(&mut self, img: &SonImage) -> TrackBlock {
         let slot = self.target_slot;
-        if slot == SLOT_EMPTY || slot == SLOT_SENTINEL || slot as usize >= SLOT_COUNT {
-            return RecordCommitResult {
-                target_slot: slot,
-                recorded_events: 0,
-                total_track_events: 0,
-                undo_saved: false,
-            };
-        }
-        let recorded_count = self.slot1_events.len();
-
-        // `C:0x2d770..0x2d784`: PunchReplace with 0 new events compacts erased ranges
-        // in-place (`trap #8 0x22`) without modifying Slot 2 Undo or renaming to `*PUNCHED`.
-        if recorded_count == 0
-            && self.mode == RecordMode::PunchReplace
-            && !self.punch_erased_ranges.is_empty()
-        {
-            let total = if let Some(t) = img.track_mut(slot) {
-                t.events.retain(|e| {
-                    let p = e.position();
-                    !self.punch_erased_ranges.iter().any(|&(a, b)| p >= a && p < b)
-                });
-                t.events.len()
-            } else {
-                0
-            };
-            return RecordCommitResult {
-                target_slot: slot,
-                recorded_events: 0,
-                total_track_events: total,
-                undo_saved: false,
-            };
-        }
-
-        if recorded_count == 0 {
-            let total = img.track(slot).map_or(0, |t| t.events.len());
-            return RecordCommitResult {
-                target_slot: slot,
-                recorded_events: 0,
-                total_track_events: total,
-                undo_saved: false,
-            };
-        }
-
         // ── Stage A: Post-record pipeline on NEW take (`C:0x3062e`) ──────
         // 1. Bar-1 anticipation snap (`C:0x30a46`: 0x1DDD..=0x1DFF -> 0x1E00).
         if self.bar1_snap_enabled {
@@ -948,6 +927,92 @@ impl RecordSession {
             }
         }
 
+        take
+    }
+
+    /// Project just Slot 1 onto the next Cycle pass without touching the
+    /// real Slot 1 buffer, current live notes, undo history or song cache.
+    /// Called during lookahead, before the physical Cycle interrupt.
+    pub fn preview(&self, img: &SonImage, from: u32, through: u32) -> Option<crate::play::PlayTrack> {
+        if !self.cycle || self.target_slot < SLOT_FIRST_TRACK || self.slot1_events.is_empty()
+            || from >= through || through > MAX_EVENT_TICK
+        {
+            return None;
+        }
+        let mut scratch = self.clone();
+        scratch.close_held_live_notes(self.locators.right_stored);
+        let track = scratch.prepare_take(img);
+        crate::play::recording_track(
+            img, self.target_slot, &track, from, through, self.arrange_transpose,
+        )
+    }
+
+    /// Commit recorded Slot 1 take to `img` (`C:0x2d672` + `C:0x3062e`).
+    pub fn commit(mut self, img: &mut SonImage) -> RecordCommitResult {
+        // Close any still-open punch range or held live notes.
+        let last_tick = self
+            .slot1_events
+            .last()
+            .map(|e| e.position())
+            .unwrap_or(TICK_ORIGIN);
+        if self.punch_active && self.mode == RecordMode::PunchReplace {
+            let _ = self.on_punch_out(last_tick);
+        } else {
+            let _ = self.close_held_live_notes(last_tick);
+        }
+
+        let slot = self.target_slot;
+        if slot == SLOT_EMPTY || slot == SLOT_SENTINEL || slot as usize >= SLOT_COUNT {
+            return RecordCommitResult {
+                target_slot: slot,
+                recorded_events: 0,
+                total_track_events: 0,
+                undo_saved: false,
+            };
+        }
+        let recorded_count = self.slot1_events.len();
+
+        // `C:0x2d770..0x2d784`: PunchReplace with 0 new events compacts erased ranges
+        // in-place (`trap #8 0x22`) without modifying Slot 2 Undo or renaming to `*PUNCHED`.
+        if recorded_count == 0
+            && self.mode == RecordMode::PunchReplace
+            && !self.punch_erased_ranges.is_empty()
+        {
+            let keep = |e: &Event| {
+                let p = e.position();
+                !self.punch_erased_ranges.iter().any(|&(a, b)| p >= a && p < b)
+            };
+            let mut undo_saved = false;
+            if self.editing {
+                if let Some(t) = img.track(slot).filter(|t| t.events.iter().any(|e| !keep(e))) {
+                    let mut next = t.clone();
+                    next.events.retain(keep);
+                    commit_track_unmarked(img, slot, next);
+                    undo_saved = true;
+                }
+            } else if let Some(t) = img.track_mut(slot) {
+                t.events.retain(keep);
+            }
+            return RecordCommitResult {
+                target_slot: slot,
+                recorded_events: 0,
+                total_track_events: img.track(slot).map_or(0, |t| t.events.len()),
+                undo_saved,
+            };
+        }
+
+        if recorded_count == 0 {
+            let total = img.track(slot).map_or(0, |t| t.events.len());
+            return RecordCommitResult {
+                target_slot: slot,
+                recorded_events: 0,
+                total_track_events: total,
+                undo_saved: false,
+            };
+        }
+
+        let take = self.prepare_take(img);
+
         // ── Stage B: Merge / Replace & Undo Slot 2 (`C:0x2d672`) ─────────
         // `N:0x15078`: Slot 2 Undo is replaced iff `slot` currently points to an allocated block.
         let had_allocated = slot != SLOT_UNDO && img.block_index(slot).is_some();
@@ -986,7 +1051,12 @@ impl RecordSession {
         commit_track_unmarked(img, slot, final_track);
         // `C:0x1216c`: Fresh Record renames Slot 2 to `"*UNDO*\0"` (via `C:0x17bae`);
         // Overdub/PunchReplace merge via `C:0x2ea8a` without re-marking Slot 2.
-        if had_allocated && self.mode == RecordMode::FreshOrReplace {
+        if self.editing && !had_allocated {
+            // An empty Slot 2 can swap ownership with a new track. This
+            // restores a genuinely unallocated track on Undo.
+            img.delete_block(SLOT_UNDO);
+            img.set_param_u16(0x24, slot);
+        } else if !self.editing && had_allocated && self.mode == RecordMode::FreshOrReplace {
             mark_name(img, SLOT_UNDO, MARK_UNDO_REC);
         }
 
@@ -1015,7 +1085,7 @@ impl RecordSession {
             target_slot: slot,
             recorded_events: recorded_count,
             total_track_events,
-            undo_saved: had_allocated,
+            undo_saved: had_allocated || self.editing,
         }
     }
 }
@@ -1041,34 +1111,25 @@ fn default_new_track_header(img: &SonImage) -> [u8; TRACK_HEADER_LEN] {
 
 /// Close orphan NoteOns lacking a matching NoteOff (`C:0x2d02a` -> `C:0x1e932`).
 fn close_orphan_note_ons(t: &mut TrackBlock, grid_ticks: u32) {
+    // Pair in reverse with a count of available NoteOffs for each key.
+    // This is the same nested pairing as N:15292, in O(events) even for
+    // a long take containing many overlapping repetitions of one note.
+    let mut available = [0u32; 16 * 128];
     let mut synthetics = Vec::new();
-    for i in 0..t.events.len() {
-        let ev = &t.events[i];
-        if ev.status() == 9 && ev.data2() > 0 {
-            let key = ev.data1();
-            let ch = ev.channel();
-            // Nesting-depth NoteOff pairing (`N:0x15292`).
-            let mut depth = 1i32;
-            let mut matched = false;
-            for later in &t.events[i + 1..] {
-                if later.data1() == key && later.channel() == ch {
-                    if later.status() == 9 && later.data2() > 0 {
-                        depth += 1;
-                    } else if later.status() == 8 || (later.status() == 9 && later.data2() == 0) {
-                        depth -= 1;
-                        if depth == 0 {
-                            matched = true;
-                            break;
-                        }
-                    }
-                }
-            }
-            if !matched {
-                let off_tick = (ev.position() + grid_ticks).min(MAX_EVENT_TICK);
-                synthetics.push(Event::new(9, key, off_tick, 0, ch, 0x10));
-            }
+    for ev in t.events.iter().rev().filter(|e| matches!(e.status(), 8 | 9)) {
+        let key = ev.data1();
+        let ch = ev.channel();
+        let count = &mut available[ch as usize * 128 + (key & 127) as usize];
+        if ev.status() == 8 || ev.data2() == 0 {
+            *count += 1;
+        } else if *count > 0 {
+            *count -= 1;
+        } else {
+            let off_tick = (ev.position() + grid_ticks).min(MAX_EVENT_TICK);
+            synthetics.push(Event::new(9, key, off_tick, 0, ch, 0x10));
         }
     }
+    synthetics.reverse();
     if !synthetics.is_empty() {
         t.events.extend(synthetics);
         resort(t);

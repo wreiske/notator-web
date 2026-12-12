@@ -1,0 +1,125 @@
+import { trackInputTarget } from "@/lib/notator/track-selection";
+import type { SonDocument } from "@/lib/son-parser/wasm-adapter";
+import type { SongData, ThruOutput } from "@/lib/son-parser/types";
+import type { RecordingBackend } from "./engine";
+
+interface Host {
+  doc(): SonDocument | null;
+  song(): SongData | null;
+  selected(): number;
+  output(packet: ThruOutput): void;
+  refresh(pattern: number): void;
+  notice(text: string): void;
+  error(text: string): void;
+}
+
+/** Keep the same Slot 1 session across MIDI hot plugs, row changes,
+ * selection changes, and renders. Do not commit into another document. */
+export function recordingBackend(host: Host): RecordingBackend {
+  let owner: SonDocument | null = null;
+  let clip: ((position: number) => void) | undefined;
+  const current = () => (owner && owner === host.doc() ? owner : null);
+  const send = (packets?: ThruOutput[]) => packets?.forEach(host.output);
+  return {
+    targetSlot(pattern) {
+      const target = trackInputTarget(host.song(), pattern, host.selected());
+      const source = target?.source;
+      return source && !source.recovered && !source.params?.ghostOf
+        ? source.slot
+        : undefined;
+    },
+    preview: (from, through) => current()?.recordPreview(from, through) ?? null,
+    start(mode, pattern, window) {
+      const doc = host.doc();
+      const target = trackInputTarget(host.song(), pattern, host.selected());
+      if (!doc || !target) {
+        host.error("Select a track in the current pattern before recording.");
+        return false;
+      }
+      const { source, track } = target;
+      if (source?.recovered || source?.params?.ghostOf) {
+        host.error("Select an editable source track before recording.");
+        return false;
+      }
+      const take = mode !== "tempo" && !source ? "fresh" : mode;
+      const slot =
+        take === "tempo"
+          ? 5
+          : (source?.slot ?? 16 + target.pattern * 16 + track);
+      doc.recordStart(take, target.pattern, track, false, window.transpose);
+      doc.recordInPattern(
+        window.cycle,
+        window.left,
+        window.release,
+        window.transpose,
+      );
+      owner = doc;
+      clip = undefined;
+      if (
+        take === "punch" &&
+        source &&
+        window.audible(slot) &&
+        !source.params.muted
+      ) {
+        // Punch can be opened mid-note. The scheduler may already have
+        // queued its release. Rust needs the stored key/channel at the
+        // audible cut, before delay, transposition and output routing.
+        clip = (position) => {
+          const roll = doc.pianoRoll(target.pattern, track);
+          const boundary =
+            Math.round(position * roll.fileTickScale) - source.params.delay;
+          const loop = roll.loopFileTicks;
+          for (const note of roll.notes) {
+            if (note.startFileTick >= boundary) continue;
+            const elapsed = boundary - note.startFileTick;
+            const repeat =
+              loop > 0 ? Math.floor((elapsed - 1) / loop) * loop : 0;
+            if (
+              note.endFileTick != null &&
+              note.endFileTick + repeat < boundary
+            )
+              continue;
+            doc.recordNotePlayback(true, note.key, note.channel);
+          }
+        };
+      }
+      return { slot };
+    },
+    ingestMidi: (viewTick, bytes, port = 0) =>
+      current()?.recordIngestMidi(port, viewTick, bytes).thru,
+    punchIn(viewTick) {
+      if (!current()) return;
+      clip?.(viewTick);
+      clip = undefined;
+      send(current()?.recordPunchIn(viewTick));
+    },
+    punchOut(viewTick) {
+      send(current()?.recordPunchOut(viewTick));
+    },
+    cycleWrap() {
+      send(current()?.recordCycleWrap().noteOffs);
+    },
+    commit(pattern) {
+      const doc = current();
+      owner = null;
+      clip = undefined;
+      if (!doc) return 0;
+      const result = doc.recordCommit();
+      const count = result.eventsWritten;
+      if (count || result.undoSaved) {
+        host.refresh(pattern);
+        host.notice(
+          count
+            ? `Recorded ${count} MIDI event${count === 1 ? "" : "s"}. Undo restores the previous take.`
+            : "Cleared events in the punch range. Undo restores them.",
+        );
+      }
+      return count;
+    },
+    cancel() {
+      current()?.recordCancel();
+      owner = null;
+      clip = undefined;
+    },
+  };
+}

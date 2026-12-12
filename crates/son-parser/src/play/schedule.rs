@@ -481,6 +481,45 @@ pub fn open_tempo_map(
     Ok(super::tidy(out))
 }
 
+/// One local take, using exactly the same delay, transposition, velocity,
+/// channel and interrupt rules as the resulting saved track. Nothing in
+/// the rest of the document needs to be rebuilt for the next pass.
+pub(crate) fn recording_track(
+    img: &crate::image::SonImage,
+    slot: u16,
+    block: &crate::image::TrackBlock,
+    from: u32,
+    through: u32,
+    transpose: i8,
+) -> Option<PlayTrack> {
+    use crate::image::{SLOT_FIRST_TRACK, TICK_ORIGIN, TRACKS_PER_PATTERN};
+    let scale = i64::from(img.ticks_per_quarter() / 192);
+    let pattern = Pattern {
+        index: usize::from((slot - SLOT_FIRST_TRACK) / TRACKS_PER_PATTERN),
+        tracks: vec![crate::view::view_track(img, slot, block)],
+        name: String::new(),
+        total_ticks: 0,
+    };
+    let mut out = Vec::with_capacity(1);
+    Bank {
+        pattern: &pattern,
+        chain: -1,
+        upper: false,
+        mask: 0,
+        w: Window {
+            scale,
+            len: i64::from(through - from),
+            prior: 0,
+            offset: i64::from(from) - i64::from(TICK_ORIGIN),
+            transpose,
+            continues: false,
+            final_pass: false,
+        },
+    }
+    .play(&mut out);
+    out.pop()
+}
+
 /// Keep muted tracks in the pattern view so UI indices remain stable.
 pub fn pattern_tracks(song: &SongData, pattern: usize) -> Vec<PlayTrack> {
     let mut out = Vec::new();
