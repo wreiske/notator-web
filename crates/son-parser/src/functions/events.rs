@@ -696,7 +696,7 @@ pub fn apply_transform_set_with_rng<F: FnMut() -> u32>(
     set: &TransformSet,
     mut rng: F,
 ) -> bool {
-    let Some((t, scratch)) = run_transform_worker(img, slot, set, &mut rng) else {
+    let Some((t, scratch)) = run_transform_worker(img, slot, set, &mut rng, &mut Scan::default()) else {
         return false;
     };
     snapshot_undo(img, slot);
@@ -713,7 +713,7 @@ fn transform_in_place<F: FnMut() -> u32>(
     set: &TransformSet,
     rng: &mut F,
 ) -> bool {
-    let Some((t, scratch)) = run_transform_worker(img, slot, set, rng) else {
+    let Some((t, scratch)) = run_transform_worker(img, slot, set, rng, &mut Scan::default()) else {
         return false;
     };
     finish_transform_in_place(img, slot, set, t, scratch);
@@ -770,11 +770,22 @@ fn finish_transform_in_place(
     }
 }
 
-fn run_transform_worker<F: FnMut() -> u32>(
+/// C:32d94 can scan the whole track or start at the editor cursor.
+/// D1 = 1 ends after one successful transform, D1 = 2 continues to end.
+#[derive(Default)]
+pub(crate) struct Scan {
+    pub start: usize,
+    pub one: bool,
+    pub first: Option<usize>,
+    pub matches: usize,
+}
+
+pub(crate) fn run_transform_worker<F: FnMut() -> u32>(
     img: &SonImage,
     slot: u16,
     set: &TransformSet,
     rng: &mut F,
+    scan: &mut Scan,
 ) -> Option<(TrackBlock, Option<Vec<Event>>)> {
     let old = img.track(slot)?;
     if old.events.is_empty() {
@@ -799,7 +810,7 @@ fn run_transform_worker<F: FnMut() -> u32>(
     // D4 survives from one note-on to the next event (the program never
     // resets it); its value before the first note is the caller's.
     let mut length: i64 = 0;
-    let mut i = 0;
+    let mut i = scan.start;
     'events: while i < t.events.len() {
         let ev = t.events[i].clone();
         let pos = ev.position() as i64 - TICK_ORIGIN as i64;
@@ -879,6 +890,8 @@ fn run_transform_worker<F: FnMut() -> u32>(
             i += 1;
             continue;
         }
+        scan.first.get_or_insert(i);
+        scan.matches += 1;
         if delete {
             if status == 0x90 && d2 != 0 {
                 if let Some(j) = crate::quantize::note_off_of(&t.events, i) {
@@ -886,6 +899,7 @@ fn run_transform_worker<F: FnMut() -> u32>(
                 }
             }
             mark_deleted(&mut t.events[i]);
+            if scan.one { break; }
             i += 1;
             continue;
         }
@@ -1060,6 +1074,7 @@ fn run_transform_worker<F: FnMut() -> u32>(
             t.events.insert(i + 1, off);
             i += 1;
         }
+        if scan.one { break; }
         i += 1;
     }
     Some((t, copy.then_some(scratch)))

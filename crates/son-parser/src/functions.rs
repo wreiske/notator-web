@@ -29,7 +29,7 @@ pub(crate) fn resort_with_pitch_order(t: &mut TrackBlock, high_first: bool) {
     resort_tracking(t, high_first, &mut []);
 }
 
-fn resort_tracking(t: &mut TrackBlock, high_first: bool, ids: &mut [usize]) {
+pub(crate) fn resort_tracking(t: &mut TrackBlock, high_first: bool, ids: &mut [usize]) {
     debug_assert!(ids.is_empty() || ids.len() == t.events.len());
     let off = |e: &Event| e.status() == 8 || (e.status() == 9 && e.lead[4] & 0xFE == 0);
     let ev = &mut t.events;

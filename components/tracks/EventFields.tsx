@@ -127,7 +127,7 @@ export function EventFields({
     ([59, 60, 61].includes(e.data1) || (e.data1 === 65 && e.text != null));
   return (
     <>
-      <td className={cell}>
+      <td className={cell} data-fast="channel">
         {hasChannel(e) ? (
           <CommitNumberInput
             value={e.channel + 1}
@@ -211,7 +211,7 @@ export function EventFields({
           <div className="flex items-center gap-2">
             <span className="truncate">{title}</span>
             {attack && (
-              <label className="inline-flex items-center gap-1 text-[10px]">
+              <label data-fast="length" className="inline-flex items-center gap-1 text-[10px]">
                 Len
                 <CommitNumberInput
                   ariaLabel={label + " length in file ticks"}

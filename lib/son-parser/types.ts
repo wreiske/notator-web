@@ -463,7 +463,10 @@ export type EventField =
   | "bend" | "viaNoteOn";
 
 export type MidiColumn = "both" | "data1" | "data2";
+export type FastAction = "next" | "all" | "delete" | "keep";
+export type FastField = "channel" | "data1" | "data2" | "length";
 export type EventEdit =
+  | { kind: "fast"; index: number; field: FastField; action: FastAction }
   | { kind: "midiInput"; index: number; column: MidiColumn; bytes: number[] }
   | { kind: "insert"; fileTick: number; record: InsertRecord }
   | { kind: "set"; index: number; field: EventField; value: number }

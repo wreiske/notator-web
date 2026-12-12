@@ -130,6 +130,19 @@ pub enum MidiColumn {
     Data2,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "wasm",
+    derive(serde::Deserialize),
+    serde(rename_all = "camelCase")
+)]
+pub enum FastAction {
+    Next,
+    All,
+    Delete,
+    Keep,
+}
+
 #[derive(Debug, Clone)]
 #[cfg_attr(
     feature = "wasm",
@@ -141,6 +154,11 @@ pub enum MidiColumn {
     )
 )]
 pub enum EventEdit {
+    Fast {
+        index: usize,
+        field: Field,
+        action: FastAction,
+    },
     MidiInput {
         index: usize,
         column: MidiColumn,
@@ -442,6 +460,93 @@ fn midi_input(
     Ok(Some(index))
 }
 
+/// Event edit shortcuts C:2d2d4 and C:2d428 build a temporary Transform
+/// model at C:33516. No stored set changes. "Keep" only reverses the Data 1
+/// filter for notes, controllers and P_USER. The other statuses delete all.
+fn fast(
+    img: &SonImage,
+    slot: u16,
+    index: usize,
+    field: Field,
+    action: FastAction,
+) -> EditResult<(TrackBlock, Option<usize>)> {
+    use crate::functions::events::{
+        run_transform_worker, Cond, Result16, Scan, SetMode, TransformSet, SET_LEN,
+    };
+    let track = img.track(slot).ok_or(STALE)?;
+    let src = track.events.get(index).ok_or(STALE)?;
+    let deleting = matches!(action, FastAction::Delete | FastAction::Keep);
+    if !(9..=14).contains(&src.status()) && !(deleting && src.status() == 7 && movable(src))
+        || src.is_note_off()
+    {
+        return Err("Choose an attack or a supported MIDI event.");
+    }
+    let mut set = TransformSet::from_bytes(&[0; SET_LEN]);
+    set.status_cond = true;
+    set.status = src.status() << 4;
+    set.result_status = set.status;
+    set.result_channel = Result16::Field(-2);
+    set.result_data1 = Result16::Field(-3);
+    set.result_data2 = Result16::Field(-4);
+    set.result_length = -1;
+    if deleting {
+        if src.status() == 7 && action == FastAction::Keep
+            && track.events.iter().any(|ev| ev.status() == 7 && !movable(ev))
+        {
+            return Err("This track includes protected setup or timing data.");
+        }
+        set.mode = SetMode::Delete;
+        if matches!(src.status(), 7 | 9 | 11) {
+            set.data1 = (src.data1(), src.data1() + 1);
+            set.data1_cond = if action == FastAction::Keep {
+                Cond::Outside
+            } else {
+                Cond::Equal
+            };
+        }
+    } else {
+        match field {
+            Field::Channel => set.result_channel = Result16::Value(src.channel().into()),
+            Field::Data1 => set.result_data1 = Result16::Value(src.data1().into()),
+            Field::Data2 => set.result_data2 = Result16::Value(src.data2().into()),
+            Field::Length if src.is_note_on() => {
+                let j = crate::quantize::note_off_of(&track.events, index)
+                    .ok_or("This note has no linked release.")?;
+                let len = track.events[j].position() as i64 - src.position() as i64;
+                if !(1..=32767).contains(&len) {
+                    return Err("Choose a note from 1 to 32767 ticks long.");
+                }
+                set.result_length = len as i16;
+            }
+            _ => return Err("Choose channel, data 1, data 2 or length."),
+        }
+    }
+    let mut scan = Scan {
+        start: if deleting { 0 } else { index + 1 },
+        one: action == FastAction::Next,
+        ..Default::default()
+    };
+    let (mut t, _) = run_transform_worker(img, slot, &set, &mut || 0, &mut scan).ok_or(INVALID)?;
+    if scan.matches == 0 {
+        return Err("No matching events to edit.");
+    }
+    if deleting {
+        crate::functions::compact(&mut t);
+    }
+    let focus = if deleting {
+        None
+    } else if scan.one {
+        scan.first
+    } else {
+        Some(index)
+    };
+    // Keep the intended field cursor after reordering. The worker already
+    // updated the attack and release before the final time and pitch sort.
+    let mut ids: Vec<usize> = (0..t.events.len()).collect();
+    crate::functions::resort_tracking(&mut t, false, &mut ids);
+    Ok((t, focus.and_then(|id| ids.iter().position(|&v| v == id))))
+}
+
 /// Return the first affected index (if any) after sorting. The UI refreshes
 /// from the actual saved bytes, including the new revision and paired indices.
 pub fn apply(
@@ -457,6 +562,15 @@ pub fn apply(
     }
     let mut t = data.into_owned();
     let selected = match edit {
+        EventEdit::Fast {
+            index,
+            field,
+            action,
+        } => {
+            let (result, focus) = fast(img, src, index, field, action)?;
+            t = result;
+            focus
+        }
         EventEdit::Undo => {
             if img.param_u16(0x24) != src {
                 return Err("Undo belongs to another track.");

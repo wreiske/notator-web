@@ -2,7 +2,15 @@
 
 import { StepInputBar, type StepHost } from "@/components/tracks/StepInputBar";
 
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+} from "react";
+import { fastKey, fastSummary, fastSource } from "@/lib/notator/fast-events";
+import { FastEventBar } from "./FastEventBar";
 import {
   MidiEntry,
   midiEditable,
@@ -19,6 +27,8 @@ import {
   Undo2,
 } from "lucide-react";
 import type {
+  FastField,
+  FastAction,
   EventEdit,
   EventInfo,
   MidiColumn,
@@ -91,6 +101,8 @@ export function EventListEditor({
   const learn = learning && !!midiIn && !inserting;
   const entry = learn ? cursorEntry?.entry : undefined;
   const [focus, setFocus] = useState(-1);
+  const [copyField, setCopyField] = useState<FastField>("data1");
+  const [review, setReview] = useState<"delete" | "keep" | null>(null);
   const list = useRef<HTMLDivElement>(null);
   const shown = useMemo(
     () =>
@@ -115,6 +127,7 @@ export function EventListEditor({
     ? events[selection[0]]?.fileTick
     : events[focus]?.fileTick;
   const toggle = (indices: number[], include: boolean) => {
+    setReview(null);
     const next = new Set(selected);
     for (const i of indices)
       if (include) next.add(i);
@@ -123,6 +136,8 @@ export function EventListEditor({
   };
   const jump = (n = 0) => {
     setCursorEntry(null);
+    setFocus(-1);
+    setReview(null);
     setPage(n);
     if (list.current) list.current.scrollTop = 0;
   };
@@ -138,14 +153,17 @@ export function EventListEditor({
     reset();
   };
   function edit(command: EventEdit) {
+    setReview(null);
     if (command.kind !== "midiInput") setCursorEntry(null);
     try {
       const { snapshot: next, index } = onApply(command);
       setError("");
-      if (snapshot.revision === next.revision) return;
+      if (snapshot.revision === next.revision && command.kind !== "fast")
+        return;
       setSelected(new Set());
       setFocus(index);
       const moved =
+        command.kind === "fast" ||
         command.kind === "shift" ||
         command.kind === "insert" ||
         (command.kind === "set" && command.field === "fileTick");
@@ -165,11 +183,22 @@ export function EventListEditor({
           setFocus(index);
         }
         setPage(Math.floor((pos < 0 ? index : pos) / PAGE));
-        requestAnimationFrame(() =>
-          list.current
-            ?.querySelector(`[data-event="${index}"]`)
-            ?.scrollIntoView({ block: "nearest" }),
-        );
+        requestAnimationFrame(() => {
+          const row = list.current?.querySelector<HTMLElement>(
+            `[data-event="${index}"]`,
+          );
+          row?.scrollIntoView({ block: "nearest" });
+          if (
+            command.kind === "fast" &&
+            command.action === "next" &&
+            (list.current?.contains(document.activeElement) ||
+              document.activeElement === document.body)
+          ) {
+            row
+              ?.querySelector<HTMLButtonElement>("button[data-fast-edit]")
+              ?.focus({ preventScroll: true });
+          }
+        });
       }
     } catch (err) {
       setError(
@@ -186,15 +215,77 @@ export function EventListEditor({
       revision: snapshot.revision,
     });
   }
+  const fastEvent = events[focus];
+  const info = useMemo(
+    () => (fastSource(fastEvent) ? fastSummary(fastEvent, events) : null),
+    [fastEvent, events],
+  );
+  const fastVisible =
+    !learn &&
+    !inserting &&
+    !selection.length &&
+    !!info &&
+    rows.includes(fastEvent);
+  const field: FastField = info?.fields[copyField] ? copyField : "data1";
+  function runFast(action: FastAction, button = false) {
+    if (!info || !fastVisible) return;
+    if (action === "delete" || action === "keep") {
+      if (
+        action === "keep" &&
+        (!info.group || !info.others || info.protectedCommands)
+      )
+        return;
+      if (!button || review !== action) {
+        setReview(action);
+        return;
+      }
+    } else if (!info.fields[field] || !info.following) return;
+    edit({ kind: "fast", field, index: focus, action });
+  }
+  function shortcut(e: KeyboardEvent<HTMLDivElement>) {
+    if (
+      !fastVisible ||
+      e.defaultPrevented ||
+      e.nativeEvent.isComposing ||
+      !(e.target instanceof HTMLElement)
+    )
+      return;
+    const action = fastKey(e);
+    if (!action || e.target.closest("select,textarea,[contenteditable]"))
+      return;
+    if (
+      e.target instanceof HTMLInputElement &&
+      (e.target.type !== "number" ||
+        action === "delete" ||
+        action === "keep" ||
+        e.target.value !== e.target.defaultValue)
+    )
+      return;
+    e.stopPropagation();
+    e.preventDefault();
+    runFast(action);
+  }
   function chooseCell(event: EventInfo, target: EventTarget) {
     if (
-      !learn ||
       !(target instanceof HTMLElement) ||
       target.closest("button,input[type=checkbox]")
     )
       return;
     const column =
       target.closest<HTMLElement>("[data-midi-entry]")?.dataset.midiEntry;
+    if (!learn) {
+      const value = target.closest<HTMLElement>("[data-fast]")?.dataset.fast;
+      setFocus(event.index);
+      setReview(null);
+      setCopyField(
+        column === "data2"
+          ? "data2"
+          : value === "length" || value === "channel"
+            ? value
+            : "data1",
+      );
+      return;
+    }
     if (!midiEditable(event)) setCursorEntry(null);
     else arm(event, column === "data1" || column === "data2" ? column : "both");
   }
@@ -337,6 +428,7 @@ export function EventListEditor({
                 aria-pressed={learn}
                 title="Capture one matching MIDI message in an event or its selected field"
                 onClick={() => {
+                  setReview(null);
                   setLearning(!learn);
                   setCursorEntry(null);
                   if (!learn && match) arm(match);
@@ -350,6 +442,7 @@ export function EventListEditor({
               className={button + " border-notator-accent text-notator-accent"}
               aria-expanded={inserting}
               onClick={() => {
+                setReview(null);
                 setLearning(false);
                 setCursorEntry(null);
                 setInserting(!inserting);
@@ -461,6 +554,30 @@ export function EventListEditor({
           </div>
         )}
       </div>
+      {!learn && !inserting && !selection.length && (
+        <div
+          onKeyDownCapture={shortcut}
+          className="flex h-11 shrink-0 items-center overflow-x-auto border-b border-notator-border bg-notator-panel px-3 text-[11px] whitespace-nowrap text-notator-text-muted"
+        >
+          {fastVisible && info ? (
+            <FastEventBar
+              source={fastEvent}
+              summary={info}
+              field={field}
+              choose={setCopyField}
+              run={(a) => runFast(a, true)}
+              review={review}
+              cancel={() => setReview(null)}
+            />
+          ) : (
+            <span>
+              Choose a value for fast editing. <kbd>T</kbd> copies to the next
+              event of that type, <kbd>Shift+T</kbd> to all following. Filters
+              only change the view.
+            </span>
+          )}
+        </div>
+      )}
       {selection.length > 0 && (
         <div className="flex flex-wrap items-center gap-2 border-b border-notator-border bg-notator-accent/5 px-3 py-2">
           <span className="font-semibold text-notator-accent">
@@ -540,6 +657,7 @@ export function EventListEditor({
       <div
         className="min-h-24 max-h-[58dvh] flex-1 overflow-auto overscroll-contain"
         ref={list}
+        onKeyDownCapture={shortcut}
       >
         <table
           className="w-full min-w-[765px] text-left text-[11px] tabular-nums"
@@ -619,18 +737,37 @@ export function EventListEditor({
                 <td
                   className={`whitespace-nowrap px-2 font-semibold ${e.commandValue != null ? "text-notator-amber" : e.note ? "text-notator-accent" : "text-notator-text"}`}
                 >
-                  {learn && midiEditable(e) ? (
+                  {learn ? (
+                    midiEditable(e) ? (
+                      <button
+                        type="button"
+                        aria-pressed={e.index === entry?.event.index}
+                        title="Set MIDI In target"
+                        onClick={() => arm(e)}
+                        className={
+                          "rounded px-1 py-1 underline decoration-dotted underline-offset-2" +
+                          (entry?.event.index === e.index
+                            ? " bg-notator-cyan/20 text-notator-cyan"
+                            : "")
+                        }
+                      >
+                        {e.kind}
+                      </button>
+                    ) : (
+                      e.kind
+                    )
+                  ) : fastSource(e) ? (
                     <button
                       type="button"
-                      aria-pressed={e.index === entry?.event.index}
-                      title="Set MIDI In target"
-                      onClick={() => arm(e)}
-                      className={
-                        "rounded px-1 py-1 underline decoration-dotted underline-offset-2" +
-                        (entry?.event.index === e.index
-                          ? " bg-notator-cyan/20 text-notator-cyan"
-                          : "")
-                      }
+                      className="underline decoration-dotted underline-offset-2"
+                      title="Fast Transform and Delete / Keep"
+                      data-fast-edit
+                      aria-pressed={focus === e.index}
+                      onClick={() => {
+                        setReview(null);
+                        setFocus(e.index);
+                        setCopyField("data1");
+                      }}
                     >
                       {e.kind}
                     </button>
