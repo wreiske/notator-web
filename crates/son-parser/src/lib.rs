@@ -14,6 +14,7 @@ pub mod adaptive;
 pub mod edit;
 pub mod file_ops;
 pub mod functions;
+pub mod gdos;
 pub mod image;
 pub mod midi_export;
 pub mod midi_import;

@@ -5,6 +5,7 @@ export const __wbg_sondocument_free: (a: number, b: number) => void;
 export const delayTicksToTenthsMs: (a: number, b: number, c: number) => number;
 export const export_midi_wasm: (a: number, b: number, c: number, d: number) => [number, number, number, number];
 export const midiMixerToPitchBend: (a: any, b: number, c: number) => [number, number, number];
+export const parseGdosFont: (a: number, b: number) => [number, number, number];
 export const parse_son_wasm: (a: number, b: number) => [number, number, number];
 export const rolandChecksum: (a: number, b: number) => number;
 export const sondocument_adaptiveGrooveSets: (a: number) => [number, number, number];

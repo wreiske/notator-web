@@ -8,6 +8,7 @@ import type {
   BeamMode,
   EventInfo,
   FontScale,
+  GdosFont,
   GlobalScoreParams,
   PageNumberAlign,
   PrinterType,
@@ -20,7 +21,7 @@ import type {
   StemDirection,
   TrackStaffStyle,
 } from "@/lib/son-parser/types";
-import type { SonDocument } from "@/lib/son-parser/wasm-adapter";
+import { parseGdosFont, type SonDocument } from "@/lib/son-parser/wasm-adapter";
 import { NativeDialog } from "@/components/ui/NativeDialog";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
 
@@ -34,6 +35,8 @@ interface ScoreLayoutDialogProps {
   selectedTrack: number;
   initialTab?: ScoreLayoutTab;
   initialEvent?: number;
+  localFonts: Record<string,GdosFont>;
+  onFontLoaded: (filename: string, font: GdosFont)=>void;
   onDocumentMutated: () => void;
   onPrint: (layout: PrintPageLayout, graphics?: GlobalScoreParams) => void;
   onClose: () => void;
@@ -107,6 +110,7 @@ export function ScoreLayoutDialog({
   selectedTrack,
   initialTab = "print",
   initialEvent,
+  localFonts,onFontLoaded,
   onDocumentMutated,
   onPrint,
   onClose,
@@ -114,6 +118,28 @@ export function ScoreLayoutDialog({
   const [tab, setTab] = useState<ScoreLayoutTab>(initialTab);
   const [status, setStatus] = useState<string | null>(null);
   const printerFile = useRef<HTMLInputElement>(null);
+  const fontFile = useRef<HTMLInputElement>(null);
+  const fontSlot = useRef(0);
+  const attachFont = async (file: File, index: number) => {
+    try {
+      const filename=file.name.toUpperCase();
+      if(!/^[^\\/:]{1,8}\.FNT$/i.test(filename)) throw new Error("Choose a GDOS font with an Atari 8.3 filename.");
+      if(file.size>1052672) throw new Error("Select a GDOS font up to 1 MiB.");
+      const data=await parseGdosFont(new Uint8Array(await file.arrayBuffer()));
+      if(!fontFile.current)return;
+      onFontLoaded(filename,data);
+      setFonts(current=>{
+        if(!current)return current;
+        const next=structuredClone(current);
+        next.slots[index].active=true;
+        next.slots[index].filename=filename;
+        return next;
+      });
+      setStatus(`Loaded ${data.name||filename}, ${data.points} pt. Save to keep this slot assignment in the song.`);
+    }catch(err) {
+      setStatus(err instanceof Error?err.message:"Could not decode this GDOS font.");
+    }
+  };
 
   const [layout, setLayout] = useState<PrintPageLayout | null>(null);
   const [globalParams, setGlobalParams] = useState<GlobalScoreParams | null>(null);
@@ -864,6 +890,11 @@ export function ScoreLayoutDialog({
                       className="flex-1 rounded border border-notator-border bg-notator-bg px-2 py-0.5 font-mono text-[10px]"
                     />
                   </div>
+                  <input ref={fontFile} type="file" className="hidden" accept=".fnt,.FNT"
+                    onChange={e=>{const file=e.target.files?.[0];if(file)void attachFont(file,fontSlot.current);e.target.value="";}}/>
+                  <p className="text-[10px] text-notator-text-dim">
+                    Slots 1–3 use built-in faces. Attach a GDOS .FNT for this session. Only its filename and settings are saved with the song.
+                  </p>
                   <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
                     {fonts.slots.map((slot, i) => (
                       <div
@@ -872,6 +903,7 @@ export function ScoreLayoutDialog({
                       >
                         <input
                           type="checkbox"
+                          aria-label={`Enable font slot ${i+1}`}
                           checked={slot.active}
                           onChange={(e) => {
                             const next = structuredClone(fonts);
@@ -881,6 +913,8 @@ export function ScoreLayoutDialog({
                         />
                         <input
                           type="text"
+                          aria-label={`Font slot ${i+1} filename`} maxLength={12}
+                          placeholder={i<3?"Built-in":`Slot ${i+1}`}
                           value={slot.filename}
                           onChange={(e) => {
                             const next = structuredClone(fonts);
@@ -889,6 +923,11 @@ export function ScoreLayoutDialog({
                           }}
                           className="min-w-0 flex-1 bg-transparent font-mono text-[9px] text-notator-text outline-none"
                         />
+                        {i>=3 && <button type="button" className="notator-btn px-1 text-[10px] text-notator-cyan"
+                          aria-label={`Load local font in slot ${i+1}`} title={localFonts[slot.filename.toUpperCase()]?.name??"Choose a local .FNT file"}
+                          onClick={()=>{fontSlot.current=i; fontFile.current?.click()}}>
+                          {localFonts[slot.filename.toUpperCase()]?"✓":"+"}{i+1}
+                        </button>}
                       </div>
                     ))}
                   </div>
@@ -900,8 +939,8 @@ export function ScoreLayoutDialog({
                       <tr>
                         <th className="px-2 py-1">Style</th>
                         <th className="px-2 py-1">Screen Font / Scale</th>
-                        <th className="px-2 py-1">Print Font / Scale</th>
-                        <th className="px-2 py-1">Alt Font / Scale</th>
+                        <th className="px-2 py-1">Matrix / Scale</th>
+                        <th className="px-2 py-1">Laser / Scale</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -911,7 +950,7 @@ export function ScoreLayoutDialog({
                           className="border-t border-notator-border/30"
                         >
                           <td className="px-2 py-0.5 font-bold text-notator-cyan">
-                            #{idx}
+                            #{idx+1}
                           </td>
                           {([0, 1, 2] as const).map((tier) => (
                             <td key={tier} className="px-2 py-0.5">
@@ -919,12 +958,13 @@ export function ScoreLayoutDialog({
                                 <input
                                   type="number"
                                   min={0}
-                                  max={7}
+                                  max={16}
+                                  aria-label={`Font slot for style ${idx+1}, tier ${tier+1}`}
                                   value={st.fontSlots[tier]}
                                   onChange={(e) => {
                                     const next = structuredClone(fontStyles);
                                     next.styles[idx].fontSlots[tier] =
-                                      Number(e.target.value) & 7;
+                                      Math.max(0,Math.min(16,Number(e.target.value)));
                                     setFontStyles(next);
                                   }}
                                   className="w-10 rounded border border-notator-border bg-notator-surface px-1 text-[9px] tabular-nums"

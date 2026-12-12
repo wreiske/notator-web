@@ -26,6 +26,7 @@ interface NotationTimelineProps {
   fileTickScale?: number;
   arrangeTranspose?: number;
   graphics?: GlobalScoreParams;
+  typography?: import("@/lib/score/typography").ScoreTypography;
   trackMetaBySlot?: Record<number, TrackScoreMetadata>;
   onSeek?: (tick: number) => void;
   onAuditionNote?: (pitch: number, velocity: number) => void;
@@ -62,7 +63,7 @@ export function NotationTimeline({
   isPlaying,
   fileTickScale = 1,
   arrangeTranspose = 0,
-  graphics,
+  graphics, typography,
   trackMetaBySlot,
   onSeek,
   onAuditionNote,
@@ -85,8 +86,8 @@ export function NotationTimeline({
     [selectedTrack],
   );
   const scoreOptions = useMemo(
-    () => ({ staffMode, displayQuantize, keyFifths: null, fileTickScale, arrangeTranspose, graphics }),
-    [staffMode, displayQuantize, fileTickScale, arrangeTranspose, graphics],
+    () => ({ staffMode, displayQuantize, keyFifths: null, fileTickScale, arrangeTranspose, graphics, typography }),
+    [staffMode, displayQuantize, fileTickScale, arrangeTranspose, graphics, typography],
   );
   const matrixTicks = Math.max(1, totalTicks || ticksPerMeasure || 768);
   const cursorTick = Math.max(0, Math.min(matrixTicks, currentTick));

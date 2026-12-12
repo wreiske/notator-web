@@ -37,6 +37,8 @@ import {
 import { CLEFS, cancelledFifths, changeWidth, staffAt, type StaffChange } from "@/lib/score/notation";
 import { LABEL_WIDTH, paginateScore, type ScoreSystem, type PaperSize } from "@/lib/score/pages";
 import { snapDisplay, snapTuplet } from "@/lib/score/rhythm";
+import { layoutCaptions, printerTier } from "@/lib/score/typography";
+import { ScoreText } from "./ScoreText";
 import { NoteheadGlyph } from "./NoteheadGlyph";
 import { midiNoteName } from "@/lib/notator/format";
 import { useTheme } from "@/components/ui/ThemeSwitcher";
@@ -572,26 +574,23 @@ export function ScoreView({
     return alignEngravedTracks(list);
   }, [tracks, signatures, totalTicks, ticksPerMeasure, options, trackMetaBySlot]);
 
-  // Vertical layout per track (adds extra top headroom if a measure has stacked text symbols)
+  // Captions may reach above or below the staff. Retain their room across line breaks.
+  const tier = pageMode ? printerTier(printLayout?.printerType) : 0;
   const trackLayouts = useMemo(() => {
     const out: {
       score: EngravedTrackScore;
       topY: number;
       blockHeight: number;
       staffTopOffsets: Record<StaffId, number>;
+      captions: ReturnType<typeof layoutCaptions>;
     }[] = [];
     let cursorY = 8;
     for (const sc of engravedTracks) {
       const topY = cursorY;
       const isGrand = sc.resolvedMode === "grand";
-      let maxTextLines = 1;
-      for (const m of sc.measures) {
-        const texts = m.symbols.filter((s) => s.subtype === 60 && s.text);
-        if (texts.length > maxTextLines) {
-          maxTextLines = Math.min(12, texts.length);
-        }
-      }
-      const topPad = TOP_PAD + (maxTextLines - 1) * 12;
+      const captions=layoutCaptions(sc,options.typography,tier);
+      const topPad=Math.max(TOP_PAD,captions.above);
+      const bottomPad=Math.max(BOTTOM_PAD,captions.below);
       const staffTopOffsets: Record<StaffId, number> = {
         treble: topY + topPad,
         bass: isGrand
@@ -600,10 +599,11 @@ export function ScoreView({
         drums: topY + topPad,
       };
       const blockHeight = isGrand
-        ? topPad + STAFF_HEIGHT * 2 + GRAND_GAP + BOTTOM_PAD
-        : topPad + STAFF_HEIGHT + BOTTOM_PAD;
+        ? topPad + STAFF_HEIGHT * 2 + GRAND_GAP + bottomPad
+        : topPad + STAFF_HEIGHT + bottomPad;
       out.push({
         score: sc,
+        captions,
         topY,
         blockHeight,
         staffTopOffsets,
@@ -611,7 +611,7 @@ export function ScoreView({
       cursorY += blockHeight + (engravedTracks.length > 1 ? 14 : 0);
     }
     return out;
-  }, [engravedTracks]);
+  }, [engravedTracks,options.typography,tier]);
 
   const totalSvgWidth = Math.max(
     640,
@@ -782,6 +782,7 @@ export function ScoreView({
         {trackLayouts.map((layout, tIdx) => {
           const { staffTopOffsets } = layout;
           const score = system?.scores[tIdx] ?? layout.score;
+          const captions=system ? layoutCaptions(score,options.typography,tier):layout.captions;
           const isGrand = score.resolvedMode === "grand";
           const firstTopY = staffTopOffsets[score.staffIds[0]];
           const lastBottomY =
@@ -1419,7 +1420,6 @@ export function ScoreView({
 
                     {/* Measure-anchored .SON Score Symbols (with collision-free vertical stacking for multi-line TEXT) */}
                     {(() => {
-                      const textLaneEnds: number[] = [];
                       return measure.symbols.map((sym) => {
                         const sx = mx + sym.xInMeasure + (sym.xOffsetPx ?? 0);
                         const syOff = sym.yOffsetPx ?? 0;
@@ -1431,64 +1431,11 @@ export function ScoreView({
                           }
                         };
 
-                        if (sym.subtype === 59 && sym.text) {
-                          return (
-                            <text
-                              key={`sym-${sym.index}`}
-                              x={sx}
-                              y={firstTopY - 22 + syOff}
-                              fontSize="11"
-                              fontWeight="700"
-                              fontFamily="system-ui, sans-serif"
-                              fill={pal.chord}
-                              onClick={clickSym}
-                            >
-                              {sym.text}
-                            </text>
-                          );
-                        }
-                        if (sym.subtype === 60 && sym.text) {
-                          const estW = sym.text.length * 5.6 + 8;
-                          let lane = textLaneEnds.findIndex(
-                            (endX) => endX < sx - 4,
-                          );
-                          if (lane < 0) {
-                            lane = textLaneEnds.length;
-                            textLaneEnds.push(sx + estW);
-                          } else {
-                            textLaneEnds[lane] = sx + estW;
-                          }
-                          const clampedLane = Math.min(11, lane);
-                          return (
-                            <text
-                              key={`sym-${sym.index}`}
-                              x={sx}
-                              y={firstTopY - 12 - clampedLane * 12 + syOff}
-                              fontSize="10"
-                              fontStyle="italic"
-                              fontFamily="Georgia, serif"
-                              fill={pal.symbol}
-                              onClick={clickSym}
-                            >
-                              {sym.text}
-                            </text>
-                          );
-                        }
-                        if (sym.subtype === 61 && sym.text) {
-                          return (
-                            <text
-                              key={`sym-${sym.index}`}
-                              x={sx}
-                              y={lastBottomY + 24 + syOff}
-                              fontSize="10"
-                              fontFamily="Georgia, serif"
-                              fill={pal.lyric}
-                              onClick={clickSym}
-                            >
-                              {sym.text}
-                            </text>
-                          );
-                        }
+                        const caption = captions.labels.get(sym.index);
+                        if(caption) return <ScoreText key={`sym-${sym.index}`} caption={caption}
+                          left={labels} top={firstTopY} bottom={lastBottomY}
+                          color={sym.subtype===59 ? pal.chord:sym.subtype===61 ? pal.lyric:pal.symbol}
+                          onClick={clickSym}/>;
                         if (sym.subtype === 62) {
                           const dyn =
                             DYNAMICS_LABELS[
@@ -1687,7 +1634,7 @@ export function ScoreView({
     };
     return pageMode ? pages.flatMap(p=>p.systems.map(render)) : [render()];
   }, [
-    trackLayouts, pages, pageMode, output, options.graphics,
+    trackLayouts, pages, pageMode, output, options.graphics, options.typography, tier,
     pal,
     printLayout,
     selectedNoteId,

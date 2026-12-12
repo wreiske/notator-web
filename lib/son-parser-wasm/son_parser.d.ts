@@ -740,6 +740,11 @@ export function export_midi_wasm(data: Uint8Array, song_name: string): Uint8Arra
 export function midiMixerToPitchBend(event: any, muted: boolean, restored_level?: number | null): any;
 
 /**
+ * Decode a browser-selected GDOS font. Font data is kept separate from the song.
+ */
+export function parseGdosFont(data: Uint8Array): any;
+
+/**
  * Parse a .SON file and return the SongData as a JS object.
  */
 export function parse_son_wasm(data: Uint8Array): any;
@@ -767,6 +772,7 @@ export interface InitOutput {
     readonly delayTicksToTenthsMs: (a: number, b: number, c: number) => number;
     readonly export_midi_wasm: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly midiMixerToPitchBend: (a: any, b: number, c: number) => [number, number, number];
+    readonly parseGdosFont: (a: number, b: number) => [number, number, number];
     readonly parse_son_wasm: (a: number, b: number) => [number, number, number];
     readonly rolandChecksum: (a: number, b: number) => number;
     readonly sondocument_adaptiveGrooveSets: (a: number) => [number, number, number];

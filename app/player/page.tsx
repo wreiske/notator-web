@@ -74,6 +74,7 @@ import type {
   ArrangeEntryEdit,
   EditedNote,
   EventInfo,
+  GdosFont,
   PrintPageLayout,
   SongData,
   SongFlags,
@@ -317,6 +318,7 @@ function PlayerContent() {
     null,
   );
   const [showSysexEditor, setShowSysexEditor] = useState(false);
+  const [scoreFontFiles,setScoreFontFiles] = useState<Record<string,GdosFont>>({});
   const scorePrintRef = useRef<PrintFromLayout | null>(null);
   const [scoreLayoutDialog, setScoreLayoutDialog] =
     useState<{ tab: ScoreLayoutTab; pattern: number; track: number; event?: number } | null>(null);
@@ -629,6 +631,7 @@ function PlayerContent() {
         heldQwertyNotesRef.current.clear();
       }
       setActivePanel("tracks");
+      setScoreFontFiles({});
       docRef.current = doc;
       transportRef.current = data.transport;
       setChannelMap(null);
@@ -2544,7 +2547,7 @@ function PlayerContent() {
   );
 
   // Batch `.SON` Staff Style + SUP16.RSC Single-Note Attributes & PrintPageLayout for the SVG Score Engraver
-  const { trackMetaBySlot, printLayout, scoreGraphics } = useMemo(() => {
+  const { trackMetaBySlot, printLayout, scoreGraphics, scoreTypography } = useMemo(() => {
     const doc = docRef.current;
     const map: Record<number, TrackScoreMetadata> = {};
     let layout: PrintPageLayout | null = null;
@@ -2563,8 +2566,9 @@ function PlayerContent() {
         layout = null;
       }
     }
-    return { trackMetaBySlot: map, printLayout: layout, scoreGraphics:doc?.globalScoreParams() };
-  }, [song, activePatternIndex]);
+    return { trackMetaBySlot: map, printLayout: layout, scoreGraphics:doc?.globalScoreParams(),
+      scoreTypography:{fonts:doc?.scoreFonts(),styles:doc?.scoreFontStyles(),local:scoreFontFiles} };
+  }, [song, activePatternIndex,scoreFontFiles]);
   const { noteCount, minNote, maxNote } = useMemo(() => {
     let noteCount = 0, minNote = 127, maxNote = 0;
     for (const event of selectedTrack?.events ?? []) {
@@ -3341,7 +3345,7 @@ function PlayerContent() {
             fileTickScale={song.fileTickScale}
             arrangeTranspose={activeArrangeTranspose}
             trackMetaBySlot={trackMetaBySlot}
-            graphics={scoreGraphics}
+            graphics={scoreGraphics} typography={scoreTypography}
             onSeek={handleSeekPattern}
             onAuditionNote={handlePreviewNote}
             onOpenFullScore={() => setShowScoreEditor(true)}
@@ -3464,7 +3468,7 @@ function PlayerContent() {
           arrangeTranspose={activeArrangeTranspose}
           trackMetaBySlot={trackMetaBySlot}
           printLayout={printLayout}
-          graphics={scoreGraphics}
+          graphics={scoreGraphics} typography={scoreTypography}
           printRef={scorePrintRef}
           onSelectTrack={selectTrack}
           onSeek={handleSeekPattern}
@@ -3969,12 +3973,14 @@ function PlayerContent() {
           selectedTrack={scoreLayoutDialog.track}
           initialTab={scoreLayoutDialog.tab}
           initialEvent={scoreLayoutDialog.event}
+          localFonts={scoreFontFiles}
+          onFontLoaded={(filename,font)=>setScoreFontFiles(current=>({...current,[filename]:font}))}
           onPrint={(layout, graphics)=>{
             if (scorePrintRef.current) return scorePrintRef.current(layout,graphics);
             const tr = displayTracks[selectedTrackIndex];
             if (!tr) throw new Error("Select a track before printing.");
             printScore({tracks:[tr],options:{staffMode:"auto",displayQuantize:0,keyFifths:null,
-              fileTickScale:song.fileTickScale,arrangeTranspose:activeArrangeTranspose,graphics},
+              fileTickScale:song.fileTickScale,arrangeTranspose:activeArrangeTranspose,graphics,typography:scoreTypography},
               signatures:song.signatures, ticksPerMeasure:song.ticksPerMeasure, totalTicks:scoreTotalTicks,
               trackMetaBySlot, printLayout:layout, songTitle:songName});
           }}

@@ -38,6 +38,7 @@ interface ScoreEditorModalProps {
   printLayout?: PrintPageLayout | null;
   printRef?: Ref<PrintFromLayout>;
   graphics?: GlobalScoreParams;
+  typography?: import("@/lib/score/typography").ScoreTypography;
   onSelectTrack: (index: number) => void;
   onSeek: (tick: number) => void;
   onStart: () => void;
@@ -110,7 +111,7 @@ export function ScoreEditorModal({
   trackMetaBySlot,
   printLayout,
   printRef,
-  graphics,
+  graphics, typography,
   onSelectTrack,
   onSeek,
   onStart,
@@ -185,10 +186,10 @@ export function ScoreEditorModal({
       keyFifths,
       fileTickScale,
       arrangeTranspose,
-      graphics,
+      graphics, typography,
       range: layoutMode === "page" && useLimits ? savedRange : undefined,
     }),
-    [staffMode, displayQuantize, keyFifths, fileTickScale, arrangeTranspose, graphics, layoutMode, useLimits, savedRange],
+    [staffMode, displayQuantize, keyFifths, fileTickScale, arrangeTranspose, graphics, typography, layoutMode, useLimits, savedRange],
   );
 
   // Compact event list for the classic Notator split pane

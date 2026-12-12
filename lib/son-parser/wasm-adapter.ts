@@ -1100,3 +1100,9 @@ export async function midiMixerToPitchBend(
     null
   );
 }
+
+export async function parseGdosFont(data: Uint8Array): Promise<import("./types").GdosFont> {
+  const mod = await loadWasm();
+  const font = mod.parseGdosFont(data);
+  return { ...font, pixels: Uint8Array.from(font.pixels) };
+}

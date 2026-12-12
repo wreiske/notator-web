@@ -644,3 +644,119 @@ test("POLYPHON uses the internal voices and dotted-quarter rest groups in the 9/
     [38, 45, 50, 57, 62],
   );
 });
+
+const { parseGdosFont } = require("../lib/son-parser/wasm-adapter.ts");
+const {
+  captionFont,
+  bitmapGlyph,
+  layoutCaptions,
+  chordLabel,
+} = require("../lib/score/typography.ts");
+const { ScoreText } = require("../components/score/ScoreText.tsx");
+
+test("a local GDOS font renders from its scanlines and resolves all three .SON print tiers", async (t) => {
+  const b = Buffer.alloc(104);
+  b[2] = 12;
+  b.write("Face", 4);
+  b[36] = 65;
+  b[38] = 65;
+  b[40] = 4;
+  b[66] = 4;
+  b[72] = 88;
+  b[76] = 92;
+  b[80] = 2;
+  b[82] = 6;
+  b[90] = 5;
+  for (const [y, row] of [0x70, 0x88, 0x88, 0xf8, 0x88, 0x88].entries())
+    b[92 + 2 * y] = row;
+  const file = await parseGdosFont(b);
+  assert.equal(file.name, "Face");
+  assert.deepEqual(file.pixels, Uint8Array.from(b.subarray(92)));
+  const glyph = bitmapGlyph(file, "A");
+  assert.equal(glyph.advance, 5);
+  assert.match(glyph.path, /M1 -4h3v1h-3z/);
+  assert.match(glyph.path, /M0 -1h5v1h-5z/);
+  assert.equal(bitmapGlyph(file, "B"), undefined);
+  await assert.rejects(parseGdosFont(b.subarray(0, 103)));
+  const doc = await newSonDocument();
+  t.after(() => doc.close());
+  const fonts = doc.scoreFonts();
+  const styles = doc.scoreFontStyles();
+  styles.styles[1].fontSlots = [4, 8, 16];
+  fonts.slots[15].filename = "A.FNT";
+  fonts.slots[15].active = true;
+  doc.setScoreFonts(fonts);
+  doc.setScoreFontStyles(styles);
+  const copy = await openSonDocument(doc.toBytes());
+  t.after(() => copy.close());
+  const typography = {
+    local: { "A.FNT": file },
+    fonts: copy.scoreFonts(),
+    styles: copy.scoreFontStyles(),
+  };
+  const formats = [0, 1, 2].map((t) => captionFont("AA", 2, 60, typography, t));
+  assert.deepEqual(
+    formats.map((f) => f.slot),
+    [4, 8, 16],
+  );
+  assert.equal(formats[2].glyphs.length, 2);
+  const xml = renderToStaticMarkup(
+    React.createElement(ScoreText, {
+      caption: {
+        ...formats[2],
+        scaleX: formats[2].scale,
+        text: "AA",
+        x: 0,
+        y: 0,
+        lower: false,
+      },
+      top: 0,
+      left: 0,
+      bottom: 0,
+      color: "black",
+    }),
+  );
+  assert.ok(xml.includes('data-font-slot="16"'));
+  assert.equal([...xml.matchAll(/<path/g)].length, 2);
+  assert.equal(captionFont("AB", 2, 60, typography, 2).glyphs, undefined);
+});
+
+test("score text keeps its staff side without colliding with other tutorial captions", async (t) => {
+  const doc = await openSonDocument(
+    readFileSync(join(__dirname, "../public/demos/N_TUPLET.SON")),
+  );
+  t.after(() => doc.close());
+  const song = doc.songData();
+  const tr = song.patterns.find((p) => p.index === 6).tracks[1];
+  const sc = engraveTrack(
+    tr,
+    song.signatures,
+    3072,
+    768,
+    { ...options, displayQuantize: 0 },
+    doc.trackScoreMetadata(6, tr.trackIndex),
+  );
+  const { labels, above, below } = layoutCaptions(sc, {
+    fonts: doc.scoreFonts(),
+    styles: doc.scoreFontStyles(),
+    local: {},
+  });
+  const all = Array.from(labels.values());
+  assert.equal(all.filter((c) => c.lower).length, 4);
+  assert.equal(all.filter((c) => !c.lower).length, 1);
+  for (const [i, a] of all.entries()) {
+    assert.ok(a.y + a.size * 0.25 <= below && a.y - a.size >= -above);
+    assert.ok(a.x >= 0 && a.x + a.width <= sc.totalWidth);
+    for (const b of all.slice(i + 1)) {
+      if (a.x + a.width <= b.x || b.x + b.width <= a.x || a.lower !== b.lower)
+        continue;
+      assert.ok(
+        a.y + 0.25 * a.size < b.y - b.size ||
+          b.y + 0.25 * b.size < a.y - a.size,
+      );
+    }
+  }
+  assert.equal(chordLabel(" |Am7", 0), "Am7");
+  assert.equal(chordLabel(" |m7", 9), "Am7");
+  assert.equal(chordLabel(null, 6), "F♯");
+});

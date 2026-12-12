@@ -1041,3 +1041,17 @@ export function songPosition(
     totalTicks: tick,
   };
 }
+
+/** Browser-local GDOS font. The .SON stores its slot name, never these bytes. */
+export interface GdosFont {
+  name: string;
+  points: number;
+  baseline: number;
+  height: number;
+  stride: number;
+  first: number;
+  characters: string;
+  offsets: number[];
+  advances: number[];
+  pixels: Uint8Array;
+}

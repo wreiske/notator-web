@@ -63,6 +63,7 @@ export interface ScoreOptions {
   range?: { start:number; end?:number };
   /** .SON global display parameters 0x40, 0x5a, 0x5b. */
   graphics?: GlobalScoreParams;
+  typography?: import("./typography").ScoreTypography;
 }
 
 export interface RawScoreNote {
@@ -192,6 +193,7 @@ export interface EngravedSymbol {
   endXInEndMeasure: number;
   xOffsetPx?: number;
   yOffsetPx?: number;
+  fontStyle?: number;
 }
 
 export interface TickAnchor {
@@ -1720,6 +1722,7 @@ function mapSymbolToMeasures(
     endMeasureIndex: end.mIdx,
     xInMeasure: start.xIn,
     endXInEndMeasure: end.xIn,
+    fontStyle:sym.fontStyle,
     xOffsetPx: sym.xOffset ? sym.xOffset * 1.5 : undefined,
     yOffsetPx: sym.yOffset ? sym.yOffset * 1.5 : undefined,
   };

@@ -74,6 +74,12 @@ fn to_js<T: serde::Serialize>(v: &T) -> Result<JsValue, JsError> {
     serde_wasm_bindgen::to_value(v).map_err(|e| JsError::new(&e.to_string()))
 }
 
+/// Decode a browser-selected GDOS font. Font data is kept separate from the song.
+#[wasm_bindgen(js_name = parseGdosFont)]
+pub fn parse_gdos_font(data: &[u8]) -> Result<JsValue, JsError> {
+    to_js(&crate::gdos::BitmapFont::parse(data).map_err(JsError::new)?)
+}
+
 /// Parse a .SON file and return the SongData as a JS object.
 #[wasm_bindgen]
 pub fn parse_son_wasm(data: &[u8]) -> Result<JsValue, JsError> {
