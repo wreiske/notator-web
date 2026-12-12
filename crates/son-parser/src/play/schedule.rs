@@ -546,8 +546,8 @@ pub fn pattern_tempo_map(song: &SongData, pattern: usize) -> Vec<TempoChange> {
 /// a static selection from a looped setup sequence.
 pub(crate) fn setup_timeline(
     song: &SongData,
-    index: &std::collections::HashMap<u16, Vec<(i32, crate::korg_m1::Change)>>,
-    out: &mut Vec<crate::korg_m1::Marker>,
+    index: &std::collections::HashMap<u16, Vec<(i32, crate::device::Change)>>,
+    out: &mut Vec<crate::device::Marker>,
 ) -> bool {
     let mut complete = true;
     let mut remaining = 131_072usize;
@@ -566,7 +566,7 @@ pub(crate) fn setup_timeline(
                 let rel = i64::from(*tick) - bank.w.offset(track);
                 if !(0..bank.w.len).contains(&rel) || lane.at(rel) { continue; }
                 if out.len() == 4096 { complete = false; return; }
-                out.push(crate::korg_m1::Marker {
+                out.push(crate::device::Marker {
                     file_tick: base.saturating_add(rel as u32),
                     port: track.params.port,
                     slot: track.slot,

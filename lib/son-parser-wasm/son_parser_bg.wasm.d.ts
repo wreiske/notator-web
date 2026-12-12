@@ -51,6 +51,7 @@ export const sondocument_editScoreSymbol: (a: number, b: number, c: number, d: a
 export const sondocument_editUniversalMap: (a: number, b: number, c: number) => [number, number, number];
 export const sondocument_eventList: (a: number, b: number, c: number) => [number, number, number];
 export const sondocument_eventSnapshot: (a: number, b: number, c: number) => [number, number, number];
+export const sondocument_exportHr16Midi: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
 export const sondocument_exportMappedMidi: (a: number, b: number, c: number, d: any, e: number, f: number) => [number, number, number, number];
 export const sondocument_exportMidi: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => [number, number];
 export const sondocument_exportPatternMidi321: (a: number, b: number) => [number, number, number, number];

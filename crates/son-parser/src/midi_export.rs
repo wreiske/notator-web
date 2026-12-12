@@ -641,6 +641,115 @@ fn build_midi_track(
     wrap_track_chunk(&data)
 }
 
+/// Recover an HR-16 pattern or a single pass of a stored song, preserving
+/// its trigger keys and all clock positions. No SysEx or patch selection is
+/// included. Eight pad dynamics use the top of each MIDI velocity band.
+pub fn export_hr16_midi(
+    memory: &crate::hr16::Memory,
+    is_song: bool,
+    number: u8,
+) -> Result<Vec<u8>, &'static str> {
+    if number > 99 || memory.channel > 16 || memory.tempo < 20 {
+        return Err("Invalid HR-16 export settings");
+    }
+    let steps = if is_song {
+        &memory
+            .songs
+            .iter()
+            .find(|s| s.number == number)
+            .ok_or("HR-16 song unavailable")?
+            .steps[..]
+    } else {
+        std::slice::from_ref(&number)
+    };
+    let name = if is_song { "Song" } else { "Pattern" };
+    let mut data = midi_track_name(&format!("HR-16 {name} {number:02}"));
+    let channel = if memory.channel == 0 {
+        9
+    } else {
+        memory.channel - 1
+    };
+    let mut delay = 0;
+    let mut total = 0;
+    let mut tempo = 100;
+    let mut last_tempo = None;
+    let mut has_pattern = false;
+    for &step in steps {
+        if step >= 100 {
+            tempo = u32::from(step - 50);
+            continue;
+        }
+        let p = memory
+            .patterns
+            .iter()
+            .find(|p| p.number == step)
+            .ok_or("HR-16 sequence references a missing or damaged pattern")?;
+        if p.clocks == 0 {
+            return Err("HR-16 sequence includes a pattern without a clock length");
+        }
+        has_pattern = true;
+        total += p.hits.len();
+        if total > 200_000 {
+            return Err("HR-16 MIDI exceeds 200,000 hits");
+        }
+        if Some(tempo) != last_tempo {
+            let bpm = u64::from(memory.tempo) * u64::from(tempo);
+            let micros = ((6_000_000_000 + bpm / 2) / bpm) as u32;
+            data.extend(vlq(delay));
+            data.extend([0xff, 0x51, 3]);
+            data.extend(&micros.to_be_bytes()[1..]);
+            delay = 0;
+            last_tempo = Some(tempo);
+        }
+        if is_song {
+            data.extend(vlq(delay));
+            data.extend([0xff, 6, 3, b'P', b'0' + step / 10, b'0' + step % 10]);
+            delay = 0;
+        }
+        let mut pos = 0;
+        let mut hits = &p.hits[..];
+        while let Some(hit) = hits.first() {
+            if hit.clock < pos || hit.clock >= p.clocks {
+                return Err("Invalid HR-16 timing");
+            }
+            delay += hit.clock - pos;
+            let count = hits.iter().take_while(|h| h.clock == hit.clock).count();
+            let (group, next) = hits.split_at(count);
+            for h in group {
+                let note = *memory
+                    .triggers
+                    .get(h.pad as usize)
+                    .ok_or("Invalid HR-16 pad")?;
+                if note > 127 || h.dynamic > 7 {
+                    return Err("Invalid HR-16 hit");
+                }
+                data.extend(vlq(delay));
+                data.extend([0x90 | channel, note, h.dynamic * 16 + 15]);
+                delay = 0;
+            }
+            delay = 1;
+            for h in group {
+                data.extend(vlq(delay));
+                data.extend([0x80 | channel, memory.triggers[h.pad as usize], 0]);
+                delay = 0;
+            }
+            pos = hit.clock + 1;
+            hits = next;
+        }
+        delay += p.clocks - pos;
+    }
+    if !has_pattern {
+        return Err("HR-16 song is empty");
+    }
+    data.extend(vlq(delay));
+    data.extend([0xff, 0x2f, 0]);
+    Ok(build_smf_file_with_format(
+        0,
+        96,
+        &[wrap_track_chunk(&data)],
+    ))
+}
+
 /// Wrap track data in an MTrk chunk.
 fn wrap_track_chunk(data: &[u8]) -> Vec<u8> {
     let mut chunk = Vec::with_capacity(8 + data.len());

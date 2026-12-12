@@ -419,6 +419,14 @@ impl SonDocument {
             .unwrap_or_default()
     }
 
+    /// One HR-16 pattern or song, using the original trigger assignments.
+    #[wasm_bindgen(js_name = exportHr16Midi)]
+    pub fn export_hr16_midi(&mut self, index: usize, slot: u16, song: bool, number: u8) -> Result<Vec<u8>, JsError> {
+        let bank = self.song().hr16.as_ref().and_then(|s| s.banks.get(index))
+            .filter(|b| b.slot == slot).ok_or_else(|| JsError::new("HR-16 bank unavailable"))?;
+        midi_export::export_hr16_midi(&bank.memory, song, number).map_err(JsError::new)
+    }
+
     /// Standard MIDI File of one track as it plays in its pattern. Empty
     /// when the track plays nothing.
     #[wasm_bindgen(js_name = exportTrackMidi)]

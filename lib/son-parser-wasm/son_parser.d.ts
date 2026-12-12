@@ -157,6 +157,10 @@ export class SonDocument {
      */
     eventSnapshot(pattern: number, track: number): any;
     /**
+     * One HR-16 pattern or song, using the original trigger assignments.
+     */
+    exportHr16Midi(index: number, slot: number, song: boolean, number: number): Uint8Array;
+    /**
      * Export with General MIDI routing, mixer defaults and pinned source
      * programs. This leaves both the source file and cached song unchanged.
      */
@@ -944,6 +948,7 @@ export interface InitOutput {
     readonly sondocument_editUniversalMap: (a: number, b: number, c: number) => [number, number, number];
     readonly sondocument_eventList: (a: number, b: number, c: number) => [number, number, number];
     readonly sondocument_eventSnapshot: (a: number, b: number, c: number) => [number, number, number];
+    readonly sondocument_exportHr16Midi: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
     readonly sondocument_exportMappedMidi: (a: number, b: number, c: number, d: any, e: number, f: number) => [number, number, number, number];
     readonly sondocument_exportMidi: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => [number, number];
     readonly sondocument_exportPatternMidi321: (a: number, b: number) => [number, number, number, number];

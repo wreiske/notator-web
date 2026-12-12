@@ -27,6 +27,7 @@ import { SearchableSelect } from "@/components/ui/SearchableSelect";
 
 interface ChannelMapEditorProps {
   song: SongData;
+  exportHr16?: import("./Hr16BankPanel").Hr16Export;
   current: ChannelMap | null;
   review?: { plan: OpeningMap; mode: OpenMapMode };
   startWithSuggestions: boolean;
@@ -44,6 +45,7 @@ const instrumentOptions = GM_INSTRUMENTS.map((label, index) => ({
 
 export function ChannelMapEditor({
   song,
+  exportHr16,
   current,
   review,
   startWithSuggestions,
@@ -258,7 +260,7 @@ export function ChannelMapEditor({
           </span>
         </label>
       )}
-      <DeviceSetupPanel setup={setup} />
+      <DeviceSetupPanel setup={setup} exportHr16={exportHr16} />
       <div role="group" aria-label="MIDI channel assignments">
         <div className="map-grid map-heading" aria-hidden="true">
           <span>CH</span>

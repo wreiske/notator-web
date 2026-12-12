@@ -8,7 +8,6 @@ const PROGRAM: usize = 143;
 const COMBI: usize = 124;
 const GLOBAL: usize = 861;
 const SEQ: usize = 1522;
-const MAX_BYTES: usize = 2 * 1024 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "wasm", derive(Serialize), serde(rename_all = "camelCase"))]
@@ -277,143 +276,30 @@ pub fn decode(packet: &[u8]) -> Result<Memory, &'static str> {
     Ok(bank)
 }
 
-#[derive(Clone, Debug)]
-#[cfg_attr(feature = "wasm", derive(Serialize), serde(rename_all = "camelCase"))]
-pub struct Bank {
-    pub slot: u16,
-    pub port: u8,
-    pub memory: Memory,
-}
+pub use crate::device::{Change, Marker};
+pub type Setup = crate::device::Setup<Memory>;
+pub type Bank = crate::device::Bank<Memory>;
 
-#[derive(Clone, Debug)]
-#[cfg_attr(
-    feature = "wasm",
-    derive(Serialize),
-    serde(tag = "kind", rename_all = "camelCase")
-)]
-pub enum Change {
-    Load { index: usize },
-    Mode { channel: u8, mode: u8 },
-    Program { channel: u8, program: u8 },
-}
-
-#[derive(Clone, Debug)]
-#[cfg_attr(feature = "wasm", derive(Serialize), serde(rename_all = "camelCase"))]
-pub struct Marker {
-    pub file_tick: u32,
-    pub port: u8,
-    pub slot: u16,
-    pub change: Change,
-}
-
-#[derive(Clone, Debug, Default)]
-#[cfg_attr(feature = "wasm", derive(Serialize), serde(rename_all = "camelCase"))]
-pub struct Setup {
-    pub banks: Vec<Bank>,
-    pub timeline: Vec<Marker>,
-    pub warnings: Vec<&'static str>,
-}
-
-fn is_m1(ev: &TrackEvent) -> bool {
-    matches!(ev,TrackEvent::SysEx(p) if matches!(p.data.as_slice(),[0xf0,0x42,0x30..=0x3f,0x19,..]))
-}
-
-/// Preserve the difference between stored memory and music actually
-/// selected by an enabled track. Include Program Changes from RMG templates.
 pub fn inspect(song: &SongData) -> Option<Setup> {
-    let tracks = || {
-        song.patterns
-            .iter()
-            .filter(|p| p.index != 0)
-            .flat_map(|p| &p.tracks)
-    };
-    if !tracks().any(|t| t.lead_in.iter().chain(&t.played).any(is_m1)) {
-        return None;
-    }
-    let mut result = Setup::default();
-    let mut indices = std::collections::HashMap::new();
-    let mut size = 0;
-    let mut count = 0;
-    for track in tracks() {
-        let port = track.params.port;
-        let slot = track.slot;
-        let mut events = Vec::new();
-        let mut channels = track.lead_in_channels.iter().chain(&track.played_channels);
-        for (ev, tick) in track
-            .lead_in
-            .iter()
-            .chain(&track.played)
-            .zip(track.playback_file_ticks())
-        {
-            let ch = channels.next().copied().unwrap_or(track.channel);
-            let change = match ev {
-                TrackEvent::ProgramChange(p) => Change::Program {
-                    channel: ch,
-                    program: p.program,
-                },
-                TrackEvent::Hardware(HardwareEvent {
-                    message: HardwareMessage::Rmg { bytes },
-                    ..
-                }) => {
-                    let [status @ 0xc0..=0xcf, prog @ 0..=127] = bytes.as_slice() else {
-                        continue;
-                    };
-                    Change::Program {
-                        channel: status & 15,
-                        program: *prog,
-                    }
-                }
-                TrackEvent::SysEx(p) if is_m1(ev) => {
-                    size += p.data.len();
-                    if size > MAX_BYTES || result.banks.len() >= 32 {
-                        result
-                            .warnings
-                            .push("Korg M1 bank inspection limit reached");
-                        return Some(result);
-                    }
-                    match p.data.as_slice() {
-                        [_, _, unit, _, 0x4e, mode, _, 0xf7] if mode & 16 == 0 => Change::Mode {
-                            channel: unit & 15,
-                            mode: mode & 7,
-                        },
-                        [_, _, _, _, 0x40 | 0x49 | 0x4c | 0x4d | 0x50 | 0x51, ..] => {
-                            match decode(&p.data) {
-                                Ok(memory) => {
-                                    let index = result.banks.len();
-                                    result.banks.push(Bank { slot, port, memory });
-                                    Change::Load { index }
-                                }
-                                Err(reason) => {
-                                    if !result.warnings.contains(&reason) {
-                                        result.warnings.push(reason);
-                                    }
-                                    continue;
-                                }
-                            }
-                        }
-                        _ => continue,
-                    }
-                }
-                _ => continue,
-            };
-            count += 1;
-            if count > 4096 {
-                result
-                    .warnings
-                    .push("Korg M1 event inspection limit reached");
-                return Some(result);
+    use crate::device::{inspect, Packet};
+    inspect(
+        song,
+        |bytes| matches!(bytes, [0xf0, 0x42, 0x30..=0x3f, 0x19, ..]),
+        |bytes| match bytes {
+            [_, _, unit, _, 0x4e, mode, _, 0xf7] if mode & 16 == 0 => {
+                Ok(Packet::Change(Change::Mode {
+                    channel: unit & 15,
+                    mode: mode & 7,
+                }))
             }
-            events.push((tick, change));
-        }
-        if !events.is_empty() {
-            indices.insert(slot, events);
-        }
-    }
-    let complete = crate::play::setup_timeline(song, &indices, &mut result.timeline);
-    if !complete {
-        result
-            .warnings
-            .push("Looped or long setup. Check the M1 selection manually.");
-    }
-    Some(result)
+            [_, _, _, _, 0x40 | 0x49 | 0x4c | 0x4d | 0x50 | 0x51, ..] => {
+                decode(bytes).map(Packet::Memory)
+            }
+            _ => Ok(Packet::Ignore),
+        },
+        2 * 1024 * 1024,
+        "Korg M1 bank inspection limit reached",
+        "Korg M1 event inspection limit reached",
+        "Looped or long setup. Check the M1 selection manually.",
+    )
 }

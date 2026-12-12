@@ -56,7 +56,10 @@ const hrPads: [string, number?][] = [
 ];
 
 export function hrTriggers(memory: number[]): DrumTrigger[] {
-  const keys = memory.slice(0xcc, 0xdc);
+  return hrPadKeys(memory.slice(0xcc, 0xdc));
+}
+
+export function hrPadKeys(keys: number[]): DrumTrigger[] {
   return hrPads.map(([label, gm], i) => {
     const note = keys[i];
     // Pads may share a trigger. Do not pick a winner in that case.

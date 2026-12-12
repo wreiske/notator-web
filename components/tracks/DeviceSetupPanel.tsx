@@ -1,3 +1,4 @@
+import { Hr16BankPanel, type Hr16Export } from "./Hr16BankPanel";
 import { M1BankPanel } from "./M1BankPanel";
 import type { RoutedProfile } from "@/lib/midi/device-profile";
 import type { DeviceSetup } from "@/lib/midi/device-setup";
@@ -82,7 +83,7 @@ function DeviceSettings({ profile }: { profile: RoutedProfile }) {
   );
 }
 
-export function DeviceSetupPanel({ setup }: { setup: DeviceSetup }) {
+export function DeviceSetupPanel({ setup, exportHr16 }: { setup: DeviceSetup; exportHr16?: Hr16Export }) {
   const { devices, channels, sysexCount, programCount, warnings } = setup;
   if (!sysexCount && !programCount && !warnings.length) return null;
   return (
@@ -165,6 +166,9 @@ export function DeviceSetupPanel({ setup }: { setup: DeviceSetup }) {
             </div>
           ))}
         </div>
+        {setup.hr16?.map((library) => (
+          <Hr16BankPanel key={library.index} library={library} exportMidi={exportHr16} />
+        ))}
         {setup.m1?.map((library, i) => (
           <M1BankPanel key={i} library={library} />
         ))}

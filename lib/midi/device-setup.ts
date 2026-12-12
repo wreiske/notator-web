@@ -1,4 +1,5 @@
 import type { SongData, SysExEvent, TrackEvent } from "@/lib/son-parser/types";
+import { hrLibraries, hrSlot, type Hr16Library } from "./hr16";
 import { M1, m1Libraries, type M1Library } from "./korg-m1";
 import { universalVolume, type RoutedProfile } from "./device-profile";
 import { decodeDumps, GS, HR16, K1, k1Slot, U20, type DevicePart } from "./device-dumps";
@@ -30,6 +31,7 @@ export type DeviceChannel = {
 
 export type DeviceSetup = {
   m1?: M1Library[];
+  hr16?: Hr16Library[];
   channels: DeviceChannel[];
   devices: DeviceEvidence[];
   warnings: string[];
@@ -204,6 +206,18 @@ export function analyzeDeviceSetup(song: SongData): DeviceSetup {
       }
     }
   }
+  const hr16 = hrLibraries(song.hr16);
+  for (const message of song.hr16?.warnings ?? []) warn(message);
+  for (const lib of hr16) {
+    const ch = channels[lib.memory.channel - 1];
+    if (!ch?.profile || !lib.kit || lib.selected === undefined ||
+        ch.profile.name !== HR16 || lib.port !== ch.profile.port ||
+        !lib.kit.every((pad, i) => ch.profile?.triggers?.[i]?.note === pad.note)) continue;
+    const name = "HR-16 pattern " + hrSlot(lib.selected);
+    ch.profile = { ...ch.profile, kit: name, triggers: lib.kit };
+    ch.patchName = name;
+    add(ch.evidence, name + " · " + (lib.inferred ? "Program change" : "SysEx selection"), 8);
+  }
   const m1 = m1Libraries(song.korgM1);
   for (const message of song.korgM1?.warnings ?? []) warn(message);
   const korg = devices.get(M1);
@@ -230,5 +244,5 @@ export function analyzeDeviceSetup(song: SongData): DeviceSetup {
   for (const device of list) device.channels.sort((a, b) => a - b);
   list.sort((a, b) => (a.channels[0] ?? 16) - (b.channels[0] ?? 16));
   return { channels, devices: list, sysexCount, masterVolumes, programCount, warnings,
-    ...(m1.length ? { m1 } : {}) };
+    ...(hr16.length ? { hr16 } : {}), ...(m1.length ? { m1 } : {}) };
 }

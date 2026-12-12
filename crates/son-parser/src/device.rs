@@ -1,0 +1,153 @@
+//! Shared, read-only bank inspection. Selections use the Rust transport's
+//! effective port, channel, loop, row offset and mute rules.
+use crate::types::*;
+#[cfg(feature = "wasm")]
+use serde::Serialize;
+
+#[derive(Clone, Debug)]
+#[cfg_attr(feature = "wasm", derive(Serialize), serde(rename_all = "camelCase"))]
+pub struct Bank<T> {
+    pub slot: u16,
+    pub port: u8,
+    pub memory: T,
+}
+
+#[derive(Clone, Debug)]
+#[cfg_attr(
+    feature = "wasm",
+    derive(Serialize),
+    serde(tag = "kind", rename_all = "camelCase")
+)]
+pub enum Change {
+    Load { index: usize },
+    Mode { channel: u8, mode: u8 },
+    Select { song: bool, number: u8 },
+    Program { channel: u8, program: u8 },
+}
+
+#[derive(Clone, Debug)]
+#[cfg_attr(feature = "wasm", derive(Serialize), serde(rename_all = "camelCase"))]
+pub struct Marker {
+    pub file_tick: u32,
+    pub port: u8,
+    pub slot: u16,
+    pub change: Change,
+}
+
+#[derive(Clone, Debug)]
+#[cfg_attr(feature = "wasm", derive(Serialize), serde(rename_all = "camelCase"))]
+pub struct Setup<T> {
+    pub banks: Vec<Bank<T>>,
+    pub timeline: Vec<Marker>,
+    pub warnings: Vec<&'static str>,
+}
+
+pub(crate) enum Packet<T> {
+    Memory(T),
+    Change(Change),
+    Ignore,
+}
+
+/// Preserve the difference between stored memory and music actually
+/// selected by an enabled track. Include Program Changes from RMG templates.
+pub(crate) fn inspect<T>(
+    song: &SongData,
+    matches: impl Fn(&[u8]) -> bool,
+    decode: impl Fn(&[u8]) -> Result<Packet<T>, &'static str>,
+    max_bytes: usize,
+    bank_limit: &'static str,
+    event_limit: &'static str,
+    timeline_limit: &'static str,
+) -> Option<Setup<T>> {
+    let accepts = |ev: &TrackEvent| matches!(ev,TrackEvent::SysEx(p) if matches(&p.data));
+    let tracks = || {
+        song.patterns
+            .iter()
+            .filter(|p| p.index != 0)
+            .flat_map(|p| &p.tracks)
+    };
+    if !tracks().any(|t| t.lead_in.iter().chain(&t.played).any(accepts)) {
+        return None;
+    }
+    let mut result = Setup {
+        banks: vec![],
+        timeline: vec![],
+        warnings: vec![],
+    };
+    let mut seen = std::collections::HashSet::new();
+    let mut indices = std::collections::HashMap::new();
+    let mut size = 0;
+    let mut count = 0;
+    for track in tracks() {
+        if !seen.insert(track.slot) {
+            continue;
+        }
+        let port = track.params.port;
+        let slot = track.slot;
+        let mut events = Vec::new();
+        let mut channels = track.lead_in_channels.iter().chain(&track.played_channels);
+        for (ev, tick) in track
+            .lead_in
+            .iter()
+            .chain(&track.played)
+            .zip(track.playback_file_ticks())
+        {
+            let ch = channels.next().copied().unwrap_or(track.channel);
+            let change = match ev {
+                TrackEvent::ProgramChange(p) => Change::Program {
+                    channel: ch,
+                    program: p.program,
+                },
+                TrackEvent::Hardware(HardwareEvent {
+                    message: HardwareMessage::Rmg { bytes },
+                    ..
+                }) => {
+                    let [status @ 0xc0..=0xcf, prog @ 0..=127] = bytes.as_slice() else {
+                        continue;
+                    };
+                    Change::Program {
+                        channel: status & 15,
+                        program: *prog,
+                    }
+                }
+                TrackEvent::SysEx(p) if accepts(ev) => {
+                    size += p.data.len();
+                    if size > max_bytes || result.banks.len() >= 32 {
+                        result.warnings.push(bank_limit);
+                        return Some(result);
+                    }
+                    match decode(&p.data) {
+                        Ok(Packet::Memory(memory)) => {
+                            let index = result.banks.len();
+                            result.banks.push(Bank { slot, port, memory });
+                            Change::Load { index }
+                        }
+                        Ok(Packet::Change(change)) => change,
+                        Ok(Packet::Ignore) => continue,
+                        Err(reason) => {
+                            if !result.warnings.contains(&reason) {
+                                result.warnings.push(reason);
+                            }
+                            continue;
+                        }
+                    }
+                }
+                _ => continue,
+            };
+            count += 1;
+            if count > 4096 {
+                result.warnings.push(event_limit);
+                return Some(result);
+            }
+            events.push((tick, change));
+        }
+        if !events.is_empty() {
+            indices.insert(slot, events);
+        }
+    }
+    let complete = crate::play::setup_timeline(song, &indices, &mut result.timeline);
+    if !complete {
+        result.warnings.push(timeline_limit);
+    }
+    Some(result)
+}

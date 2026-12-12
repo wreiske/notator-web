@@ -69,7 +69,8 @@ function alesis(data: Bytes, warn: Warn): Dump {
   const dump: Dump = { name: HR16, detail: "HR-16 SysEx", parts: [] };
   if (data[5] !== 0) return dump;
   // Packed MSB first, eight 7-bit MIDI bytes for each seven memory bytes.
-  // Only read the prefix through the last MIDI trigger, never follow pointers.
+  // Even a prefix may contain valid trigger settings. Rust validates and
+  // follows the directory separately for complete banks.
   const memory: number[] = [];
   let bits = 0, word = 0;
   for (let i = 6; i < data.length - 1 && memory.length < 0xdc; i++) {

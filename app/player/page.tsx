@@ -3876,6 +3876,11 @@ function PlayerContent() {
       ) : channelMapDialog && (
         <ChannelMapEditor
           song={song}
+          exportHr16={(index, slot, sequence, number) => {
+            const doc = docRef.current;
+            if (!doc) throw new Error("Reopen the song before exporting a kit.");
+            return doc.exportHr16Midi(index, slot, sequence, number);
+          }}
           current={channelMap}
           review={typeof channelMapDialog === "object" ? channelMapDialog : undefined}
           startWithSuggestions={channelMapDialog === "auto"}

@@ -651,6 +651,7 @@ pub fn build_song_data(img: &SonImage) -> SongData {
     let mut song = SongData {
         human_touch_sync: crate::tempo::read_tempo_interpreter(img).is_some_and(|c|c.human_touch_sync),
         reference: crate::timecode::Reference::read(img),
+        hr16: None,
         korg_m1: None,
         tracks,
         patterns,
@@ -697,6 +698,7 @@ pub fn build_song_data(img: &SonImage) -> SongData {
         warnings,
     };
     song.tempo_map = crate::play::tempo_map(&song);
+    song.hr16 = crate::hr16::inspect(&song);
     song.korg_m1 = crate::korg_m1::inspect(&song);
     song
 }
