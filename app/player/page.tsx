@@ -67,6 +67,7 @@ import {
   type PromptRequest,
 } from "@/components/ui/PromptConfirmDialog";
 import {
+  livePlaybackSource,
   newSonDocument,
   openSonDocument,
   type SonDocument,
@@ -664,13 +665,7 @@ function PlayerContent() {
       setCountInBeatsRemaining(0);
 
       if (engineRef.current) {
-        // A collaborator can replace the Rust document while playback continues.
-        // Resolve the current instance at each row instead of retaining a closed one.
-        engineRef.current.loadSong(data, {
-          rowTracks: row => docRef.current?.rowTracks(row) ?? [],
-          patternTracks: pattern => docRef.current?.patternTracks(pattern) ?? [],
-          patternTempoMap: pattern => docRef.current?.patternTempoMap(pattern) ?? [],
-        });
+        engineRef.current.loadSong(data, livePlaybackSource(() => docRef.current));
         engineRef.current.setTempo(data.tempo);
         engineRef.current.setLoop(fileLoop);
         engineRef.current.setClickEnabled(!!t?.playClick);

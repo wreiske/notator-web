@@ -607,6 +607,17 @@ function playTracks(tracks: PlayTrack[], scale: number): PlayTrack[] {
   return tracks;
 }
 
+/** Resolve the live document at call time. A collaborator can publish a
+ * replacement while a previous row is playing. Never retain a freed handle. */
+export function livePlaybackSource(current: () => SonDocument | null): Required<PlaySource> {
+  return {
+    mixerBytes: (event, muted, level) => current()?.mixerBytes?.(event, muted, level) ?? null,
+    rowTracks: row => current()?.rowTracks(row) ?? [],
+    patternTracks: pattern => current()?.patternTracks(pattern) ?? [],
+    patternTempoMap: pattern => current()?.patternTempoMap(pattern) ?? [],
+  };
+}
+
 function wrapDoc(doc: InstanceType<WasmModule["SonDocument"]>, mod: WasmModule): SonDocument {
   let scale = 1;
   return {

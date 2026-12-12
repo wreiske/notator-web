@@ -363,3 +363,22 @@ if (
     assert.ok(diff.maxVsMidiClock < 6);
   });
 }
+
+test("the player reads mixer and track data from the latest document after replacement",()=>{
+  const {livePlaybackSource}=require("../lib/son-parser/wasm-adapter.ts");
+  const fake=value=>({
+    rowTracks:()=>[value],patternTracks:()=>[value],patternTempoMap:()=>[value],
+    mixerBytes:(event,muted,level)=>[value,Number(muted),level],
+  });
+  let doc=fake(1);
+  const source=livePlaybackSource(()=>doc);
+  assert.deepEqual(source.mixerBytes({},true,66),[1,1,66]);
+  doc=fake(2);
+  assert.deepEqual(source.mixerBytes({},false,36),[2,0,36]);
+  assert.deepEqual(source.rowTracks(0),[2]);
+  assert.deepEqual(source.patternTracks(1),[2]);
+  assert.deepEqual(source.patternTempoMap(1),[2]);
+  doc=null;
+  assert.equal(source.mixerBytes({},true,15),null);
+  assert.deepEqual(source.rowTracks(0),[]);
+});
