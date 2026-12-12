@@ -62,3 +62,35 @@ For comparison, the local reference set covered 105 combinations of density and 
 The FTN score routines at 10510, 22F4C–23090, 23096–230EE and 288C4–28938 separate Interpretation, REST correction and voice rest visibility. A release before the next beat can be interpreted at the subdivision implied by the onset or at the beat itself. For longer notes the original prefers the earlier beat in a tie. REST compares the remaining gap with two binary or three triplet subdivisions.
 
 In the 1/64 straight grid probes, consecutive binary duration components print as augmentation dots. A half note held for 756 ticks can show five dots. Moving that same end relative to the next attack can change the result under REST or Interpretation. Drawing several tied heads retains one source note and one performed duration. See the [duration comparison](../../tools/oracle/321.md#duration-and-rest-comparison) for the measured scope.
+
+## Editing a part and the full score
+
+The score editor opens in **Written**. It reads the stored notes and signs at their native ticks, including material beyond a track loop. It retains staff transpose. Track transpose, arrange transpose, note filters, delay and loop repetition belong to **Playback**. The lower player score continues to show the performance. A note added in Written keeps the entered pitch and tick, while in Playback a click on a repetition edits the source.
+
+Press **U** for the full score or one part, and **P** for pages or continuous scrolling. Choose the saved IMG printer in the paper menu to see its actual page width, height and staff sizes. A4 and Letter keep room for a heading, names and captions. The range choice controls whether the score uses the stored print limits.
+
+On a page, select a line on the sheet or in the line menu. The minus and plus buttons move a bar to or from the next line. **L** switches between local changes to adjacent lines and reflowing all later lines. **F** stores the visible page's breaks. Release line and Release page remove displayed overrides for the current view. The undo button swaps the last track edit with the original undo slot.
+
+* Format Part (P_USER 84) and Format Score (85) are independent. The full score reads the first displayed part. The byte for the number of bars applies only at the exact file tick where the system starts. A mark inside a line has no effect on that line.
+* On insertion, format records follow the notes at the same tick and precede the other user symbols. A change to an existing record retains its position. No delay or repetition applies to an override.
+* The print driver takes each gap in sixths of a staff space, truncating to whole dots before summing. The default gap after the last staff is 50 units at the normal size. Two default 180 dpi staves take 332 dots per system. A 995-dot sheet holds two, a 996-dot sheet holds three.
+
+### Staff controls
+
+With automatic clefs and Select active, drag the clef up or down. A normal drag moves the staves below it too. Right-drag or Alt-drag transfers space between adjacent staves. Click immediately left of a part for a brace, right-click there for a bracket, or click a barline to connect it to the part above. Shift applies the grouping to the full score. The **Staff** controls offer the same switches without fine pointer movements. Use **Layout / Staff** to enter the distances numerically.
+
+| Setting | Control | Track header |
+| --- | --- | --- |
+| Distance above a part | Upper clef | +0x21 |
+| Distance in a split staff | Lower clef | +0x22 |
+| Miniature | M, Shift-M for all visible parts | +0x25 low two bits select the printer size |
+| Square bracket | Right-click left of part | +0x25 bit 2 |
+| Vocal, with manual beaming available | V | +0x25 bit 3 |
+| Round brace | Click left of part | +0x25 bit 4 |
+| Exclude from full score | Hide in full score | +0x25 bit 5 |
+| Blank staff with signs and captions | Empty | +0x25 bit 6 |
+| Joined barlines | Click barline | +0x25 bit 7 |
+| Interpretation | I | +0x26 bit 4 |
+| Rest correction | R | +0x26 bit 5, inverted |
+
+For the original controls, see the [Notator SL manual](https://storage.atari-source.org/atari/mirrors/atari-midi/C-Lab_Notator-SL-v3-Manual.pdf), chapter 11 on score display, particularly the sections on staff distances, vocal mode, groups and miniature staves. The bytes above were measured by editing synthetic scores in 3.21. Layout changes on a ghost use its own header. Multi-part changes have a grouped undo in the current document session. The saved .SON retains the lead part in the single Notator undo slot.

@@ -24,6 +24,7 @@ export type ScoreOutput = Pick<
   | "trackMetaBySlot"
   | "printLayout"
   | "paper"
+  | "imagePage"
   | "songTitle"
   | "theme"
 >;
@@ -33,7 +34,7 @@ const ns = "http://www.w3.org/2000/svg";
 /** Build fresh, static artwork. No cursor, selection, play position, scroll
  * offset or app chrome can leak into the print job. Titles and lyrics are
  * always text nodes, including when supplied by a shared song. */
-function renderScore(props: ScoreOutput & Pick<ScoreViewProps, 'imagePage'>, paged: boolean) {
+function renderScore(props: ScoreOutput, paged: boolean) {
   const host = document.createElement("div");
   const root = createRoot(host);
   try {
@@ -41,6 +42,7 @@ function renderScore(props: ScoreOutput & Pick<ScoreViewProps, 'imagePage'>, pag
       root.render(
         <ScoreView
           {...props}
+          imagePage={paged ? props.imagePage : undefined}
           pageMode={paged}
           output
           currentTick={0}
@@ -83,7 +85,7 @@ export function downloadScore(
   const art = renderScore(props, paged);
   let svg = art[0];
   if (art.length > 1) {
-    const { width, height } = PAPER[props.paper ?? "a4"];
+    const { width, height } = props.imagePage ?? PAPER[props.paper ?? "a4"];
     svg = document.createElementNS(ns, "svg");
     svg.setAttribute("width", String(width));
     svg.setAttribute("height", String(height * art.length));

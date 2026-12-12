@@ -95,6 +95,7 @@ import type {
   Track,
   TrackParams,
   TrackScoreMetadata,
+  StaffChange,
 } from "@/lib/son-parser/types";
 import type { ClockState } from "@/lib/playback/midi-clock";
 import {
@@ -1281,6 +1282,12 @@ function PlayerContent() {
     }
     showNotice(index == null ? "Stepped back one recording layer." : `Removed layer ${index + 1} from the take.`);
   }, [showNotice]);
+
+  const handleStaffChange = useCallback((changes: StaffChange[]) => {
+    const doc = docRef.current;
+    if (!doc) throw Error("This score is closed.");
+    if (doc.applyStaffChanges(changes)) refreshFromDocument(activePatternRef.current);
+  },[refreshFromDocument]);
 
   const handleUndoTrack = useCallback(() => {
     if (engineRef.current?.isRecordingActive()) {
@@ -3629,10 +3636,10 @@ function PlayerContent() {
           onCont={handleCont}
           onStop={handleStop}
           onAuditionNote={handlePreviewNote}
-          onInsertNote={(trackSlot, newNote) => {
+          onInsertNote={(trackSlot, newNote, written) => {
             const tgt = resolveTrackTarget(activePatternIndex, trackSlot);
             editDocument((doc) => {
-              if (!doc.insertScoreNote(tgt.pattern, tgt.track, newNote, activeArrangeTranspose)) {
+              if (!doc.insertScoreNote(tgt.pattern, tgt.track, newNote, activeArrangeTranspose, written)) {
                 throw new Error("Could not insert a note at this position.");
               }
             });
@@ -3645,10 +3652,18 @@ function PlayerContent() {
               }
             });
           }}
-          onInsertSymbol={(trackSlot, sym) => {
+          onStaffChange={handleStaffChange}
+          onUndoStaff={handleUndoTrack}
+          onFormat={(trackSlot, revision, edit) => {
+            const tgt = resolveTrackTarget(activePatternIndex, trackSlot);
+            const doc = docRef.current;
+            if (!doc) throw Error("This score is closed.");
+            if (doc.applyScoreFormat(tgt.pattern, tgt.track, revision, edit)) refreshFromDocument(activePatternRef.current);
+          }}
+          onInsertSymbol={(trackSlot, sym, written) => {
             const tgt = resolveTrackTarget(activePatternIndex, trackSlot);
             const doc=docRef.current;
-            if (!doc || doc.placeScoreSymbol(tgt.pattern,tgt.track,sym)<0) return false;
+            if (!doc || doc.placeScoreSymbol(tgt.pattern,tgt.track,sym,written)<0) return false;
             refreshFromDocument(activePatternRef.current);
             return true;
           }}
@@ -4085,7 +4100,7 @@ function PlayerContent() {
             if (scorePrintRef.current) return scorePrintRef.current(layout,graphics);
             const tr = displayTracks[selectedTrackIndex];
             if (!tr) throw new Error("Select a track before printing.");
-            printScore({tracks:[tr],options:{staffMode:"auto",displayQuantize:0,keyFifths:null,
+            printScore({tracks:[tr],options:{staffMode:"auto",displayQuantize:0,keyFifths:null,written:true,
               fileTickScale:song.fileTickScale,arrangeTranspose:activeArrangeTranspose,graphics,typography:scoreTypography},
               signatures:song.signatures, ticksPerMeasure:song.ticksPerMeasure, totalTicks:scoreTotalTicks,
               trackMetaBySlot, printLayout:layout, songTitle:songName});

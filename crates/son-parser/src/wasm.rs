@@ -189,6 +189,7 @@ pub struct SonDocument {
     ltc: ltc::Reader,
     triggers: tempo::AudioTriggers,
     transforms: crate::transform::TransformSession,
+    staves: crate::score_staff::Session,
 }
 
 #[wasm_bindgen(js_name = formatTimecode)]
@@ -285,6 +286,7 @@ impl SonDocument {
             ltc: ltc::Reader::default(),
             triggers: tempo::AudioTriggers::default(),
             transforms: Default::default(),
+            staves: Default::default(),
         })
     }
 
@@ -304,6 +306,7 @@ impl SonDocument {
             ltc: ltc::Reader::default(),
             triggers: tempo::AudioTriggers::default(),
             transforms: Default::default(),
+            staves: Default::default(),
         }
     }
 
@@ -779,12 +782,39 @@ impl SonDocument {
         edit::change_meter(&mut self.image, tick, numerator, denominator)
     }
 
+    /// Apply a single gesture, including Shift-M and two-part spacing.
+    #[wasm_bindgen(js_name = applyStaffChanges)]
+    pub fn apply_staff_changes(&mut self, changes:JsValue) -> Result<bool,JsError> {
+        if self.rec_session.is_some() { return Err(err("Finish recording before moving staves.")); }
+        let edits: Vec<crate::score_staff::Change>=from_js(changes)?;
+        let changed=self.staves.apply(&mut self.image,&edits).map_err(err)?;
+        if changed {self.song=None;}
+        Ok(changed)
+    }
+
+    /// Update a page's independent part or full-score line lengths (P_USER 84/85).
+    #[wasm_bindgen(js_name = applyScoreFormat)]
+    pub fn apply_score_format(&mut self, pattern: u16, track: u16, revision: &str, edit: JsValue) -> Result<bool, JsError> {
+        let slot = self.slot(pattern, track)?;
+        if self.rec_session.is_some() { return Err(err("Finish recording before formatting the page.")); }
+        let cmd = from_js(edit)?;
+        if matches!(cmd, crate::score_format::Edit::Undo)
+            && crate::roll::source(&self.image,slot).is_some_and(|(_,_,r)|r==revision)
+            && self.staves.swap(&mut self.image,Some(slot)).is_some() {
+            self.song=None;
+            return Ok(true);
+        }
+        let changed = crate::score_format::apply(&mut self.image, slot, revision, cmd).map_err(err)?;
+        if changed { self.song = None; }
+        Ok(changed)
+    }
+
     /// Place a symbol at the displayed position of a score, including loops.
     #[wasm_bindgen(js_name = placeScoreSymbol)]
-    pub fn place_score_symbol(&mut self, pattern: u16, track: u16, symbol: JsValue) -> Result<i32, JsError> {
+    pub fn place_score_symbol(&mut self, pattern: u16, track: u16, symbol: JsValue, written: Option<bool>) -> Result<i32, JsError> {
         let slot = self.slot(pattern, track)?;
         let s: crate::score::NewSymbol = from_js(symbol)?;
-        let result = crate::score::place_symbol(&mut self.image, slot, &s);
+        let result = crate::score::place_notation_symbol(&mut self.image, slot, &s, written.unwrap_or(false));
         if result.is_some() {
             self.song = None;
         }
@@ -1085,7 +1115,7 @@ impl SonDocument {
     #[wasm_bindgen(js_name = undoTrack)]
     pub fn undo_track(&mut self) -> i32 {
         self.song = None;
-        crate::functions::undo_track(&mut self.image).map_or(-1, |s| s as i32)
+        self.staves.swap(&mut self.image,None).or_else(||crate::functions::undo_track(&mut self.image)).map_or(-1,i32::from)
     }
 
     /// Multi-Track Transform (`C:0x3284a`): apply stored transform set `set_index`
@@ -2980,10 +3010,10 @@ impl SonDocument {
 
     #[wasm_bindgen(js_name = insertScoreNote)]
     pub fn insert_score_note(
-        &mut self, pattern: u16, track: u16, note: JsValue, transpose: i8,
+        &mut self, pattern: u16, track: u16, note: JsValue, transpose: i8, written: Option<bool>,
     ) -> Result<bool, JsError> {
         let slot = self.slot(pattern, track)?;
-        let changed = edit::place_score_note(&mut self.image, slot, from_js(note)?, transpose);
+        let changed = edit::place_notation_note(&mut self.image, slot, from_js(note)?, transpose, written.unwrap_or(false));
         if changed {
             self.song = None;
         }
@@ -3011,6 +3041,9 @@ impl SonDocument {
         #[derive(Serialize)]
         #[serde(rename_all = "camelCase")]
         struct JsTrackScoreMeta {
+            revision: Option<String>,
+            style_revision: Option<String>,
+            can_undo: bool,
             loop_file_ticks: u32,
             repeats: Vec<edit::Symbol>,
             drum_map: Option<JsDrumMap>,
@@ -3020,8 +3053,11 @@ impl SonDocument {
             notes: Vec<JsScoreNoteMeta>,
         }
         let slot = self.slot(pattern, track)?;
+        let source = crate::roll::source(&self.image, slot);
+        let can_undo = self.staves.can_swap(&self.image,slot) || source.as_ref().is_some_and(|(s, _, _)| *s == self.image.param_u16(0x24));
+        let revision = source.map(|(_, _, r)| r);
         let Some(t) = self.image.track(slot) else {
-            return to_js(&JsTrackScoreMeta { drum_map: None, repeats: Vec::new(), staff_style: None, notes: Vec::new(), loop_file_ticks: 0, display_grids: Vec::new(), active_voices: Vec::new() });
+            return to_js(&JsTrackScoreMeta { revision, style_revision: None, can_undo, drum_map: None, repeats: Vec::new(), staff_style: None, notes: Vec::new(), loop_file_ticks: 0, display_grids: Vec::new(), active_voices: Vec::new() });
         };
         let style = score_layout::TrackStaffStyle::from_track(t);
         let display_grids = style.display_grids(&self.image);
@@ -3060,6 +3096,9 @@ impl SonDocument {
             edit::symbols(&self.image, t).into_iter().filter(|s| s.subtype == crate::score::REPEAT).collect()
         }).unwrap_or_default();
         to_js(&JsTrackScoreMeta {
+            style_revision: if ghost==0 || ghost==slot {revision.clone()} else {Some(crate::roll::revision(&self.image,slot,t))},
+            revision,
+            can_undo,
             repeats,
             drum_map: if style.drum_staff {
                 options::DrumMap::from_image(&self.image).as_ref().map(JsDrumMap::from)

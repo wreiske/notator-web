@@ -200,15 +200,19 @@ export function scoreMarks(
   fileScale: number,
   limit: number,
   lower = 0,
+  written = false,
 ): ScoreMark[] {
   const out: ScoreMark[] = [];
   const scale = Math.max(1, fileScale);
-  const loop = Math.max(
+  const loop = written ? 0 : Math.max(
     0,
     meta ? meta.loopFileTicks / scale : track.loopTicks || 0,
   );
-  const delay = (track.params?.delay ?? 0) / scale;
+  const delay = written ? 0 : (track.params?.delay ?? 0) / scale;
   for (const s of track.symbols) {
+    // Page format uses absolute file ticks. A loop or a track delay must
+    // never generate additional overrides or move a line break.
+    if (s.subtype === 84 || s.subtype === 85) continue;
     const start = s.fileTick == null ? s.tick : s.fileTick / scale;
     if (loop && start >= loop) continue;
     const lengthTicks =

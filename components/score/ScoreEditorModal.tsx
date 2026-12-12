@@ -2,11 +2,13 @@
 
 import { StepInputBar, type StepHost } from "@/components/tracks/StepInputBar";
 
-import { useState, useImperativeHandle, useMemo, useEffect, type Ref } from "react";
+import { useState, useCallback, useImperativeHandle, useMemo, useEffect, type Ref } from "react";
 import type {
   EditedNote,
   NewScoreSymbol,
   ScoreSymbolEdit,
+  ScoreFormatEdit,
+  StaffChange,
   GlobalScoreParams,
   MidiMeaning,
   NoteMark,
@@ -27,6 +29,9 @@ import { barAt, parseChord, identifySymbol } from "@/lib/score/symbols";
 import { defaultMark, MarkPalette, SymbolInspector, type SymbolSelection } from "./ScoreSymbolControls";
 import { downloadScore, printScore, type PrintFromLayout, type ScoreOutput } from "./score-output";
 import { ScoreImageDialog } from "./ScoreImageDialog";
+import { StaffControls, type ChangeStaff } from "./StaffControls";
+import { changeStaff } from "@/lib/score/staff-edit";
+import { scoreParts } from "@/lib/score/staff-layout";
 import { scoreRange, type PaperSize } from "@/lib/score/pages";
 import { useTheme } from "@/components/ui/ThemeSwitcher";
 import { AttachedPalette } from "./NoteMarkGlyph";
@@ -59,9 +64,12 @@ interface ScoreEditorModalProps {
   onCont: () => void;
   onStop: () => void;
   onAuditionNote: (pitch: number, velocity: number) => void;
-  onInsertNote: (trackSlot: number, note: EditedNote) => void;
+  onInsertNote: (trackSlot: number, note: EditedNote, written?: boolean) => void;
   onDeleteNote: (trackSlot: number, tick: number, pitch: number, eventIndex?: number) => void;
-  onInsertSymbol: (trackSlot:number, symbol:NewScoreSymbol)=>boolean;
+  onInsertSymbol: (trackSlot:number, symbol:NewScoreSymbol, written?:boolean)=>boolean;
+  onStaffChange?: (changes: StaffChange[])=>void;
+  onUndoStaff?: ()=>void;
+  onFormat?: (trackSlot:number, revision:string, edit:ScoreFormatEdit)=>void;
   onEditSymbol: (trackSlot:number, patch:ScoreSymbolEdit)=>boolean;
   onChangeMeter: (tick:number,n:number,d:number)=>boolean;
   onOpenScoreLayout?: () => void;
@@ -125,6 +133,9 @@ export function ScoreEditorModal({
   onStop,
   onAuditionNote,
   onInsertNote,
+  onFormat,
+  onStaffChange,
+  onUndoStaff,
   onDeleteNote,
   onInsertSymbol,
   onEditSymbol,
@@ -136,6 +147,8 @@ export function ScoreEditorModal({
   onClose,
 }: ScoreEditorModalProps) {
   const [scope, setScope] = useState<"single" | "full">("single");
+  const [music, setMusic] = useState<"written" | "playback">("written");
+  const written = music === "written";
   const [layoutMode, setLayoutMode] = useState<"scroll" | "page">("scroll");
   const [staffMode, setStaffMode] = useState<StaffMode>("auto");
   const [displayQuantize, setDisplayQuantize] = useState<ScoreOptions["displayQuantize"]>(0);
@@ -169,7 +182,10 @@ export function ScoreEditorModal({
   const [promptDraft, setPromptDraft] = useState("");
 
   const { resolvedTheme } = useTheme();
-  const [paper, setPaper] = useState<PaperSize>("a4");
+  const [pageChoice, setPageChoice] = useState<PaperSize|"printer">("printer");
+  const printer = printLayout?.imgPrinter;
+  const imagePage = pageChoice === "printer" ? printer : undefined;
+  const paper = pageChoice === "letter" ? "letter" as const : "a4" as const;
   const [useLimits, setUseLimits] = useState(false);
   const [outputError, setOutputError] = useState("");
   const [imgJob, setImgJob] = useState<{score:ScoreOutput; name:string} | null>(null);
@@ -178,6 +194,16 @@ export function ScoreEditorModal({
   // Close on Escape (unless textPrompt is open)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (!e.defaultPrevented && !e.isComposing && !e.repeat && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey &&
+          !document.querySelector("dialog[open]") && !(e.target instanceof HTMLElement && e.target.closest("input,textarea,select,[contenteditable=true]"))) {
+        if (e.code === "KeyU") {
+          e.preventDefault();
+          setScope(current => current === "single" ? "full" : "single");
+        } else if (e.code === "KeyP") {
+          e.preventDefault();
+          setLayoutMode(current => current === "page" ? "scroll" : "page");
+        }
+      }
       if (e.key === "Escape" && !textPrompt && !selection && !document.querySelector("dialog[open]") && !e.defaultPrevented && !(e.target instanceof HTMLSelectElement)) {
         onClose();
       }
@@ -190,12 +216,23 @@ export function ScoreEditorModal({
   const activeMeta = activeTrack && trackMetaBySlot?.[activeTrack.trackIndex];
   const displayedTracks = useMemo(() => {
     if (scope === "full") {
+      if (written) return scoreParts(tracks, trackMetaBySlot);
       const nonEmpty = tracks.filter((t) => t.events.length > 0 || t.symbols.length > 0);
       return nonEmpty.length > 0 ? nonEmpty : tracks.slice(0, 4);
     }
     return activeTrack ? [activeTrack] : [];
-  }, [scope, tracks, activeTrack]);
+  }, [scope, tracks, activeTrack, written, trackMetaBySlot]);
 
+  const editStaff=useCallback<ChangeStaff>((slot,gesture)=>{
+    if(!trackMetaBySlot||!onStaffChange)return;
+    try{
+      onStaffChange(changeStaff(displayedTracks,trackMetaBySlot,slot,gesture));
+      setEntryError("");
+    }catch(err){
+      setEntryError(err instanceof Error?err.message:"Could not move the staff.");
+    }
+  },[trackMetaBySlot,onStaffChange,displayedTracks]);
+  const activePart=displayedTracks.findIndex(t=>t.trackIndex===activeTrack?.trackIndex);
   const options: ScoreOptions = useMemo(
     () => ({
       staffMode,
@@ -203,10 +240,10 @@ export function ScoreEditorModal({
       keyFifths,
       fileTickScale,
       arrangeTranspose,
-      graphics, typography,
+      graphics, typography, written, fullScore:scope==="full",
       range: layoutMode === "page" && useLimits ? savedRange : undefined,
     }),
-    [staffMode, displayQuantize, keyFifths, fileTickScale, arrangeTranspose, graphics, typography, layoutMode, useLimits, savedRange],
+    [written, scope, staffMode, displayQuantize, keyFifths, fileTickScale, arrangeTranspose, graphics, typography, layoutMode, useLimits, savedRange],
   );
 
   const handlePlaceNote = (tick: number, pitch: number, trackSlot: number, velocity: number, voice?:number) => {
@@ -218,7 +255,7 @@ export function ScoreEditorModal({
       key: pitch,
       velocity,
       voice,
-    });
+    }, written);
   };
 
   const handlePlaceSymbol = (tick:number,slot:number,tool:ScoreTool,lower:boolean,pitch:number) => {
@@ -243,7 +280,7 @@ export function ScoreEditorModal({
         value:mark.subtype===75?pitch:mark.value,
         channel:bar||staffChange?0:channel,
         subtype:mark.subtype+(staffChange&&lower?1:0)};
-      if(!onInsertSymbol(slot,next))setEntryError("Could not place the mark. Check the track, length and text.");
+      if(!onInsertSymbol(slot,next,written))setEntryError("Could not place the mark. Check the track, length and text.");
       return;
     }
     setPromptDraft("");
@@ -256,7 +293,7 @@ export function ScoreEditorModal({
     const caption=subtype===59?parseChord(promptDraft):{text:promptDraft.trim(),value:0};
     if(!caption){setEntryError("Enter a chord starting with A through G.");return;}
     const symbol={subtype,tick,channel,...caption,yOffset:subtype===61?12:-10};
-    if(!insert(trackSlot,symbol)){
+    if(!insert(trackSlot,symbol,written)){
       setEntryError("Check the text. The file holds up to 80 encoded Atari ST bytes per label.");
       return;
     }
@@ -266,11 +303,11 @@ export function ScoreEditorModal({
 
   const outputProps = {
     tracks:displayedTracks, signatures, totalTicks, ticksPerMeasure, trackMetaBySlot,
-    options, printLayout, songTitle:songName, paper,
+    options, printLayout, songTitle:songName, paper, imagePage,
     theme:theme === "auto" ? resolvedTheme==="light" ? "atari" as const : "blueprint" as const : theme,
   };
   useImperativeHandle(printRef,()=> (layout, global) => {
-    printScore({...outputProps,printLayout:layout,options:{...options,graphics:global ?? graphics}});
+    printScore({...outputProps,printLayout:layout,imagePage:pageChoice==="printer"?layout.imgPrinter:undefined,options:{...options,graphics:global ?? graphics}});
   });
 
   const exportName = `${songName||"score"}_${scope==="full"?"full":activeTrack?.name||"score"}`;
@@ -359,7 +396,10 @@ export function ScoreEditorModal({
           {entryError&&<p role="alert" className="text-xs text-notator-amber">{entryError}</p>}
         </div>
       </NativeDialog>
-      {!textPrompt && entryError&&<button type="button" className="bg-notator-panel p-2 text-xs text-notator-amber" onClick={()=>setEntryError("")}>{entryError} · Dismiss</button>}
+      {!textPrompt && entryError && <div role="alert" className="flex items-center justify-center gap-2 bg-notator-panel p-2 text-xs text-notator-amber">
+        {entryError}
+        <button type="button" className="underline" onClick={()=>setEntryError("")}>Dismiss</button>
+      </div>}
 
       {/* Top Toolbar — compact 2-row layout on mobile, single row on desktop */}
       <div
@@ -464,8 +504,23 @@ export function ScoreEditorModal({
             ]}
           />
 
+          {onStaffChange && activePart>=0 && <StaffControls
+            slot={activeTrack.trackIndex} style={activeMeta?.staffStyle} first={activePart===0}
+            apply={editStaff} undo={displayedTracks.some(t=>trackMetaBySlot?.[t.trackIndex]?.canUndo)?onUndoStaff:undefined}/>}
+          <label className="inline-flex items-center gap-1 whitespace-nowrap text-notator-text-muted" title="Written shows the saved events. Playback includes loops, delay, transpose and note filters.">
+            Show
+            <select className="notator-piano-roll-select shrink-0" aria-label="Score content"
+              value={music} onChange={e=>setMusic(e.target.value as typeof music)}>
+              <option value="written">Written</option>
+              <option value="playback">Playback</option>
+            </select>
+          </label>
           <select className="notator-piano-roll-select shrink-0" aria-label="Paper size"
-            value={paper} onChange={e=>setPaper(e.target.value as PaperSize)}>
+            value={imagePage?"printer":paper} onChange={e=>{
+              setPageChoice(e.target.value as typeof pageChoice);
+              setLayoutMode("page");
+            }}>
+            {printer && <option value="printer">IMG {printer.dpi} dpi · {printer.width}×{printer.height}</option>}
             <option value="a4">A4</option>
             <option value="letter">US Letter</option>
           </select>
@@ -755,9 +810,12 @@ export function ScoreEditorModal({
               trackMetaBySlot={trackMetaBySlot}
               printLayout={printLayout}
               pageMode={layoutMode === "page"}
+              onFormat={onFormat}
+              onStaff={onStaffChange&&staffMode==="auto"?editStaff:undefined}
               songTitle={songName}
               activeTool={activeTool}
               paper={paper}
+              imagePage={layoutMode==="page"?imagePage:undefined}
               onSeek={onSeek}
               onAuditionNote={onAuditionNote}
               voice={voice} drumKey={activeMeta?.drumMap&&scope==="single"?drumKey:undefined}

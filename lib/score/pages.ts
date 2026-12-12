@@ -12,6 +12,7 @@ import {
   type PrintMetrics,
   type PrintSurface,
 } from "./print-spacing";
+import { staffLayout } from "./staff-layout";
 import { cancelledFifths, staffAt, type StaffChange } from "./notation";
 
 export const PAPER = {
@@ -305,7 +306,14 @@ export function paginateScore(
   if (!ms?.length) return [];
   const page: PrintSurface = typeof paper === "string" ? PAPER[paper] : paper;
   const dpi = page.dpi;
-  const metrics = PRINT_METRICS[dpi ?? 180];
+  const staffs = staffLayout(scores, dpi);
+  const metrics = dpi ? staffs.metrics : PRINT_METRICS[180];
+  const inset = dpi ? staffs.inset : 0;
+  // Page Preview accepts a line only when its entire system, including
+  // the inter-system gap, fits. E.g. 3 pairs at 180 dpi need 996 dots.
+  const capacity = dpi
+    ? Math.max(1, Math.floor(page.height / staffs.dots))
+    : Infinity;
   const pad = dpi ? 0 : 32;
   const pen = dpi ? metrics.pen : 0;
   const marginA = (layout?.marginA ?? 0) * (dpi ? metrics.margin : 1);
@@ -313,31 +321,38 @@ export function paginateScore(
   // Degenerate margins on a small custom sheet must not put music outside it.
   const fit = Math.min(
     1,
-    Math.max(0, page.width - 2 * pad - pen - 96) /
+    Math.max(0, page.width - 2 * pad - pen - inset - 96) /
       Math.max(1, marginA + marginB),
   );
-  const left = pad + marginA * fit;
+  const left = pad + marginA * fit + inset;
   const right = page.width - pad - pen - marginB * fit;
   const available = right - left;
   const bottom = page.height - (dpi ? 0 : 54);
   const labels = dpi ? 0 : layout?.flag3efBit0On === false ? 12 : LABEL_WIDTH;
-  const fixed = Math.max(0, Math.min(15, layout?.barsOrSize3ef ?? 0));
-  const topEdge = dpi ? Math.max(0, metrics.top - 46 * metrics.scale) : 34;
+  const perLine = Math.max(0, Math.min(15, layout?.barsOrSize3ef ?? 0));
+  const topEdge = dpi
+    ? staffs.offset *
+      Math.min(metrics.scale, (page.height * metrics.scale) / staffs.dots)
+    : 34;
   // An IMG driver does not invent a title line for a song without a
   // header. Retain the document title on modern paper layouts.
   const hasHeader = !dpi && (layout?.flag3e9 ?? true);
   const heading = hasHeader ? 52 : 0;
-  const nominal = Math.min(
-    dpi ? metrics.scale : 0.8,
-    (bottom - topEdge - heading - 2) / height,
-  );
+  const nominal = dpi
+    ? metrics.scale * Math.min(1, page.height / staffs.dots)
+    : Math.min(0.8, (bottom - topEdge - heading - 2) / height);
   const endPad = dpi ? 0 : 6;
   const target = (available / nominal - labels - endPad) * metrics.scale;
-  const bars = ms.map((_, i) => printBar(scores, i, minDistance, metrics));
+  const bars = ms.map((_, i) =>
+    printBar(scores, i, minDistance, metrics, dpi ? staffs.parts.at(-1)?.unit : undefined),
+  );
   const pages: ScorePage[] = [];
   let top = 0,
     line = 0;
   for (let first = 0; first < ms.length; line++) {
+    // A saved Format Part / Format Score applies only at the current
+    // starting tick. Marks inside this line cannot split it prematurely.
+    const fixed = scores[0].lineLengths?.get(ms[first].startTick) ?? perLine;
     let natural = 0,
       rigid = 0;
     const row: LineMeasure[] = [];
@@ -377,7 +392,12 @@ export function paginateScore(
         : row.map((bar) => placeBar(bar, stretch, metrics));
     const total = placed.reduce((sum, m) => sum + m.width, labels + endPad);
     const scale = Math.min(nominal, available / total);
-    if (!pages.length || top + scale * height > bottom + 1e-6) {
+    if (
+      !pages.length ||
+      (dpi
+        ? pages[pages.length - 1].systems.length >= capacity
+        : top + scale * height > bottom + 1e-6)
+    ) {
       const number = pages.length + 1 + (layout?.pageNumberOffset ?? 0);
       const align = layout?.pageNumAlign ?? "center";
       const header = !pages.length && hasHeader;
@@ -418,9 +438,7 @@ export function paginateScore(
       y: top,
       final,
     });
-    top += dpi
-      ? Math.max(scale * height, metrics.line + scale * (height - 126))
-      : scale * height + 20;
+    top += dpi ? staffs.dots : scale * height + 20;
     first = after;
   }
   return pages;

@@ -14,8 +14,6 @@ export const PRINT_METRICS = {
     unit: 8,
     scale: 6 / 9,
     clef: 28,
-    top: 34,
-    line: 108,
     margin: 1,
     pen: 1,
   },
@@ -23,8 +21,6 @@ export const PRINT_METRICS = {
     unit: 16,
     scale: 12 / 9,
     clef: 61,
-    top: 68,
-    line: 216,
     margin: 2,
     pen: 2,
   },
@@ -32,13 +28,17 @@ export const PRINT_METRICS = {
     unit: 25,
     scale: 20 / 9,
     clef: 94,
-    top: 113,
-    line: 359,
     margin: 3,
     pen: 3,
   },
 } as const;
-export type PrintMetrics = (typeof PRINT_METRICS)[keyof typeof PRINT_METRICS];
+export interface PrintMetrics {
+  unit: number;
+  scale: number;
+  clef: number;
+  pen: number;
+  margin: number;
+}
 
 /** F:27356..2742e, in 192-tick units. The 68000 uses the signed low word
  * of the distance product and a signed long shift after multiplication. */
@@ -67,6 +67,7 @@ export function printBar(
   index: number,
   distance: number,
   { unit, scale }: PrintMetrics,
+  advance = unit,
 ): PrintBar {
   const columns = new Map<number, Column>();
   const length = scores[0].measures[index].lengthTicks;
@@ -136,7 +137,9 @@ export function printBar(
       x += Math.max(c.attack ? 2 * unit : unit, minimum + tie);
     } else {
       x +=
-        unit +
+        // Minimum spacing follows the largest staff, but the advance
+        // uses the last staff size even if its note is held or absent.
+        advance +
         Math.max(minimum, ticks.length === 1 ? Math.ceil(unit / 2) : unit);
     }
   }

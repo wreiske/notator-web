@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { STAFF_EMPTY, STAFF_VOCAL, STAFF_BRACE, STAFF_BRACKET, STAFF_HIDDEN, STAFF_JOIN, staffSteps } from "@/lib/score/staff-layout";
 import { CLEFS, DISPLAY_FORMATS, NOTEHEADS } from "@/lib/score/notation";
 import { SymbolInspector, type SymbolSelection } from "@/components/score/ScoreSymbolControls";
 import { MarkIcon } from "@/components/score/NoteMarkGlyph";
@@ -732,6 +733,41 @@ export function ScoreLayoutDialog({
                   })}
                 </div>
 
+                <fieldset className="space-y-2 border-y border-notator-border/60 py-2 text-[11px]">
+                  <legend className="pr-2 font-semibold">Staff size and spacing</legend>
+                  <div className="flex flex-wrap items-end gap-3">
+                    <label className="flex flex-col gap-1">
+                      Size
+                      <select value={staffStyle.raw25 & 3}
+                        className="notator-piano-roll-select"
+                        onChange={e=>setStaffStyle({...staffStyle,raw25:(staffStyle.raw25 & ~3)|Number(e.target.value)})}>
+                        {staffSteps(layout?.imgPrinter?.dpi).map((step,i)=>
+                          <option key={i} value={i}>{i===0?"Standard":i===1?"Small":"Size "+(i+1)} · {step} dots</option>
+                        )}
+                      </select>
+                    </label>
+                    {(["upperGap","lowerGap"] as const).map(field=>
+                      <label key={field} className="flex flex-col gap-1">
+                        {field==="upperGap"?"Space above":"Split staff gap"}
+                        <input type="number" min={0} max={255} step={1}
+                          disabled={field==="lowerGap"&&!staffStyle.splitEnabled}
+                          className="w-24 rounded border border-notator-border bg-notator-bg px-2 py-1 font-mono tabular-nums disabled:opacity-50"
+                          value={staffStyle[field]??(field==="upperGap"?34:32)}
+                          onChange={e=>setStaffStyle({...staffStyle,[field]:Math.min(255,Math.max(0,Math.trunc(Number(e.target.value))))})}/>
+                      </label>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap gap-x-4 gap-y-1">
+                    {([[STAFF_VOCAL,"Vocal"],[STAFF_EMPTY,"Empty staff"],[STAFF_BRACE,"Brace"],[STAFF_BRACKET,"Bracket"],[STAFF_JOIN,"Join barlines"],[STAFF_HIDDEN,"Hide in full score"]] as const).map(([mask,label])=>
+                      <label key={mask} className="flex items-center gap-1.5">
+                        <input type="checkbox" checked={!!(staffStyle.raw25 & mask)}
+                          onChange={e=>setStaffStyle({...staffStyle,raw25:e.target.checked?staffStyle.raw25|mask:staffStyle.raw25&~mask})}/>
+                        {label}
+                      </label>
+                    )}
+                  </div>
+                  <p className="text-notator-text-dim">The brace, bracket and barlines connect this part to the one above. Six spacing units equal one staff space. Sizes shown for {layout?.imgPrinter?.dpi??180} dpi.</p>
+                </fieldset>
                 <div className="flex flex-wrap gap-3 text-[10px]">
                   {(
                     [

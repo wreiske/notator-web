@@ -1141,6 +1141,8 @@ export interface TrackStaffStyle {
   flag0bBit5: boolean;
   splitPointMidi: number;
   splitEnabled: boolean;
+  upperGap?: number;
+  lowerGap?: number;
   upperClef: number;
   lowerClef: number;
   upperKey: number;
@@ -1397,7 +1399,30 @@ export interface ScoreSymbolEdit {
   kind?: number;
 }
 
+export interface ScoreLine {
+  fileTick: number;
+  bars: number;
+}
+
+export type ScoreFormatEdit =
+  | { kind: "set"; fullScore: boolean; lines: ScoreLine[]; remove?: number[]; reflowFrom?: number }
+  | { kind: "undo" };
+
+export interface StaffChange {
+  slot: number;
+  revision: string;
+  upperGap?: number;
+  lowerGap?: number;
+  flags?: number;
+  interpretation?: boolean;
+  restCorrection?: boolean;
+}
+
 export interface TrackScoreMetadata {
+  /** The layout belongs to this physical slot even on a ghost track. */
+  styleRevision?: string;
+  revision?: string;
+  canUndo?: boolean;
   repeats?: NotationSymbol[];
   drumMap?: DrumMapData | null;
   loopFileTicks: number;

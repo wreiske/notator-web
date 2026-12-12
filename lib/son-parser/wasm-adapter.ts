@@ -43,6 +43,8 @@ import type {
   NoteAttrParams,
   NewScoreSymbol,
   ScoreSymbolEdit,
+  ScoreFormatEdit,
+  StaffChange,
   NotepadData,
   PlaySource,
   PlayTrack,
@@ -199,8 +201,10 @@ export interface SonDocument extends PlaySource {
   /** GROOVE: -1..-18 built-in, 1..16 user grooves, 0 = none. */
   grooveTrack(pattern: number, track: number, groove: number): boolean;
   changeMeter(tick: number, numerator: number, denominator: number): boolean;
-  placeScoreSymbol(pattern: number, track: number, symbol: NewScoreSymbol): number;
+  placeScoreSymbol(pattern: number, track: number, symbol: NewScoreSymbol, written?: boolean): number;
   editScoreSymbol(pattern: number, track: number, symbol: ScoreSymbolEdit): number;
+  applyStaffChanges(changes: StaffChange[]): boolean;
+  applyScoreFormat(pattern: number, track: number, revision: string, edit: ScoreFormatEdit): boolean;
   /** Create a score symbol (P_USER 58-75); returns its event index or -1. */
   addSymbol(
     pattern: number,
@@ -639,7 +643,7 @@ export interface SonDocument extends PlaySource {
   trackScoreMetadata(pattern: number, track: number): TrackScoreMetadata;
   markNotes(pattern: number, track: number, targets: NoteMarkTarget[], mark: NoteMark): boolean;
   deleteScoreNote(pattern: number, track: number, eventIndex: number, tick: number, key: number): boolean;
-  insertScoreNote(pattern: number, track: number, note: EditedNote, transpose: number): boolean;
+  insertScoreNote(pattern: number, track: number, note: EditedNote, transpose: number, written?: boolean): boolean;
   batchEdit(pattern: number, track: number, command: BatchEdit, revision?: string): BatchPreview;
   timingEdit(pattern: number, track: number, command: TimingEdit, revision?: string): TimingPreview;
   userGrooves(): UserGrooveEntry[];
@@ -807,8 +811,11 @@ function wrapDoc(doc: InstanceType<WasmModule["SonDocument"]>, mod: WasmModule):
     grooveTrack: (pattern, track, groove) =>
       doc.grooveTrack(pattern, track, groove),
     changeMeter: (tick, numerator, denominator) => doc.changeMeter(tick, numerator, denominator),
-    placeScoreSymbol: (pattern, track, symbol) =>
-      doc.placeScoreSymbol(pattern, track, symbol),
+    placeScoreSymbol: (pattern, track, symbol, written) =>
+      doc.placeScoreSymbol(pattern, track, symbol, written),
+    applyStaffChanges: changes => doc.applyStaffChanges(changes),
+    applyScoreFormat: (pattern, track, revision, edit) =>
+      doc.applyScoreFormat(pattern, track, revision, edit),
     editScoreSymbol: (pattern, track, change) =>
       doc.editScoreSymbol(pattern, track, change),
     addSymbol: (
@@ -1272,8 +1279,8 @@ function wrapDoc(doc: InstanceType<WasmModule["SonDocument"]>, mod: WasmModule):
     markNotes: (pattern, track, targets, mark) => doc.markNotes(pattern, track, targets, mark),
     deleteScoreNote: (pattern, track, eventIndex, tick, key) =>
       doc.deleteScoreNote(pattern, track, eventIndex, tick, key),
-    insertScoreNote: (pattern, track, note, transpose) =>
-      doc.insertScoreNote(pattern, track, note, transpose),
+    insertScoreNote: (pattern, track, note, transpose, written) =>
+      doc.insertScoreNote(pattern, track, note, transpose, written),
     trackScoreMetadata: (pattern, track) =>
       doc.trackScoreMetadata(pattern, track) as TrackScoreMetadata,
     batchEdit: (pattern, track, command, revision) =>

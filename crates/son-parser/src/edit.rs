@@ -489,6 +489,14 @@ pub(crate) fn score_position(tick: i64, delay: i16, cycle: u32) -> Option<u32> {
 }
 
 pub fn place_score_note(img: &mut SonImage, slot: u16, note: ScoreNote, arrange_transpose: i8) -> bool {
+    place_notation_note(img, slot, note, arrange_transpose, false)
+}
+
+/// In Written mode the score already shows the original note and tick.
+/// An event beyond the loop marker must stay there, even if never sounded.
+pub fn place_notation_note(
+    img: &mut SonImage, slot: u16, note: ScoreNote, arrange_transpose: i8, written: bool,
+) -> bool {
     if note.end <= note.start || note.key > 127 {
         return false;
     }
@@ -515,15 +523,16 @@ pub fn place_score_note(img: &mut SonImage, slot: u16, note: ScoreNote, arrange_
         0 | 127 => note.key,
         // Drum mapping is a display transform. The score supplies the
         // selected raw drum key even if playback transposes this track.
-        key if style.drum_staff => key,
+        key if written || style.drum_staff => key,
         key => crate::view::shift_key(
             crate::view::shift_key(key, arrangement.wrapping_neg()),
             params.transpose.wrapping_neg(),
         ),
     };
     let scale = img.ticks_per_quarter() / crate::view::VIEW_TPQ;
-    let cycle = crate::view::file_loop_ticks(track);
-    let Some(start) = score_position(i64::from(note.start) * i64::from(scale), params.delay, cycle) else {
+    let cycle = if written { 0 } else { crate::view::file_loop_ticks(track) };
+    let delay = if written { 0 } else { params.delay };
+    let Some(start) = score_position(i64::from(note.start) * i64::from(scale), delay, cycle) else {
         return false;
     };
     let Some(length) = note.end.abs_diff(note.start).checked_mul(scale) else { return false };

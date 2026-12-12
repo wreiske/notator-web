@@ -490,15 +490,24 @@ pub fn set_symbol_font_style(img: &mut SonImage, slot: u16, index: usize, font_s
 /// Place a palette mark at a displayed position, using the same loop and
 /// delay inversion as note entry. Global barlines live on the signature track.
 pub fn place_symbol(img: &mut SonImage, slot: u16, s: &NewSymbol) -> Option<usize> {
+    place_notation_symbol(img, slot, s, false)
+}
+
+/// Written mode and page format marks use the stored tick directly.
+pub fn place_notation_symbol(
+    img: &mut SonImage, slot: u16, s: &NewSymbol, written: bool,
+) -> Option<usize> {
     let mut ev = build_symbol(img, s)?;
     let tick = i64::from(s.tick) * i64::from(img.ticks_per_quarter() / 192);
     let target = if s.subtype == REPEAT {
         SLOT_SIGNATURE
     } else {
         let src = crate::edit::source_slot(img, slot)?;
-        let cycle = crate::view::file_loop_ticks(img.track(src)?);
-        let delay = img.track(slot)?.params().delay;
-        ev.set_position(crate::edit::score_position(tick, delay, cycle)?);
+        if !written && !matches!(s.subtype, FORMAT_PART | FORMAT_SCORE) {
+            let cycle = crate::view::file_loop_ticks(img.track(src)?);
+            let delay = img.track(slot)?.params().delay;
+            ev.set_position(crate::edit::score_position(tick, delay, cycle)?);
+        }
         src
     };
     if s.subtype == REPEAT {

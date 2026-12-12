@@ -14,6 +14,7 @@
  *   Crescendo/Decrescendo/Endings, Trills, Accents, Repeats, Clefs, Keys)
  */
 
+import { STAFF_VOCAL } from "./staff-layout";
 import { displayRoot, spellPitch } from "./pitch";
 import { scoreMarks, spacingFor, type ScoreMark } from "./symbols";
 import {
@@ -30,6 +31,7 @@ import type {
   Track,
   TrackEvent,
   TrackScoreMetadata,
+  TrackStaffStyle,
 } from "@/lib/son-parser/types";
 
 export type StaffMode = "auto" | "grand" | "treble" | "bass" | "drums";
@@ -54,6 +56,10 @@ export type NoteDurationType =
 export interface ScoreOptions {
   /** Multi-part systems retain the same bar grid across every instrument. */
   separateBars?: boolean;
+  /** The full score can have only one track and still use Format Score. */
+  fullScore?: boolean;
+  /** Display the actual source before any track playback processing. */
+  written?: boolean;
   staffMode: StaffMode;
   /** Display quantization grid in view ticks (192=1/4, 96=1/8, 64=1/12, 48=1/16, 32=1/24, 24=1/32) */
   displayQuantize: number | [number, number];
@@ -245,6 +251,9 @@ export interface EngravedMeasure {
 
 export interface EngravedTrackScore {
   trackName: string;
+  staffStyle?: TrackStaffStyle | null;
+  /** Saved line lengths, indexed by the precise start of the printed line. */
+  lineLengths?: Map<number, number>;
   trackSlot: number;
   channel: number;
   resolvedMode: ResolvedStaffMode;
@@ -460,10 +469,11 @@ export function extractRawNotes(
   arrangeTranspose: number = 0,
   meta?: TrackScoreMetadata | null,
   earliestTick = 0,
+  written = false,
 ): RawScoreNote[] {
   const scale = Math.max(1, fileTickScale);
-  const loopTicks = meta ? meta.loopFileTicks / scale : Math.max(0, track.loopTicks);
-  const delayView = (track.params?.delay ?? 0) / scale;
+  const loopTicks = written ? 0 : meta ? meta.loopFileTicks / scale : Math.max(0, track.loopTicks);
+  const delayView = written ? 0 : (track.params?.delay ?? 0) / scale;
   const offMask = track.arrangeTransposeOffMask;
   const transpose = (pitch: number, channel: number) =>
     arrangeTranspose && (offMask === undefined ? track.arrangeTranspose !== false : !((offMask >> channel) & 1))
@@ -475,8 +485,8 @@ export function extractRawNotes(
   if (meta) {
     for (const note of meta.notes) {
       const userRest = note.pitch === 0 || note.pitch === 127;
-      if (!note.played && !userRest) continue;
-      const [key, velocity, channel] = note.played ?? [note.pitch, note.velocity, note.channel];
+      if (!written && !note.played && !userRest) continue;
+      const [key, velocity, channel] = (written ? null : note.played) ?? [note.pitch, note.velocity, note.channel];
       const start = note.fileTick / scale;
       if (loopTicks > 0 && start >= loopTicks) continue;
       const end = note.endFileTick == null
@@ -485,14 +495,14 @@ export function extractRawNotes(
       baseNotes.push({
         start, end: note.writtenEndFileTick == null ? end : note.writtenEndFileTick / scale,
         soundEnd: note.writtenEndFileTick == null ? undefined : end,
-        userRest, pitch: userRest ? key : transpose(key, channel), velocity, channel: note.channel,
+        userRest, pitch: userRest || written ? key : transpose(key, channel), velocity, channel: note.channel,
         origStart: note.tick, origPitch: note.pitch, attrs: note.attrs,
         sourceEvent: note.eventIndex,
       });
     }
   } else {
     // A non-document preview can still provide a simple MIDI stream.
-    const played = !!track.played && (track.played.length > 0 || track.trackConfig?.filters.noteFilter);
+    const played = !written && !!track.played && (track.played.length > 0 || track.trackConfig?.filters.noteFilter);
     const events: TrackEvent[] = played ? track.played : track.events;
     const open = new Map<number, number[]>();
     for (const [i, ev] of events.entries()) {
@@ -506,7 +516,7 @@ export function extractRawNotes(
         open.set(id, list);
         baseNotes.push({
           start: ev.tick, end: loopTicks || ev.tick + 192,
-          pitch: transpose(ev.note, channel), velocity: ev.velocity, channel,
+          pitch: written ? ev.note : transpose(ev.note, channel), velocity: ev.velocity, channel,
           origStart: ev.tick, origPitch: played ? shiftMidiKey(ev.note, -(track.params?.transpose ?? 0)) : ev.note,
         });
       } else {
@@ -676,10 +686,11 @@ export function engraveTrack(
     options.arrangeTranspose ?? 0,
     meta,
     options.range?.start,
+    options.written,
   );
 
   const firstTick = Math.min(0, options.range?.start ?? 0);
-  const marks=scoreMarks(track,meta,options.fileTickScale??1,options.range?.end??totalTicks,firstTick);
+  const marks=scoreMarks(track,meta,options.fileTickScale??1,options.range?.end??totalTicks,firstTick,options.written);
   const staffStyle = meta?.staffStyle ?? null;
   const drumMap=staffStyle?.drumStaff?meta?.drumMap:null;
   const displayGrids = Array.isArray(options.displayQuantize)
@@ -1186,6 +1197,7 @@ export function engraveTrack(
             beams.length,
             forcedDir,
             drumMap && !(drumMap.globalFlags & 1) ? {...options.graphics,nibbleD:0} : options.graphics,
+            !!((staffStyle?.raw25??0) & STAFF_VOCAL),
           );
           beams.push(...voiceBeams);
 
@@ -1331,7 +1343,16 @@ export function engraveTrack(
     if (spans) spanningSymbols.push(mapped);
   }
 
+  const lineLengths = new Map<number, number>();
+  const subtype = (options.fullScore ?? options.separateBars) ? 85 : 84;
+  for (const mark of track.symbols) {
+    if (mark.subtype !== subtype || mark.value < 1 || mark.value > 127) continue;
+    const start = mark.fileTick == null ? mark.tick : mark.fileTick / (options.fileTickScale ?? 1);
+    if (!lineLengths.has(start)) lineLengths.set(start, mark.value);
+  }
   return {
+    staffStyle,
+    lineLengths,
     trackName: track.name || `Track ${track.trackIndex + 1}`,
     trackSlot: track.trackIndex,
     channel: track.channel,
@@ -1346,7 +1367,7 @@ export function engraveTrack(
     measures,
     totalWidth: cursorX,
     totalTicks: effectiveTotalTicks,
-    loopTicks: track.loopTicks > 0 ? track.loopTicks : undefined,
+    loopTicks: !options.written && track.loopTicks > 0 ? track.loopTicks : undefined,
     spanningSymbols,
   };
 }
@@ -1361,6 +1382,7 @@ function computeBeamGroups(
   idOffset: number = 0,
   forcedStemDir?: 1 | -1,
   graphics?: Partial<GlobalScoreParams>,
+  vocal = false,
 ): EngravedBeamGroup[] {
   const groups: EngravedBeamGroup[] = [];
   let current: number[] = [];
@@ -1451,7 +1473,7 @@ function computeBeamGroups(
       const beat = Math.floor(it.tickInMeasure / beamSpanTicks);
       if (
         current.length > 0 &&
-        (beat !== currentBeat || items[current[0]].group !== it.group) &&
+        (vocal || beat !== currentBeat || items[current[0]].group !== it.group) &&
         it.beamMode !== "beamOn"
       ) {
         flush();

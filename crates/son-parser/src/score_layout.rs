@@ -640,6 +640,12 @@ pub struct TrackStaffStyle {
     pub lower_transpose: i8,
     /// 4 polyphonic voices (`+0x1F, +0x27, +0x2A, +0x2B`).
     pub voices: [PolyVoiceConfig; 4],
+    /// Distance from the preceding staff or top of the system (+0x21).
+    /// Absent in older editor snapshots. Preserve file bytes in that case.
+    pub upper_gap: Option<u8>,
+    /// Distance to the bass staff on split systems (+0x22).
+    pub lower_gap: Option<u8>,
+    /// Small staff, brackets, braces and joined barlines (+0x25).
     pub raw_25: u8,
 }
 
@@ -710,6 +716,8 @@ impl TrackStaffStyle {
                 PolyVoiceConfig::from_byte(h[0x2A]),
                 PolyVoiceConfig::from_byte(h[0x2B]),
             ],
+            upper_gap: Some(h[0x21]),
+            lower_gap: Some(h[0x22]),
             raw_25: h[0x25],
         }
     }
@@ -722,6 +730,12 @@ impl TrackStaffStyle {
         h[0x1F] = self.voices[0].to_byte();
         let split_raw = self.split_point_midi.clamp(32, 95) - 32;
         h[0x20] = (h[0x20] & 0x80) | (split_raw & 0x3F) | ((self.split_enabled as u8) << 6);
+        if let Some(gap) = self.upper_gap {
+            h[0x21] = gap;
+        }
+        if let Some(gap) = self.lower_gap {
+            h[0x22] = gap;
+        }
         let uk = self.upper_key.min(14);
         h[0x23] = (self.upper_clef & 7) | (uk << 3) | ((self.upper_minor as u8) << 7);
         let lk = self.lower_key.min(14);

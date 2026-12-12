@@ -55,6 +55,14 @@ export class SonDocument {
     applyHyperEdit(pattern: number, track: number, set: number, revision: string, edit: any): boolean;
     applyPianoRoll(pattern: number, track: number, source: number, revision: string, notes: any): Uint32Array;
     /**
+     * Update a page's independent part or full-score line lengths (P_USER 84/85).
+     */
+    applyScoreFormat(pattern: number, track: number, revision: string, edit: any): boolean;
+    /**
+     * Apply a single gesture, including Shift-M and two-part spacing.
+     */
+    applyStaffChanges(changes: any): boolean;
+    /**
      * Arr-to-Patt (`0xB6`, `C:0x324d0`): returns number of tracks flattened.
      */
     arrToPatt(opts: any): number;
@@ -278,7 +286,7 @@ export class SonDocument {
      * Insert a plain event (status 7 or 10-14). Returns its index.
      */
     insertEvent(pattern: number, track: number, status: number, tick: number, data1: number, data2: number, channel: number): number;
-    insertScoreNote(pattern: number, track: number, note: any, transpose: number): boolean;
+    insertScoreNote(pattern: number, track: number, note: any, transpose: number, written?: boolean | null): boolean;
     /**
      * Change note lengths. `op`: 0 quantize, 1 quantize with minimum,
      * 2 minimum, 3 maximum, 4 fixed, 5 add, 6 subtract; `ticks` at 192 per
@@ -406,7 +414,7 @@ export class SonDocument {
     /**
      * Place a symbol at the displayed position of a score, including loops.
      */
-    placeScoreSymbol(pattern: number, track: number, symbol: any): number;
+    placeScoreSymbol(pattern: number, track: number, symbol: any, written?: boolean | null): number;
     previewHyperEdit(pattern: number, track: number, set: number, revision: string, edit: any): any;
     /**
      * Calculate a preview with the same 3.21 routine, without writing
@@ -952,6 +960,8 @@ export interface InitOutput {
     readonly sondocument_applyEventEdit: (a: number, b: number, c: number, d: number, e: number, f: number, g: any) => [number, number, number];
     readonly sondocument_applyHyperEdit: (a: number, b: number, c: number, d: number, e: number, f: number, g: any) => [number, number, number];
     readonly sondocument_applyPianoRoll: (a: number, b: number, c: number, d: number, e: number, f: number, g: any) => [number, number, number, number];
+    readonly sondocument_applyScoreFormat: (a: number, b: number, c: number, d: number, e: number, f: any) => [number, number, number];
+    readonly sondocument_applyStaffChanges: (a: number, b: any) => [number, number, number];
     readonly sondocument_arrToPatt: (a: number, b: any) => [number, number, number];
     readonly sondocument_arrangeCopy: (a: number, b: any) => [number, number, number];
     readonly sondocument_arrangeEntries: (a: number) => [number, number, number];
@@ -1009,7 +1019,7 @@ export interface InitOutput {
     readonly sondocument_inputHandling: (a: number) => [number, number, number];
     readonly sondocument_insertArrangeEntry: (a: number, b: any) => [number, number, number];
     readonly sondocument_insertEvent: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number];
-    readonly sondocument_insertScoreNote: (a: number, b: number, c: number, d: any, e: number) => [number, number, number];
+    readonly sondocument_insertScoreNote: (a: number, b: number, c: number, d: any, e: number, f: number) => [number, number, number];
     readonly sondocument_lengthTrack: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
     readonly sondocument_linesToChannels: (a: number, b: number, c: number, d: number) => [number, number, number];
     readonly sondocument_liveTransformNames: (a: number) => [number, number, number];
@@ -1041,7 +1051,7 @@ export interface InitOutput {
     readonly sondocument_patternTempoMap: (a: number, b: number) => [number, number, number];
     readonly sondocument_patternTracks: (a: number, b: number) => [number, number, number];
     readonly sondocument_pianoRoll: (a: number, b: number, c: number) => [number, number, number];
-    readonly sondocument_placeScoreSymbol: (a: number, b: number, c: number, d: any) => [number, number, number];
+    readonly sondocument_placeScoreSymbol: (a: number, b: number, c: number, d: any, e: number) => [number, number, number];
     readonly sondocument_previewHyperEdit: (a: number, b: number, c: number, d: number, e: number, f: number, g: any) => [number, number, number];
     readonly sondocument_previewUniversalMap: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly sondocument_printPageLayout: (a: number) => [number, number, number];

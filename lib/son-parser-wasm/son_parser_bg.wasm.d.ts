@@ -27,6 +27,8 @@ export const sondocument_applyArrangement: (a: number, b: number, c: number, d: 
 export const sondocument_applyEventEdit: (a: number, b: number, c: number, d: number, e: number, f: number, g: any) => [number, number, number];
 export const sondocument_applyHyperEdit: (a: number, b: number, c: number, d: number, e: number, f: number, g: any) => [number, number, number];
 export const sondocument_applyPianoRoll: (a: number, b: number, c: number, d: number, e: number, f: number, g: any) => [number, number, number, number];
+export const sondocument_applyScoreFormat: (a: number, b: number, c: number, d: number, e: number, f: any) => [number, number, number];
+export const sondocument_applyStaffChanges: (a: number, b: any) => [number, number, number];
 export const sondocument_arrToPatt: (a: number, b: any) => [number, number, number];
 export const sondocument_arrangeCopy: (a: number, b: any) => [number, number, number];
 export const sondocument_arrangeEntries: (a: number) => [number, number, number];
@@ -84,7 +86,7 @@ export const sondocument_importMidi: (a: number, b: number, c: number, d: number
 export const sondocument_inputHandling: (a: number) => [number, number, number];
 export const sondocument_insertArrangeEntry: (a: number, b: any) => [number, number, number];
 export const sondocument_insertEvent: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number];
-export const sondocument_insertScoreNote: (a: number, b: number, c: number, d: any, e: number) => [number, number, number];
+export const sondocument_insertScoreNote: (a: number, b: number, c: number, d: any, e: number, f: number) => [number, number, number];
 export const sondocument_lengthTrack: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
 export const sondocument_linesToChannels: (a: number, b: number, c: number, d: number) => [number, number, number];
 export const sondocument_liveTransformNames: (a: number) => [number, number, number];
@@ -116,7 +118,7 @@ export const sondocument_pasteTrack: (a: number, b: number, c: number) => [numbe
 export const sondocument_patternTempoMap: (a: number, b: number) => [number, number, number];
 export const sondocument_patternTracks: (a: number, b: number) => [number, number, number];
 export const sondocument_pianoRoll: (a: number, b: number, c: number) => [number, number, number];
-export const sondocument_placeScoreSymbol: (a: number, b: number, c: number, d: any) => [number, number, number];
+export const sondocument_placeScoreSymbol: (a: number, b: number, c: number, d: any, e: number) => [number, number, number];
 export const sondocument_previewHyperEdit: (a: number, b: number, c: number, d: number, e: number, f: number, g: any) => [number, number, number];
 export const sondocument_previewUniversalMap: (a: number, b: number, c: number, d: number) => [number, number, number, number];
 export const sondocument_printPageLayout: (a: number) => [number, number, number];

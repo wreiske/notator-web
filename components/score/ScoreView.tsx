@@ -38,6 +38,9 @@ import {
   type StaffId,
 } from "@/lib/score/engraver";
 import { CLEFS, cancelledFifths, changeWidth, staffAt, type StaffChange } from "@/lib/score/notation";
+import { StaffGrip, type ChangeStaff } from "./StaffControls";
+import { ScoreLineControls, type EditFormat } from "./ScoreLineControls";
+import { STAFF_EMPTY, staffDrawing, staffLayout } from "@/lib/score/staff-layout";
 import { PRINT_METRICS, type PrintSurface } from "@/lib/score/print-spacing";
 import { LABEL_WIDTH, paginateScore, printedBarNumber, type ScoreSystem, type PaperSize } from "@/lib/score/pages";
 import { snapDisplay, snapTuplet } from "@/lib/score/rhythm";
@@ -89,6 +92,8 @@ export interface ScoreViewProps {
   printLayout?: PrintPageLayout | null;
   /** Multi-system paginated sheet music mode (`Page Mode`) */
   pageMode?: boolean;
+  onFormat?: EditFormat;
+  onStaff?: ChangeStaff;
   paper?: PaperSize;
   imagePage?: PrintSurface;
   /** Produce self-contained static sheet output without transport overlays. */
@@ -125,6 +130,7 @@ interface Highlight {
   x: number;
   y: number;
   shape: ReactElement;
+  factor: number;
   id: string;
 }
 
@@ -527,6 +533,8 @@ export function ScoreView({
   trackMetaBySlot,
   printLayout,
   pageMode = false,
+  onFormat,
+  onStaff,
   paper = "a4",
   imagePage,
   output = false,
@@ -578,7 +586,7 @@ export function ScoreView({
         signatures,
         totalTicks,
         ticksPerMeasure,
-        { ...options, separateBars: tracks.length>1 },
+        { ...options, separateBars: options.fullScore ?? tracks.length>1 },
         trackMetaBySlot?.[t.trackIndex] ?? null,
       ),
     );
@@ -590,44 +598,36 @@ export function ScoreView({
 
   // Captions may reach above or below the staff. Retain their room across line breaks.
   const tier = pageMode ? printerTier(printLayout?.printerType) : 0;
+  const geometry = useMemo(()=>staffLayout(engravedTracks,imagePage?.dpi),[engravedTracks,imagePage?.dpi]);
   const trackLayouts = useMemo(() => {
-    const out: {
-      score: EngravedTrackScore;
-      topY: number;
-      blockHeight: number;
-      staffTopOffsets: Record<StaffId, number>;
-      captions: ReturnType<typeof layoutCaptions>;
-    }[] = [];
-    let cursorY = 8;
-    for (const sc of engravedTracks) {
-      const topY = cursorY;
-      const isGrand = sc.resolvedMode === "grand";
-      const captions=layoutCaptions(sc,options.typography,tier);
-      const marks=symbolPadding(sc);
-      const gap=Math.max(GRAND_GAP,marks.gap);
-      const topPad=Math.max(TOP_PAD,captions.above,marks.above);
-      const bottomPad=Math.max(BOTTOM_PAD,captions.below,marks.below);
-      const staffTopOffsets: Record<StaffId, number> = {
-        treble: topY + topPad,
-        bass: isGrand
-          ? topY + topPad + STAFF_HEIGHT + gap
-          : topY + topPad,
-        drums: topY + topPad,
-      };
-      const blockHeight = isGrand
-        ? topPad + STAFF_HEIGHT * 2 + gap + bottomPad
-        : topPad + STAFF_HEIGHT + bottomPad;
-      out.push({
-        score: sc,
-        captions,
-        topY,
-        blockHeight,
-        staffTopOffsets,
-      });
-      cursorY += blockHeight + (engravedTracks.length > 1 ? 14 : 0);
-    }
-    return out;
-  }, [engravedTracks,options.typography,tier]);
+    const exact = pageMode && !!imagePage?.dpi;
+    const smallView = compact || !!hyperBar;
+    let previous = 0, tail = 0;
+    const rows = engravedTracks.map((score,i)=>{
+      const spec=geometry.parts[i];
+      const factor=smallView ? 1 : spec.factor;
+      const captions=layoutCaptions(score,options.typography,tier);
+      const marks=symbolPadding(score);
+      const above=Math.max(TOP_PAD,captions.above,marks.above)*factor;
+      const below=Math.max(BOTTOM_PAD,captions.below,marks.below)*factor;
+      // The printer follows the file exactly. On screen reserve extra
+      // space for text, chord grids and signs that would hit the next part.
+      const gap=i===0?spec.top:spec.top-geometry.parts[i-1].bottom;
+      const top=exact ? spec.top : previous+Math.max(smallView?0:gap,above+(i?tail:8));
+      const lower=exact ? spec.lower : !spec.split ? top :
+        top+Math.max(smallView?0:spec.lower-spec.top,(STAFF_HEIGHT+Math.max(GRAND_GAP,marks.gap))*factor);
+      const bottom=lower+STAFF_HEIGHT*factor;
+      const staffTopOffsets:Record<StaffId,number>={treble:top/factor,bass:lower/factor,drums:top/factor};
+      const start=i?(top+previous)/2:0;
+      tail=below;
+      previous=bottom;
+      return {score,captions,staffTopOffsets,spec,factor,top,bottom,start,below};
+    });
+    return rows.map((row,i)=>({
+      ...row,
+      end:rows[i+1]?.start??(exact?geometry.height:row.bottom+row.below+10)
+    }));
+  }, [engravedTracks,options.typography,tier,geometry,pageMode,imagePage?.dpi,compact,hyperBar]);
 
   const totalSvgWidth = hyperBar ? (hyperBar.left + hyperBar.width) / zoom : Math.max(
     640,
@@ -635,10 +635,7 @@ export function ScoreView({
   );
   const totalSvgHeight = Math.max(
     pageMode ? 0 : compact ? 150 : 210,
-    trackLayouts.reduce(
-      (max, l) => Math.max(max, l.topY + l.blockHeight + 10),
-      0,
-    ),
+    trackLayouts.at(-1)?.end ?? 0,
   );
 
   // Playhead X in SVG coordinate space
@@ -647,6 +644,7 @@ export function ScoreView({
     return TRACK_LABEL_W + tickToScoreX(engravedTracks[0], currentTick);
   }, [engravedTracks, currentTick]);
 
+  const [selectedLine, setSelectedLine] = useState<number | null>(null);
   const pages = useMemo(() => pageMode
     ? paginateScore(engravedTracks, totalSvgHeight, imagePage ?? paper, printLayout, options.graphics?.scale || 50) : [],
     [pageMode, engravedTracks, totalSvgHeight, imagePage, paper, printLayout, options.graphics?.scale]);
@@ -695,23 +693,17 @@ export function ScoreView({
     if (relX < 0) return null;
 
     // Pick closest track layout
-    const layout =
-      trackLayouts.find(
-        (l) => sy >= l.topY && sy <= l.topY + l.blockHeight,
-      ) ?? trackLayouts[0];
-
-    // Pick closest staff inside track
-    const score = system?.scores[trackLayouts.indexOf(layout)] ?? layout.score;
-    let staff: StaffId = score.staffIds[0];
-    if (score.resolvedMode === "grand") {
-      const splitY =
-        (layout.staffTopOffsets.treble + STAFF_HEIGHT + layout.staffTopOffsets.bass) / 2;
-      staff = sy <= splitY ? "treble" : "bass";
-    }
-    const bottomLineY = layout.staffTopOffsets[staff] + STAFF_HEIGHT;
-    const rawPos = Math.round((bottomLineY - sy) / STEP_PX);
+    const idx = trackLayouts.findIndex((l) => sy <= l.end);
+    const at = idx === -1 ? trackLayouts.length-1 : idx;
+    const layout=trackLayouts[at];
+    const step=STEP_PX*layout.factor;
+    const score = system?.scores[at] ?? layout.score;
+    const staff:StaffId = layout.spec.split &&
+      sy>(layout.top+layout.bottom)/2 ? "bass" : score.staffIds[0];
+    const bottomLineY = (layout.staffTopOffsets[staff] + STAFF_HEIGHT)*layout.factor;
+    const rawPos = Math.round((bottomLineY - sy) / step);
     const staffPos = Math.max(-6, Math.min(14, rawPos));
-    const snapY = bottomLineY - staffPos * STEP_PX;
+    const snapY = bottomLineY - staffPos * step;
     const rawTick = scoreXToTick(score, relX);
     const bar = score.measures.find(m => m.startTick <= rawTick && rawTick < m.startTick + m.lengthTicks);
     const group = bar?.staves[staff]?.items.find(it =>
@@ -797,22 +789,50 @@ export function ScoreView({
   const systems = useMemo(() => {
     const render = (system?:ScoreSystem) => {
       const highlights = new Map<number, Highlight[]>();
-      const labels = system?.labels ?? TRACK_LABEL_W;
+      const left = system?.labels ?? TRACK_LABEL_W;
       const dpi = imagePage?.dpi;
       const metrics = dpi && PRINT_METRICS[dpi];
-      const hairline = metrics ? (dpi === 300 ? 2 : 1) / metrics.scale : 0;
-      const rule = metrics ? metrics.pen / metrics.scale : 0;
-      const stemOffset = metrics ? metrics.unit / (2 * metrics.scale) : 4.6;
-      const stemShift = metrics && dpi !== 300 ? hairline / 2 : 0;
       const notation = (
       <g>
-        {/* Render each engraved track */}
+        {trackLayouts.map(({top,bottom,spec},index)=>{
+          // Consecutive links form a single group, including the staff
+          // immediately above the first checked part.
+          const group=(field:"curl"|"square")=>{
+            if(!spec[field] || trackLayouts[index+1]?.spec[field])return;
+            let first=index-1;
+            while(first>0 && trackLayouts[first].spec[field]) first--;
+            return trackLayouts[first].top;
+          };
+          const curved=group("curl")??(spec.split&&!spec.curl&&!trackLayouts[index+1]?.spec.curl?top:undefined);
+          const square=group("square");
+          const inset=metrics?geometry.inset/metrics.scale:geometry.bracket?19:13;
+          const start=left-inset;
+          const edge=metrics?metrics.pen/metrics.scale:1.6;
+          const bx=left-(metrics?Math.min(inset*0.5,8/metrics.scale):6);
+          return <g key={index}>
+            {index>0&&<line x1={left+edge/2} x2={left+edge/2}
+              y1={trackLayouts[index-1].bottom} y2={top} stroke={pal.barLine} strokeWidth={edge}/>}
+            {curved!=null&&<g data-group="brace" transform={`translate(${start+1},0) scale(${Math.max(.35,(inset-(geometry.bracket?7:2))/13)},1)`}>
+              <PianoBraceGlyph x={11.5} topY={curved} bottomY={bottom} color={pal.ink}/>
+            </g>}
+            {square!=null&&<path data-group="bracket"
+              d={`M${left-1},${square-3}Q${bx+1},${square} ${bx+1},${square+1}V${bottom-1}Q${bx+1},${bottom} ${left-1},${bottom+3}`}
+              fill="none" stroke={pal.ink} strokeWidth={edge*2}/>}
+          </g>;
+        })}
         {trackLayouts.map((layout, tIdx) => {
-          const { staffTopOffsets } = layout;
-          const score = system?.scores[tIdx] ?? layout.score;
-          const captions=system ? layoutCaptions(score,options.typography,tier):layout.captions;
+          const { staffTopOffsets, factor } = layout;
+          const labels=left/factor;
+          const inset=metrics?(layout.spec.unit-geometry.metrics.unit)/(2*metrics.scale):0;
+          const score = staffDrawing(system?.scores[tIdx] ?? layout.score,factor,inset);
+          const hairline = metrics ? (layout.spec.step === 20 ? 2 : 1) / metrics.scale / factor : 0;
+          const rule = metrics ? metrics.pen / metrics.scale / factor : 0;
+          const stemOffset = metrics ? layout.spec.unit / (2 * metrics.scale * factor) : 4.6;
+          const stemShift = metrics && layout.spec.step !== 20 ? hairline / 2 : 0;
+          const captions=system || factor!==1 ? layoutCaptions(score,options.typography,tier):layout.captions;
           const isGrand = score.resolvedMode === "grand";
           const firstTopY = staffTopOffsets[score.staffIds[0]];
+          const changeStaff = activeTool==="select" && !output && score.staffStyle ? onStaff : undefined;
           const markY = (sym:EngravedSymbol)=>isGrand && sym.channel===1 ? staffTopOffsets.bass:firstTopY;
           const clickMark = (sym:EngravedSymbol) => (event:MouseEvent)=>{
             if(activeTool==="erase" && actions.current.onDeleteSymbol){
@@ -828,14 +848,15 @@ export function ScoreView({
             STAFF_HEIGHT;
 
           return (
-            <g key={`${score.trackSlot}-${tIdx}`}>
-              {imagePage?.dpi && printLayout?.flag3efBit0On !== false &&
+            <g key={`${score.trackSlot}-${tIdx}`} data-part={score.trackSlot}
+              transform={factor===1?undefined:`scale(${factor})`}>
+              {imagePage?.dpi && tracks[tIdx].name && printLayout?.flag3efBit0On !== false &&
                 <text data-part-name={score.trackSlot} x={6}
                   y={firstTopY - (imagePage.dpi === 180 ? 22 : 21)}
                   fontSize={imagePage.dpi === 72 ? 9 : imagePage.dpi === 180 ? 10 : 7}
                   fontFamily="monospace" fill={pal.ink}>{score.trackName}</text>}
               {/* Track Name label on left */}
-              {labels === LABEL_WIDTH && <>
+              {left === LABEL_WIDTH && <>
               <text
                 x={labels - 14}
                 y={(firstTopY + lastBottomY) / 2 + 4}
@@ -861,7 +882,7 @@ export function ScoreView({
               </text>
 
               </>}
-              {/* System initial barline + Piano brace for Grand Staff */}
+              {/* Initial barline. Group signs are drawn at system size above. */}
               <line
                 x1={labels + rule / 2}
                 y1={firstTopY}
@@ -870,15 +891,17 @@ export function ScoreView({
                 stroke={pal.barLine}
                 strokeWidth={rule || 1.6}
               />
-              {isGrand && (
-                <PianoBraceGlyph
-                  x={labels - 2}
-                  topY={firstTopY}
-                  bottomY={lastBottomY}
-                  color={pal.ink}
-                />
-              )}
-
+              {changeStaff && tIdx>0&&<rect data-group-handle={score.trackSlot}
+                x={labels-13/factor} y={firstTopY-3} width={14/factor} height={42} fill="transparent"
+                className="cursor-pointer" onClick={e=>{
+                  e.stopPropagation();
+                  changeStaff(score.trackSlot,{kind:"toggle",control:"brace",all:e.shiftKey});
+                }} onContextMenu={e=>{
+                  e.stopPropagation();e.preventDefault();
+                  changeStaff(score.trackSlot,{kind:"toggle",control:"bracket",all:e.shiftKey});
+                }}>
+                <title>Click for a brace, right-click for a bracket. Shift applies to all parts.</title>
+              </rect>}
               {/* Measures */}
               {score.measures.map((measure, mIdx) => {
                 const mx = labels + measure.x;
@@ -922,7 +945,7 @@ export function ScoreView({
                       const timeSigX = metrics
                         ? mx + Math.max(5, Math.min(
                             measure.contentStartX - stemOffset * 3,
-                            ((changes[0]?.changeClef ? metrics.clef : 0) + metrics.unit) / metrics.scale
+                            ((changes[0]?.changeClef ? layout.spec.clef : 0) + layout.spec.unit) / (metrics.scale*factor)
                               + (changes[0]?.changeKey && changes[0].keyFifths ? 9 * Math.abs(changes[0].keyFifths) + 6 : 0),
                           )) - 4
                         : mx + measure.contentStartX - 24;
@@ -950,6 +973,10 @@ export function ScoreView({
                               bottom={sBottomY} color={pal.ink} drums={score.percussionClef} />;
                           })}
 
+                          {changeStaff && !mIdx && !score.singleLine && changes[0]?.changeClef &&
+                            <StaffGrip slot={score.trackSlot} top={sTopY} x={mx+3}
+                              value={isGrand&&staffId==="bass"?score.staffStyle?.lowerGap??32:score.staffStyle?.upperGap??34}
+                              lower={isGrand&&staffId==="bass"} apply={changeStaff} color={pal.accent}/>}
                           {/* Stacked Time Signature */}
                           {measure.showTimeSig && (
                             (measure.numerator === 4 && measure.denominator === 4 && options.graphics?.flag0) ||
@@ -976,6 +1003,8 @@ export function ScoreView({
                             </g>
                           )}
 
+                          {/* EMPTY retains signs, captions and original column spacing. */}
+                          {!((score.staffStyle?.raw25??0)&STAFF_EMPTY) && <>
                           {/* Slanted Beams */}
                           {staffData.beams.map((beam) => {
                             const chords = beam.itemIndices.map(
@@ -1326,7 +1355,7 @@ export function ScoreView({
                                     end: head.playEndTick,
                                     x: hx,
                                     y: hy,
-                                    shape,
+                                    shape, factor,
                                     id: head.id,
                                   };
                                   const first = Math.floor(highlight.start / TICKS_PER_QUARTER);
@@ -1405,10 +1434,15 @@ export function ScoreView({
                               </g>
                             );
                           })}
+                          </>}
                         </g>
                       );
                     })}
 
+                    {layout.spec.join && tIdx>0 && <line data-joined-bar={measure.barNumber}
+                      x1={mEndX+rule/2} x2={mEndX+rule/2}
+                      y1={trackLayouts[tIdx-1].bottom/factor} y2={firstTopY}
+                      stroke={pal.barLine} strokeWidth={rule||1.4}/>}
                     {measure.symbols.filter(s=>s.subtype===56).map(s=>
                       <Barline key={s.instance} x={s.tick===measure.startTick?mx:s.tick===measure.startTick+measure.lengthTicks?mEndX:mx+s.xInMeasure}
                         top={firstTopY} bottom={lastBottomY} kind={s.value} color={pal.barLine} onClick={clickMark(s)}/>
@@ -1419,6 +1453,13 @@ export function ScoreView({
                         ? <line x1={mEndX + rule / 2} x2={mEndX + rule / 2} y1={firstTopY} y2={lastBottomY + hairline}
                             stroke={pal.barLine} strokeWidth={rule} />
                         : <Barline x={mEndX} top={firstTopY} bottom={lastBottomY} kind={isLastMeasure?8:undefined} color={pal.barLine}/>)}
+                    {changeStaff && tIdx>0&&!measure.symbols.some(s=>s.subtype===56) &&
+                      <rect data-join-handle={measure.barNumber} x={mEndX-3/factor} y={firstTopY}
+                        width={6/factor} height={lastBottomY-firstTopY} fill="transparent"
+                        className="cursor-pointer" onClick={e=>{
+                          e.stopPropagation();
+                          changeStaff(score.trackSlot,{kind:"toggle",control:"join",all:e.shiftKey});
+                        }}><title>Link barlines to the part above. Shift applies to all parts.</title></rect>}
                     {measure.symbols.map(sym=>{
                       const caption = captions.labels.get(sym.instance);
                       if(caption) return <ScoreText key={sym.instance} caption={caption}
@@ -1483,7 +1524,7 @@ export function ScoreView({
     };
     return pageMode ? pages.flatMap(p=>p.systems.map(render)) : [render()];
   }, [
-    trackLayouts, pages, pageMode, imagePage, output, options.graphics, options.typography, tier,
+    trackLayouts, onStaff, tracks, geometry, pages, pageMode, imagePage, output, options.graphics, options.typography, tier,
     pal,
     printLayout,
     selectedNoteId,
@@ -1500,7 +1541,9 @@ export function ScoreView({
         className="flex h-36 items-center justify-center font-mono text-xs"
         style={{ background: pal.bg, color: pal.muted }}
       >
-        Select or create a track to view musical notation
+        {options.fullScore && options.written
+          ? "No visible parts. Unmute a track, show it in Staff Style, or switch to a single part."
+          : "Select or create a track to view musical notation"}
       </div>
     );
   }
@@ -1519,7 +1562,7 @@ export function ScoreView({
           <g pointerEvents="none" color={pal.playhead}>
             {highlights.get(Math.floor(currentTick / TICKS_PER_QUARTER))?.map(
               (h) => currentTick >= h.start && currentTick < h.end && (
-                <g key={h.id} data-sounding="true">
+                <g key={h.id} data-sounding="true" transform={h.factor===1?undefined:`scale(${h.factor})`}>
                   <circle cx={h.x} cy={h.y} r={7.5} fill={pal.playhead} opacity={0.28} />
                   {h.shape}
                 </g>
@@ -1587,8 +1630,21 @@ export function ScoreView({
 
   if (pageMode) {
     return (
+      <div className="flex h-full min-h-0 flex-col">
+      {!output && onFormat && <ScoreLineControls
+        pages={pages} meta={trackMetaBySlot?.[engravedTracks[0].trackSlot]}
+        scale={options.fileTickScale??1} full={options.fullScore ?? tracks.length>1}
+        selectedTick={selectedLine} onFormat={onFormat}
+        select={(tick,reveal)=>{
+          setSelectedLine(tick);
+          if(!reveal)return;
+          const sys=pages.flatMap(page=>page.systems).find(s=>s.firstTick===tick);
+          const root=scrollRef.current;
+          const target=sys&&root?.querySelector(`[data-system="${sys.index}"]`);
+          if(root && target) root.scrollTop+=target.getBoundingClientRect().top-root.getBoundingClientRect().top-16;
+        }}/>}
       <div ref={scrollRef} id="notator-score-pages"
-        className="relative flex h-full w-full flex-col gap-6 overflow-auto p-3 sm:p-5"
+        className="relative flex min-h-0 w-full flex-1 flex-col gap-6 overflow-auto p-3 sm:p-5"
         style={{background: scoreTheme==="blueprint" ? "#05081d" : "#d8d6cf"}}>
         {pages.map((page,index)=>{
           const align=page.numberAlign;
@@ -1607,8 +1663,11 @@ export function ScoreView({
               {page.systems.map(sys=>
                 <g key={sys.index} data-system={sys.index} data-print-scale={sys.scale} transform={`translate(${sys.x} ${sys.y}) scale(${sys.scale})`}
                   onMouseMove={e=>handleSvgMouseMove(e,sys)} onMouseLeave={()=>setHoverGhost(null)}
+                  onClickCapture={onFormat?()=>setSelectedLine(sys.firstTick):undefined}
                   onClick={e=>handleSvgClick(e,sys)}
                   style={{cursor:isInsertNoteTool||isInsertSymTool?"crosshair":activeTool==="erase"?"not-allowed":"pointer"}}>
+                  {!output && onFormat && selectedLine!=null && selectedLine>=sys.firstTick && selectedLine<sys.endTick &&
+                    <path d={`M-5,10h3v${totalSvgHeight-20}h-3z`} fill={pal.playhead} pointerEvents="none"/>}
                   {body(sys)}
                 </g>)}
               {align && <text data-page-number={page.number} x={align==="left"?page.left:align==="right"?page.right:(page.left+page.right)/2}
@@ -1618,6 +1677,7 @@ export function ScoreView({
             </svg>
           );
         })}
+      </div>
       </div>
     );
   }
