@@ -207,7 +207,7 @@ export function notateRhythm(
           end: Math.max(start + 1, end),
           group,
           playStart: n.start,
-          playEnd: n.end,
+          playEnd: n.soundEnd ?? n.end,
         };
       })
       .sort((a, b) => a.start - b.start);
@@ -219,6 +219,10 @@ export function notateRhythm(
     for (let i = written.length - 1; i >= 0; i--) {
       const n = written[i];
       if (written[i + 1]?.start > n.start) next = written[i + 1].start;
+      // MIDI Meaning can multiply a pre-existing gate past the next
+      // onset. Never introduce a false tie there or across the barline.
+      if (n.soundEnd != null && n.playEnd <= next && !n.attrs?.independentNote)
+        n.end = Math.min(n.end, next);
       if (
         n.attrs?.independentNote ||
         n.attrs?.disableInterpretation ||

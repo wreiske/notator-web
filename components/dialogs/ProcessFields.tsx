@@ -8,6 +8,7 @@ import type {
   QuantizeModeName,
   UserGrooveEntry,
 } from "@/lib/son-parser/types";
+import { labels as signNames } from "@/lib/score/articulation";
 import { NOTEHEADS } from "@/lib/score/notation";
 import { FIRST_TICK, LAST_TICK } from "@/lib/notator/event-list";
 import { midiNoteName } from "@/lib/notator/format";
@@ -448,11 +449,11 @@ const marks: (readonly [
     "Horizontal offset",
     sequence(31, -15).map((n) => [n, n === 0 ? "Auto" : String(n)]),
   ],
-  ["attr9Glyph", "Gate mark", list(["None", "1", "2"])],
+  ["attr9Glyph", "Gate mark", list(signNames.gate.slice(0,3))],
   [
     "attr10Glyph",
     "Velocity mark",
-    list(["None", ...sequence(10, 1).map(String)]),
+    list([...signNames.accent, "Stopped (10)"]),
   ],
 ];
 

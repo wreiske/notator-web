@@ -85,6 +85,7 @@ export const sondocument_loadRef: (a: number, b: number, c: number) => [number, 
 export const sondocument_loadSeq: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
 export const sondocument_loadSetupFromBytes: (a: number, b: number, c: number, d: any) => [number, number, number];
 export const sondocument_locateChase: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
+export const sondocument_markNotes: (a: number, b: number, c: number, d: any, e: any) => [number, number, number];
 export const sondocument_mergeTracks: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
 export const sondocument_midiMeaning: (a: number) => [number, number, number];
 export const sondocument_midiMixerEvents: (a: number, b: number, c: number) => [number, number, number];

@@ -3,6 +3,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { CLEFS, DISPLAY_FORMATS, NOTEHEADS } from "@/lib/score/notation";
 import { SymbolInspector, type SymbolSelection } from "@/components/score/ScoreSymbolControls";
+import { MarkIcon } from "@/components/score/NoteMarkGlyph";
+import { labels as signNames } from "@/lib/score/articulation";
 import { NoteheadGlyph } from "@/components/score/NoteheadGlyph";
 import { triggerDownload } from "@/lib/notator/download";
 import type {
@@ -1141,22 +1143,6 @@ export function ScoreLayoutDialog({
                         </span>
                       </label>
                       <label className="flex flex-col gap-0.5 text-[9px] text-notator-text-dim">
-                        Gate Artic (0–3)
-                        <input
-                          type="number"
-                          min={0}
-                          max={3}
-                          value={noteAttrs.gateArticulation}
-                          onChange={(e) =>
-                            setNoteAttrs({
-                              ...noteAttrs,
-                              gateArticulation: Number(e.target.value) & 3,
-                            })
-                          }
-                          className="rounded border border-notator-border bg-notator-bg px-1.5 py-0.5 text-[10px] tabular-nums"
-                        />
-                      </label>
-                      <label className="flex flex-col gap-0.5 text-[9px] text-notator-text-dim">
                         X Offset
                         <input
                           type="number"
@@ -1176,7 +1162,7 @@ export function ScoreLayoutDialog({
                     </div>
 
                     <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                      {([["tieDir","Tie",2],["accidentalDistance","Accidental gap",3],["velArticulation","Velocity mark",10]] as const).map(([key,label,max]) =>
+                      {([["tieDir","Tie",2],["accidentalDistance","Accidental gap",3]] as const).map(([key,label,max]) =>
                         <label key={key} className="flex flex-col gap-1 text-[10px] text-notator-text-dim">
                           {label}
                           <select className="rounded border border-notator-border bg-notator-bg p-1"
@@ -1301,16 +1287,49 @@ export function ScoreLayoutDialog({
                       </label>
                     </div>
 
+                    <fieldset className="grid grid-cols-2 gap-2">
+                      <legend className="mb-1 text-[11px] font-semibold">Attached signs</legend>
+                      {([
+                        ["velArticulation","accent","Accent",1],
+                        ["gateArticulation","gate","Gate",1],
+                        ["e2Hi","fermata","Fermata",64],
+                        ["e3Hi","hand","Handgrip",64],
+                      ] as const).map(([field,kind,title,factor])=>{
+                        const value=(noteAttrs[field]??0)/factor;
+                        return <label key={kind} className="min-w-0 space-y-1 text-[10px] text-notator-text-dim">
+                          {title}
+                          <span className="flex min-w-0 items-center gap-1 text-notator-text">
+                            <MarkIcon mark={{kind,value}}/>
+                            <select value={value} aria-label={title}
+                              onChange={e=>setNoteAttrs({...noteAttrs,[field]:Number(e.target.value)*factor})}
+                              className="min-w-0 flex-1 rounded border border-notator-border bg-notator-bg p-1">
+                              {signNames[kind].map((label,i)=><option key={i} value={i}>{label}</option>)}
+                              {value>=signNames[kind].length && <option value={value}>Stored sign {value}</option>}
+                            </select>
+                          </span>
+                        </label>;
+                      })}
+                      <p className="col-span-2 text-[10px] text-notator-text-dim">
+                        {(doc.midiMeaning()?.flags??0)&1
+                          ? "MIDI Meaning is on. Changing an accent or staccato mark also edits this note’s MIDI."
+                          : "Notation only. Enable MIDI Meaning in MIDI Options to affect velocity and length."}
+                      </p>
+                    </fieldset>
                     <button
                       type="button"
                       id="btn-save-note-attrs"
                       onClick={() => {
-                        doc.setNoteAttributes(
-                          effectivePat,
-                          effectiveTrk,
-                          selectedEventIdx,
-                          noteAttrs,
-                        );
+                        const source=noteEvents.find(e=>e.index===selectedEventIdx);
+                        const current=doc.eventList(effectivePat,effectiveTrk)[selectedEventIdx];
+                        if (!source || !current || current.status!==9 || current.data1!==source.data1 ||
+                          current.data2!==source.data2 || source.fileTick!==current.fileTick || source.channel!==current.channel ||
+                          !doc.setNoteAttributes(effectivePat,effectiveTrk,selectedEventIdx,noteAttrs)) {
+                          setStatus("This note changed or the edit would move another note’s release. Select it again.");
+                          reloadAll();
+                          return;
+                        }
+                        setNoteEvents(doc.eventList(effectivePat,effectiveTrk).filter(e=>e.status===9 && e.data2>0));
+                        setNoteAttrs(doc.noteAttributes(effectivePat,effectiveTrk,selectedEventIdx));
                         onDocumentMutated();
                         setStatus(`Saved Single-Note Attributes for event #${selectedEventIdx}.`);
                       }}

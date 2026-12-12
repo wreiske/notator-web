@@ -2713,7 +2713,7 @@ function PlayerContent() {
   );
 
   // Batch `.SON` Staff Style + SUP16.RSC Single-Note Attributes & PrintPageLayout for the SVG Score Engraver
-  const { trackMetaBySlot, printLayout, scoreGraphics, scoreTypography } = useMemo(() => {
+  const { trackMetaBySlot, printLayout, scoreGraphics, scoreTypography, scoreMeaning } = useMemo(() => {
     const doc = docRef.current;
     const map: Record<number, TrackScoreMetadata> = {};
     let layout: PrintPageLayout | null = null;
@@ -2732,7 +2732,7 @@ function PlayerContent() {
         layout = null;
       }
     }
-    return { trackMetaBySlot: map, printLayout: layout, scoreGraphics:doc?.globalScoreParams(),
+    return { trackMetaBySlot: map, printLayout: layout, scoreMeaning:doc?.midiMeaning(), scoreGraphics:doc?.globalScoreParams(),
       scoreTypography:{fonts:doc?.scoreFonts(),styles:doc?.scoreFontStyles(),local:scoreFontFiles} };
   }, [song, activePatternIndex,scoreFontFiles]);
   const { noteCount, minNote, maxNote } = useMemo(() => {
@@ -3724,6 +3724,14 @@ function PlayerContent() {
             return true;
           }}
           onOpenScoreLayout={() => openScoreLayout("staff")}
+          meaning={scoreMeaning}
+          onMarkNotes={(slot, notes, mark) => {
+            const tgt = resolveTrackTarget(activePatternIndex,slot);
+            const doc=docRef.current;
+            if (!doc?.markNotes(tgt.pattern,tgt.track,notes,mark)) return false;
+            refreshFromDocument(activePatternRef.current);
+            return true;
+          }}
           onInspectNote={(slot, event) => openScoreLayout("notes", slot, event)}
           onClose={() => setShowScoreEditor(false)}
         />

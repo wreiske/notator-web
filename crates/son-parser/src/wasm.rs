@@ -2521,25 +2521,34 @@ impl SonDocument {
         event_index: usize,
         attrs: JsValue,
     ) -> Result<bool, JsError> {
+        let e2 = js_sys::Reflect::has(&attrs, &"e2Hi".into()).unwrap_or(false);
+        let e3 = js_sys::Reflect::has(&attrs, &"e3Hi".into()).unwrap_or(false);
         let mut a: score_layout::SingleNoteAttributes = from_js(attrs)?;
         let slot = self.slot(pattern, track)?;
-        let Some(src) = edit::source_slot(&self.image, slot) else { return Ok(false) };
-        self.song = None;
-        Ok(edit::with_track_undo(&mut self.image, src, |img, src| {
-            let ev = img.track_mut(src)?.events.get_mut(event_index)?;
-            if !ev.is_note_on() {
-                return None;
-            }
-            let existing = score_layout::SingleNoteAttributes::from_note_event(ev);
-            if a.e2_hi == 0 {
-                a.e2_hi = existing.e2_hi;
-            }
-            if a.e3_hi == 0 {
-                a.e3_hi = existing.e3_hi;
-            }
-            a.apply_to_note_event(ev);
-            Some(())
-        }).is_some())
+        // Older clients did not expose the fermata or handgrip bits.
+        if !e2 || !e3 {
+            let Some(event) = edit::source_slot(&self.image, slot)
+                .and_then(|src| self.image.track(src))
+                .and_then(|track| track.events.get(event_index)) else {return Ok(false)};
+            let old = score_layout::SingleNoteAttributes::from_note_event(event);
+            if !e2 {a.e2_hi = old.e2_hi;}
+            if !e3 {a.e3_hi = old.e3_hi;}
+        }
+        let ok = crate::articulation::edit_attributes(&mut self.image, slot, event_index, a);
+        if ok { self.song = None; }
+        Ok(ok)
+    }
+
+    /// Attach or remove one sign on the selected source notes in a single undo.
+    #[wasm_bindgen(js_name = markNotes)]
+    pub fn mark_notes(
+        &mut self, pattern: u16, track: u16, targets: JsValue, mark: JsValue,
+    ) -> Result<bool, JsError> {
+        let slot = self.slot(pattern, track)?;
+        let notes: Vec<crate::articulation::Target> = from_js(targets)?;
+        let ok = crate::articulation::mark_notes(&mut self.image, slot, &notes, from_js(mark)?);
+        if ok { self.song = None; }
+        Ok(ok)
     }
 
     /// Update a score symbol's graphic `(xOffset, yOffset)` (`-64..=+63`, centered on `0x40`).
@@ -2885,6 +2894,7 @@ impl SonDocument {
             event_index: usize,
             file_tick: u32,
             end_file_tick: Option<u32>,
+            written_end_file_tick: Option<u32>,
             played: Option<(u8, u8, u8)>,
             tick: u32,
             pitch: u8,
@@ -2917,10 +2927,18 @@ impl SonDocument {
         };
         let mut notes = Vec::new();
         let params = t.params();
+        let meaning = options::MidiMeaning::from_image(&self.image).unwrap_or_default();
         for note in src.notes() {
             if note.start >= TICK_ORIGIN {
                 let ev = &src.events[note.on_index];
+                let attrs = score_layout::SingleNoteAttributes::from_note_event(ev);
+                let written_end_file_tick = note.end.and_then(|end| {
+                    let ticks = end.checked_sub(note.start)?;
+                    let written = meaning.written_ticks(ticks, &attrs);
+                    (ticks != written).then_some((note.start - TICK_ORIGIN) + written)
+                });
                 notes.push(JsScoreNoteMeta {
+                    written_end_file_tick,
                     event_index: note.on_index,
                     file_tick: note.start - TICK_ORIGIN,
                     end_file_tick: note.end.map(|end| end.saturating_sub(TICK_ORIGIN)),
@@ -2929,7 +2947,7 @@ impl SonDocument {
                     pitch: ev.data1() & 0x7F,
                     velocity: ev.data2() & 0x7F,
                     channel: ev.channel() & 0x0F,
-                    attrs: score_layout::SingleNoteAttributes::from_note_event(ev),
+                    attrs,
                 });
             }
         }

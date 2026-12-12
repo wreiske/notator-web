@@ -624,9 +624,9 @@ pub fn set_track_drum_map_enabled(t: &mut TrackBlock, enabled: bool) {
 pub struct MidiMeaning {
     /// 9 velocity offsets (`-127..=127`) for score articulation glyphs `0xC8..0xD0`.
     pub velocity_offsets: [i8; 9],
-    /// 2 gate/length style values (`0..=4`) for glyphs `0xFA..0xFB`.
+    /// 2 staccato right-shift counts (`0..=4`) for glyphs `0xFA..0xFB`.
     pub gate_values: [u8; 2],
-    /// Toggle bits at `+0x283A` (bit 0 = toggle 1, bit 1 = toggle 2).
+    /// Toggle bits at `+0x283A` (bit 0 = MIDI Meaning, bit 1 = fixed velocities).
     pub flags: u8,
     /// Initialization sentinel at `+0x283B` (`2` once initialized by `C:0x3b9ea`).
     pub init_sentinel: u8,

@@ -11,6 +11,7 @@ import {
 } from "react";
 import type {
   PrintPageLayout,
+  NoteMark,
   SignatureChange,
   Track,
   TrackScoreMetadata,
@@ -42,6 +43,8 @@ import { snapDisplay, snapTuplet } from "@/lib/score/rhythm";
 import { layoutCaptions, printerTier } from "@/lib/score/typography";
 import { ScoreSymbol, ScoreSpan, Barline, symbolPadding } from "./ScoreSymbol";
 import { ScoreText } from "./ScoreText";
+import { nameOfMark, placeSigns } from "@/lib/score/articulation";
+import { NoteMarkGlyph } from "./NoteMarkGlyph";
 import { NoteheadGlyph } from "./NoteheadGlyph";
 import { midiNoteName } from "@/lib/notator/format";
 import { useTheme } from "@/components/ui/ThemeSwitcher";
@@ -51,6 +54,7 @@ export type ScoreTheme = "auto" | "blueprint" | "atari" | "paper";
 export type ScoreTool =
   | "select"
   | "erase"
+  | "attach"
   | "note-whole"
   | "note-half"
   | "note-quarter"
@@ -88,6 +92,8 @@ export interface ScoreViewProps {
   songTitle?: string;
   /** Active interactive editing tool (default "select") */
   activeTool?: ScoreTool;
+  /** No explicit sign means place the current partbox selection. */
+  onMark?: (trackSlot: number, events: number[], sign?: NoteMark) => void;
   /** Ref forwarded to SVG element for Export SVG / Print */
   svgExportRef?: React.RefObject<SVGSVGElement | null>;
   onSeek?: (tick: number) => void;
@@ -519,6 +525,7 @@ export function ScoreView({
   output = false,
   songTitle,
   activeTool = "select",
+  onMark,
   svgExportRef,
   onSeek,
   onAuditionNote,
@@ -767,10 +774,10 @@ export function ScoreView({
   // The full editor supplies fresh callbacks on every frame. Let click
   // handlers read the most recently committed callbacks without invalidating
   // the entire SVG whenever the playhead moves.
-  const actions = useRef({ onDeleteNote, onDeleteSymbol, onInspectSymbol, onAuditionNote, onInspectNote });
+  const actions = useRef({ onDeleteNote, onDeleteSymbol, onInspectSymbol, onAuditionNote, onInspectNote, onMark });
   useLayoutEffect(() => {
-    actions.current = { onDeleteNote, onDeleteSymbol, onInspectSymbol, onAuditionNote, onInspectNote };
-  }, [onDeleteNote, onDeleteSymbol, onInspectSymbol, onAuditionNote, onInspectNote]);
+    actions.current = { onDeleteNote, onDeleteSymbol, onInspectSymbol, onAuditionNote, onInspectNote, onMark };
+  }, [onDeleteNote, onDeleteSymbol, onInspectSymbol, onAuditionNote, onInspectNote, onMark]);
 
   const systems = useMemo(() => {
     const render = (system?:ScoreSystem) => {
@@ -1214,6 +1221,23 @@ export function ScoreView({
                                   </>
                                 )}
 
+                                {placeSigns(chord, STEP_PX).map(sign => (
+                                  <g key={sign.kind} transform={`translate(${cx},${sTopY + sign.y})`}
+                                    data-sign={sign.kind} data-variant={sign.value} color={pal.ink}
+                                    onClick={ev => {
+                                      if (activeTool === "erase") {
+                                        ev.stopPropagation();
+                                        actions.current.onMark?.(score.trackSlot, sign.events, {kind:sign.kind,value:0});
+                                      } else if (activeTool === "select" && sign.events.length) {
+                                        ev.stopPropagation();
+                                        actions.current.onInspectNote?.(score.trackSlot, sign.events[0]);
+                                      }
+                                    }}>
+                                    <title>{nameOfMark(sign)}</title>
+                                    {!output && <rect x={-8} y={-5.4} width={16} height={10.8} fill="transparent" />}
+                                    <NoteMarkGlyph mark={sign}/>
+                                  </g>
+                                ))}
                                 {/* Individual noteheads */}
                                 {chord.notes.map((head, hi) => {
                                   const hx =
@@ -1290,6 +1314,13 @@ export function ScoreView({
                                       }}
                                       onClick={(ev) => {
                                         const { onDeleteNote, onAuditionNote } = actions.current;
+                                        if (activeTool === "attach") {
+                                          ev.stopPropagation();
+                                          const targets = ev.shiftKey ? chord.notes : [head];
+                                          const ids = targets.flatMap(h => h.sourceEvent == null ? [] : [h.sourceEvent]);
+                                          if (ids.length) actions.current.onMark?.(score.trackSlot,ids);
+                                          return;
+                                        }
                                         if (
                                           isInsertNoteTool ||
                                           isInsertSymTool

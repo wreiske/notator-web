@@ -136,6 +136,10 @@ def editor_plan(path):
         if type(offset) is not int or offset in used or offset < -1100:
             raise ValueError('Invalid or duplicate editor key frame')
         used.add(offset)
+        # Optional IKBD mouse test adapter for direct partbox gestures.
+        motion = re.fullmatch(r'relmouse (-?[0-9]{1,2}) (-?[0-9]{1,2})', action)
+        if motion or action in ('leftdown', 'leftup', 'rightdown', 'rightup'):
+            continue
         if not re.fullmatch(r'(?:key(?:down|up|press)|gate) [0-9]+|capture', action):
             raise ValueError('Unknown editor action')
         if action != 'capture':

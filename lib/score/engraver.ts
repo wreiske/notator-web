@@ -73,6 +73,8 @@ export interface RawScoreNote {
   id: string;
   start: number;
   end: number;
+  /** Sounding end when MIDI Meaning gives a different written length. */
+  soundEnd?: number;
   pitch: number;
   velocity: number;
   sourceTrackIndex: number;
@@ -103,6 +105,7 @@ export interface EngravedNotehead {
   sourceTick: number;
   sourcePitch: number;
   sourceEvent?: number;
+  signs?: SingleNoteAttributes;
   /** +1 if shifted right to avoid 2nd-interval collision */
   chordOffset: 0 | 1;
   /** Notehead glyph style (drums or SUP16.RSC notehead 0..13) */
@@ -509,7 +512,9 @@ export function extractRawNotes(
         ? loopTicks || start + 192
         : Math.max(start + 1 / scale, note.endFileTick / scale);
       baseNotes.push({
-        start, end, userRest, pitch: userRest ? key : transpose(key, channel), velocity, channel: note.channel,
+        start, end: note.writtenEndFileTick == null ? end : note.writtenEndFileTick / scale,
+        soundEnd: note.writtenEndFileTick == null ? undefined : end,
+        userRest, pitch: userRest ? key : transpose(key, channel), velocity, channel: note.channel,
         origStart: note.tick, origPitch: note.pitch, attrs: note.attrs,
         sourceEvent: note.eventIndex,
       });
@@ -553,6 +558,7 @@ export function extractRawNotes(
       if (start >= end) continue;
       out.push({
         ...note, id: `${sourceTrackIndex}-${out.length}`, sourceTrackIndex, start, end,
+        soundEnd: note.soundEnd == null ? undefined : Math.min(limit, note.soundEnd + offset),
         isLoopRepeat: cycle > 0,
       });
     }
@@ -886,7 +892,7 @@ export function engraveTrack(
         absStart: segStart,
         playStart:
           note.start < sp.startTick ? sp.startTick : note.playStart,
-        playEnd: note.end > barEnd ? barEnd : note.playEnd,
+        playEnd: note.end > barEnd ? Math.min(barEnd, note.playEnd) : note.playEnd,
         isLoopRepeat: note.isLoopRepeat,
         tiedFromPrev: note.start < sp.startTick,
         tiedToNext: note.end > barEnd,
@@ -1050,6 +1056,8 @@ export function engraveTrack(
               const heads: EngravedNotehead[] = [];
               for (const sl of chordSlices) {
                 const na = sl.attrs;
+                const attached = isFirst && !sl.tiedFromPrev &&
+                  (na?.velArticulation || na?.gateArticulation || na?.e2Hi || na?.e3Hi) ? na : undefined;
                 const headPlayStart = isFirst ? sl.playStart : Math.max(sl.playStart,sp.startTick+atomTick);
                 const headPlayEnd = isLast ? sl.playEnd : Math.min(sl.playEnd,sp.startTick+atomTick+atom.ticks);
                 if (staff === "drums" && !drumMap) {
@@ -1060,6 +1068,7 @@ export function engraveTrack(
                     sourceTick: sl.sourceTick,
                     sourcePitch: sl.sourcePitch,
                     sourceEvent: sl.sourceEvent,
+                    signs: attached,
                     tieDir: na?.tieDir,
                     accidentalDistance: na?.accidentalDistance,
                     velocity: sl.velocity,
@@ -1119,6 +1128,7 @@ export function engraveTrack(
                     sourceTick: sl.sourceTick,
                     sourcePitch: sl.sourcePitch,
                     sourceEvent: sl.sourceEvent,
+                    signs: attached,
                     tieDir: na?.tieDir,
                     accidentalDistance: na?.accidentalDistance,
                     velocity: sl.velocity,

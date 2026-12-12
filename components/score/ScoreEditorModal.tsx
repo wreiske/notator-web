@@ -8,6 +8,9 @@ import type {
   NewScoreSymbol,
   ScoreSymbolEdit,
   GlobalScoreParams,
+  MidiMeaning,
+  NoteMark,
+  NoteMarkTarget,
   PrintPageLayout,
   SignatureChange,
   Track,
@@ -24,6 +27,7 @@ import { defaultMark, MarkPalette, SymbolInspector, type SymbolSelection } from 
 import { downloadScore, printScore, type PrintFromLayout } from "./score-output";
 import { scoreRange, type PaperSize } from "@/lib/score/pages";
 import { useTheme } from "@/components/ui/ThemeSwitcher";
+import { AttachedPalette } from "./NoteMarkGlyph";
 import { ScoreEventPane } from "./ScoreEventPane";
 import { formatNotatorPos } from "@/lib/notator/format";
 import { NativeDialog } from "@/components/ui/NativeDialog";
@@ -59,6 +63,8 @@ interface ScoreEditorModalProps {
   onEditSymbol: (trackSlot:number, patch:ScoreSymbolEdit)=>boolean;
   onChangeMeter: (tick:number,n:number,d:number)=>boolean;
   onOpenScoreLayout?: () => void;
+  meaning?: MidiMeaning | null;
+  onMarkNotes?: (slot: number, notes: NoteMarkTarget[], mark: NoteMark) => boolean;
   onInspectNote?: (trackSlot: number, eventIndex: number) => void;
   onClose: () => void;
 }
@@ -123,6 +129,8 @@ export function ScoreEditorModal({
   onChangeMeter,
   onOpenScoreLayout,
   onInspectNote,
+  onMarkNotes,
+  meaning,
   onClose,
 }: ScoreEditorModalProps) {
   const [scope, setScope] = useState<"single" | "full">("single");
@@ -136,6 +144,7 @@ export function ScoreEditorModal({
   const [showEventSplit, setShowEventSplit] = useState(false);
 
   // Palette tool state
+  const [sign, setSign] = useState<NoteMark>({kind:"accent",value:1});
   const [activeTool, setActiveTool] = useState<ScoreTool>("select");
   const [drumKey,setDrumKey]=useState<number|undefined>();
   const [voice, setVoice] = useState<number>(0);
@@ -674,6 +683,8 @@ export function ScoreEditorModal({
             Score Symbols
           </div>
           <div className="grid grid-cols-2 gap-1 md:grid-cols-1">
+            {onMarkNotes && toolBtn("attach", ">", "Note signs")}
+            {onMarkNotes && activeTool === "attach" && <AttachedPalette mark={sign} set={setSign} meaning={meaning}/>}
             {toolBtn("sym-text", "T", "TEXT")}
             {toolBtn("sym-lyrics", "L", "LYRICS")}
             {toolBtn("sym-chord", "C", "CHORD")}
@@ -726,6 +737,15 @@ export function ScoreEditorModal({
               voice={voice} drumKey={activeMeta?.drumMap&&scope==="single"?drumKey:undefined}
               onPlaceNote={handlePlaceNote}
               onInspectNote={onInspectNote}
+              onMark={(slot, ids, mark) => {
+                const selected=new Set(ids);
+                const notes=trackMetaBySlot?.[slot]?.notes.filter(n=>selected.has(n.eventIndex));
+                if(!notes?.length || notes.length!==selected.size || !onMarkNotes?.(slot,notes,mark??sign)){
+                  setEntryError("Could not attach this sign. Check the selected notes and any overlapping releases.");
+                  return;
+                }
+                setEntryError("");
+              }}
               onDeleteNote={(tick, pitch, slot, eventIndex) =>
                 onDeleteNote(slot, tick, pitch, eventIndex)
               }

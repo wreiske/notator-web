@@ -1,5 +1,6 @@
 import type { MouseEvent, ReactNode } from "react";
 import type { EngravedSymbol, EngravedTrackScore } from "@/lib/score/engraver";
+import { placeSigns } from "@/lib/score/articulation";
 import { DYNAMICS, MARKINGS } from "@/lib/score/symbols";
 
 const step = 4.5;
@@ -523,5 +524,16 @@ export function symbolPadding(score: EngravedTrackScore) {
       );
       below = Math.max(below, Math.max(0, -curve, end, h) + y + 6);
     }
+  for (const m of score.measures) {
+    for (const id of score.staffIds) {
+      for (const item of m.staves[id].items) {
+        if (item.kind !== "chord") continue;
+        for (const {y} of placeSigns(item, step)) {
+          above = Math.max(above, 10 - y);
+          below = Math.max(below, y - 8 * step + 10);
+        }
+      }
+    }
+  }
   return { above, below };
 }

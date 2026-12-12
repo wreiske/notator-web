@@ -1246,7 +1246,16 @@ export interface SysExStream {
 
 // ── Loop 12: Batch Score Metadata, Groove Design & MIDI Mixer ──
 
+export type NoteMarkKind = "accent" | "gate" | "fermata" | "hand";
+export interface NoteMark {
+  kind: NoteMarkKind;
+  /** One-based variant in the selected family. Zero removes a sign. */
+  value: number;
+}
+export type NoteMarkTarget = Pick<ScoreNoteMeta, "eventIndex" | "fileTick" | "pitch" | "channel" | "velocity">;
 export interface ScoreNoteMeta {
+  /** Written duration before display quantization when MIDI Meaning shortens a note. */
+  writtenEndFileTick?: number;
   fileTick: number;
   endFileTick?: number;
   /** Transposed pitch, processed velocity and output channel. Omitted when filtered. */

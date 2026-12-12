@@ -7,6 +7,7 @@ import type {
   SongFlags,
 } from "@/lib/son-parser/types";
 import type { SonDocument } from "@/lib/son-parser/wasm-adapter";
+import { MeaningFields } from "./MeaningFields";
 import { LiveTransformSlots } from "./LiveTransformSlots";
 import { KeyRemoteSettings } from "./KeyRemoteSettings";
 import { NativeDialog } from "@/components/ui/NativeDialog";
@@ -23,7 +24,6 @@ interface MidiOptionsDialogProps {
 }
 
 const PORT_NAMES = ["Port A", "Port B", "Port C", "Port D", "Port E", "Port F"];
-const DYNAMICS_LABELS = ["ppp", "pp", "p", "mp", "mf", "f", "ff", "fff", "sfz"];
 
 export function MidiOptionsDialog({
   open,
@@ -401,63 +401,16 @@ export function MidiOptionsDialog({
         {/* ── Tab 4: MIDI Meaning (Dynamics Velocity & Articulation Gate) ── */}
         {tab === "meaning" && meaning && (
           <div className="space-y-3 rounded border border-notator-border/70 bg-notator-surface/40 p-3">
-            <div className="text-[10px] font-bold uppercase text-notator-text-dim">
-              Dynamic Symbol Velocity Offsets
-            </div>
-            <div className="grid grid-cols-3 gap-2 sm:grid-cols-9">
-              {meaning.velocityOffsets.slice(0, 9).map((val, i) => (
-                <label
-                  key={i}
-                  className="flex flex-col items-center gap-0.5 rounded border border-notator-border/50 bg-notator-bg p-1.5 text-[9px]"
-                >
-                  <span className="font-bold italic text-notator-cyan">
-                    {DYNAMICS_LABELS[i] ?? `D${i + 1}`}
-                  </span>
-                  <input
-                    type="number"
-                    min={-127}
-                    max={127}
-                    value={val}
-                    onChange={(e) => {
-                      const next = structuredClone(meaning);
-                      next.velocityOffsets[i] = Number(e.target.value);
-                      setMeaning(next);
-                    }}
-                    className="w-full rounded border border-notator-border bg-notator-surface px-1 py-0.5 text-center text-[10px] tabular-nums"
-                  />
-                </label>
-              ))}
-            </div>
-
-            <div className="grid grid-cols-2 gap-2">
-              {meaning.gateValues.slice(0, 2).map((val, i) => (
-                <label
-                  key={i}
-                  className="flex items-center justify-between rounded border border-notator-border/50 bg-notator-bg px-2.5 py-1.5 text-[10px]"
-                >
-                  <span>{i === 0 ? "Staccato Gate %" : "Legato / Tenuto Gate %"}</span>
-                  <input
-                    type="number"
-                    min={0}
-                    max={255}
-                    value={val}
-                    onChange={(e) => {
-                      const next = structuredClone(meaning);
-                      next.gateValues[i] = Number(e.target.value);
-                      setMeaning(next);
-                    }}
-                    className="w-16 rounded border border-notator-border bg-notator-surface px-1.5 py-0.5 text-right text-[10px] tabular-nums"
-                  />
-                </label>
-              ))}
-            </div>
-
+            <MeaningFields meaning={meaning} onChange={setMeaning}/>
             <button
               type="button"
               onClick={() => {
-                doc.setMidiMeaning(meaning);
+                if (!doc.setMidiMeaning({...meaning,initSentinel:2})) {
+                  setStatus("Could not store MIDI Meaning in this song.");
+                  return;
+                }
                 onDocumentMutated();
-                setStatus("Saved MIDI Meaning velocity & gate table to Slot 7.");
+                setStatus("Saved MIDI Meaning for this song.");
               }}
               className="notator-btn rounded border-notator-accent bg-notator-accent px-3 py-1 text-[10px] font-bold text-white"
             >

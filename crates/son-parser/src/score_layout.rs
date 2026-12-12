@@ -792,10 +792,10 @@ pub struct SingleNoteAttributes {
     pub ntuplet_count: u8,
     /// `E5 bits 6..4`: N-Tuplet base duration (`0="1/1", 1="1/2", 2="1/4", 3="1/8", 4="1/16", 5="1/32", 6="1/64"`).
     pub ntuplet_base_dur: u8,
-    /// Upper bits `7..6` of `E2` (preserved losslessly for corpus files like `EXAMPLE.SON`).
+    /// Fermata (E2 bits 7..6). 0x40 above, 0x80 below.
     #[cfg_attr(feature = "wasm", serde(default))]
     pub e2_hi: u8,
-    /// Upper bits `7..6` of `E3` (preserved losslessly).
+    /// Handgrip (E3 bits 7..6). 0x40 circle, 0x80 square.
     #[cfg_attr(feature = "wasm", serde(default))]
     pub e3_hi: u8,
 }

@@ -57,6 +57,8 @@ import type {
   ScoreFonts,
   ScoreFontStyles,
   SegmentCopyOptions,
+  NoteMark,
+  NoteMarkTarget,
   SingleNoteAttributes,
   SongData,
   SongFlags,
@@ -611,6 +613,7 @@ export interface SonDocument extends PlaySource {
 
   // ── Loop 12: Batch Score Metadata, Groove Design & MIDI Mixer ──
   trackScoreMetadata(pattern: number, track: number): TrackScoreMetadata;
+  markNotes(pattern: number, track: number, targets: NoteMarkTarget[], mark: NoteMark): boolean;
   deleteScoreNote(pattern: number, track: number, eventIndex: number, tick: number, key: number): boolean;
   insertScoreNote(pattern: number, track: number, note: EditedNote, transpose: number): boolean;
   batchEdit(pattern: number, track: number, command: BatchEdit, revision?: string): BatchPreview;
@@ -1230,6 +1233,7 @@ function wrapDoc(doc: InstanceType<WasmModule["SonDocument"]>, mod: WasmModule):
       doc.reassembleSysexStreams(pattern, track) as SysExStream[],
 
     // Loop 12
+    markNotes: (pattern, track, targets, mark) => doc.markNotes(pattern, track, targets, mark),
     deleteScoreNote: (pattern, track, eventIndex, tick, key) =>
       doc.deleteScoreNote(pattern, track, eventIndex, tick, key),
     insertScoreNote: (pattern, track, note, transpose) =>

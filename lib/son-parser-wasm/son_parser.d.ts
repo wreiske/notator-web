@@ -294,6 +294,10 @@ export class SonDocument {
      */
     locateChase(target_view_tick: number, arrange_mode: boolean, active_pattern: number, silent: boolean): any;
     /**
+     * Attach or remove one sign on the selected source notes in a single undo.
+     */
+    markNotes(pattern: number, track: number, targets: any, mark: any): boolean;
+    /**
      * Merge `src` track into `dst` track (`C:0x2ea8a`).
      */
     mergeTracks(src_pattern: number, src_track: number, dst_pattern: number, dst_track: number): boolean;
@@ -974,6 +978,7 @@ export interface InitOutput {
     readonly sondocument_loadSeq: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
     readonly sondocument_loadSetupFromBytes: (a: number, b: number, c: number, d: any) => [number, number, number];
     readonly sondocument_locateChase: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
+    readonly sondocument_markNotes: (a: number, b: number, c: number, d: any, e: any) => [number, number, number];
     readonly sondocument_mergeTracks: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
     readonly sondocument_midiMeaning: (a: number) => [number, number, number];
     readonly sondocument_midiMixerEvents: (a: number, b: number, c: number) => [number, number, number];
