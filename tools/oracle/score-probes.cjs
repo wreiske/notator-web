@@ -38,6 +38,28 @@ async function generate(dir) {
           stemDir: "up",
         });
       }
+      if (clef === 1) {
+        const layout = doc.printPageLayout();
+        for (const [name, overrides] of Object.entries({
+          partial: { rangeStart: 192, rangeEnd: 1088 },
+          left: { rangeStart: 768, rangeEnd: 2304, flag3e8: false },
+          fixed: { rangeEnd: 6912, barsOrSize3ef: 3 },
+          justified: { flag3efBit1: true },
+          margins: {
+            barsOrSize3ef: 1,
+            marginA: 60,
+            marginB: 30,
+            barNumberOffset: 45,
+            barNumberStep: 1,
+          },
+        })) {
+          doc.setPrintPageLayout({ ...layout, ...overrides });
+          writeFileSync(join(dir, `page-${name}.SON`), doc.toBytes(), {
+            flag: "wx",
+          });
+        }
+        doc.setPrintPageLayout(layout);
+      }
       writeFileSync(join(dir, `clef${clef}.SON`), doc.toBytes(), {
         flag: "wx",
       });

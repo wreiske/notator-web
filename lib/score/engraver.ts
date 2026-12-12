@@ -20,6 +20,7 @@ import {
 } from "./notation";
 import { notateRhythm, rhythmAtoms, type TupletSpan } from "./rhythm";
 import type {
+  GlobalScoreParams,
   NotationSymbol,
   SignatureChange,
   SingleNoteAttributes,
@@ -58,6 +59,10 @@ export interface ScoreOptions {
   fileTickScale?: number;
   /** Active Arrange row transpose in semitones (0 in Pattern mode) */
   arrangeTranspose?: number;
+  /** Exact inclusive left and exclusive right limits for page output. */
+  range?: { start:number; end?:number };
+  /** .SON global display parameters 0x40, 0x5a, 0x5b. */
+  graphics?: GlobalScoreParams;
 }
 
 export interface RawScoreNote {
@@ -575,6 +580,7 @@ function buildMeasureSpans(
   signatures: SignatureChange[] | undefined,
   totalTicks: number,
   fallbackTicksPerMeasure: number,
+  range?: ScoreOptions["range"],
 ): MeasureSpan[] {
   const sigs: SignatureChange[] =
     signatures && signatures.length > 0
@@ -589,7 +595,8 @@ function buildMeasureSpans(
           },
         ];
 
-  const minTotal = Math.max(totalTicks, sigs[0].barTicks * 4);
+  const start = range?.start ?? 0;
+  const minTotal = range?.end ?? Math.max(totalTicks, start+1, sigs[0].barTicks * (range ? 1 : 4));
   const out: MeasureSpan[] = [];
   let tick = 0;
   let barIdx = 0;
@@ -617,11 +624,13 @@ function buildMeasureSpans(
     prevNum = sig.numerator;
     prevDen = sig.denominator;
 
-    out.push({
-      index: barIdx,
+    const barStart = Math.max(start, tick);
+    const barEnd = Math.min(tick + len,range?.end ?? Infinity);
+    if (barEnd > barStart) out.push({
+      index: out.length,
       barNumber: barIdx + 1,
-      startTick: tick,
-      lengthTicks: len,
+      startTick: barStart,
+      lengthTicks: barEnd - barStart,
       numerator: sig.numerator,
       denominator: sig.denominator,
       showTimeSig,
@@ -691,7 +700,7 @@ export function engraveTrack(
   const rawNotes = extractRawNotes(
     track,
     track.trackIndex,
-    totalTicks,
+    options.range?.end ?? totalTicks,
     options.fileTickScale ?? 1,
     options.arrangeTranspose ?? 0,
     meta,
@@ -746,6 +755,7 @@ export function engraveTrack(
     signatures,
     effectiveTotalTicks,
     fallbackTicksPerMeasure,
+    options.range,
   );
 
   // Determine active polyphonic voice configurations (CR3.RSC Tree 9: Voice 1 bit 7 = polyphonic mode master switch)
@@ -1180,6 +1190,7 @@ export function engraveTrack(
             items.length,
             beams.length,
             forcedDir,
+            options.graphics,
           );
           beams.push(...voiceBeams);
 
@@ -1287,6 +1298,10 @@ export function engraveTrack(
   // Map `.SON` score symbols onto engraved measures
   const spanningSymbols: EngravedSymbol[] = [];
   for (const sym of track.symbols) {
+    if (options.range) {
+      const span = sym.subtype >= 64 && sym.subtype <= 66 ? Math.max(sym.lengthTicks||192, 48) : 1;
+      if (sym.tick + span <= options.range.start || sym.tick >= (options.range.end ?? Infinity)) continue;
+    }
     const mapped = mapSymbolToMeasures(sym, measures);
     if (!mapped) continue;
     const m = measures[mapped.measureIndex];
@@ -1327,6 +1342,7 @@ function computeBeamGroups(
   endIdx: number = items.length,
   idOffset: number = 0,
   forcedStemDir?: 1 | -1,
+  graphics?: GlobalScoreParams,
 ): EngravedBeamGroup[] {
   const groups: EngravedBeamGroup[] = [];
   let current: number[] = [];
@@ -1363,7 +1379,11 @@ function computeBeamGroups(
         : last.notes[0].staffPos - 6.5;
 
     const rawSlope = lastAnchor - firstAnchor;
-    const clampedSlope = Math.max(-2.5, Math.min(2.5, rawSlope * 0.55));
+    const maxSlope = (graphics?.nibbleD ?? 5) * 0.5;
+    const minSlope = Math.min(maxSlope,(graphics?.nibbleC ?? 1) * 0.5);
+    const factor = (graphics?.nibbleB || 3) * 0.55 / 3;
+    const clampedSlope = Math.sign(rawSlope) *
+      Math.max(minSlope,Math.min(maxSlope,Math.abs(rawSlope) * factor));
     const mid = (firstAnchor + lastAnchor) / 2;
     let startPos = mid - clampedSlope / 2;
     let endPos = mid + clampedSlope / 2;
@@ -1601,7 +1621,21 @@ export function alignEngravedTracks(
   }
 
   return scores.map((sc) => {
-    const alignedMeasures: EngravedMeasure[] = sc.measures.map((m, idx) => {
+    const template = scores.find(s=>s.measures.length === maxMeasures)!;
+    // A sustain or positive delay on one stave may outlast the other
+    // tracks. Extend their empty measures to the same final barline.
+    const alignedMeasures: EngravedMeasure[] = template.measures.map((reference, idx) => {
+      let m = sc.measures[idx];
+      if (!m) {
+        const empty = () => ({ items:[] as EngravedItem[], beams:[] as EngravedBeamGroup[] });
+        m = { ...reference, symbols:[], hasRepeatStart:false,hasRepeatEnd:false,
+          showKeySig:false,signWidths:new Map(),keyFifths:staffAt(sc.signs[sc.staffIds[0]], reference.startTick).keyFifths,
+          staves:{treble:empty(),bass:empty(),drums:empty()} };
+        for (const id of sc.staffIds) m.staves[id].items.push({
+          kind:"rest",tickInMeasure:0,absTick:m.startTick,durationTicks:m.lengthTicks,
+          durationType:"whole",dotted:false,wholeBar:true,x:0,
+        });
+      }
       const u = unifiedMeasuresMeta[idx];
       if (!u) return m;
       const mapItems = (items: EngravedItem[]): EngravedItem[] =>
@@ -1730,7 +1764,7 @@ export function scoreXToTick(
       return m.startTick + xInMeasureToTick(m, x - m.x);
     }
   }
-  if (x < score.measures[0].x) return 0;
+  if (x < score.measures[0].x) return score.measures[0].startTick;
   const last = score.measures[score.measures.length - 1];
   return last.startTick + last.lengthTicks;
 }

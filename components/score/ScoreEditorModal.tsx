@@ -1,8 +1,9 @@
 "use client";
 
-import { useState, useRef, useMemo, useEffect } from "react";
+import { useState, useImperativeHandle, useMemo, useEffect, type Ref } from "react";
 import type {
   EditedNote,
+  GlobalScoreParams,
   PrintPageLayout,
   SignatureChange,
   Track,
@@ -14,6 +15,9 @@ import {
   type ScoreTheme,
   type ScoreTool,
 } from "@/components/score/ScoreView";
+import { downloadScore, printScore, type PrintFromLayout } from "./score-output";
+import { scoreRange, type PaperSize } from "@/lib/score/pages";
+import { useTheme } from "@/components/ui/ThemeSwitcher";
 import { formatNotatorPos, midiNoteName } from "@/lib/notator/format";
 import { NativeDialog } from "@/components/ui/NativeDialog";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
@@ -32,6 +36,8 @@ interface ScoreEditorModalProps {
   arrangeTranspose?: number;
   trackMetaBySlot?: Record<number, TrackScoreMetadata>;
   printLayout?: PrintPageLayout | null;
+  printRef?: Ref<PrintFromLayout>;
+  graphics?: GlobalScoreParams;
   onSelectTrack: (index: number) => void;
   onSeek: (tick: number) => void;
   onStart: () => void;
@@ -103,6 +109,8 @@ export function ScoreEditorModal({
   arrangeTranspose = 0,
   trackMetaBySlot,
   printLayout,
+  printRef,
+  graphics,
   onSelectTrack,
   onSeek,
   onStart,
@@ -142,7 +150,11 @@ export function ScoreEditorModal({
   } | null>(null);
   const [promptDraft, setPromptDraft] = useState("");
 
-  const svgRef = useRef<SVGSVGElement | null>(null);
+  const { resolvedTheme } = useTheme();
+  const [paper, setPaper] = useState<PaperSize>("a4");
+  const [useLimits, setUseLimits] = useState(false);
+  const [outputError, setOutputError] = useState("");
+  const savedRange = useMemo(()=>scoreRange(printLayout),[printLayout]);
 
   // Close on Escape (unless textPrompt is open)
   useEffect(() => {
@@ -171,8 +183,10 @@ export function ScoreEditorModal({
       keyFifths,
       fileTickScale,
       arrangeTranspose,
+      graphics,
+      range: layoutMode === "page" && useLimits ? savedRange : undefined,
     }),
-    [staffMode, displayQuantize, keyFifths, fileTickScale, arrangeTranspose],
+    [staffMode, displayQuantize, keyFifths, fileTickScale, arrangeTranspose, graphics, layoutMode, useLimits, savedRange],
   );
 
   // Compact event list for the classic Notator split pane
@@ -312,33 +326,22 @@ export function ScoreEditorModal({
     }
   };
 
-  const handleExportSvg = () => {
-    const svg = svgRef.current;
-    if (!svg) return;
-    const serialized = new XMLSerializer().serializeToString(svg);
-    const blob = new Blob([serialized], {
-      type: "image/svg+xml;charset=utf-8",
-    });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `${(songName || "score").replace(/\s+/g, "_")}_${(activeTrack?.name || "score").replace(/\s+/g, "_")}.svg`;
-    a.click();
-    URL.revokeObjectURL(url);
+  const outputProps = {
+    tracks:displayedTracks, signatures, totalTicks, ticksPerMeasure, trackMetaBySlot,
+    options, printLayout, songTitle:songName, paper,
+    theme:theme === "auto" ? resolvedTheme==="light" ? "atari" as const : "blueprint" as const : theme,
   };
+  useImperativeHandle(printRef,()=> (layout, global) => {
+    printScore({...outputProps,printLayout:layout,options:{...options,graphics:global ?? graphics}});
+  });
 
-  const handlePrint = () => {
-    const svg = svgRef.current;
-    if (!svg) return;
-    const html = `<!doctype html><html><head><title>${songName || "Notator Score"}</title>
-      <style>body{margin:12px;background:#fff;font-family:sans-serif}h2{margin:0 0 8px;font-size:14px}svg{max-width:100%;height:auto}</style>
-      </head><body><h2>${songName} — ${scope === "full" ? "Full Score" : activeTrack?.name || ""}</h2>${svg.outerHTML}</body></html>`;
-    const win = window.open("", "_blank");
-    if (win) {
-      win.document.write(html);
-      win.document.close();
-      win.focus();
-      win.print();
+  const makeOutput = (format:"print"|"svg") => {
+    setOutputError("");
+    try {
+      if(format==="print") printScore(outputProps, useLimits);
+      else downloadScore(outputProps, layoutMode==="page", `${songName||"score"}_${scope==="full"?"full":activeTrack?.name||"score"}`);
+    } catch(err) {
+      setOutputError(err instanceof Error ? err.message : "Unable to prepare the score.");
     }
   };
 
@@ -539,6 +542,21 @@ export function ScoreEditorModal({
             ]}
           />
 
+          <select className="notator-piano-roll-select shrink-0" aria-label="Paper size"
+            value={paper} onChange={e=>setPaper(e.target.value as PaperSize)}>
+            <option value="a4">A4</option>
+            <option value="letter">US Letter</option>
+          </select>
+          {savedRange && (
+            <select className="notator-piano-roll-select shrink-0" aria-label="Pages and print range"
+              value={useLimits?"saved":"all"} onChange={e=>{
+                setUseLimits(e.target.value==="saved");
+                setLayoutMode("page");
+              }}>
+              <option value="all">All bars</option>
+              <option value="saved">Saved ticks {savedRange.start}–{savedRange.end??"end"}</option>
+            </select>
+          )}
           <select
             value={staffMode}
             onChange={(e) => setStaffMode(e.target.value as StaffMode)}
@@ -671,7 +689,8 @@ export function ScoreEditorModal({
 
           <button
             type="button"
-            onClick={handleExportSvg}
+            title={layoutMode==="page"?"Save every page in a single SVG":"Save the entire scrolling score as SVG"}
+            onClick={()=>makeOutput("svg")}
             className="notator-btn shrink-0 rounded border-notator-border bg-notator-bg px-2 py-0.5 text-[9px] text-notator-text-muted hover:border-notator-accent hover:text-notator-text"
             id="btn-export-score-svg"
           >
@@ -679,7 +698,8 @@ export function ScoreEditorModal({
           </button>
           <button
             type="button"
-            onClick={handlePrint}
+            id="btn-print-score"
+            onClick={()=>makeOutput("print")}
             className="notator-btn shrink-0 rounded border-notator-border bg-notator-bg px-2 py-0.5 text-[9px] text-notator-text-muted hover:border-notator-accent hover:text-notator-text"
           >
             PRINT
@@ -815,7 +835,7 @@ export function ScoreEditorModal({
               pageMode={layoutMode === "page"}
               songTitle={songName}
               activeTool={activeTool}
-              svgExportRef={svgRef}
+              paper={paper}
               onSeek={onSeek}
               onAuditionNote={onAuditionNote}
               onPlaceNote={handlePlaceNote}
@@ -831,7 +851,7 @@ export function ScoreEditorModal({
           {/* Bottom hint strip */}
           <div className="safe-pb flex items-center justify-between gap-3 border-t border-notator-border bg-notator-surface px-3 py-1.5 text-[10px] text-notator-text-dim">
             <span className="min-w-0 truncate">
-              {activeTool === "select"
+              {outputError ? <span role="alert" className="text-red-500">{outputError}</span> : activeTool === "select"
                 ? "Click staff to seek · Click notehead to audition"
                 : activeTool === "erase"
                   ? "Click any notehead or symbol to erase"

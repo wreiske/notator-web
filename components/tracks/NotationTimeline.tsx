@@ -2,6 +2,7 @@
 
 import { useState, useRef, useEffect, useCallback, useMemo } from "react";
 import type {
+  GlobalScoreParams,
   SignatureChange,
   Track,
   TrackScoreMetadata,
@@ -24,6 +25,7 @@ interface NotationTimelineProps {
   isPlaying: boolean;
   fileTickScale?: number;
   arrangeTranspose?: number;
+  graphics?: GlobalScoreParams;
   trackMetaBySlot?: Record<number, TrackScoreMetadata>;
   onSeek?: (tick: number) => void;
   onAuditionNote?: (pitch: number, velocity: number) => void;
@@ -60,6 +62,7 @@ export function NotationTimeline({
   isPlaying,
   fileTickScale = 1,
   arrangeTranspose = 0,
+  graphics,
   trackMetaBySlot,
   onSeek,
   onAuditionNote,
@@ -82,8 +85,8 @@ export function NotationTimeline({
     [selectedTrack],
   );
   const scoreOptions = useMemo(
-    () => ({ staffMode, displayQuantize, keyFifths: null, fileTickScale, arrangeTranspose }),
-    [staffMode, displayQuantize, fileTickScale, arrangeTranspose],
+    () => ({ staffMode, displayQuantize, keyFifths: null, fileTickScale, arrangeTranspose, graphics }),
+    [staffMode, displayQuantize, fileTickScale, arrangeTranspose, graphics],
   );
   const matrixTicks = Math.max(1, totalTicks || ticksPerMeasure || 768);
   const cursorTick = Math.max(0, Math.min(matrixTicks, currentTick));

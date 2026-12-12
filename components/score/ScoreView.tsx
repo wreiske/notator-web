@@ -35,6 +35,7 @@ import {
   type StaffId,
 } from "@/lib/score/engraver";
 import { CLEFS, cancelledFifths, changeWidth, staffAt, type StaffChange } from "@/lib/score/notation";
+import { LABEL_WIDTH, paginateScore, type ScoreSystem, type PaperSize } from "@/lib/score/pages";
 import { snapDisplay, snapTuplet } from "@/lib/score/rhythm";
 import { NoteheadGlyph } from "./NoteheadGlyph";
 import { midiNoteName } from "@/lib/notator/format";
@@ -64,7 +65,7 @@ export type ScoreTool =
   | "sym-trill"
   | "sym-accent";
 
-interface ScoreViewProps {
+export interface ScoreViewProps {
   /** One or more tracks to engrave (1 = Single Track, >1 = Multi-Track Full Score) */
   tracks: Track[];
   signatures?: SignatureChange[];
@@ -84,6 +85,9 @@ interface ScoreViewProps {
   printLayout?: PrintPageLayout | null;
   /** Multi-system paginated sheet music mode (`Page Mode`) */
   pageMode?: boolean;
+  paper?: PaperSize;
+  /** Produce self-contained static sheet output without transport overlays. */
+  output?: boolean;
   /** Song title shown in Page Mode sheet header */
   songTitle?: string;
   /** Active interactive editing tool (default "select") */
@@ -116,7 +120,7 @@ const STEP_PX = 4.5; // Half-space (distance between adjacent line and space)
 const LINE_GAP = STEP_PX * 2; // 9px between staff lines
 const STAFF_HEIGHT = LINE_GAP * 4; // 36px for 5 lines
 const GRAND_GAP = 48; // Vertical space between Treble bottom line and Bass top line
-const TRACK_LABEL_W = 68;
+const TRACK_LABEL_W = LABEL_WIDTH;
 const TOP_PAD = 38;
 const BOTTOM_PAD = 34;
 
@@ -515,6 +519,8 @@ export function ScoreView({
   trackMetaBySlot,
   printLayout,
   pageMode = false,
+  paper = "a4",
+  output = false,
   songTitle,
   activeTool = "select",
   svgExportRef,
@@ -532,6 +538,7 @@ export function ScoreView({
 
   const [selectedNoteId, setSelectedNoteId] = useState<string | null>(null);
   const [hoverGhost, setHoverGhost] = useState<{
+    system?:number;
     x: number;
     y: number;
     pitch: number;
@@ -609,7 +616,7 @@ export function ScoreView({
     TRACK_LABEL_W + (engravedTracks[0]?.totalWidth ?? 400) + 32,
   );
   const totalSvgHeight = Math.max(
-    compact ? 150 : 210,
+    pageMode ? 0 : compact ? 150 : 210,
     trackLayouts.reduce(
       (max, l) => Math.max(max, l.topY + l.blockHeight + 10),
       0,
@@ -622,29 +629,51 @@ export function ScoreView({
     return TRACK_LABEL_W + tickToScoreX(engravedTracks[0], currentTick);
   }, [engravedTracks, currentTick]);
 
+  const pages = useMemo(() => pageMode
+    ? paginateScore(engravedTracks, totalSvgHeight, paper, printLayout, options.graphics?.scale || 50) : [],
+    [pageMode, engravedTracks, totalSvgHeight, paper, printLayout, options.graphics?.scale]);
+  const activeSystem = useMemo(() => {
+    if (!pageMode || output) return;
+    for (const page of pages) {
+      const active = page.systems.find(sys => sys.firstTick<=currentTick && currentTick<sys.endTick);
+      if (active) return active;
+    }
+  }, [pageMode,pages,output,currentTick]);
+
   // Auto-scroll score container to follow playhead while playing
   useEffect(() => {
     if (!isPlaying || !catchPlayhead || !scrollRef.current) return;
     const container = scrollRef.current;
+    if (pageMode) {
+      if (activeSystem) {
+        const system = container.querySelector(`[data-system="${activeSystem.index}"]`);
+        if (system) {
+          const box = system.getBoundingClientRect();
+          const frame = container.getBoundingClientRect();
+          if (box.top < frame.top || box.bottom > frame.bottom) {
+            container.scrollTop += box.top - frame.top - 12;
+          }
+        }
+      }
+      return;
+    }
     const scaledX = playheadX * zoom;
     const viewLeft = container.scrollLeft;
     const viewW = container.clientWidth;
     if (scaledX > viewLeft + viewW * 0.78 || scaledX < viewLeft + 40) {
       container.scrollLeft = Math.max(0, scaledX - viewW * 0.25);
     }
-  }, [playheadX, isPlaying, catchPlayhead, zoom]);
+  }, [playheadX, isPlaying, catchPlayhead, zoom, pageMode, activeSystem]);
 
   const isInsertNoteTool = activeTool.startsWith("note-") || activeTool === "rest-quarter";
   const isInsertSymTool = activeTool.startsWith("sym-");
 
   // Map pointer position into SVG coordinates -> (tick, staffPos, pitch, trackSlot)
-  const pointerToScore = (e: MouseEvent<SVGSVGElement>) => {
-    const svg = svgRef.current;
-    if (!svg || trackLayouts.length === 0) return null;
-    const rect = svg.getBoundingClientRect();
-    const sx = (e.clientX - rect.left) / zoom;
-    const sy = (e.clientY - rect.top) / zoom;
-    const relX = sx - TRACK_LABEL_W;
+  const pointerToScore = (e: MouseEvent<SVGGraphicsElement>, system?: ScoreSystem) => {
+    const matrix = e.currentTarget.getScreenCTM();
+    if (!matrix || trackLayouts.length === 0) return null;
+    const {x:sx,y:sy} = new DOMPoint(e.clientX, e.clientY).matrixTransform(matrix.inverse());
+    const relX = sx - (system?.labels ?? TRACK_LABEL_W);
     if (relX < 0) return null;
 
     // Pick closest track layout
@@ -654,8 +683,9 @@ export function ScoreView({
       ) ?? trackLayouts[0];
 
     // Pick closest staff inside track
-    let staff: StaffId = layout.score.staffIds[0];
-    if (layout.score.resolvedMode === "grand") {
+    const score = system?.scores[trackLayouts.indexOf(layout)] ?? layout.score;
+    let staff: StaffId = score.staffIds[0];
+    if (score.resolvedMode === "grand") {
       const splitY =
         layout.staffTopOffsets.treble + STAFF_HEIGHT + GRAND_GAP / 2;
       staff = sy <= splitY ? "treble" : "bass";
@@ -664,13 +694,13 @@ export function ScoreView({
     const rawPos = Math.round((bottomLineY - sy) / STEP_PX);
     const staffPos = Math.max(-6, Math.min(14, rawPos));
     const snapY = bottomLineY - staffPos * STEP_PX;
-    const rawTick = scoreXToTick(layout.score, relX);
-    const bar = layout.score.measures.find(m => m.startTick <= rawTick && rawTick < m.startTick + m.lengthTicks);
+    const rawTick = scoreXToTick(score, relX);
+    const bar = score.measures.find(m => m.startTick <= rawTick && rawTick < m.startTick + m.lengthTicks);
     const group = bar?.staves[staff]?.items.find(it =>
       it.group && it.group.start <= rawTick && it.group.end > rawTick
     )?.group;
-    const tick = group ? snapTuplet(rawTick, group) : snapDisplay(rawTick, layout.score.displayGrids);
-    const state = staffAt(layout.score.signs[staff], tick);
+    const tick = group ? snapTuplet(rawTick, group) : snapDisplay(rawTick, score.displayGrids);
+    const state = staffAt(score.signs[staff], tick);
     const displayPitch = staffPosToMidiPitch(staffPos, staff, state.keyFifths, state.clef);
     const pitch = Math.max(0, Math.min(127, displayPitch - (staff === "drums" ? 0 : state.transpose)));
 
@@ -681,21 +711,22 @@ export function ScoreView({
       staffPos,
       pitch,
       staff,
-      trackSlot: layout.score.trackSlot,
+      trackSlot: score.trackSlot,
     };
   };
 
-  const handleSvgMouseMove = (e: MouseEvent<SVGSVGElement>) => {
+  const handleSvgMouseMove = (e: MouseEvent<SVGGraphicsElement>, system?: ScoreSystem) => {
     if (!isInsertNoteTool && !isInsertSymTool) {
       if (hoverGhost) setHoverGhost(null);
       return;
     }
-    const hit = pointerToScore(e);
+    const hit = pointerToScore(e, system);
     if (!hit) {
       setHoverGhost(null);
       return;
     }
     setHoverGhost({
+      system:system?.index,
       x: hit.x,
       y: hit.y,
       pitch: hit.pitch,
@@ -705,8 +736,8 @@ export function ScoreView({
     });
   };
 
-  const handleSvgClick = (e: MouseEvent<SVGSVGElement>) => {
-    const hit = pointerToScore(e);
+  const handleSvgClick = (e: MouseEvent<SVGGraphicsElement>, system?: ScoreSystem) => {
+    const hit = pointerToScore(e, system);
     if (!hit) return;
 
     if (isInsertNoteTool && onPlaceNote) {
@@ -727,48 +758,6 @@ export function ScoreView({
     }
   };
 
-  // Build Page Mode system slices (honors PrintPageLayout bar count & margins)
-  const pageGroups = useMemo(() => {
-    if (!pageMode || engravedTracks.length === 0) return [];
-    const ms = engravedTracks[0].measures;
-    const barsPerSys = Math.max(
-      2,
-      Math.min(
-        6,
-        printLayout &&
-          printLayout.barsOrSize3ef >= 2 &&
-          printLayout.barsOrSize3ef <= 8
-          ? printLayout.barsOrSize3ef
-          : 4,
-      ),
-    );
-    const systems: {
-      startX: number;
-      width: number;
-      firstBar: number;
-      lastBar: number;
-    }[] = [];
-    for (let i = 0; i < ms.length; i += barsPerSys) {
-      const slice = ms.slice(i, i + barsPerSys);
-      const first = slice[0];
-      const last = slice[slice.length - 1];
-      const startX = i === 0 ? 0 : TRACK_LABEL_W + first.x - 4;
-      const endX = TRACK_LABEL_W + last.x + last.width + 6;
-      systems.push({
-        startX,
-        width: Math.max(220, endX - startX),
-        firstBar: first.barNumber,
-        lastBar: last.barNumber,
-      });
-    }
-    const sysPerPage = engravedTracks.length > 2 ? 2 : 3;
-    const pages: (typeof systems)[] = [];
-    for (let p = 0; p < systems.length; p += sysPerPage) {
-      pages.push(systems.slice(p, p + sysPerPage));
-    }
-    return pages;
-  }, [pageMode, engravedTracks, printLayout]);
-
   // The full editor supplies fresh callbacks on every frame. Let click
   // handlers read the most recently committed callbacks without invalidating
   // the entire SVG whenever the playhead moves.
@@ -777,13 +766,16 @@ export function ScoreView({
     actions.current = { onDeleteNote, onDeleteSymbol, onAuditionNote, onInspectNote };
   }, [onDeleteNote, onDeleteSymbol, onAuditionNote, onInspectNote]);
 
-  const { notation, highlights } = useMemo(() => {
-    const highlights = new Map<number, Highlight[]>();
-    const notation = (
+  const systems = useMemo(() => {
+    const render = (system?:ScoreSystem) => {
+      const highlights = new Map<number, Highlight[]>();
+      const labels = system?.labels ?? TRACK_LABEL_W;
+      const notation = (
       <g>
         {/* Render each engraved track */}
         {trackLayouts.map((layout, tIdx) => {
-          const { score, staffTopOffsets } = layout;
+          const { staffTopOffsets } = layout;
+          const score = system?.scores[tIdx] ?? layout.score;
           const isGrand = score.resolvedMode === "grand";
           const firstTopY = staffTopOffsets[score.staffIds[0]];
           const lastBottomY =
@@ -793,8 +785,9 @@ export function ScoreView({
           return (
             <g key={`${score.trackSlot}-${tIdx}`}>
               {/* Track Name label on left */}
+              {labels === LABEL_WIDTH && <>
               <text
-                x={TRACK_LABEL_W - 14}
+                x={labels - 14}
                 y={(firstTopY + lastBottomY) / 2 + 4}
                 textAnchor="end"
                 fontSize="10"
@@ -805,7 +798,7 @@ export function ScoreView({
                 {score.trackName}
               </text>
               <text
-                x={TRACK_LABEL_W - 14}
+                x={labels - 14}
                 y={(firstTopY + lastBottomY) / 2 + 16}
                 textAnchor="end"
                 fontSize="8"
@@ -817,18 +810,19 @@ export function ScoreView({
                   : `CH ${score.channel + 1}`}
               </text>
 
+              </>}
               {/* System initial barline + Piano brace for Grand Staff */}
               <line
-                x1={TRACK_LABEL_W}
+                x1={labels}
                 y1={firstTopY}
-                x2={TRACK_LABEL_W}
+                x2={labels}
                 y2={lastBottomY}
                 stroke={pal.barLine}
                 strokeWidth="1.6"
               />
               {isGrand && (
                 <PianoBraceGlyph
-                  x={TRACK_LABEL_W - 2}
+                  x={labels - 2}
                   topY={firstTopY}
                   bottomY={lastBottomY}
                   color={pal.ink}
@@ -837,12 +831,13 @@ export function ScoreView({
 
               {/* Measures */}
               {score.measures.map((measure, mIdx) => {
-                const mx = TRACK_LABEL_W + measure.x;
+                const mx = labels + measure.x;
                 const mEndX = mx + measure.width;
-                const isLastMeasure = mIdx === score.measures.length - 1;
+                const isSystemEnd = mIdx === score.measures.length - 1;
+                const isLastMeasure = isSystemEnd && (!system || system.final);
 
                 return (
-                  <g key={measure.index}>
+                  <g key={measure.index} data-bar={measure.barNumber} data-track={score.trackSlot}>
                     {/* Bar number above top staff (honors PrintPageLayout step & offset) */}
                     {(() => {
                       const step = printLayout ? printLayout.barNumberStep : 1;
@@ -852,7 +847,7 @@ export function ScoreView({
                       const displayBar = measure.barNumber + offset;
                       const showNum =
                         step > 0 &&
-                        (mIdx === 0 || (measure.barNumber - 1) % step === 0);
+                        (!system || !tIdx) && (mIdx === 0 || (measure.barNumber - 1) % step === 0);
                       if (!showNum) return null;
                       return (
                         <text
@@ -900,6 +895,13 @@ export function ScoreView({
 
                           {/* Stacked Time Signature */}
                           {measure.showTimeSig && (
+                            (measure.numerator === 4 && measure.denominator === 4 && options.graphics?.flag0) ||
+                            (measure.numerator === 2 && measure.denominator === 2 && options.graphics?.flag1)
+                            ? <g fill={pal.ink}>
+                              <text x={timeSigX+4} y={sBottomY-8} fontFamily="Georgia,serif" fontSize={30} fontWeight="bold" textAnchor="middle">C</text>
+                              {measure.denominator === 2 && <line x1={timeSigX+4} x2={timeSigX+4} y1={sTopY+1} y2={sBottomY-1} stroke={pal.ink} strokeWidth="1.5"/>}
+                            </g>
+                            :
                             <g
                               fill={pal.ink}
                               fontFamily="Georgia, serif"
@@ -1150,12 +1152,12 @@ export function ScoreView({
                             const nextTieX =
                               nextItem && nextItem.kind === "chord"
                                 ? mx + nextItem.x - 5
-                                : mEndX + 10;
+                                : isSystemEnd ? mEndX - 2 : mEndX + 10;
 
                             return (
                               <g
                                 key={`c-${itemIdx}`}
-                                opacity={chord.isLoopRepeat ? 0.78 : 1}
+                                opacity={!system && chord.isLoopRepeat ? 0.78 : 1}
                               >
                                 {/* Ledger lines */}
                                 {ledgers.map((lp) => (
@@ -1252,7 +1254,7 @@ export function ScoreView({
                                     id: head.id,
                                   };
                                   const first = Math.floor(highlight.start / TICKS_PER_QUARTER);
-                                  for (let beat = first; beat * TICKS_PER_QUARTER < highlight.end; beat++) {
+                                  if (!output) for (let beat = first; beat * TICKS_PER_QUARTER < highlight.end; beat++) {
                                     const bucket = highlights.get(beat);
                                     if (bucket) bucket.push(highlight);
                                     else highlights.set(beat, [highlight]);
@@ -1291,6 +1293,10 @@ export function ScoreView({
                                       }}
                                     >
                                       {shape}
+                                      {head.tiedFromPrev && chord.tickInMeasure === 0 && (
+                                        <path d={`M ${mIdx===0 ? mx+measure.contentStartX-15:mx+8} ${hy+tieSide*4} Q ${hx-10} ${hy+tieSide*8}, ${hx-5} ${hy+tieSide*4}`}
+                                          fill="none" stroke={pal.ink} strokeWidth="1.4" />
+                                      )}
                                       {/* Curved Bezier Tie to next chord / barline */}
                                       {head.tiedToNext && (
                                         <path
@@ -1525,10 +1531,10 @@ export function ScoreView({
               })}
 
               {/* Subtle track loop boundary marker when looped track unrolls into later bars */}
-              {score.loopTicks &&
+              {!system && !output && !!score.loopTicks &&
                 score.loopTicks > 0 &&
                 score.loopTicks < score.totalTicks && (() => {
-                  const lx = TRACK_LABEL_W + tickToScoreX(score, score.loopTicks);
+                  const lx = labels + tickToScoreX(score, score.loopTicks);
                   return (
                     <g pointerEvents="none" opacity={0.7}>
                       <line
@@ -1559,10 +1565,10 @@ export function ScoreView({
                 const startM = score.measures[sym.measureIndex];
                 const endM = score.measures[sym.endMeasureIndex] ?? startM;
                 if (!startM || !endM) return null;
-                const x1 = TRACK_LABEL_W + startM.x + sym.xInMeasure;
+                const x1 = labels + startM.x + sym.xInMeasure;
                 const x2 = Math.max(
                   x1 + 22,
-                  TRACK_LABEL_W + endM.x + sym.endXInEndMeasure,
+                  labels + endM.x + sym.endXInEndMeasure,
                 );
                 const clickSym = (ev: MouseEvent) => {
                   const { onDeleteSymbol } = actions.current;
@@ -1581,7 +1587,7 @@ export function ScoreView({
                       d={`M ${x1} ${y} Q ${(x1 + x2) / 2} ${y - 14}, ${x2} ${y}`}
                       fill="none"
                       stroke={pal.symbol}
-                      strokeWidth="1.6"
+                      strokeWidth={Math.max(0.6, (options.graphics?.nibbleA ?? 3) * 0.53)}
                       onClick={clickSym}
                     />
                   );
@@ -1671,9 +1677,11 @@ export function ScoreView({
         })}
       </g>
     );
-    return { notation, highlights };
+      return { notation, highlights };
+    };
+    return pageMode ? pages.flatMap(p=>p.systems.map(render)) : [render()];
   }, [
-    trackLayouts,
+    trackLayouts, pages, pageMode, output, options.graphics,
     pal,
     printLayout,
     selectedNoteId,
@@ -1693,21 +1701,17 @@ export function ScoreView({
     );
   }
 
-  const svgBody = (
-    <>
-        {/* Background fill (included in exported SVG!) */}
-        <rect
-          x="0"
-          y="0"
-          width={totalSvgWidth}
-          height={totalSvgHeight}
-          fill={pal.bg}
-        />
-
+  const body = (system?:ScoreSystem) => {
+    const {notation,highlights}=systems[system?.index ?? 0];
+    const x = system ? system.labels + tickToScoreX(system.scores[0],currentTick) : playheadX;
+    const active = !output && (!system || system===activeSystem);
+    return (
+      <>
+        <rect x="0" y="0" width={system ? system.labels+system.scores[0].totalWidth+4 : totalSvgWidth}
+          height={totalSvgHeight} fill={pal.bg} />
         {notation}
-
         {/* Keep the hit targets on the engraved notes, even during playback. */}
-        {isPlaying && (
+        {active && isPlaying && (
           <g pointerEvents="none" color={pal.playhead}>
             {highlights.get(Math.floor(currentTick / TICKS_PER_QUARTER))?.map(
               (h) => currentTick >= h.start && currentTick < h.end && (
@@ -1721,7 +1725,7 @@ export function ScoreView({
         )}
 
         {/* Interactive Ghost Note Preview when inserting */}
-        {hoverGhost && (isInsertNoteTool || isInsertSymTool) && (
+        {!output && hoverGhost && hoverGhost.system===system?.index && (isInsertNoteTool || isInsertSymTool) && (
           <g pointerEvents="none" opacity={0.65}>
             <line
               x1={hoverGhost.x}
@@ -1757,102 +1761,56 @@ export function ScoreView({
           </g>
         )}
 
-        {/* Live Playhead */}
+        {active && <>
         <line
-          x1={playheadX}
+          x1={x}
           y1={6}
-          x2={playheadX}
+          x2={x}
           y2={totalSvgHeight - 6}
           stroke={pal.playhead}
           strokeWidth="2"
           pointerEvents="none"
         />
         <polygon
-          points={`${playheadX - 5},6 ${playheadX + 5},6 ${playheadX},13`}
+          points={`${x - 5},6 ${x + 5},6 ${x},13`}
           fill={pal.playhead}
           pointerEvents="none"
         />
-    </>
-  );
+        </>}
+      </>
+    );
+  };
 
-  if (pageMode && pageGroups.length > 0) {
-    const showPageNums = printLayout ? printLayout.pageNumbersOn : true;
-    const pageOffset = printLayout ? printLayout.pageNumberOffset : 0;
-    const align = printLayout?.pageNumAlign ?? "center";
-
+  if (pageMode) {
     return (
-      <div
-        ref={scrollRef}
-        className="relative flex min-h-full w-full flex-col items-center gap-6 overflow-y-auto p-4 sm:p-6"
-        style={{ backgroundColor: scoreTheme === "blueprint" ? "#05081d" : "#d8d6cf" }}
-        id="notator-score-pages"
-      >
-        {pageGroups.map((systems, pageIdx) => {
-          const pageNum = pageIdx + 1 + pageOffset;
-          const alignClass =
-            align === "left"
-              ? "text-left"
-              : align === "right"
-                ? "text-right"
-                : align === "leftRight"
-                  ? pageIdx % 2 === 0
-                    ? "text-right"
-                    : "text-left"
-                  : "text-center";
+      <div ref={scrollRef} id="notator-score-pages"
+        className="relative flex h-full w-full flex-col gap-6 overflow-auto p-3 sm:p-5"
+        style={{background: scoreTheme==="blueprint" ? "#05081d" : "#d8d6cf"}}>
+        {pages.map((page,index)=>{
+          const align=page.numberAlign;
+          const heading=printLayout?.flag3efBit6 ? engravedTracks[0].trackName : songTitle || "Notator Score";
           return (
-            <section
-              key={pageIdx}
-              className="w-full max-w-[860px] rounded border border-notator-border/60 p-5 shadow-xl print:break-after-page print:border-0 print:shadow-none"
-              style={{
-                backgroundColor: pal.bg,
-                color: pal.ink,
-              }}
-              aria-label={`Score Page ${pageNum}`}
-            >
-              {pageIdx === 0 && (
-                <div className="mb-3 flex items-baseline justify-between border-b border-current/15 pb-2">
-                  <div className="font-serif text-lg font-bold">
-                    {songTitle || "Notator Score"}
-                  </div>
-                  <div className="font-mono text-[10px] opacity-65">
-                    {engravedTracks.length === 1
-                      ? engravedTracks[0].trackName
-                      : `Full Score (${engravedTracks.length} staves)`}
-                    {printLayout?.printerAdaptationName
-                      ? ` · ${printLayout.printerAdaptationName}`
-                      : ""}
-                  </div>
-                </div>
-              )}
-
-              <div className="space-y-4">
-                {systems.map((sys, sIdx) => (
-                  <svg
-                    key={sIdx}
-                    ref={pageIdx === 0 && sIdx === 0 ? svgRef : undefined}
-                    xmlns="http://www.w3.org/2000/svg"
-                    viewBox={`${sys.startX} 0 ${sys.width} ${totalSvgHeight}`}
-                    className="block w-full select-none"
-                    style={{
-                      height: Math.max(
-                        120,
-                        Math.round(totalSvgHeight * Math.min(1.15, zoom)),
-                      ),
-                    }}
-                  >
-                    {svgBody}
-                  </svg>
-                ))}
-              </div>
-
-              {showPageNums && (
-                <div
-                  className={`mt-3 border-t border-current/10 pt-1.5 font-mono text-[10px] opacity-65 ${alignClass}`}
-                >
-                  — {pageNum} —
-                </div>
-              )}
-            </section>
+            <svg key={index} data-score-page={index+1}
+              xmlns="http://www.w3.org/2000/svg" viewBox={`0 0 ${page.width} ${page.height}`}
+              width={page.width} height={page.height} aria-label={`Score page ${page.number}`}
+              ref={index===0 ? svgRef:undefined}
+              className="mx-auto block shrink-0 select-none shadow-xl"
+              style={output?undefined:{width:`${page.width*zoom}px`,height:"auto",maxWidth:`${Math.max(100,zoom*100)}%`}}>
+              <title>{`${heading} · ${page.number}`}</title>
+              <rect width={page.width} height={page.height} fill={pal.bg}/>
+              {page.header && <text x={(page.left+page.right)/2} y={55} textAnchor="middle" fontFamily="Georgia,serif"
+                fontSize={Math.min(22,(page.right-page.left)/Math.max(1,heading.length*0.7))} fontWeight={700} fill={pal.ink}>{heading}</text>}
+              {page.systems.map(sys=>
+                <g key={sys.index} data-system={sys.index} transform={`translate(${sys.x} ${sys.y}) scale(${sys.scale})`}
+                  onMouseMove={e=>handleSvgMouseMove(e,sys)} onMouseLeave={()=>setHoverGhost(null)}
+                  onClick={e=>handleSvgClick(e,sys)}
+                  style={{cursor:isInsertNoteTool||isInsertSymTool?"crosshair":activeTool==="erase"?"not-allowed":"pointer"}}>
+                  {body(sys)}
+                </g>)}
+              {align && <text x={align==="left"?page.left:align==="right"?page.right:page.width/2}
+                y={page.height-28} fill={pal.muted} fontFamily="Georgia,serif" fontSize={14}
+                textAnchor={align==="left"?"start":align==="right"?"end":"middle"}>{page.number}</text>}
+            </svg>
           );
         })}
       </div>
@@ -1890,7 +1848,7 @@ export function ScoreView({
         aria-label={`Music score for ${engravedTracks.map((t) => t.trackName).join(", ")}`}
         id="notator-score-svg"
       >
-        {svgBody}
+        {body()}
       </svg>
     </div>
   );

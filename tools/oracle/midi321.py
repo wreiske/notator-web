@@ -53,6 +53,8 @@ def instrument(hatari, work, options):
         signals = [(START_FRAME, 'keypress 18' if score else 'keypress 112')]  # E or keypad 0
         if os.getenv('ORACLE_DISMISS'):
             signals[0:0] = [(READY_FRAME, 'keypress 28'), (1900, 'keypress 114')]  # Return closes the startup Notepad
+        if os.getenv('ORACLE_PREVIEW'):
+            signals.append((START_FRAME + 240, 'keypress 25'))  # P opens Page Preview
         boot = Path(options[options.index('--parse')+1])
         with boot.open('a') as init:
             for frame, _ in signals:
@@ -96,7 +98,11 @@ def main():
     parser.add_argument('--verbose', action='store_true')
     parser.add_argument('--dismiss', action='store_true', help='Dismiss Notepad before Start')
     parser.add_argument('--score', action='store_true', help='Capture the current track in the editor')
+    parser.add_argument('--preview', action='store_true', help='Capture Page Preview from the score editor')
     args = parser.parse_args()
+    if args.preview:
+        os.environ['ORACLE_PREVIEW'] = '1'
+        args.score = True
     if not 5 <= args.seconds <= 600 or not args.song.is_file():
         parser.error('Provide a .SON and between 5 and 600 seconds')
     if not RESAVE.is_file():

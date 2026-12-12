@@ -398,3 +398,176 @@ test("rest correction and interpretation differ from voice rest visibility", asy
     ],
   );
 });
+
+const { scoreRange, paginateScore } = require("../lib/score/pages.ts");
+const { alignEngravedTracks } = require("../lib/score/engraver.ts");
+const React = require("react");
+const { renderToStaticMarkup } = require("react-dom/server");
+const { ScoreView } = require("../components/score/ScoreView.tsx");
+
+test("Page Preview honors sub-bar limits, automatic and fixed line lengths, margins, and inherited signs", async (t) => {
+  const doc = await newSonDocument();
+  t.after(() => doc.close());
+  doc.setTrackNotes(1, 0, notes(14));
+  const layout = doc.printPageLayout();
+  const partial = { ...layout, rangeStart: 192, rangeEnd: 1088 };
+  const sub = score(doc, 0, 4, { range: scoreRange(partial) });
+  assert.deepEqual(
+    sub.measures.map((m) => [m.startTick, m.lengthTicks, m.barNumber]),
+    [
+      [192, 576, 1],
+      [768, 320, 2],
+    ],
+  );
+  assert.deepEqual(
+    heads(sub)
+      .filter((n) => !n.tiedFromPrev)
+      .map((n) => n.sourceTick),
+    [192, 384, 576, 768, 960],
+  );
+  assert.ok(heads(sub).at(-1).tiedToNext);
+  const openEnd = score(doc, 0, 4, {
+    range: scoreRange({ ...partial, rangeStart: 768, flag3e8: false }),
+  });
+  assert.deepEqual(
+    openEnd.measures.map((m) => m.barNumber),
+    [2, 3, 4],
+  );
+  doc.addSymbol(1, 0, 80, 768, 0, 0, null, 0, 0);
+  doc.addSymbol(1, 0, 82, 1152, 9, 0, null, 0, 0);
+  const sc = score(doc, 0, 4, {
+    range: scoreRange({ ...layout, rangeEnd: 6912 }),
+  });
+  const pages = paginateScore([sc], 140, "a4", {
+    ...layout,
+    marginA: 60,
+    marginB: 30,
+    barsOrSize3ef: 3,
+  });
+  const systems = pages.flatMap((p) => p.systems);
+  assert.deepEqual(
+    systems.map((s) => s.scores[0].measures.map((m) => m.barNumber)),
+    [
+      [1, 2, 3],
+      [4, 5, 6],
+      [7, 8, 9],
+    ],
+  );
+  assert.equal(pages[0].left, 92);
+  assert.equal(pages[0].right, 732);
+  const next = systems[1].scores[0];
+  assert.equal(next.signs.treble[0].clef, 0);
+  assert.equal(next.signs.treble[0].keyFifths, 2);
+  assert.equal(next.signs.treble[0].changeKey, true);
+  assert.equal(next.measures[0].showTimeSig, false);
+  for (const s of systems) {
+    const cur = s.scores[0];
+    assert.ok(
+      Math.abs(
+        s.x + s.scale * (s.labels + cur.totalWidth + 6) - pages[0].right,
+      ) < 1e-6,
+    );
+    for (const m of cur.measures) {
+      for (const it of m.staves.treble.items) {
+        if (it.kind === "chord")
+          assert.equal(scoreXToTick(cur, m.x + it.x), it.absTick);
+      }
+    }
+  }
+  const short = score(doc, 0, 4, {
+    range: scoreRange({ ...layout, rangeEnd: 1536 }),
+  });
+  const widths = [false, true].map(
+    (flag3efBit1) =>
+      paginateScore([short], 130, "letter", { ...layout, flag3efBit1 })[0]
+        .systems[0].scores[0].totalWidth,
+  );
+  assert.ok(widths[1] > widths[0]);
+});
+
+test("page layout keeps multi-staff systems and spanning marks aligned through page breaks", async (t) => {
+  const doc = await newSonDocument();
+  t.after(() => doc.close());
+  doc.setTrackNotes(1, 0, notes(256));
+  doc.setTrackNotes(1, 1, notes(2, 48));
+  doc.addSymbol(1, 0, 64, 600, 0, 0, null, 2500, 0);
+  const scores = alignEngravedTracks([score(doc, 0, 64), score(doc, 1, 4)]);
+  const pages = paginateScore(scores, 300, "letter", {
+    ...doc.printPageLayout(),
+    flag3e9: true,
+    barsOrSize3ef: 2,
+    pageNumberOffset: 5,
+    pageNumAlign: "leftRight",
+  });
+  assert.ok(pages.length >= 8);
+  assert.deepEqual(
+    pages.slice(0, 2).map((p) => [p.header, p.number, p.numberAlign]),
+    [
+      [true, 6, "left"],
+      [false, 7, "right"],
+    ],
+  );
+  const systems = pages.flatMap((p) => p.systems);
+  assert.equal(systems.length, 32);
+  assert.deepEqual(
+    systems.slice(0, 4).map((s) => s.scores[0].spanningSymbols.length),
+    [1, 1, 1, 0],
+  );
+  for (const p of pages)
+    for (const s of p.systems) {
+      assert.ok(s.y + s.scale * 300 <= p.height - 54 + 1e-6);
+      assert.deepEqual(
+        s.scores[0].measures.map((m) => m.width),
+        s.scores[1].measures.map((m) => m.width),
+      );
+      assert.equal(s.scores[0].totalWidth, s.scores[1].totalWidth);
+    }
+});
+
+test("static printable SVG emits each measure once, escapes titles, and excludes transport overlays", async (t) => {
+  const doc = await newSonDocument();
+  t.after(() => doc.close());
+  doc.setTrackNotes(1, 0, notes(160));
+  const tr = track(doc);
+  const layout = { ...doc.printPageLayout(), flag3e9: true, barsOrSize3ef: 1 };
+  const props = {
+    tracks: [tr],
+    trackMetaBySlot: { 0: doc.trackScoreMetadata(1, 0) },
+    printLayout: layout,
+    options: {
+      ...options,
+      graphics: { ...doc.globalScoreParams(), flag0: true },
+    },
+    pageMode: true,
+    output: true,
+    totalTicks: 768 * 40,
+    ticksPerMeasure: 768,
+    currentTick: 96,
+    isPlaying: true,
+    theme: "atari",
+    songTitle: "</title><img src=x> & #1",
+  };
+  const xml = renderToStaticMarkup(React.createElement(ScoreView, props));
+  assert.ok([...xml.matchAll(/data-score-page=/g)].length > 1);
+  assert.equal([...xml.matchAll(/data-system=/g)].length, 40);
+  assert.deepEqual(
+    [...xml.matchAll(/data-bar="(\d+)"/g)].map((m) => Number(m[1])),
+    Array.from({ length: 40 }, (_, i) => i + 1),
+  );
+  assert.equal([...xml.matchAll(/data-clef=/g)].length, 40);
+  assert.match(xml, /&lt;\/title&gt;&lt;img src=x&gt; &amp; #1/);
+  assert.doesNotMatch(xml, /<img|data-sounding|↻ LOOP|NaN|Infinity/);
+  assert.match(xml, />C<\/text>/);
+  const scopes = renderToStaticMarkup(
+    React.createElement(ScoreView, {
+      ...props,
+      printLayout: {
+        ...layout,
+        printClef: "none",
+        printSignature: "none",
+        flag3efBit0On: false,
+      },
+    }),
+  );
+  assert.doesNotMatch(scopes, /data-clef=|>C<\/text>|>CH 1</);
+});

@@ -35,6 +35,7 @@ interface ScoreLayoutDialogProps {
   initialTab?: ScoreLayoutTab;
   initialEvent?: number;
   onDocumentMutated: () => void;
+  onPrint: (layout: PrintPageLayout, graphics?: GlobalScoreParams) => void;
   onClose: () => void;
 }
 
@@ -107,6 +108,7 @@ export function ScoreLayoutDialog({
   initialTab = "print",
   initialEvent,
   onDocumentMutated,
+  onPrint,
   onClose,
 }: ScoreLayoutDialogProps) {
   const [tab, setTab] = useState<ScoreLayoutTab>(initialTab);
@@ -274,11 +276,31 @@ export function ScoreLayoutDialog({
               <div className="text-[10px] font-bold uppercase text-notator-text-dim">
                 Print range, margins &amp; headers
               </div>
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-[10px]">
+                {([
+                  ["flag3e8","Use right limit"],["flag3e9","Print header"],["flag3efBit6","First track header"],
+                  ["flag3efBit0On","Track names"],["flag3efBit1","Justify last line"],
+                ] as const).map(([field,label])=>
+                  <label key={field} className="flex items-center gap-1">
+                    <input type="checkbox" checked={layout[field]}
+                      onChange={e=>setLayout({...layout,[field]:e.target.checked})}/>
+                    {label}
+                  </label>)}
+                <label className="flex items-center gap-1">
+                  Bars per line
+                  <select className="rounded border border-notator-border bg-notator-bg p-1" value={layout.barsOrSize3ef}
+                    onChange={e=>setLayout({...layout,barsOrSize3ef:Number(e.target.value)})}>
+                    <option value={0}>Automatic</option>
+                    {Array.from({length:15},(_,i)=><option key={i} value={i+1}>{i+1}</option>)}
+                  </select>
+                </label>
+              </div>
               <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                 <label className="flex flex-col gap-0.5 text-[9px] text-notator-text-dim">
                   Range Start Tick
                   <input
                     type="number"
+                    min={-7680} max={1040880}
                     value={layout.rangeStart}
                     onChange={(e) =>
                       setLayout({ ...layout, rangeStart: Number(e.target.value) })
@@ -290,6 +312,7 @@ export function ScoreLayoutDialog({
                   Range End Tick
                   <input
                     type="number"
+                    min={-7680} max={1040880}
                     value={layout.rangeEnd}
                     onChange={(e) =>
                       setLayout({ ...layout, rangeEnd: Number(e.target.value) })
@@ -302,7 +325,7 @@ export function ScoreLayoutDialog({
                   <input
                     type="number"
                     min={0}
-                    max={127}
+                    max={100}
                     value={layout.barNumberStep}
                     onChange={(e) =>
                       setLayout({ ...layout, barNumberStep: Number(e.target.value) })
@@ -314,6 +337,7 @@ export function ScoreLayoutDialog({
                   Bar Number Offset
                   <input
                     type="number"
+                    min={-9999} max={9999}
                     value={layout.barNumberOffset}
                     onChange={(e) =>
                       setLayout({
@@ -328,6 +352,7 @@ export function ScoreLayoutDialog({
                   Page Num Offset
                   <input
                     type="number"
+                    min={0} max={127}
                     value={layout.pageNumberOffset}
                     onChange={(e) =>
                       setLayout({
@@ -357,7 +382,7 @@ export function ScoreLayoutDialog({
                   </select>
                 </label>
                 <label className="flex flex-col gap-0.5 text-[9px] text-notator-text-dim">
-                  Margin A
+                  Left margin
                   <input
                     type="number"
                     min={0}
@@ -370,7 +395,7 @@ export function ScoreLayoutDialog({
                   />
                 </label>
                 <label className="flex flex-col gap-0.5 text-[9px] text-notator-text-dim">
-                  Margin B
+                  Right margin
                   <input
                     type="number"
                     min={0}
@@ -496,7 +521,7 @@ export function ScoreLayoutDialog({
               {globalParams && (
                 <div className="grid grid-cols-2 gap-2 border-t border-notator-border/40 pt-2 sm:grid-cols-4">
                   <label className="flex flex-col gap-0.5 text-[9px] text-notator-text-dim">
-                    Global Score Scale
+                    Minimum distance
                     <input
                       type="number"
                       min={1}
@@ -519,7 +544,7 @@ export function ScoreLayoutDialog({
                         setGlobalParams({ ...globalParams, flag0: e.target.checked })
                       }
                     />
-                    Page Mode
+                    Common time (4/4)
                   </label>
                   <label className="flex items-center gap-1.5 pt-3 text-[10px]">
                     <input
@@ -529,7 +554,7 @@ export function ScoreLayoutDialog({
                         setGlobalParams({ ...globalParams, flag1: e.target.checked })
                       }
                     />
-                    Show Bar Guides
+                    Cut time (2/2)
                   </label>
                   <label className="flex items-center gap-1.5 pt-3 text-[10px]">
                     <input
@@ -539,8 +564,16 @@ export function ScoreLayoutDialog({
                         setGlobalParams({ ...globalParams, flag4: e.target.checked })
                       }
                     />
-                    Auto Layout
+                    Alternate repeat sign
                   </label>
+                  {([["nibbleA","Slur thickness"],["nibbleB","Slope factor"],["nibbleC","Minimum slope"],["nibbleD","Maximum slope"]] as const)
+                    .map(([field,label])=><label key={field} className="flex flex-col gap-0.5 text-[9px] text-notator-text-dim">
+                      {label}
+                      <input type="number" min={field==="nibbleB"?1:0} max={15} value={globalParams[field]}
+                        onChange={e=>setGlobalParams({...globalParams,[field]:Math.max(field==="nibbleB"?1:0,Math.min(15,Number(e.target.value)))})}
+                        className="rounded border border-notator-border bg-notator-bg px-1.5 py-1 text-[10px] tabular-nums"/>
+                    </label>)}
+
                 </div>
               )}
 
@@ -561,7 +594,17 @@ export function ScoreLayoutDialog({
                 </button>
                 <button
                   type="button"
-                  onClick={() => window.print()}
+                  id="btn-print-layout-draft"
+                  onClick={() => {
+                    try {
+                      if (layout.flag3e8 && layout.rangeEnd<=Math.max(0,layout.rangeStart)) {
+                        throw new Error("The right limit must be after the left limit.");
+                      }
+                      onPrint(layout, globalParams ?? undefined);
+                    } catch (err) {
+                      setStatus(err instanceof Error ? err.message : "Could not prepare the score.");
+                    }
+                  }}
                   className="notator-btn rounded border-notator-border bg-notator-bg px-3 py-1 text-[10px]"
                 >
                   Print Score…
