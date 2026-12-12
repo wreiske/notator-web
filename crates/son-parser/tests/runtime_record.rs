@@ -590,3 +590,52 @@ fn cycle_tags_the_take_by_pass_without_changing_monitoring_or_original_channels(
         }
     }
 }
+
+#[test]
+fn step_entry_preserves_existing_header_and_events_across_chords_and_undo() {
+    let mut img = new_song();
+    let slot = track_slot(1, 0);
+    img.create_track(slot);
+    let t = img.track_mut(slot).unwrap();
+    t.set_name("STEPS");
+    for (time, key, velocity) in [(0, 70, 91), (16, 70, 0), (32, 41, 72), (55, 41, 0)] {
+        t.events.push(Event::new(9, key, TICK_ORIGIN + time, velocity, 0, 16));
+    }
+    let original = t.clone();
+    let mut st = StepInputState::from_image(&img);
+    st.arm(&img, slot, 0, "").unwrap();
+    st.set_step_duration(16, 100);
+    for key in [67, 60, 64] {
+        assert_eq!(st.insert(&mut img, slot, 0x92, key, 98), Ok(Some(TICK_ORIGIN)));
+    }
+    let written = SonImage::parse(&img.to_bytes()).unwrap();
+    let track = written.track(slot).unwrap();
+    assert_eq!(track.header, original.header);
+    assert_eq!(track.events.len(), 10);
+    for e in &original.events {
+        assert!(track.events.contains(e));
+    }
+    assert_eq!(undo_toggle(&mut img), Some(slot));
+    assert_eq!(img.track(slot), Some(&original));
+    let before = img.to_bytes();
+    assert!(st.insert(&mut img, slot, 0x92, 70, 92).is_err());
+    assert_eq!(img.to_bytes(), before);
+}
+
+#[test]
+fn step_project_cannot_corrupt_slot_zero_or_overflow_the_event_field() {
+    let mut img = new_song();
+    let mut st = StepInputState::from_image(&img);
+    let before = img.to_bytes();
+    assert!(st.arm(&img, SLOT_EMPTY, 0, "").is_err());
+    let slot = track_slot(1, 1);
+    st.arm(&img, slot, -(TICK_ORIGIN as i32), "").unwrap();
+    st.set_step_duration(96, 100);
+    assert_eq!(st.project(0x90, 100), Ok(Some((0, 95))));
+    st.arm(&img, slot, (son_parser::record::MAX_EVENT_TICK - TICK_ORIGIN - 2) as i32, "").unwrap();
+    st.set_step_duration(u32::MAX, 85);
+    let frozen = st.clone();
+    assert!(st.insert(&mut img, slot, 0x90, 64, 88).is_err());
+    assert_eq!(st, frozen);
+    assert_eq!(img.to_bytes(), before);
+}

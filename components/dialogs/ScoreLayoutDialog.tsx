@@ -23,6 +23,7 @@ import type {
   TrackStaffStyle,
 } from "@/lib/son-parser/types";
 import { parseGdosFont, type SonDocument } from "@/lib/son-parser/wasm-adapter";
+import { midiNoteName as midiPitchName } from "@/lib/notator/format";
 import { NativeDialog } from "@/components/ui/NativeDialog";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
 
@@ -41,13 +42,6 @@ interface ScoreLayoutDialogProps {
   onDocumentMutated: () => void;
   onPrint: (layout: PrintPageLayout, graphics?: GlobalScoreParams) => void;
   onClose: () => void;
-}
-
-const NOTE_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
-function midiPitchName(midi: number): string {
-  const n = NOTE_NAMES[midi % 12] ?? "?";
-  const oct = Math.floor(midi / 12) - 1;
-  return `${n}${oct}`;
 }
 
 const REPEAT_SCOPES: { value: ScoreRepeatScope; label: string }[] = [

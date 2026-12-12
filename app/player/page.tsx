@@ -137,22 +137,9 @@ import { buildPatternTracksView, trackInputTarget, trackSelection } from "@/lib/
 import Link from "next/link";
 import { ChevronRight, FolderOpen, Plus } from "lucide-react";
 
-/** QWERTY-to-MIDI mapping (C4 = 60 .. C5 = 72) when Record/Punch is armed */
-const QWERTY_MIDI: Record<string, number> = {
-  a: 60,
-  w: 61,
-  s: 62,
-  e: 63,
-  d: 64,
-  f: 65,
-  t: 66,
-  g: 67,
-  y: 68,
-  h: 69,
-  u: 70,
-  j: 71,
-  k: 72,
-};
+import { QWERTY_MIDI, StepMonitor } from "@/lib/notator/step-input";
+import type { StepHost, StepPort } from "@/components/tracks/StepInputBar";
+import { sourceToEntry } from "@/lib/notator/piano-roll";
 
 function resolveTrackTarget(
   basePattern: number,
@@ -246,7 +233,8 @@ function PlayerContent() {
   const [clockState, setClockState] = useState<ClockState>("internal");
   const [masterTempo, setMasterTempo] = useState(120);
   const [stepInputActive, setStepInputActive] = useState(false);
-  const [stepInputTicks, setStepInputTicks] = useState(192);
+  const [stepMonitor] = useState(() => new StepMonitor());
+  const stepPortRef = useRef<StepPort | null>(null);
   const stepInputActiveRef = useRef(false);
   const songFlagsRef = useRef<SongFlags | null>(null);
 
@@ -356,7 +344,7 @@ function PlayerContent() {
   const selectedTrackSlotRef = useRef(0);
   const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const heldQwertyNotesRef = useRef<Map<string, {
-    note: number; ch: number; pattern: number; track: number; step: boolean;
+    note: number; ch: number;
   }>>(new Map());
 
   // Editors can hold unsaved drafts. Never rebind them to a newer document.
@@ -379,9 +367,6 @@ function PlayerContent() {
   useEffect(() => {
     selectedTrackSlotRef.current = selectedTrackSlot;
   }, [selectedTrackSlot]);
-  useEffect(() => {
-    stepInputActiveRef.current = stepInputActive;
-  }, [stepInputActive]);
   useEffect(() => {
     songFlagsRef.current = songFlags;
   }, [songFlags]);
@@ -651,7 +636,7 @@ function PlayerContent() {
       setRecordArmed(false);
       setPunchActive(false);
       setRecordingActive(false);
-      setStepInputActive(false);
+      stepPortRef.current?.close();
 
       const initialTracks = buildPatternTracksView(
         data,
@@ -1293,6 +1278,7 @@ function PlayerContent() {
     }
     const doc = docRef.current;
     if (!doc) return;
+    stepPortRef.current?.close();
     const restored = doc.undoTrack();
     if (restored < 0) {
       showNotice("Nothing in Notator Undo Slot 2");
@@ -1301,41 +1287,6 @@ function PlayerContent() {
     refreshFromDocument(activePatternRef.current);
     showNotice(`Undo swapped track slot ${restored}`);
   }, [refreshFromDocument, showNotice, handleDeleteLayer]);
-
-  // Step-Time Input (`IN` — C:0x1d1ba)
-  const handleToggleStepInput = useCallback(() => {
-    const doc = docRef.current;
-    if (!doc) return;
-    const next = !stepInputActive;
-    const cursor = engineRef.current?.getPatternTick() ?? 0;
-    doc.stepInputConfigure(next, stepInputTicks, 85, cursor);
-    setStepInputActive(next);
-    if (next) {
-      engineRef.current?.initSynth();
-      showNotice("Step-Time Input (IN) enabled — play MIDI or keys A–K (Tab = Rest)");
-    } else {
-      showNotice("Step-Time Input disabled");
-    }
-  }, [stepInputActive, stepInputTicks, showNotice]);
-
-  const handleChangeStepTicks = useCallback(
-    (ticks: number) => {
-      setStepInputTicks(ticks);
-      const doc = docRef.current;
-      if (!doc || !stepInputActive) return;
-      const cur = doc.stepInputState().cursorTick;
-      doc.stepInputConfigure(true, ticks, 85, cur);
-    },
-    [stepInputActive],
-  );
-
-  const handleStepInputRest = useCallback(() => {
-    const doc = docRef.current;
-    if (!doc || !stepInputActiveRef.current) return;
-    const nextCursor = doc.stepInputInsertRest();
-    engineRef.current?.seekTo(nextCursor);
-    showNotice(`Step Rest → tick ${nextCursor}`);
-  }, [showNotice]);
 
   const handleSendRawMidi = useCallback(
     (bytes: number[]): boolean => {
@@ -1427,17 +1378,11 @@ function PlayerContent() {
       }
       if (e.metaKey || e.ctrlKey || e.altKey) return;
 
-      // Tab inserts a Step-Time Rest when Step Input (IN) is active
-      if (stepInputActive && e.key === "Tab") {
-        e.preventDefault();
-        handleStepInputRest();
-        return;
-      }
-
-      // QWERTY MIDI keyboard when Record, Punch, or Step Input (IN) is armed
+      // Step Input handles its own keyboard while its panel is active.
+      if (stepInputActive) return;
       const lower = e.key.toLowerCase();
       if (
-        (recordArmed || punchActive || stepInputActive) &&
+        (recordArmed || punchActive) &&
         !e.metaKey &&
         !e.ctrlKey &&
         !e.altKey &&
@@ -1451,23 +1396,13 @@ function PlayerContent() {
         const target = trackInputTarget(songRef.current, activePatternRef.current, selectedTrackSlotRef.current);
         if (!target) return;
         const ch = target.source?.channel ?? 0;
-        const held = { note, ch, pattern: target.pattern, track: target.track, step: stepInputActive };
+        const held = { note, ch };
         heldQwertyNotesRef.current.set(lower, held);
         engine.initSynth().then((ready) => {
           if (ready && heldQwertyNotesRef.current.get(lower) === held)
             engine.getSynth().noteOn(ch, note, 100);
         });
-        if (stepInputActive && docRef.current) {
-          docRef.current.stepInputMidi(
-            target.pattern,
-            target.track,
-            0x90 | (ch & 0x0f),
-            note,
-            100,
-          );
-        } else {
-          engine.recordIncomingNoteOn(note, 100, ch);
-        }
+        engine.recordIncomingNoteOn(note, 100, ch);
         return;
       }
 
@@ -1517,22 +1452,7 @@ function PlayerContent() {
       if (!engine) return;
       const { note, ch } = held;
       engine.getSynth().noteOff(ch, note);
-      if (held.step && stepInputActiveRef.current && docRef.current) {
-        const nextCursor = docRef.current.stepInputMidi(
-          held.pattern,
-          held.track,
-          0x80 | (ch & 0x0f),
-          note,
-          0,
-        );
-        const st = docRef.current.stepInputState();
-        if (st.heldChordCount === 0) {
-          refreshFromDocument(activePatternRef.current);
-          engine.seekTo(nextCursor);
-        }
-      } else {
-        if (!held.step) engine.recordIncomingNoteOff(note, ch);
-      }
+      engine.recordIncomingNoteOff(note, ch);
     };
 
     window.addEventListener("keydown", handleKeyDown);
@@ -1553,8 +1473,7 @@ function PlayerContent() {
     handleDrop,
     handleToggleRecord,
     handleTogglePunch,
-    handleStepInputRest,
-    refreshFromDocument,
+
   ]);
 
   // Wire hardware Web MIDI input into External Clock Slave, MIDI Remote, Step-In, Live Thru & Slot-1 Recording
@@ -1611,7 +1530,7 @@ function PlayerContent() {
       if (engine?.receiveDeviceReply(msg.data, msg.port ?? 0, msg.timestamp)) return true;
       const flags = songFlagsRef.current;
       const doc = docRef.current;
-      if (!engine || !doc || !flags) return false;
+      if (!engine || !doc || !flags || stepPortRef.current) return false;
       let command: RemoteCommand | undefined;
       const consumed = keyRemote(doc, flags, msg, action => { command = action; });
       if (!editor && !stepInputActiveRef.current && engine.getSyncMode() === "tap" &&
@@ -1628,6 +1547,28 @@ function PlayerContent() {
       if (!engine || !msg.data || msg.data.length === 0) return;
 
       const status = msg.data[0];
+
+      const step = stepPortRef.current;
+      if (step && doc) {
+        // The step panel owns notes even in the event editor and the
+        // piano roll. Apply the input filter regardless of raw Thru.
+        if (msg.data.length >= 3 && ((status >> 4) === 8 || (status >> 4) === 9)) {
+          try {
+            const input = doc.thruProcessMidi(step.pattern, step.track, msg.port ?? 0, msg.data, engine.getArrangeTranspose());
+            if (!manager.midiThruEnabled && !editor) {
+              for (const out of input.thru) {
+                if (engine.liveMessage(out.bytes, out.port)) stepMonitor.observe(out.port, out.bytes);
+              }
+            }
+            if (input.recordable) step.send(status, msg.data[1], msg.data[2]);
+          } catch {
+            step.close();
+            showNotice("Step Input stopped because its track is unavailable.");
+          }
+        }
+        return;
+      }
+      if (editor) return;
 
       // 1. External MIDI Clock Slave (0xF8/0xFA/0xFB/0xFC) & Song Position Pointer (0xF2)
       if (
@@ -1672,30 +1613,6 @@ function PlayerContent() {
         }
       }
 
-      // 4. Step-Time Input (`IN`)
-      if (stepInputActiveRef.current && doc && msg.data.length >= 2) {
-        const d1 = msg.data[1] ?? 0;
-        const d2 = msg.data[2] ?? 0;
-        if ((status & 0xf0) === 0x90 || (status & 0xf0) === 0x80) {
-          const nextCursor = doc.stepInputMidi(
-            target.pattern,
-            target.track,
-            status,
-            d1,
-            d2,
-          );
-          const st = doc.stepInputState();
-          if (
-            st.heldChordCount === 0 &&
-            ((status & 0xf0) === 0x80 || d2 === 0)
-          ) {
-            refreshFromDocument(activePatternRef.current);
-            engine.seekTo(nextCursor);
-          }
-          return;
-        }
-      }
-
     };
     manager.on("midiMessage", handleMidiIn);
     return () => {
@@ -1703,7 +1620,7 @@ function PlayerContent() {
       detach();
     };
   }, [refreshFromDocument, handleToggleCycle, handleCont, handleStart, handleStop, handleStepBars,
-    handleTogglePunch, handleDrop, handleTempoTap, editor, tape]);
+    handleTogglePunch, handleDrop, handleTempoTap, editor, tape, showNotice, stepMonitor]);
 
   // ─── Pattern & Arrangement Actions ──────────────────────────────────
 
@@ -1973,8 +1890,8 @@ function PlayerContent() {
     const engine = engineRef.current;
     const track = song?.tracks[index];
     if (!engine || !song || !track) return;
-    if (engine.isRecordingActive() || stepInputActive) {
-      showNotice("Finish recording or step input before editing the track.");
+    if (engine.isRecordingActive()) {
+      showNotice("Finish recording before editing the track.");
       return;
     }
     if (track.recovered) {
@@ -2000,12 +1917,13 @@ function PlayerContent() {
     setEditorLoopStart(-1);
     setEditorLoopEnd(-1);
     setEditorError("");
+    stepPortRef.current?.close();
     engine.beginEditor(target.length);
     setEditor({
       ...target, roll,
       track: { ...target.track, loopTicks: roll.loopFileTicks / roll.fileTickScale },
     });
-  }, [song, currentArrangementIndex, stepInputActive, showNotice]);
+  }, [song, currentArrangementIndex, showNotice]);
 
   const handleCloseEditor = useCallback(() => {
     previewRequest.current++;
@@ -2088,7 +2006,8 @@ function PlayerContent() {
       engine.initSynth().then(() => {
         const channel =
           editor?.track.channel ?? song?.tracks[selectedTrackIndex]?.channel ?? 0;
-        const existingTimer = activePreviewsRef.current.get(note);
+        const key = channel * 128 + note;
+        const existingTimer = activePreviewsRef.current.get(key);
         if (existingTimer) {
           clearTimeout(existingTimer);
           synth.noteOff(channel, note);
@@ -2096,9 +2015,9 @@ function PlayerContent() {
         synth.noteOn(channel, note, velocity);
         const timer = setTimeout(() => {
           synth.noteOff(channel, note);
-          activePreviewsRef.current.delete(note);
+          activePreviewsRef.current.delete(key);
         }, 250);
-        activePreviewsRef.current.set(note, timer);
+        activePreviewsRef.current.set(key, timer);
       });
     },
     [song, editor, selectedTrackIndex],
@@ -2301,6 +2220,7 @@ function PlayerContent() {
       const doc = docRef.current;
       if (!doc || !eventList) throw new Error("This track has closed.");
       const { pattern, track, snapshot: before } = eventList;
+      stepPortRef.current?.close();
       const index = doc.applyEventEdit(pattern, track, before, edit);
       const snapshot = doc.eventSnapshot(pattern, track);
       if (snapshot.revision !== before.revision) {
@@ -2664,7 +2584,7 @@ function PlayerContent() {
     setRecordArmed(false);
     setPunchActive(false);
     setRecordingActive(false);
-    setStepInputActive(false);
+    stepPortRef.current?.close();
     transportRef.current = null;
     setChannelMap(null);
     setChannelMapDialog(null);
@@ -2828,6 +2748,55 @@ function PlayerContent() {
     patternLengthOverride,
   ]);
 
+  // Keep a single Step Input owner. A change of editor, document, or
+  // physical track disconnects the old target before accepting more notes.
+  const stepScope = editor ? "roll" : eventList ? "events" : showScoreEditor ? "score" : "transport";
+  const stepTarget = editor ? { pattern: editor.filePattern, track: editor.fileTrack } : eventList ?? selectedTrackTarget;
+  const stepHost: StepHost | undefined = song && stepTarget && !(
+    showSongPicker || showSongSettings || showNotepad || mapsDialog || scoreLayoutDialog ||
+    processDialog || arrangeEntries || copyDialog || midiOptionsDialog || grooveDesignDialog ||
+    rmgHyperDialog || showSysexEditor || showMidiMixer || showFittime || tempoSyncDialog ||
+    promptRequest || showPublish || showLogin || channelMapDialog || loadingFile
+  ) ? {
+    identity: `${loadId.current}/${stepScope}/${stepTarget.pattern}/${stepTarget.track}`,
+    blocked: playbackState === "playing" || recordingActive || recordArmed || punchActive,
+    open: (tick) => {
+      const doc = docRef.current;
+      const engine = engineRef.current;
+      if (!doc || !engine || engine.isRecordingActive() || engine.getState() === "playing")
+        throw new Error("Stop recording and playback before using Step Input.");
+      const { pattern, track } = stepTarget;
+      const source = song.patterns.find(p=>p.index===pattern)?.tracks.find(t=>t.trackIndex===track);
+      if (source?.recovered) throw new Error("Open a repaired copy of this track first.");
+      const scale = song.fileTickScale || 1;
+      const revision = editor?.roll.revision ?? eventList?.snapshot.revision;
+      void engine.initSynth();
+      return {doc, pattern, track, scale, revision, draft:!!editor,
+        channel: editor?.roll.defaultChannel ?? source?.channel ?? 0,
+        tick: tick ?? Math.round(engine.getPatternTick() * scale)};
+    },
+    connect: (port) => {
+      if (!port) stepMonitor.release((bytes, output) => engineRef.current?.liveMessage(bytes, output));
+      stepPortRef.current = port;
+      stepInputActiveRef.current = !!port;
+      setStepInputActive(!!port);
+    },
+    audition: handlePreviewNote,
+    update: (state, note) => {
+      const engine = engineRef.current;
+      const cursor = state.cursorFileTick / (song.fileTickScale || 1);
+      if (editor) {
+        const tick = sourceToEntry(cursor, engine?.getCurrentTick() ?? 0, editor);
+        if (tick != null) engine?.seekTo(tick);
+      } else {
+        if (note) {
+          if (eventList) reloadEvents();
+          refreshFromDocument(activePatternRef.current);
+        }
+        if (state.heldChordCount === 0) engine?.seekPatternTick(cursor);
+      }
+    },
+  } : undefined;
   const songPicker = showSongPicker && (
     <OpenSongDialog
       key={user?.id ?? "guest"}
@@ -3502,8 +3471,7 @@ function PlayerContent() {
               }}
               countInBars={countInBars}
               countInBeatsRemaining={countInBeatsRemaining}
-              stepInputActive={stepInputActive}
-              stepInputTicks={stepInputTicks}
+              stepHost={stepScope==="transport" ? stepHost : undefined}
               hasUndo={recordingActive ? recordingLayers >= 0 : (song.undoSlot ?? 0) > 0}
               undoLabel={
                 recordingActive ? "Step back one layer"
@@ -3521,9 +3489,6 @@ function PlayerContent() {
               onToggleRecord={handleToggleRecord}
               onChangeRecordMode={handleChangeRecordMode}
               onChangeCountInBars={handleChangeCountInBars}
-              onToggleStepInput={handleToggleStepInput}
-              onChangeStepTicks={handleChangeStepTicks}
-              onStepInputRest={handleStepInputRest}
               onStepBars={handleStepBars}
               onStepBeats={handleStepBeats}
               onStart={handleStart}
@@ -3660,6 +3625,7 @@ function PlayerContent() {
       {/* Full-Screen Music Score Editor */}
       {showScoreEditor && (
         <LiveScore
+          stepHost={stepHost}
           display={display}
           tracks={displayTracks}
           selectedTrackIndex={selectedTrackIndex}
@@ -3726,6 +3692,7 @@ function PlayerContent() {
       {/* Piano Roll Editor */}
       {editor && (
         <LivePianoRoll
+          stepHost={stepHost}
           display={display}
           target={editor}
           sound={soundLabels[editor.track.channel]}
@@ -3768,6 +3735,7 @@ function PlayerContent() {
       {/* Event List */}
       {eventList && (
         <EventListEditor
+          stepHost={stepHost}
           trackName={eventList.name}
           drumNames={eventList.drumNames}
           snapshot={eventList.snapshot}

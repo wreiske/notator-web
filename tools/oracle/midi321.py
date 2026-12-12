@@ -48,7 +48,7 @@ def export_input(trace, output, stream):
     output.write_text(''.join(rows))
 
 
-def export(trace, output, raw):
+def export(trace, output, raw, allow_silence=False):
     recorded = bytearray()
     rows = []
     with trace.open('rb') as log:
@@ -63,7 +63,7 @@ def export(trace, output, raw):
                 rows.append(f'{lines} {byte.decode()}\n')
     if raw.read_bytes() != recorded:
         raise ValueError('The ACIA trace and the MIDI output file disagree')
-    if not rows:
+    if not rows and not allow_silence:
         raise ValueError('No MIDI writes recorded after Start. Check the screenshot.')
     output.write_text(''.join(rows))
 
@@ -126,6 +126,25 @@ def touch_writes(log, target):
     target.write_text(json.dumps(actions) + '\n')
 
 
+def editor_plan(path):
+    """((frames from the first MIDI byte, key action), ...) in the test emulator."""
+    if not path:
+        return []
+    plan = json.loads(Path(path).read_text())
+    used = {0}
+    for offset, action in plan:
+        if type(offset) is not int or offset in used or offset < -1100:
+            raise ValueError('Invalid or duplicate editor key frame')
+        used.add(offset)
+        if not re.fullmatch(r'(?:key(?:down|up|press)|gate) [0-9]+|capture', action):
+            raise ValueError('Unknown editor action')
+        if action != 'capture':
+            value = int(action.split()[1])
+            if not 0 <= value <= (0xffff if action.startswith('gate ') else 127):
+                raise ValueError('Out of range gate or scancode')
+    return [(START_FRAME + offset, action) for offset, action in plan]
+
+
 def instrument(hatari, work, options):
     """Use the adapter's isolated boot, with a private control socket and MIDI file."""
     with tempfile.TemporaryDirectory(dir='/tmp') as tmp:
@@ -144,6 +163,10 @@ def instrument(hatari, work, options):
             signals[0:0] = [(READY_FRAME, 'keypress 28'), (1900, 'keypress 114')]  # Return closes the startup Notepad
         if os.getenv('ORACLE_PREVIEW'):
             signals.append((START_FRAME + 240, 'keypress 25'))  # P opens Page Preview
+        edits = editor_plan(os.getenv('ORACLE_EDITOR'))
+        if edits:
+            signals.extend(edits)
+            signals.sort()
         boot = Path(options[options.index('--parse')+1])
         with boot.open('a') as init:
             taps = bool(os.getenv('ORACLE_TAPS'))
@@ -152,9 +175,15 @@ def instrument(hatari, work, options):
                 touch_trace(init, root)
             if taps:
                 tap_trace(init, root)
-            for frame, _ in signals:
+            for frame, action in signals:
                 marker = root / f'{frame}.ini'
-                marker.write_text(f'screenshot {root}/{frame}.png\n')
+                command = ''
+                if action.startswith('gate '):
+                    # Active partbox length in file ticks, C:4ba56. Leave
+                    # the UI handler, cursor and MIDI logic untouched.
+                    gate = int(action.split()[1]).to_bytes(4, 'big')
+                    command = 'w $5eb10 ' + ' '.join(f'0x{b:02x}' for b in gate) + '\n'
+                marker.write_text(command + f'screenshot {root}/{frame}.png\n')
                 init.write(f'b VBL = {frame} :once :file {marker} :noinit\n')
         cmd = [hatari, *options, '--control-socket', endpoint, '--midi-in', str(input_file) if stream else '/dev/null',
                '--midi-out', str(raw), '--trace', 'midi_raw', '--trace-file', str(trace)]
@@ -177,7 +206,7 @@ def instrument(hatari, work, options):
                             time.sleep(.001)
                         if stream and frame == START_FRAME:
                             input_file.write_bytes(data)
-                        else:
+                        elif key != 'capture' and not key.startswith('gate '):
                             conn.sendall(f'hatari-event {key}\n'.encode())
                     if process.wait(timeout=135):
                         raise RuntimeError('Hatari exited abnormally')
@@ -186,6 +215,9 @@ def instrument(hatari, work, options):
                     process.kill()
                     process.wait()
         (work / 'start.png').write_bytes((root / f'{START_FRAME}.png').read_bytes())
+        for frame, action in edits:
+            if action == 'capture':
+                (work/f'{frame}.png').write_bytes((root/f'{frame}.png').read_bytes())
         if touch:
             touch_writes(log, work / 'touch.json')
         if taps:
@@ -193,7 +225,7 @@ def instrument(hatari, work, options):
         if stream:
             export_input(trace, work / 'input.txt', data)
         if not score:
-            export(trace, work / 'midi.txt', raw)
+            export(trace, work / 'midi.txt', raw, allow_silence=bool(edits))
 
 
 def main():
@@ -206,10 +238,20 @@ def main():
     parser.add_argument('--score', action='store_true', help='Capture the current track in the editor')
     parser.add_argument('--save-result', action='store_true', help='Keep the emulator resave as result.SON in the new work folder')
     parser.add_argument('--preview', action='store_true', help='Capture Page Preview from the score editor')
+    parser.add_argument('--editor', type=Path, help='Scripted editor keys and partbox gates to accompany a MIDI input file')
     parser.add_argument('--input', type=Path, help='Send a raw MIDI stream to the emulated ST instead of pressing Start')
     parser.add_argument('--taps', action='store_true', help='Capture ST timer values at the tap interpreter')
     parser.add_argument('--touch', action='store_true', help='Capture virtual Human Touch writes')
     args = parser.parse_args()
+    if args.editor:
+        if not args.input or args.score or args.dismiss or args.preview:
+            parser.error('--editor requires --input without --score, --preview or --dismiss')
+        plan = editor_plan(args.editor)
+        if not plan or max(a[0] for a in plan) >= START_FRAME + int(args.seconds * LINES_PER_SECOND / LINES_PER_FRAME) - 100:
+            parser.error('Use a nonempty editor plan that finishes before the Save')
+        os.environ['ORACLE_EDITOR'] = str(args.editor.resolve())
+    else:
+        os.environ.pop('ORACLE_EDITOR', None)
     if args.touch:
         os.environ['ORACLE_TOUCH'] = '1'
     else:

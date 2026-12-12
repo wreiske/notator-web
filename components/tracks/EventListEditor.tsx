@@ -1,5 +1,7 @@
 "use client";
 
+import { StepInputBar, type StepHost } from "@/components/tracks/StepInputBar";
+
 import { useMemo, useRef, useState } from "react";
 import {
   ChevronLeft,
@@ -28,6 +30,7 @@ import { CommitNumberInput } from "@/components/ui/CommitInput";
 import { EventComposer, EventFields } from "./EventFields";
 
 interface EventListEditorProps {
+  stepHost?: StepHost;
   trackName: string;
   drumNames?: string[];
   snapshot: EventSnapshot;
@@ -45,6 +48,7 @@ const select =
   "min-h-7 rounded border border-notator-border bg-notator-bg px-2 py-1 text-[11px] text-notator-text";
 
 export function EventListEditor({
+  stepHost,
   trackName,
   drumNames,
   snapshot,
@@ -160,6 +164,13 @@ export function EventListEditor({
       closeButtonId="event-list-close"
       footer={
         <>
+          {stepHost && !inserting && <StepInputBar host={{...stepHost, update:(state,note)=>{
+            if (note) {
+              setSelected(new Set());
+              setFocus(-1);
+            }
+            stepHost.update(state,note);
+          }}} tick={startTick} compact/>}
           {inserting && (
             <EventComposer
               scale={scale}

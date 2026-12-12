@@ -72,6 +72,9 @@ impl From<&options::DrumMap> for JsDrumMap {
 struct JsStepInput {
     active: bool,
     cursor_tick: u32,
+    cursor_file_tick: i32,
+    step_file_ticks: u32,
+    gate_file_ticks: u32,
     step_ticks: u32,
     gate_ticks: u32,
     pending_rest_ticks: i32,
@@ -86,6 +89,9 @@ impl JsStepInput {
         Self {
             active: st.active,
             cursor_tick: view::to_view_tick(img, cursor),
+            cursor_file_tick: cursor as i32 - TICK_ORIGIN as i32,
+            step_file_ticks: record::step_advance(st.gate_len, st.display_grid, st.hi_res_1536),
+            gate_file_ticks: st.gate_len,
             step_ticks: record::step_advance(st.gate_len, st.display_grid, st.hi_res_1536) / sc,
             gate_ticks: st.gate_len / sc,
             pending_rest_ticks: st.pending_rest_ticks / sc as i32,
@@ -1930,6 +1936,29 @@ impl SonDocument {
         })
     }
 
+    /// Pin a step session to a reviewed source without changing the document.
+    #[wasm_bindgen(js_name = stepInputArm)]
+    pub fn step_input_arm(
+        &mut self, pattern: u16, track: u16, file_tick: i32, revision: &str,
+    ) -> Result<JsValue, JsError> {
+        let slot = self.slot(pattern, track)?;
+        let mut st = record::StepInputState::from_image(&self.image);
+        st.arm(&self.image, slot, file_tick, revision).map_err(err)?;
+        st.set_step_duration(96, 100);
+        self.step_input = Some(st);
+        self.step_input_state()
+    }
+
+    /// Project into an unsaved editor draft. No document mutation.
+    #[wasm_bindgen(js_name = stepInputProject)]
+    pub fn step_input_project(&mut self, status: u8, velocity: u8) -> Result<JsValue, JsError> {
+        let st = self.step_input.as_mut().ok_or_else(|| err("Start Step Input first."))?;
+        let pos = st.project(status, velocity).map_err(err)?.map(|(start, end)| {
+            (start as i32 - TICK_ORIGIN as i32, end as i32 - TICK_ORIGIN as i32)
+        });
+        to_js(&pos)
+    }
+
     /// Initialize / configure Step-Time Input (`C:0x1d256`).
     #[wasm_bindgen(js_name = stepInputConfigure)]
     pub fn step_input_configure(
@@ -1939,9 +1968,10 @@ impl SonDocument {
         gate_percent: u8,
         cursor_view_tick: i32,
     ) -> Result<JsValue, JsError> {
-        let st = self
-            .step_input
-            .get_or_insert_with(|| record::StepInputState::from_image(&self.image));
+        if !active || cursor_view_tick >= 0 {
+            self.step_input = None;
+        }
+        let st = self.step_input.get_or_insert_with(|| record::StepInputState::from_image(&self.image));
         st.active = active;
         if nominal_view_ticks > 0 {
             st.set_step_duration(nominal_view_ticks, gate_percent);
@@ -1980,7 +2010,7 @@ impl SonDocument {
         let st = self
             .step_input
             .get_or_insert_with(|| record::StepInputState::from_image(&self.image));
-        if st.on_midi_event(&mut self.image, slot, status, data1, data2).is_some() {
+        if st.insert(&mut self.image, slot, status, data1, data2).map_err(err)?.is_some() {
             self.song = None;
         }
         Ok(JsStepInput::from_state(&self.image, st).cursor_tick as i32)

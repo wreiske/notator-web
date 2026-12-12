@@ -230,7 +230,7 @@ test("timing inspector explains file wraps and identifies releases and controlle
     createElement(GroovePreview, { preview, bpm: 112 }),
   );
   assert.match(html, /across the file boundary/);
-  assert.match(html, /C4 off · Ch 3/);
+  assert.match(html, /C3 off · Ch 3/);
   assert.match(html, /CC 64 · Ch 3/);
   assert.match(html, /Show tick 1040888/);
   assert.equal(timingChanges(preview), 1);

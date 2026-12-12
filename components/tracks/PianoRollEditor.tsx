@@ -1,5 +1,7 @@
 "use client";
 
+import { StepInputBar, type StepHost } from "@/components/tracks/StepInputBar";
+
 import {
   useState,
   useCallback,
@@ -17,6 +19,7 @@ import {
   Repeat2,
   Square,
 } from "lucide-react";
+import { midiNoteName as noteName } from "@/lib/notator/format";
 import { ticksToPosition } from "@/lib/son-parser/types";
 import { useCanvasColors } from "./useCanvasColors";
 import { RollNoteInspector } from "./RollNoteInspector";
@@ -61,23 +64,6 @@ const SNAP_OPTIONS: SnapOption[] = [
 // HELPERS
 // ═══════════════════════════════════════════════════════════════════════
 
-const NOTE_NAMES = [
-  "C",
-  "C#",
-  "D",
-  "D#",
-  "E",
-  "F",
-  "F#",
-  "G",
-  "G#",
-  "A",
-  "A#",
-  "B",
-];
-function noteName(n: number): string {
-  return `${NOTE_NAMES[n % 12]}${Math.floor(n / 12) - 1}`;
-}
 function isBlackKey(n: number): boolean {
   return [1, 3, 6, 8, 10].includes(n % 12);
 }
@@ -117,6 +103,7 @@ function clipLane(
 }
 
 interface PianoRollEditorProps {
+  stepHost?: StepHost;
   target: PianoRollTarget;
   sound?: string;
   error?: string;
@@ -143,6 +130,7 @@ interface PianoRollEditorProps {
 }
 
 export function PianoRollEditor({
+  stepHost,
   target,
   sound,
   error,
@@ -439,6 +427,9 @@ export function PianoRollEditor({
   );
 
   const nextIdRef = useRef(initialNotes.length + 1);
+  // MIDI can deliver several chords before React renders the first one.
+  const stepDraft = useRef(notes);
+  useLayoutEffect(() => { stepDraft.current = notes; }, [notes]);
   const visibleNotes = useMemo(() => {
     const from = Math.max(0, visibleStartTick - ticksPerBeat);
     const until = visibleEndTick + ticksPerBeat;
@@ -2015,6 +2006,25 @@ export function PianoRollEditor({
       </div>
 
       <div className="pr-context">
+        {stepHost && !readOnly && <StepInputBar
+          compact host={stepHost}
+          tick={Math.round(sourceTick(entryTick + offset, track.loopTicks) * scale)}
+          onDraft={n=>{
+            const at = n.start/scale;
+            if (n.first) {
+              const entry = {notes: stepDraft.current, label:"Step input", timestamp:Date.now()};
+              setUndoStack(prev=>[...prev,entry].slice(-MAX_HISTORY));
+              setRedoStack([]);
+            }
+            const id = nextIdRef.current++;
+            const added:EditorNote={ id,note:n.key,channel:n.channel,velocity:n.velocity,
+              startTick:at,endTick:n.end/scale,viaNoteOn:true,releaseVelocity:0 };
+            stepDraft.current = [...stepDraft.current,added];
+            setNotes(stepDraft.current);
+            setSelectedIds(prev=>new Set(n.first?[id]:[...prev,id]));
+            if(loop&&at>=loop)setShowSource(true);
+          }}
+        />}
         {track.loopTicks > 0 && (
           <>
             <div role="group" aria-label="Loop display" className="pr-views">

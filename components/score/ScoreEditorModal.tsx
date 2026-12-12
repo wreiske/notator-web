@@ -1,5 +1,7 @@
 "use client";
 
+import { StepInputBar, type StepHost } from "@/components/tracks/StepInputBar";
+
 import { useState, useImperativeHandle, useMemo, useEffect, type Ref } from "react";
 import type {
   EditedNote,
@@ -28,6 +30,7 @@ import { NativeDialog } from "@/components/ui/NativeDialog";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
 
 interface ScoreEditorModalProps {
+  stepHost?: StepHost;
   tracks: Track[];
   selectedTrackIndex: number;
   selectedTrackSlot: number;
@@ -91,6 +94,7 @@ const KEY_OPTIONS: [string, number | null][] = [
 ];
 
 export function ScoreEditorModal({
+  stepHost,
   tracks,
   selectedTrackIndex,
   selectedTrackSlot,
@@ -384,6 +388,7 @@ export function ScoreEditorModal({
             ✎ Tools
           </button>
 
+          {stepHost && !textPrompt && !selection && <StepInputBar host={stepHost} compact />}
           <div className="flex-1" />
 
           <div className="flex shrink-0 items-center gap-1">

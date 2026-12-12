@@ -692,6 +692,10 @@ export class SonDocument {
      */
     songFlags(): any;
     /**
+     * Pin a step session to a reviewed source without changing the document.
+     */
+    stepInputArm(pattern: number, track: number, file_tick: number, revision: string): any;
+    /**
      * Initialize / configure Step-Time Input (`C:0x1d256`).
      */
     stepInputConfigure(active: boolean, nominal_view_ticks: number, gate_percent: number, cursor_view_tick: number): any;
@@ -704,6 +708,10 @@ export class SonDocument {
      * Returns the cursor in view ticks, advancing on NoteOff.
      */
     stepInputMidi(pattern: number, track: number, status: number, data1: number, data2: number): number;
+    /**
+     * Project into an unsaved editor draft. No document mutation.
+     */
+    stepInputProject(status: number, velocity: number): any;
     /**
      * Current Step-Time Input state snapshot.
      */
@@ -1051,9 +1059,11 @@ export interface InitOutput {
     readonly sondocument_smpteToTick: (a: number, b: number, c: number) => number;
     readonly sondocument_songData: (a: number) => [number, number, number];
     readonly sondocument_songFlags: (a: number) => [number, number, number];
+    readonly sondocument_stepInputArm: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number];
     readonly sondocument_stepInputConfigure: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
     readonly sondocument_stepInputInsertRest: (a: number) => number;
     readonly sondocument_stepInputMidi: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number];
+    readonly sondocument_stepInputProject: (a: number, b: number, c: number) => [number, number, number];
     readonly sondocument_stepInputState: (a: number) => [number, number, number];
     readonly sondocument_swapTracks: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
     readonly sondocument_tapStepConfig: (a: number, b: number) => [number, number, number];

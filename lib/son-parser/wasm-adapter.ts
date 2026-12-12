@@ -437,6 +437,8 @@ export interface SonDocument extends PlaySource {
     bytes: Uint8Array | number[],
     arrangeTranspose?: number,
   ): ThruProcessResult;
+  stepInputArm(pattern: number, track: number, fileTick: number, revision?: string): StepInputState;
+  stepInputProject(status: number, velocity: number): [number, number] | undefined;
   stepInputConfigure(
     active: boolean,
     nominalViewTicks: number,
@@ -1035,6 +1037,9 @@ function wrapDoc(doc: InstanceType<WasmModule["SonDocument"]>, mod: WasmModule):
           arrangeTranspose,
         ),
       ),
+    stepInputArm: (pattern, track, tick, revision = "") =>
+      doc.stepInputArm(pattern, track, tick, revision) as StepInputState,
+    stepInputProject: (status, velocity) => doc.stepInputProject(status, velocity),
     stepInputConfigure: (
       active,
       nominalViewTicks,

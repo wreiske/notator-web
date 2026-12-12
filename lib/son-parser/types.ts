@@ -778,6 +778,9 @@ export interface RecordCommitResult {
 export interface StepInputState {
   active: boolean;
   cursorTick: number;
+  cursorFileTick: number;
+  stepFileTicks: number;
+  gateFileTicks: number;
   stepTicks: number;
   gateTicks: number;
   pendingRestTicks: number;

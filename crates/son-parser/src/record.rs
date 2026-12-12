@@ -1320,7 +1320,7 @@ pub struct StepInputState {
     pub active: bool,
     /// `DAT_0004ba4a` (`MIDI Edit`): overwrite selected event in-place when `!active`.
     pub midi_edit_mode: bool,
-    /// `DAT_0004ba60`: current cursor position in raw file ticks (`0` until first note).
+    /// `DAT_0004ba60`: current cursor in raw file ticks. Initially bar one.
     pub cursor_tick: u32,
     /// `DAT_0004ba56`: note duration in file ticks (standard = `nominal - 1` in 1/768, `- 2` in 1/1536).
     pub gate_len: u32,
@@ -1336,6 +1336,9 @@ pub struct StepInputState {
     pub display_grid: u32,
     /// `hdr 0x32F bit 0`.
     pub hi_res_1536: bool,
+    /// Logical target, resolved source and revision. Never stored in a song.
+    #[cfg_attr(feature = "wasm", serde(skip))]
+    binding: Option<(u16, u16, String)>,
 }
 
 impl StepInputState {
@@ -1346,7 +1349,7 @@ impl StepInputState {
         Self {
             active: false,
             midi_edit_mode: false,
-            cursor_tick: 0,
+            cursor_tick: TICK_ORIGIN,
             gate_len: default_gate,
             prev_gate_len: default_gate,
             suppress_next_advance: true,
@@ -1354,6 +1357,7 @@ impl StepInputState {
             held_chord_count: 0,
             display_grid,
             hi_res_1536: hi_res,
+            binding: None,
         }
     }
 
@@ -1361,7 +1365,7 @@ impl StepInputState {
     /// optional staccato percentage (`1..=100`, `100` = authentic `nominal - 1`/`- 2`).
     pub fn set_step_duration(&mut self, nominal_view_ticks: u32, gate_percent: u8) {
         let sc = if self.hi_res_1536 { 2 } else { 1 };
-        let nominal_file = nominal_view_ticks.max(1) * sc;
+        let nominal_file = nominal_view_ticks.clamp(1, 0x7fff) * sc;
         if gate_percent >= 100 {
             self.gate_len = nominal_file.saturating_sub(if self.hi_res_1536 { 2 } else { 1 }).max(1);
         } else {
@@ -1379,9 +1383,7 @@ impl StepInputState {
     /// The next insertion point, including pending rests. The stored cursor
     /// stays on the last inserted note until the following chord begins.
     pub fn next_step_tick(&self) -> u32 {
-        let start = if self.cursor_tick == 0 {
-            TICK_ORIGIN
-        } else if self.suppress_next_advance {
+        let start = if self.suppress_next_advance {
             self.cursor_tick
         } else {
             self.cursor_tick.saturating_add(step_advance(
@@ -1391,51 +1393,110 @@ impl StepInputState {
         start.saturating_add_signed(self.pending_rest_ticks).min(MAX_EVENT_TICK)
     }
 
-    /// Process a live MIDI NoteOn/NoteOff in Step Input mode (`C:0x1d32c`, `C:0x1fc0e`).
-    /// Returns `Some(inserted_raw_tick)` when a note pair was inserted into `slot`.
-    pub fn on_midi_event(
-        &mut self,
-        img: &mut SonImage,
-        slot: u16,
-        status: u8,
-        data1: u8,
-        data2: u8,
-    ) -> Option<u32> {
-        let kind = status & 0xF0;
-        let is_note_off = kind == 0x80 || (kind == 0x90 && (data2 & 0x7F) == 0);
-        if is_note_off {
-            // Authentic `C:0x1d382..0x1d397`: ANY NoteOff clears held_chord_count to 0!
+    /// Arm the physical source at a signed file position. A linked source
+    /// requires a reviewed snapshot. Opening/closing never creates a track.
+    pub fn arm(
+        &mut self, img: &SonImage, slot: u16, file_tick: i32, expected: &str,
+    ) -> Result<(), &'static str> {
+        let (src, _, rev) = crate::roll::source(img, slot).ok_or("Missing or broken step track.")?;
+        if src != slot && expected.is_empty() {
+            return Err("Open the original track or review the linked source first.");
+        }
+        if !expected.is_empty() && expected != rev {
+            return Err("The step target changed. Reload the track first.");
+        }
+        let raw = (file_tick as i64 + TICK_ORIGIN as i64) as u32;
+        if raw >= MAX_EVENT_TICK {
+            return Err("Choose a position inside the song.");
+        }
+        self.cursor_tick = raw;
+        self.active = true;
+        self.suppress_next_advance = true;
+        self.pending_rest_ticks = 0;
+        self.held_chord_count = 0;
+        self.binding = Some((slot, src, rev));
+        Ok(())
+    }
+
+    /// The piano roll owns an unsaved draft. Advance the same cursor and
+    /// give it the exact note bounds without touching the source or Undo.
+    pub fn project(&mut self, status: u8, velocity: u8) -> Result<Option<(u32, u32)>, &'static str> {
+        let kind = status & 0xf0;
+        if kind == 0x80 || (kind == 0x90 && velocity & 0x7f == 0) {
+            // C:1d382 and a partial-release chord in the running program.
             self.held_chord_count = 0;
-            return None;
+            return Ok(None);
         }
         if !self.active || kind != 0x90 {
-            return None;
+            return Ok(None);
         }
-
-        self.held_chord_count = self.held_chord_count.saturating_add(1);
-        if self.held_chord_count == 1 {
-            self.cursor_tick = self.next_step_tick();
+        let first = self.held_chord_count == 0;
+        let on = if first { self.next_step_tick() } else { self.cursor_tick };
+        let off = on.saturating_add(self.gate_len);
+        if on >= off || off > MAX_EVENT_TICK {
+            return Err("The step would run past the last file tick.");
+        }
+        if first {
+            self.cursor_tick = on;
             self.suppress_next_advance = false;
             self.prev_gate_len = self.gate_len;
             self.pending_rest_ticks = 0;
         }
+        self.held_chord_count = self.held_chord_count.saturating_add(1);
+        Ok(Some((on, off)))
+    }
 
-        let on_tick = self.cursor_tick.min(MAX_EVENT_TICK);
-        let off_tick = on_tick.saturating_add(self.gate_len).min(MAX_EVENT_TICK);
-        let key = data1 & 0x7F;
-        let vel = match data2 & 0x7F {
-            0 => 0x40,
-            v => v,
-        };
-        let ch = status & 0x0F;
-
-        if img.block_index(slot).is_none() {
-            img.create_track(slot);
+    /// Commit a chord as one undoable edit. The first Note On captures
+    /// Undo, including an unallocated slot. Later keys use the same backup.
+    pub fn insert(
+        &mut self, img: &mut SonImage, slot: u16, status: u8, key: u8, velocity: u8,
+    ) -> Result<Option<u32>, &'static str> {
+        if status & 0xf0 != 0x90 || velocity & 0x7f == 0 || !self.active {
+            self.project(status, velocity)?;
+            return Ok(None);
         }
-        let t = img.track_mut(slot)?;
-        t.events.push(Event::new(9, key, on_tick, vel, ch, 0x10));
-        t.events.push(Event::new(9, key, off_tick, 0, ch, 0x10));
-        resort(t);
-        Some(on_tick)
+        let (src, data, rev) = crate::roll::source(img, slot).ok_or("Missing or broken step track.")?;
+        if let Some((bound, source, version)) = &self.binding {
+            if *bound != slot || *source != src || *version != rev
+                || self.display_grid != display_grid_ticks(img)
+                || self.hi_res_1536 != (img.ticks_per_quarter() > 192)
+            {
+                return Err("The track or grid changed. Restart Step Input to continue.");
+            }
+        } else if src != slot {
+            return Err("Open the original track first.");
+        }
+        let new_track = matches!(data, std::borrow::Cow::Owned(_));
+        let mut next = self.clone();
+        let Some((on, off)) = next.project(status, velocity)? else { return Ok(None) };
+        let add = |img: &mut SonImage, slot| {
+            let t = img.track_mut(slot)?;
+            if new_track {
+                t.set_name("* New *");
+            }
+            for (pos, vel) in [(on, velocity & 0x7f), (off, 0)] {
+                t.events.push(Event::new(9, key & 0x7f, pos, vel, status & 15, 0x10));
+            }
+            resort(t);
+            Some(crate::roll::revision(img, slot, img.track(slot)?))
+        };
+        let revision = if self.held_chord_count == 0 {
+            crate::edit::with_optional_track(img, src, add)
+        } else {
+            if img.param_u16(0x24) != src {
+                return Err("Undo changed while the chord was held. Restart Step Input.");
+            }
+            add(img, src)
+        }.ok_or("Could not insert a step on this track.")?;
+        next.binding = Some((slot, src, revision));
+        *self = next;
+        Ok(Some(on))
+    }
+
+    /// Process a MIDI message, returning the inserted absolute tick if any.
+    pub fn on_midi_event(
+        &mut self, img: &mut SonImage, slot: u16, status: u8, key: u8, velocity: u8,
+    ) -> Option<u32> {
+        self.insert(img, slot, status, key, velocity).ok().flatten()
     }
 }

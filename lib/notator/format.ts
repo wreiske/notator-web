@@ -195,7 +195,7 @@ export function formatSmpte(seconds: number, fps: number = 25): string {
   return `${String(hrs).padStart(2, "0")}:${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}:${String(frames).padStart(2, "0")}`;
 }
 
-/** Convert MIDI note number (0..127) to note name (C-1..G9, middle C = C4). */
+/** Convert MIDI note number (0..127) to note name (Notator C-2..G8, middle C = C3). */
 export function midiNoteName(note: number): string {
   const names = [
     "C",
@@ -212,7 +212,7 @@ export function midiNoteName(note: number): string {
     "B",
   ];
   const clamped = Math.max(0, Math.min(127, Math.round(note)));
-  return `${names[clamped % 12]}${Math.floor(clamped / 12) - 1}`;
+  return `${names[clamped % 12]}${Math.floor(clamped / 12) - 2}`;
 }
 
 /** Port index 0..5 -> A..F */
