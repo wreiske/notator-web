@@ -7,6 +7,7 @@ import type {
   SongFlags,
 } from "@/lib/son-parser/types";
 import type { SonDocument } from "@/lib/son-parser/wasm-adapter";
+import { KeyRemoteSettings } from "./KeyRemoteSettings";
 import { NativeDialog } from "@/components/ui/NativeDialog";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
 
@@ -265,7 +266,6 @@ export function MidiOptionsDialog({
                   ["hiRes1536", "1/1536 Hi-Res Timing"],
                   ["delayInMsDisplay", "Display Track Delay in Milliseconds"],
                   ["midiResetOnStop", "Send MIDI Reset / All Notes Off on Stop"],
-                  ["midiRemoteControl", "MIDI Remote Control"],
                   ["suppressActiveSensing", "Suppress Active Sensing (0xFE)"],
                   ["lengthTimeDisplay", "Show Pattern Length as Time"],
                   ["swapMouseButtons", "Swap Mouse Buttons (GEM compat)"],
@@ -299,6 +299,7 @@ export function MidiOptionsDialog({
               </label>
             </div>
 
+            <KeyRemoteSettings flags={flags} onChange={setFlags} />
             <button
               type="button"
               id="btn-save-song-flags"

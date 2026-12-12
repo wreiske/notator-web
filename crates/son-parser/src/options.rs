@@ -1132,6 +1132,11 @@ pub struct SongFlags {
     /// `hdr 0x32B` bit 6: `TRUE Volume` — chase CC 7 Volume on Locate (`N:0x1a0e6`, menu `0x68`).
     pub flag_32b_bit6: bool,
     pub midi_remote_control: bool,
+    /// 0x373 and 0x374. Older web clients may omit these when saving flags.
+    #[cfg_attr(feature = "wasm", serde(default))]
+    pub remote_basic_note: Option<u8>,
+    #[cfg_attr(feature = "wasm", serde(default))]
+    pub drop_control_cc: Option<u8>,
     // ── hdr 0x32F ────────────────────────────────────────────────────────
     pub hi_res_1536: bool,
     // ── hdr 0x375 (bits 0..3) ────────────────────────────────────────────
@@ -1167,6 +1172,8 @@ impl SongFlags {
             flag_32b_bit5: f32b & 0x20 != 0,
             flag_32b_bit6: f32b & 0x40 != 0,
             midi_remote_control: f32b & 0x80 != 0,
+            remote_basic_note: Some(img.param_u8(0x373)),
+            drop_control_cc: Some(img.param_u8(0x374)),
             hi_res_1536: img.param_u8(P_HI_RES_1536) & 0x01 != 0,
             midi_clock_tx_off: f375 & 0x01 != 0,
             midi_reset_on_stop: f375 & 0x02 != 0,
@@ -1194,6 +1201,12 @@ impl SongFlags {
             | ((self.flag_32b_bit6 as u8) << 6)
             | ((self.midi_remote_control as u8) << 7);
         img.params[P_OPTION_FLAGS] = f32b;
+        if let Some(base) = self.remote_basic_note {
+            img.params[0x373] = base;
+        }
+        if let Some(cc) = self.drop_control_cc {
+            img.params[0x374] = cc;
+        }
         img.params[P_HI_RES_1536] = (img.params[P_HI_RES_1536] & !1) | (self.hi_res_1536 as u8);
         let f375 = (img.params[P_MIDI_OPTIONS] & !0x0F)
             | (self.midi_clock_tx_off as u8)

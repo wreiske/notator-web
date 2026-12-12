@@ -133,6 +133,7 @@ def main():
     parser.add_argument('--verbose', action='store_true')
     parser.add_argument('--dismiss', action='store_true', help='Dismiss Notepad before Start')
     parser.add_argument('--score', action='store_true', help='Capture the current track in the editor')
+    parser.add_argument('--save-result', action='store_true', help='Keep the emulator resave as result.SON in the new work folder')
     parser.add_argument('--preview', action='store_true', help='Capture Page Preview from the score editor')
     parser.add_argument('--input', type=Path, help='Send a raw MIDI stream to the emulated ST instead of pressing Start')
     args = parser.parse_args()
@@ -169,7 +170,10 @@ def main():
     adapter.INJECT_VBL = START_FRAME + int(args.seconds * LINES_PER_SECOND / LINES_PER_FRAME)
     adapter.RUN_VBLS = adapter.INJECT_VBL + 2500
     with tempfile.TemporaryDirectory() as tmp:
-        rc = adapter.resave(str(args.song), str(Path(tmp) / 'discard.SON'), str(work / 'end.png'), verbose=args.verbose)
+        target = work / 'result.SON' if args.save_result else Path(tmp) / 'discard.SON'
+        rc = adapter.resave(str(args.song), str(target), str(work / 'end.png'), verbose=args.verbose)
+        if args.save_result and (rc or not target.is_file()):
+            sys.exit('The emulator did not save a .SON. See the capture log.')
     if args.score:
         if not (work / 'end.png').is_file():
             sys.exit('No editor screenshot. Check the adapter output.')

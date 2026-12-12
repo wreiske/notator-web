@@ -676,6 +676,8 @@ export interface SongFlags {
   flag32bBit5: boolean;
   flag32bBit6: boolean;
   midiRemoteControl: boolean;
+  remoteBasicNote?: number;
+  dropControlCc?: number;
   hiRes1536: boolean;
   midiClockTxOff: boolean;
   midiResetOnStop: boolean;
@@ -756,7 +758,8 @@ export interface ThruOutput {
 export interface ThruProcessResult {
   recordable: boolean;
   thru: ThruOutput[];
-  control: string | null;
+  control: "keyRemote" | "keyRelease" | "dropControl" | null;
+  controlValue?: number;
 }
 
 export interface RecordCommitResult {

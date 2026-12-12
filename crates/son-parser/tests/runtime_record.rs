@@ -554,3 +554,39 @@ fn loop7_judge_regression_cases() {
     assert_eq!(ch_rmg.events[0].bytes, vec![0xE1, 0x00, 0x00]);
     assert_eq!(ch_rmg.events[1].bytes, vec![0xE0, 0x00, 64]);
 }
+
+#[test]
+fn cycle_tags_the_take_by_pass_without_changing_monitoring_or_original_channels() {
+    for channel in [0, 1, 7] {
+        let mut img = new_song();
+        let slot = track_slot(1, 0);
+        img.create_track(slot);
+        img.track_mut(slot).unwrap().header[3] = channel;
+        img.set_param_u8(P_SYSEX_THRU, 255);
+        img.set_param_u8(P_CYCLE, 1);
+        img.set_param_u32(P_RIGHT_LOCATOR, TICK_ORIGIN + 367);
+        let mut session = RecordSession::start(&img, RecordMode::FreshOrReplace, slot);
+        let mut thru = LiveThruProcessor::from_image_and_track(&img, slot);
+        let monitor = if channel == 0 { 9 } else { channel - 1 };
+        for pass in 0..18 {
+            let mut msg = IncomingMidi {
+                input_port: 0,
+                tick: TICK_ORIGIN + pass * 5,
+                bytes: vec![0xb9, 7, 80],
+            };
+            let r = session.ingest_midi(&msg, &mut thru);
+            assert_eq!(r.thru.unwrap().bytes, [0xb0 | monitor, 7, 80]);
+            msg.bytes = vec![0x99, 64, 95];
+            let r = session.ingest_midi(&msg, &mut thru);
+            assert_eq!(r.thru.unwrap().bytes, [0x90 | monitor, 64, 95]);
+            let (_, offs) = session.on_cycle_wrap(&img);
+            assert_eq!(offs[0].bytes, [0x90 | monitor, 64, 0]);
+            let expected = if channel == 0 { 9 } else { pass as u8 & 15 };
+            let end = session.slot1_events.len();
+            for e in &session.slot1_events[end - 3..] {
+                assert_eq!(e.channel(), expected);
+            }
+            assert_eq!(session.slot1_events[end - 1].position(), TICK_ORIGIN + 367);
+        }
+    }
+}

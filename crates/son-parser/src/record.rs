@@ -95,6 +95,8 @@ pub enum ControlAction {
     DropControl { value: u8 },
     /// Key Remote note intercepted in `[low, high)` (`N:0x1a0cc..0x1a0ce`).
     KeyRemote { note: u8 },
+    /// Eat both explicit Note Off and Note On with velocity zero.
+    KeyRelease { note: u8 },
 }
 
 /// Result of processing one incoming MIDI message through [`LiveThruProcessor`].
@@ -266,6 +268,15 @@ fn shape_velocity(velocity: u8, compress: i8, add: i8) -> u8 {
 
 // ── 2. Live MIDI Input & Thru Processor (`N:0x17a28`, `N:0x149dc`) ──────────
 
+fn empty_model(img: &SonImage) -> Option<&TrackBlock> {
+    // SonImage::track(0) intentionally returns None for unallocated tracks.
+    let template = img.blocks.first()?;
+    match &template.data {
+        BlockData::Track(t) if template.slot == SLOT_EMPTY => Some(t),
+        _ => None,
+    }
+}
+
 /// Real-time MIDI Input Filter, Channelizer, and Voice `0x43` MIDI Thru engine.
 #[derive(Debug, Clone)]
 pub struct LiveThruProcessor {
@@ -274,7 +285,8 @@ pub struct LiveThruProcessor {
     pub track_params: TrackParams,
     pub arrange_transpose: i8,
     pub arrange_transpose_off_mask: u16,
-    /// `N:0x1a0ac`: rewrite recorded event channel nibble to track's forced channel.
+    /// Optional host override outside Cycle. The original's cycle layer number
+    /// is applied separately by RecordSession, after input filtering.
     pub channelize: bool,
     /// `N:0x1a0d0`: optional Drop Control CC intercepted on voice `0x43`.
     pub drop_control_cc: Option<u8>,
@@ -292,7 +304,10 @@ impl LiveThruProcessor {
             thru_mode_byte: img.param_u8(crate::options::P_SYSEX_THRU),
         });
         let thru_mode = ThruMode::from_byte(img.param_u8(crate::options::P_SYSEX_THRU));
-        let track_params = img.track(slot).map(|t| t.params()).unwrap_or_default();
+        let track_params = img.track(slot).or_else(|| empty_model(img))
+            .map(|t| t.params()).unwrap_or_default();
+        let remote = img.param_u8(crate::options::P_OPTION_FLAGS) & 0x80 != 0;
+        let base = img.param_u8(0x373);
         let off_mask = crate::options::arrange_transpose_disabled_mask(img, track_params.port);
         Self {
             input_handling,
@@ -301,8 +316,8 @@ impl LiveThruProcessor {
             arrange_transpose: 0,
             arrange_transpose_off_mask: off_mask,
             channelize: false,
-            drop_control_cc: None,
-            key_remote_range: None,
+            drop_control_cc: remote.then(|| img.param_u8(0x374)),
+            key_remote_range: remote.then(|| (base, base.saturating_add(11))),
             active_live_notes: [0; 16],
         }
     }
@@ -350,7 +365,7 @@ impl LiveThruProcessor {
                     let act = if (status & 0xF0) == 0x90 && (data2 & 0x7F) > 0 {
                         Some(ControlAction::KeyRemote { note })
                     } else {
-                        None
+                        Some(ControlAction::KeyRelease { note })
                     };
                     return (None, None, act);
                 }
@@ -559,6 +574,9 @@ pub struct RecordSession {
     pub punch_active: bool,
     pub autodrop: bool,
     pub cycle: bool,
+    /// Cycle takes tag events with the current pass, modulo sixteen, when
+    /// playback is already forced to one output channel (N:14746..14770).
+    pub cycle_layer: u8,
     pub locators: LocatorPair,
     /// Open punch-in tick (when `punch_active` in `PunchReplace` mode).
     punch_open_tick: Option<u32>,
@@ -599,7 +617,8 @@ impl RecordSession {
                     p.transpose,
                 )
             } else {
-                (None, 0, 0, 0)
+                let model = empty_model(img).map(|t| t.params()).unwrap_or_default();
+                (None, model.port.min(5), model.channel, model.transpose)
             };
         let autodrop = img.param_u8(P_AUTODROP) != 0;
         let cycle = img.param_u8(P_CYCLE) != 0;
@@ -611,6 +630,7 @@ impl RecordSession {
             punch_active,
             autodrop,
             cycle,
+            cycle_layer: 0,
             locators: LocatorPair::from_image(img),
             punch_open_tick: None,
             punch_erased_ranges: Vec::new(),
@@ -664,7 +684,7 @@ impl RecordSession {
         thru: &mut LiveThruProcessor,
     ) -> ThruProcessResult {
         let (maybe_ev, thru_out, ctrl) = thru.process_incoming(msg);
-        let Some(ev) = maybe_ev else {
+        let Some(mut ev) = maybe_ev else {
             return ThruProcessResult {
                 recordable: false,
                 thru: thru_out,
@@ -677,6 +697,11 @@ impl RecordSession {
                 thru: thru_out,
                 control: ctrl,
             };
+        }
+        // N:14760 uses the layer counter, *not* the track's output channel.
+        // Channel "Original" needs the input channel to reproduce the take.
+        if self.cycle && self.track_forced_ch != 0 && (8..=14).contains(&ev.status()) {
+            ev.set_channel(self.cycle_layer);
         }
         // Track held live notes for boundary closing (`N:0x145ca(0)`).
         if matches!(ev.status(), 8 | 9) {
@@ -758,6 +783,7 @@ impl RecordSession {
     /// on Slot 1 so pass N+1 plays back quantized, and returns `(rewind_raw_tick, note_offs)`.
     pub fn on_cycle_wrap(&mut self, img: &SonImage) -> (u32, Vec<ThruOutput>) {
         let offs = self.close_held_live_notes(self.locators.right_stored);
+        self.cycle_layer = (self.cycle_layer + 1) & 15;
         if self.punch_active && self.mode == RecordMode::PunchReplace {
             if let Some(in_tick) = self.punch_open_tick.take() {
                 let end = self.locators.right_stored;
@@ -876,7 +902,7 @@ impl RecordSession {
         let base_header = img
             .track(slot)
             .map(|t| t.header)
-            .unwrap_or_else(|| default_new_track_header(slot));
+            .unwrap_or_else(|| default_new_track_header(img));
         let mut take = TrackBlock {
             header: base_header,
             leading_ext: Vec::new(),
@@ -999,18 +1025,18 @@ pub fn undo_toggle(img: &mut SonImage) -> Option<u16> {
     undo_track(img)
 }
 
-fn default_new_track_header(slot: u16) -> [u8; TRACK_HEADER_LEN] {
-    let mut h = [0u8; TRACK_HEADER_LEN];
-    h[0x02] = TRACK_HEADER_LEN as u8;
-    if slot >= SLOT_FIRST_TRACK {
-        h[0x03] = (((slot - SLOT_FIRST_TRACK) % TRACKS_PER_PATTERN) as u8) + 1;
-    }
-    h[0x04] = 0x0A; // Quantize OFF
-    h[0x16..0x1E].copy_from_slice(b"* New * ");
-    h[0x20..0x2C].copy_from_slice(&[
-        0x9C, 0x22, 0x20, 0x39, 0x38, 0x00, 0x80, 0x21, 0x00, 0x00, 0x02, 0x23,
-    ]);
-    h
+fn default_new_track_header(img: &SonImage) -> [u8; TRACK_HEADER_LEN] {
+    // The free Slot 1 block starts with the Slot 0 header. In particular
+    // a take on track 2 can still monitor on channel 1 and store channel 6.
+    let mut header = empty_model(img).map_or_else(|| {
+        let mut h = [0; TRACK_HEADER_LEN];
+        h[3] = 1;
+        h[4] = 10;
+        h
+    }, |t| t.header);
+    header[2] = TRACK_HEADER_LEN as u8;
+    header[0x16..0x1E].copy_from_slice(b"* New * ");
+    header
 }
 
 /// Close orphan NoteOns lacking a matching NoteOff (`C:0x2d02a` -> `C:0x1e932`).

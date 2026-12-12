@@ -261,7 +261,7 @@ export function TransportControlsPanel({
               ? "border-notator-red bg-notator-red/25 text-notator-red animate-pulse"
               : "border-transparent text-notator-text-muted hover:bg-notator-surface-hover hover:text-notator-text"
           }`}
-          title="DROP (Space while recording) — Drop in/out live recording and commit take"
+          title="Drop in or out. Merge unless Punch is armed."
           id="btn-drop"
         >
           DROP
@@ -296,7 +296,7 @@ export function TransportControlsPanel({
               ? "border-notator-amber bg-notator-amber/20 text-notator-amber"
               : "border-transparent text-notator-text-muted hover:bg-notator-surface-hover hover:text-notator-text"
           }`}
-          title="PUNCH (/) — Punch in/out MIDI recording over the selected track"
+          title="Arm replacement for the next Drop or Autodrop. Empty tracks record immediately."
           id="btn-punch"
         >
           PUNCH
@@ -327,12 +327,15 @@ export function TransportControlsPanel({
               ? `● COUNT-IN: ${countInBeatsRemaining}`
               : recordingActive
                 ? "● RECORDING SLOT 1"
-                : "● REC ARMED"}
+                : punchActive
+                  ? autodropEnabled ? "● PUNCH · LOCATORS" : "● PUNCH · PRESS DROP"
+                  : "● REC ARMED"}
           </div>
           <div className="flex flex-wrap items-center gap-1">
-            {onChangeRecordMode && (
+            {onChangeRecordMode && !punchActive && (
               <select
                 id="select-record-mode"
+                disabled={recordingActive || countInBeatsRemaining > 0}
                 aria-label="Recording mode"
                 value={recordMode}
                 onChange={(e) =>

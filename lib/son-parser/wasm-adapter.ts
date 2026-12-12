@@ -597,13 +597,16 @@ export interface SonDocument extends PlaySource {
 function thruResult(result: {
   recordable: boolean;
   thru?: ThruOutput;
-  control?: { dropControl: { value: number } } | { keyRemote: { note: number } };
+  control?: { dropControl: { value: number } } | { keyRemote: { note: number } } | { keyRelease: { note: number } };
 }): ThruProcessResult {
-  return {
-    recordable: result.recordable,
-    thru: result.thru ? [result.thru] : [],
-    control: result.control ? Object.keys(result.control)[0] : null,
-  };
+  const { recordable, control } = result;
+  const thru = result.thru ? [result.thru] : [];
+  if (!control) return { recordable, thru, control: null };
+  if ("dropControl" in control)
+    return { recordable, thru, control: "dropControl", controlValue: control.dropControl.value };
+  if ("keyRelease" in control)
+    return { recordable, thru, control: "keyRelease", controlValue: control.keyRelease.note };
+  return { recordable, thru, control: "keyRemote", controlValue: control.keyRemote.note };
 }
 
 // Adapt a freshly deserialized playback list once, outside the audio pump.

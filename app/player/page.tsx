@@ -99,6 +99,7 @@ import { EventListEditor } from "@/components/tracks/EventListEditor";
 import { ArrangementEditor } from "@/components/tracks/ArrangementEditor";
 import { SongSettingsDialog } from "@/components/tracks/SongSettingsDialog";
 import { TrackParamsEditor } from "@/components/tracks/TrackParamsEditor";
+import { keyRemote, type RemoteCommand } from "@/lib/midi/key-remote";
 import { downloadMidi } from "@/lib/midi/midi-file-export";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { LoginModal } from "@/components/auth/LoginModal";
@@ -465,8 +466,10 @@ function PlayerContent() {
       onArrangeModeChange: (enabled: boolean) => {
         setArrangeMode(enabled);
       },
-      onRecordingStateChange: (active: boolean) => {
-        setRecordingActive(active);
+      onRecordingStateChange: setRecordingActive,
+      onRecordArmsChange: (record, punch) => {
+        setRecordArmed(record);
+        setPunchActive(punch);
       },
       onCountInChange: (beatsRemaining: number) => {
         setCountInBeatsRemaining(beatsRemaining);
@@ -496,9 +499,6 @@ function PlayerContent() {
     });
     engineRef.current = engine;
     const midiManager = getMidiManager();
-    const detachConsumer = midiManager.setInputConsumer((msg) =>
-      engine.receiveDeviceReply(msg.data, msg.port ?? 0, msg.timestamp),
-    );
     const onPanic = () => {
       engine.pause();
       engine.cancelDeviceTransfers();
@@ -509,7 +509,6 @@ function PlayerContent() {
       engine.setCallbacks({});
       cloudRef.current?.dispose();
       midiManager.off("panic", onPanic);
-      detachConsumer();
       engine.destroy();
       display.dispose();
       engineRef.current = null;
@@ -538,13 +537,19 @@ function PlayerContent() {
     engine.setRecordingBackend({
       start: (mode, patIdx) => {
         const doc = docRef.current;
-        if (!doc) return;
+        if (!doc) return false;
         const target = trackInputTarget(songRef.current, patIdx, selectedTrackSlotRef.current);
         if (!target) {
           setError("Select a track in the current pattern before recording.");
-          return;
+          return false;
         }
-        doc.recordStart(mode, target.pattern, target.track, false, 0);
+        if (target.source?.recovered || target.source?.params?.ghostOf) {
+          setError("Select an editable source track before recording.");
+          return false;
+        }
+        const take = mode !== "tempo" && !target.source ? "fresh" : mode;
+        doc.recordStart(take, target.pattern, target.track, false, 0);
+        return true;
       },
       ingestMidi: (viewTick, bytes, port = 0) => {
         const doc = docRef.current;
@@ -1190,34 +1195,28 @@ function PlayerContent() {
   );
 
   const handleToggleRecord = useCallback(() => {
-    const next = !recordArmed;
-    setRecordArmed(next);
-    engineRef.current?.setRecordArmed(next);
-    if (next) {
-      engineRef.current?.initSynth();
+    const engine = engineRef.current;
+    if (!engine) return;
+    if (engine.isRecordingActive()) {
+      engine.setRecordArmed(false);
+      return;
     }
-  }, [recordArmed]);
+    engine.setRecordArmed(!engine.getRecordArmed());
+    if (engine.getRecordArmed()) void engine.initSynth();
+  }, []);
 
   const handleTogglePunch = useCallback(() => {
-    const next = !punchActive;
-    setPunchActive(next);
-    engineRef.current?.setPunchActive(next);
-    if (next) engineRef.current?.initSynth();
-  }, [punchActive]);
+    const engine = engineRef.current;
+    if (!engine) return;
+    const track = trackInputTarget(songRef.current, activePatternRef.current, selectedTrackSlotRef.current);
+    const next = !engine.getPunchActive();
+    engine.setPunchActive(next, !track?.source);
+    if (next) void engine.initSynth();
+  }, []);
 
   const handleDrop = useCallback(() => {
     const engine = engineRef.current;
-    if (!engine) return;
-    if (engine.getState() !== "playing") {
-      // Arm & start playback for immediate recording
-      setPunchActive(true);
-      engine.setPunchActive(true);
-      engine.play();
-      return;
-    }
-    const nowPunch = engine.toggleDrop();
-    setPunchActive(nowPunch);
-    if (!nowPunch) setRecordArmed(false);
+    if (engine?.toggleDrop()) void engine.initSynth();
   }, []);
 
   const handleUndoTrack = useCallback(() => {
@@ -1490,6 +1489,43 @@ function PlayerContent() {
   // Wire hardware Web MIDI input into External Clock Slave, MIDI Remote, Step-In, Live Thru & Slot-1 Recording
   useEffect(() => {
     const manager = getMidiManager();
+    const runRemote = (action: RemoteCommand) => {
+      const engine = engineRef.current;
+      const data = songRef.current;
+      if (!engine || !data || editor || stepInputActiveRef.current) return;
+      switch (action) {
+        case "Start": return handleStart();
+        case "Stop": return handleStop();
+        case "Record":
+          // C:17fee routes this to Record (fresh) with count-in and Start.
+          if (engine.getState() === "playing" || engine.isRecordingActive()) engine.stop(true);
+          engine.setRecordMode("fresh");
+          setRecordMode("fresh");
+          engine.setRecordArmed(true);
+          return handleStart();
+        case "Punch": return handleTogglePunch();
+        case "Continue": return handleCont();
+        case "Rewind": return handleStepBars(-1);
+        case "Forward": return handleStepBars(1);
+        case "Cycle": return handleToggleCycle();
+        case "Drop": return handleDrop();
+        case "Next track":
+        case "Previous track": {
+          const last = data.tracks32Mode && activePatternRef.current < 99 ? 31 : 15;
+          const slot = Math.min(last, Math.max(0, selectedTrackSlotRef.current +
+            (action === "Next track" ? 1 : -1)));
+          selectedTrackSlotRef.current = slot;
+          setPreferredTrackSlot(slot);
+        }
+      }
+    };
+    const detach = manager.setInputConsumer(msg => {
+      const engine = engineRef.current;
+      if (engine?.receiveDeviceReply(msg.data, msg.port ?? 0, msg.timestamp)) return true;
+      const flags = songFlagsRef.current;
+      const doc = docRef.current;
+      return !!(engine && doc && flags && keyRemote(doc, flags, msg, runRemote));
+    });
     const handleMidiIn = (...args: unknown[]) => {
       const msg = args[0] as import("@/lib/midi/midi-manager").MidiInputMessage;
       const engine = engineRef.current;
@@ -1511,39 +1547,6 @@ function PlayerContent() {
       if (status === 0xf2 && msg.data.length >= 3) {
         if (!msg.port) engine.onExternalMidiSpp((msg.data[2] << 7) | msg.data[1]);
         return;
-      }
-
-      // 2. MIDI Remote Control (`hdr 0x32B bit 7`: bottom-octave transport triggers C-1..F#-1)
-      if (
-        songFlagsRef.current?.midiRemoteControl &&
-        msg.type === "note_on" &&
-        msg.note !== undefined &&
-        (msg.velocity ?? 0) > 0 &&
-        msg.note <= 6
-      ) {
-        switch (msg.note) {
-          case 0:
-            handleStop();
-            return;
-          case 1:
-            handleStart();
-            return;
-          case 2:
-            handleCont();
-            return;
-          case 3:
-            handleToggleRecord();
-            return;
-          case 4:
-            handleToggleCycle();
-            return;
-          case 5:
-            handleStepBars(-1);
-            return;
-          case 6:
-            handleStepBars(1);
-            return;
-        }
       }
 
       const target = trackInputTarget(songRef.current, activePatternRef.current, selectedTrackSlotRef.current);
@@ -1600,8 +1603,10 @@ function PlayerContent() {
     manager.on("midiMessage", handleMidiIn);
     return () => {
       manager.off("midiMessage", handleMidiIn);
+      detach();
     };
-  }, [refreshFromDocument, handleToggleRecord, handleToggleCycle, handleCont, handleStart, handleStop, handleStepBars]);
+  }, [refreshFromDocument, handleToggleCycle, handleCont, handleStart, handleStop, handleStepBars,
+    handleTogglePunch, handleDrop, editor]);
 
   // ─── Pattern & Arrangement Actions ──────────────────────────────────
 

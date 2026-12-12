@@ -853,3 +853,45 @@ test("Atari clock rate keeps the nominal tempo display and uses the new rate on 
   pump(0.14);
   near(clocks[2]-clocks[1],0.025);
 });
+
+test("Drop merges by default and occupied-track Punch waits for Drop to replace", async t=>{
+  const {engine,pump}=setup(t,[[track([on(32),off(256)])]],1536);
+  const takes=[];
+  engine.setRecordingBackend({
+    start(mode){takes.push(mode)},punchIn(){},ingestMidi(){},punchOut(){},cancel(){},
+    commit(){takes.push("saved");return 1;}
+  });
+  engine.setRecordMode("fresh");
+  await engine.start();
+  pump(.1);
+  assert.ok(engine.toggleDrop());
+  pump(.3);
+  assert.equal(engine.toggleDrop(),false);
+  engine.setPunchActive(true);
+  pump(.5);
+  assert.equal(engine.isRecordingActive(),false);
+  assert.deepEqual(takes,["overdub","saved"]);
+  assert.equal(engine.toggleDrop(),true);
+  pump(.52);
+  engine.stop();
+  assert.deepEqual(takes,["overdub","saved","punch","saved"]);
+  assert.equal(engine.getRecordArmed(),false);
+  assert.equal(engine.getPunchActive(),false);
+  engine.setPunchActive(true,true);
+  assert.equal(engine.isRecordingActive(),true);
+  engine.stop();
+  assert.equal(engine.isRecordingActive(),false);
+});
+
+test("an invalid recording target does not open a punch or fall through to another track", async t=>{
+  const {engine}=setup(t,[[track([])]],768);
+  const forbidden=()=>assert.fail("invalid take");
+  engine.setRecordingBackend({
+    start:()=>false,punchIn:forbidden,ingestMidi:forbidden,punchOut:forbidden,cancel:forbidden,commit:forbidden,
+  });
+  engine.setRecordArmed(true);
+  await engine.start();
+  assert.equal(engine.getRecordArmed(),false);
+  engine.recordIncomingMidi([0x90,73,95]);
+  engine.stop();
+});

@@ -79,6 +79,7 @@ export interface PlaybackCallbacks {
   onRecordedTake?: (notes: EditedNote[], patternIndex: number) => void;
   /** Called when live recording active state changes (e.g. entering/leaving Autodrop window) */
   onRecordingStateChange?: (recording: boolean) => void;
+  onRecordArmsChange?: (record: boolean, punch: boolean) => void;
   /** Called during pre-roll Count-In (beatsRemaining = 4..1, then 0 when done) */
   onCountInChange?: (beatsRemaining: number) => void;
   /** Called when external MIDI Clock slave updates live master BPM */
@@ -99,7 +100,7 @@ export interface RecordingBackend {
   start: (
     mode: "fresh" | "overdub" | "punch" | "tempo",
     patternIndex: number,
-  ) => void;
+  ) => boolean | void;
   ingestMidi: (viewTick: number, bytes: number[], inputPort?: number) => void;
   punchIn: (viewTick: number) => void;
   punchOut: (viewTick: number) => void;
@@ -298,6 +299,7 @@ export class PlaybackEngine {
   // Live Recording (Record / Punch / Drop / Autodrop)
   private recordArmed: boolean = false;
   private punchActive: boolean = false;
+  private dropActive = false;
   private autodropEnabled: boolean = false;
   private recordingNow: boolean = false;
   private openRecordedNotes: Map<number, { start: number; velocity: number }[]> =
@@ -774,6 +776,7 @@ export class PlaybackEngine {
     this.pausePosition = 0;
     this.recordArmed = false;
     this.punchActive = false;
+    this.dropActive = false;
     this.recordingNow = false;
     this.openRecordedNotes.clear();
     this.recordedNotes = [];
@@ -1087,21 +1090,32 @@ export class PlaybackEngine {
 
   // ─── Live Recording (RECORD / PUNCH / DROP / AUTODROP) ──────────────
 
+  private publishArms() {
+    this.callbacks.onRecordArmsChange?.(this.getRecordArmed(), this.punchActive);
+  }
+
   setRecordArmed(armed: boolean): void {
-    const wasActive = this.isRecordingActive();
+    if (!armed) this.cancelCountIn();
     this.recordArmed = armed;
-    if (!armed && this.punchActive) this.punchActive = false;
-    this.syncRecordingState(wasActive);
+    this.punchActive = false;
+    this.dropActive = false;
+    this.publishArms();
+    this.syncRecordingState();
   }
 
   getRecordArmed(): boolean {
-    return this.recordArmed;
+    return this.recordArmed || this.dropActive;
   }
 
-  setPunchActive(active: boolean): void {
-    const wasActive = this.isRecordingActive();
+  /** On occupied tracks Punch protects against accidental erasure.
+   * It arms a replace operation. Drop or AutoDrop opens the gate. */
+  setPunchActive(active: boolean, empty = false): void {
+    this.cancelCountIn();
+    this.recordArmed = false;
     this.punchActive = active;
-    this.syncRecordingState(wasActive);
+    this.dropActive = active && empty && !this.autodropEnabled;
+    this.publishArms();
+    this.syncRecordingState();
   }
 
   getPunchActive(): boolean {
@@ -1109,39 +1123,41 @@ export class PlaybackEngine {
   }
 
   setAutodropEnabled(enabled: boolean): void {
-    const wasActive = this.isRecordingActive();
     this.autodropEnabled = enabled;
-    this.syncRecordingState(wasActive);
+    this.syncRecordingState();
   }
 
   getAutodropEnabled(): boolean {
     return this.autodropEnabled;
   }
 
-  /** Toggle DROP (live punch-in / punch-out while playing) */
+  /** Drop alone merges, including at the current stopped position.
+   * With Punch armed, Drop replaces only the open interval. */
   toggleDrop(): boolean {
-    const wasActive = this.isRecordingActive();
-    if (this.punchActive || this.recordArmed) {
-      this.punchActive = false;
+    if (!this.song || this.editorLength !== null) return false;
+    this.cancelCountIn();
+    if (this.recordingNow || this.recordArmed || this.dropActive) {
       this.recordArmed = false;
+      this.dropActive = false;
+      if (this.autodropEnabled) this.punchActive = false;
     } else {
-      this.punchActive = true;
+      this.dropActive = true;
     }
-    this.syncRecordingState(wasActive);
-    return this.punchActive;
+    this.publishArms();
+    this.syncRecordingState();
+    return this.recordingNow;
   }
 
-  /** Whether incoming MIDI notes are currently being captured */
   isRecordingActive(): boolean {
-    if (this.editorLength !== null || this.state !== "playing") return false;
-    if (!this.recordArmed && !this.punchActive) return false;
-    if (this.autodropEnabled && this.rightLocator > this.leftLocator) {
-      const pos = this.isUsingArrangement()
-        ? this.getSongTick()
-        : this.getCurrentTick();
+    if (!this.song || this.editorLength !== null) return false;
+    if (this.dropActive) return true;
+    if (this.state !== "playing") return false;
+    if (this.recordArmed) return true;
+    if (this.punchActive && this.autodropEnabled && this.rightLocator > this.leftLocator) {
+      const pos = this.isUsingArrangement() ? this.getSongTick() : this.getCurrentTick();
       return pos >= this.leftLocator && pos < this.rightLocator;
     }
-    return true;
+    return false;
   }
 
   /** Feed any raw incoming MIDI bytes (Notes, CC, PB, PC, AT, SysEx) into Rust Slot-1 recorder */
@@ -1211,8 +1227,12 @@ export class PlaybackEngine {
 
   private beginRecordingSession(): void {
     if (!this.recordingBackend || this.backendSessionOpen) return;
-    const mode = this.punchActive ? "punch" : this.recordMode;
-    this.recordingBackend.start(mode, this.currentPatternIndex);
+    const mode = this.punchActive ? "punch" : this.dropActive ? "overdub" : this.recordMode;
+    if (this.recordingBackend.start(mode, this.currentPatternIndex) === false) {
+      this.recordingNow = this.recordArmed = this.punchActive = this.dropActive = false;
+      this.publishArms();
+      return;
+    }
     this.recordingBackend.punchIn(Math.max(0, this.getPatternTick()));
     this.backendSessionOpen = true;
   }
@@ -1241,7 +1261,8 @@ export class PlaybackEngine {
     }
   }
 
-  private syncRecordingState(wasActive: boolean): void {
+  private syncRecordingState(): void {
+    const wasActive = this.recordingNow;
     const nowActive = this.isRecordingActive();
     // Committing a take can synchronously refresh the document and pump the
     // scheduler. Publish the transition before entering that callback.
@@ -1252,7 +1273,7 @@ export class PlaybackEngine {
     } else if (wasActive && !nowActive) {
       this.flushRecordedTake();
     }
-    if (changed) this.callbacks.onRecordingStateChange?.(nowActive);
+    if (changed) this.callbacks.onRecordingStateChange?.(this.recordingNow);
   }
 
   // ─── Seeking & Navigation ───────────────────────────────────────────
@@ -1425,7 +1446,7 @@ export class PlaybackEngine {
    */
   async start(): Promise<void> {
     if (!this.song) return;
-    if (this.external) this.pause();
+    if (this.external || this.state === "playing") this.pause();
     this.externalResume = false;
     const id = ++this.launchId;
     this.cancelCountIn();
@@ -1539,8 +1560,10 @@ export class PlaybackEngine {
       this.midiClockTransport.sendRealtime(0xfc); // MIDI Stop
     }
     if (wasRecording) {
-      this.flushRecordedTake();
+      this.dropActive = false;
+      this.publishArms();
       this.recordingNow = false;
+      this.flushRecordedTake();
       this.callbacks.onRecordingStateChange?.(false);
     }
     this.emitPosition(this.pausePosition);
@@ -1572,10 +1595,13 @@ export class PlaybackEngine {
       this.midiClockTransport.sendRealtime(0xfc); // MIDI Stop
     }
     this.punchActive = false;
+    this.dropActive = false;
+    this.recordArmed = false;
+    this.publishArms();
 
     if (wasRecording) {
-      this.flushRecordedTake();
       this.recordingNow = false;
+      this.flushRecordedTake();
       this.callbacks.onRecordingStateChange?.(false);
     }
 
@@ -2158,7 +2184,7 @@ export class PlaybackEngine {
       }
     }
     const queue = this.spans;
-    this.syncRecordingState(this.recordingNow);
+    this.syncRecordingState();
     if (this.state !== "playing" || queue !== this.spans || !this.spans.length)
       return;
     this.emitPosition(this.tickAt(this.spans[0], now));
