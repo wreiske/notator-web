@@ -137,9 +137,32 @@ pub fn clock_song(mode: u8) -> son_parser::image::SonImage {
     img
 }
 
+/// One attack on each incoming clock boundary, with a release in between.
+/// The same pulse advances 8 or 16 file ticks at 192 and 384 PPQN.
+pub fn follow_song(hi_res: bool) -> son_parser::image::SonImage {
+    let mut img = song();
+    img.set_param_u8(0x325, 1);
+    img.set_param_u32(0x3f0, 1_200_000);
+    for i in 0..4 {
+        img.track_mut(track_slot(1, i)).unwrap().events.clear();
+    }
+    let tr = img.track_mut(track_slot(1, 0)).unwrap();
+    for n in 0..192 {
+        let key = 30 + (n % 90) as u8;
+        tr.events.push(Event::new(9, key, T + n * 8, 90, 0, 16));
+        tr.events.push(Event::new(8, key, T + n * 8 + 4, 64, 0, 16));
+    }
+    if hi_res {
+        assert!(son_parser::options::set_hi_res_1536(&mut img, true));
+    }
+    img
+}
+
 fn main() {
     let path = std::env::args_os().nth(1).expect("output file path");
     let image = match std::env::args().nth(2) {
+        Some(mode) if mode == "follow" => follow_song(false),
+        Some(mode) if mode == "follow-384" => follow_song(true),
         Some(mode) => clock_song(mode.parse().expect("clock probe number (0..3)")),
         None => song(),
     };

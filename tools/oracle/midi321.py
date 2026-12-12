@@ -22,6 +22,31 @@ START_FRAME = 2600
 WRITE = re.compile(rb'midi write fffc06 tdr=0x([0-9a-f]+) VBL=(\d+) HBL=(\d+)')
 
 
+READ = re.compile(rb'midi read fffc06 rdr=0x([0-9a-f]+) VBL=(\d+) HBL=(\d+)')
+
+
+def export_input(trace, output, stream):
+    """Verify receipt of the synthetic stream and keep actual emulated ACIA times."""
+    observed = bytearray()
+    rows = []
+    with trace.open('rb') as log:
+        for line in log:
+            m = READ.search(line)
+            if not m:
+                continue
+            byte, vbl, hbl = m.groups()
+            if int(vbl) < START_FRAME:
+                continue
+            observed.append(int(byte, 16))
+            if byte != b'fe':
+                lines = (int(vbl) - START_FRAME) * LINES_PER_FRAME + int(hbl)
+                rows.append(f'{lines} {byte.decode()}\n')
+    # Ignore Active Sensing filler, which may be squelched on a busy CPU.
+    if bytes(observed).replace(b'\xfe', b'') != stream.replace(b'\xfe', b''):
+        raise ValueError('MIDI input capture was incomplete')
+    output.write_text(''.join(rows))
+
+
 def export(trace, output, raw):
     recorded = bytearray()
     rows = []
@@ -49,6 +74,11 @@ def instrument(hatari, work, options):
         endpoint = str(root / 'control')
         trace = root / 'trace'
         raw = root / 'midi'
+        stream = os.getenv('ORACLE_INPUT')
+        if stream:
+            input_file = root / 'stream'
+            input_file.write_bytes(b'')
+            data = Path(stream).read_bytes()
         score = bool(os.getenv('ORACLE_SCORE'))
         signals = [(START_FRAME, 'keypress 18' if score else 'keypress 112')]  # E or keypad 0
         if os.getenv('ORACLE_DISMISS'):
@@ -61,7 +91,7 @@ def instrument(hatari, work, options):
                 marker = root / f'{frame}.ini'
                 marker.write_text(f'screenshot {root}/{frame}.png\n')
                 init.write(f'b VBL = {frame} :once :file {marker} :noinit\n')
-        cmd = [hatari, *options, '--control-socket', endpoint, '--midi-in', '/dev/null',
+        cmd = [hatari, *options, '--control-socket', endpoint, '--midi-in', str(input_file) if stream else '/dev/null',
                '--midi-out', str(raw), '--trace', 'midi_raw', '--trace-file', str(trace)]
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as server:
             server.bind(endpoint)
@@ -78,7 +108,10 @@ def instrument(hatari, work, options):
                             if process.poll() is not None or time.monotonic() >= timeout:
                                 raise RuntimeError(f'Hatari did not reach frame {frame}')
                             time.sleep(.001)
-                        conn.sendall(f'hatari-event {key}\n'.encode())
+                        if stream and frame == START_FRAME:
+                            input_file.write_bytes(data)
+                        else:
+                            conn.sendall(f'hatari-event {key}\n'.encode())
                     if process.wait(timeout=135):
                         raise RuntimeError('Hatari exited abnormally')
             finally:
@@ -86,6 +119,8 @@ def instrument(hatari, work, options):
                     process.kill()
                     process.wait()
         (work / 'start.png').write_bytes((root / f'{START_FRAME}.png').read_bytes())
+        if stream:
+            export_input(trace, work / 'input.txt', data)
         if not score:
             export(trace, work / 'midi.txt', raw)
 
@@ -99,7 +134,14 @@ def main():
     parser.add_argument('--dismiss', action='store_true', help='Dismiss Notepad before Start')
     parser.add_argument('--score', action='store_true', help='Capture the current track in the editor')
     parser.add_argument('--preview', action='store_true', help='Capture Page Preview from the score editor')
+    parser.add_argument('--input', type=Path, help='Send a raw MIDI stream to the emulated ST instead of pressing Start')
     args = parser.parse_args()
+    if args.input:
+        if args.score or args.preview or not args.input.is_file():
+            parser.error('A MIDI input file can only be used in playback mode')
+        os.environ['ORACLE_INPUT'] = str(args.input.resolve())
+    else:
+        os.environ.pop('ORACLE_INPUT', None)
     if args.preview:
         os.environ['ORACLE_PREVIEW'] = '1'
         args.score = True

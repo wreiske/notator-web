@@ -525,3 +525,185 @@ test("meter changes retain the absolute click phase and affect the next tick", a
   assert.deepEqual(clicks.map(t => Math.round(t * 384)),
     [0, 48, 96, 144, 192, 240, 384, 672, 720, 768, 816, 864, 912]);
 });
+
+// Capture recipe in tools/oracle/321.md. The probe has one attack at every
+// clock boundary and a release halfway to the next.
+const settleAudio = () => new Promise(resolve => setImmediate(resolve));
+const clockProbe = () => Array.from({length:192},(_,i) => [
+  on(i*8,30+i%90),off(i*8+4,30+i%90),
+]).flat();
+
+test("MIDI slave primes the first tick then grants just eight ticks per pulse, even across clock gaps", async t => {
+  const { engine, pump, output, clocks, synth } = setup(t, [[track(clockProbe())]], 1536);
+  const states = [];
+  engine.setCallbacks({onClockStateChange: state => states.push(state)});
+  engine.setSyncMode("midiClock");
+  engine.setMidiClockEnabled(true);
+  engine.onExternalMidiRealtime(0xfa);
+  await settleAudio();
+  pump(.13);
+  const keys = () => output.filter(e=>e[0]==="on").map(e=>e[1]);
+  assert.deepEqual(keys(), [30]);
+  for (let i=0;i<8;i++) {
+    pump(.14+i*.02);
+    engine.onExternalMidiRealtime(0xf8);
+  }
+  pump(.44);
+  assert.equal(engine.getSongTick(),64);
+  assert.deepEqual(keys(), [30,31,32,33,34,35,36,37,38]);
+  const panics = synth.panic.mock.callCount();
+  pump(.85);
+  pump(6);
+  assert.equal(synth.panic.mock.callCount(), panics+1);
+  assert.equal(engine.getSongTick(),64);
+  engine.onExternalMidiRealtime(0xf8);
+  pump(6.1);
+  assert.deepEqual(keys().slice(8),[38,39]);
+  assert.equal(engine.getSongTick(),72);
+  engine.onExternalMidiRealtime(0xfc);
+  assert.deepEqual(states,["ready","locked","waiting","locked","ready"]);
+  assert.equal(engine.getState(),"paused");
+  assert.deepEqual(clocks,[]);
+});
+
+test("external Continue skips the attack already heard before Stop, but honours an explicit SPP", async t => {
+  const {engine,pump,output} = setup(t, [[track(clockProbe())]], 1536);
+  engine.setSyncMode("midiClock");
+  engine.onExternalMidiRealtime(0xfa);
+  await settleAudio();
+  for(let i=0;i<10;i++){
+    pump(i*.029);
+    engine.onExternalMidiRealtime(0xf8);
+  }
+  pump(.30);
+  engine.onExternalMidiRealtime(0xfc);
+  assert.equal(engine.getSongTick(),80);
+  for(let i=0;i<7;i++){
+    pump(.60+i*.026);
+    engine.onExternalMidiRealtime(0xf8);
+  }
+  assert.equal(engine.getSongTick(),80);
+  engine.onExternalMidiRealtime(0xfb);
+  await settleAudio();
+  for(let i=0;i<10;i++){
+    pump(.80+i*.026);
+    engine.onExternalMidiRealtime(0xf8);
+  }
+  pump(1.1);
+  engine.onExternalMidiRealtime(0xfc);
+  assert.deepEqual(output.filter(e=>e[0]==="on").map(e=>e[1]),Array.from({length:21},(_,i)=>30+i));
+  output.length = 0;
+  engine.onExternalMidiSpp(11);
+  engine.onExternalMidiSpp(0x4000);
+  engine.onExternalMidiSpp(-1);
+  assert.equal(engine.getSongTick(),528);
+  engine.onExternalMidiRealtime(0xfb);
+  await settleAudio();
+  for(let i=0;i<6;i++){
+    pump(1.4+i*.038);
+    engine.onExternalMidiRealtime(0xf8);
+  }
+  pump(1.8);
+  assert.deepEqual(output.filter(e=>e[0]==="on").map(e=>e[1]),[96,97,98,99,100,101,102]);
+});
+
+test("incoming pulses drive high-resolution notes, recording and tempo changes independently of the tempo map", async t => {
+  const {engine,pump,output} = setup(t, [[track([on(.5),off(2),on(24),off(25)])]], 4096,
+    { fileTickScale:2,tempoMap:[{tick:0,bpm:25},{tick:16,bpm:200}] });
+  const events = [];
+  engine.setRecordingBackend({
+    start(){}, punchIn(){}, punchOut(){}, cancel(){}, commit(){ return events.length; },
+    ingestMidi(tick) { events.push(tick); },
+  });
+  engine.setRecordArmed(true);
+  engine.setSyncMode("midiClock");
+  for(let i=0;i<5;i++){
+    pump(i*.01);
+    engine.onExternalMidiRealtime(0xf8);
+  }
+  assert.equal(engine.getState(),"stopped");
+  engine.onExternalMidiRealtime(0xfa);
+  await settleAudio();
+  engine.onExternalMidiRealtime(0xf8);
+  near(output[0][2], .040625);
+  pump(.041);
+  engine.recordIncomingMidi([0x90,50,91]);
+  pump(.05);
+  engine.onExternalMidiRealtime(0xf8);
+  pump(.06);
+  engine.onExternalMidiRealtime(0xf8);
+  near(output[2][2],.07);
+  for (let i=0;i<12;i++){
+    pump(.16+i*.1+(i%2===1?.0002:0));
+    engine.onExternalMidiRealtime(0xf8);
+  }
+  pump(1.39);
+  assert.equal(engine.getSongTick(),120);
+  near(engine.getEffectiveBpm(),25);
+  engine.recordIncomingMidi([0x80,50,91]);
+  assert.deepEqual(events,[.5,120]);
+  engine.onExternalMidiRealtime(0xfc);
+  assert.equal(engine.tempo,120);
+  assert.equal(engine.getEffectiveBpm(),200);
+});
+
+test("an eight-tick pulse traverses rows and a cycle without losing its remainder", async t => {
+  const {engine, pump, output, displayed} = setup(t,
+    [[track([on(0,60),on(4,61)])],[track([on(0,62),on(2,63)])]],5);
+  engine.setSyncMode("midiClock");
+  engine.setLocators(0,9);
+  engine.setCycle(true);
+  engine.onExternalMidiRealtime(0xfa);
+  await settleAudio();
+  engine.onExternalMidiRealtime(0xf8);
+  pump(.03);
+  assert.equal(engine.getSongTick(),8);
+  engine.onExternalMidiRealtime(0xf8);
+  pump(.07);
+  assert.equal(engine.getSongTick(),7);
+  assert.deepEqual(displayed,[0,1,0,1]);
+  assert.deepEqual(output.filter(e=>e[0]==="on").map(e=>e[1]),[60,61,62,63,60,61,62,63]);
+});
+
+test("external Stop cancels pending audio startup, and a local Start can audition in slave mode", async t => {
+  const { engine, synth, output, pump } = setup(t, [[track(clockProbe())]], 1536);
+  engine.setSyncMode("midiClock");
+  let resolve;
+  synth.init.mock.mockImplementationOnce(() => new Promise(r=>{ resolve=r; }));
+  engine.onExternalMidiRealtime(0xfa);
+  engine.onExternalMidiRealtime(0xf8);
+  engine.onExternalMidiRealtime(0xfc);
+  resolve();
+  await settleAudio();
+  assert.equal(engine.getState(),"stopped");
+  assert.deepEqual(output,[]);
+  await engine.start();
+  assert.equal(engine.getClockState(),"local");
+  engine.onExternalMidiRealtime(0xfc);
+  pump(.25);
+  assert.equal(engine.getSongTick(),96);
+  engine.stop(true);
+  assert.equal(engine.getClockState(),"ready");
+  engine.setSyncMode("internal");
+  engine.onExternalMidiRealtime(0xfa);
+  await settleAudio();
+  assert.equal(engine.getState(),"stopped");
+  assert.equal(engine.getClockState(),"internal");
+});
+
+test("a delayed audio unlock locates directly without bursting missed setup messages", async t => {
+  const { engine, synth, output, pump } = setup(t, [[track(clockProbe())]], 1536);
+  engine.setSyncMode("midiClock");
+  let resolve;
+  synth.init.mock.mockImplementationOnce(() => new Promise(r=>{ resolve=r; }));
+  engine.onExternalMidiRealtime(0xfa);
+  for (let i=0;i<20;i++){
+    pump(i*.02);
+    engine.onExternalMidiRealtime(0xf8);
+  }
+  resolve();
+  await settleAudio();
+  pump(.5);
+  assert.deepEqual(output.filter(e=>e[0]==="on").map(e=>e[1]),[49,50]);
+  assert.equal(engine.getSongTick(),160);
+});

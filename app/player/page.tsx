@@ -86,6 +86,7 @@ import type {
   TrackParams,
   TrackScoreMetadata,
 } from "@/lib/son-parser/types";
+import type { ClockState } from "@/lib/playback/midi-clock";
 import {
   PlaybackEngine,
   type PlaybackState,
@@ -226,7 +227,9 @@ function PlayerContent() {
   const [recordMode, setRecordMode] = useState<RecordMode>("overdub");
   const [countInBars, setCountInBars] = useState(0);
   const [countInBeatsRemaining, setCountInBeatsRemaining] = useState(0);
-  const [syncMode, setSyncMode] = useState<SyncMode>("internal");
+  const syncMode: SyncMode = songFlags?.displaySyncMode === 1 ? "midiClock" : "internal";
+  const [clockState, setClockState] = useState<ClockState>("internal");
+  const [masterTempo, setMasterTempo] = useState(120);
   const [stepInputActive, setStepInputActive] = useState(false);
   const [stepInputTicks, setStepInputTicks] = useState(192);
   const stepInputActiveRef = useRef(false);
@@ -372,7 +375,9 @@ function PlayerContent() {
 
   const syncDocMeta = useCallback((doc: SonDocument) => {
     setRawArrangeEntries(doc.arrangeEntries());
-    setSongFlags(doc.songFlags());
+    const flags = doc.songFlags();
+    setSongFlags(flags);
+    engineRef.current?.setSyncMode(flags.displaySyncMode === 1 ? "midiClock" : "internal");
     setSmpteFps(doc.smpteFps());
     const np = doc.notepad();
     setHasNotepad(
@@ -462,9 +467,8 @@ function PlayerContent() {
       onCountInChange: (beatsRemaining: number) => {
         setCountInBeatsRemaining(beatsRemaining);
       },
-      onExternalTempoChange: (bpm: number) => {
-        setTempo(bpm);
-      },
+      onClockStateChange: setClockState,
+      onExternalTempoChange: setMasterTempo,
       onRecordedTake: (takeNotes: EditedNote[], patIdx: number) => {
         const doc = docRef.current;
         const curSong = songRef.current;
@@ -1032,6 +1036,8 @@ function PlayerContent() {
   }, []);
 
   const handleTempoChange = useCallback((bpm: number) => {
+    const state = engineRef.current?.getClockState();
+    if (state === "locked" || state === "waiting") return;
     const clamped = Math.max(25, Math.min(250, bpm));
     setTempo(clamped);
     if (docRef.current) {
@@ -1127,15 +1133,16 @@ function PlayerContent() {
   }, []);
 
   const handleToggleSyncMode = useCallback(() => {
-    const next: SyncMode = syncMode === "internal" ? "midiClock" : "internal";
-    setSyncMode(next);
-    engineRef.current?.setSyncMode(next);
-    showNotice(
-      next === "midiClock"
-        ? "External MIDI Clock Slave enabled (listening for 0xF8/0xFA/0xFB/0xFC/SPP)"
-        : "Switched back to Internal Clock",
-    );
-  }, [syncMode, showNotice]);
+    const doc = docRef.current;
+    if (!doc) return;
+    const external = syncMode === "internal";
+    doc.setSongFlags({ ...doc.songFlags(), displaySyncMode: external ? 1 : 0 });
+    syncDocMeta(doc);
+    captureEdit();
+    showNotice(external
+      ? "Waiting for MIDI Start or Continue on ST In. Press Start here to play locally."
+      : "Using the internal clock.");
+  }, [syncMode, syncDocMeta, captureEdit, showNotice]);
 
   const handleChangeRecordMode = useCallback((mode: RecordMode) => {
     setRecordMode(mode);
@@ -2835,7 +2842,7 @@ function PlayerContent() {
         tempoMap={song.tempoMap}
         baseTempo={song.tempo}
         totalTicks={songTotalTicks}
-        tempo={tempo}
+        tempo={clockState === "locked" ? masterTempo : tempo}
         songName={dirty ? `${songName} *` : songName}
         fileTickScale={song.fileTickScale}
         smpteFps={smpteFps}
@@ -2946,6 +2953,7 @@ function PlayerContent() {
         onOpenGrooveDesign={openTiming}
         onOpenMidiMixer={() => setShowMidiMixer(true)}
         syncMode={syncMode}
+        clockState={clockState}
         onToggleSyncMode={handleToggleSyncMode}
         onRenamePattern={() => {
           const current =

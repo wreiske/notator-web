@@ -5,6 +5,7 @@ import Link from "next/link";
 import { DEMO_FILES } from "@/lib/notator/demos";
 import { ThemeSwitcher } from "@/components/ui/ThemeSwitcher";
 import { NotatorMark } from "@/components/ui/NotatorMark";
+import type { ClockState } from "@/lib/playback/midi-clock";
 import type { EndingMode, PlaybackState } from "@/lib/playback/engine";
 import type {
   SignatureChange,
@@ -137,6 +138,7 @@ interface TransportBarProps {
   onOpenGrooveDesign?: (tab?: "user" | "adaptive" | "quantize" | "preset") => void;
   onOpenMidiMixer?: () => void;
   syncMode?: "internal" | "midiClock";
+  clockState?: ClockState;
   onToggleSyncMode?: () => void;
   // Flags
   onToggleHiRes1536?: () => void;
@@ -268,6 +270,7 @@ export function TransportBar({
   onOpenGrooveDesign,
   onOpenMidiMixer,
   syncMode = "internal",
+  clockState = "internal",
   onToggleSyncMode,
   onToggleHiRes1536,
   onToggleDelayInMs,
@@ -276,6 +279,16 @@ export function TransportBar({
   onQuantizeMode,
   onTrackFunction,
 }: TransportBarProps) {
+  const followingClock = clockState === "locked" || clockState === "waiting";
+  const clockLabel = syncMode === "internal" ? "intern"
+    : clockState === "locked" ? "LOCKED"
+    : clockState === "waiting" ? "WAITING"
+    : clockState === "local" ? "LOCAL" : "MIDI CLK";
+  const clockHelp = syncMode === "internal" ? "Switch to external MIDI Clock"
+    : clockState === "locked" ? "Following MIDI Clock on ST In. Click for internal clock."
+    : clockState === "waiting" ? "Clock stopped. Waiting for more pulses on ST In."
+    : clockState === "local" ? "Playing locally until the next external Start or Continue."
+    : "Ready for Start, Continue or Song Position on ST In. Start here to play locally.";
   const [aboutOpen, setAboutOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [tempoDraft, setTempoDraft] = useState<string | null>(null);
@@ -968,15 +981,16 @@ export function TransportBar({
             disabled={!hasSong || !onToggleSyncMode}
             onClick={onToggleSyncMode}
             aria-pressed={syncMode === "midiClock"}
-            className={`notator-lcd rounded px-1.5 py-0.5 text-[10px] font-bold transition-colors ${
+            aria-label={clockHelp}
+            className={`notator-lcd w-[70px] shrink-0 rounded px-1.5 py-0.5 text-[10px] font-bold transition-colors ${
               syncMode === "midiClock"
                 ? "border-notator-amber text-notator-amber"
                 : "text-notator-text-dim hover:text-notator-text"
             }`}
-            title="Click to toggle Internal Clock vs External MIDI Clock Slave (24 PPQN)"
+            title={clockHelp}
             id="btn-sync-mode-toggle"
           >
-            {syncMode === "midiClock" ? "MIDI CLK" : "intern"}
+            {clockLabel}
           </button>
           <button
             type="button"
@@ -1001,7 +1015,7 @@ export function TransportBar({
           </span>
           <button
             type="button"
-            disabled={!hasSong}
+            disabled={!hasSong || followingClock}
             onClick={() => onTempoChange(Math.max(25, Math.round(tempo) - 1))}
             className="px-0.5 text-[10px] text-notator-text-dim hover:text-notator-accent disabled:opacity-30"
             aria-label="Decrease tempo"
@@ -1011,8 +1025,8 @@ export function TransportBar({
           <input
             type="text"
             inputMode="decimal"
-            value={tempoDraft ?? tempo.toFixed(4)}
-            disabled={!hasSong}
+            value={(!followingClock && tempoDraft !== null) ? tempoDraft : tempo.toFixed(4)}
+            disabled={!hasSong || followingClock}
             onChange={(e) => setTempoDraft(e.target.value)}
             onBlur={commitTempo}
             onKeyDown={(e) => {
@@ -1029,7 +1043,7 @@ export function TransportBar({
           />
           <button
             type="button"
-            disabled={!hasSong}
+            disabled={!hasSong || followingClock}
             onClick={() => onTempoChange(Math.min(250, Math.round(tempo) + 1))}
             className="px-0.5 text-[10px] text-notator-text-dim hover:text-notator-accent disabled:opacity-30"
             aria-label="Increase tempo"
