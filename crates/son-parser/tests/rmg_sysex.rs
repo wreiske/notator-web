@@ -395,3 +395,19 @@ fn split_transmissions_preserve_reply_positions_and_file_order() {
     assert_eq!(extract_bulk_dump(img.track(slot).unwrap()).len(), 7);
     assert!(pack_sysex_event(0, &[0xf0, 0x7d, 0x80, 0xf7]).is_none());
 }
+
+#[test]
+fn hyper_preserves_other_lane_bytes_on_edit() {
+    let mut img = SonImage::parse(&read_demo("AUTOLOAD.SON")).unwrap();
+    let slot = img.block_index(SLOT_SETUP).unwrap();
+    let BlockData::Raw(r) = &mut img.blocks[slot].data else { panic!() };
+    let body = &mut r[TRACK_HEADER_LEN..];
+    body[S7_HYPER_SETS..S7_HYPER_SETS + 6].copy_from_slice(&[255, 19, 8, 6, 0xdc, 0xf0]);
+    body[S7_HYPER_LANES..S7_HYPER_LANES + 8].copy_from_slice(&[144, 234, 30, 128, 8, 0, 255, 255]);
+    let mut expected = r.clone();
+    let mut sets = HyperSet::from_image(&img).unwrap();
+    sets[0].lanes[0].delay = -3;
+    expected[TRACK_HEADER_LEN + S7_HYPER_LANES + 5] = 253;
+    assert!(HyperSet::write_all_to_image(&sets, &mut img));
+    assert_eq!(img.blob(SLOT_SETUP), Some(&expected[..]));
+}

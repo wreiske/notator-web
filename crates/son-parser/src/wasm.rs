@@ -2671,6 +2671,48 @@ impl SonDocument {
         Ok(ok)
     }
 
+    #[wasm_bindgen(js_name = hyperSnapshot)]
+    pub fn hyper_snapshot(&self, pattern: u16, track: u16, set: usize) -> Result<JsValue, JsError> {
+        let slot = self.slot(pattern, track)?;
+        let Some(snapshot) = crate::hyper::snapshot(&self.image, slot, set) else {
+            return Ok(JsValue::NULL);
+        };
+        to_js(&snapshot)
+    }
+
+    #[wasm_bindgen(js_name = previewHyperEdit)]
+    pub fn preview_hyper_edit(
+        &self,
+        pattern: u16,
+        track: u16,
+        set: usize,
+        revision: &str,
+        edit: JsValue,
+    ) -> Result<JsValue, JsError> {
+        let slot = self.slot(pattern, track)?;
+        let preview = crate::hyper::preview(&self.image, slot, set, revision, from_js(edit)?)
+            .map_err(JsError::new)?;
+        to_js(&preview)
+    }
+
+    #[wasm_bindgen(js_name = applyHyperEdit)]
+    pub fn apply_hyper_edit(
+        &mut self,
+        pattern: u16,
+        track: u16,
+        set: usize,
+        revision: &str,
+        edit: JsValue,
+    ) -> Result<bool, JsError> {
+        let slot = self.slot(pattern, track)?;
+        let changed = crate::hyper::apply(&mut self.image, slot, set, revision, from_js(edit)?)
+            .map_err(JsError::new)?;
+        if changed {
+            self.song = None;
+        }
+        Ok(changed)
+    }
+
     /// Draw or update a Hyper Edit event in `(pattern, track)` using Slot 7 `setIndex` (`0..7`)
     /// and `laneIndex` (`0..15`) at `viewTick` (`C:0x2476c`, `C:0x24af6`, `C:0x24f92`).
     #[allow(clippy::too_many_arguments)]
@@ -2692,7 +2734,9 @@ impl SonDocument {
             return Ok(false);
         };
         let raw_tick = view::to_raw_position(&self.image, view_tick);
-        let ok = rmg::hyper_draw_event(&mut self.image, slot, set, lane_index, raw_tick, value);
+        let ok = crate::edit::with_optional_track(&mut self.image, slot, |img, slot| {
+            rmg::hyper_draw_event(img, slot, set, lane_index, raw_tick, value).then_some(())
+        }).is_some();
         if ok {
             self.song = None;
         }
@@ -2716,7 +2760,9 @@ impl SonDocument {
         let Some(set) = sets.get(set_index) else {
             return Ok(0);
         };
-        let n = rmg::hyper_offset_lane(&mut self.image, slot, set, lane_index, delta);
+        let n = crate::edit::with_track_undo(&mut self.image, slot, |img, slot| {
+            Some(rmg::hyper_offset_lane(img, slot, set, lane_index, delta))
+        }).unwrap_or_default();
         if n > 0 {
             self.song = None;
         }

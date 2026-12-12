@@ -23,6 +23,9 @@ import type {
   FittimeState,
   GlobalScoreParams,
   HyperSet,
+  HyperSnapshot,
+  HyperPreview,
+  HyperEdit,
   InputHandling,
   LoadPatReport,
   LoadSetupFlags,
@@ -575,6 +578,21 @@ export interface SonDocument extends PlaySource {
   ): RmgTemplate | null;
   hyperSets(): HyperSet[] | null;
   setHyperSets(sets: HyperSet[]): boolean;
+  hyperSnapshot(pattern: number, track: number, set: number): HyperSnapshot | null;
+  previewHyperEdit(
+    pattern: number,
+    track: number,
+    set: number,
+    revision: string,
+    edit: HyperEdit,
+  ): HyperPreview;
+  applyHyperEdit(
+    pattern: number,
+    track: number,
+    set: number,
+    revision: string,
+    edit: HyperEdit,
+  ): boolean;
   hyperDrawEvent(
     pattern: number,
     track: number,
@@ -1200,6 +1218,12 @@ function wrapDoc(doc: InstanceType<WasmModule["SonDocument"]>, mod: WasmModule):
       ) as RmgTemplate | null,
     hyperSets: () => doc.hyperSets() as HyperSet[] | null,
     setHyperSets: (sets) => doc.setHyperSets(sets),
+    hyperSnapshot: (pattern, track, setIndex) =>
+      doc.hyperSnapshot(pattern, track, setIndex) as HyperSnapshot | null,
+    previewHyperEdit: (pattern, track, setIndex, revision, edit) =>
+      doc.previewHyperEdit(pattern, track, setIndex, revision, edit) as HyperPreview,
+    applyHyperEdit: (pattern, track, setIndex, revision, edit) =>
+      doc.applyHyperEdit(pattern, track, setIndex, revision, edit),
     hyperDrawEvent: (pattern, track, setIndex, laneIndex, viewTick, value) =>
       doc.hyperDrawEvent(
         pattern,

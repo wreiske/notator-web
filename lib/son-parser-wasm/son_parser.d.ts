@@ -37,6 +37,7 @@ export class SonDocument {
      */
     addSysexPacket(pattern: number, track: number, view_tick: number, bytes: Uint8Array): number;
     applyEventEdit(pattern: number, track: number, source_slot: number, revision: string, edit: any): number;
+    applyHyperEdit(pattern: number, track: number, set: number, revision: string, edit: any): boolean;
     applyPianoRoll(pattern: number, track: number, source: number, revision: string, notes: any): Uint32Array;
     /**
      * Arr-to-Patt (`0xB6`, `C:0x324d0`): returns number of tracks flattened.
@@ -240,6 +241,7 @@ export class SonDocument {
      * Read all 8 Hyper Edit Sets from Slot 7 (`+0x1E10..+0x264F`), or `null`.
      */
     hyperSets(): any;
+    hyperSnapshot(pattern: number, track: number, set: number): any;
     /**
      * Import a Standard MIDI File (`.MID`, Format 0/1) into `pattern` matching 3.21 (`C:0x3f328`).
      */
@@ -386,6 +388,7 @@ export class SonDocument {
      * Place a symbol at the displayed position of a score, including loops.
      */
     placeScoreSymbol(pattern: number, track: number, symbol: any): number;
+    previewHyperEdit(pattern: number, track: number, set: number, revision: string, edit: any): any;
     /**
      * Calculate a preview with the same 3.21 routine, without writing
      * to the shared Universal Map / Drum Map storage.
@@ -916,6 +919,7 @@ export interface InitOutput {
     readonly sondocument_addSysexHandshake: (a: number, b: number, c: number, d: number, e: any) => [number, number, number];
     readonly sondocument_addSysexPacket: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number];
     readonly sondocument_applyEventEdit: (a: number, b: number, c: number, d: number, e: number, f: number, g: any) => [number, number, number];
+    readonly sondocument_applyHyperEdit: (a: number, b: number, c: number, d: number, e: number, f: number, g: any) => [number, number, number];
     readonly sondocument_applyPianoRoll: (a: number, b: number, c: number, d: number, e: number, f: number, g: any) => [number, number, number, number];
     readonly sondocument_arrToPatt: (a: number, b: any) => [number, number, number];
     readonly sondocument_arrangeCopy: (a: number, b: any) => [number, number, number];
@@ -968,6 +972,7 @@ export interface InitOutput {
     readonly sondocument_hyperDrawEvent: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number, number];
     readonly sondocument_hyperOffsetLane: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number];
     readonly sondocument_hyperSets: (a: number) => [number, number, number];
+    readonly sondocument_hyperSnapshot: (a: number, b: number, c: number, d: number) => [number, number, number];
     readonly sondocument_importMidi: (a: number, b: number, c: number, d: number) => [number, number, number];
     readonly sondocument_inputHandling: (a: number) => [number, number, number];
     readonly sondocument_insertArrangeEntry: (a: number, b: any) => [number, number, number];
@@ -1005,6 +1010,7 @@ export interface InitOutput {
     readonly sondocument_patternTracks: (a: number, b: number) => [number, number, number];
     readonly sondocument_pianoRoll: (a: number, b: number, c: number) => [number, number, number];
     readonly sondocument_placeScoreSymbol: (a: number, b: number, c: number, d: any) => [number, number, number];
+    readonly sondocument_previewHyperEdit: (a: number, b: number, c: number, d: number, e: number, f: number, g: any) => [number, number, number];
     readonly sondocument_previewUniversalMap: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly sondocument_printPageLayout: (a: number) => [number, number, number];
     readonly sondocument_processData: (a: number, b: number, c: number, d: any) => [number, number, number];

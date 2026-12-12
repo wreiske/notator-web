@@ -1202,6 +1202,59 @@ export interface HyperSet {
   lanes: HyperLane[];
 }
 
+export interface HyperHit {
+  eventIndex: number;
+  fileTick: number;
+  value: number;
+  key: number;
+  channel: number;
+}
+
+export interface HyperSnapshot {
+  sourceSlot: number;
+  setIndex: number;
+  set: HyperSet;
+  fileTickScale: number;
+  zoom: number[];
+  grids: number[];
+  revision: string;
+  lanes: HyperHit[][];
+  canUndo: boolean;
+}
+
+export interface HyperPointer {
+  fileTick: number;
+  value: number;
+}
+
+export type HyperEdit =
+  | {
+      kind: "stroke";
+      lane: number;
+      points: HyperPointer[];
+      erase: boolean;
+      force: boolean;
+      alt: boolean;
+      start: number;
+      fixed: number;
+    }
+  | { kind: "offset"; lane: number; delta: number }
+  | { kind: "groove"; lane: number; groove: number }
+  | { kind: "clean"; lane: number }
+  | { kind: "copy"; lane: number; to: number }
+  | { kind: "convert"; lane: number; statusChannel: number; data1: number }
+  | { kind: "convertSet"; target: number };
+
+export interface HyperPreview {
+  snapshot: HyperSnapshot;
+  trackChanged: boolean;
+  setChanged: boolean;
+  eventsBefore: number;
+  eventsAfter: number;
+  openNotes: number;
+  unmatchedReleases: number;
+}
+
 export interface LoadSetupFlags {
   instrumentNames: boolean;
   transformPresets: boolean;

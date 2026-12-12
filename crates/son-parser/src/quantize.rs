@@ -634,16 +634,7 @@ pub(crate) fn groove_track_range_tracking(
         }
         return quantize_track_tracking(img, slot, q, quantize_mode, ids);
     }
-    let m = (img.ticks_per_quarter() / 192) as i64;
-    // Built-in grooves: a fixed cyclic grid. User grooves: the template walk.
-    let (mut grid, mut walk, range, strength) = if groove < 0 {
-        (Some(Grid::builtin(-groove as usize, m)), None, 0x60, 100)
-    } else {
-        let i = groove as usize - 1;
-        let w = UserWalk::new(img, i);
-        let range = w.range;
-        (None, Some(w), range, img.param_u8(P_GROOVE_STRENGTH + i) as i64)
-    };
+    let timing = groove_map(img, groove);
     let Some(t) = img.track_mut(slot) else { return false };
     if range_ticks.is_none() {
         t.header[H_QUANTIZE] = QUANTIZE_OFF;
@@ -651,6 +642,46 @@ pub(crate) fn groove_track_range_tracking(
             t.header[H_GROOVE] = groove as u8;
         }
     }
+    apply_groove(t, timing, range_ticks, ids, Event::is_note_on)
+}
+
+type GrooveMap = (Option<Grid>, Option<UserWalk>, i64, i64);
+
+fn groove_map(img: &SonImage, groove: i8) -> GrooveMap {
+    let m = (img.ticks_per_quarter() / 192) as i64;
+    // Built-in grooves: a fixed cyclic grid. User grooves: the template walk.
+    if groove < 0 {
+        (Some(Grid::builtin(-groove as usize, m)), None, 0x60, 100)
+    } else {
+        let i = groove as usize - 1;
+        let w = UserWalk::new(img, i);
+        let range = w.range;
+        (None, Some(w), range, img.param_u8(P_GROOVE_STRENGTH + i) as i64)
+    }
+}
+
+/// C:2596a enables the instrument iterator C:2591e for the duration of
+/// C:323ca. This also visits matching controllers and leaves the track's
+/// QUANTIZE and GROOVE fields unchanged.
+pub(crate) fn groove_instrument(
+    img: &SonImage,
+    t: &mut TrackBlock,
+    groove: i8,
+    matches: impl Fn(&Event) -> bool,
+) -> bool {
+    if !(-18..=16).contains(&groove) || groove == 0 {
+        return false;
+    }
+    apply_groove(t, groove_map(img, groove), None, &mut [], matches)
+}
+
+fn apply_groove(
+    t: &mut TrackBlock,
+    (mut grid, mut walk, range, strength): GrooveMap,
+    range_ticks: Option<(u32, u32)>,
+    ids: &mut [usize],
+    matches: impl Fn(&Event) -> bool,
+) -> bool {
     if strength == 0 {
         return true; // the program then leaves the notes exactly as they are
     }
@@ -658,7 +689,7 @@ pub(crate) fn groove_track_range_tracking(
     let max_carry = (range / 2).clamp(0, 0x30);
     let mut carry = 0i64;
     for (on, off) in paired_releases(t).into_iter().enumerate() {
-        if !t.events[on].is_note_on() {
+        if !matches(&t.events[on]) {
             continue;
         }
         if let Some((start, _)) = range_ticks {

@@ -19,6 +19,7 @@ export const sondocument_addSymbol: (a: number, b: number, c: number, d: number,
 export const sondocument_addSysexHandshake: (a: number, b: number, c: number, d: number, e: any) => [number, number, number];
 export const sondocument_addSysexPacket: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number];
 export const sondocument_applyEventEdit: (a: number, b: number, c: number, d: number, e: number, f: number, g: any) => [number, number, number];
+export const sondocument_applyHyperEdit: (a: number, b: number, c: number, d: number, e: number, f: number, g: any) => [number, number, number];
 export const sondocument_applyPianoRoll: (a: number, b: number, c: number, d: number, e: number, f: number, g: any) => [number, number, number, number];
 export const sondocument_arrToPatt: (a: number, b: any) => [number, number, number];
 export const sondocument_arrangeCopy: (a: number, b: any) => [number, number, number];
@@ -71,6 +72,7 @@ export const sondocument_humanizeTrack: (a: number, b: number, c: number, d: num
 export const sondocument_hyperDrawEvent: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number, number];
 export const sondocument_hyperOffsetLane: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number];
 export const sondocument_hyperSets: (a: number) => [number, number, number];
+export const sondocument_hyperSnapshot: (a: number, b: number, c: number, d: number) => [number, number, number];
 export const sondocument_importMidi: (a: number, b: number, c: number, d: number) => [number, number, number];
 export const sondocument_inputHandling: (a: number) => [number, number, number];
 export const sondocument_insertArrangeEntry: (a: number, b: any) => [number, number, number];
@@ -108,6 +110,7 @@ export const sondocument_patternTempoMap: (a: number, b: number) => [number, num
 export const sondocument_patternTracks: (a: number, b: number) => [number, number, number];
 export const sondocument_pianoRoll: (a: number, b: number, c: number) => [number, number, number];
 export const sondocument_placeScoreSymbol: (a: number, b: number, c: number, d: any) => [number, number, number];
+export const sondocument_previewHyperEdit: (a: number, b: number, c: number, d: number, e: number, f: number, g: any) => [number, number, number];
 export const sondocument_previewUniversalMap: (a: number, b: number, c: number, d: number) => [number, number, number, number];
 export const sondocument_printPageLayout: (a: number) => [number, number, number];
 export const sondocument_processData: (a: number, b: number, c: number, d: any) => [number, number, number];

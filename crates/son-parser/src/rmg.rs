@@ -5,7 +5,6 @@
 #[cfg(feature = "wasm")]
 use serde::{Deserialize, Serialize};
 
-use crate::functions::resort;
 use crate::image::*;
 use crate::options::{decode_atari_st, encode_atari_st, SLOT7_BODY};
 
@@ -24,7 +23,7 @@ pub const S7_HYPER_LANES: usize = 0x1E50;
 /// Hyper Edit quantize table (`C:0x43690`: indices `0..=9` in 1/768 ticks).
 pub const HYPER_QUA_TICKS: [u16; 10] = [192, 128, 96, 64, 48, 32, 24, 16, 12, 8];
 
-fn slot7_body(img: &SonImage) -> Option<&[u8]> {
+pub(crate) fn slot7_body(img: &SonImage) -> Option<&[u8]> {
     let raw = img.blob(SLOT_SETUP)?;
     (raw.len() > SLOT7_BODY).then(|| &raw[SLOT7_BODY..])
 }
@@ -587,14 +586,20 @@ impl HyperSet {
         }
         for (s, set) in sets.iter().take(8).enumerate() {
             let h = &mut body[S7_HYPER_SETS + s * 8..S7_HYPER_SETS + s * 8 + 8];
-            h[0] = set.top_lane.min(15);
-            h[1] = set.zoom_idx.min(10);
+            // Some older files leave high bits or out-of-range values
+            // here. Saving a change to one lane must not normalize the rest.
+            if h[0].min(15) != set.top_lane {
+                h[0] = set.top_lane.min(15);
+            }
+            if h[1].min(10) != set.zoom_idx {
+                h[1] = set.zoom_idx.min(10);
+            }
             h[2] = set.lane_height;
             h[3] = set.raw_header_pad[0];
-            h[4] = (set.pen_width & 0x0F)
+            h[4] = (h[4] & 0x90) | (set.pen_width & 0x0F)
                 | ((set.grid_lines as u8) << 5)
                 | ((set.bar_fill as u8) << 6);
-            h[5] = ((!set.auto_insert) as u8)
+            h[5] = (h[5] & 0xF0) | ((!set.auto_insert) as u8)
                 | ((set.fixed_velocity as u8) << 1)
                 | (((!set.all_channels) as u8) << 2)
                 | ((set.lock_score as u8) << 3);
@@ -603,8 +608,18 @@ impl HyperSet {
             for (l, lane) in set.lanes.iter().take(16).enumerate() {
                 let off = S7_HYPER_LANES + s * 256 + l * 16;
                 let mut bytes = lane.to_bytes();
-                let cur_name = decode_atari_st(&body[off + 8..off + 16]).trim_end().to_string();
-                if cur_name == lane.name {
+                let old: &[u8; 16] = body[off..off + 16].try_into().unwrap();
+                let decoded = HyperLane::from_bytes(old);
+                if decoded.data1 == lane.data1 {
+                    bytes[1] = old[1];
+                }
+                if decoded.quantize_idx == lane.quantize_idx {
+                    bytes[2] = old[2];
+                }
+                if decoded.length == lane.length {
+                    bytes[6..8].copy_from_slice(&old[6..8]);
+                }
+                if decoded.name == lane.name {
                     bytes[8..16].copy_from_slice(&body[off + 8..off + 16]);
                 }
                 bytes[3] = (body[off + 3] & !0x01) | (lane.hhat_choke as u8);
@@ -628,122 +643,7 @@ pub fn hyper_draw_event(
     raw_tick: u32,
     value: u8,
 ) -> bool {
-    let Some(lane) = set.lanes.get(lane_idx) else {
-        return false;
-    };
-    if !lane.enabled() {
-        return false;
-    }
-    let hi_res = img.ticks_per_quarter() > 192;
-    let clamped_in = raw_tick.min(0x000F_FC00) as i32;
-    let snapped = lane.snap_tick(clamped_in, hi_res).clamp(0, 0x000F_FFF0) as u32;
-    let status = (lane.status_channel >> 4) & 0x0F;
-    let ch = lane.status_channel & 0x0F;
-    let mut val = value.min(127);
-    if status == 9 && val == 0 {
-        val = 1; // `C:0x2476c`: NoteOn never writes velocity 0
-    }
-
-    // 1. Update closest matching event inside `[snapped - half_grid, snapped + half_grid)` (`C:0x24bde..0x24c4e`).
-    let hg = lane.half_grid(hi_res) as i64;
-    let lo_win = snapped as i64 - hg;
-    let hi_win = snapped as i64 + hg;
-    if let Some(t) = img.track_mut(slot) {
-        let closest_idx = t
-            .events
-            .iter()
-            .enumerate()
-            .filter(|(_, ev)| {
-                let p = ev.position() as i64;
-                p >= lo_win && p < hi_win && lane.matches_event(ev, set.all_channels)
-            })
-            .min_by_key(|(_, ev)| (ev.position() as i64 - snapped as i64).abs())
-            .map(|(i, _)| i);
-
-        if let Some(ci) = closest_idx {
-            let existing = &mut t.events[ci];
-            match status {
-                0xC | 0xD => existing.set_data1(val),
-                _ => existing.set_data2(val),
-            }
-            return true;
-        }
-    }
-
-    // 2. Reject insert BEFORE creating track or running Hi-Hat Choke (`C:0x24c3a..0x24c64`).
-    if !set.auto_insert {
-        return false;
-    }
-    if status == 9 && lane.data1 == 0 {
-        return false;
-    }
-
-    if img.block_index(slot).is_none() {
-        img.create_track(slot);
-    }
-    let Some(t) = img.track_mut(slot) else {
-        return false;
-    };
-
-    // 3. Contiguous Hi-Hat Choke group cleanup (`C:0x24e46 -> C:0x24f92 -> C:0x2481c` runs ONLY on insert!).
-    if let Some(group) = set.hhat_choke_group(lane_idx) {
-        let hg_src = lane.half_grid(hi_res);
-        let mut to_delete = vec![false; t.events.len()];
-        for sib_idx in group {
-            if sib_idx == lane_idx {
-                continue;
-            }
-            let sib = &set.lanes[sib_idx];
-            let tol = hg_src.min(sib.half_grid(hi_res));
-            for i in 0..t.events.len() {
-                if to_delete[i] {
-                    continue;
-                }
-                let ev = &t.events[i];
-                if sib.matches_event(ev, set.all_channels)
-                    && (ev.position() as i64 - snapped as i64).abs() <= tol as i64
-                {
-                    to_delete[i] = true;
-                    // `C:0x2481c..0x2488e`: when deleting a NoteOn, also delete its matching NoteOff.
-                    if ev.is_note_on() {
-                        let pitch = ev.data1();
-                        let ev_ch = ev.channel();
-                        for (j, del) in to_delete.iter_mut().enumerate().skip(i + 1) {
-                            if !*del
-                                && t.events[j].is_note_off()
-                                && t.events[j].data1() == pitch
-                                && t.events[j].channel() == ev_ch
-                            {
-                                *del = true;
-                                break;
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        let mut idx = 0usize;
-        t.events.retain(|_| {
-            let keep = !to_delete[idx];
-            idx += 1;
-            keep
-        });
-    }
-
-    // 4. Insert new event (+ paired NoteOff for NoteOn lanes; `C:0x24c94` adds raw `lane.length` directly).
-    let (d1, d2) = match status {
-        0xC | 0xD => (val, 0),
-        _ => (lane.data1 & 0x7F, val),
-    };
-    t.events.push(Event::new(status, d1, snapped, d2, ch, 0x10));
-    if status == 9 {
-        let off_tick = snapped
-            .saturating_add(lane.length.clamp(1, 999) as u32)
-            .min(0x000F_FFF0);
-        t.events.push(Event::new(9, d1, off_tick, 0, ch, 0x10));
-    }
-    resort(t);
-    true
+    crate::hyper::draw(img, slot, set, lane_idx, raw_tick, value)
 }
 
 /// Apply vertical Ctrl+drag offset (`delta`, clamped `0..=127`) to all matching events
@@ -755,35 +655,7 @@ pub fn hyper_offset_lane(
     lane_idx: usize,
     delta: i16,
 ) -> usize {
-    let Some(lane) = set.lanes.get(lane_idx) else {
-        return 0;
-    };
-    let Some(t) = img.track_mut(slot) else {
-        return 0;
-    };
-    let status = (lane.status_channel >> 4) & 0x0F;
-    let mut count = 0usize;
-    for ev in &mut t.events {
-        if !lane.matches_event(ev, set.all_channels) {
-            continue;
-        }
-        match status {
-            0xC | 0xD => {
-                let v = (ev.data1() as i32 + delta as i32).clamp(0, 127) as u8;
-                ev.set_data1(v);
-            }
-            9 => {
-                let v = (ev.data2() as i32 + delta as i32).clamp(1, 127) as u8;
-                ev.set_data2(v);
-            }
-            _ => {
-                let v = (ev.data2() as i32 + delta as i32).clamp(0, 127) as u8;
-                ev.set_data2(v);
-            }
-        }
-        count += 1;
-    }
-    count
+    img.track_mut(slot).map_or(0, |t| crate::hyper::offset(t, set, lane_idx, delta))
 }
 
 // ── 3. `Load Setup` Selective Section Copy (`C:0x17cfc..0x17f3e`) ───────────
