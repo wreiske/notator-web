@@ -80,6 +80,7 @@ export interface PlaybackCallbacks {
   onRecordedTake?: (notes: EditedNote[], patternIndex: number) => void;
   /** Called when live recording active state changes (e.g. entering/leaving Autodrop window) */
   onRecordingStateChange?: (recording: boolean) => void;
+  onRecordingLayers?: (value: number) => void;
   onRecordArmsChange?: (record: boolean, punch: boolean) => void;
   /** Called during pre-roll Count-In (beatsRemaining = 4..1, then 0 when done) */
   onCountInChange?: (beatsRemaining: number) => void;
@@ -102,6 +103,7 @@ export interface RecordingWindow {
   left: number;
   release: number;
   transpose: number;
+  replace: boolean;
   audible: (slot: number) => boolean;
 }
 
@@ -127,6 +129,8 @@ export interface RecordingBackend {
   cycleWrap: () => void;
   preview?: (from: number, through: number) => PlayTrack | null;
   targetSlot?: (pattern: number) => number | undefined;
+  layerState?: () => number;
+  deleteLayer?: (index?: number) => void;
   commit: (patternIndex: number) => number;
   cancel: () => void;
 }
@@ -165,6 +169,8 @@ interface ScheduledTrack {
 
 /** One uninterrupted part of a row, pattern or tempo change, on the audio clock. */
 interface Span {
+  /** A timestamped MIDI callback may reach the wrap before the UI timer. */
+  recordedWrap?: boolean;
   pulse?: PulseWindow;
   row: number;
   base: number;
@@ -334,6 +340,8 @@ export class PlaybackEngine {
   private autodropEnabled: boolean = false;
   private recordingNow: boolean = false;
   private take: ActiveTake | null = null;
+  private cycleReplace = false;
+  private recordingLayers = -1;
   private openRecordedNotes: Map<number, { start: number; velocity: number }[]> =
     new Map();
   private recordedNotes: EditedNote[] = [];
@@ -822,6 +830,7 @@ export class PlaybackEngine {
     this.dropActive = false;
     this.recordingNow = false;
     this.take = null;
+    this.publishLayers();
     this.openRecordedNotes.clear();
     this.recordedNotes = [];
     this.scheduledTracks = [];
@@ -1134,6 +1143,36 @@ export class PlaybackEngine {
 
   // ─── Live Recording (RECORD / PUNCH / DROP / AUTODROP) ──────────────
 
+  setCycleReplace(replace: boolean) {
+    if (!this.take) this.cycleReplace = replace;
+  }
+
+  /** The low nibble is the layer index. The remaining bits are occupied
+   * layers. Publish only a transition, even under dense controller input. */
+  private publishLayers() {
+    const state = this.take && this.backendSessionOpen
+      ? this.recordingBackend?.layerState?.() ?? -1 : -1;
+    if (state !== this.recordingLayers) {
+      this.recordingLayers = state;
+      this.callbacks.onRecordingLayers?.(state);
+    }
+  }
+
+  deleteRecordingLayer(index?: number): boolean {
+    if (!this.take || this.recordingLayers < 0 || !this.recordingBackend?.deleteLayer) return false;
+    if (index !== undefined && (!Number.isInteger(index) || index < 0 || index >= 16 ||
+        !(this.recordingLayers & (1 << (index + 4))))) return false;
+    this.recordingBackend.deleteLayer(index);
+    this.take.changed = true;
+    this.publishLayers();
+    // A future pass can already be waiting in the lookahead queue.
+    // Rebuild as much of it as any MIDI output can still accept.
+    for (const next of this.spans.slice(1)) {
+      if (next.transition === "cycle") this.refreshLayer(next);
+    }
+    return true;
+  }
+
   private publishArms() {
     this.callbacks.onRecordArmsChange?.(this.getRecordArmed(), this.punchActive);
   }
@@ -1224,7 +1263,10 @@ export class PlaybackEngine {
         ? Math.max(0, performance.now() - timestampMs) / 1000 : 0;
       const time = this.now() - lag;
       let span = spans[0];
-      for (let i = 1; i < spans.length && spans[i].time <= time; i++) span = spans[i];
+      for (let i = 1; i < spans.length && spans[i].time <= time + 1e-9; i++) {
+        span = spans[i];
+        this.advanceRecording(span);
+      }
       const scale = this.song?.fileTickScale || 1;
       songTick = span.pulse ? span.base + this.tickAt(span, time)
         : Math.floor(this.clock.tick((time - span.origin) * span.scale) * scale + 1e-7) / scale;
@@ -1245,6 +1287,7 @@ export class PlaybackEngine {
     if (this.recordingBackend && this.backendSessionOpen) {
       this.take.changed = true;
       const outputs = this.recordingBackend.ingestMidi(tick, bytes, inputPort);
+      this.publishLayers();
       if (monitor && outputs) {
         for (const out of outputs) this.liveMessage(out.bytes, out.port);
       }
@@ -1278,6 +1321,7 @@ export class PlaybackEngine {
         key,
         vel,
       ]);
+      this.publishLayers();
       return;
     }
     // Fallback for standalone hosts without the Slot 1 recorder.
@@ -1297,6 +1341,7 @@ export class PlaybackEngine {
       this.recordingBackend.ingestMidi(tick, [
         (viaNoteOn ? 0x90 : 0x80) | (channel & 15), key, velocity,
       ]);
+      this.publishLayers();
       return;
     }
     const id = ((channel & 15) << 7) | key;
@@ -1324,6 +1369,7 @@ export class PlaybackEngine {
       left: this.leftLocator + offset,
       release: (this.cycleEnd ?? this.rightLocator) + offset,
       transpose: this.getArrangeTranspose(),
+      replace: this.cycleReplace && mode !== "punch",
       audible: slot => this.isTrackAudible(slot),
     });
     if (target === false) {
@@ -1338,11 +1384,13 @@ export class PlaybackEngine {
     }
     this.recordingBackend.punchIn(songStart + offset);
     this.backendSessionOpen = true;
+    this.publishLayers();
   }
 
   private flushRecordedTake(endTick = this.takeTick()): void {
     const take = this.take;
     this.take = null;
+    this.publishLayers();
     if (take?.auto) endTick = Math.min(endTick, this.rightLocator + take.offset);
     const pattern = take?.pattern ?? this.currentPatternIndex;
     if (this.recordingBackend && this.backendSessionOpen) {
@@ -2066,6 +2114,35 @@ export class PlaybackEngine {
     };
   }
 
+  private advanceRecording(span: Span) {
+    if (span.transition !== "cycle" || span.recordedWrap || !this.recordingNow ||
+        !this.backendSessionOpen || !this.take) return;
+    span.recordedWrap = true;
+    this.recordingBackend?.cycleWrap();
+    this.publishLayers();
+    this.take.songStart = this.classicTiming?.rewind ?? this.leftLocator;
+    // An input near the right edge can arrive after queuing the next
+    // downbeat. Only replace events still ahead of the queue.
+    if (this.take.changed && this.spans.at(-1) === span) this.refreshLayer(span);
+  }
+
+  private refreshLayer(span: Span) {
+    const start = (this.classicTiming?.rewind ?? this.leftLocator) - span.base;
+    const layer = this.takeLayer(span.row, start);
+    const i = span.tracks.findIndex(t => t.layer);
+    if (layer) {
+      this.resetTrackStateFromTick(span.nextTick, [layer]);
+      if (i < 0) span.tracks.push(layer);
+      else {
+        layer.active = span.tracks[i].active;
+        span.tracks[i] = layer;
+      }
+    } else if (i >= 0) {
+      this.releaseTrack(span.tracks[i]);
+      span.tracks.splice(i, 1);
+    }
+  }
+
   private nextSpan(
     span: Span,
     end: number,
@@ -2304,30 +2381,7 @@ export class PlaybackEngine {
       this.spans.shift();
       const live = this.spans[0];
       this.scheduledTracks = live.tracks;
-      if (
-        live.transition === "cycle" &&
-        this.recordingNow &&
-        this.backendSessionOpen
-      ) {
-        this.recordingBackend?.cycleWrap();
-        if (this.take) {
-          this.take.songStart = this.classicTiming?.rewind ?? this.leftLocator;
-          // An input near the right edge can arrive after queuing the
-          // next downbeat. Only replace events still ahead of the queue.
-          if (this.take.changed && this.spans.length === 1) {
-            const layer = this.takeLayer(live.row, this.take.songStart - live.base);
-            if (layer) {
-              const i = live.tracks.findIndex(t => t.layer);
-              this.resetTrackStateFromTick(live.nextTick, [layer]);
-              if (i < 0) live.tracks.push(layer);
-              else {
-                layer.active = live.tracks[i].active;
-                live.tracks[i] = layer;
-              }
-            }
-          }
-        }
-      }
+      this.advanceRecording(live);
       if (live.row !== this.currentArrangementIndex && live.row >= 0) {
         this.activateRow(live.row);
       }

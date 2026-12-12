@@ -577,6 +577,11 @@ pub struct RecordSession {
     /// Cycle takes tag events with the current pass, modulo sixteen, when
     /// playback is already forced to one output channel (N:14746..14770).
     pub cycle_layer: u8,
+    /// Record-cycle Overdub is on by default. With it off a new
+    /// performance keeps the prefix before the first input of that pass.
+    pub cycle_replace: bool,
+    layer_started: bool,
+    layer_mask: u16,
     /// Hosts using a pinned source track supply local ticks and expect
     /// Undo even when dropping in silence or creating a track.
     editing: bool,
@@ -636,6 +641,9 @@ impl RecordSession {
             autodrop,
             cycle,
             cycle_layer: 0,
+            cycle_replace: false,
+            layer_started: false,
+            layer_mask: 0,
             editing: false,
             arrange_transpose: 0,
             arrange_off: crate::options::arrange_transpose_disabled_mask(img, track_port),
@@ -679,6 +687,76 @@ impl RecordSession {
         } else {
             key
         }
+    }
+
+    /// Fixed output channels free the channel nibble for layer numbers.
+    /// A track set to Original needs it for playback. SysEx has no layer.
+    pub fn cycle_layers(&self) -> Option<(u8, u16)> {
+        (self.cycle && self.track_forced_ch != 0 && self.mode != RecordMode::TempoTrack)
+            .then_some((self.cycle_layer, self.layer_mask))
+    }
+
+    fn update_layer_mask(&mut self) {
+        self.layer_mask = self.slot1_events.iter()
+            .filter(|e| (8..=14).contains(&e.status()))
+            .fold(0, |mask, e| mask | (1 << e.channel()));
+    }
+
+    /// Undo consumes the current layer, even when it is empty. Selecting
+    /// a specific layer leaves the current layer and all other passes alone.
+    /// Never borrow or discard the document's Slot 2 undo buffer here.
+    pub fn delete_layer(&mut self, selected: Option<u8>) -> Option<Vec<ThruOutput>> {
+        let (current, _) = self.cycle_layers()?;
+        let layer = selected.unwrap_or(current);
+        if layer >= 16 {
+            return None;
+        }
+        if selected.is_none() {
+            self.cycle_layer = current.wrapping_sub(1) & 15;
+        }
+        if layer == current {
+            self.layer_started = false;
+        }
+        self.slot1_events.retain(|e| e.channel() != layer || !(8..=14).contains(&e.status()));
+        self.layer_mask &= !(1 << layer);
+        let mut offs = Vec::new();
+        for (pitch, ch) in std::mem::take(&mut self.active_live_notes) {
+            if ch != layer {
+                self.active_live_notes.push((pitch, ch));
+                continue;
+            }
+            let channel = self.track_forced_ch.wrapping_sub(1) & 15;
+            offs.push(ThruOutput {
+                port: self.track_port,
+                bytes: vec![0x90 | channel, self.sounding_key(pitch, channel), 0],
+            });
+        }
+        Some(offs)
+    }
+
+    /// Only a played pass replaces the tail. Keep a sounding prefix
+    /// musically complete when its original release falls into the cut.
+    fn replace_from(&mut self, tick: u32) {
+        let mut held = [0u128; 16];
+        self.slot1_events.retain(|e| {
+            if e.position() >= tick {
+                return e.position() >= self.locators.right_stored;
+            }
+            if matches!(e.status(), 8 | 9) {
+                let bits = &mut held[e.channel() as usize];
+                let key = 1u128 << (e.data1() & 127);
+                if e.status() == 9 && e.data2() != 0 { *bits |= key; } else { *bits &= !key; }
+            }
+            true
+        });
+        for (ch, mut keys) in held.into_iter().enumerate() {
+            while keys != 0 {
+                let pitch = keys.trailing_zeros() as u8;
+                self.slot1_events.push(Event::new(9, pitch, tick, 0, ch as u8, 0x10));
+                keys &= keys - 1;
+            }
+        }
+        self.update_layer_mask();
     }
 
     /// Track a NoteOn/NoteOff dispatched by the target track's playback voice (`N:0x19ffc`)
@@ -735,8 +813,15 @@ impl RecordSession {
         }
         // N:14760 uses the layer counter, *not* the track's output channel.
         // Channel "Original" needs the input channel to reproduce the take.
-        if self.cycle && self.track_forced_ch != 0 && (8..=14).contains(&ev.status()) {
-            ev.set_channel(self.cycle_layer);
+        if self.cycle && (8..=14).contains(&ev.status()) {
+            if self.cycle_replace && !self.layer_started && !self.slot1_events.is_empty() {
+                self.replace_from(ev.position());
+            }
+            self.layer_started = true;
+            if self.cycle_layers().is_some() {
+                ev.set_channel(self.cycle_layer);
+                self.layer_mask |= 1 << self.cycle_layer;
+            }
         }
         // Track held live notes for boundary closing (`N:0x145ca(0)`).
         if matches!(ev.status(), 8 | 9) {
@@ -819,6 +904,7 @@ impl RecordSession {
     pub fn on_cycle_wrap(&mut self, img: &SonImage) -> (u32, Vec<ThruOutput>) {
         let offs = self.close_held_live_notes(self.locators.right_stored);
         self.cycle_layer = (self.cycle_layer + 1) & 15;
+        self.layer_started = false;
         if self.punch_active && self.mode == RecordMode::PunchReplace {
             if let Some(in_tick) = self.punch_open_tick.take() {
                 let end = self.locators.right_stored;
@@ -856,10 +942,13 @@ impl RecordSession {
         }
 
         let mut rewind = self.locators.left_stored.saturating_add(self.locators.preroll);
-        if self.autodrop {
+        if self.autodrop && self.mode == RecordMode::PunchReplace && !self.editing {
             let count_in = img.param_u16(P_COUNT_IN) as i16 as i32;
             rewind = (rewind as i32 - count_in).max(0) as u32;
             self.punch_active = false;
+        } else if self.punch_active && self.mode == RecordMode::PunchReplace {
+            // An editor can supply its own gate and exact cycle endpoints.
+            self.punch_open_tick = Some(rewind);
         }
         (rewind, offs)
     }

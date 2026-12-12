@@ -398,11 +398,13 @@ export class SonDocument {
      * Commit active recording session into the `.SON` image (`C:0x2d672` + `C:0x3062e`).
      */
     recordCommit(): any;
+    recordCycleReplace(replace: boolean): void;
     /**
      * Handle Cycle wrap during recording (`N:0x15ee2` + `C:0x1a666`).
      * Returns `{ rewindViewTick, noteOffs }`.
      */
     recordCycleWrap(): any;
+    recordDeleteLayer(layer?: number | null): any;
     /**
      * Pinned web editor. Its timeline is already relative to the target
      * track, even when recording on a continuation row or an upbeat.
@@ -413,6 +415,11 @@ export class SonDocument {
      * allowing negative Count-In / Bar-1 anticipation ticks!).
      */
     recordIngestMidi(input_port: number, view_tick: number, bytes: Uint8Array): any;
+    /**
+     * Low nibble is zero-based layer, upper sixteen bits are the mask.
+     * This query runs on input and must not allocate a new object per byte.
+     */
+    recordLayerState(): number;
     /**
      * Notify active recording session of target-track playback notes (`N:0x19ffc`) for punch-in clipping.
      */
@@ -929,9 +936,12 @@ export interface InitOutput {
     readonly sondocument_reassembleSysexStreams: (a: number, b: number, c: number) => [number, number, number];
     readonly sondocument_recordCancel: (a: number) => void;
     readonly sondocument_recordCommit: (a: number) => [number, number, number];
+    readonly sondocument_recordCycleReplace: (a: number, b: number) => void;
     readonly sondocument_recordCycleWrap: (a: number) => [number, number, number];
+    readonly sondocument_recordDeleteLayer: (a: number, b: number) => [number, number, number];
     readonly sondocument_recordInPattern: (a: number, b: number, c: number, d: number, e: number) => [number, number];
     readonly sondocument_recordIngestMidi: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
+    readonly sondocument_recordLayerState: (a: number) => number;
     readonly sondocument_recordNotePlayback: (a: number, b: number, c: number, d: number) => void;
     readonly sondocument_recordPreview: (a: number, b: number, c: number) => [number, number, number];
     readonly sondocument_recordPunchIn: (a: number, b: number) => [number, number, number];

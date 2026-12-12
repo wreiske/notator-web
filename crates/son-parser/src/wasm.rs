@@ -1756,6 +1756,28 @@ impl SonDocument {
         to_js(&offs)
     }
 
+    #[wasm_bindgen(js_name = recordCycleReplace)]
+    pub fn record_cycle_replace(&mut self, replace: bool) {
+        if let Some(s) = &mut self.rec_session {
+            s.cycle_replace = replace;
+        }
+    }
+
+    /// Low nibble is zero-based layer, upper sixteen bits are the mask.
+    /// This query runs on input and must not allocate a new object per byte.
+    #[wasm_bindgen(js_name = recordLayerState)]
+    pub fn record_layer_state(&self) -> i32 {
+        self.rec_session.as_ref().and_then(|s| s.cycle_layers())
+            .map_or(-1, |(index, mask)| (i32::from(mask) << 4) | i32::from(index))
+    }
+
+    #[wasm_bindgen(js_name = recordDeleteLayer)]
+    pub fn record_delete_layer(&mut self, layer: Option<u8>) -> Result<JsValue, JsError> {
+        let offs = self.rec_session.as_mut().and_then(|s| s.delete_layer(layer))
+            .ok_or_else(|| err("This recording does not have numbered layers."))?;
+        to_js(&offs)
+    }
+
     /// Audition the temporary take only. Positions are local to the
     /// selected track, and output times are relative to the requested start.
     #[wasm_bindgen(js_name = recordPreview)]

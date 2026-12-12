@@ -81,7 +81,19 @@ function setup(t, rows, length = 192, options = {}, source = {}) {
     clearTimeout(engine.schedulerTimer);
     engine.scheduleLoop();
   }
-  return { engine, synth, output, clicks, activity, displayed, clocks, pump };
+  return {
+    engine,
+    synth,
+    output,
+    clicks,
+    activity,
+    displayed,
+    clocks,
+    pump,
+    advanceAudio: (at) => {
+      time = at;
+    },
+  };
 }
 
 function near(actual, expected) {

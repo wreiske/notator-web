@@ -323,3 +323,154 @@ test("automatic punch masks queued notes only within its range and clips the hel
     ],
   );
 });
+
+test("Undo while recording advances backwards even on a silent layer, leaving Slot 2 intact", async (t) => {
+  const { d, backend: b, outputs } = await setup(t);
+  d.setArrangeMode(false);
+  const before = d.toBytes();
+  b.start("fresh", 1, { ...window, cycle: true });
+  b.punchIn(0);
+  assert.equal(b.layerState(), 0);
+  b.ingestMidi(68, [0x95, 64, 103]);
+  assert.equal(b.layerState(), 16);
+  b.deleteLayer();
+  assert.equal(b.layerState(), 15);
+  assert.deepEqual(outputs, [{ port: 0, bytes: [0x90, 64, 0] }]);
+  b.ingestMidi(125, [0x98, 70, 107]);
+  b.ingestMidi(165, [0x88, 70, 45]);
+  b.cycleWrap();
+  b.ingestMidi(130, [0x99, 67, 84]);
+  b.ingestMidi(150, [0x89, 67, 40]);
+  b.cycleWrap();
+  assert.equal(b.layerState(), (0x8001 << 4) | 1);
+  b.deleteLayer();
+  assert.equal(b.layerState(), 0x8001 << 4);
+  b.ingestMidi(205, [0x98, 61, 103]);
+  b.ingestMidi(215, [0x88, 61, 103]);
+  b.deleteLayer(15);
+  assert.equal(b.layerState(), 16);
+  assert.throws(() => b.deleteLayer(256), /Invalid/);
+  assert.deepEqual(d.toBytes(), before);
+  b.punchOut(240);
+  b.commit(1);
+  assert.deepEqual(
+    d.eventSnapshot(1, 0).events.map((e) => [e.data1, e.channel]),
+    [
+      [67, 0],
+      [67, 0],
+      [61, 0],
+      [61, 0],
+    ],
+  );
+});
+
+test("Cycle Replace keeps an empty pass, preserves the prefix, and clips its held key at the new input", async (t) => {
+  const { d, backend: b } = await setup(t);
+  d.setArrangeMode(false);
+  b.start("fresh", 1, { ...window, cycle: true, replace: true });
+  b.punchIn(0);
+  b.ingestMidi(43, [0x95, 64, 100]);
+  b.ingestMidi(130, [0x85, 64, 34]);
+  b.ingestMidi(144, [0x95, 69, 111]);
+  b.ingestMidi(240, [0x85, 69, 24]);
+  b.cycleWrap();
+  const first = b.preview(0, 768);
+  b.cycleWrap();
+  assert.deepEqual(b.preview(0, 768), first);
+  b.ingestMidi(99.5, [0x99, 72, 89]);
+  b.ingestMidi(228, [0x89, 72, 84]);
+  b.punchOut(316);
+  b.commit(1);
+  const notes = d.pianoRoll(1, 0).notes;
+  assert.deepEqual(
+    notes.map((n) => [n.key, n.startFileTick, n.endFileTick, n.channel]),
+    [
+      [64, 86, 199, 0],
+      [72, 199, 456, 2],
+    ],
+  );
+});
+
+test("Cycle layer selection is unavailable when recorded events need their original channels", async (t) => {
+  const { d, backend: b } = await setup(t);
+  d.createTrack(1, 0);
+  d.setTrackParams(1, 0, {
+    ...d.songData().patterns[1].tracks[0].params,
+    channel: 0,
+  });
+  b.start("fresh", 1, { ...window, cycle: true });
+  b.ingestMidi(0, [0x92, 65, 99]);
+  b.ingestMidi(91, [0x82, 65, 67]);
+  b.cycleWrap();
+  b.ingestMidi(42, [0x96, 66, 103]);
+  b.ingestMidi(72, [0x86, 66, 33]);
+  assert.equal(b.layerState(), -1);
+  assert.throws(() => b.deleteLayer(2), /numbered layers/);
+  b.punchOut(99);
+  b.commit(1);
+  assert.deepEqual(
+    d.eventSnapshot(1, 0).events.map((e) => e.channel),
+    [2, 6, 6, 2],
+  );
+});
+
+test("the layer picker lists just occupied layers, including layer 16", () => {
+  const { createElement } = require("react");
+  const { renderToStaticMarkup } = require("react-dom/server");
+  const { CycleLayers } = require("../components/transport/CycleLayers.tsx");
+  const render = (state) =>
+    renderToStaticMarkup(createElement(CycleLayers, { state, onDelete() {} }));
+  const html = render(0x80015);
+  assert.ok(
+    html.includes("Layer 6 of 16") &&
+      html.includes("Layer 16") &&
+      html.includes("Layer 1<"),
+  );
+  assert.equal(html.match(/<option/g)?.length, 3);
+  assert.doesNotMatch(render(-1), /<select/);
+});
+
+test("a timestamped press before the UI wrap uses the correct pass once", async (t) => {
+  const { d, backend: b } = await setup(t);
+  d.setArrangeMode(false);
+  d.setTransport({
+    ...d.songData().transport,
+    cycle: true,
+    leftLocator: 0,
+    rightLocator: 384,
+    autodrop: true,
+    countInTicks: 0,
+  });
+  const { engine, pump, advanceAudio } = player(t, [[]]);
+  engine.loadSong(
+    d.songData(),
+    livePlaybackSource(() => d),
+  );
+  engine.setClassicCycle(false);
+  const layers = [];
+  engine.setCallbacks({ onRecordingLayers: (value) => layers.push(value) });
+  engine.setRecordingBackend(b);
+  engine.setRecordArmed(true);
+  await engine.start();
+  for (let i = 1; i <= 31; i++) pump(i / 32);
+  advanceAudio(1.02);
+  engine.recordIncomingMidi([0x91, 61, 96], 1, 1006);
+  assert.equal(b.layerState(), 33);
+  pump(1.03);
+  engine.recordIncomingMidi([0x81, 61, 70], 1, 1028);
+  assert.equal(b.layerState(), 33);
+  assert.ok(engine.deleteRecordingLayer());
+  assert.deepEqual(layers, [0, 1, 33, 0]);
+  engine.recordIncomingMidi([0x91, 62, 96], 1, 1030);
+  pump(1.12);
+  engine.recordIncomingMidi([0x81, 62, 70], 1, 1110);
+  engine.stop();
+  assert.deepEqual(
+    d.eventSnapshot(1, 0).events.map((e) => [e.fileTick, e.data1, e.channel]),
+    [
+      [23, 62, 0],
+      [84, 62, 0],
+    ],
+  );
+  assert.equal(layers.at(-1), -1);
+});

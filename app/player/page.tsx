@@ -227,6 +227,8 @@ function PlayerContent() {
   const [recordArmed, setRecordArmed] = useState(false);
   const [punchActive, setPunchActive] = useState(false);
   const [recordingActive, setRecordingActive] = useState(false);
+  const [recordingLayers, setRecordingLayers] = useState(-1);
+  const [cycleReplace, setCycleReplace] = useState(false);
   const [recordMode, setRecordMode] = useState<RecordMode>("overdub");
   const [countInBars, setCountInBars] = useState(0);
   const [countInBeatsRemaining, setCountInBeatsRemaining] = useState(0);
@@ -470,6 +472,7 @@ function PlayerContent() {
         setArrangeMode(enabled);
       },
       onRecordingStateChange: setRecordingActive,
+      onRecordingLayers: setRecordingLayers,
       onRecordArmsChange: (record, punch) => {
         setRecordArmed(record);
         setPunchActive(punch);
@@ -1184,7 +1187,19 @@ function PlayerContent() {
     if (engine?.toggleDrop()) void engine.initSynth();
   }, []);
 
+  const handleDeleteLayer = useCallback((index?: number) => {
+    if (!engineRef.current?.deleteRecordingLayer(index)) {
+      showNotice("Numbered layers require Cycle and a fixed output channel.");
+      return;
+    }
+    showNotice(index == null ? "Stepped back one recording layer." : `Removed layer ${index + 1} from the take.`);
+  }, [showNotice]);
+
   const handleUndoTrack = useCallback(() => {
+    if (engineRef.current?.isRecordingActive()) {
+      handleDeleteLayer();
+      return;
+    }
     const doc = docRef.current;
     if (!doc) return;
     const restored = doc.undoTrack();
@@ -1194,7 +1209,7 @@ function PlayerContent() {
     }
     refreshFromDocument(activePatternRef.current);
     showNotice(`Undo swapped track slot ${restored}`);
-  }, [refreshFromDocument, showNotice]);
+  }, [refreshFromDocument, showNotice, handleDeleteLayer]);
 
   // Step-Time Input (`IN` — C:0x1d1ba)
   const handleToggleStepInput = useCallback(() => {
@@ -3359,13 +3374,21 @@ function PlayerContent() {
               punchActive={punchActive}
               recordingActive={recordingActive}
               recordMode={recordMode}
+              recordingLayers={recordingLayers}
+              onDeleteLayer={handleDeleteLayer}
+              cycleReplace={cycleReplace}
+              onChangeCycleReplace={replace => {
+                engineRef.current?.setCycleReplace(replace);
+                setCycleReplace(replace);
+              }}
               countInBars={countInBars}
               countInBeatsRemaining={countInBeatsRemaining}
               stepInputActive={stepInputActive}
               stepInputTicks={stepInputTicks}
-              hasUndo={(song.undoSlot ?? 0) > 0}
+              hasUndo={recordingActive ? recordingLayers >= 0 : (song.undoSlot ?? 0) > 0}
               undoLabel={
-                song.undoSlot ? `Restore Slot ${song.undoSlot}` : undefined
+                recordingActive ? "Step back one layer"
+                : song.undoSlot ? `Restore Slot ${song.undoSlot}` : undefined
               }
               playbackState={playbackState}
               onSetLeftLocator={(tick) => setLocator("left", tick)}

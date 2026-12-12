@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { CycleLayers } from "./CycleLayers";
 import type { SignatureChange } from "@/lib/son-parser/types";
 import { formatNotatorPos, parseNotatorPos } from "@/lib/notator/format";
 
@@ -16,6 +17,10 @@ interface TransportControlsPanelProps {
   recordArmed: boolean;
   punchActive: boolean;
   recordingActive: boolean;
+  recordingLayers?: number;
+  onDeleteLayer?: (index:number) => void;
+  cycleReplace?: boolean;
+  onChangeCycleReplace?: (replace:boolean) => void;
   recordMode?: "overdub" | "fresh" | "tempo";
   countInBars?: number;
   countInBeatsRemaining?: number;
@@ -159,6 +164,10 @@ export function TransportControlsPanel({
   recordArmed,
   punchActive,
   recordingActive,
+  recordingLayers = -1,
+  onDeleteLayer,
+  cycleReplace = false,
+  onChangeCycleReplace,
   recordMode = "overdub",
   countInBars = 0,
   countInBeatsRemaining = 0,
@@ -269,6 +278,7 @@ export function TransportControlsPanel({
         <button
           type="button"
           onClick={onUndo}
+          disabled={recordingActive && recordingLayers < 0}
           className={`notator-btn px-1.5 py-2 text-[10px] ${
             hasUndo
               ? "border-transparent bg-notator-surface text-notator-cyan hover:bg-notator-surface-hover"
@@ -324,9 +334,9 @@ export function TransportControlsPanel({
         <div className="border-b border-notator-red/40 bg-notator-red/10 px-2 py-1.5 text-[9px] text-notator-red space-y-1">
           <div className="font-bold">
             {countInBeatsRemaining > 0
-              ? `● COUNT-IN: ${countInBeatsRemaining}`
+              ? `● COUNT-IN · ${countInBeatsRemaining}`
               : recordingActive
-                ? "● RECORDING SLOT 1"
+                ? "● RECORDING"
                 : punchActive
                   ? autodropEnabled ? "● PUNCH · LOCATORS" : "● PUNCH · PRESS DROP"
                   : "● REC ARMED"}
@@ -353,6 +363,7 @@ export function TransportControlsPanel({
             {onChangeCountInBars && (
               <select
                 id="select-count-in"
+                disabled={recordingActive}
                 aria-label="Count-in bars"
                 value={countInBars}
                 onChange={(e) => onChangeCountInBars(Number(e.target.value))}
@@ -364,9 +375,27 @@ export function TransportControlsPanel({
               </select>
             )}
           </div>
-          <div className="text-[8px] text-notator-text-muted">
-            Notes, CC, PB, SysEx or keys A–K; STOP/DROP commits.
-          </div>
+          {cycleEnabled && !punchActive && recordMode !== "tempo" && onChangeCycleReplace && (
+            <label className="block space-y-1 text-[10px] text-notator-text-dim">
+              <span>On each pass</span>
+              <select
+                aria-label="Record Cycle mode"
+                disabled={recordingActive}
+                className="w-full rounded border border-notator-border bg-notator-bg p-1 text-[10px] font-medium text-notator-text"
+                value={cycleReplace ? "replace" : "overdub"}
+                onChange={e => onChangeCycleReplace(e.target.value === "replace")}
+              >
+                <option value="overdub">Add a layer</option>
+                <option value="replace">Replace from input</option>
+              </select>
+              {cycleReplace && <span className="block leading-snug">New input replaces the rest of the pass. Silence keeps it.</span>}
+            </label>
+          )}
+          {cycleEnabled && recordingActive && recordMode !== "tempo" && onDeleteLayer &&
+            <CycleLayers state={recordingLayers} onDelete={onDeleteLayer} />}
+          <p className="text-[10px] leading-snug text-notator-text-dim">
+            {recordMode === "tempo" ? "Tempo track" : "MIDI or keys A–K"} · Stop or Drop saves the take.
+          </p>
         </div>
       )}
 

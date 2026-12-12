@@ -418,6 +418,9 @@ export interface SonDocument extends PlaySource {
   recordNotePlayback(isOn: boolean, pitch: number, ch: number): void;
   recordPunchIn(viewTick: number): ThruOutput[];
   recordPunchOut(viewTick: number): ThruOutput[];
+  recordCycleReplace(replace: boolean): void;
+  recordLayerState(): number;
+  recordDeleteLayer(index?: number): ThruOutput[];
   recordPreview(from: number, through: number): PlayTrack | null;
   recordCycleWrap(): { rewindViewTick: number; noteOffs: ThruOutput[] };
   recordCommit(): RecordCommitResult;
@@ -964,6 +967,13 @@ function wrapDoc(doc: InstanceType<WasmModule["SonDocument"]>, mod: WasmModule):
       doc.recordNotePlayback(isOn, pitch, ch),
     recordPunchIn: (viewTick) => doc.recordPunchIn(viewTick) as ThruOutput[],
     recordPunchOut: (viewTick) => doc.recordPunchOut(viewTick) as ThruOutput[],
+    recordCycleReplace: replace => doc.recordCycleReplace(replace),
+    recordLayerState: () => doc.recordLayerState(),
+    recordDeleteLayer: index => {
+      if (index !== undefined && (!Number.isInteger(index) || index < 0 || index >= 16))
+        throw new RangeError("Invalid recording layer.");
+      return doc.recordDeleteLayer(index) as ThruOutput[];
+    },
     recordPreview: (from, through) => {
       const take = doc.recordPreview(from, through) as PlayTrack | null;
       return take ? playTracks([take], scale)[0] : null;

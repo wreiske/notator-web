@@ -21,6 +21,8 @@ export function recordingBackend(host: Host): RecordingBackend {
   const current = () => (owner && owner === host.doc() ? owner : null);
   const send = (packets?: ThruOutput[]) => packets?.forEach(host.output);
   return {
+    layerState: () => current()?.recordLayerState() ?? -1,
+    deleteLayer: (index) => send(current()?.recordDeleteLayer(index)),
     targetSlot(pattern) {
       const target = trackInputTarget(host.song(), pattern, host.selected());
       const source = target?.source;
@@ -53,6 +55,7 @@ export function recordingBackend(host: Host): RecordingBackend {
         window.release,
         window.transpose,
       );
+      doc.recordCycleReplace(!!window.replace);
       owner = doc;
       clip = undefined;
       if (
