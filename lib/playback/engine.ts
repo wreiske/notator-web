@@ -264,7 +264,7 @@ export class PlaybackEngine {
   private punchActive: boolean = false;
   private autodropEnabled: boolean = false;
   private recordingNow: boolean = false;
-  private openRecordedNotes: Map<number, { start: number; velocity: number }> =
+  private openRecordedNotes: Map<number, { start: number; velocity: number }[]> =
     new Map();
   private recordedNotes: EditedNote[] = [];
 
@@ -947,10 +947,10 @@ export class PlaybackEngine {
     const status = bytes[0];
     const kind = status & 0xf0;
     if (kind === 0x90 && bytes.length >= 3) {
-      if (bytes[2] > 0) this.recordIncomingNoteOn(bytes[1], bytes[2]);
-      else this.recordIncomingNoteOff(bytes[1]);
-    } else if (kind === 0x80 && bytes.length >= 2) {
-      this.recordIncomingNoteOff(bytes[1]);
+      if (bytes[2] > 0) this.recordIncomingNoteOn(bytes[1], bytes[2], status & 15);
+      else this.recordIncomingNoteOff(bytes[1], status & 15, 0, true);
+    } else if (kind === 0x80 && bytes.length >= 3) {
+      this.recordIncomingNoteOff(bytes[1], status & 15, bytes[2]);
     }
   }
 
@@ -972,39 +972,32 @@ export class PlaybackEngine {
       ]);
       return;
     }
-    // Close any already-open note of same pitch
-    const existing = this.openRecordedNotes.get(key);
-    if (existing) {
-      this.recordedNotes.push({
-        start: existing.start,
-        end: Math.max(existing.start + 12, tick),
-        key,
-        velocity: existing.velocity,
-      });
-    }
-    this.openRecordedNotes.set(key, {
-      start: tick,
-      velocity: vel,
-    });
+    // Fallback for standalone hosts without the Slot 1 recorder.
+    const id = ((channel & 15) << 7) | key;
+    const pending = this.openRecordedNotes.get(id) ?? [];
+    pending.push({start: tick, velocity: vel});
+    this.openRecordedNotes.set(id, pending);
   }
 
-  /** Feed an incoming MIDI Note Off */
-  recordIncomingNoteOff(note: number, channel: number = 0): void {
+  /** Feed an incoming MIDI Note Off, including zero-velocity Note On. */
+  recordIncomingNoteOff(note: number, channel = 0, release = 0, viaNoteOn = false): void {
     const key = note & 0x7f;
+    const velocity = viaNoteOn ? 0 : release & 127;
+    const tick = Math.max(0, this.getPatternTick());
     if (this.recordingBackend && this.backendSessionOpen) {
-      const tick = Math.max(0, this.getPatternTick());
-      this.recordingBackend.ingestMidi(tick, [0x80 | (channel & 0x0f), key, 0]);
+      this.recordingBackend.ingestMidi(tick, [
+        (viaNoteOn ? 0x90 : 0x80) | (channel & 15), key, velocity,
+      ]);
       return;
     }
-    const existing = this.openRecordedNotes.get(key);
+    const id = ((channel & 15) << 7) | key;
+    const pending = this.openRecordedNotes.get(id);
+    const existing = pending?.pop();
+    if (!pending?.length) this.openRecordedNotes.delete(id);
     if (!existing) return;
-    this.openRecordedNotes.delete(key);
-    const tick = Math.max(existing.start + 12, this.getPatternTick());
     this.recordedNotes.push({
-      start: existing.start,
-      end: tick,
-      key,
-      velocity: existing.velocity,
+      ...existing, end: Math.max(existing.start + 1, tick), key,
+      channel: channel & 15, releaseVelocity: velocity, viaNoteOn,
     });
   }
 
@@ -1024,13 +1017,13 @@ export class PlaybackEngine {
       this.recordingBackend.commit(this.currentPatternIndex);
       return;
     }
-    for (const [key, open] of this.openRecordedNotes) {
-      this.recordedNotes.push({
-        start: open.start,
-        end: Math.max(open.start + 24, endTick),
-        key,
-        velocity: open.velocity,
-      });
+    for (const [id, stack] of this.openRecordedNotes) {
+      for (const open of stack) {
+        this.recordedNotes.push({
+          ...open, end: Math.max(open.start + 1, endTick),
+          key: id & 127, channel: id >> 7, releaseVelocity: 0, viaNoteOn: true,
+        });
+      }
     }
     this.openRecordedNotes.clear();
     if (this.recordedNotes.length > 0) {

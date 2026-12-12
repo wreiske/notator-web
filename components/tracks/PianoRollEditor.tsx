@@ -19,15 +19,17 @@ import {
 } from "lucide-react";
 import { ticksToPosition } from "@/lib/son-parser/types";
 import { useCanvasColors } from "./useCanvasColors";
-import type { EditedNote } from "@/lib/son-parser/types";
+import { RollNoteInspector } from "./RollNoteInspector";
+import type { RollNote } from "@/lib/son-parser/types";
 import {
   loopHitCount,
   loopInstances,
   moveNote,
-  resolveNotes,
+  rollNotes,
+  copyNotes,
   sourceTick,
   sourceToEntry,
-  toEditedNotes,
+  rollEdits,
   type PianoRollTarget,
   type EditorNote,
 } from "@/lib/notator/piano-roll";
@@ -46,6 +48,13 @@ const SNAP_OPTIONS: SnapOption[] = [
   { label: "1/8", divisor: 2 },
   { label: "1/16", divisor: 4 },
   { label: "1/32", divisor: 8 },
+  { label: "1/64", divisor: 16 },
+  { label: "1/6", divisor: 1.5 },
+  { label: "1/12", divisor: 3 },
+  { label: "1/24", divisor: 6 },
+  { label: "1/48", divisor: 12 },
+  { label: "1/96", divisor: 24 },
+  { label: "1 tick", divisor: 0 },
 ];
 
 // ═══════════════════════════════════════════════════════════════════════
@@ -118,11 +127,11 @@ interface PianoRollEditorProps {
   loopEnabled: boolean;
   loopStart: number;
   loopEnd: number;
-  onSave: (notes: EditedNote[]) => void;
+  onSave: (notes: RollNote[]) => void;
   onClose: () => void;
   onPreviewNote?: (note: number, velocity: number) => void;
   onSeek?: (tick: number) => void;
-  onPlay?: (draft?: EditedNote[]) => void;
+  onPlay?: (draft?: RollNote[]) => void;
   onPause?: () => void;
   onStop?: () => void;
   onToggleLoop?: () => void;
@@ -160,13 +169,18 @@ export function PianoRollEditor({
 }: PianoRollEditorProps) {
   const colors = useCanvasColors();
   const { track, length: entryLength, offset } = target;
-  const readOnly = !!track.params.ghostOf;
+  const { roll } = target;
+  const scale = roll.fileTickScale;
+  const linked = roll.sourceSlot !== track.slot;
+  const [editSource, setEditSource] = useState(false);
+  const readOnly = linked && !editSource;
+  const [clipboard, setClipboard] = useState<EditorNote[]>([]);
   const [showSource, setShowSource] = useState(false);
   const loop = showSource ? 0 : track.loopTicks;
   // Keep one editable note per file event, even when the same ID is painted
   // many times. Events beyond the loop marker are retained in Source.
   const [initialNotes] = useState(() =>
-    resolveNotes(track.events, track.loopTicks || entryLength),
+    rollNotes(roll, track.loopTicks || entryLength),
   );
   const [notes, setNotes] = useState(initialNotes);
   const editableNotes = useMemo(
@@ -192,8 +206,8 @@ export function PianoRollEditor({
     : sourceTick(entryTick + offset, track.loopTicks);
   const isDirty = notes !== initialNotes;
   const onPlay = useCallback(
-    () => playDraft?.(isDirty ? toEditedNotes(notes) : undefined),
-    [isDirty, notes, playDraft],
+    () => playDraft?.(isDirty ? rollEdits(notes, roll) : undefined),
+    [isDirty, notes, playDraft, roll],
   );
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
   const [tool, setTool] = useState<Tool>("pointer");
@@ -309,7 +323,9 @@ export function PianoRollEditor({
   const VELOCITY_HEIGHT = 100;
   const RULER_HEIGHT = 28;
   const TOTAL_NOTES = 128;
-  const snapTicks = ticksPerBeat / SNAP_OPTIONS[snapIndex].divisor;
+  const snapTicks = SNAP_OPTIONS[snapIndex].divisor
+    ? ticksPerBeat / SNAP_OPTIONS[snapIndex].divisor
+    : 1 / scale;
 
   // Only the spacer spans the whole song. All three lanes share the
   // visible grid width, excluding the vertical scrollbar on desktop.
@@ -377,6 +393,17 @@ export function PianoRollEditor({
     const id = selectedIds.values().next().value;
     return notes.find((n) => n.id === id) ?? null;
   }, [notes, selectedIds]);
+
+  const overlapping = useMemo(() => {
+    if (!selectedNote) return [];
+    return editableNotes.filter(
+      (n) =>
+        n.note === selectedNote.note &&
+        (n.startTick === selectedNote.startTick ||
+          (n.startTick < selectedNote.endTick &&
+            n.endTick > selectedNote.startTick)),
+    );
+  }, [selectedNote, editableNotes]);
 
   // ─── Coordinate helpers ───────────────────────────────────────────
   const tickToX = useCallback(
@@ -545,20 +572,26 @@ export function PianoRollEditor({
     ctx.lineWidth = 1;
 
     // ─── Sub-beat grid (snap lines) ───────────────────────────────
-    if (SNAP_OPTIONS[snapIndex].divisor > 1) {
-      const subBeats = SNAP_OPTIONS[snapIndex].divisor;
-      for (let b = firstBeat; b <= lastBeat; b++) {
-        for (let s = 1; s < subBeats; s++) {
-          const tick = b * ticksPerBeat + (s * ticksPerBeat) / subBeats;
-          const x = tickToX(tick);
-          if (x > canvasWidth) break;
-          ctx.strokeStyle = colors.subgrid;
-          ctx.lineWidth = 0.5;
-          ctx.beginPath();
-          ctx.moveTo(x, 0);
-          ctx.lineTo(x, canvasHeight);
-          ctx.stroke();
-        }
+    if (
+      snapTicks < ticksPerBeat &&
+      (snapTicks * pixelsPerBeat) / ticksPerBeat >= 3
+    ) {
+      // Triplets can cross beat boundaries. Draw the actual snap positions.
+      ctx.strokeStyle = colors.subgrid;
+      ctx.lineWidth = 0.5;
+      const shift = loop ? offset : 0;
+      for (
+        let tick =
+          Math.ceil((visibleStartTick + shift) / snapTicks) * snapTicks - shift;
+        tick <= Math.min(visibleEndTick, totalTicks);
+        tick += snapTicks
+      ) {
+        if (tick % ticksPerBeat === 0) continue;
+        const x = tickToX(tick);
+        ctx.beginPath();
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x, canvasHeight);
+        ctx.stroke();
       }
       ctx.lineWidth = 1;
     }
@@ -641,7 +674,11 @@ export function PianoRollEditor({
     ticksPerBeat,
     firstBeat,
     lastBeat,
-    snapIndex,
+    snapTicks,
+    pixelsPerBeat,
+    totalTicks,
+    visibleStartTick,
+    visibleEndTick,
     tickToX,
     noteToY,
     noteWidth,
@@ -1321,7 +1358,8 @@ export function PianoRollEditor({
           } else {
             return {
               ...n,
-              endTick: Math.max(n.startTick + 1, orig.endTick + delta),
+              openEnd: false,
+              endTick: Math.max(n.startTick + 1 / scale, orig.endTick + delta),
             };
           }
         }),
@@ -1329,6 +1367,7 @@ export function PianoRollEditor({
     },
     [
       dragState,
+      scale,
       getCanvasCoords,
       snapToGrid,
       ticksPerBeat,
@@ -1557,6 +1596,61 @@ export function PianoRollEditor({
     ],
   );
 
+  const editSelection = useCallback(
+    (action: "cut" | "copy" | "paste" | "duplicate" | "snap") => {
+      if (readOnly) return;
+      const selection =
+        action === "paste"
+          ? clipboard
+          : notes.filter((n) => selectedIds.has(n.id));
+      if (!selection.length) return;
+      if (action === "copy" || action === "cut") {
+        setClipboard(selection);
+        if (action === "cut") {
+          pushHistory("Cut notes");
+          setNotes(notes.filter((n) => !selectedIds.has(n.id)));
+          setSelectedIds(new Set());
+        }
+        return;
+      }
+      if (action === "snap") {
+        pushHistory("Snap selection");
+        setNotes(
+          notes.map((n) =>
+            selectedIds.has(n.id)
+              ? moveNote(n, snapToGrid(n.startTick), loop)
+              : n,
+          ),
+        );
+        return;
+      }
+      const start =
+        action === "duplicate"
+          ? Math.ceil(
+              selection.reduce((a, n) => Math.max(a, n.endTick), 0) / snapTicks,
+            ) * snapTicks
+          : snapToGrid(loop ? entryTick + offset : currentTick);
+      const added = copyNotes(selection, start, loop, nextIdRef.current);
+      nextIdRef.current += added.length;
+      pushHistory(action === "duplicate" ? "Duplicate notes" : "Paste notes");
+      setNotes([...notes, ...added]);
+      setSelectedIds(new Set(added.map((n) => n.id)));
+    },
+    [
+      readOnly,
+      clipboard,
+      notes,
+      selectedIds,
+      pushHistory,
+      snapToGrid,
+      snapTicks,
+      entryTick,
+      offset,
+      loop,
+      currentTick,
+    ],
+  );
+
   // ─── Keyboard shortcuts ───────────────────────────────────────────
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -1582,6 +1676,18 @@ export function PianoRollEditor({
         } else if (key === "a") {
           e.preventDefault();
           setSelectedIds(new Set(editableNotes.map((n) => n.id)));
+        } else if (["c", "v", "x", "d"].includes(key)) {
+          e.preventDefault();
+          if (!e.repeat)
+            editSelection(
+              key === "c"
+                ? "copy"
+                : key === "v"
+                  ? "paste"
+                  : key === "x"
+                    ? "cut"
+                    : "duplicate",
+            );
         }
         return;
       }
@@ -1604,7 +1710,12 @@ export function PianoRollEditor({
         return;
       }
 
-      if (selectedIds.size === 0) return;
+      if (readOnly || selectedIds.size === 0) return;
+      if (key === "q") {
+        e.preventDefault();
+        if (!e.repeat) editSelection("snap");
+        return;
+      }
 
       const shift = e.shiftKey;
       let handled = true;
@@ -1663,6 +1774,7 @@ export function PianoRollEditor({
   }, [
     selectedIds,
     editableNotes,
+    editSelection,
     loop,
     readOnly,
     snapTicks,
@@ -1680,8 +1792,8 @@ export function PianoRollEditor({
   // ─── Toolbar actions ──────────────────────────────────────────────
   const handleSave = useCallback(() => {
     if (!isDirty || readOnly) onClose();
-    else onSave(toEditedNotes(notes));
-  }, [isDirty, readOnly, notes, onSave, onClose]);
+    else onSave(rollEdits(notes, roll));
+  }, [isDirty, readOnly, notes, roll, onSave, onClose]);
 
   const handleTranspose = useCallback(
     (semitones: number) => {
@@ -1714,16 +1826,16 @@ export function PianoRollEditor({
   const formatPosition = useCallback(
     (tick: number, duration = false) => {
       const pos = ticksToPosition(
-        Math.max(0, Math.floor(tick)),
-        ticksPerMeasure,
-        ticksPerBeat,
+        Math.max(0, Math.floor(tick * scale)),
+        ticksPerMeasure * scale,
+        ticksPerBeat * scale,
       );
       const offset = duration ? 0 : 1;
       const bar = String(pos.bar + offset).padStart(3, "0");
       const beat = String(pos.beat + offset).padStart(2, "0");
       return `${bar}.${beat}.${String(pos.tick).padStart(3, "0")}`;
     },
-    [ticksPerMeasure, ticksPerBeat],
+    [ticksPerMeasure, ticksPerBeat, scale],
   );
 
   // ═══════════════════════════════════════════════════════════════════
@@ -1948,12 +2060,22 @@ export function PianoRollEditor({
           </span>
         )}
       </div>
-      {readOnly && (
-        <p className="bg-notator-panel px-3 py-1 text-xs text-notator-amber">
-          Ghost track · Edit the original in pattern{" "}
-          {Math.floor(track.params.ghostOf / 16) - 1}, track{" "}
-          {(track.params.ghostOf % 16) + 1}.
-        </p>
+      {linked && (
+        <div className="flex flex-wrap items-center justify-between gap-2 bg-notator-panel px-3 py-1 text-xs text-notator-amber">
+          <span>
+            Linked to pattern {Math.floor(roll.sourceSlot / 16) - 1}, track{" "}
+            {(roll.sourceSlot % 16) + 1}. Edits affect every linked track.
+          </span>
+          {readOnly && (
+            <button
+              type="button"
+              className="notator-btn rounded"
+              onClick={() => setEditSource(true)}
+            >
+              Edit source
+            </button>
+          )}
+        </div>
       )}
       {error && (
         <p
@@ -1976,31 +2098,43 @@ export function PianoRollEditor({
             <div className="text-[10px] font-bold uppercase tracking-widest text-notator-text-dim mb-2">
               Inspector
             </div>
+            {selectedNote && overlapping.length > 1 && (
+              <label className="mb-2 block text-[11px] text-notator-text-muted">
+                Overlapping notes
+                <select
+                  className="notator-piano-roll-select mt-1 block h-7 w-full"
+                  value={selectedNote.id}
+                  onChange={(e) =>
+                    setSelectedIds(new Set([Number(e.target.value)]))
+                  }
+                >
+                  {overlapping.map((n) => (
+                    <option key={n.id} value={n.id}>
+                      #{n.id} · Ch {(n.channel ?? roll.defaultChannel) + 1} ·{" "}
+                      {formatPosition(n.startTick)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
             {selectedNote ? (
-              <div className="space-y-1.5 text-[10px]">
-                {[
-                  { label: "NOTE", value: noteName(selectedNote.note) },
-                  { label: "VELOCITY", value: String(selectedNote.velocity) },
-                  {
-                    label: loop ? "SOURCE" : "POSITION",
-                    value: formatPosition(selectedNote.startTick),
-                  },
-                  {
-                    label: "LENGTH",
-                    value: formatPosition(
-                      selectedNote.endTick - selectedNote.startTick,
-                      true,
+              <RollNoteInspector
+                key={selectedNote.id}
+                note={selectedNote}
+                name={noteName(selectedNote.note)}
+                position={formatPosition(selectedNote.startTick)}
+                defaultChannel={roll.defaultChannel}
+                loop={loop}
+                scale={scale}
+                onChange={(label, patch) => {
+                  pushHistory(label);
+                  setNotes((prev) =>
+                    prev.map((n) =>
+                      n.id === selectedNote.id ? { ...n, ...patch } : n,
                     ),
-                  },
-                ].map(({ label, value }) => (
-                  <div key={label} className="flex justify-between">
-                    <span className="text-notator-text-dim">{label}</span>
-                    <span className="font-bold tabular-nums text-notator-text">
-                      {value}
-                    </span>
-                  </div>
-                ))}
-              </div>
+                  );
+                }}
+              />
             ) : (
               <div className="text-[11px] text-notator-text-muted">
                 {selectedIds.size > 1
@@ -2043,6 +2177,30 @@ export function PianoRollEditor({
               </button>
             </div>
           </div>
+
+          {!readOnly && (
+            <div className="grid grid-cols-2 gap-1 border-b border-notator-border px-3 py-2">
+              {(["cut", "copy", "paste", "duplicate", "snap"] as const).map(
+                (action) => (
+                  <button
+                    key={action}
+                    type="button"
+                    className={`notator-btn rounded ${action === "snap" ? "col-span-2" : ""}`}
+                    disabled={
+                      action === "paste" ? !clipboard.length : !selectedIds.size
+                    }
+                    onClick={() => editSelection(action)}
+                  >
+                    {action === "snap"
+                      ? "Snap selection (Q)"
+                      : action === "paste"
+                        ? "Paste at cursor"
+                        : action[0].toUpperCase() + action.slice(1)}
+                  </button>
+                ),
+              )}
+            </div>
+          )}
 
           {/* Transpose */}
           <div className="px-3 py-2 border-b border-notator-border">
@@ -2287,6 +2445,9 @@ export function PianoRollEditor({
               <div>←→ move in time</div>
               <div>⌫ delete</div>
               <div>⌘A select all</div>
+              <div>⌘X / C / V cut, copy, paste</div>
+              <div>⌘D duplicate</div>
+              <div>Q snap selection</div>
               <div>Esc close/deselect</div>
               <div>⌥ Click ruler = loop start</div>
               <div>⇧ Click ruler = loop end</div>

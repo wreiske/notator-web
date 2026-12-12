@@ -42,6 +42,8 @@ import type {
   RefTrackHeader,
   RmgConfig,
   RmgTemplate,
+  RollNote,
+  RollSnapshot,
   ScoreFonts,
   ScoreFontStyles,
   SegmentCopyOptions,
@@ -101,6 +103,13 @@ export interface SonDocument extends PlaySource {
     pattern: number,
     track: number,
     notes: EditedNote[],
+  ): { kept: number; changed: number; deleted: number; inserted: number };
+  pianoRoll(pattern: number, track: number): RollSnapshot;
+  applyPianoRoll(
+    pattern: number,
+    track: number,
+    origin: Pick<RollSnapshot, "sourceSlot" | "revision">,
+    notes: RollNote[],
   ): { kept: number; changed: number; deleted: number; inserted: number };
   /** Every event of a track, notes and everything else, in file order. */
   eventList(pattern: number, track: number): EventInfo[];
@@ -604,6 +613,13 @@ function wrapDoc(doc: InstanceType<WasmModule["SonDocument"]>, mod: WasmModule):
         pattern,
         track,
         notes,
+      );
+      return { kept, changed, deleted, inserted };
+    },
+    pianoRoll: (pattern, track) => doc.pianoRoll(pattern, track) as RollSnapshot,
+    applyPianoRoll: (pattern, track, origin, notes) => {
+      const [kept, changed, deleted, inserted] = doc.applyPianoRoll(
+        pattern, track, origin.sourceSlot, origin.revision, notes,
       );
       return { kept, changed, deleted, inserted };
     },

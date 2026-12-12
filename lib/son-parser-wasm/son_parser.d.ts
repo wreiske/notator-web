@@ -31,6 +31,7 @@ export class SonDocument {
      * Insert a SysEx packet (`0xF0..0xF7` or unframed payload, >= 2 data bytes) at `viewTick`.
      */
     addSysexPacket(pattern: number, track: number, view_tick: number, bytes: Uint8Array): number;
+    applyPianoRoll(pattern: number, track: number, source: number, revision: string, notes: any): Uint32Array;
     /**
      * Arr-to-Patt (`0xB6`, `C:0x324d0`): returns number of tracks flattened.
      */
@@ -329,6 +330,10 @@ export class SonDocument {
      * What pattern `pattern` plays on its own: an array of PlayTrack objects.
      */
     patternTracks(pattern: number): any;
+    /**
+     * Editable pairs in exact file ticks, resolving a linked track to its owner.
+     */
+    pianoRoll(pattern: number, track: number): any;
     /**
      * Place a symbol at the displayed position of a score, including loops.
      */
@@ -797,6 +802,7 @@ export interface InitOutput {
     readonly sondocument_addSymbol: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => [number, number, number];
     readonly sondocument_addSysexHandshake: (a: number, b: number, c: number, d: number, e: any) => [number, number, number];
     readonly sondocument_addSysexPacket: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number];
+    readonly sondocument_applyPianoRoll: (a: number, b: number, c: number, d: number, e: number, f: number, g: any) => [number, number, number, number];
     readonly sondocument_arrToPatt: (a: number, b: any) => [number, number, number];
     readonly sondocument_arrangeCopy: (a: number, b: any) => [number, number, number];
     readonly sondocument_arrangeEntries: (a: number) => [number, number, number];
@@ -869,6 +875,7 @@ export interface InitOutput {
     readonly sondocument_pasteTrack: (a: number, b: number, c: number) => [number, number, number];
     readonly sondocument_patternTempoMap: (a: number, b: number) => [number, number, number];
     readonly sondocument_patternTracks: (a: number, b: number) => [number, number, number];
+    readonly sondocument_pianoRoll: (a: number, b: number, c: number) => [number, number, number];
     readonly sondocument_placeScoreSymbol: (a: number, b: number, c: number, d: any) => [number, number, number];
     readonly sondocument_previewUniversalMap: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly sondocument_printPageLayout: (a: number) => [number, number, number];

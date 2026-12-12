@@ -1,5 +1,7 @@
 import type {
   EditedNote,
+  RollNote,
+  RollSnapshot,
   SongData,
   Track,
   TrackEvent,
@@ -8,6 +10,12 @@ import { trackInputTarget } from "./track-selection";
 
 export interface EditorNote {
   id: number;
+  eventIndex?: number;
+  copyFrom?: number;
+  channel?: number;
+  releaseVelocity?: number;
+  viaNoteOn?: boolean;
+  openEnd?: boolean;
   note: number;
   velocity: number;
   startTick: number;
@@ -29,9 +37,8 @@ export function pianoRollTarget(
   const length = row
     ? row.lengthTicks || row.length * song.ticksPerMeasure
     : patternLength || song.totalTicks;
-  const delay = Math.trunc(
-    (track.params.delay || 0) / Math.max(1, song.fileTickScale || 1),
-  );
+  const delay =
+    (track.params.delay || 0) / Math.max(1, song.fileTickScale || 1);
   return {
     track,
     pattern,
@@ -51,7 +58,77 @@ export function pianoRollTarget(
   };
 }
 
-export type PianoRollTarget = NonNullable<ReturnType<typeof pianoRollTarget>>;
+export type PianoRollTarget = NonNullable<
+  ReturnType<typeof pianoRollTarget>
+> & {
+  roll: RollSnapshot;
+};
+
+export function rollNotes(roll: RollSnapshot, length: number): EditorNote[] {
+  const scale = roll.fileTickScale;
+  return roll.notes.map((n, i) => ({
+    id: i + 1,
+    eventIndex: n.eventIndex,
+    channel: n.channel,
+    note: n.key,
+    velocity: n.velocity,
+    viaNoteOn: n.viaNoteOn,
+    releaseVelocity: n.releaseVelocity,
+    openEnd: n.endFileTick == null,
+    startTick: n.startFileTick / scale,
+    endTick:
+      n.endFileTick == null
+        ? Math.max((n.startFileTick + 1) / scale, length)
+        : n.endFileTick / scale,
+  }));
+}
+
+export function rollEdits(notes: EditorNote[], roll: RollSnapshot): RollNote[] {
+  const scale = roll.fileTickScale;
+  return notes.map((n) => ({
+    eventIndex: n.eventIndex,
+    copyFrom: n.copyFrom,
+    startFileTick: Math.round(n.startTick * scale),
+    endFileTick: n.openEnd ? undefined : Math.round(n.endTick * scale),
+    key: n.note,
+    velocity: n.velocity,
+    channel: n.channel ?? roll.defaultChannel,
+    viaNoteOn: n.viaNoteOn ?? true,
+    releaseVelocity: n.releaseVelocity ?? 0,
+  }));
+}
+
+export function appendTake(roll: RollSnapshot, take: EditedNote[]): RollNote[] {
+  const scale = roll.fileTickScale;
+  return [
+    ...roll.notes,
+    ...take.map((n) => ({
+      startFileTick: Math.round(n.start * scale),
+      endFileTick: Math.round(n.end * scale),
+      key: n.key,
+      velocity: n.velocity,
+      channel: n.channel ?? roll.defaultChannel,
+      viaNoteOn: n.viaNoteOn ?? !n.releaseVelocity,
+      releaseVelocity: n.releaseVelocity ?? 0,
+    })),
+  ];
+}
+
+/** Use the actual source event as a template even after another paste or cut. */
+export function copyNotes(
+  notes: EditorNote[],
+  start: number,
+  loop: number,
+  nextId: number,
+) {
+  const base = notes.reduce((a, n) => Math.min(a, n.startTick), Infinity);
+  return notes.map((n, i) => ({
+    ...moveNote(n, start + n.startTick - base, loop),
+    id: nextId + i,
+    eventIndex: undefined,
+    copyFrom: n.eventIndex ?? n.copyFrom,
+  }));
+}
 
 /** Same-key notes are paired LIFO as in Rust view::notes_by_key. Never
  * discard attacks past P_FLAG: they can be heard again if looping is removed. */
@@ -106,7 +183,7 @@ export function sourceToEntry(
   if (!loop) return tick - offset;
   if (tick >= loop) return null;
   const first = Math.max(0, Math.ceil((offset - tick) / loop));
-  const last = Math.floor((length - 1 + offset - tick) / loop);
+  const last = Math.ceil((length + offset - tick) / loop) - 1;
   if (last < first) return null;
   const pass = Math.floor((entryTick + offset) / loop);
   return tick + Math.max(first, Math.min(last, pass)) * loop - offset;

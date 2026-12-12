@@ -301,3 +301,25 @@ test("the armed Slot 1 recorder receives the logical input number and exact MIDI
     {tick:0,bytes:[0x92,48,94],port:2},{tick:0,bytes:[0x82,48,28],port:2},{tick:0,bytes:[0xb1,64,127],port:1}
   ]);
 });
+
+test("fallback input pairs repeated punches on their own MIDI channels and preserves release form", async t => {
+  const {engine,pump} = setup(t, [[track([])]], 768);
+  const notes = [];
+  engine.setCallbacks({onRecordedTake: batch => notes.push(...batch)});
+  engine.setRecordArmed(true);
+  await engine.start();
+  engine.recordIncomingMidi([0x92,48,94]);
+  engine.recordIncomingMidi([0x99,48,90]);
+  pump(0.01);
+  engine.recordIncomingMidi([0x92,48,105]);
+  engine.recordIncomingMidi([0x99,48,0]);
+  pump(0.02);
+  engine.recordIncomingMidi([0x82,48,28]);
+  pump(0.03);
+  engine.recordIncomingMidi([0x82,48,34]);
+  engine.setRecordArmed(false);
+  assert.deepEqual(notes.sort((a,b)=>a.velocity-b.velocity)
+    .map(n=>[n.channel,n.velocity,n.releaseVelocity,n.viaNoteOn]), [
+    [9,90,0,true], [2,94,34,false], [2,105,28,false]
+  ]);
+});

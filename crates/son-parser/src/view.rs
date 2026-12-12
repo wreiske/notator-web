@@ -675,6 +675,9 @@ pub struct EditSummary {
 /// is left alone. Returns `None` for a missing track or a ghost track.
 pub fn apply_notes(img: &mut SonImage, slot: u16, edited: &[EditedNote]) -> Option<EditSummary> {
     let sc = scale(img);
+    if edited.iter().any(|n| n.end < n.start || n.end > crate::roll::LAST_TICK / sc) {
+        return None;
+    }
     let track_index = ((slot.checked_sub(SLOT_FIRST_TRACK)?) % TRACKS_PER_PATTERN) as u8;
     let t = img.track(slot)?;
     if t.params().ghost_of != 0 {
@@ -758,8 +761,8 @@ pub fn apply_notes(img: &mut SonImage, slot: u16, edited: &[EditedNote]) -> Opti
     let passes: [Same; 4] = [
         |a, b| a.start == b.start && a.end == b.end && a.velocity == b.velocity, // pitch changed
         |a, b| a.key == b.key && a.start == b.start,                           // length or velocity changed
-        |a, b| a.key == b.key && a.end - a.start == b.end - b.start && a.velocity == b.velocity, // moved in time
-        |a, b| a.end - a.start == b.end - b.start && a.velocity == b.velocity, // moved in time and pitch
+        |a, b| a.key == b.key && a.end.saturating_sub(a.start) == b.end.saturating_sub(b.start) && a.velocity == b.velocity, // moved in time
+        |a, b| a.end.saturating_sub(a.start) == b.end.saturating_sub(b.start) && a.velocity == b.velocity, // moved in time and pitch
     ];
     let mut changes: Vec<(&Note, EditedNote)> = Vec::new();
     for same in passes {

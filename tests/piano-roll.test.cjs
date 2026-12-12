@@ -16,6 +16,10 @@ const {
 const {
   pianoRollTarget,
   resolveNotes,
+  rollNotes,
+  rollEdits,
+  appendTake,
+  copyNotes,
   toEditedNotes,
   moveNote,
   sourceTick,
@@ -211,19 +215,212 @@ test("continued rows apply file resolution, upper-bank mute and partial cycles",
     [3, 1, true],
   );
   assert.equal(target.base, 960);
-  assert.equal(target.offset, 193);
+  assert.equal(target.offset, 192.5);
   const note = { id: 1, note: 36, velocity: 100, startTick: 0, endTick: 45 };
   const instances = loopInstances([note], 192, target.length, target.offset);
   assert.deepEqual(
     instances.map((n) => [n.startTick, n.endTick]),
     [
-      [0, 44],
-      [191, 236],
-      [383, 428],
-      [575, 612],
+      [0, 44.5],
+      [191.5, 236.5],
+      [383.5, 428.5],
+      [575.5, 612],
     ],
   );
   // The first note is already sounding when this row begins.
   assert.equal(loopHitCount([note], 192, target.length, target.offset), 3);
   assert.equal(pianoRollTarget(song, { ...view, slot: 66 }, 0), null);
+});
+
+test("full resolution source editing, preview, cut, paste and cloud-safe stale guard", async (t) => {
+  const base = await newSonDocument();
+  base.createTrack(1, 5);
+  const bytes = base.toBytes().slice();
+  base.close();
+  bytes[0x32f] |= 1;
+  const doc = await openSonDocument(bytes);
+  t.after(() => doc.close());
+  const params = doc
+    .songData()
+    .patterns[1].tracks.find((t) => t.trackIndex === 5).params;
+  doc.setTrackParams(1, 5, { ...params, channel: 0, delay: 9 });
+  const r0 = doc.pianoRoll(1, 5);
+  assert.equal(r0.fileTickScale, 2);
+  const attack = {
+    key: 36,
+    velocity: 100,
+    channel: 2,
+    releaseVelocity: 48,
+    viaNoteOn: false,
+  };
+  doc.applyPianoRoll(1, 5, r0, [
+    { ...attack, startFileTick: 1, endFileTick: 31 },
+    {
+      ...attack,
+      startFileTick: 3,
+      endFileTick: 33,
+      channel: 9,
+      releaseVelocity: 0,
+      viaNoteOn: true,
+    },
+    {
+      ...attack,
+      startFileTick: 37,
+      key: 51,
+      releaseVelocity: 0,
+      viaNoteOn: true,
+    },
+  ]);
+  doc.setTrackLoop(1, 5, 1);
+  const roll = doc.pianoRoll(1, 5);
+  const notes = rollNotes(roll, roll.loopFileTicks / 2);
+  assert.deepEqual(
+    notes.map((n) => [n.startTick, n.endTick, n.channel, n.openEnd]),
+    [
+      [0.5, 15.5, 2, false],
+      [1.5, 16.5, 9, false],
+      [18.5, 192, 2, true],
+    ],
+  );
+  const original = doc.toBytes().slice();
+  assert.deepEqual(doc.applyPianoRoll(1, 5, roll, rollEdits(notes, roll)), {
+    kept: 3,
+    deleted: 0,
+    inserted: 0,
+    changed: 0,
+  });
+  assert.deepEqual(doc.toBytes(), original);
+  const target = targetFor(doc.songData(), 1, 5);
+  assert.equal(target.offset, -4.5);
+  const shown = loopInstances(
+    notes,
+    target.track.loopTicks,
+    target.length,
+    target.offset,
+  ).filter((n) => n.startTick < 192);
+  const played = doc.patternTracks(1).find((t) => t.slot === roll.sourceSlot);
+  assert.deepEqual(
+    shown.map((n) => n.startTick),
+    [5, 6, 23],
+  );
+  assert.deepEqual(
+    played.events
+      .filter((e) => e.type === "note_on" && e.tick < 192)
+      .map((e) => e.tick),
+    shown.map((n) => n.startTick),
+  );
+  const pasted = copyNotes(notes.slice(0, 2), 43.5, 192, 4);
+  assert.deepEqual(
+    pasted.map((n) => [n.id, n.copyFrom, n.startTick]),
+    [
+      [4, 0, 43.5],
+      [5, 1, 44.5],
+    ],
+  );
+  const edit = rollEdits(
+    [{ ...notes[1], velocity: 71 }, notes[2], ...pasted],
+    roll,
+  );
+  const preview = await openSonDocument(original);
+  t.after(() => preview.close());
+  assert.deepEqual(preview.applyPianoRoll(1, 5, roll, edit), {
+    kept: 1,
+    deleted: 1,
+    inserted: 2,
+    changed: 1,
+  });
+  doc.applyPianoRoll(1, 5, roll, edit);
+  assert.deepEqual(preview.toBytes(), doc.toBytes());
+  const latest = doc.toBytes().slice();
+  const r2 = doc.pianoRoll(1, 5);
+  assert.deepEqual(
+    r2.notes.map((n) => [
+      n.startFileTick,
+      n.endFileTick,
+      n.channel,
+      n.releaseVelocity,
+      n.viaNoteOn,
+    ]),
+    [
+      [3, 33, 9, 0, true],
+      [37, undefined, 2, 0, true],
+      [87, 117, 2, 48, false],
+      [89, 119, 9, 0, true],
+    ],
+  );
+  assert.throws(() => doc.applyPianoRoll(1, 5, roll, []), /changed after/);
+  assert.throws(
+    () => doc.applyPianoRoll(1, 5, r2, [...r2.notes, r2.notes[0]]),
+    /Duplicate/,
+  );
+  assert.deepEqual(doc.toBytes(), latest);
+  assert.equal(doc.undoTrack(), roll.sourceSlot);
+  assert.deepEqual(doc.pianoRoll(1, 5), roll);
+  const take = appendTake(roll, [
+    { start: 88.5, end: 93, key: 60, channel: 5, velocity: 90 },
+  ]);
+  assert.deepEqual(doc.applyPianoRoll(1, 5, roll, take), {
+    kept: 3,
+    changed: 0,
+    inserted: 1,
+    deleted: 0,
+  });
+  assert.equal(doc.pianoRoll(1, 5).notes[3].startFileTick, 177);
+});
+
+test("event operations are individually undoable, including the first controller", async (t) => {
+  const doc = await newSonDocument();
+  t.after(() => doc.close());
+  assert.throws(() => doc.insertEvent(4, 2, 9, 0, 1, 2, 0));
+  assert.deepEqual(doc.eventList(4, 2), []);
+  const index = doc.insertEvent(4, 2, 11, 0, 1, 2, 0);
+  const first = doc.eventList(4, 2);
+  doc.undoTrack();
+  assert.deepEqual(doc.eventList(4, 2), []);
+  doc.undoTrack();
+  doc.updateEvent(4, 2, index, { data2: 100 });
+  assert.equal(doc.eventList(4, 2)[0].data2, 100);
+  doc.undoTrack();
+  assert.deepEqual(doc.eventList(4, 2), first);
+  assert.ok(doc.deleteEvent(4, 2, index));
+  doc.undoTrack();
+  assert.deepEqual(doc.eventList(4, 2), first);
+});
+
+test("an empty destination accepts a single undoable multichannel take", async (t) => {
+  const doc = await newSonDocument();
+  t.after(() => doc.close());
+  const before = doc.toBytes().slice();
+  const empty = doc.pianoRoll(5, 4);
+  doc.applyPianoRoll(5, 4, empty, []);
+  assert.deepEqual(doc.toBytes(), before);
+  const take = appendTake(empty, [
+    {
+      start: 12,
+      end: 19,
+      key: 60,
+      velocity: 78,
+      channel: 4,
+      releaseVelocity: 18,
+    },
+    { start: 13, end: 17, key: 60, velocity: 91, channel: 8 },
+  ]);
+  assert.throws(() =>
+    doc.applyPianoRoll(5, 4, empty, [...take, { ...take[1], endFileTick: 0 }]),
+  );
+  assert.deepEqual(doc.toBytes(), before);
+  doc.applyPianoRoll(5, 4, empty, take);
+  assert.deepEqual(
+    doc
+      .pianoRoll(5, 4)
+      .notes.map((n) => [n.channel, n.endFileTick, n.releaseVelocity]),
+    [
+      [4, 19, 18],
+      [8, 17, 0],
+    ],
+  );
+  doc.undoTrack();
+  assert.deepEqual(doc.eventList(5, 4), []);
+  doc.undoTrack();
+  assert.equal(doc.pianoRoll(5, 4).notes.length, 2);
 });

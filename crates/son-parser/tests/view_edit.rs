@@ -51,7 +51,7 @@ fn fixture_roots() -> Vec<PathBuf> {
     vec![m.join("tests/fixtures"), m.join("../../public/demos")]
 }
 
-/// What the piano roll does with a track's events: pair note-ons with
+/// Legacy view callers still pair note-ons with
 /// note-offs per key (last in, first out) and close open notes at the end.
 fn editor_notes(track: &Track, total_ticks: u32) -> Vec<EditedNote> {
     let mut out = Vec::new();
@@ -100,6 +100,11 @@ fn check(files: &[(PathBuf, Vec<u8>)]) -> (usize, usize) {
                 }
                 // Saving a track from the editor without touching it must not
                 // change a single byte of the file.
+                if let Some(roll) = son_parser::roll::snapshot(&img, tr.slot) {
+                    let result = son_parser::roll::apply(&mut img, tr.slot, roll.source_slot, &roll.revision, &roll.notes)
+                        .expect("submitting an unchanged snapshot must always work");
+                    assert_eq!((result.kept, result.changed, result.deleted, result.inserted), (roll.notes.len(), 0, 0, 0));
+                }
                 let notes = editor_notes(tr, pat.total_ticks);
                 if tr.params.ghost_of != 0 {
                     assert!(apply_notes(&mut img, tr.slot, &notes).is_none());

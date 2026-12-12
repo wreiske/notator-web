@@ -25,7 +25,7 @@ import {
 } from "@/components/tracks/TrackList";
 import { TrackContextMenu } from "@/components/tracks/TrackContextMenu";
 import { ArrangePanel } from "@/components/tracks/ArrangePanel";
-import { pianoRollTarget, type PianoRollTarget } from "@/lib/notator/piano-roll";
+import { appendTake, pianoRollTarget, type PianoRollTarget } from "@/lib/notator/piano-roll";
 import { PianoRollEditor } from "@/components/tracks/PianoRollEditor";
 import { NotationTimeline } from "@/components/tracks/NotationTimeline";
 import { printScore, type PrintFromLayout } from "@/components/score/score-output";
@@ -73,6 +73,7 @@ import {
 import type {
   ArrangeEntryEdit,
   EditedNote,
+  RollNote,
   EventInfo,
   GdosFont,
   PrintPageLayout,
@@ -157,35 +158,6 @@ function patternTicks(song: SongData, index: number): number {
     ? song.patterns.find(p => p.index === index + 1)?.totalTicks ?? 0
     : 0;
   return Math.max(lower, upper) || 4 * (song.ticksPerMeasure || 768);
-}
-
-/** Extract EditedNote[] from a track's raw events (for merging live recordings). */
-function extractEditedNotes(track: Track | null): EditedNote[] {
-  if (!track) return [];
-  const open = new Map<number, { start: number; velocity: number }[]>();
-  const out: EditedNote[] = [];
-  for (const ev of track.events) {
-    if (ev.type === "note_on" && ev.velocity > 0) {
-      const list = open.get(ev.note) ?? [];
-      list.push({ start: ev.tick, velocity: ev.velocity });
-      open.set(ev.note, list);
-    } else if (
-      ev.type === "note_off" ||
-      (ev.type === "note_on" && ev.velocity === 0)
-    ) {
-      const list = open.get(ev.note);
-      const started = list?.shift();
-      if (started) {
-        out.push({
-          start: started.start,
-          end: Math.max(started.start + 12, ev.tick),
-          key: ev.note,
-          velocity: started.velocity,
-        });
-      }
-    }
-  }
-  return out;
 }
 
 const LiveTransport = followPlayback(TransportBar, "songTick", "song");
@@ -495,12 +467,9 @@ function PlayerContent() {
         const targetSlot = selectedTrackSlotRef.current;
         const target = trackInputTarget(curSong, patIdx, targetSlot);
         if (!target) return;
-        const existing = extractEditedNotes(target.source ?? null);
-        const merged = [...existing, ...takeNotes].sort(
-          (a, b) => a.start - b.start,
-        );
         try {
-          doc.setTrackNotes(target.pattern, target.track, merged);
+          const roll = doc.pianoRoll(target.pattern, target.track);
+          doc.applyPianoRoll(target.pattern, target.track, roll, appendTake(roll, takeNotes));
           refreshFromDocument(patIdx);
           showNotice(
             `Recorded ${takeNotes.length} note${takeNotes.length === 1 ? "" : "s"} into Track ${targetSlot + 1}`,
@@ -1810,7 +1779,15 @@ function PlayerContent() {
       song, track, engine.isUsingArrangement() ? currentArrangementIndex : -1,
       engine.getPatternLengthOverride(),
     );
-    if (!target) return;
+    const doc = docRef.current;
+    if (!target || !doc) return;
+    let roll;
+    try {
+      roll = doc.pianoRoll(target.filePattern, target.fileTrack);
+    } catch (err) {
+      showNotice(err instanceof Error ? err.message : "Could not open this track.");
+      return;
+    }
     setContextMenu(null);
     setPreferredTrackSlot(track.trackIndex);
     setEditorLoopEnabled(false);
@@ -1818,7 +1795,10 @@ function PlayerContent() {
     setEditorLoopEnd(-1);
     setEditorError("");
     engine.beginEditor(target.length);
-    setEditor(target);
+    setEditor({
+      ...target, roll,
+      track: { ...target.track, loopTicks: roll.loopFileTicks / roll.fileTickScale },
+    });
   }, [song, currentArrangementIndex, stepInputActive, showNotice]);
 
   const handleCloseEditor = useCallback(() => {
@@ -1827,14 +1807,14 @@ function PlayerContent() {
     setEditor(null);
   }, []);
 
-  const handleSaveEditor = useCallback((notes: EditedNote[]) => {
+  const handleSaveEditor = useCallback((notes: RollNote[]) => {
     const doc = docRef.current;
     if (!doc || !editor) return;
     try {
       const { filePattern, fileTrack, track } = editor;
       const target = trackInputTarget(songRef.current, editor.pattern, track.trackIndex);
       if (target?.source?.slot !== track.slot) throw Error("The original track is no longer available.");
-      const result = doc.setTrackNotes(filePattern, fileTrack, notes);
+      const result = doc.applyPianoRoll(filePattern, fileTrack, editor.roll, notes);
       if (result.changed || result.inserted || result.deleted) {
         refreshFromDocument(activePatternRef.current);
       }
@@ -1844,7 +1824,7 @@ function PlayerContent() {
     }
   }, [editor, handleCloseEditor, refreshFromDocument]);
 
-  const playEditor = useCallback(async (draft?: EditedNote[]) => {
+  const playEditor = useCallback(async (draft?: RollNote[]) => {
     const engine = engineRef.current;
     const doc = docRef.current;
     if (!engine || !doc || !editor) return;
@@ -1857,7 +1837,7 @@ function PlayerContent() {
         const copy = await openSonDocument(doc.toBytes().slice().buffer);
         try {
           if (request !== previewRequest.current || doc !== docRef.current) return;
-          copy.setTrackNotes(editor.filePattern, editor.fileTrack, draft);
+          copy.applyPianoRoll(editor.filePattern, editor.fileTrack, editor.roll, draft);
           engine.prepareEditorPlayback(editor.rowIndex < 0
             ? copy.patternTracks(editor.pattern)
             : copy.rowTracks(editor.rowIndex));

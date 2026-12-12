@@ -347,6 +347,28 @@ impl SonDocument {
 
     // ── Notes and events ────────────────────────────────────────────────
 
+    /// Editable pairs in exact file ticks, resolving a linked track to its owner.
+    #[wasm_bindgen(js_name = pianoRoll)]
+    pub fn piano_roll(&self, pattern: u16, track: u16) -> Result<JsValue, JsError> {
+        let slot = self.slot(pattern, track)?;
+        to_js(&crate::roll::snapshot(&self.image, slot).ok_or_else(|| err("Missing track or broken source link."))?)
+    }
+
+    #[wasm_bindgen(js_name = applyPianoRoll)]
+    pub fn apply_piano_roll(
+        &mut self, pattern: u16, track: u16, source: u16, revision: &str, notes: JsValue,
+    ) -> Result<Vec<u32>, JsError> {
+        let slot = self.slot(pattern, track)?;
+        // No patch semantics here. Missing and undefined both mean None.
+        let notes: Vec<crate::roll::RollNote> =
+            serde_wasm_bindgen::from_value(notes).map_err(|e| err(&e.to_string()))?;
+        let r = crate::roll::apply(&mut self.image, slot, source, revision, &notes).map_err(err)?;
+        if r.changed + r.deleted + r.inserted > 0 {
+            self.song = None;
+        }
+        Ok(vec![r.kept as u32, r.changed as u32, r.deleted as u32, r.inserted as u32])
+    }
+
     /// Replace the notes of a track. `notes` is an array of
     /// `{start, end, key, velocity}` in view ticks. Creates the track if the
     /// slot is empty. Returns `[kept, changed, deleted, inserted]`.
@@ -358,17 +380,12 @@ impl SonDocument {
             .into_iter()
             .map(|n| EditedNote { start: n.start, end: n.end, key: n.key & 0x7F, velocity: n.velocity.clamp(1, 127) })
             .collect();
-        match self.image.track(slot) {
-            None => {
-                self.image.create_track(slot);
-            }
-            Some(t) if t.params().ghost_of != 0 => {
-                return Err(err("this is a ghost track: edit the track it copies"));
-            }
-            Some(_) => {}
+        if self.image.track(slot).is_some_and(|t| t.params().ghost_of != 0) {
+            return Err(err("this is a ghost track: edit the track it copies"));
         }
+        let r = edit::with_optional_track(&mut self.image, slot, |img, slot| view::apply_notes(img, slot, &edited))
+            .ok_or_else(|| err("track cannot be edited"))?;
         self.song = None;
-        let r = view::apply_notes(&mut self.image, slot, &edited).ok_or_else(|| err("track cannot be edited"))?;
         Ok(vec![r.kept as u32, r.changed as u32, r.deleted as u32, r.inserted as u32])
     }
 
@@ -379,7 +396,8 @@ impl SonDocument {
         let slot = self.slot(pattern, track)?;
         let change: edit::EventChange = from_js(change)?;
         self.song = None;
-        edit::update_event(&mut self.image, slot, index, change).ok_or_else(|| err("this event cannot be edited"))
+        edit::with_track_undo(&mut self.image, slot, |img, slot| edit::update_event(img, slot, index, change))
+            .ok_or_else(|| err("this event cannot be edited"))
     }
 
     /// Insert a plain event (status 7 or 10-14). Returns its index.
@@ -396,11 +414,10 @@ impl SonDocument {
         channel: u8,
     ) -> Result<usize, JsError> {
         let slot = self.slot(pattern, track)?;
-        if self.image.block_index(slot).is_none() {
-            self.image.create_track(slot);
-        }
         self.song = None;
-        edit::insert_event(&mut self.image, slot, status, tick, data1, data2, channel)
+        edit::with_optional_track(&mut self.image, slot, |img, slot| {
+            edit::insert_event(img, slot, status, tick, data1, data2, channel)
+        })
             .ok_or_else(|| err("this kind of event cannot be inserted"))
     }
 
@@ -409,7 +426,9 @@ impl SonDocument {
     pub fn delete_event(&mut self, pattern: u16, track: u16, index: usize) -> Result<bool, JsError> {
         let slot = self.slot(pattern, track)?;
         self.song = None;
-        Ok(edit::delete_event(&mut self.image, slot, index))
+        Ok(edit::with_track_undo(&mut self.image, slot, |img, slot| {
+            edit::delete_event(img, slot, index).then_some(())
+        }).is_some())
     }
 
     // ── Tracks ──────────────────────────────────────────────────────────

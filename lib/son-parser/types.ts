@@ -278,10 +278,35 @@ export interface SysExEvent {
   waits?: [number, number][];
 }
 
+/** One original attack, paired on the original MIDI channel, in file ticks. */
+export interface RollNote {
+  eventIndex?: number;
+  copyFrom?: number;
+  startFileTick: number;
+  endFileTick?: number;
+  key: number;
+  velocity: number;
+  channel: number;
+  releaseVelocity: number;
+  viaNoteOn: boolean;
+}
+
+export interface RollSnapshot {
+  sourceSlot: number;
+  revision: string;
+  fileTickScale: number;
+  loopFileTicks: number;
+  defaultChannel: number;
+  notes: RollNote[];
+}
+
 /** A note as the editor hands it back for saving (view ticks). */
 export interface EditedNote {
   /** Zero-based Notator score voice requested for a new attack. */
   voice?: number;
+  channel?: number;
+  releaseVelocity?: number;
+  viaNoteOn?: boolean;
   start: number;
   end: number;
   key: number;

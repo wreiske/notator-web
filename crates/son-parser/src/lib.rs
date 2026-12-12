@@ -23,6 +23,7 @@ pub mod play;
 pub mod quantize;
 pub mod record;
 pub mod rmg;
+pub mod roll;
 pub mod score;
 pub mod score_layout;
 pub mod song;

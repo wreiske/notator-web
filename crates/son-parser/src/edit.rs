@@ -284,6 +284,32 @@ pub(crate) fn with_track_undo<T>(
     result
 }
 
+/// As above, permitting the first note or controller to create a track.
+/// A failed insertion also restores the original (possibly vintage) sentinel.
+pub(crate) fn with_optional_track<T>(
+    img: &mut SonImage,
+    slot: u16,
+    apply: impl FnOnce(&mut SonImage, u16) -> Option<T>,
+) -> Option<T> {
+    if img.block_index(slot).is_some() {
+        return with_track_undo(img, slot, apply);
+    }
+    let sentinel = img.block_index(SLOT_SENTINEL)?;
+    let before = img.blocks[sentinel].clone();
+    if !img.create_track(slot) {
+        return None;
+    }
+    let result = apply(img, slot);
+    if result.is_some() {
+        img.delete_block(SLOT_UNDO);
+        img.set_param_u16(0x24, slot);
+    } else {
+        img.blocks.pop();
+        img.blocks[sentinel] = before;
+    }
+    result
+}
+
 /// An untouched song has no signature block. Materialize its implicit
 /// opening meter for the first repeat or subsequent meter change. Undo
 /// must then remove the whole block, leaving the header meter alone.
