@@ -29,3 +29,12 @@ SON_GEM_PRINT=/path/to/independent/captures node --test tests/gem-img.test.cjs
 The optional check uses FFmpeg to decode original uppercase .IMG files to PBM, passes those pixels back through the browser's Rust/WASM encoder, then compares every byte. The initial nine files (three drivers and six custom sizes) all matched. A separate check rendered one staff, a tuplet example and a four-track excerpt at all three driver sizes and A4 at three resolutions. An independent decode preserved all visible pixels in those 18 exports. The 12-page ZIP also passed extraction and the individual page download matched its archive entry.
 
 These checks cover encoding, print size and preservation of rendered pixels. The web engraver draws its own music and uses available fonts. Print layout and symbol placement require separate comparisons.
+
+## Bar and page counters
+
+Comparing page images while changing one field at a time identified two independent checkboxes.
+
+* Header 0x3EA bit 0 enables bar numbers. With the bit clear, even step 1 prints no numbers. With it set, the step tests the displayed value **after** applying the signed offset. For a four-bar passage with step 4, offset 0 prints 4 and offset 10 prints 12 at bar 2. The encoded step 101 (zero in the dialog) prints just the start of each line. The same passage prints 1 and 3 in the 72 dpi profile and 1 and 4 at 180 dpi.
+* Header 0x3F5 bit 7 enables page numbers at the top. The low seven bits offset the first page. Alternating numbers follow the displayed number with odd pages right and even pages left. The left and right alignment positions follow the margins.
+
+The Rust fields are now `bar_numbers_on` and `page_numbers_on`, exposed as `barNumbersOn` and `pageNumbersOn`. This corrects a mislabeled field and replaces `flag3f5Bit7`. Existing song files require no conversion.

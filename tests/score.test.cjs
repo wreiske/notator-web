@@ -497,6 +497,7 @@ test("page layout keeps multi-staff systems and spanning marks aligned through p
     flag3e9: true,
     barsOrSize3ef: 2,
     pageNumberOffset: 5,
+    pageNumbersOn: true,
     pageNumAlign: "leftRight",
   });
   assert.ok(pages.length >= 8);
@@ -1390,4 +1391,87 @@ test("enharmonic commands remember the chosen spelling and leave marks, fingers 
   );
   assert.match(scoreXml(copy), /aria-label="C♯ guitar grid,/);
   assert.deepEqual(track(copy).played, original);
+});
+
+test("3.21 bar counters are independent of page numbering and use the offset before the step", async (t) => {
+  const doc = await newSonDocument();
+  t.after(() => doc.close());
+  doc.setTrackNotes(1, 0, notes(12));
+  const { printedBarNumber } = require("../lib/score/pages.ts");
+  const layout = doc.printPageLayout();
+  assert.equal(layout.barNumbersOn, true);
+  assert.equal(layout.pageNumbersOn, false);
+  for (const [barNumberStep, barNumberOffset, barNumbersOn, expected] of [
+    [4, 0, true, [4]],
+    [4, 10, true, [12]],
+    [2, 0, true, [2, 4]],
+    [1, 0, true, [1, 2, 3, 4]],
+    [2, 1, true, [2, 4]],
+    [2, -1, true, [0, 2]],
+    [3, 0, true, [3]],
+    [5, 0, true, []],
+    [0, 0, true, [1, 4]],
+    [0, 0, false, []],
+    [1, 0, false, []],
+    [2, 0, false, []],
+  ]) {
+    const params = { ...layout, barNumberStep, barNumberOffset, barNumbersOn };
+    const numbers = [1, 2, 3, 4].map((n) =>
+      printedBarNumber(n, n === 1 || n === 4, params),
+    );
+    assert.deepEqual(
+      numbers.filter((n) => n !== null),
+      expected,
+    );
+  }
+  for (const barNumbersOn of [false, true])
+    for (const pageNumbersOn of [false, true]) {
+      doc.setPrintPageLayout({
+        ...layout,
+        barNumbersOn,
+        pageNumbersOn,
+        barNumberStep: 0,
+        barsOrSize3ef: 2,
+        pageNumAlign: "leftRight",
+        pageNumberOffset: 1,
+      });
+      const bytes = doc.toBytes();
+      assert.equal(!!(bytes[0x3ea] & 1), barNumbersOn);
+      assert.equal(bytes[0x3f5], 1 + 128 * Number(pageNumbersOn));
+      assert.equal(bytes[0x3eb], 101);
+      const copy = await openSonDocument(bytes);
+      try {
+        const settings = copy.printPageLayout();
+        const xml = renderToStaticMarkup(
+          React.createElement(ScoreView, {
+            tracks: [track(copy)],
+            options,
+            printLayout: settings,
+            pageMode: true,
+            output: true,
+            totalTicks: 768 * 4,
+            ticksPerMeasure: 768,
+            signatures: [],
+            currentTick: 0,
+            isPlaying: false,
+          }),
+        );
+        assert.deepEqual(
+          [...xml.matchAll(/data-bar-number="(\d+)"/g)].map((m) =>
+            Number(m[1]),
+          ),
+          barNumbersOn ? [1, 3] : [],
+        );
+        assert.deepEqual(
+          [...xml.matchAll(/data-page-number="(\d+)"/g)].map((m) =>
+            Number(m[1]),
+          ),
+          pageNumbersOn ? [2] : [],
+        );
+        if (pageNumbersOn)
+          assert.match(xml, /data-page-number="2" x="32" y="20"/);
+      } finally {
+        copy.close();
+      }
+    }
 });

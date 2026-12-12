@@ -53,7 +53,8 @@ fn autoload_score_fonts_font_styles_and_print_layout_roundtrip_zero_diff() {
     assert_eq!(layout.range_end, 0x0C00);
     assert!(layout.flag_3e8);
     assert!(!layout.flag_3e9);
-    assert!(layout.page_numbers_on);
+    assert!(layout.bar_numbers_on);
+    assert!(!layout.page_numbers_on);
     assert!(layout.migrated_v3);
     assert_eq!(layout.print_key, ScoreRepeatScope::AllStaves);
     assert_eq!(layout.bar_number_step, 4);

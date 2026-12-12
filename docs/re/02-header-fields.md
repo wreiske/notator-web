@@ -153,14 +153,14 @@ the engine variable `*(0x4b324)` set by `C:0x15902/0x15926`.
 | 0x3E4 | l | **Print "Right Limit"** (object 14). Default 0xC00, installed with 0x3E8 when the top byte of the long at 0x3E8 is 0 (`C:0x14226–0x14252`). | 0xC00(86) … 0x10320; 0 in old files | `C:0x457a2`, `C:0x1423e` | CONFIRMED |
 | 0x3E8 | b | On/off box (object 15) drawn beside the Left/Right Limit frame — taken to be "limits active"; the box has no label of its own (label INFERRED). | 1 (99), 0 (old) | `C:0x457a2` | CONFIRMED |
 | 0x3E9 | b | "Print Header" on/off (object 29). | 0(109) 1(8) | same | CONFIRMED |
-| 0x3EA | b | bit0 on/off box beside the "Bar Number Step/Offset" frame (object 21, unlabelled → "bar numbers on", INFERRED); bits1–2 "Print Key" 0–3 (object 39); bit3 = "migrated" marker (if clear on load, bits1–2 are seeded from 0x3F7 and bit3 is set, `C:0x2b274`); bits4–5 page-number "Position" 0–3 (object 23). | 00 01 09 0F 3E 3F | same | CONFIRMED |
-| 0x3EB | b | "Bar Number Step" 0–100 (object 20). | 4 (95), 1, 0x65 | same | CONFIRMED |
+| 0x3EA | b | bit0 enables printed bar numbers (object 21, confirmed by [image printer comparisons](score-image.md)); bits1–2 "Print Key" 0–3 (object 39); bit3 = "migrated" marker (if clear on load, bits1–2 are seeded from 0x3F7 and bit3 is set, `C:0x2b274`); bits4–5 page-number "Position" 0–3 (object 23). | 00 01 09 0F 3E 3F | same | CONFIRMED |
+| 0x3EB | b | "Bar Number Step" 0–100 (object 20). 101 is the encoded zero setting, numbering the first bar of each line. | 4 (95), 1, 0x65 | same | CONFIRMED |
 | 0x3EC | w | Bar-number "Offset", −9999…9999 (object 17). | 0 always | same | CONFIRMED |
 | 0x3EE | b | "Left Margin" 0–255 (object 43). | 0, 0x1E, 0x28, 0x3C | same | CONFIRMED |
 | 0x3EF | b | bit0 "Print Track Names" (object 37); bit1 "Justify Last Stave" (41); bits2–5 "Bars per line" 0–15 (48; also written by the page preview, `F:0x2bd5c`); bit6 "1st Track's Header" (31). | 00 02 03 10 15 18 | same | CONFIRMED |
 | 0x3F0 | l | **Tempo × 10000** (BPM with four decimals; main-screen TEMPO box, object 17). Engine works in BPM × 100 (`value / 100`, `E:0x1424e`, `E:0x1711c`, `E:0x18afc`; writes `bpm100 × 100`, `E:0x10e56`). If < 250000 the field is treated as absent: seeded from word 0x006 on load (`C:0x18604`) or set to 1 200 000 (`C:0x136f6`). MIDI export: `600000000 / (value/1000)` µs per quarter (`C:0x3fca2`). | 0 (18 old files); 590000–1640000 | `C:0x434c2[19]` | CONFIRMED |
 | 0x3F4 | b | "Right Margin" 0–255 (object 46; dialog copy offset 0x10). When slot-7 version byte < 0x1F the long 0x3F4 is initialised through a trap-0x14 pointer (`C:0x18962`). | 0, 5, 0x1E, 0x28 | `C:0x457a2` | CONFIRMED |
-| 0x3F5 | b | bits0–6 "Page Number Offset" (object 26); bit7 on/off box beside the page-number frame (object 27, unlabelled → "page numbers on", INFERRED). | 0 always | same | CONFIRMED |
+| 0x3F5 | b | bits0–6 "Page Number Offset" (object 26); bit7 enables printed page numbers (object 27, confirmed by [image printer comparisons](score-image.md)). | 0 always | same | CONFIRMED |
 | 0x3F6 | b | "Print Signature" 0–3 (object 33). | 0(60) 1(57) | same | CONFIRMED |
 | 0x3F7 | b | "Print Clef" 0–3 (object 35). | 0(60) 3(57) | same | CONFIRMED |
 | 0x3F8 | l×2 | No accessor found. | 0 always | — | UNKNOWN |

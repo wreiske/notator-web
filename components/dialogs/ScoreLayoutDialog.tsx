@@ -306,6 +306,7 @@ export function ScoreLayoutDialog({
               <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-[10px]">
                 {([
                   ["flag3e8","Use right limit"],["flag3e9","Print header"],["flag3efBit6","First track header"],
+                  ["barNumbersOn","Bar numbers"],["pageNumbersOn","Page numbers"],
                   ["flag3efBit0On","Track names"],["flag3efBit1","Justify last line"],
                 ] as const).map(([field,label])=>
                   <label key={field} className="flex items-center gap-1">
@@ -348,7 +349,7 @@ export function ScoreLayoutDialog({
                   />
                 </label>
                 <label className="flex flex-col gap-0.5 text-[9px] text-notator-text-dim">
-                  Bar Number Step
+                  Bar step (0 = line starts)
                   <input
                     type="number"
                     min={0}
@@ -532,23 +533,13 @@ export function ScoreLayoutDialog({
                   >
                     Save .PRT
                   </button>
-                  <label className="ml-auto flex items-center gap-1.5">
-                    <input
-                      type="checkbox"
-                      checked={layout.pageNumbersOn}
-                      onChange={(e) =>
-                        setLayout({ ...layout, pageNumbersOn: e.target.checked })
-                      }
-                    />
-                    Page Numbers
-                  </label>
                 </div>
               </div>
 
               {globalParams && (
                 <div className="grid grid-cols-2 gap-2 border-t border-notator-border/40 pt-2 sm:grid-cols-4">
                   <label className="flex flex-col gap-0.5 text-[9px] text-notator-text-dim">
-                    Minimum distance
+                    Minimum note distance
                     <input
                       type="number"
                       min={1}

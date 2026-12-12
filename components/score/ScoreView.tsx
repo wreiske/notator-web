@@ -38,7 +38,7 @@ import {
   type StaffId,
 } from "@/lib/score/engraver";
 import { CLEFS, cancelledFifths, changeWidth, staffAt, type StaffChange } from "@/lib/score/notation";
-import { LABEL_WIDTH, paginateScore, type ScoreSystem, type PaperSize } from "@/lib/score/pages";
+import { LABEL_WIDTH, paginateScore, printedBarNumber, type ScoreSystem, type PaperSize } from "@/lib/score/pages";
 import { snapDisplay, snapTuplet } from "@/lib/score/rhythm";
 import { layoutCaptions, printerTier } from "@/lib/score/typography";
 import { spellingKey } from "@/lib/score/pitch";
@@ -880,19 +880,17 @@ export function ScoreView({
                   <g key={measure.index} data-bar={measure.barNumber} data-track={score.trackSlot}>
                     {/* Bar number above top staff (honors PrintPageLayout step & offset) */}
                     {(() => {
-                      const step = printLayout ? printLayout.barNumberStep : 1;
-                      const offset = printLayout
-                        ? printLayout.barNumberOffset
-                        : 0;
-                      const displayBar = measure.barNumber + offset;
-                      const showNum =
-                        step > 0 &&
-                        (!system || !tIdx) && (mIdx === 0 || (measure.barNumber - 1) % step === 0);
-                      if (!showNum) return null;
+                      if (system && tIdx) return null;
+                      const displayBar = system
+                        ? printedBarNumber(measure.barNumber, mIdx === 0, printLayout)
+                        : measure.barNumber;
+                      if (displayBar === null) return null;
                       return (
                         <text
-                          x={mx + 4}
-                          y={firstTopY - 12}
+                          data-bar-number={displayBar}
+                          x={mx + (system && mIdx === 0 ? Math.min(52, measure.contentStartX - 8) : 4)}
+                          y={firstTopY - (system ? 6 : 12)}
+                          textAnchor={system ? "middle" : "start"}
                           fontSize="9"
                           fontFamily="IBM Plex Mono, monospace"
                           fill={pal.muted}
@@ -1591,8 +1589,8 @@ export function ScoreView({
                   style={{cursor:isInsertNoteTool||isInsertSymTool?"crosshair":activeTool==="erase"?"not-allowed":"pointer"}}>
                   {body(sys)}
                 </g>)}
-              {align && <text x={align==="left"?page.left:align==="right"?page.right:page.width/2}
-                y={page.height-28} fill={pal.muted} fontFamily="Georgia,serif" fontSize={14}
+              {align && <text data-page-number={page.number} x={align==="left"?page.left:align==="right"?page.right:(page.left+page.right)/2}
+                y={20} fill={pal.muted} fontFamily="Georgia,serif" fontSize={14}
                 textAnchor={align==="left"?"start":align==="right"?"end":"middle"}>{page.number}</text>}
             </svg>
           );

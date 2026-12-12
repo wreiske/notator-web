@@ -63,14 +63,14 @@ pub const P_PRINT_RANGE_START: usize = 0x3E0; // BE i32 (`-7680..=0xFE1F0`)
 pub const P_PRINT_RANGE_END: usize = 0x3E4; // BE i32 (`-7680..=0xFE1F0`)
 pub const P_PRINT_FLAG_3E8: usize = 0x3E8;
 pub const P_PRINT_FLAG_3E9: usize = 0x3E9;
-pub const P_PRINT_FLAGS_3EA: usize = 0x3EA; // bit0 page numbers, bits2..1 print_key, bit3 v3, bits5..4 align
+pub const P_PRINT_FLAGS_3EA: usize = 0x3EA; // bit0 bar numbers, bits2..1 print_key, bit3 v3, bits5..4 align
 pub const P_PRINT_BAR_STEP: usize = 0x3EB; // 0..=100 (`0` stored as `0x65 = 101`, `C:0x2b3bc`)
 pub const P_PRINT_BAR_OFFSET: usize = 0x3EC; // BE i16 (`-9999..=+9999`)
 pub const P_PRINT_MARGIN_3EE: usize = 0x3EE; // u8
 pub const P_PRINT_FLAGS_3EF: usize = 0x3EF; // bit0 inv, bit1, bits5..2, bit6
 // Note: 0x3F0..0x3F3 = Song Tempo (skipped by `C:0x2b2a8`).
 pub const P_PRINT_MARGIN_3F4: usize = 0x3F4; // u8
-pub const P_PRINT_PAGE_OFFSET: usize = 0x3F5; // bits6..0 page_number_offset (0..=127), bit7 flag
+pub const P_PRINT_PAGE_OFFSET: usize = 0x3F5; // bits6..0 page_number_offset (0..=127), bit7 page numbers
 pub const P_PRINT_SIGNATURE: usize = 0x3F6; // 0..=3 Print Signature scope
 pub const P_PRINT_CLEF: usize = 0x3F7; // 0..=3 Print Clef scope
 
@@ -393,7 +393,8 @@ pub struct PrintPageLayout {
     pub range_end: i32,
     pub flag_3e8: bool,
     pub flag_3e9: bool,
-    pub page_numbers_on: bool,
+    /// 0x3EA bit 0 enables bar numbering, including the line-start mode.
+    pub bar_numbers_on: bool,
     /// `hdr 0x3EA` bits 2..1 (`obj 39`: Print Key scope).
     pub print_key: ScoreRepeatScope,
     pub migrated_v3: bool,
@@ -411,7 +412,8 @@ pub struct PrintPageLayout {
     pub margin_b: u8,
     /// `hdr 0x3F5` bits 6..0 (`obj 26`: Page Number Offset, `0..=127`).
     pub page_number_offset: u8,
-    pub flag_3f5_bit7: bool,
+    /// 0x3F5 bit 7 enables page numbers, independent of the bar counter.
+    pub page_numbers_on: bool,
     /// `hdr 0x3F6` (`obj 33`: Print Signature scope).
     pub print_signature: ScoreRepeatScope,
     /// `hdr 0x3F7` (`obj 35`: Print Clef scope).
@@ -454,7 +456,7 @@ impl PrintPageLayout {
             range_end: img.param_u32(P_PRINT_RANGE_END) as i32,
             flag_3e8: img.param_u8(P_PRINT_FLAG_3E8) != 0,
             flag_3e9: img.param_u8(P_PRINT_FLAG_3E9) != 0,
-            page_numbers_on: f3ea & 0x01 != 0,
+            bar_numbers_on: f3ea & 0x01 != 0,
             print_key: ScoreRepeatScope::from_raw((f3ea >> 1) & 0x03),
             migrated_v3: f3ea & 0x08 != 0,
             page_num_align: PageNumberAlign::from_raw((f3ea >> 4) & 0x03),
@@ -467,7 +469,7 @@ impl PrintPageLayout {
             flag_3ef_bit6: f3ef & 0x40 != 0,
             margin_b: img.param_u8(P_PRINT_MARGIN_3F4),
             page_number_offset: f3f5 & 0x7F,
-            flag_3f5_bit7: f3f5 & 0x80 != 0,
+            page_numbers_on: f3f5 & 0x80 != 0,
             print_signature: ScoreRepeatScope::from_raw(img.param_u8(P_PRINT_SIGNATURE)),
             print_clef: ScoreRepeatScope::from_raw(f3f7),
             printer_adaptation_name,
@@ -483,7 +485,7 @@ impl PrintPageLayout {
         img.params[P_PRINT_FLAG_3E8] = self.flag_3e8 as u8;
         img.params[P_PRINT_FLAG_3E9] = self.flag_3e9 as u8;
         let f3ea = (img.params[P_PRINT_FLAGS_3EA] & 0xC0)
-            | (self.page_numbers_on as u8)
+            | (self.bar_numbers_on as u8)
             | (((self.print_key as u8) & 0x03) << 1)
             | (if self.migrated_v3 { 0x08 } else { 0 })
             | (((self.page_num_align as u8) & 0x03) << 4);
@@ -502,7 +504,7 @@ impl PrintPageLayout {
             | ((self.flag_3ef_bit6 as u8) << 6);
         img.params[P_PRINT_FLAGS_3EF] = f3ef;
         img.params[P_PRINT_MARGIN_3F4] = self.margin_b;
-        img.params[P_PRINT_PAGE_OFFSET] = self.page_number_offset.min(127) | ((self.flag_3f5_bit7 as u8) << 7);
+        img.params[P_PRINT_PAGE_OFFSET] = self.page_number_offset.min(127) | ((self.page_numbers_on as u8) << 7);
         img.params[P_PRINT_SIGNATURE] = self.print_signature as u8;
         img.params[P_PRINT_CLEF] = self.print_clef as u8;
 

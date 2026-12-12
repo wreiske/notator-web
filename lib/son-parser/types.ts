@@ -1099,7 +1099,7 @@ export interface PrintPageLayout {
   flag3efBit6: boolean;
   marginB: number;
   pageNumberOffset: number;
-  flag3f5Bit7: boolean;
+  barNumbersOn: boolean;
   printSignature: ScoreRepeatScope;
   printClef: ScoreRepeatScope;
   printerAdaptationName: string;

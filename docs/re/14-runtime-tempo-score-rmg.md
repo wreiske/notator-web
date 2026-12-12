@@ -46,10 +46,10 @@ All offsets, bitmasks, and formulas below were verified directly against `NOTATO
 
 - **Print / Page Layout (`hdr 0x3E0..0x3EF`, `0x3F4..0x3F7` + `Slot 6`, `C:0x2b256`, `C:0x37a4e`, `CR3.RSC` tree 5, `F:0x1e416`)**:
   - `0x3E0`/`0x3E4`: print tick range clamped **`-7680..=0xFE1F0`** (`C:0x37a4e`, NOT dialog sentinel `32000`).
-  - `0x3EA`: bit 0 page numbers, bits 2..1 Print Key scope, bit 3 v3 migration flag (`C:0x2b274`), bits 5..4 page number alignment.
+  - `0x3EA`: bit 0 enables bar numbers, bits 2..1 Print Key scope, bit 3 v3 migration flag (`C:0x2b274`), bits 5..4 page number alignment.
   - `0x3EB`: Bar Number Step `0..=100` (`0` stored as `0x65 = 101`, `C:0x2b3bc`).
   - `0x3EF`: bit 0 inverted, bit 1, bits 5..2 (`0..=15`), bit 6. (`0x3F0..0x3F3` = Song Tempo, skipped!)
-  - `0x3F5`: bits 6..0 Page Number Offset (`0..=127`), bit 7 flag. `0x3F6`: Print Signature scope. `0x3F7`: Print Clef scope.
+  - `0x3F5`: bits 6..0 Page Number Offset (`0..=127`), bit 7 enables page numbers. `0x3F6`: Print Signature scope. `0x3F7`: Print Clef scope.
   - **Slot 6 (`SLOT_PRINTER`)**: On-demand allocation creates exact **458-byte (`0x1CA`)** block (`44 B` header with **`raw[0x02] = 0xFF`** valid adaptation sentinel checked by `C:0x2b320`, + 408-byte `F:0x1e416` NEC P6 default body with **`body[0x09] = 1`** so `C:0x2b0fc` skips legacy 146-byte `.PRT` migration, + `6 B` end mark). `body[0x02]` is `PrinterType` (`0..=5`), `body[0xC8..0x104]` is 60-byte Printer Adaptation Name.
 - **Score Fonts (`S7 +0x2650..+0x27AF`) & Font Styles (`S7 +0x27B0..+0x2825`, `C:0x3b64e`, `C:0x3b9ea`)**:
   - 128-byte NUL-terminated directory path + 16 × 14 B font slots (`12 B` filename + `1 B` pad + `1 B` active).

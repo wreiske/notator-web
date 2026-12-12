@@ -42,6 +42,17 @@ export function scoreRange(layout?: PrintPageLayout | null) {
   if (start) return { start };
 }
 
+export function printedBarNumber(
+  bar: number,
+  first: boolean,
+  layout?: PrintPageLayout | null,
+) {
+  if (layout?.barNumbersOn === false) return null;
+  const step = layout?.barNumberStep ?? 1;
+  const number = bar + (layout?.barNumberOffset ?? 0);
+  return (step ? number % step === 0 : first) ? number : null;
+}
+
 function repeat(scope: ScoreRepeatScope, line: number, track: number) {
   return (
     scope === "allStaves" ||
