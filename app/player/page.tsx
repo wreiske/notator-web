@@ -105,7 +105,7 @@ import { LoginModal } from "@/components/auth/LoginModal";
 import { UserMenu } from "@/components/auth/UserMenu";
 import { PublishModal } from "@/components/songs/PublishModal";
 import { getInstrumentName } from "@/lib/midi/gm-instruments";
-import { GM_KIT, type ChannelMap } from "@/lib/midi/channel-map";
+import { GM_KIT, localVoice, mappedChannels, type ChannelMap } from "@/lib/midi/channel-map";
 import {
   readOpenMapMode,
   saveOpenMapMode,
@@ -594,7 +594,7 @@ function PlayerContent() {
     );
     setChannelMap(map);
     setChannelMapDialog(null);
-    const count = map.overrides.size;
+    const count = mappedChannels(map).length;
     if (mode && mode !== readOpenMapMode() && !saveOpenMapMode(mode)) {
       showNotice("Map applied. This browser couldn’t save your preference.");
     } else {
@@ -2602,12 +2602,15 @@ function PlayerContent() {
   const displayTracks = useMemo(() => {
     const tracks = song?.tracks ?? [];
     return channelMap ? tracks.map(track => ({
-      ...track, isDrum: channelMap.drums.has(track.channel),
+      ...track, isDrum: localVoice(channelMap, track.channel, track.params?.port ?? 0)?.drum
+        ?? channelMap.drums.has(track.channel),
     })) : tracks;
   }, [song?.tracks, channelMap]);
   const soundLabels = useMemo(() => {
     if (!song) return [];
     return Array.from({ length: 16 }, (_, ch) => {
+      const local = channelMap && localVoice(channelMap, ch);
+      if (local) return local.name;
       const drum = channelMap ? channelMap.drums.has(ch) : ch === GM_KIT;
       const name = song.instrumentNames[ch]?.trim();
       if (name && !channelMap?.overrides.has(ch)) return name;
@@ -3180,7 +3183,7 @@ function PlayerContent() {
                 className="notator-btn shrink-0 whitespace-nowrap rounded border-notator-accent/50 px-2 py-0.5 text-[9px] text-notator-accent hover:border-notator-accent hover:bg-notator-accent/10"
                 id="channel-map-btn"
               >
-                MIDI Map{channelMap?.overrides.size ? ` · ${channelMap.overrides.size}` : ""}
+                MIDI Map{channelMap && mappedChannels(channelMap).length ? ` · ${mappedChannels(channelMap).length}` : ""}
               </button>
               <UserMenu onLoginClick={() => setShowLogin("login")} />
             </span>

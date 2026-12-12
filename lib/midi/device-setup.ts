@@ -1,4 +1,5 @@
 import type { SongData, SysExEvent, TrackEvent } from "@/lib/son-parser/types";
+import { M1, m1Libraries, type M1Library } from "./korg-m1";
 import { universalVolume, type RoutedProfile } from "./device-profile";
 import { decodeDumps, GS, HR16, K1, k1Slot, U20, type DevicePart } from "./device-dumps";
 
@@ -28,6 +29,7 @@ export type DeviceChannel = {
 };
 
 export type DeviceSetup = {
+  m1?: M1Library[];
   channels: DeviceChannel[];
   devices: DeviceEvidence[];
   warnings: string[];
@@ -167,9 +169,15 @@ export function analyzeDeviceSetup(song: SongData): DeviceSetup {
             bytes += event.data.length;
             if (universalVolume(event.data) !== undefined) masterVolumes++;
             else packets.push(event.data);
-          } else if (!dumpsOnly && event.type === "program_change") {
-            const { program } = event;
-            const channel = outputs?.[index] ?? track.channel;
+          } else if (!dumpsOnly) {
+            // A remote-control template can send a PC on a channel that
+            // differs from the host track (e.g. an M1 combination select).
+            const raw = event.type === "hardware" && event.message.kind === "rmg"
+              ? event.message.bytes : undefined;
+            if (event.type !== "program_change" && !(raw && raw.length === 2 &&
+                raw[0] >= 0xc0 && raw[0] <= 0xcf)) continue;
+            const program = event.type === "program_change" ? event.program : raw![1];
+            const channel = raw ? raw[0] & 15 : outputs?.[index] ?? track.channel;
             const ch = channels[channel];
             if (!ch || !Number.isInteger(program) || program < 0 || program > 127) continue;
             programCount++;
@@ -196,11 +204,21 @@ export function analyzeDeviceSetup(song: SongData): DeviceSetup {
       }
     }
   }
+  const m1 = m1Libraries(song.korgM1);
+  for (const message of song.korgM1?.warnings ?? []) warn(message);
+  const korg = devices.get(M1);
+  if (korg) {
+    for (const library of m1) {
+      for (const voice of library.parts) {
+        part(korg, voice, library.port, M1, "sysex", false);
+      }
+    }
+  }
   channels.forEach((ch, channel) => {
     if (!ch.drum && ch.program === null) return;
     // A static GM override must not flatten patch changes or merge devices.
     if (conflicts.has(channel) || ports[channel].size > 1 || ch.devices.length > 1 ||
-        (!ch.drum && ch.programs.some(value => value !== ch.program))) {
+        (!ch.profile?.m1 && !ch.drum && ch.programs.some(value => value !== ch.program))) {
       ch.program = null;
       ch.drum = false;
       ch.confidence = "low";
@@ -211,5 +229,6 @@ export function analyzeDeviceSetup(song: SongData): DeviceSetup {
   const list = [...devices.values()];
   for (const device of list) device.channels.sort((a, b) => a - b);
   list.sort((a, b) => (a.channels[0] ?? 16) - (b.channels[0] ?? 16));
-  return { channels, devices: list, sysexCount, masterVolumes, programCount, warnings };
+  return { channels, devices: list, sysexCount, masterVolumes, programCount, warnings,
+    ...(m1.length ? { m1 } : {}) };
 }

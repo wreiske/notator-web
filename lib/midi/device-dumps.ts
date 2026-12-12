@@ -2,6 +2,7 @@
 // A device address identifies a unit, not necessarily the part receiving notes.
 import type { SysExEvent } from "@/lib/son-parser/types";
 import { gsKit, gsMix, hrTriggers, type PartProfile } from "./device-profile";
+import { M1 } from "./korg-m1";
 import { GM_INSTRUMENTS } from "./gm-instruments";
 
 type Bytes = SysExEvent["data"];
@@ -209,6 +210,15 @@ export function decodeDumps(packets: Bytes[], warn: Warn): Dump[] {
     const id = data[1], unit = data[2], model = data[3];
     if (id === 0 && n >= 7 && unit === 0 && model === 14 && data[4] === 1) {
       dumps.push(alesis(data, warn));
+      continue;
+    }
+    if (id === 0x42 && unit >= 0x30 && unit <= 0x3f && model === 0x19 && n >= 6) {
+      const commands: Record<number,string> = {
+        0x23: "Load acknowledged", 0x24: "Device load error", 0x40: "Program edit buffer",
+        0x49: "Combination edit buffer", 0x4c: "Program bank", 0x4d: "Combination bank",
+        0x4e: "Mode change", 0x50: "Full memory dump", 0x51: "Global settings and drum kits",
+      };
+      dumps.push({name:M1, detail:`${commands[data[4]] ?? "Device message"} · global ch ${(unit&15)+1}`,parts:[]});
       continue;
     }
     if (id === 0x40 && n >= 9 && unit <= 15 && data[4] === 0 && data[5] === 3) {

@@ -3,7 +3,7 @@
 import { ArrowRight } from "lucide-react";
 import { useState } from "react";
 import { NativeDialog } from "@/components/ui/NativeDialog";
-import { GM_KIT } from "@/lib/midi/channel-map";
+import { GM_KIT, localVoice, mappedChannels } from "@/lib/midi/channel-map";
 import { getInstrumentName } from "@/lib/midi/gm-instruments";
 import type { OpeningMap, OpenMapMode } from "@/lib/midi/opening-map";
 
@@ -24,9 +24,9 @@ export function AutoMapPrompt({
 }) {
   const [always, setAlways] = useState(false);
   const mode = always ? "auto" : "ask";
-  const channels = [...map.overrides];
+  const channels = mappedChannels(map);
   const count = channels.length;
-  const replaced = channels.filter((ch) => suggestions[ch].hasProgramChange);
+  const replaced = channels.filter((ch) => map.overrides.has(ch) && suggestions[ch].hasProgramChange);
   const button =
     "min-h-10 rounded-md border border-notator-border-bright px-3 font-sans text-sm font-medium hover:bg-notator-surface-hover";
   return (
@@ -78,6 +78,12 @@ export function AutoMapPrompt({
             : "may have the wrong sounds."}{" "}
           Use these General MIDI matches from the track names and device setup?
         </p>
+        {map.profiles.some(p => p.m1) && (
+          <p className="mb-2 text-xs text-notator-text-muted">
+            M1 matches follow the saved bank with approximate sounds in the built-in synth.
+            External MIDI keeps the song’s M1 program numbers.
+          </p>
+        )}
         <ul className="divide-y divide-notator-border rounded-lg border border-notator-border bg-notator-bg">
           {channels.map((ch) => {
             const s = suggestions[ch];
@@ -87,7 +93,8 @@ export function AutoMapPrompt({
               ch === GM_KIT
                 ? "Standard Kit"
                 : getInstrumentName(originalPrograms[ch]);
-            const to = map.drums.has(ch)
+            const local = localVoice(map, ch);
+            const to = local ? "M1 · " + local.name : map.drums.has(ch)
               ? "Standard Kit"
               : getInstrumentName(map.config.programs[ch]);
             return (

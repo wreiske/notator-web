@@ -500,3 +500,48 @@ pub fn pattern_tempo_map(song: &SongData, pattern: usize) -> Vec<TempoChange> {
     pattern_banks(song, pattern, |b| b.tempo(0, &mut map));
     super::tidy(map)
 }
+
+/// Project sparse setup changes onto the active arrangement without
+/// expanding notes, data dumps or the full playback length. Do not infer
+/// a static selection from a looped setup sequence.
+pub(crate) fn setup_timeline(
+    song: &SongData,
+    index: &std::collections::HashMap<u16, Vec<(i32, crate::korg_m1::Change)>>,
+    out: &mut Vec<crate::korg_m1::Marker>,
+) -> bool {
+    let mut complete = true;
+    let mut remaining = 131_072usize;
+    let mut append = |base: u32, bank: Bank<'_>| {
+        if remaining == 0 { return; }
+        bank.visit(|_, track, lane| {
+            let Some(events) = index.get(&track.slot) else { return };
+            if track.params.muted || (lane.initial && lane.changes.is_empty()) { return; }
+            if track.timing.loop_len > 0 || events.len() > remaining {
+                complete = false;
+                remaining = remaining.saturating_sub(events.len());
+                return;
+            }
+            remaining -= events.len();
+            for (tick, change) in events {
+                let rel = i64::from(*tick) - bank.w.offset(track);
+                if !(0..bank.w.len).contains(&rel) || lane.at(rel) { continue; }
+                if out.len() == 4096 { complete = false; return; }
+                out.push(crate::korg_m1::Marker {
+                    file_tick: base.saturating_add(rel as u32),
+                    port: track.params.port,
+                    slot: track.slot,
+                    change: change.clone(),
+                });
+            }
+        });
+    };
+    if song.arrange_mode && !song.arrangement.is_empty() {
+        for (i, row) in song.arrangement.iter().enumerate() {
+            row_banks(song, i, |b| append(row.file_tick_position, b));
+        }
+    } else {
+        pattern_banks(song, song.active_pattern_index, |b| append(0, b));
+    }
+    out.sort_by_key(|m| m.file_tick);
+    complete && remaining > 0
+}

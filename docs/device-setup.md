@@ -25,6 +25,16 @@ Inspection is bounded to 1,024 SysEx messages, 64 KiB per message and 2 MiB tota
 
 Run `node --test tests/device-setup.test.cjs`. The Rust regression in `crates/son-parser/tests/rmg_sysex.rs` covers both lead bytes, final-record marker removal and zero checksums.
 
+## Korg M1 banks
+
+Open **MIDI Map → Device setup → Browse saved sounds**. The [Rust reader](../crates/son-parser/src/korg_m1.rs) decodes the M1's 7-bit-packed program and combination banks in both memory sizes, the two edit buffers, global data and the sound sections of full dumps. It checks the length of the sequencer section and leaves the sequencer data in the original file. See the [M1 owner’s manual, MIDI implementation](https://cdn.korg.com/us/support/download/files/e223761dc7dee38a7c3c76983ddf2ea1.pdf#page=126) for functions 40, 49, 4C, 4D, 50 and 51 in hexadecimal.
+
+A bank can hold 100 combinations. Loading it does not select one. The inspector checks the actual order of enabled setup tracks, including Program Changes sent from RMG templates. With one matching internal bank, an explicit Combination mode and a single selection on the global channel, it can identify the enabled parts of a MULTI. Ambiguous assignments, layered voices, looped or incomplete setups and card sounds stay available for review. There is no automatic rewrite of external MIDI, the song or the exported file.
+
+Auto Map can follow the selected parts locally, including later changes on individual channels. It interprets each patch using an approximate GM family from the primary oscillator. The original filters, samples, additional oscillators and effects are not synthesized. Drum regions extend down to the next lower assignment and follow the drum oscillator octave, pitch and tune. Unavailable PCM card hits are silent. The decoder accepts the ±99 level and decay range found in the [drum editor](https://cdn.korg.com/us/support/download/files/e223761dc7dee38a7c3c76983ddf2ea1.pdf#page=114) and in saved memory. See also the [internal sound lists](https://cdn.korg.com/us/support/download/files/e223761dc7dee38a7c3c76983ddf2ea1.pdf#page=138).
+
+Run `cargo test --manifest-path crates/son-parser/Cargo.toml --test korg_m1` and `node --test tests/korg-m1.test.cjs tests/synth.test.cjs`. The [MIDI corpus test](../tools/oracle/321.md) also runs active M1 profiles through a virtual output and compares against the unchanged hardware stream.
+
 ## Listening with a decoded setup
 
 Use **MIDI Map → Auto Map** and expand **Device setup** to inspect the evidence per channel. A static preset requires a consistent routing and program on the part. The opening suggestion skips muted or filtered backups. The detailed editor can use those settings after review. The **Use device settings in the built-in synth** checkbox follows matched sounds and is cleared for a part when choosing a new sound by hand. It leaves the original song, external MIDI keys and exported keys untouched. The separate GM route and patch choices still apply to MIDI output and export.

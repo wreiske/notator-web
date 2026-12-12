@@ -1,3 +1,4 @@
+import { M1BankPanel } from "./M1BankPanel";
 import type { RoutedProfile } from "@/lib/midi/device-profile";
 import type { DeviceSetup } from "@/lib/midi/device-setup";
 import { GM_INSTRUMENTS } from "@/lib/midi/gm-instruments";
@@ -15,8 +16,19 @@ function DeviceSettings({ profile }: { profile: RoutedProfile }) {
           {mix.pan === 0 ? "random" : mix.pan === 64 ? "center" : mix.pan} ·
           Keys {mix.low}–{mix.high} · Shift {mix.shift > 0 ? "+" : ""}
           {mix.shift}
-          {mix.bend !== undefined ? " · Bend ±" + mix.bend : ""} · Chorus{" "}
-          {mix.chorus} · Reverb {mix.reverb}
+          {mix.bend !== undefined ? " · Bend ±" + mix.bend : ""}
+          {!profile.m1 && ` · Chorus ${mix.chorus} · Reverb ${mix.reverb}`}
+        </p>
+      )}
+      {profile.m1 && (
+        <p className="text-notator-text-muted">
+          {profile.m1.changes
+            ? "Follows program changes"
+            : "Program changes filtered"}{" "}
+          ·{" "}
+          {Object.entries(profile.m1.voices)
+            .map(([n, voice]) => `${n} ${voice.name}`)
+            .join(" · ")}
         </p>
       )}
       {triggers && (
@@ -153,6 +165,9 @@ export function DeviceSetupPanel({ setup }: { setup: DeviceSetup }) {
             </div>
           ))}
         </div>
+        {setup.m1?.map((library, i) => (
+          <M1BankPanel key={i} library={library} />
+        ))}
         {channels.map((ch, i) => {
           if (!ch.evidence.length) return null;
           const label = ch.drum

@@ -634,6 +634,11 @@ export class PlaybackEngine {
     when?: number,
     pattern = this.currentPatternIndex,
   ): void {
+    if (this.song?.korgM1) {
+      const current = this.isUsingArrangement() === (this.song.arrangeMode && this.song.arrangement.length > 0)
+        && (this.isUsingArrangement() || pattern === this.song.activePatternIndex);
+      this.synth.chaseBanks(this.song.korgM1, current ? targetTick * this.song.fileTickScale : 0, when);
+    }
     if (!this.locateChaseProvider || !this.song) return;
     let res: LocateChaseResult | null = null;
     try {
@@ -2780,13 +2785,14 @@ export class PlaybackEngine {
       const pan = config.pans[ch] ?? 64;
       for (let port = 0; port < 6; port++) {
         const lane = synthLane(ch, port);
-        if (!drumChannels.has(ch) &&
-            (!previous || overrides.has(ch) || previousOverrides.has(ch))) {
+        const profile = profiles.find(p => p.channel === ch && p.port === port);
+        if (!drumChannels.has(ch) && !profile?.m1 &&
+            (!previous || overrides.has(ch) || previousOverrides.has(ch) || changed.has(lane))) {
           this.synth.programChange(lane, config.programs[ch] ?? 0);
         }
         if (!previous || previous.volumes[ch] !== vol || previous.pans[ch] !== pan ||
             changed.has(lane)) {
-          const mix = profiles.find(p => p.channel === ch && p.port === port)?.mix;
+          const mix = profile?.mix;
           const original = this.song?.channelConfig;
           this.synth.setChannelMix(lane,
             mix && vol === original?.volumes[ch] ? mix.level : vol,
@@ -2870,7 +2876,7 @@ export class PlaybackEngine {
               !this.programOverrides.has(channel)
             )
               programs.add(event.program & 0x7f);
-            if (event.type === "note_on" && channels.has(channel))
+            if (event.type === "note_on" && this.synth.isDrumLane(synthLane(channel, port)))
               drums.add(this.synth.drumSample(synthLane(channel, port), event.note));
           }
         }

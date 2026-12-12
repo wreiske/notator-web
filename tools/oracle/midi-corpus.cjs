@@ -17,6 +17,7 @@ const assert = require("node:assert/strict");
 require("../../tests/register.cjs");
 const { wire } = require("./midi-reference.cjs");
 const { PlaybackEngine } = require("../../lib/playback/engine.ts");
+const { suggestOpeningMap } = require("../../lib/midi/opening-map.ts");
 const { TempoClock } = require("../../lib/playback/tempo-clock.ts");
 const {
   openSonDocument,
@@ -167,7 +168,7 @@ if (require.main === module) main().catch((e) => {
   process.exitCode = 1;
 });
 module.exports = { playback, openSonDocument };
-async function playback(doc, song, start, end, trace) {
+async function playback(doc, song, start, end, trace, configure) {
   let time = 0,
     late = 0,
     step = 0;
@@ -231,6 +232,7 @@ async function playback(doc, song, start, end, trace) {
           trace?.push({ time: ts ?? time, bytes: [b] });
         },
       });
+    configure?.(engine);
     immediate.length = 0;
     await engine.start();
     assert.equal(engine.getState(), "playing");
@@ -320,6 +322,16 @@ async function compare(jobs) {
             ? start + clocks.length * 8
             : Math.floor(clock.tick(clock.seconds(start) + meta.seconds)) + 1);
         const browser = await playback(doc, song, start, end);
+        if (song.korgM1) {
+          // Local bank interpretations must leave physical instruments'
+          // MIDI data and deadlines alone, including timed patch changes.
+          const profiles = suggestOpeningMap(song)?.map.profiles.filter(p => p.m1);
+          if (profiles?.length) {
+            const mapped = await playback(doc, song, start, end, null, engine =>
+              engine.applyChannelConfig(song.channelConfig, new Set([9]), new Set(), profiles));
+            assert.deepEqual(mapped, browser, "M1 profiles changed hardware output");
+          }
+        }
         assert.equal(browser.late, 0, "Past-due timestamp");
         assert.equal(browser.closed, stop != null, "Stop marker");
         assert.deepEqual(browser.transport, transport, "Start/Continue/Stop");

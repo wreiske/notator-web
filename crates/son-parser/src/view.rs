@@ -658,6 +658,7 @@ pub fn build_song_data(img: &SonImage) -> SongData {
     let tracks = patterns[active].tracks.clone();
     let total_ticks = patterns[active].total_ticks;
     let mut song = SongData {
+        korg_m1: None,
         tracks,
         patterns,
         active_pattern_index: active,
@@ -703,6 +704,7 @@ pub fn build_song_data(img: &SonImage) -> SongData {
         warnings,
     };
     song.tempo_map = crate::play::tempo_map(&song);
+    song.korg_m1 = crate::korg_m1::inspect(&song);
     song
 }
 

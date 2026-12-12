@@ -16,6 +16,8 @@ export interface DrumTrigger {
 }
 
 export interface PartProfile {
+  /** Local patch bank. The original MIDI channel and program bytes stay intact. */
+  m1?: import("./korg-m1").M1Player;
   name: string;
   mix?: {
     level: number;

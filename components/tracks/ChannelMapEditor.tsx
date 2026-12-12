@@ -14,6 +14,8 @@ import {
 import {
   autoMap,
   GM_KIT,
+  localVoice,
+  mappedChannels,
   routeChannels,
   setSound,
   songMap,
@@ -86,7 +88,7 @@ export function ChannelMapEditor({
         overrides.has(ch) ||
         suggestions[ch].hasProgramChange,
     );
-  const matches = overrides.size - manual.size;
+  const matches = mappedChannels(map).length - manual.size;
   const replacing = suggestions.filter(
     (s, ch) => s.hasProgramChange && overrides.has(ch),
   ).length;
@@ -108,8 +110,9 @@ export function ChannelMapEditor({
     setLoading(ch);
     setError("");
     const synth = (preview.current ??= new SynthFallback());
-    const kit = drums.has(ch);
-    const program = config.programs[ch];
+    const local = localVoice(map, ch);
+    const kit = local?.drum ?? drums.has(ch);
+    const program = local?.gm ?? config.programs[ch];
     const bass = program >= 32 && program <= 39;
     const notes = kit ? [36, 42, 38, 46] : bass ? [40, 47] : [60, 67];
     try {
@@ -268,8 +271,9 @@ export function ChannelMapEditor({
         </div>
         {channels.map((ch) => {
           const s = suggestions[ch];
-          const kit = drums.has(ch);
-          const pinned = overrides.has(ch);
+          const local = localVoice(map, ch);
+          const kit = local?.drum ?? drums.has(ch);
+          const pinned = !!local || overrides.has(ch);
           const src = ch + 1;
           const dest = config.channels[ch] + 1;
           const name =
@@ -281,11 +285,11 @@ export function ChannelMapEditor({
               : s.used
                 ? "Unnamed"
                 : "Unused");
-          const label = kit
+          const label = local?.name ?? (kit
             ? "Standard Kit"
-            : GM_INSTRUMENTS[config.programs[ch]];
+            : GM_INSTRUMENTS[config.programs[ch]]);
           const mutedHint = pinned && !manual.has(ch) && s.fromMuted;
-          const state = pinned
+          const state = local ? "M1 · " + local.name : pinned
             ? manual.has(ch)
               ? "Manual"
               : mutedHint
@@ -343,12 +347,12 @@ export function ChannelMapEditor({
                 </button>
                 {kit ? (
                   <span className="pl-1 font-bold text-notator-amber">
-                    Standard Kit
+                    {local?.name || "Standard Kit"}
                   </span>
                 ) : (
                   <SearchableSelect
                     options={instrumentOptions}
-                    value={config.programs[ch] + 1}
+                    value={(local?.gm ?? config.programs[ch]) + 1}
                     onChange={(v) => update(setSound(map, ch, v - 1, original))}
                     placeholder="Search instruments…"
                     ariaLabel={`Channel ${src} instrument`}

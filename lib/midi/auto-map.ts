@@ -310,6 +310,12 @@ export function suggestChannelMap(
     const result = { ...named, used, hasProgramChange };
     if (!used) return result;
 
+    // Bank-aware local playback follows the raw PC sequence on its own
+    // port. No channel remap or static program override is needed.
+    if (part.profile?.m1 && ports.has(part.profile.port)) {
+      return { ...result, conflict: false, program: part.program, drum: part.drum,
+        profile: part.profile, fromSetup: true, fromMuted: false };
+    }
     // A single pinned program cannot follow a changing patch sequence.
     if (part.programs.length > 1 && !part.drum) {
       return { ...result, program: null, drum: false, conflict: true };

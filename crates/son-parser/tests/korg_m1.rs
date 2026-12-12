@@ -1,0 +1,152 @@
+use son_parser::{
+    file_ops::new_song,
+    image::{track_slot, Event, TICK_ORIGIN as T},
+    korg_m1::{decode, Change},
+    sysex::pack_sysex_event,
+    view::build_song_data,
+};
+
+fn packet(f: u8, prefix: &[u8], bytes: &[u8]) -> Vec<u8> {
+    let mut result = vec![240, 66, 51, 25, f];
+    result.extend_from_slice(prefix);
+    for group in bytes.chunks(7) {
+        result.push(
+            group
+                .iter()
+                .enumerate()
+                .fold(0, |m, (i, b)| m | ((b >> 7) << i)),
+        );
+        result.extend(group.iter().map(|b| b & 127));
+    }
+    result.push(247);
+    result
+}
+
+fn patch() -> Vec<u8> {
+    let mut data = vec![0; 143];
+    data[..10].copy_from_slice(b"Bass\x00Two  ");
+    data[10..16].copy_from_slice(&[1, 0, 16, 255, 15, 1]);
+    data
+}
+fn combo() -> Vec<u8> {
+    let mut data = vec![0; 124];
+    data[..10].copy_from_slice(b"Scene No 1");
+    data[10] = 4;
+    for t in data[36..].chunks_exact_mut(11) {
+        t[10] = 16;
+    }
+    data[36..47].copy_from_slice(&[3, 90, 244, 234, 0x85, 93, 23, 127, 3, 1, 13]);
+    data
+}
+fn global() -> Vec<u8> {
+    let mut data = vec![0; 861];
+    data[0] = 255;
+    data[1] = 3;
+    data[21..28].copy_from_slice(&[4, 41, 3, 136, 99, 157, 0]);
+    data[28..35].copy_from_slice(&[3, 24, 5, 0, 0, 0, 0]);
+    data
+}
+
+#[test]
+fn both_bank_sizes_and_edit_buffers_decode_signed_high_bits() {
+    for (count, flags) in [(50, 2), (100, 0)] {
+        let data = decode(&packet(76, &[flags], &patch().repeat(count))).unwrap();
+        assert_eq!(data.global_channel, 3);
+        assert_eq!(data.programs.len(), count);
+        let p = &data.programs[count - 1];
+        assert_eq!(p.name, "Bass Two");
+        assert_eq!(
+            (p.mode, p.octave, p.second, p.second_octave),
+            (1, -1, Some(15), 1)
+        );
+        let data = decode(&packet(77, &[flags | 1], &combo().repeat(count))).unwrap();
+        assert!(data.card);
+        assert_eq!(data.combinations.len(), count);
+        let c = &data.combinations[count - 1];
+        assert_eq!(c.parts.len(), 1);
+        let t = &c.parts[0];
+        assert_eq!(
+            (
+                t.index,
+                t.channel,
+                t.transpose,
+                t.detune,
+                t.instrument_pan,
+                t.program_changes
+            ),
+            (0, 13, -12, -22, true, true)
+        );
+    }
+    assert!(decode(&packet(64, &[], &patch())).unwrap().buffer);
+    assert!(decode(&packet(73, &[], &combo())).unwrap().buffer);
+}
+
+#[test]
+fn full_memory_boundaries_and_drum_keys_are_validated() {
+    let mut raw = global();
+    raw.extend(combo().repeat(50));
+    raw.extend(patch().repeat(50));
+    raw.extend(vec![0; 1522 + 4 * 133]);
+    let bytes = packet(80, &[2, 5, 1], &raw);
+    let m = decode(&bytes).unwrap();
+    assert_eq!(m.combinations[49].name, "Scene No 1");
+    assert_eq!(m.programs[49].name, "Bass Two");
+    let g = m.global.unwrap();
+    assert_eq!((g.tune, g.transpose), (-1, 3));
+    assert_eq!(g.kits[0][0].key, 24);
+    let d = &g.kits[0][1];
+    assert_eq!((d.key, d.tune, d.level, d.decay), (41, -120, 99, -99));
+    assert!(decode(&packet(80, &[2, 4, 1], &raw)).is_err());
+    for n in [0, 1, 4, 6, 7, 11, 138, 672, bytes.len() - 1] {
+        assert!(decode(&bytes[..n]).is_err());
+    }
+    let mut corrupt = bytes;
+    corrupt[22] = 0x8a;
+    assert!(decode(&corrupt).is_err());
+    let mut kit = global();
+    kit[29] = 41;
+    assert!(decode(&packet(81, &[0], &kit)).is_err());
+    assert!(decode(&[240, 66, 51, 25, 35, 247]).is_err());
+    assert!(decode(&packet(76, &[0], &patch())).is_err());
+}
+
+#[test]
+fn setup_follows_the_active_arrangement_and_does_not_change_the_file() {
+    let mut image = new_song();
+    image.set_param_u8(0x324, 0);
+    for pattern in [1, 2] {
+        let slot = track_slot(pattern, 0);
+        image.create_track(slot);
+        let track = image.track_mut(slot).unwrap();
+        track.header[3] = 0;
+        track.events = vec![
+            pack_sysex_event(T + 24, &packet(77, &[2], &combo().repeat(50))).unwrap(),
+            pack_sysex_event(T + 28, &[240, 66, 51, 25, 78, 0, 16, 247]).unwrap(),
+            Event::new(12, 4, T + 96, 0, 3, 16),
+            Event::new(9, 60, T + 144, 88, 13, 16),
+        ];
+    }
+    let original = image.to_bytes();
+    let song = build_song_data(&image);
+    let m = song.korg_m1.unwrap();
+    assert!(m.warnings.is_empty());
+    assert_eq!(m.banks.len(), 2);
+    assert_eq!(m.timeline.len(), 3);
+    assert_eq!(m.timeline[0].file_tick, 24);
+    assert!(matches!(m.timeline[0].change, Change::Load { index: 0 }));
+    assert!(matches!(
+        m.timeline[1].change,
+        Change::Mode {
+            channel: 3,
+            mode: 0
+        }
+    ));
+    assert!(matches!(
+        m.timeline[2].change,
+        Change::Program {
+            channel: 3,
+            program: 4
+        }
+    ));
+    assert_eq!(image.to_bytes(), original);
+}

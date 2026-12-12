@@ -176,6 +176,7 @@ export interface ArrangementEntry {
 }
 
 export interface SongData {
+  korgM1?: import("../midi/korg-m1").M1Setup;
   /** Tracks of the active pattern */
   tracks: Track[];
   /** `patterns[n]` is pattern number n */

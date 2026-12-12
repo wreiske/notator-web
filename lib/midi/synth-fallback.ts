@@ -99,6 +99,7 @@ interface Voice {
   /** Original pitch for releases and aftertouch, sounding pitch for choke groups. */
   note: number;
   sounding?: number;
+  tuning?: number;
   group?: number;
   gate?: boolean;
   /** File slot, or undefined for live preview and keyboard input. */
@@ -223,11 +224,41 @@ export class SynthFallback {
     }
     for (const ch of changed) {
       const state = this.channelAt(ch, this.time(), true);
-      state.bendSemitones = this.profiles.get(ch)?.mix?.bend ?? 2;
+      const profile = this.profiles.get(ch);
+      if (profile?.m1) {
+        state.program = profile.m1.initial;
+        for (const sound of Object.values(profile.m1.voices)) {
+          if (!sound.drum) void this.loadPreset(sound.gm);
+        }
+      }
+      state.bendSemitones = profile?.mix?.bend ?? 2;
       state.bendCents = 0;
       this.pitchWheel(ch, state.wheel);
     }
     return changed;
+  }
+
+  /** Locate within a loaded bank even if TRUE Program is off for MIDI
+   * outputs. A new Start must not inherit the last voice from a prior pass. */
+  chaseBanks(setup: import("./korg-m1").M1Setup, fileTick: number, when?: number) {
+    for (const [lane, { m1, port, channel }] of this.profiles) {
+      if (!m1) continue;
+      let number = m1.initial;
+      if (m1.changes) {
+        for (const m of setup.timeline) {
+          if (m.fileTick >= fileTick) break;
+          const c = m.change;
+          if (m.port === port && c.kind === "program" && c.channel === channel &&
+              m1.voices[c.program]) number = c.program;
+        }
+      }
+      this.channelAt(lane, this.time(when), true).program = number;
+    }
+  }
+
+  isDrumLane(ch: number): boolean {
+    const bank = this.profiles.get(ch)?.m1;
+    return bank?.voices[bank.initial]?.drum ?? this.drumChannels.has(ch & 15);
   }
 
   drumSample(ch: number, note: number) {
@@ -256,9 +287,12 @@ export class SynthFallback {
 
   programChange(channel: number, program: number, when?: number): void {
     const ch = lane(channel);
-    if (this.drumChannels.has(ch & 15)) return;
-    this.channelAt(ch, this.time(when), true).program = program & 0x7f;
-    void this.loadPreset(program & 0x7f);
+    if (this.isDrumLane(ch)) return;
+    const bank = this.profiles.get(ch)?.m1;
+    const number = program & 0x7f;
+    if (bank && (!bank.changes || !bank.voices[number])) return;
+    this.channelAt(ch, this.time(when), true).program = number;
+    void this.loadPreset(bank?.voices[number]?.gm ?? number);
   }
 
   setDrumChannels(channels: Set<number>): void {
@@ -426,7 +460,7 @@ export class SynthFallback {
     state.bend = cents;
     for (const voice of this.voices[ch]) {
       if (voice.state !== "released") {
-        voice.source.detune?.setValueAtTime(cents, t);
+        voice.source.detune?.setValueAtTime(cents + (voice.tuning ?? 0), t);
       }
     }
   }
@@ -449,12 +483,16 @@ export class SynthFallback {
     this.initPort(ch >> 4);
     const t = this.time(when);
     const channelState = this.channelAt(ch, t);
-    const drum = this.drumChannels.has(ch & 15);
-    const mix = this.profiles.get(ch)?.mix;
+    const drum = this.isDrumLane(ch);
+    const profile = this.profiles.get(ch);
+    const mix = profile?.mix;
+    const bank = profile?.m1;
+    const sound = bank?.voices[channelState.program] ?? (bank && bank.voices[bank.initial]);
     if (mix && (key < mix.low || key > mix.high)) return;
+    if (bank && (velocity < bank.minVelocity || velocity > bank.maxVelocity)) return;
     const pad = drum ? this.pads.get(ch)?.get(key) : undefined;
-    if (pad?.receive === false || pad?.level === 0) return;
-    const nn = drum ? (pad?.gm ?? key) : key + (mix?.shift ?? 0);
+    if (pad?.receive === false || pad?.level === 0 || (bank && drum && !pad)) return;
+    const nn = drum ? (pad?.gm ?? key) : key + (mix?.shift ?? 0) + (sound?.shift ?? 0);
     if (nn < 0 || nn > 127) return;
     const group = pad?.group;
     const closeHat = drum && group === undefined && (nn === 42 || nn === 44);
@@ -467,7 +505,7 @@ export class SynthFallback {
           this.releaseVoice(voice, t);
       }
     }
-    const id = drum ? drumKey(nn) : channelState.program;
+    const id = drum ? drumKey(nn) : (sound?.gm ?? channelState.program);
     const preset = this.presets.get(id);
     let target: AudioNode = this.channelGains[ch];
     if (pad?.pan && pad.pan !== 64 && ctx.createStereoPanner) {
@@ -508,9 +546,10 @@ export class SynthFallback {
           state: "held",
         }
       : this.localVoice(ctx, target, nn, volume, drum, t);
-    if (!drum && channelState.bend !== 0) {
-      voice.source.detune?.setValueAtTime(channelState.bend, t);
-    }
+    const tuning = bank ? bank.cents + Math.round(100 * (pad?.pitch ?? 0)) : 0;
+    const bend = drum ? 0 : channelState.bend;
+    voice.tuning = tuning;
+    if (tuning || bend) voice.source.detune?.setValueAtTime(tuning + bend, t);
 
     // Preserve repeated key presses independently. An old note-off must never
     // cut off a newer strike, including under the sustain pedal.
@@ -561,7 +600,7 @@ export class SynthFallback {
     const ch = lane(channel);
     // Drum machines often send a release just one tick after the strike.
     // Play the bounded sample once. Stop, mute and panic still cut the tail.
-    const drum = this.drumChannels.has(ch & 15);
+    const drum = this.isDrumLane(ch);
     const t = this.time(when);
     for (const voice of this.voices[ch]) {
       if (

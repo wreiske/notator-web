@@ -82,6 +82,20 @@ export function setSound(
   return { ...map, config: { ...map.config, programs }, drums, overrides, manual, profiles };
 }
 
+/** Applied source channels, including local bank translations which do
+ * not replace the MIDI bytes sent to external equipment. */
+export function mappedChannels(map: ChannelMap): number[] {
+  const matched = new Set(map.overrides);
+  if (map.useProfiles) for (const p of map.profiles) if (p.m1) matched.add(p.channel);
+  return [...matched].sort((a,b) => a-b);
+}
+
+export function localVoice(map: ChannelMap, ch:number, port?:number) {
+  const profile = map.useProfiles ? map.profiles.find(p => p.channel === ch &&
+    (port === undefined || p.port === port) && p.m1) : undefined;
+  return profile?.m1?.voices[profile.m1.initial];
+}
+
 export function autoMap(
   map: ChannelMap,
   suggestions: ChannelSuggestion[],
@@ -91,7 +105,8 @@ export function autoMap(
   for (const [ch, s] of suggestions.entries()) {
     if (map.manual.has(ch)) continue;
     if (s.drum || s.program !== null) {
-      draft = setSound(draft, ch, s.drum ? "kit" : s.program!, original, false);
+      const sound = s.profile?.m1 ? "original" : s.drum ? "kit" : s.program!;
+      draft = setSound(draft, ch, sound, original, false);
       if (s.profile) draft.profiles.push(s.profile);
     }
   }

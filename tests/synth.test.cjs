@@ -301,3 +301,38 @@ test("internal hardware profiles preserve source keys while applying split, tran
   assert.equal(synth.channelAt(0,1).bendSemitones,2);
   assert.equal(synth.drumSample(9,10),10);
 });
+
+test("M1 dynamic patch changes, pitch and drum regions are isolated to the selected port", async t => {
+  const {synth,sources} = fixture(t);
+  await synth.init();
+  await synth.preloadForSong([0,1],[36]);
+  const m1={initial:12,changes:true,cents:5,minVelocity:20,maxVelocity:98,
+    voices:{12:{drum:false,gm:0,shift:0},46:{drum:false,gm:1,shift:12}}};
+  synth.setProfiles([
+    {port:0,channel:1,m1},
+    {port:0,channel:2,m1:{...m1,voices:{12:{drum:true,gm:0,shift:0}}},triggers:[{gm:36,pitch:-.5,note:40}]},
+  ]);
+  synth.noteOn(1,60,10);
+  synth.noteOn(1,60,100);
+  synth.noteOn(2,42,70);
+  assert.equal(sources.length,0);
+  synth.programChange(1,46,1.05);
+  synth.noteOn(1,60,70,1.02);
+  synth.noteOn(1,60,70,1.06);
+  assert.deepEqual([...synth.voices[1]].map(v=>v.sounding),[60,72]);
+  synth.noteOn(2,40,76,1.06);
+  assert.equal([...synth.voices[2]][0].sounding,36);
+  assert.equal(synth.isDrumLane(18),false);
+  const timeline=[{fileTick:123,port:0,change:{kind:"program",channel:1,program:46}}];
+  synth.chaseBanks({timeline},123,1.10);
+  assert.equal(synth.channelAt(1,1.10).program,12);
+  synth.chaseBanks({timeline},124,1.12);
+  assert.equal(synth.channelAt(1,1.12).program,46);
+  synth.chaseBanks({timeline},0,1.14);
+  assert.equal(synth.channelAt(1,1.14).program,12);
+  assert.deepEqual(sources[2].detune.events.at(-1),["set",-45,1.06]);
+  synth.pitchWheel(2,4096,1.07);
+  assert.deepEqual(sources[2].detune.events.at(-1),["set",55,1.07]);
+  synth.noteOff(2,40,1.09);
+  assert.ok(sources[2].stopTime>1.3);
+});

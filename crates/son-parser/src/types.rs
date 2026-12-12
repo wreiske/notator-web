@@ -33,6 +33,9 @@ impl TempoChange {
 #[cfg_attr(feature = "wasm", derive(Serialize))]
 #[cfg_attr(feature = "wasm", serde(rename_all = "camelCase"))]
 pub struct SongData {
+    /// Korg M1 bank contents and the scheduled messages that select them.
+    #[cfg_attr(feature = "wasm", serde(skip_serializing_if = "Option::is_none"))]
+    pub korg_m1: Option<crate::korg_m1::Setup>,
     /// Tracks of the active pattern.
     pub tracks: Vec<Track>,
     /// Patterns 0..=highest used; `patterns[n]` is pattern number n.

@@ -3,6 +3,7 @@ import { suggestChannelMap, type ChannelSuggestion } from "./auto-map";
 import {
   autoMap,
   GM_KIT,
+  mappedChannels,
   setSound,
   songMap,
   type ChannelMap,
@@ -24,6 +25,7 @@ export function suggestOpeningMap(song: SongData): OpeningMap | null {
   const candidates = suggestions.map((s, ch) => {
     const current = original.programs[ch];
     const part = setup.channels[ch];
+    if (s.used && !s.conflict && s.profile?.m1) return s;
     const differs = s.drum
       ? ch !== GM_KIT
       : s.program !== null && (ch === GM_KIT || s.program !== current);
@@ -47,7 +49,7 @@ export function suggestOpeningMap(song: SongData): OpeningMap | null {
 
     // Keep the original channel occupancy so routing never borrows an
     // active part or one carrying explicit program changes.
-    return { ...s, program: null, drum: false };
+    return { ...s, program: null, drum: false, profile: undefined };
   });
   let map = autoMap(songMap(original), candidates, original);
   // External GM gear always treats channel 10 as drums. Only offer a
@@ -55,7 +57,7 @@ export function suggestOpeningMap(song: SongData): OpeningMap | null {
   if (!map.drums.has(GM_KIT) && map.config.channels[GM_KIT] === GM_KIT) {
     map = setSound(map, GM_KIT, "original", original);
   }
-  if (!map.overrides.size) return null;
+  if (!mappedChannels(map).length) return null;
   return { map, setup, suggestions };
 }
 
