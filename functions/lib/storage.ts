@@ -44,7 +44,7 @@ export async function readUpload(request: Request): Promise<FormData | Response>
   }
   const form = await readBody(request, MAX_SIZE + 2 * MAX_METADATA, (body) => body.formData());
   if (form instanceof Response) return form;
-  for (const key of ["file", "fileId", "metadata", "folder"]) {
+  for (const key of ["file", "fileId", "metadata", "folder", "revision", "restore"]) {
     if (form.getAll(key).length > 1) return errorResponse(`Duplicate ${key} field`);
   }
   return form;
@@ -108,6 +108,18 @@ const USAGE = `
     SELECT file_size FROM storage_pending WHERE user_id = ? AND expires_at > unixepoch()
   )`;
 
+// At capacity a file can still replace the oldest rolling snapshot. Credit
+// only a key the next edit is guaranteed to prune and no other row uses.
+// Simultaneous saves reserve their full sizes. Only one can advance a given
+// revision, and restoring the candidate in between also advances it.
+const ROTATION_CREDIT = `COALESCE((
+  SELECT h.file_size FROM file_revisions h JOIN user_files f ON f.id = h.file_id
+  WHERE f.id = ? AND f.user_id = ? AND f.revision = ?
+    AND h.revision > 1 AND h.revision = f.revision - 9
+    AND (SELECT COUNT(*) FROM storage_references r
+      WHERE r.user_id = f.user_id AND r.r2_key = h.r2_key) = 1
+), 0)`;
+
 export async function getStorage(env: Env, userId: string) {
   const [usedBytes, limitBytes] = await Promise.all([
     env.DB.prepare(USAGE).bind(userId, userId).first<number>("usedBytes"),
@@ -155,6 +167,7 @@ export async function uploadSon(
   file: File | string | null,
   key: string,
   create: (source: StorageSource) => D1PreparedStatement,
+  replacing?: { fileId: string; revision: number },
 ): Promise<Response | null> {
   if (!file || typeof file === "string" || !validName(file.name)) {
     return errorResponse("A .SON file is required");
@@ -167,9 +180,11 @@ export async function uploadSon(
   const limit = await storageLimit(env, userId);
   const reservation = await env.DB.prepare(`
     INSERT INTO storage_pending (r2_key, user_id, file_size, expires_at)
-    SELECT ?, ?, ?, unixepoch() + 900 WHERE (${USAGE}) + ? <= ?
+    SELECT ?, ?, ?, unixepoch() + 900 WHERE (${USAGE}) + ? <= ? + ${replacing ? ROTATION_CREDIT : "0"}
     RETURNING r2_key
-  `).bind(key, userId, file.size, userId, userId, file.size, limit).first();
+  `).bind(key, userId, file.size, userId, userId, file.size, limit,
+    ...(replacing ? [replacing.fileId, userId, replacing.revision] : []),
+  ).first();
   if (!reservation) {
     return jsonResponse({
       error: "Storage limit reached. Free up space or upgrade your storage.",
@@ -191,7 +206,7 @@ export async function uploadSon(
         AND EXISTS (SELECT 1 FROM storage_references WHERE user_id = ? AND r2_key = ?)
       `).bind(key, userId, key),
     ]);
-    if (insert.meta.changes === 1) return null;
+    if (insert.meta.changes > 0) return null;
     error = errorResponse("Upload expired or the source song changed. Please retry.", 409);
   } catch {
     error = errorResponse("Could not save the song. Please retry.", 503);

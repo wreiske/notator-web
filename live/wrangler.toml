@@ -1,0 +1,23 @@
+name = "notator-live"
+main = "index.ts"
+compatibility_date = "2026-11-30"
+workers_dev = false
+preview_urls = false
+
+[[d1_databases]]
+binding = "DB"
+database_name = "notator-db"
+database_id = "e9903f22-bd89-4832-b27b-7260ed4089f8"
+
+[[durable_objects.bindings]]
+name = "LIVE"
+class_name = "SongRoom"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["SongRoom"]
+
+[[send_email]]
+name = "EMAIL"
+
+allowed_sender_addresses = ["welcome@notator.online"]

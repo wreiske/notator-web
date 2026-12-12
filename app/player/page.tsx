@@ -96,7 +96,9 @@ import { PublishModal } from "@/components/songs/PublishModal";
 import { getInstrumentName } from "@/lib/midi/gm-instruments";
 import { GM_KIT, type ChannelMap } from "@/lib/midi/channel-map";
 import { ChannelMapEditor } from "@/components/tracks/ChannelMapEditor";
-import { downloadPublicSong, downloadUserFile, downloadSharedFile } from "@/lib/auth/api";
+import { downloadPublicSong, downloadUserFile, downloadSharedFile, getToken, uploadFile } from "@/lib/auth/api";
+import { CloudSession, type DriveRole } from "@/lib/cloud/session";
+import { CloudBar, SaveCopy } from "@/components/cloud/CloudBar";
 import { useMidi } from "@/lib/midi/use-midi";
 import { getMidiManager } from "@/lib/midi/midi-manager";
 import { MidiSettingsPanel } from "@/components/midi/MidiSettingsPanel";
@@ -211,7 +213,7 @@ const LiveMixer = followPlayback(MidiMixerDialog, "currentTick", "pattern");
 
 function PlayerContent() {
   const [display] = useState(() => new PlaybackDisplay());
-  const { isAuthenticated } = useAuth();
+  const { isAuthenticated, isLoading: checkingLogin, user } = useAuth();
   const searchParams = useSearchParams();
 
   // The open .SON file. `song` is a view of it, rebuilt after every edit.
@@ -237,6 +239,8 @@ function PlayerContent() {
   const [showLogin, setShowLogin] = useState<false | "login" | "share">(false);
   const [showPublish, setShowPublish] = useState(false);
   const [sourceFileId,setSourceFileId]=useState<string>();
+  const [cloud, setCloud] = useState<CloudSession | null>(null);
+  const cloudRef = useRef<CloudSession | null>(null);
   const [communitySource,setCommunitySource]=useState(false);
   const [channelMapDialog, setChannelMapDialog] = useState<"manual" | "auto" | null>(null);
   const [channelMap, setChannelMap] = useState<ChannelMap | null>(null);
@@ -355,6 +359,17 @@ function PlayerContent() {
   const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const heldQwertyNotesRef = useRef<Map<string, number>>(new Map());
 
+  // Editors can hold unsaved drafts. Never rebind them to a newer document.
+  const editing = !!(loadingFile || recordingActive || recordArmed || punchActive ||
+    stepInputActive || editingTrackIndex !== null || contextMenu || eventList ||
+    arrangeEntries || showSongSettings || showScoreEditor || showNotepad ||
+    showFittime || processDialog || mapsDialog || copyDialog || tempoSyncDialog ||
+    rmgHyperDialog || showSysexEditor || scoreLayoutDialog || midiOptionsDialog ||
+    grooveDesignDialog || showMidiMixer || promptRequest || showPublish || channelMapDialog);
+  useEffect(() => {
+    cloud?.block(editing);
+  }, [cloud, editing]);
+
   useEffect(() => {
     songRef.current = song;
   }, [song]);
@@ -387,6 +402,15 @@ function PlayerContent() {
     );
   }, []);
 
+  const captureEdit = useCallback(() => {
+    const doc = docRef.current;
+    if (!doc) return;
+    const bytes = doc.toBytes().slice().buffer;
+    setSongBuffer(bytes);
+    setDirty(true);
+    cloudRef.current?.edit(bytes);
+  }, []);
+
   // Re-read the document after an edit and hand the result to the UI and engine.
   const refreshFromDocument = useCallback(
     (patternIndex: number, keepDirty: boolean = true) => {
@@ -410,13 +434,12 @@ function PlayerContent() {
       transportRef.current = next.transport;
       setSong(next);
       syncDocMeta(doc);
-      setSongBuffer(doc.toBytes().slice().buffer);
-
       setTempo(next.tempo);
       engineRef.current?.refreshSong(next);
-      if (keepDirty) {setDirty(true);setSourceFileId(undefined);}
+      if (keepDirty) captureEdit();
+      else setSongBuffer(doc.toBytes().slice().buffer);
     },
-    [syncDocMeta],
+    [syncDocMeta, captureEdit],
   );
 
   // Initialize playback engine
@@ -494,6 +517,7 @@ function PlayerContent() {
     engineRef.current = engine;
     return () => {
       engine.setCallbacks({});
+      cloudRef.current?.dispose();
       engine.destroy();
       display.dispose();
       engineRef.current = null;
@@ -638,7 +662,13 @@ function PlayerContent() {
       setCountInBeatsRemaining(0);
 
       if (engineRef.current) {
-        engineRef.current.loadSong(data, doc);
+        // A collaborator can replace the Rust document while playback continues.
+        // Resolve the current instance at each row instead of retaining a closed one.
+        engineRef.current.loadSong(data, {
+          rowTracks: row => docRef.current?.rowTracks(row) ?? [],
+          patternTracks: pattern => docRef.current?.patternTracks(pattern) ?? [],
+          patternTempoMap: pattern => docRef.current?.patternTempoMap(pattern) ?? [],
+        });
         engineRef.current.setTempo(data.tempo);
         engineRef.current.setLoop(fileLoop);
         engineRef.current.setClickEnabled(!!t?.playClick);
@@ -656,25 +686,109 @@ function PlayerContent() {
     [syncDocMeta, showNotice],
   );
 
+  const attachDrive = useCallback((source?: {
+    id: string; filename: string; revision: number; role: DriveRole; token: string;
+  }) => {
+    cloudRef.current?.dispose();
+    const file = source ? new CloudSession(
+      source.id, source.filename, source.revision, source.role, source.token, {
+        onSaved: () => setDirty(false),
+        onRevoked: () => {
+          setSourceFileId(undefined);
+          setShowPublish(false);
+          engineRef.current?.pause();
+        },
+        async apply(buffer, stillCurrent) {
+          const doc = await openSonDocument(buffer);
+          const old = docRef.current;
+          const engine = engineRef.current;
+          if (!stillCurrent() || !old || !engine) {
+            doc.close();
+            return false;
+          }
+          try {
+            const data = doc.songData();
+            if (!data.patterns.length) throw Error("This revision has no playable patterns.");
+            docRef.current = doc;
+            refreshFromDocument(activePatternRef.current, false);
+            const t = data.transport;
+            setTrackClipboard(false);
+            setLeftLocator(t.leftLocator);
+            setRightLocator(t.rightLocator);
+            setCycleEnabled(t.cycle);
+            setClickEnabled(t.playClick);
+            setAutodropEnabled(t.autodrop);
+            setCountInBars(Math.round(t.countInTicks / (data.ticksPerMeasure || 768)));
+            engine.setLocators(t.leftLocator, t.rightLocator);
+            engine.setCycle(t.cycle);
+            engine.setClickEnabled(t.playClick);
+            engine.setAutodropEnabled(t.autodrop);
+            engine.setCountInTicks(t.countInTicks);
+            engine.setArrangeMode(data.arrangeMode ?? !!data.arrangement.length);
+          } catch (err) {
+            docRef.current = old;
+            doc.close();
+            throw err;
+          }
+          old.close();
+          setDirty(false);
+          showNotice("Loaded the latest saved revision.");
+          return true;
+        },
+      },
+    ) : null;
+    cloudRef.current = file;
+    setCloud(file);
+    setSourceFileId(source?.role === "owner" ? source.id : undefined);
+  }, [refreshFromDocument, showNotice]);
+
+  const saveCopy = useCallback(async (filename: string) => {
+    const token = getToken();
+    const doc = docRef.current;
+    if (!doc || !token) throw Error("Sign in to save this song.");
+    const bytes = doc.toBytes().slice();
+    const {file} = await uploadFile(new File([bytes.buffer],filename));
+    if (getToken() !== token || docRef.current !== doc || !engineRef.current) return;
+    attachDrive({ id:file.id, filename:file.filename, role:"owner", revision:1, token });
+    engineRef.current.setAllowSongSysEx(false);
+    setCommunitySource(true);
+    setSongName(file.filename.replace(/\.son$/i,""));
+    setSongFileName(file.filename);
+    window.history.replaceState(null,"","/player?file="+encodeURIComponent(file.id));
+    const current = doc.toBytes();
+    if (current.length !== bytes.length || current.some((n,i) => n !== bytes[i])) captureEdit();
+    else setDirty(false);
+    showNotice("Saved to My Files. Future edits save automatically.");
+  },[attachDrive,captureEdit,showNotice]);
+
   // Only the latest request may replace the current document. A slower
   // download must never reopen a song after Close or another selection.
   const openSong = useCallback(
-    async (read?: () => Promise<{ buffer: ArrayBuffer; filename: string }>, source?: {fileId?:string; shared?:boolean}) => {
+    async (read?: () => Promise<{ buffer: ArrayBuffer; filename: string; revision?: number; role?: DriveRole }>, source?: {fileId?:string; shared?:boolean}) => {
       const id = ++loadId.current;
+      const token = source?.fileId ? getToken() : null;
       setError(null);
       setLoadingFile(true);
       try {
         const file = await read?.();
         if (id !== loadId.current || !engineRef.current) return;
+        if (source?.fileId && (!token || !file?.role || !file.revision)) throw Error("Could not verify this file’s revision. Reload to try again.");
         const doc = file ? await openSonDocument(file.buffer) : await newSonDocument();
         if (id !== loadId.current || !engineRef.current) {
           doc.close();
           return;
         }
+        if (token && getToken() !== token) {
+          doc.close();
+          throw Error("The signed-in account changed. Reopen the song.");
+        }
+        const shared = !!(source?.shared || source?.fileId);
+        engineRef.current.setAllowSongSysEx(!shared);
         mountDocument(doc, file?.filename ?? "UNTITLED.SON", file?.buffer);
-        setSourceFileId(source?.fileId);
-        setCommunitySource(!!source?.shared);
-        engineRef.current.setAllowSongSysEx(!source?.shared);
+        if (cloudRef.current && !source?.fileId) window.history.replaceState(null, "", "/player");
+        attachDrive(source?.fileId && file?.role && file.revision && token ?
+          {id:source.fileId, filename:file.filename, revision:file.revision, role:file.role, token} : undefined);
+        setCommunitySource(shared);
         setShowPublish(false);
         if (!file) showNotice("Created new Notator SL 3.21 song");
       } catch (err) {
@@ -685,7 +799,7 @@ function PlayerContent() {
         if (id === loadId.current) setLoadingFile(false);
       }
     },
-    [mountDocument, showNotice],
+    [mountDocument, showNotice, attachDrive],
   );
 
   const handleFileLoad = useCallback(
@@ -708,6 +822,7 @@ function PlayerContent() {
   useEffect(() => {
     const query = searchParams.toString();
     if (openedQuery.current === query) return;
+    if (!song && searchParams.has("file") && (checkingLogin || !isAuthenticated)) return;
     openedQuery.current = query;
     const fileId = searchParams.get("file");
     const songId = searchParams.get("song");
@@ -724,7 +839,7 @@ function PlayerContent() {
     } else if (shared) {
       void openSong(()=>downloadSharedFile(shared),{shared:true});
     }
-  }, [searchParams, song, openSong, handleDemoLoad]);
+  }, [searchParams, song, openSong, handleDemoLoad, checkingLogin, isAuthenticated]);
 
   const handleLoadFileClick = useCallback(() => {
     if (window.electronAPI?.isElectron) {
@@ -821,25 +936,38 @@ function PlayerContent() {
   // ─── Transport & Mode Controls ──────────────────────────────────────
 
   const handleStart = useCallback(() => {
-    engineRef.current?.start();
+    const file = cloudRef.current;
+    const player = engineRef.current;
+    void player?.start().then(() => {
+      if (file === cloudRef.current && player.getState() === "playing") file?.transport("play");
+    });
   }, []);
   const handleCont = useCallback(() => {
-    engineRef.current?.cont();
+    const file = cloudRef.current;
+    const player = engineRef.current;
+    void player?.cont().then(() => {
+      if (file === cloudRef.current) file?.transport(player.getState() === "playing" ? "play" : "pause");
+    });
   }, []);
   const handleStop = useCallback(() => {
     engineRef.current?.stop(false);
+    cloudRef.current?.transport("stop");
   }, []);
   const handleSeekPattern = useCallback((patTick: number) => {
     engineRef.current?.seekPatternTick(patTick);
+    cloudRef.current?.transport("seek");
   }, []);
   const handleSeekSong = useCallback((absTick: number) => {
     engineRef.current?.seekSongTick(absTick);
+    cloudRef.current?.transport("seek");
   }, []);
   const handleStepBars = useCallback((delta: number) => {
     engineRef.current?.stepBars(delta);
+    cloudRef.current?.transport("seek");
   }, []);
   const handleStepBeats = useCallback((delta: number) => {
     engineRef.current?.stepBeats(delta);
+    cloudRef.current?.transport("seek");
   }, []);
 
   const handleTempoChange = useCallback((bpm: number) => {
@@ -847,20 +975,20 @@ function PlayerContent() {
     setTempo(clamped);
     if (docRef.current) {
       docRef.current.setTempo(clamped);
-      setDirty(true);
+      captureEdit();
     }
     engineRef.current?.setTempo(clamped);
-  }, []);
+  }, [captureEdit]);
 
   const handleToggleArrangeMode = useCallback(() => {
     const next = !arrangeMode;
     setArrangeMode(next);
     if (docRef.current) {
       docRef.current.setArrangeMode(next);
-      setDirty(true);
+      captureEdit();
     }
     engineRef.current?.setArrangeMode(next);
-  }, [arrangeMode]);
+  }, [arrangeMode, captureEdit]);
 
   const handleToggleLoop = useCallback(() => {
     const next = !loopEnabled;
@@ -877,9 +1005,9 @@ function PlayerContent() {
       doc.setTransport(transport);
       transportRef.current = transport;
       setSong(prev => prev ? { ...prev, transport } : prev);
-      setDirty(true);
+      captureEdit();
     },
-    [],
+    [captureEdit],
   );
 
   const handleToggleCycle = useCallback(() => {
@@ -1034,6 +1162,7 @@ function PlayerContent() {
   const handleSendRawMidi = useCallback(
     (bytes: number[]): boolean => {
       if (bytes.length === 0) return false;
+      if ((cloudRef.current || communitySource) && bytes[0] === 0xf0) return false;
       const engine = engineRef.current;
       if (midi.sendRaw(engine?.routeMidiBytes(bytes) ?? bytes)) return true;
       // The built-in synth keeps the original source channels for mixing.
@@ -1065,7 +1194,7 @@ function PlayerContent() {
       }
       return false;
     },
-    [midi],
+    [midi, communitySource],
   );
 
   // Save .SON
@@ -1076,8 +1205,8 @@ function PlayerContent() {
     const base = (songFileName || songName || "SONG").replace(/\.son$/i, "");
     triggerDownload(bytes, `${base}.SON`);
     setSongBuffer(bytes.slice().buffer);
-    setDirty(false);
-    showNotice(`Saved ${base}.SON`);
+    if (!cloudRef.current) setDirty(false);
+    showNotice(`Downloaded ${base}.SON`);
   }, [songFileName, songName, showNotice]);
 
   // Export MIDI
@@ -1181,17 +1310,17 @@ function PlayerContent() {
         ) {
           handleDrop();
         } else {
-          engine.cont();
+          handleCont();
         }
       } else if (e.key === "0" || e.code === "Numpad0") {
         e.preventDefault();
-        engine.start();
+        handleStart();
       } else if (e.key === "." || e.code === "NumpadDecimal") {
         e.preventDefault();
-        engine.cont();
+        handleCont();
       } else if (e.key === "Enter" || e.code === "NumpadEnter") {
         e.preventDefault();
-        engine.stop(false);
+        handleStop();
       } else if (e.key === "*" || e.code === "NumpadMultiply") {
         e.preventDefault();
         handleToggleRecord();
@@ -1200,10 +1329,10 @@ function PlayerContent() {
         handleTogglePunch();
       } else if (e.key === "[") {
         e.preventDefault();
-        engine.stepBars(-1);
+        handleStepBars(-1);
       } else if (e.key === "]") {
         e.preventDefault();
-        engine.stepBars(1);
+        handleStepBars(1);
       }
     };
 
@@ -1251,6 +1380,7 @@ function PlayerContent() {
     punchActive,
     stepInputActive,
     handleSaveSon,
+    handleCont, handleStart, handleStop, handleStepBars,
     handleUndoTrack,
     handleDrop,
     handleToggleRecord,
@@ -1295,13 +1425,13 @@ function PlayerContent() {
       ) {
         switch (msg.note) {
           case 0:
-            engine.stop(false);
+            handleStop();
             return;
           case 1:
-            void engine.start();
+            handleStart();
             return;
           case 2:
-            void engine.cont();
+            handleCont();
             return;
           case 3:
             handleToggleRecord();
@@ -1310,10 +1440,10 @@ function PlayerContent() {
             handleToggleCycle();
             return;
           case 5:
-            engine.stepBars(-1);
+            handleStepBars(-1);
             return;
           case 6:
-            engine.stepBars(1);
+            handleStepBars(1);
             return;
         }
       }
@@ -1376,7 +1506,7 @@ function PlayerContent() {
     return () => {
       manager.off("midiMessage", handleMidiIn);
     };
-  }, [refreshFromDocument, handleToggleRecord, handleToggleCycle]);
+  }, [refreshFromDocument, handleToggleRecord, handleToggleCycle, handleCont, handleStart, handleStop, handleStepBars]);
 
   // ─── Pattern & Arrangement Actions ──────────────────────────────────
 
@@ -1387,12 +1517,12 @@ function PlayerContent() {
       if (!pattern) return;
       if (engineRef.current?.getArrangeMode()) {
         docRef.current?.setArrangeMode(false);
-        setDirty(true);
+        captureEdit();
       }
       engineRef.current?.setCurrentPattern(patternIndex);
       setSelectedTrackIndex(0);
     },
-    [song],
+    [song, captureEdit],
   );
 
   const handleArrangementJump = useCallback((arrangementIndex: number) => {
@@ -1401,11 +1531,12 @@ function PlayerContent() {
     if (!engine.getArrangeMode()) {
       setArrangeMode(true);
       docRef.current?.setArrangeMode(true);
-      setDirty(true);
+      captureEdit();
       engine.setArrangeMode(true);
     }
     engine.jumpToArrangementEntry(arrangementIndex);
-  }, []);
+    cloudRef.current?.transport("seek");
+  }, [captureEdit]);
 
   const findRawEntryIndex = useCallback(
     (rowIndex: number): number => {
@@ -2247,6 +2378,9 @@ function PlayerContent() {
   const openArrangeCopy = useCallback(() => setCopyDialog("arr2pat"), []);
   const closeSong = useCallback(() => {
     loadId.current++;
+    attachDrive();
+    setCommunitySource(false);
+    setShowPublish(false);
     setLoadingFile(false);
     if (window.location.search) {
       window.history.replaceState(null, "", window.location.pathname);
@@ -2268,7 +2402,14 @@ function PlayerContent() {
     setDirty(false);
     setError(null);
     setStatusNotice(null);
-  }, []);
+  }, [attachDrive]);
+
+  useEffect(() => {
+    if (cloud && !checkingLogin && cloud.token !== getToken()) {
+      // Do not retain a signed-out user's private drive in a new session.
+      closeSong();
+    }
+  }, [checkingLogin, cloud, user, closeSong]);
   const confirmReplace = useCallback((action: () => void) => {
     if (!dirty && !recordingActive) return action();
     setPromptRequest({
@@ -2288,7 +2429,21 @@ function PlayerContent() {
       event.returnValue = true;
     };
     window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
+    // Next.js navigates between pages without firing beforeunload.
+    const warnLink = (event: MouseEvent) => {
+      const link = event.target instanceof Element ? event.target.closest("a[href]") : null;
+      if (!link || link.hasAttribute("download") || link.getAttribute("target") === "_blank" ||
+          event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      if (!window.confirm("Leave this song and discard unsaved changes?")) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    };
+    document.addEventListener("click", warnLink, true);
+    return () => {
+      window.removeEventListener("beforeunload", warn);
+      document.removeEventListener("click", warnLink, true);
+    };
   }, [dirty, recordingActive]);
 
   // Keep source channels intact for track editing. The same applied kit
@@ -2466,6 +2621,14 @@ function PlayerContent() {
             </button>
           </div>
           <FileDropZone onFileLoad={handleFileLoad} onError={setError} />
+          {searchParams.has("file") && !checkingLogin && !isAuthenticated && (
+            <div className="my-4 rounded border border-notator-border bg-notator-panel p-4 text-sm">
+              <button className="font-semibold text-notator-green" onClick={()=>setShowLogin("login")}>
+                Sign in to open this private song →
+              </button>
+              <LoginModal isOpen={!!showLogin} onClose={()=>setShowLogin(false)} />
+            </div>
+          )}
           {error && (
             <div role="alert" className="mt-4 rounded border border-notator-red/40 bg-notator-red/10 p-3 text-sm text-notator-red">
               {error}
@@ -2703,6 +2866,16 @@ function PlayerContent() {
         onTrackFunction={(kind) => runTrackFunction(kind)}
       />
 
+      {cloud ? (
+        <CloudBar key={cloud.id} file={cloud} engine={engineRef} song={song} busy={editing}
+          onCopy={saveCopy} download={handleSaveSon} />
+      ) : isAuthenticated && (
+        <div className="flex items-center gap-3 border-b border-notator-border bg-notator-panel px-2.5 py-1 font-sans text-[11px]">
+          <SaveCopy name={songFileName} onCopy={saveCopy} />
+          <span className="text-notator-text-muted">Save a private copy to enable autosave and revision history.</span>
+        </div>
+      )}
+
       {/* Mobile / Tablet panel tabs (< lg) using shared accessible SegmentedControl */}
       <div className="lg:hidden">
         <SegmentedControl
@@ -2793,14 +2966,16 @@ function PlayerContent() {
               >
                 {showTimeline ? "▾ Dock" : "▸ Dock"}
               </button>
-              <button
+              {(!cloud || sourceFileId) && <button
                   type="button"
                   onClick={() => isAuthenticated ? setShowPublish(true) : setShowLogin("share")}
+                  disabled={!!cloud && dirty}
+                  title={cloud && dirty ? "Wait for your changes to save before sharing." : "Share this song"}
                   className="notator-btn shrink-0 whitespace-nowrap rounded border-notator-green/50 px-2 py-0.5 text-[9px] text-notator-green hover:border-notator-green hover:bg-notator-green/10"
                   id="publish-song-btn"
                 >
                   Share
-                </button>
+                </button>}
               <button
                 type="button"
                 id="auto-map-btn"
@@ -3696,7 +3871,7 @@ function PlayerContent() {
           song={song}
           patternIndex={selectedTrackTarget.pattern}
           selectedTrack={selectedTrackTarget.track}
-          sysexEnabled={midi.sysexEnabled}
+          sysexEnabled={!communitySource && midi.sysexEnabled}
           onEnableSysex={midi.toggleSysex}
           onSendMidi={handleSendRawMidi}
           onDocumentMutated={() => refreshFromDocument(activePatternIndex)}

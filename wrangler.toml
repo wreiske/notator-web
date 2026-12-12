@@ -15,6 +15,16 @@ database_id = "e9903f22-bd89-4832-b27b-7260ed4089f8"
 binding = "R2"
 bucket_name = "notator"
 
+# Deploy live/wrangler.toml before publishing Pages. This Worker has no public URL.
+[[durable_objects.bindings]]
+name = "LIVE"
+class_name = "SongRoom"
+script_name = "notator-live"
+
+[[services]]
+binding = "EMAIL"
+service = "notator-live"
+
 # Set values separately for preview and production. See docs/community.md.
 # Pages secrets: JWT_SECRET (at least 32 random bytes), MAILGUN_API_KEY
 # Pages variables: MAILGUN_DOMAIN, APP_ORIGIN (https://notator.online)

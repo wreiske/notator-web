@@ -5,6 +5,10 @@
 export interface Env {
   DB: D1Database;
   R2: R2Bucket;
+  LIVE?: DurableObjectNamespace;
+  EMAIL?: {
+    send(message: {to:string;from:string;subject:string;text:string;html:string}): Promise<{messageId:string}>;
+  };
   MAILGUN_API_KEY: string;
   MAILGUN_DOMAIN: string;
   JWT_SECRET: string;
@@ -63,6 +67,7 @@ export interface SongRecord {
 }
 
 export interface UserFileRecord {
+  revision?: number;
   id: string;
   user_id: string;
   filename: string;

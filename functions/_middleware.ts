@@ -51,6 +51,8 @@ export const onRequest: PagesFunction<Env> = async (context) => {
     );
   }
 
+  // An upgraded response owns its WebSocket and must pass through unchanged.
+  if (response.status === 101) return response;
   // Some Pages responses have immutable headers. Keep the response streaming.
   const result = new Response(response.body, response);
   const headers = result.headers;
@@ -61,7 +63,7 @@ export const onRequest: PagesFunction<Env> = async (context) => {
     headers.set("Access-Control-Allow-Origin", origin);
     headers.set(
       "Access-Control-Expose-Headers",
-      "Content-Disposition, Retry-After",
+      "Content-Disposition, Retry-After, X-File-Revision, X-Drive-Role",
     );
     if (preflight) {
       headers.set(

@@ -12,6 +12,6 @@
     "skipLibCheck": true,
     "resolveJsonModule": true
   },
-  "include": ["functions/**/*.ts"],
+  "include": ["functions/**/*.ts", "live/**/*.ts"],
   "exclude": ["node_modules"]
 }

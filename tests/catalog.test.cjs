@@ -1,0 +1,116 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { createEnv } = require("./worker-fixture.cjs");
+const { scan } = require("../scripts/catalog-archive.cjs");
+const list = require("../functions/api/files/index.ts").onRequestGet;
+const download =
+  require("../functions/api/files/[id]/download.ts").onRequestGet;
+const { relay } = require("../live/protocol.ts");
+const fs = require("node:fs");
+const path = require("node:path");
+
+test("catalog preserves floppy provenance and recognizes original setup tracks", (t) => {
+  const dir = fs.mkdtempSync(
+    path.join(require("node:os").tmpdir(), "notator-archive-"),
+  );
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  for (const disk of ["disk_001", "disk_002"]) {
+    fs.mkdirSync(path.join(dir, disk));
+    fs.copyFileSync(
+      "crates/son-parser/tests/fixtures/DEADNITE.SON",
+      path.join(dir, disk, "DEADNITE.SON"),
+    );
+  }
+  fs.writeFileSync(path.join(dir, "disk_001", "empty.son"), "");
+  fs.writeFileSync(
+    path.join(dir, "disk_001", "blank.SON"),
+    Buffer.alloc(1024, 0xe5),
+  );
+  const items = scan(dir);
+  assert.equal(items.length, 4);
+  const d = items.find((x) => x.metadata.disk === "disk_002").metadata;
+  assert.equal(d.category, "Arrangement");
+  assert.deepEqual(d.copies, ["disk_001/DEADNITE.SON"]);
+  assert.ok(d.instruments.includes("Drums"));
+  assert.ok(d.hardware.includes("Alesis HR-16"));
+  assert.ok(d.sections.includes("SETUP"));
+  assert.equal(d.programs, 4);
+  assert.equal(d.sysex, 0);
+  assert.equal(items.filter((i) => i.metadata.issue).length, 2);
+});
+
+test("private listing and download require membership and never give editors link credentials", async (t) => {
+  const env = createEnv();
+  t.after(() => env.DB.close());
+  await env.DB.exec(`
+  INSERT INTO users (id,email) VALUES ('o','o@example.test'),('e','e@example.test'),('v','v@example.test');
+  INSERT INTO user_files(id,user_id,filename,folder,file_size,r2_key,is_shared,share_token) VALUES ('id','o','Test.son','/',3,'key',1,'secret');
+  INSERT INTO file_catalog VALUES('id','disk_001/Test.son',lower(hex(zeroblob(32))),'{"category":"Patterns"}');
+  INSERT INTO drive_members(owner_id,email,role) VALUES ('o','e@example.test','editor'),('o','v@example.test','viewer');
+  `);
+  await env.R2.put("key", "abc");
+  const as = (id, handler) =>
+    handler({
+      env,
+      request: new Request("https://notator.online/api/files?drive=o"),
+      params: { id: "id" },
+      data: { user: id ? { id, email: id + "@example.test" } : null },
+    });
+  assert.equal((await as(null, list)).status, 401);
+  assert.equal((await as("stranger", list)).status, 404);
+  assert.equal((await as("stranger", download)).status, 404);
+  for (const id of ["v", "e", "o"]) {
+    const data = await (await as(id, list)).json();
+    assert.equal(data.files[0].catalog.category, "Patterns");
+    assert.equal("share_token" in data.files[0], id === "o");
+    assert.equal("storage" in data, id === "o");
+    assert.ok(!JSON.stringify(data).includes("r2_key"));
+    const downloaded = await as(id, download);
+    assert.equal(downloaded.status, 200);
+    assert.equal(downloaded.headers.get("X-Drive-Role"), data.role);
+    assert.equal(downloaded.headers.get("X-File-Revision"), "1");
+  }
+  await env.DB.exec("DELETE FROM drive_members WHERE owner_id='o'");
+  assert.equal((await as("e", list)).status, 404);
+  assert.equal((await as("e", download)).status, 404);
+});
+test("presence relay replaces forged identities and refuses arbitrary commands", () => {
+  const peer = { id: "one", name: "Peer", role: "viewer" };
+  const cursor = relay(
+    peer,
+    JSON.stringify({
+      type: "cursor",
+      x: 0.3,
+      y: 0.5,
+      id: "other",
+      name: "Other",
+      token: "hidden",
+    }),
+  );
+  assert.deepEqual(cursor, {
+    type: "cursor",
+    x: 0.3,
+    y: 0.5,
+    id: "one",
+    name: "Peer",
+  });
+  const play = JSON.stringify({
+    type: "transport",
+    action: "play",
+    tick: 13,
+    tempo: 120,
+  });
+  assert.equal(relay(peer, play), undefined);
+  assert.equal(relay({ ...peer, role: "editor" }, play).tick, 13);
+  for (const command of [
+    { type: "revision", revision: 2 },
+    { type: "cursor", x: 1.1, y: 1 },
+    { type: "sysex", data: [1, 2] },
+    { type: "transport", action: "stop", tick: -1, tempo: 123 },
+  ]) {
+    assert.equal(
+      relay({ ...peer, role: "owner" }, JSON.stringify(command)),
+      undefined,
+    );
+  }
+});

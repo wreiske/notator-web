@@ -57,7 +57,7 @@ export function siteLink(path: string) {
 
 // ─── Fetch Wrapper ───
 
-async function apiFetch<T>(
+export async function apiFetch<T>(
   path: string,
   options: RequestInit = {},
 ): Promise<T> {
@@ -268,13 +268,16 @@ export async function rateSong(songId: string, score: number) {
 
 // ─── Files API ───
 
-export async function listFiles(folder?: string) {
-  const params = folder ? `?folder=${encodeURIComponent(folder)}` : "";
+export async function listFiles(folder?: string, drive?: string) {
+  const params = new URLSearchParams();
+  if (folder) params.set("folder", folder);
+  if (drive) params.set("drive", drive);
   return apiFetch<{
     files: FileRecord[];
     folders: string[];
-    storage: { usedBytes: number; limitBytes: number };
-  }>(`/files${params}`);
+    storage?: { usedBytes: number; limitBytes: number };
+    role: "owner" | "editor" | "viewer";
+  }>(`/files?${params}`);
 }
 
 export async function uploadFile(file: File, folder?: string) {
@@ -369,7 +372,12 @@ export function downloadPublicSong(id: string) {
 async function downloadFile(
   collection: "files" | "songs" | "shared",
   id: string,
-): Promise<{ buffer: ArrayBuffer; filename: string }> {
+): Promise<{
+  buffer: ArrayBuffer;
+  filename: string;
+  revision?: number;
+  role?: "owner" | "editor" | "viewer";
+}> {
   if (!/^[a-zA-Z0-9_-]+$/.test(id)) throw new Error("Invalid song link");
   const token = collection === "shared" ? null : getToken();
   const headers: Record<string, string> = {};
@@ -413,6 +421,16 @@ async function downloadFile(
   }
 
   const buffer = await response.arrayBuffer();
+  if (collection === "files") {
+    const role = response.headers.get("X-Drive-Role");
+    const revision = Number(response.headers.get("X-File-Revision"));
+    if (
+      (role === "owner" || role === "editor" || role === "viewer") &&
+      Number.isSafeInteger(revision) &&
+      revision > 0
+    )
+      return { buffer, filename, role, revision };
+  }
   return { buffer, filename };
 }
 
@@ -472,13 +490,15 @@ export interface CommentPublic {
 }
 
 export interface FileRecord {
+  revision: number;
+  catalog?: import("../archive/catalog").Catalog;
   id: string;
   user_id: string;
   filename: string;
   folder: string;
   file_size: number | null;
-  is_shared: number;
-  share_token: string | null;
+  is_shared?: number;
+  share_token?: string | null;
   created_at: string;
 }
 

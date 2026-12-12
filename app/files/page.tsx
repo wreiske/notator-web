@@ -1,6 +1,13 @@
 "use client";
 
 import Link from "next/link";
+import { DriveSwitcher } from "@/components/files/DriveSwitcher";
+import {
+  ArchiveFilters,
+  CatalogDetail,
+  emptyFilters,
+  matchesFile,
+} from "@/components/files/Catalog";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { useAuth } from "@/lib/auth/AuthContext";
@@ -54,10 +61,20 @@ type Songs = Awaited<ReturnType<typeof listSongs>>;
 
 function LibraryView() {
   const { user } = useAuth();
+  const query = useSearchParams();
+  const drive = query.get("drive") || user!.id;
+  return <DriveLibrary key={drive} drive={drive} />;
+}
+
+function DriveLibrary({ drive }: { drive: string }) {
+  const { user } = useAuth();
+  const own = drive === user?.id;
+  const [filters, setFilters] = useState(emptyFilters);
   const [folder, setFolder] = useState("/");
   const [page, setPage] = useState(1);
   // Publish confirmation links and back/forward navigation also change tabs.
-  const tab = useSearchParams().get("tab") === "songs" ? "songs" : "files";
+  const tab =
+    useSearchParams().get("tab") === "songs" && own ? "songs" : "files";
   const setTab = (value: "files" | "songs") =>
     window.history.replaceState(
       null,
@@ -104,15 +121,15 @@ function LibraryView() {
         window.history.replaceState(null, "", "/files");
       }
       const [files, posts, plan] = await Promise.all([
-        listFiles(folder),
-        listSongs({ mine: true, page, limit: 12 }),
-        getBilling().catch(() => null),
+        listFiles(folder, own ? undefined : drive),
+        own ? listSongs({ mine: true, page, limit: 12 }) : null,
+        own ? getBilling().catch(() => null) : null,
       ]);
       if (!active) return;
       setLibrary(files);
       setSongs(posts);
       setBilling(plan);
-      if (page > Math.max(1, posts.pagination.totalPages))
+      if (posts && page > Math.max(1, posts.pagination.totalPages))
         setPage(Math.max(1, posts.pagination.totalPages));
       if (returning === "success")
         setNotice(
@@ -127,7 +144,7 @@ function LibraryView() {
     return () => {
       active = false;
     };
-  }, [folder, page, refresh]);
+  }, [folder, page, refresh, drive, own]);
 
   async function act(fn: () => Promise<void>) {
     if (working) return;
@@ -144,9 +161,10 @@ function LibraryView() {
   }
   const storage = library?.storage;
   async function upload(list: FileList) {
-    if (uploading || !list.length) return;
+    if (!own || uploading || !list.length) return;
     const batch = Array.from(list);
     setTab("files");
+    setFilters(emptyFilters);
     setFilter("");
     setError("");
     setNotice("");
@@ -195,12 +213,10 @@ function LibraryView() {
         throw Error("Invalid billing link.");
       window.location.assign(url);
     });
-  const files = library?.files.filter((f) =>
-    f.filename.toLowerCase().includes(filter.trim().toLowerCase()),
-  );
+  const files = library?.files.filter((f) => matchesFile(f, filter, filters));
   const folders = [...new Set(["/", folder, ...(library?.folders ?? [])])];
   const grid = view === "grid" && tab === "files";
-  const ready = library && songs;
+  const ready = library && (!own || !!songs);
   const bar = storage
     ? Math.min(100, (storage.usedBytes / storage.limitBytes) * 100)
     : 0;
@@ -210,63 +226,69 @@ function LibraryView() {
   };
   const options = (file: FileRecord) => (
     <div className="flex min-w-0 flex-wrap items-center gap-x-1">
-      <button className={small} onClick={() => setPublish(file)}>
-        Publish
-      </button>
-      {file.is_shared && file.share_token ? (
+      {own && !file.catalog?.issue && (
         <>
-          <button
-            className={small}
-            onClick={() =>
-              showLink(
-                file.filename,
-                siteLink(
-                  "/shared?token=" + encodeURIComponent(file.share_token!),
-                ),
-              )
-            }
-          >
-            View link
+          <button className={small} onClick={() => setPublish(file)}>
+            Publish
           </button>
-          <button
-            disabled={working}
-            className={small}
-            onClick={() =>
-              act(async () => {
-                if (
-                  !confirm(
-                    "Revoke this file link? Anyone using it will lose access.",
+          {file.is_shared && file.share_token ? (
+            <>
+              <button
+                className={small}
+                onClick={() =>
+                  showLink(
+                    file.filename,
+                    siteLink(
+                      "/shared?token=" + encodeURIComponent(file.share_token!),
+                    ),
                   )
-                )
-                  return;
-                await setFileSharing(file.id, false);
-                setNotice("Link revoked.");
-                reload();
-              })
-            }
-          >
-            Revoke
-          </button>
+                }
+              >
+                View link
+              </button>
+              <button
+                disabled={working}
+                className={small}
+                onClick={() =>
+                  act(async () => {
+                    if (
+                      !confirm(
+                        "Revoke this file link? Anyone using it will lose access.",
+                      )
+                    )
+                      return;
+                    await setFileSharing(file.id, false);
+                    setNotice("Link revoked.");
+                    reload();
+                  })
+                }
+              >
+                Revoke
+              </button>
+            </>
+          ) : (
+            <button
+              disabled={working}
+              className={small}
+              title="Anyone with the link can download this file"
+              onClick={() =>
+                act(async () => {
+                  const res = await setFileSharing(file.id, true);
+                  if (res.token)
+                    showLink(
+                      file.filename,
+                      siteLink(
+                        "/shared?token=" + encodeURIComponent(res.token),
+                      ),
+                    );
+                  reload();
+                })
+              }
+            >
+              Create link
+            </button>
+          )}
         </>
-      ) : (
-        <button
-          disabled={working}
-          className={small}
-          title="Anyone with the link can download this file"
-          onClick={() =>
-            act(async () => {
-              const res = await setFileSharing(file.id, true);
-              if (res.token)
-                showLink(
-                  file.filename,
-                  siteLink("/shared?token=" + encodeURIComponent(res.token)),
-                );
-              reload();
-            })
-          }
-        >
-          Create link
-        </button>
       )}
       <button
         disabled={working}
@@ -284,26 +306,28 @@ function LibraryView() {
       >
         Download
       </button>
-      <button
-        disabled={working}
-        className={small + " text-notator-red"}
-        onClick={() =>
-          act(async () => {
-            if (
-              !confirm(
-                "Delete " +
-                  file.filename +
-                  " and revoke its file link? Any published songs stay available until removed separately.",
+      {own && (
+        <button
+          disabled={working}
+          className={small + " text-notator-red"}
+          onClick={() =>
+            act(async () => {
+              if (
+                !confirm(
+                  "Delete " +
+                    file.filename +
+                    " and revoke its file link? Any published songs stay available until removed separately.",
+                )
               )
-            )
-              return;
-            await deleteFile(file.id);
-            reload();
-          })
-        }
-      >
-        Delete
-      </button>
+                return;
+              await deleteFile(file.id);
+              reload();
+            })
+          }
+        >
+          Delete
+        </button>
+      )}
     </div>
   );
   return (
@@ -325,7 +349,9 @@ function LibraryView() {
     >
       <header className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-3xl font-semibold tracking-tight">My Files</h1>
+          <h1 className="text-3xl font-semibold tracking-tight">
+            {own ? "My Files" : "Shared drive"}
+          </h1>
           <Link
             href={"/profile?id=" + user?.id}
             className="mt-2 inline-block text-sm text-notator-accent hover:underline"
@@ -333,26 +359,42 @@ function LibraryView() {
             {user?.display_name} · Public profile ↗
           </Link>
         </div>
-        <input
-          hidden
-          type="file"
-          multiple
-          ref={chooser}
-          id="file-upload-input"
-          accept=".son,.SON"
-          onChange={(e) => {
-            if (e.target.files) void upload(e.target.files);
-            e.currentTarget.value = "";
-          }}
-        />
-        <button
-          disabled={uploading || !library}
-          className={primary}
-          onClick={() => chooser.current?.click()}
-        >
-          {uploading ? "Uploading…" : "↑  Upload songs"}
-        </button>
+        {own && (
+          <>
+            <input
+              hidden
+              type="file"
+              multiple
+              ref={chooser}
+              id="file-upload-input"
+              accept=".son,.SON"
+              onChange={(e) => {
+                if (e.target.files) void upload(e.target.files);
+                e.currentTarget.value = "";
+              }}
+            />
+            <button
+              disabled={uploading || !library}
+              className={primary}
+              onClick={() => chooser.current?.click()}
+            >
+              {uploading ? "Uploading…" : "↑  Upload songs"}
+            </button>
+          </>
+        )}
       </header>
+      <DriveSwitcher
+        ownerId={drive}
+        onChange={(id) =>
+          window.history.pushState(
+            null,
+            "",
+            id === user?.id
+              ? "/files"
+              : "/files?drive=" + encodeURIComponent(id),
+          )
+        }
+      />
       {storage && (
         <section
           aria-label="Storage"
@@ -425,19 +467,20 @@ function LibraryView() {
         </p>
       )}
       <div className="mb-4 flex flex-wrap items-center gap-2 border-b border-notator-border pb-3">
-        {(["files", "songs"] as const).map((value) => (
-          <button
-            key={value}
-            className="rounded-md px-3 py-2 text-sm font-medium text-notator-text-muted hover:bg-notator-surface aria-pressed:bg-notator-surface-active aria-pressed:text-notator-cyan"
-            aria-pressed={tab === value}
-            onClick={() => setTab(value)}
-          >
-            {value === "files" ? "Library" : "My songs"}{" "}
-            {value === "files"
-              ? library?.files.length
-              : songs?.pagination.total}
-          </button>
-        ))}
+        {own &&
+          (["files", "songs"] as const).map((value) => (
+            <button
+              key={value}
+              className="rounded-md px-3 py-2 text-sm font-medium text-notator-text-muted hover:bg-notator-surface aria-pressed:bg-notator-surface-active aria-pressed:text-notator-cyan"
+              aria-pressed={tab === value}
+              onClick={() => setTab(value)}
+            >
+              {value === "files" ? "Library" : "My songs"}{" "}
+              {value === "files"
+                ? library?.files.length
+                : songs?.pagination.total}
+            </button>
+          ))}
         {tab === "files" && (
           <>
             <div className="ml-auto flex items-center gap-2">
@@ -447,6 +490,7 @@ function LibraryView() {
                   aria-label="Folder"
                   className={button}
                   onChange={(e) => {
+                    setFilters(emptyFilters);
                     setFolder(e.target.value);
                     setFilter("");
                   }}
@@ -459,7 +503,7 @@ function LibraryView() {
               <input
                 type="search"
                 aria-label="Filter files"
-                placeholder="Find a file"
+                placeholder="File, track or gear"
                 className={input + " max-w-44"}
                 value={filter}
                 onChange={(e) => setFilter(e.target.value)}
@@ -478,29 +522,49 @@ function LibraryView() {
         !error && <p role="status">Loading your music…</p>
       ) : tab === "files" ? (
         <>
-          <button
-            disabled={uploading}
-            onClick={() => chooser.current?.click()}
-            className={
-              "mb-4 w-full rounded-lg border border-dashed px-5 text-sm text-notator-text-muted hover:border-notator-accent " +
-              (drag
-                ? "border-notator-green bg-notator-surface-active "
-                : "border-notator-border-bright ") +
-              (library.files.length ? "py-4" : "py-16")
-            }
-          >
-            <span className="font-semibold text-notator-accent">
-              Choose .SON files
-            </span>{" "}
-            or drop them here
-            {!library.files.length && (
-              <span className="mt-2 block text-xs">
-                Uploads start private. Share by link or publish to the community
-                when ready.
-              </span>
-            )}
-          </button>
-          {files?.length === 0 && filter && <p>No matching files.</p>}
+          {own && (
+            <button
+              disabled={uploading}
+              onClick={() => chooser.current?.click()}
+              className={
+                "mb-4 w-full rounded-lg border border-dashed px-5 text-sm text-notator-text-muted hover:border-notator-accent " +
+                (drag
+                  ? "border-notator-green bg-notator-surface-active "
+                  : "border-notator-border-bright ") +
+                (library!.files.length ? "py-4" : "py-16")
+              }
+            >
+              <span className="font-semibold text-notator-accent">
+                Choose .SON files
+              </span>{" "}
+              or drop them here
+              {!library!.files.length && (
+                <span className="mt-2 block text-xs">
+                  Uploads start private. Share by link or publish to the
+                  community when ready.
+                </span>
+              )}
+            </button>
+          )}
+          <ArchiveFilters
+            files={library!.files}
+            matched={files?.length ?? 0}
+            filters={filters}
+            setFilters={setFilters}
+            reset={() => {
+              setFilter("");
+              setFilters(emptyFilters);
+            }}
+          />
+          {files?.length === 0 && (
+            <p className="my-4 text-notator-text-muted">
+              {library!.files.length
+                ? "No matching files."
+                : own
+                  ? ""
+                  : "No files in this folder."}
+            </p>
+          )}
           <div
             className={
               grid
@@ -518,16 +582,25 @@ function LibraryView() {
                     : "flex flex-wrap items-center justify-between gap-3 py-4"
                 }
               >
-                <div className="min-w-0">
-                  <Link
-                    href={"/player?file=" + file.id}
-                    className="font-mono text-sm font-semibold wrap-anywhere hover:text-notator-cyan"
-                  >
-                    <span className="mr-2 text-notator-green">▶</span>
-                    {file.filename}
-                  </Link>
+                <div className={grid ? "min-w-0" : "min-w-0 flex-1 basis-80"}>
+                  {file.catalog?.issue ? (
+                    <span className="font-mono text-sm font-semibold">
+                      {file.filename}
+                    </span>
+                  ) : (
+                    <Link
+                      href={"/player?file=" + file.id}
+                      className="font-mono text-sm font-semibold wrap-anywhere hover:text-notator-cyan"
+                    >
+                      <span className="mr-2 text-notator-green">▶</span>
+                      {file.filename}
+                    </Link>
+                  )}
+                  {file.catalog && <CatalogDetail c={file.catalog} />}
                   <p className="mt-1 text-xs text-notator-text-dim">
-                    {file.is_shared ? "Link active" : "No file link"} ·{" "}
+                    {own &&
+                      (file.is_shared ? "Link active · " : "No file link · ")}
+                    {file.revision > 1 && "Rev " + file.revision + " · "}
                     {formatSize(file.file_size)} ·{" "}
                     {communityDate(file.created_at)}
                   </p>
@@ -538,85 +611,87 @@ function LibraryView() {
           </div>
         </>
       ) : (
-        <>
-          <p className="mb-4 text-sm text-notator-text-muted">
-            Manage public and private songs here. File links in your library are
-            managed separately.
-          </p>
-          {!songs.songs.length && (
-            <button className={button} onClick={() => setTab("files")}>
-              Choose a library file to publish
-            </button>
-          )}
-          {songs.songs.map((song) => (
-            <article
-              key={song.id}
-              className="flex flex-wrap items-center justify-between gap-3 border-b border-notator-border py-4"
-            >
-              <div>
-                <Link
-                  href={"/player?song=" + song.id}
-                  className="font-semibold wrap-anywhere hover:text-notator-accent"
-                >
-                  ▶ {song.title}
-                </Link>
-                <p className="mt-1 text-xs text-notator-text-muted">
-                  {song.is_public ? "Public" : "Only me"} ·{" "}
-                  {formatSize(song.file_size)} · {song.play_count}{" "}
-                  {song.play_count === 1 ? "play" : "plays"}
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center">
-                {!!song.is_public && (
-                  <Link className={small} href={"/community?song=" + song.id}>
-                    Public page ↗
+        songs && (
+          <>
+            <p className="mb-4 text-sm text-notator-text-muted">
+              Manage public and private songs here. File links in your library
+              are managed separately.
+            </p>
+            {!songs.songs.length && (
+              <button className={button} onClick={() => setTab("files")}>
+                Choose a library file to publish
+              </button>
+            )}
+            {songs.songs.map((song) => (
+              <article
+                key={song.id}
+                className="flex flex-wrap items-center justify-between gap-3 border-b border-notator-border py-4"
+              >
+                <div>
+                  <Link
+                    href={"/player?song=" + song.id}
+                    className="font-semibold wrap-anywhere hover:text-notator-accent"
+                  >
+                    ▶ {song.title}
                   </Link>
-                )}
-                <button className={small} onClick={() => setPublish(song)}>
-                  Edit &amp; visibility
+                  <p className="mt-1 text-xs text-notator-text-muted">
+                    {song.is_public ? "Public" : "Only me"} ·{" "}
+                    {formatSize(song.file_size)} · {song.play_count}{" "}
+                    {song.play_count === 1 ? "play" : "plays"}
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center">
+                  {!!song.is_public && (
+                    <Link className={small} href={"/community?song=" + song.id}>
+                      Public page ↗
+                    </Link>
+                  )}
+                  <button className={small} onClick={() => setPublish(song)}>
+                    Edit &amp; visibility
+                  </button>
+                  <button
+                    className={small + " text-notator-red"}
+                    disabled={working}
+                    onClick={() =>
+                      act(async () => {
+                        if (
+                          !confirm(
+                            "Delete " +
+                              song.title +
+                              " and its comments permanently? Any separate library file stays available.",
+                          )
+                        )
+                          return;
+                        await deleteSong(song.id);
+                        reload();
+                      })
+                    }
+                  >
+                    Delete
+                  </button>
+                </div>
+              </article>
+            ))}
+            {songs.pagination.totalPages > 1 && (
+              <div className="mt-4 flex justify-center gap-3">
+                <button
+                  disabled={page === 1}
+                  className={button}
+                  onClick={() => setPage(page - 1)}
+                >
+                  Previous
                 </button>
                 <button
-                  className={small + " text-notator-red"}
-                  disabled={working}
-                  onClick={() =>
-                    act(async () => {
-                      if (
-                        !confirm(
-                          "Delete " +
-                            song.title +
-                            " and its comments permanently? Any separate library file stays available.",
-                        )
-                      )
-                        return;
-                      await deleteSong(song.id);
-                      reload();
-                    })
-                  }
+                  disabled={page >= songs.pagination.totalPages}
+                  className={button}
+                  onClick={() => setPage(page + 1)}
                 >
-                  Delete
+                  Next
                 </button>
               </div>
-            </article>
-          ))}
-          {songs.pagination.totalPages > 1 && (
-            <div className="mt-4 flex justify-center gap-3">
-              <button
-                disabled={page === 1}
-                className={button}
-                onClick={() => setPage(page - 1)}
-              >
-                Previous
-              </button>
-              <button
-                disabled={page >= songs.pagination.totalPages}
-                className={button}
-                onClick={() => setPage(page + 1)}
-              >
-                Next
-              </button>
-            </div>
-          )}
-        </>
+            )}
+          </>
+        )
       )}
 
       {publish && (

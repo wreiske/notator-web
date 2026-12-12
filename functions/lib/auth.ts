@@ -169,7 +169,7 @@ export function verifyOtp(
 
 // Accept one address only. Mailgun also accepts lists and formatted "To"
 // headers, neither of which belongs in a sign-in request.
-function validAddress(email: string): boolean {
+export function validAddress(email: string): boolean {
   if (email.length > 254) return false;
   const [local, domain, extra] = email.split("@");
   if (
