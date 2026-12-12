@@ -3,6 +3,16 @@
  * are seconds on the AudioContext clock, including controller changes.
  */
 
+import type { DrumTrigger, RoutedProfile } from "./device-profile";
+
+// The internal player has a separate set of sixteen channels per Notator port.
+const PORTS = 6;
+export const synthLane = (channel: number, port: number) =>
+  ((port >= 0 && port < PORTS ? port : 0) << 4) | (channel & 15);
+function lane(channel: number) {
+  return channel >= 0 && channel < PORTS * 16 ? channel | 0 : channel & 15;
+}
+
 interface Preset {
   zones: { buffer?: AudioBuffer }[];
 }
@@ -86,7 +96,11 @@ interface Voice {
   envelope?: Envelope;
   output: GainNode;
   pressure?: GainNode;
+  /** Original pitch for releases and aftertouch, sounding pitch for choke groups. */
   note: number;
+  sounding?: number;
+  group?: number;
+  gate?: boolean;
   /** File slot, or undefined for live preview and keyboard input. */
   slot?: number;
   start: number;
@@ -99,6 +113,13 @@ export class SynthFallback {
   private decodeContext: OfflineAudioContext | null = null;
   private masterGain: GainNode | null = null;
   private channelGains: GainNode[] = [];
+  private portGains: GainNode[] = [];
+  private portVolumes = Array.from({ length: PORTS }, () => [
+    { when: 0, volume: 1 },
+  ]);
+  private profiles = new Map<number, RoutedProfile>();
+  private pads = new Map<number, Map<number, DrumTrigger>>();
+  private padPanners = new Map<number, StereoPannerNode>();
   private channelPanners: (StereoPannerNode | null)[] = [];
   private player: WebAudioFontPlayer | null = null;
   private playerScript: Promise<void> | null = null;
@@ -108,8 +129,10 @@ export class SynthFallback {
   private drumChannels = new Set([9]);
 
   // Keep the playing state separate from changes queued ahead of the playhead.
-  private channels = Array.from({ length: 16 }, () => [defaultChannel()]);
-  private voices = Array.from({ length: 16 }, () => new Set<Voice>());
+  private channels = Array.from({ length: 16 * PORTS }, () => [
+    defaultChannel(),
+  ]);
+  private voices = Array.from({ length: 16 * PORTS }, () => new Set<Voice>());
   private clicks = new Set<OscillatorNode>();
 
   /** Initialize on a user gesture. Sample downloads never block transport. */
@@ -121,26 +144,94 @@ export class SynthFallback {
       this.masterGain.gain.value = 0.55;
       this.masterGain.connect(ctx.destination);
 
-      for (let ch = 0; ch < 16; ch++) {
-        const state = this.channels[ch][0];
-        const gain = ctx.createGain();
-        gain.gain.value = channelGain(state);
-        const panner = ctx.createStereoPanner?.() ?? null;
-        if (panner) {
-          panner.pan.value = channelPan(state);
-          gain.connect(panner);
-          panner.connect(this.masterGain);
-        } else {
-          gain.connect(this.masterGain);
-        }
-        this.channelGains.push(gain);
-        this.channelPanners.push(panner);
-      }
+      this.initPort(0);
       void this.loadPreset(0);
     }
     if (this.audioContext.state !== "running") {
       await this.audioContext.resume();
     }
+  }
+
+  private initPort(port: number) {
+    const ctx = this.audioContext;
+    if (!ctx || !this.masterGain || this.portGains[port]) return;
+    const bus = ctx.createGain();
+    bus.gain.value = this.portVolumes[port][0].volume;
+    bus.connect(this.masterGain);
+    this.portGains[port] = bus;
+    for (let ch = port * 16; ch < (port + 1) * 16; ch++) {
+      const state = this.channels[ch][0];
+      const gain = ctx.createGain();
+      gain.gain.value = channelGain(state);
+      const panner = ctx.createStereoPanner?.() ?? null;
+      if (panner) {
+        panner.pan.value = channelPan(state);
+        gain.connect(panner);
+        panner.connect(bus);
+      } else {
+        gain.connect(bus);
+      }
+      this.channelGains[ch] = gain;
+      this.channelPanners[ch] = panner;
+    }
+  }
+
+  /** Gain after this port's channel mix and before the user's volume. */
+  setPortVolume(port: number, value: number, when?: number) {
+    const points = this.portVolumes[port];
+    if (!points || !Number.isFinite(value)) return;
+    this.initPort(port);
+    const now = this.time(),
+      t = this.time(when);
+    const volume = Math.max(0, Math.min(1, value));
+    while (points.length > 1 && points[1].when <= now) points.shift();
+    let i = points.length - 1;
+    while (i > 0 && points[i].when > t) i--;
+    if (points[i].when === t || t <= now) points[i].volume = volume;
+    else points.splice(i + 1, 0, { when: t, volume });
+    this.portGains[port]?.gain.setTargetAtTime(volume, t, 0.003);
+  }
+
+  private cancelPortVolumes(reset: boolean) {
+    const now = this.time();
+    this.portVolumes.forEach((points, port) => {
+      let i = points.length - 1;
+      while (i > 0 && points[i].when > now) i--;
+      const volume = reset ? 1 : points[i].volume;
+      this.portVolumes[port] = [{ when: 0, volume }];
+      const gain = this.portGains[port]?.gain;
+      gain?.cancelScheduledValues(now);
+      gain?.setValueAtTime(volume, now);
+    });
+  }
+
+  setProfiles(profiles: readonly RoutedProfile[]): Set<number> {
+    const changed = new Set(this.profiles.keys());
+    this.profiles.clear();
+    this.pads.clear();
+    for (const panner of this.padPanners.values()) panner.disconnect?.();
+    this.padPanners.clear();
+    for (const profile of profiles) {
+      const ch = synthLane(profile.channel, profile.port);
+      this.profiles.set(ch, profile);
+      changed.add(ch);
+      if (profile.triggers)
+        this.pads.set(
+          ch,
+          new Map(profile.triggers.map((pad) => [pad.note, pad])),
+        );
+    }
+    for (const ch of changed) {
+      const state = this.channelAt(ch, this.time(), true);
+      state.bendSemitones = this.profiles.get(ch)?.mix?.bend ?? 2;
+      state.bendCents = 0;
+      this.pitchWheel(ch, state.wheel);
+    }
+    return changed;
+  }
+
+  drumSample(ch: number, note: number) {
+    return this.pads.get(ch)?.get(note)?.gm ?? note;
   }
 
   private time(when?: number): number {
@@ -164,8 +255,8 @@ export class SynthFallback {
   }
 
   programChange(channel: number, program: number, when?: number): void {
-    const ch = channel & 0x0f;
-    if (this.drumChannels.has(ch)) return;
+    const ch = lane(channel);
+    if (this.drumChannels.has(ch & 15)) return;
     this.channelAt(ch, this.time(when), true).program = program & 0x7f;
     void this.loadPreset(program & 0x7f);
   }
@@ -179,7 +270,7 @@ export class SynthFallback {
   }
 
   setChannelMix(channel: number, volume: number, pan: number): void {
-    const ch = channel & 0x0f;
+    const ch = lane(channel);
     const t = this.time();
     const state = this.channelAt(ch, t, true);
     state.volume = Math.max(0, Math.min(127, volume));
@@ -189,7 +280,9 @@ export class SynthFallback {
   }
 
   resetControllers(): void {
-    for (let ch = 0; ch < 16; ch++) {
+    this.setProfiles([]);
+    this.cancelPortVolumes(true);
+    for (let ch = 0; ch < this.channels.length; ch++) {
       this.replaceChannel(ch, defaultChannel());
     }
   }
@@ -211,7 +304,8 @@ export class SynthFallback {
     value: number,
     when?: number,
   ): void {
-    const ch = channel & 0x0f;
+    const ch = lane(channel);
+    this.initPort(ch >> 4);
     const val = value & 0x7f;
     const t = this.time(when);
     const state = this.channelAt(ch, t, true);
@@ -284,9 +378,10 @@ export class SynthFallback {
   }
 
   channelPressure(channel: number, value: number, when?: number): void {
-    const ch = channel & 15;
+    const ch = lane(channel);
     const t = this.time(when);
     const state = this.channelAt(ch, t, true);
+    this.initPort(ch >> 4);
     state.pressure = value & 127;
     this.channelGains[ch]?.gain.setTargetAtTime(channelGain(state), t, 0.005);
   }
@@ -300,7 +395,7 @@ export class SynthFallback {
     const t = this.time(when);
     const ctx = this.audioContext;
     if (!ctx) return;
-    for (const voice of this.voices[channel & 15]) {
+    for (const voice of this.voices[lane(channel)]) {
       if (
         voice.note !== key ||
         voice.start > t ||
@@ -322,7 +417,7 @@ export class SynthFallback {
 
   /** MIDI pitch bend (-8192..8191, default ±2 semitones, RPN 0). */
   pitchWheel(channel: number, value: number, when?: number): void {
-    const ch = channel & 0x0f;
+    const ch = lane(channel);
     const t = this.time(when);
     const state = this.channelAt(ch, t, true);
     state.wheel = Math.max(-8192, Math.min(8191, value));
@@ -343,28 +438,51 @@ export class SynthFallback {
     when?: number,
     slot?: number,
   ): void {
-    const ch = channel & 0x0f;
-    const nn = note & 0x7f;
+    const ch = lane(channel);
+    const key = note & 0x7f;
     if (velocity <= 0) {
-      this.noteOff(ch, nn, when, slot);
+      this.noteOff(ch, key, when, slot);
       return;
     }
     const ctx = this.audioContext;
     if (!ctx) return;
+    this.initPort(ch >> 4);
     const t = this.time(when);
     const channelState = this.channelAt(ch, t);
-    const drum = this.drumChannels.has(ch);
-    // A closed or pedal hi-hat stops the ringing open hat on this kit,
-    // even when the two articulations live on separate Notator tracks.
-    if (drum && (nn === 42 || nn === 44)) {
+    const drum = this.drumChannels.has(ch & 15);
+    const mix = this.profiles.get(ch)?.mix;
+    if (mix && (key < mix.low || key > mix.high)) return;
+    const pad = drum ? this.pads.get(ch)?.get(key) : undefined;
+    if (pad?.receive === false || pad?.level === 0) return;
+    const nn = drum ? (pad?.gm ?? key) : key + (mix?.shift ?? 0);
+    if (nn < 0 || nn > 127) return;
+    const group = pad?.group;
+    const closeHat = drum && group === undefined && (nn === 42 || nn === 44);
+    if (group || closeHat) {
       for (const voice of this.voices[ch]) {
-        if (voice.note === 46 && voice.start <= t) this.releaseVoice(voice, t);
+        if (
+          voice.start <= t &&
+          (group ? voice.group === group : voice.sounding === 46)
+        )
+          this.releaseVoice(voice, t);
       }
     }
     const id = drum ? drumKey(nn) : channelState.program;
     const preset = this.presets.get(id);
-    const target = this.channelGains[ch];
-    const volume = (Math.min(127, velocity) / 127) * 0.8;
+    let target: AudioNode = this.channelGains[ch];
+    if (pad?.pan && pad.pan !== 64 && ctx.createStereoPanner) {
+      const index = (ch << 7) | key;
+      let panner = this.padPanners.get(index);
+      if (!panner) {
+        panner = ctx.createStereoPanner();
+        panner.pan.value = Math.max(-1, (pad.pan - 64) / 63);
+        panner.connect(target);
+        this.padPanners.set(index, panner);
+      }
+      target = panner;
+    }
+    const volume =
+      (Math.min(127, velocity) / 127) * 0.8 * ((pad?.level ?? 127) / 127);
     const envelope = preset
       ? this.player?.queueWaveTable(
           ctx,
@@ -397,6 +515,10 @@ export class SynthFallback {
     // Preserve repeated key presses independently. An old note-off must never
     // cut off a newer strike, including under the sustain pedal.
     const voices = this.voices[ch];
+    voice.note = key;
+    voice.sounding = nn;
+    voice.group = group;
+    voice.gate = pad?.gate;
     voice.slot = slot;
     voices.add(voice);
     voice.source.onended = () => voices.delete(voice);
@@ -436,13 +558,14 @@ export class SynthFallback {
   }
 
   noteOff(channel: number, note: number, when?: number, slot?: number): void {
-    const ch = channel & 0x0f;
+    const ch = lane(channel);
     // Drum machines often send a release just one tick after the strike.
     // Play the bounded sample once. Stop, mute and panic still cut the tail.
-    if (this.drumChannels.has(ch)) return;
+    const drum = this.drumChannels.has(ch & 15);
     const t = this.time(when);
     for (const voice of this.voices[ch]) {
       if (
+        (drum && !voice.gate) ||
         voice.slot !== slot ||
         voice.note !== (note & 0x7f) ||
         voice.state !== "held"
@@ -522,8 +645,9 @@ export class SynthFallback {
   /** Cancel scheduled as well as sounding voices, clicks and mixer changes. */
   panic(): void {
     this.cancelClicks();
+    this.cancelPortVolumes(false);
     const now = this.time();
-    for (let ch = 0; ch < 16; ch++) {
+    for (let ch = 0; ch < this.channels.length; ch++) {
       this.replaceChannel(ch, this.channelAt(ch, now));
       for (const voice of this.voices[ch]) {
         voice.source.stop(now);
@@ -555,6 +679,8 @@ export class SynthFallback {
     this.decodeContext = null;
     this.masterGain = null;
     this.player = null;
+    this.portGains = [];
+    this.padPanners.clear();
     this.channelGains = [];
     this.channelPanners = [];
     this.presets.clear();

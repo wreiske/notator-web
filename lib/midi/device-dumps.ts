@@ -1,6 +1,7 @@
 // Read-only interpreters for the messages documented in docs/device-setup.md.
 // A device address identifies a unit, not necessarily the part receiving notes.
 import type { SysExEvent } from "@/lib/son-parser/types";
+import { gsKit, gsMix, hrTriggers, type PartProfile } from "./device-profile";
 import { GM_INSTRUMENTS } from "./gm-instruments";
 
 type Bytes = SysExEvent["data"];
@@ -9,6 +10,7 @@ export type DevicePart = {
   patch: string;
   detail: string;
   gm?: number | "drum";
+  profile?: PartProfile;
   confidence?: "high" | "medium";
 };
 type Dump = { name: string; detail: string; parts: DevicePart[] };
@@ -85,7 +87,10 @@ function alesis(data: Bytes, warn: Warn): Dump {
   const detail = `Kick ${memory[0xcc]} · snare ${memory[0xcd]} · closed hat ${memory[0xce]}`;
   dump.detail = `Memory dump · ${channel ? "channel " + channel : "Omni"} · triggers ${receive ? "on" : "off"} · ${detail}`;
   if (channel && receive) {
-    dump.parts.push({ channel: channel - 1, patch: "HR-16 drums", detail, gm: "drum", confidence: "high" });
+    dump.parts.push({
+      channel: channel - 1, patch: "HR-16 drums", detail, gm: "drum", confidence: "high",
+      profile: { name: HR16, kit: "HR-16 pads", triggers: hrTriggers(memory) },
+    });
   }
   return dump;
 }
@@ -102,7 +107,11 @@ function gsPart(part: number, bank: number, tone: number, channel: number, drum:
 type GSBulk = { data: Int16Array; dump: Dump; aligned: boolean; conflict: boolean };
 type GSPartWrite = { part: number; parameters: Map<number, number>; dump: Dump; conflict: boolean };
 
-function gsBulk({ data: nibbles, aligned, conflict }: GSBulk, warn: Warn): DevicePart[] {
+type DrumBlock = { data: Int16Array; conflict: boolean; dump: Dump };
+type DrumMap = NonNullable<ReturnType<typeof gsKit>>;
+
+function gsBulk({ data: nibbles, aligned, conflict }: GSBulk, warn: Warn,
+                kits: Map<number, DrumMap>, unit: number): DevicePart[] {
   if (!aligned || conflict) {
     warn("Incomplete or incompatible GS bulk dump.");
     return [];
@@ -120,7 +129,13 @@ function gsBulk({ data: nibbles, aligned, conflict }: GSBulk, warn: Warn): Devic
       warn("Unrecognized GS part layout.");
       return [];
     }
-    if (channel !== 16) parts.push(gsPart(gsPartNumber(block), bank, tone, channel, drum));
+    if (channel === 16) continue;
+    const voice = gsPart(gsPartNumber(block), bank, tone, channel, drum);
+    const kit = drum ? kits.get(2 * unit + ((flags >> 5) & 3) - 1) : undefined;
+    const mix = gsMix(byte);
+    if (kit?.kit) voice.patch += " · " + kit.kit;
+    if (mix || kit) voice.profile = { name: voice.patch, mix, ...kit };
+    parts.push(voice);
   }
   return parts;
 }
@@ -180,6 +195,7 @@ const manufacturers: Record<number, string> = {
 export function decodeDumps(packets: Bytes[], warn: Warn): Dump[] {
   const dumps: Dump[] = [];
   const gsBlocks = new Map<number, GSBulk>();
+  const drums = new Map<number, DrumBlock>();
   const gsWrites = new Map<number, GSPartWrite>();
   const blocks = new Map<number, number[]>();
   const u20 = new Map<number, UState>();
@@ -217,7 +233,20 @@ export function decodeDumps(packets: Bytes[], warn: Warn): Dump[] {
     const area = data[5], page = data[6], offset = data[7];
     const body = Array.from(data.slice(8, -2));
     if (gs && area === 0x49) {
-      dump.detail = "GS drum map";
+      const which = page >> 4;
+      const key = unit * 2 + which;
+      const start = (page & 15) * 128 + offset;
+      dump.detail = "GS drum map " + (which + 1);
+      if (which > 1 || start + body.length > 1816 || body.some(b => b > 15)) {
+        warn("Invalid GS drum map data.");
+        continue;
+      }
+      const block = drums.get(key) ?? {
+        data: new Int16Array(1816).fill(-1), dump, conflict: false,
+      };
+      if (body.some((b, i) => block.data[start+i] !== -1 && block.data[start+i] !== b)) block.conflict = true;
+      block.data.set(body, start);
+      drums.set(key, block);
     } else if (gs && area === 0x40 && page >= 0x10 && page <= 0x1f) {
       const key = unit * 128 + page;
       const write: GSPartWrite = gsWrites.get(key) ?? {
@@ -277,8 +306,19 @@ export function decodeDumps(packets: Bytes[], warn: Warn): Dump[] {
       dump.detail = `Part ${page - 15} · ${name || "timbre"} · tone ${tone}`;
     }
   }
-  for (const block of gsBlocks.values()) {
-    block.dump.parts = gsBulk(block, warn);
+  const kits = new Map<number, DrumMap>();
+  for (const [key, block] of drums) {
+    const which = 1 + (key & 1);
+    const kit = !block.conflict && gsKit(block.data, which);
+    if (!kit) {
+      warn(`Incomplete or incompatible GS drum map ${which}. Using default percussion.`);
+      continue;
+    }
+    kits.set(key, kit);
+    block.dump.detail += " · " + kit.kit;
+  }
+  for (const [unit, block] of gsBlocks) {
+    block.dump.parts = gsBulk(block, warn, kits, unit);
     if (block.dump.parts.length) block.dump.detail = `GS setup · ${block.dump.parts.length} enabled parts`;
   }
   for (const { part, parameters, dump, conflict } of gsWrites.values()) {

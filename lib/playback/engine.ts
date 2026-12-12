@@ -29,7 +29,8 @@ import { MidiPerformance, templateMessage } from "@/lib/midi/performance";
 import type { DumpCommand } from "@/lib/midi/bulk-transfer";
 import { GM_KIT } from "@/lib/midi/channel-map";
 import { TempoClock } from "./tempo-clock";
-import { SynthFallback } from "@/lib/midi/synth-fallback";
+import { SynthFallback, synthLane } from "@/lib/midi/synth-fallback";
+import { universalVolume, type RoutedProfile } from "@/lib/midi/device-profile";
 import {
   type MidiOutput,
   aftertouch as midiAftertouch,
@@ -2074,7 +2075,13 @@ export class PlaybackEngine {
           break;
       }
     } else {
+      channel = synthLane(channel, port);
       switch (event.type) {
+        case "sysex": {
+          const volume = universalVolume(event.data);
+          if (volume !== undefined) this.synth.setPortVolume(port, volume, whenSecs);
+          break;
+        }
         case "note_on":
           this.synth.noteOn(
             channel,
@@ -2331,6 +2338,7 @@ export class PlaybackEngine {
     config: ChannelConfig,
     drumChannels: ReadonlySet<number>,
     overrides: ReadonlySet<number> = new Set(),
+    profiles: readonly RoutedProfile[] = [],
   ): void {
     const playing = this.state === "playing";
     const tick = this.getCurrentTick();
@@ -2345,22 +2353,26 @@ export class PlaybackEngine {
     this.programOverrides = new Set(overrides);
     this.hardwareSetup = new Set(overrides);
     this.synth.setDrumChannels(new Set(drumChannels));
+    const changed = this.synth.setProfiles(profiles);
 
     for (let ch = 0; ch < 16; ch++) {
       const vol = config.volumes[ch] ?? 100;
       const pan = config.pans[ch] ?? 64;
-      if (
-        !drumChannels.has(ch) &&
-        (!previous || overrides.has(ch) || previousOverrides.has(ch))
-      ) {
-        this.synth.programChange(ch, config.programs[ch] ?? 0);
-      }
-      if (
-        !previous ||
-        previous.volumes[ch] !== vol ||
-        previous.pans[ch] !== pan
-      ) {
-        this.synth.setChannelMix(ch, vol, pan);
+      for (let port = 0; port < 6; port++) {
+        const lane = synthLane(ch, port);
+        if (!drumChannels.has(ch) &&
+            (!previous || overrides.has(ch) || previousOverrides.has(ch))) {
+          this.synth.programChange(lane, config.programs[ch] ?? 0);
+        }
+        if (!previous || previous.volumes[ch] !== vol || previous.pans[ch] !== pan ||
+            changed.has(lane)) {
+          const mix = profiles.find(p => p.channel === ch && p.port === port)?.mix;
+          const original = this.song?.channelConfig;
+          this.synth.setChannelMix(lane,
+            mix && vol === original?.volumes[ch] ? mix.level : vol,
+            mix?.pan && pan === original?.pans[ch] ? mix.pan : pan,
+          );
+        }
       }
       if (
         vol !== this.song?.channelConfig?.volumes[ch] ||
@@ -2439,7 +2451,7 @@ export class PlaybackEngine {
             )
               programs.add(event.program & 0x7f);
             if (event.type === "note_on" && channels.has(channel))
-              drums.add(event.note);
+              drums.add(this.synth.drumSample(synthLane(channel, port), event.note));
           }
         }
       }

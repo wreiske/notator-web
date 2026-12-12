@@ -580,7 +580,9 @@ function PlayerContent() {
   }, [songFlags]);
 
   const applyChannelMap = useCallback((map: ChannelMap, mode?: OpenMapMode) => {
-    engineRef.current?.applyChannelConfig(map.config, map.drums, map.overrides);
+    engineRef.current?.applyChannelConfig(
+      map.config, map.drums, map.overrides, map.useProfiles ? map.profiles : [],
+    );
     setChannelMap(map);
     setChannelMapDialog(null);
     const count = map.overrides.size;

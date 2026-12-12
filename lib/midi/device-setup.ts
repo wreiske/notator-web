@@ -1,4 +1,5 @@
 import type { SongData, SysExEvent, TrackEvent } from "@/lib/son-parser/types";
+import { universalVolume, type RoutedProfile } from "./device-profile";
 import { decodeDumps, GS, HR16, K1, k1Slot, U20, type DevicePart } from "./device-dumps";
 
 export type DeviceEvidence = {
@@ -21,6 +22,9 @@ export type DeviceChannel = {
   drum: boolean;
   confidence: "high" | "medium" | "low" | null;
   evidence: string[];
+  /** Only unambiguous presets are offered to the built-in player. */
+  profile?: RoutedProfile;
+  backup?: boolean;
 };
 
 export type DeviceSetup = {
@@ -28,6 +32,7 @@ export type DeviceSetup = {
   devices: DeviceEvidence[];
   warnings: string[];
   sysexCount: number;
+  masterVolumes: number;
   programCount: number;
 };
 
@@ -76,7 +81,7 @@ export function analyzeDeviceSetup(song: SongData): DeviceSetup {
   const warn = (message: string) => add(warnings, message, 6);
   const conflicts = new Set<number>();
   const ports = channels.map(() => new Set<number>());
-  let sysexCount = 0, programCount = 0, bytes = 0;
+  let masterVolumes = 0, sysexCount = 0, programCount = 0, bytes = 0;
 
   function record(name: string, source: "sysex" | "name", detail: string) {
     const device: DeviceEvidence = devices.get(name) ?? {
@@ -108,6 +113,12 @@ export function analyzeDeviceSetup(song: SongData): DeviceSetup {
       if (source === "sysex") conflicts.add(channel);
       return;
     }
+    if (voice.profile) {
+      const next = { ...voice.profile, channel, port };
+      if (ch.profile && JSON.stringify(ch.profile) !== JSON.stringify(next)) conflicts.add(channel);
+      ch.profile = next;
+    }
+    if (source === "sysex") ch.backup = (ch.backup ?? true) && muted;
     const prior = ch.drum ? "drum" : ch.program;
     if (prior !== null && prior !== gm) conflicts.add(channel);
     ch.program = gm === "drum" ? null : gm;
@@ -154,7 +165,8 @@ export function analyzeDeviceSetup(song: SongData): DeviceSetup {
               continue;
             }
             bytes += event.data.length;
-            packets.push(event.data);
+            if (universalVolume(event.data) !== undefined) masterVolumes++;
+            else packets.push(event.data);
           } else if (!dumpsOnly && event.type === "program_change") {
             const { program } = event;
             const channel = outputs?.[index] ?? track.channel;
@@ -192,11 +204,12 @@ export function analyzeDeviceSetup(song: SongData): DeviceSetup {
       ch.program = null;
       ch.drum = false;
       ch.confidence = "low";
+      delete ch.profile;
       warn(`Channel ${channel + 1} has multiple assignments. Check the setup manually.`);
     }
   });
   const list = [...devices.values()];
   for (const device of list) device.channels.sort((a, b) => a - b);
   list.sort((a, b) => (a.channels[0] ?? 16) - (b.channels[0] ?? 16));
-  return { channels, devices: list, sysexCount, programCount, warnings };
+  return { channels, devices: list, sysexCount, masterVolumes, programCount, warnings };
 }

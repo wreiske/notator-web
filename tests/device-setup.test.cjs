@@ -197,3 +197,69 @@ test("Auto Map combines audible tracks with decoded parts and preserves changing
   assert.equal(suggestions[2].program,null);
   assert.equal(suggestions[2].conflict,true);
 });
+
+function gsMemory(area, start, bytes, unit = 1) {
+  const data = Array.from(bytes).flatMap(n => [n >> 4, n & 15]);
+  const events = [];
+  for (let i=0; i<data.length; i+=128)
+    events.push(dt1(0x42,[area,(start+i)>>7,(start+i)&127],data.slice(i,i+128),unit));
+  return events;
+}
+
+test("Sound Canvas part and drum settings use the addressed kit and the correct nibbles", () => {
+  const part = new Uint8Array(112);
+  part.set([0,16,255,255,9,0xd0,52,128,92,59,64,64,21,108,26,45]);
+  part[52]=76;
+  const drum = new Uint8Array(908);
+  drum.set(Buffer.from("TEST KIT    "),896);
+  [60,121,4,91,52,11,17].forEach((n,r)=>drum[128*r+38]=n);
+  const events=gsMemory(0x48,144,part);
+  const packets=gsMemory(0x49,2048,drum);
+  const ch = inspect(track([...events,...packets].reverse(),{params:{port:3}})).channels[9];
+  assert.equal(ch.drum,true);
+  assert.equal(ch.profile.port,3);
+  assert.equal(ch.profile.kit,"TEST KIT");
+  assert.equal(ch.profile.triggers.length,62);
+  assert.deepEqual(ch.profile.mix,{shift:-12,level:92,pan:59,low:21,high:108,chorus:26,reverb:45,bend:12});
+  assert.deepEqual(ch.profile.triggers.find(p=>p.note===38),{note:38,label:"TEST KIT",gm:38,
+    pitch:60,level:121,group:4,pan:91,reverb:52,chorus:11,receive:true,gate:true});
+  assert.equal(inspect(track([...events,...gsMemory(0x49,2048,drum,2)])).channels[9].profile.kit,undefined);
+  assert.equal(inspect(track([...events,...gsMemory(0x49,0,drum)])).channels[9].profile.kit,undefined);
+  const partial=inspect(track([...events,...packets.slice(1)]));
+  assert.equal(partial.channels[9].profile.kit,undefined);
+  assert.match(partial.warnings[0],/map 2/);
+  drum[128+38]=70;
+  const conflicting=inspect(track([...events,...packets,...gsMemory(0x49,2048,drum)]));
+  assert.equal(conflicting.channels[9].profile.kit,undefined);
+});
+
+test("HR-16 pads map only unique notes on the setup port and manual overrides win", () => {
+  const {suggestChannelMap}=require("../lib/midi/auto-map.ts");
+  const {autoMap,songMap,setSound}=require("../lib/midi/channel-map.ts");
+  const params={port:3};
+  const data={arrangement:[],instrumentNames:[],patterns:[{index:1,tracks:[
+    track([hr16(9,1)],{params}),
+    track([{type:"note_on",note:36,tick:0,velocity:95}],{params,channel:8}),
+  ]}]};
+  const suggestions=suggestChannelMap(data);
+  assert.equal(suggestions[8].profile.triggers.length,16);
+  assert.equal(suggestions[8].profile.triggers[0].gm,36);
+  assert.equal(suggestions[8].profile.triggers[3].gm,undefined,"shared pad key");
+  const config={programs:Array(16).fill(0)};
+  const map=autoMap(songMap(config),suggestions,config);
+  assert.equal(map.profiles[0].port,3);
+  assert.equal(setSound(map,8,36,config).profiles.length,0);
+  assert.equal(map.profiles.length,1);
+  data.patterns[0].tracks[1].params={port:4};
+  assert.equal(suggestChannelMap(data)[8].conflict,true);
+});
+
+test("only well-formed universal master volume messages addressed to all units are applied",()=>{
+  const {universalVolume}=require("../lib/midi/device-profile.ts");
+  const bytes=[240,127,127,4,1,63,5,247];
+  assert.equal(universalVolume(bytes),703/16383);
+  assert.equal(universalVolume([240,127,127,4,1,127,127,247]),1);
+  for(const bad of [bytes.slice(1),[...bytes,247],bytes.with(2,5),bytes.with(4,0),bytes.with(5,255)])
+    assert.equal(universalVolume(bad),undefined);
+  assert.equal(inspect(track([sysex(bytes),sysex(bytes.with(2,6))])).masterVolumes,1);
+});

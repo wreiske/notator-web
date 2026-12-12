@@ -1,0 +1,154 @@
+/** A listenable approximation of a known device setup. Only for the browser
+ * synth. External MIDI, export and the source document retain the file keys. */
+export interface DrumTrigger {
+  note: number;
+  label: string;
+  /** The GM sample. Pitch is separate and never selects a different sample. */
+  gm?: number;
+  level?: number;
+  pan?: number;
+  pitch?: number;
+  group?: number;
+  receive?: boolean;
+  gate?: boolean;
+  reverb?: number;
+  chorus?: number;
+}
+
+export interface PartProfile {
+  name: string;
+  mix?: {
+    level: number;
+    pan: number;
+    shift: number;
+    low: number;
+    high: number;
+    reverb: number;
+    chorus: number;
+    bend?: number;
+  };
+  kit?: string;
+  triggers?: DrumTrigger[];
+}
+export type RoutedProfile = PartProfile & { port: number; channel: number };
+
+// Physical pad order in the HR-16 memory image, $CC–$DB. The four
+// programmable percussion pads have no fixed acoustic equivalent.
+const hrPads: [string, number?][] = [
+  ["Kick", 36],
+  ["Snare", 38],
+  ["Closed hat", 42],
+  ["Mid hat", 44],
+  ["Open hat", 46],
+  ["Claps", 39],
+  ["Perc 3"],
+  ["Perc 4"],
+  ["Tom 1", 50],
+  ["Tom 2", 47],
+  ["Tom 3", 45],
+  ["Tom 4", 41],
+  ["Ride", 51],
+  ["Crash", 49],
+  ["Perc 1"],
+  ["Perc 2"],
+];
+
+export function hrTriggers(memory: number[]): DrumTrigger[] {
+  const keys = memory.slice(0xcc, 0xdc);
+  return hrPads.map(([label, gm], i) => {
+    const note = keys[i];
+    // Pads may share a trigger. Do not pick a winner in that case.
+    const unique = keys.indexOf(note) === keys.lastIndexOf(note);
+    return { note, label, gm: unique ? gm : undefined };
+  });
+}
+
+/** Roland Sound Canvas drum block $49 m0 00 through $49 mE 17.
+ * Each matrix row is 128 high-first nibble pairs, followed by a 12 byte name. */
+export function gsKit(
+  data: Int16Array,
+  index: number,
+): Pick<PartProfile, "kit" | "triggers"> | undefined {
+  if (data.length !== 1816 || data.some((x) => x < 0 || x > 15)) return;
+  const read = (offset: number) =>
+    (data[offset * 2] << 4) | data[offset * 2 + 1];
+  const name = Array.from({ length: 12 }, (_, i) => read(896 + i));
+  if (name.some((c) => c !== 0 && (c < 32 || c > 126))) return;
+  const kit =
+    String.fromCharCode(...name)
+      .replace(/\0/g, " ")
+      .trim() || "Map " + index;
+  const triggers: DrumTrigger[] = [];
+  for (let note = 27; note <= 88; note++) {
+    const [pitch, level, group, pan, reverb, chorus, flags] = Array.from(
+      { length: 7 },
+      (_, r) => read(r * 128 + note),
+    );
+    if (
+      [pitch, level, pan, reverb, chorus].some((v) => v > 127) ||
+      group > 127 ||
+      flags & ~0x11
+    )
+      return;
+    triggers.push({
+      note,
+      label: kit,
+      gm: note >= 35 && note <= 81 ? note : undefined,
+      pitch,
+      level,
+      group,
+      pan,
+      reverb,
+      chorus,
+      receive: !!(flags & 16),
+      gate: !!(flags & 1),
+    });
+  }
+  return { kit, triggers };
+}
+
+export function gsMix(read: (offset: number) => number): PartProfile["mix"] {
+  const shift = read(6) - 64,
+    level = read(8),
+    pan = read(9);
+  const low = read(12),
+    high = read(13),
+    chorus = read(14),
+    reverb = read(15);
+  // A malformed ancillary parameter must not silence an otherwise
+  // valid voice. Unsupported layouts can still identify the program.
+  if (
+    Math.abs(shift) > 24 ||
+    low > high ||
+    [level, pan, high, chorus, reverb].some((v) => v > 127)
+  )
+    return;
+  const bend = read(52) - 64;
+  return {
+    level,
+    pan,
+    shift,
+    low,
+    high,
+    chorus,
+    reverb,
+    bend: bend >= 0 && bend <= 24 ? bend : undefined,
+  };
+}
+
+/** Universal real-time master volume, little-endian 14-bit, all devices.
+ * Never interpret a message addressed to a specific external device. */
+export function universalVolume(bytes: ArrayLike<number>): number | undefined {
+  if (
+    bytes.length === 8 &&
+    bytes[0] === 0xf0 &&
+    bytes[1] === 0x7f &&
+    bytes[2] === 0x7f &&
+    bytes[3] === 4 &&
+    bytes[4] === 1 &&
+    bytes[7] === 0xf7 &&
+    [bytes[5], bytes[6]].every((v) => v >= 0 && v <= 127 && Number.isInteger(v))
+  ) {
+    return (bytes[5] + bytes[6] * 128) / 16383;
+  }
+}

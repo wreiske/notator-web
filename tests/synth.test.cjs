@@ -238,3 +238,66 @@ test("pressure, pedal release and RPN bend range follow their own key and channe
   assert.deepEqual(pressure.pressure.gain.events.at(-1),["target",1,1.07,.005]);
   assert.deepEqual(sources[0].detune.events.at(-1),["set",0,1.07]);
 });
+
+test("logical ports isolate patches, mixer, release and pending master volume changes",async t=>{
+  const {synth,sources}=fixture(t);
+  await synth.init();
+  await synth.preloadForSong([0,1]);
+  const {synthLane}=require("../lib/midi/synth-fallback.ts");
+  const b=synthLane(0,1);
+  synth.programChange(b,1,1.01);
+  synth.controlChange(b,7,99,1.02);
+  synth.setPortVolume(1,0.8);
+  synth.setPortVolume(1,0.1,1.3);
+  synth.noteOn(0,60,100,1.02);
+  synth.noteOn(b,60,100,1.02);
+  synth.noteOff(b,60,1.05);
+  assert.ok(sources[0].stopTime>2);
+  assert.ok(sources[1].stopTime<1.3);
+  assert.equal(synth.channelAt(0,1.1).program,0);
+  assert.equal(synth.channelAt(b,1.1).program,1);
+  assert.equal(synth.channelAt(0,1.1).volume,100);
+  assert.equal(synth.channelAt(b,1.1).volume,99);
+  synth.getAudioContext().currentTime=1.09;
+  synth.panic();
+  assert.deepEqual(synth.portGains[1].gain.events.at(-1),["set",0.8,1.09]);
+  assert.deepEqual(synth.portGains[0].gain.events.at(-1),["set",1,1.09]);
+  assert.equal(synth.portGains[1].gain.events.some(e=>e[2]===1.3),false);
+  assert.equal(synth.masterGain.gain.value,0.55);
+  synth.resetControllers();
+  assert.deepEqual(synth.portGains[1].gain.events.at(-1),["set",1,1.09]);
+});
+
+test("internal hardware profiles preserve source keys while applying split, transpose, trigger, gate and choke",async t=>{
+  const {synth,sources}=fixture(t);
+  await synth.init();
+  await synth.preloadForSong([0],[36,42,46]);
+  synth.setProfiles([
+    {channel:0,port:0,mix:{shift:-12,low:50,high:100,bend:12}},
+    {channel:9,port:0,triggers:[
+      {note:10,gm:36},{note:60,gm:46,group:5},{note:61,gm:42,group:5,gate:true},
+      {note:62,gm:42,receive:false},
+    ]},
+  ]);
+  synth.noteOn(0,49,100);
+  synth.noteOn(0,101,100);
+  synth.noteOn(9,62,100);
+  assert.equal(sources.length,0);
+  synth.noteOn(0,72,100);
+  assert.equal([...synth.voices[0]][0].sounding,60);
+  synth.noteOff(0,72,1.02);
+  assert.ok(sources[0].stopTime<1.1);
+  synth.noteOn(9,10,100);
+  assert.equal([...synth.voices[9]][0].sounding,36);
+  synth.noteOn(9,60,100,1.02);
+  synth.noteOff(9,60,1.03);
+  assert.ok(sources[2].stopTime>1.3);
+  synth.noteOn(9,61,100,1.04);
+  assert.ok(sources[2].stopTime<1.2);
+  synth.noteOff(9,61,1.05);
+  assert.ok(sources[3].stopTime<1.2);
+  assert.equal(synth.channelAt(0,1).bendSemitones,12);
+  synth.setProfiles([]);
+  assert.equal(synth.channelAt(0,1).bendSemitones,2);
+  assert.equal(synth.drumSample(9,10),10);
+});

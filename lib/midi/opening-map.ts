@@ -38,6 +38,7 @@ export function suggestOpeningMap(song: SongData): OpeningMap | null {
       differs &&
       !s.conflict &&
       !s.fromMuted &&
+      !s.backup &&
       (!explicit || deviceKit) &&
       (!part.devices.length || s.fromSetup)
     ) {

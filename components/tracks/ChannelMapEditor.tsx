@@ -240,6 +240,21 @@ export function ChannelMapEditor({
           playback.
         </p>
       )}
+      {map.profiles.length > 0 && (
+        <label className="flex cursor-pointer items-center gap-3 border-b border-notator-border bg-notator-bg px-3 py-2 font-sans text-xs">
+          <input
+            type="checkbox"
+            checked={map.useProfiles}
+            onChange={(e) => update({ ...map, useProfiles: e.target.checked })}
+          />
+          <span>
+            <b>Use device settings in the built-in synth</b>
+            <span className="mt-0.5 block text-notator-text-muted">
+              Apply saved part levels, pan, key ranges and drum triggers to {map.profiles.length} {map.profiles.length === 1 ? "part" : "parts"}. Manual mix adjustments take priority. Original notes stay in the file.
+            </span>
+          </span>
+        </label>
+      )}
       <DeviceSetupPanel setup={setup} />
       <div role="group" aria-label="MIDI channel assignments">
         <div className="map-grid map-heading" aria-hidden="true">

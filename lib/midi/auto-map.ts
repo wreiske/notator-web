@@ -1,4 +1,5 @@
 import type { SongData, TrackEvent } from "@/lib/son-parser/types";
+import type { RoutedProfile } from "./device-profile";
 import { analyzeDeviceSetup } from "./device-setup";
 import { GM_INSTRUMENTS } from "./gm-instruments";
 
@@ -12,6 +13,8 @@ export type ChannelSuggestion = {
   /** The only recognized track labels were muted throughout the song. */
   fromMuted: boolean;
   fromSetup?: boolean;
+  profile?: RoutedProfile;
+  backup?: boolean;
   hasProgramChange: boolean;
   /** Includes channels carrying notes on unnamed tracks. */
   used: boolean;
@@ -246,6 +249,7 @@ export function suggestChannelMap(
 ): ChannelSuggestion[] {
   const channels = Array.from({ length: 16 }, () => ({
     labels: new Map<string, Label>(),
+    ports: new Set<number>(),
     used: false,
     hasProgramChange: false,
   }));
@@ -278,7 +282,10 @@ export function suggestChannelMap(
             continue;
           if (!leadIn && track.loopTicks > 0 && event.tick >= track.loopTicks)
             continue;
-          if (audible) channel.used = true;
+          if (audible) {
+            channel.used = true;
+            channel.ports.add(track.params?.port ?? track.trackConfig?.midiPort ?? 0);
+          }
           if (!name) continue;
           let label = channel.labels.get(key);
           if (!label) {
@@ -294,7 +301,7 @@ export function suggestChannelMap(
     }
   }
 
-  return channels.map(({ labels, used, hasProgramChange }, index) => {
+  return channels.map(({ labels, ports, used, hasProgramChange }, index) => {
     const named = decide(
       used ? [...labels.values()] : [],
       used ? song.instrumentNames[index]?.trim() : "",
@@ -308,6 +315,11 @@ export function suggestChannelMap(
       return { ...result, program: null, drum: false, conflict: true };
     }
     if (!part.drum && part.program === null) return result;
+    // A single source-channel override would also affect the same channel
+    // on any other output. Only infer a setup for its actual destination.
+    if (part.profile && (ports.size > 1 || !ports.has(part.profile.port))) {
+      return { ...result, program: null, drum: false, conflict: true };
+    }
 
     // Prefer a decoded part to an informal label, but treat weaker evidence
     // (muted backups, label-only devices) as a hint when names are ambiguous.
@@ -324,6 +336,8 @@ export function suggestChannelMap(
       program: part.program,
       drum: part.drum,
       fromSetup: true,
+      profile: part.profile,
+      backup: part.backup,
       conflict: false,
       fromMuted: false,
     };

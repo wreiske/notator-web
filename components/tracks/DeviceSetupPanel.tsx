@@ -1,5 +1,74 @@
+import type { RoutedProfile } from "@/lib/midi/device-profile";
 import type { DeviceSetup } from "@/lib/midi/device-setup";
 import { GM_INSTRUMENTS } from "@/lib/midi/gm-instruments";
+
+function DeviceSettings({ profile }: { profile: RoutedProfile }) {
+  const { mix, kit, triggers, port } = profile;
+  return (
+    <div className="ml-5 mt-1.5 mb-2 rounded-md border border-notator-border bg-notator-panel px-3 py-2">
+      <b className="text-notator-cyan">
+        Port {String.fromCharCode(65 + port)} · {profile.name}
+      </b>
+      {mix && (
+        <p className="tabular-nums">
+          Level {mix.level} · Pan{" "}
+          {mix.pan === 0 ? "random" : mix.pan === 64 ? "center" : mix.pan} ·
+          Keys {mix.low}–{mix.high} · Shift {mix.shift > 0 ? "+" : ""}
+          {mix.shift}
+          {mix.bend !== undefined ? " · Bend ±" + mix.bend : ""} · Chorus{" "}
+          {mix.chorus} · Reverb {mix.reverb}
+        </p>
+      )}
+      {triggers && (
+        <details className="mt-1">
+          <summary className="cursor-pointer text-notator-accent">
+            {kit} · {triggers.length} trigger assignments
+          </summary>
+          <div className="mt-1 max-h-56 overflow-auto">
+            <table className="w-full text-left tabular-nums">
+              <thead className="sticky top-0 bg-notator-panel text-notator-text-muted">
+                <tr>
+                  <th>Note</th>
+                  <th>Pad</th>
+                  <th>GM key</th>
+                  {mix && (
+                    <>
+                      <th>Pitch</th>
+                      <th>Level</th>
+                      <th>Pan</th>
+                      <th>Group</th>
+                      <th>Gate</th>
+                    </>
+                  )}
+                </tr>
+              </thead>
+              <tbody>
+                {triggers.map((pad, index) => (
+                  <tr className="border-t border-notator-border" key={index}>
+                    <td>{pad.note}</td>
+                    <td>{pad.label}</td>
+                    <td>
+                      {pad.receive === false ? "Off" : (pad.gm ?? "Original")}
+                    </td>
+                    {mix && (
+                      <>
+                        <td>{pad.pitch}</td>
+                        <td>{pad.level}</td>
+                        <td>{pad.pan || "Random"}</td>
+                        <td>{pad.group || "–"}</td>
+                        <td>{pad.gate ? "Yes" : "No"}</td>
+                      </>
+                    )}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </details>
+      )}
+    </div>
+  );
+}
 
 export function DeviceSetupPanel({ setup }: { setup: DeviceSetup }) {
   const { devices, channels, sysexCount, programCount, warnings } = setup;
@@ -35,6 +104,13 @@ export function DeviceSetupPanel({ setup }: { setup: DeviceSetup }) {
             : "No SysEx dumps in this file. Device names come from track labels. Program changes select stored sounds or patterns on the original hardware."}{" "}
           PC numbers show the original MIDI values, 0–127.
         </p>
+        {!!setup.masterVolumes && (
+          <p className="text-notator-text-muted">
+            {setup.masterVolumes} master volume{" "}
+            {setup.masterVolumes === 1 ? "change" : "changes"} · The built-in
+            synth follows these on each port independently.
+          </p>
+        )}
         {warnings.map((w) => (
           <p key={w} className="text-notator-amber">
             {w}
@@ -105,6 +181,7 @@ export function DeviceSetupPanel({ setup }: { setup: DeviceSetup }) {
                   </span>
                 )}
               </summary>
+              {ch.profile && <DeviceSettings profile={ch.profile} />}
               {ch.evidence.map((s) => (
                 <p className="pl-5 text-notator-text-muted" key={s}>
                   {s}

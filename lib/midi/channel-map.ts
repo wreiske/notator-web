@@ -1,4 +1,5 @@
 import type { ChannelConfig } from "@/lib/son-parser/types";
+import type { RoutedProfile } from "./device-profile";
 import type { ChannelSuggestion } from "./auto-map";
 
 /** Ch. 10 carries percussion on a GM device. The internal synth keeps each
@@ -10,6 +11,8 @@ export interface ChannelMap {
   drums: ReadonlySet<number>;
   overrides: ReadonlySet<number>;
   manual: ReadonlySet<number>;
+  profiles: RoutedProfile[];
+  useProfiles: boolean;
 }
 
 export function songMap(config: ChannelConfig): ChannelMap {
@@ -18,6 +21,8 @@ export function songMap(config: ChannelConfig): ChannelMap {
     drums: new Set([GM_KIT]),
     overrides: new Set(),
     manual: new Set(),
+    profiles: [],
+    useProfiles: true,
   };
 }
 
@@ -73,7 +78,8 @@ export function setSound(
     overrides.add(ch);
     if (manualChoice) manual.add(ch);
   }
-  return { config: { ...map.config, programs }, drums, overrides, manual };
+  const profiles = map.profiles.filter((p) => p.channel !== ch);
+  return { ...map, config: { ...map.config, programs }, drums, overrides, manual, profiles };
 }
 
 export function autoMap(
@@ -86,6 +92,7 @@ export function autoMap(
     if (map.manual.has(ch)) continue;
     if (s.drum || s.program !== null) {
       draft = setSound(draft, ch, s.drum ? "kit" : s.program!, original, false);
+      if (s.profile) draft.profiles.push(s.profile);
     }
   }
   return routeChannels(draft, suggestions);

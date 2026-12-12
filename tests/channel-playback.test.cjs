@@ -203,3 +203,33 @@ test("shared files cannot transmit setup SysEx to an attached device through pla
   engine.dispatchEvent(0,{type:"sysex",data:bytes});
   assert.ok(has(messages,...bytes));
 });
+
+test("a profile and universal volume affect only the intended synth port, never the external keys",async t=>{
+  const {engine,synth}=setup(t);
+  mixedSong(engine);
+  const profile={name:"Test",port:1,channel:8,triggers:[{note:77,gm:36}],
+    mix:{low:0,high:127,shift:0,level:61,pan:98,bend:12}};
+  const original=engine.song.channelConfig;
+  const map=structuredClone(original);
+  map.pans[8]=21;
+  engine.applyChannelConfig(map,new Set([8]),new Set([8]),[profile]);
+  assert.equal(synth.channelAt(24,0).volume,61);
+  assert.equal(synth.channelAt(24,0).pan,21,"manual pan wins");
+  assert.equal(synth.channelAt(8,0).volume,original.volumes[8]);
+  assert.equal(synth.drumSample(24,77),36);
+  const volumes=t.mock.method(synth,"setPortVolume");
+  engine.setAllowSongSysEx(false);
+  const fade={type:"sysex",data:[240,127,127,4,1,127,63,247]};
+  engine.dispatchEvent(0,fade,5.03,1);
+  assert.deepEqual(volumes.mock.calls[0].arguments,[1,8191/16383,5.03]);
+  const physical=[];
+  engine.setPortOutputResolver(port=>port===1?{id:"B",send:b=>physical.push(b)}:null);
+  engine.dispatchEvent(8,fade,5.04,1);
+  engine.dispatchEvent(8,{type:"note_on",note:77,velocity:94},5.05,1);
+  assert.equal(volumes.mock.calls.length,1);
+  assert.equal(physical.some(b=>b[0]===240),false);
+  assert.ok(has(physical,152,77,94));
+  engine.applyChannelConfig(original,new Set([9]));
+  assert.equal(synth.channelAt(24,0).volume,original.volumes[8]);
+  assert.equal(synth.drumSample(24,77),77);
+});
