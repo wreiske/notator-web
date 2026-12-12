@@ -1983,6 +1983,12 @@ function PlayerContent() {
   );
 
   const handleUpgradeSon = useCallback(() => {
+    if (
+      docRef.current?.upgradeResetsChannelNames() &&
+      !window.confirm(
+        "Upgrading this older song to 3.21 resets the instrument names on MIDI ports B, C and D to * ExPort. Continue?",
+      )
+    ) return;
     editDocument((doc) => {
       const report = doc.upgradeTo321();
       showNotice(

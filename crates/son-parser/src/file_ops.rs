@@ -327,11 +327,9 @@ fn parse_raw_slot(data: &[u8]) -> Result<TrackBlock, FileOpError> {
     let raw: &[u8] = if data[2] == 0x20 {
         let mut buf = Vec::with_capacity(data.len() + 12);
         buf.extend_from_slice(&data[..0x20]);
-        buf.extend_from_slice(&[0u8; 12]);
+        buf.extend_from_slice(&LEGACY_DISPLAY);
         buf.extend_from_slice(&data[0x20..]);
         buf[2] = TRACK_HEADER_LEN as u8;
-        // C:0x18ba4 -> C:0x1456e initializes display defaults on upgraded headers.
-        buf[0x20..0x27].copy_from_slice(&[0x9C, 0x22, 0x20, 0x39, 0x38, 0x00, 0x80]);
         upgraded = buf;
         &upgraded
     } else if data[2] == TRACK_HEADER_LEN as u8 {

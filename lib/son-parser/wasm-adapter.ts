@@ -227,6 +227,7 @@ export interface SonDocument extends PlaySource {
   tempo(): number;
   /** Bring the song to the form Notator SL 3.21 gives it on load. */
   upgradeTo321(): UpgradeReport;
+  upgradeResetsChannelNames(): boolean;
   /** Notator 3.21 Track Undo: swaps Undo slot 2 back; returns restored slot or -1. */
   undoTrack(): number;
   /** Multi-Track Transform across patterns; returns number of tracks processed. */
@@ -690,6 +691,7 @@ function wrapDoc(doc: InstanceType<WasmModule["SonDocument"]>, mod: WasmModule):
     setTempo: (bpm) => doc.setTempo(bpm),
     tempo: () => doc.tempo(),
     upgradeTo321: () => doc.upgradeTo321() as UpgradeReport,
+    upgradeResetsChannelNames: () => doc.upgradeResetsChannelNames(),
     undoTrack: () => doc.undoTrack(),
     transformMulti: (refPattern, refTrack, setIndex, opts) =>
       doc.transformMulti(refPattern, refTrack, setIndex, opts),

@@ -50,6 +50,16 @@ fn grow(raw: &mut Vec<u8>, to: usize) {
     }
 }
 
+/// A legacy conversion also reinitializes the labels on ports B through D.
+/// Let the editor ask before overwriting a musician's instrument names.
+pub fn upgrade_resets_channel_names(img: &SonImage) -> bool {
+    img.blocks.iter().any(|block| {
+        matches!(&block.data, BlockData::Track(t) if t.header[2] == LEGACY_TRACK_HEADER_LEN as u8)
+    }) && (1..=3).any(|port| {
+        (1..=16).any(|ch| !matches!(img.channel_name(port, ch).as_str(), "" | "* ExPort"))
+    })
+}
+
 /// Bring a song to the form Notator SL 3.21 gives it on load.
 pub fn upgrade(img: &mut SonImage) -> UpgradeReport {
     let before = img.clone();
@@ -165,7 +175,40 @@ pub fn upgrade(img: &mut SonImage) -> UpgradeReport {
         }
     }
 
-    // (k) convert_slot: an out-of-range word at block+0x14 becomes 0.
+    // (k) C:0x18a5e expands old tracks, including the shared empty model.
+    // N:0x165d4 rebuilds the scratch header from that model. The display
+    // defaults have already been applied in memory by TrackBlock::parse.
+    let mut converted = false;
+    for block in &mut img.blocks {
+        if let BlockData::Track(track) = &mut block.data {
+            if track.header[2] == LEGACY_TRACK_HEADER_LEN as u8 {
+                track.header[2] = TRACK_HEADER_LEN as u8;
+                converted = true;
+            }
+        }
+    }
+    if converted {
+        if let Some(Block {
+            data: BlockData::Track(template),
+            ..
+        }) = img.blocks.first()
+        {
+            let header = template.header;
+            if let Some(sentinel) = img.track_mut(SLOT_SENTINEL) {
+                sentinel.header = header;
+            }
+        }
+        // C:0x18a36 runs the ExPort initialization only on conversion.
+        // This is an explicit upgrade. A normal open/save retains user names.
+        img.set_param_u8(0x32c, 7);
+        img.set_param_u8(0x32d, 0x18);
+        for i in 17..=64 {
+            let start = 0x64 + i * 9;
+            img.params[start..start + 9].copy_from_slice(b"* ExPort\0");
+        }
+        step("legacy track headers", &mut rep);
+    }
+    // An out-of-range word at block+0x14 becomes 0.
     for blk in img.blocks.iter_mut() {
         let h: &mut [u8] = match &mut blk.data {
             BlockData::Track(t) => &mut t.header,

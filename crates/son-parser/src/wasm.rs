@@ -531,6 +531,11 @@ impl SonDocument {
         Ok(crate::quantize::dynamic_track(&mut self.image, slot, groove).map_or(-1, |n| n as i32))
     }
 
+    #[wasm_bindgen(js_name = upgradeResetsChannelNames)]
+    pub fn upgrade_resets_channel_names(&self) -> bool {
+        crate::upgrade::upgrade_resets_channel_names(&self.image)
+    }
+
     /// Bring the song to the form Notator SL 3.21 gives it on load (setup
     /// block, header defaults, track header flags). Returns what changed.
     #[wasm_bindgen(js_name = upgradeTo321)]

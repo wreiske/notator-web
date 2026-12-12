@@ -704,6 +704,7 @@ export class SonDocument {
      * Replace an existing `0xF0` SysEx event at `eventIndex` with new payload bytes.
      */
     updateSysexPacket(pattern: number, track: number, event_index: number, bytes: Uint8Array): boolean;
+    upgradeResetsChannelNames(): boolean;
     /**
      * Bring the song to the form Notator SL 3.21 gives it on load (setup
      * block, header defaults, track header flags). Returns what changed.
@@ -924,6 +925,7 @@ export interface InitOutput {
     readonly sondocument_updateArrangeEntry: (a: number, b: number, c: any) => [number, number, number];
     readonly sondocument_updateEvent: (a: number, b: number, c: number, d: number, e: any) => [number, number, number];
     readonly sondocument_updateSysexPacket: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number];
+    readonly sondocument_upgradeResetsChannelNames: (a: number) => number;
     readonly sondocument_upgradeTo321: (a: number) => [number, number, number];
     readonly sondocument_userGrooves: (a: number) => [number, number, number];
     readonly sysexManufacturerName: (a: number) => [number, number];

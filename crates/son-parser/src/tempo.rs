@@ -566,7 +566,13 @@ pub fn serialize_ref_block(t: &TrackBlock) -> Vec<u8> {
                 + 1)
                 * RECORD_LEN,
     );
-    out.extend_from_slice(&t.header);
+    // The in-memory header already includes the display defaults. A
+    // legacy size byte would misalign every event in the exported .REF.
+    let mut header = t.header;
+    if header[2] == LEGACY_TRACK_HEADER_LEN as u8 {
+        header[2] = TRACK_HEADER_LEN as u8;
+    }
+    out.extend_from_slice(&header);
     for rec in &t.leading_ext {
         out.extend_from_slice(rec);
     }

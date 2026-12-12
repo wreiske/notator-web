@@ -27,6 +27,12 @@ pub const SLOT_TABLE_OFFSET: usize = 0x400;
 pub const HEAP_START: usize = SLOT_TABLE_OFFSET + SLOT_COUNT * 4; // 0x1D40
 /// Size of a track block header.
 pub const TRACK_HEADER_LEN: usize = 0x2C;
+/// Original track layout before the notation display fields were introduced.
+pub const LEGACY_TRACK_HEADER_LEN: usize = 0x20;
+/// C:0x1456e fills these fields after C:0x18b96 clears the inserted bytes.
+pub(crate) const LEGACY_DISPLAY: [u8; TRACK_HEADER_LEN - LEGACY_TRACK_HEADER_LEN] =
+    [0x9C, 0x22, 0x20, 0x39, 0x38, 0, 0x80, 0, 0, 0, 0, 0];
+const MIN_LEGACY_IMAGE: usize = HEAP_START + 2 * (LEGACY_TRACK_HEADER_LEN + RECORD_LEN);
 /// Size of one event record.
 pub const RECORD_LEN: usize = 6;
 /// Size of an empty track block (header + end mark record).
@@ -81,7 +87,7 @@ impl fmt::Display for ImageError {
             ImageError::TooSmall { size } => write!(
                 f,
                 "file is {size} bytes; a .SON file is at least {} bytes",
-                HEAP_START + 2 * EMPTY_BLOCK_LEN
+                MIN_LEGACY_IMAGE
             ),
             ImageError::BadMagic { got } => {
                 write!(f, "bad magic 0x{got:04X}, expected 0x{MAGIC:04X}")
@@ -217,7 +223,8 @@ impl Event {
     }
 }
 
-/// A track block: 0x2C-byte header, events, end mark.
+/// A track block with display defaults for a 32-byte source header. Keep
+/// the stored length byte so reading and saving an old song is lossless.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TrackBlock {
     pub header: [u8; TRACK_HEADER_LEN],
@@ -246,14 +253,18 @@ impl TrackBlock {
     }
 
     fn parse(raw: &[u8]) -> Option<Self> {
-        if raw.len() < EMPTY_BLOCK_LEN || raw[2] != TRACK_HEADER_LEN as u8 {
+        let size = *raw.get(2)? as usize;
+        if !matches!(size, LEGACY_TRACK_HEADER_LEN | TRACK_HEADER_LEN)
+            || raw.len() < size + RECORD_LEN
+        {
             return None;
         }
         let mut header = [0u8; TRACK_HEADER_LEN];
-        header.copy_from_slice(&raw[..TRACK_HEADER_LEN]);
+        header[LEGACY_TRACK_HEADER_LEN..].copy_from_slice(&LEGACY_DISPLAY);
+        header[..size].copy_from_slice(&raw[..size]);
         let mut leading_ext = Vec::new();
         let mut events: Vec<Event> = Vec::new();
-        let mut pos = TRACK_HEADER_LEN;
+        let mut pos = size;
         loop {
             if pos + RECORD_LEN > raw.len() {
                 return None; // ran off the block without an end mark
@@ -281,9 +292,21 @@ impl TrackBlock {
         }
     }
 
+    // Preserve a short header until an edit actually needs the new fields.
+    // The pointer table and the writer must use the same length.
+    fn encoded_header_len(&self) -> usize {
+        if self.header[2] == LEGACY_TRACK_HEADER_LEN as u8
+            && self.header[LEGACY_TRACK_HEADER_LEN..] == LEGACY_DISPLAY
+        {
+            LEGACY_TRACK_HEADER_LEN
+        } else {
+            TRACK_HEADER_LEN
+        }
+    }
+
     /// Serialised size in bytes.
     pub fn byte_len(&self) -> usize {
-        TRACK_HEADER_LEN
+        self.encoded_header_len()
             + RECORD_LEN
                 * (self.leading_ext.len()
                     + self.events.iter().map(Event::record_count).sum::<usize>()
@@ -292,7 +315,12 @@ impl TrackBlock {
     }
 
     fn write(&self, out: &mut Vec<u8>) {
-        out.extend_from_slice(&self.header);
+        let size = self.encoded_header_len();
+        let mut header = self.header;
+        if header[2] == LEGACY_TRACK_HEADER_LEN as u8 {
+            header[2] = size as u8;
+        }
+        out.extend_from_slice(&header[..size]);
         for r in &self.leading_ext {
             out.extend_from_slice(r);
         }
@@ -398,7 +426,10 @@ impl SonImage {
                 return Err(ImageError::BadMagic { got: magic });
             }
         }
-        if data.len() < HEAP_START + 2 * EMPTY_BLOCK_LEN {
+        if data.len() < MIN_LEGACY_IMAGE
+            || (data.len() < HEAP_START + 2 * EMPTY_BLOCK_LEN
+                && data[HEAP_START + 2] != LEGACY_TRACK_HEADER_LEN as u8)
+        {
             return Err(ImageError::TooSmall { size: data.len() });
         }
 

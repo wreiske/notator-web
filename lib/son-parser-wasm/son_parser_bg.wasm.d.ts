@@ -170,6 +170,7 @@ export const sondocument_universalMap: (a: number, b: number) => [number, number
 export const sondocument_updateArrangeEntry: (a: number, b: number, c: any) => [number, number, number];
 export const sondocument_updateEvent: (a: number, b: number, c: number, d: number, e: any) => [number, number, number];
 export const sondocument_updateSysexPacket: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number];
+export const sondocument_upgradeResetsChannelNames: (a: number) => number;
 export const sondocument_upgradeTo321: (a: number) => [number, number, number];
 export const sondocument_userGrooves: (a: number) => [number, number, number];
 export const sysexManufacturerName: (a: number) => [number, number];
