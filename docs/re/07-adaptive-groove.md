@@ -1029,10 +1029,24 @@ first-note-at-+30 template produced 182 targets on the `x - 1` placeholder.
 ## 10. Original application checks
 
 [Direct, repeatable edit tests](../../tools/oracle/321.md#known-timing-inputs)
-complement section 7. Applying the eight Adaptive sets across 7,425 tracks produced
-the same header and ordered events as the 3.21 saves on all 7,425. Each track was
-assigned one set. The synthetic cases separately exercise user grids, ties, interruptions
+complement section 7. Eight passes across the same 7,425 tracks rotate the
+set chosen for each track. All **59,400** target headers and ordered event
+lists matched 3.21, covering all eight sets for each track (4,294,976 attacks
+over the eight passes). The synthetic cases separately exercise user grids, ties, interruptions
 and two passes. The dequantization pass writes the low 20 bits of each restored position.
 The search reads that field back. Clamping to the start or end before the search changed
 every later note on one track in the comparison. The editor reports the first incomplete
 window and keeps the unedited track when 3.21 would stop partway through.
+
+
+### Reapplying the saved set
+
+Of these tracks, 369 had notes and a saved Adaptive setting (11 through 18).
+On these exact inputs the original 3.21 application changed 123 event lists
+when asked to reapply that setting. Using the historical pitch and position
+diagnostic from the quantize test, 3.21 reproduced 1,572 of the 1,688 displaced
+positions (93.1%). This measures the stability of an existing edit. The Rust
+command matched the new 3.21 headers and every event in **369 of 369** cases.
+The 72 tracks with a saved groove selector also agreed on reapplication.
+See [the collection runner](../../tools/oracle/321.md#applying-commands-to-a-whole-collection)
+for commands. Songs with a different edit history can give different counts.

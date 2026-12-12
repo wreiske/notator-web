@@ -146,3 +146,73 @@ fn timing_preview_follows_source_ids_through_boundary_and_sort() {
     assert_eq!(undo_track(&mut img), Some(SLOT));
     assert_eq!(img.track(SLOT), Some(&track));
 }
+
+/// Direct comparison with the Atari after reapplying each track's *own*
+/// Adaptive set. A historical .SON need not be a fixed point of this edit.
+#[test]
+fn reapply_saved_adaptive_against_original() {
+    use son_parser::image::SonImage;
+    use std::collections::HashSet;
+    use std::fs;
+    let Some(dir) = std::env::var_os("SON_321_REAPPLY") else {
+        return;
+    };
+    let load = |p: &std::path::Path| SonImage::parse(&fs::read(p).unwrap()).unwrap();
+    let (mut edits, mut different, mut displaced, mut reproduced) = (0, 0, 0, 0);
+    for entry in fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        let Some(key) = path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .and_then(|s| s.strip_suffix(".reapply.in.SON"))
+        else {
+            continue;
+        };
+        let mut img = load(&path);
+        let expected = std::cell::LazyCell::new(|| {
+            load(&path.with_file_name(format!("{key}.reapply.out.SON")))
+        });
+        upgrade(&mut img);
+        let mut slots = img
+            .blocks
+            .iter()
+            .filter(|b| b.slot >= 32)
+            .map(|b| b.slot)
+            .collect::<Vec<_>>();
+        slots.sort_unstable();
+        for slot in slots {
+            let Some(orig) = img.track(slot) else {
+                continue;
+            };
+            let q = orig.header[4];
+            if !(11..=18).contains(&q) || !orig.events.iter().any(|e| e.is_note_on()) {
+                continue;
+            }
+            let saved = expected.track(slot).unwrap();
+            edits += 1;
+            different += usize::from(orig.events != saved.events);
+            // Repeat the historical (key,tick) diagnostic on *Atari output*.
+            // The correctness check below compares the full ordered events.
+            let positions: HashSet<_> = saved
+                .events
+                .iter()
+                .filter(|e| e.is_note_on())
+                .map(|e| (e.data1(), e.position()))
+                .collect();
+            for e in orig
+                .events
+                .iter()
+                .filter(|e| e.is_note_on() && e.quant() != 16)
+            {
+                displaced += 1;
+                reproduced += usize::from(positions.contains(&(e.data1(), e.position())));
+            }
+            assert!(quantize_track(&mut img, slot, q, QuantizeMode::MusicalII));
+            let actual = img.track(slot).unwrap();
+            assert_eq!(actual.header, saved.header, "{key} {slot} header");
+            assert!(actual.events == saved.events, "{key} {slot} events");
+        }
+    }
+    assert!(edits > 0, "Run archive321.py reapply first");
+    eprintln!("3.21 matched all {edits} edits and changed {different} event lists. Historical positions reproduced by 3.21: {reproduced}/{displaced}");
+}

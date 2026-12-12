@@ -11,6 +11,14 @@ from check321 import ROOT, RUST, scratch_dir
 from sequence321 import capture
 
 TOOL = RUST / 'target/debug/examples/archive_timing'
+SWEEPS = {'all-adaptive': 8, 'all-preset': 18, 'all-grid': 60}
+
+
+def expand(name):
+    if name not in SWEEPS:
+        return [name]
+    base = name.removeprefix('all-')
+    return [base, *(f'{base}+{i}' for i in range(1, SWEEPS[name]))]
 
 
 def check(root, work, suite, reuse, n):
@@ -49,7 +57,7 @@ def check(root, work, suite, reuse, n):
                                      (0x2ed00, 0x4b92c, [(0x4b856, mode)]))
             fields = [(block + 2*i, params[i:i+8]) for i in range(0, len(params), 8)]
             steps.append((address, [slot, ('a0', block)], [], [*extra, *fields]))
-        elif value < 0:
+        elif value < 0 or suite == 'saved-groove':
             steps.append((0x323ca, [], [slot, value], []))
         else:
             steps.append((0x30b62, [slot, old, value], [], [(0x4b856, mode)]))
@@ -70,7 +78,7 @@ def main():
     parser.add_argument('--jobs', type=int, default=2)
     parser.add_argument('--only', type=int, nargs='+')
     parser.add_argument('--reuse', action='store_true')
-    parser.add_argument('suites', nargs='+', choices=['off', 'restore', 'adaptive', 'grid', 'preset', 'normalize', 'process-grid', 'mix', 'range', 'attrs', 'transform', 'delete', 'transcopy'])
+    parser.add_argument('suites', nargs='+', choices=['off', 'restore', 'reapply', 'saved-groove', *SWEEPS, 'adaptive', 'grid', 'preset', 'normalize', 'process-grid', 'mix', 'range', 'attrs', 'transform', 'delete', 'transcopy'])
     args = parser.parse_args()
     work = scratch_dir(args.work, 'timing')
     subprocess.run(['cargo', 'build', '--manifest-path', RUST/'Cargo.toml', '--locked',
@@ -83,7 +91,8 @@ def main():
     if len(set(numbers)) != len(numbers) or any(n < 0 for n in numbers):
         parser.error('Use unique, non-negative song numbers')
     failed = 0
-    for suite in args.suites:
+    suites = dict.fromkeys(s for name in args.suites for s in expand(name))
+    for suite in suites:
         rows = []
         with ThreadPoolExecutor(max_workers=args.jobs) as pool:
             for index, out in enumerate(pool.map(

@@ -427,8 +427,9 @@ fn length_humanize_and_dynamic() {
     assert_eq!(dynamic_track(&mut d, slot, 0), None);
 }
 
-/// Adaptive Groove (QUANTIZE 11-18): redoing a track's own set gives back
-/// the stored positions.
+/// Historical fixed-point diagnostic for Adaptive Groove (QUANTIZE 11-18).
+/// 3.21 itself changes some saved positions. The command comparison against
+/// those original application saves is in tests/groove_reference.rs.
 #[test]
 fn adaptive_groove_reproduces() {
     let mut per: std::collections::BTreeMap<u8, (u64, u64, u64, u64, u32)> = Default::default();

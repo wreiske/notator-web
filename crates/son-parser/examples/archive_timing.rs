@@ -38,7 +38,17 @@ fn main() {
         return;
     }
     let mut img = read(&args[1]);
-    let suite = args[2].as_str();
+    let (suite, offset) = match args[2].split_once('+') {
+        Some((name, extra)) => (name, extra.parse::<u32>().unwrap()),
+        None => (args[2].as_str(), 0),
+    };
+    let cases = match suite {
+        "adaptive" => 8,
+        "grid" => 60,
+        "preset" => 18,
+        _ => 1,
+    };
+    assert!(offset < cases);
     let seed = args[3].parse::<u32>().unwrap();
     let orig = read(&args[4]);
     let mut slots = img
@@ -61,13 +71,24 @@ fn main() {
         if t.events.is_empty() || n == 0 && !transform && !processing && suite != "normalize" {
             continue;
         }
-        let key = seed * 257 + slot as u32;
+        // Advance one position per pass so each individual track sees
+        // every combination. Offset zero reproduces the sampled pass.
+        let key = seed * 257 + slot as u32 + offset;
         let q = t.header[4];
         let mut mode = 1;
         let value = match suite {
             "off" => 10,
             "restore" => orig.track(slot).unwrap().header[4].min(18) as i8,
+            "reapply" if (11..=18).contains(&q) => q as i8,
+            "reapply" => continue,
             "adaptive" => (11 + key % 8) as i8,
+            "saved-groove" => {
+                let g = t.header[8] as i8;
+                if g == 0 || !(-18..=16).contains(&g) {
+                    continue;
+                }
+                g
+            }
             "preset" => -(1 + (key % 18) as i8),
             "transform" | "delete" | "transcopy" => {
                 models.insert(slot, sets::model(suite, key, &t.events[0]));
@@ -131,7 +152,7 @@ fn main() {
                 process_note_attributes(&mut img, slot, &attrs[&slot]);
             } else if suite == "normalize" {
                 normalize_track(&mut img, slot, None);
-            } else if value < 0 {
+            } else if value < 0 || suite == "saved-groove" {
                 assert!(groove_track(&mut img, slot, value));
             } else {
                 assert!(quantize_track(
