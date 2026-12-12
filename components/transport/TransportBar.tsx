@@ -971,7 +971,8 @@ export function TransportBar({
             ["*", "RECORD — Arm/disarm track recording"],
             ["/", "PUNCH — Toggle live punch-in recording"],
             ["[ / ]", "Step backward / forward 1 bar"],
-            ["⌘Z / Ctrl+Z", "UNDO — Restore last track edit (Slot 2)"],
+            ["Alt+T", "Transform the selected track or a pattern range"],
+            ["⌘Z / Ctrl+Z", "Undo or redo a Transform or track edit"],
             ["⌘S / Ctrl+S", "Save .SON file"],
             ["A W S E D F T G Y H U J K", "Play/Record MIDI notes when Record is armed"],
           ].map(([key, desc]) => (

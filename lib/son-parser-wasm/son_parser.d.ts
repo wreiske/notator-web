@@ -784,6 +784,12 @@ export class SonDocument {
      */
     trackStaffStyle(pattern: number, track: number): any;
     /**
+     * Read the 11 sets without opening the original destructive mode selector.
+     */
+    transformBank(pattern: number, track: number): any;
+    transformEdit(pattern: number, track: number, change: any, revision?: string | null): any;
+    transformHistory(): any;
+    /**
      * Multi-Track Transform (`C:0x3284a`): apply stored transform set `set_index`
      * (`0..11`) across patterns matching `opts`. Returns number of tracks processed.
      */
@@ -797,6 +803,7 @@ export class SonDocument {
      * recorded in header word `0x24`. Returns the restored slot, or -1 if none.
      */
     undoTrack(): number;
+    undoTransform(): boolean;
     /**
      * Read Universal Map `map_index` (`0..=4`; `4` is shared with Drum Map `out_note`).
      */
@@ -1084,9 +1091,13 @@ export interface InitOutput {
     readonly sondocument_trackFunction: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number];
     readonly sondocument_trackScoreMetadata: (a: number, b: number, c: number) => [number, number, number];
     readonly sondocument_trackStaffStyle: (a: number, b: number, c: number) => [number, number, number];
+    readonly sondocument_transformBank: (a: number, b: number, c: number) => [number, number, number];
+    readonly sondocument_transformEdit: (a: number, b: number, c: number, d: any, e: number, f: number) => [number, number, number];
+    readonly sondocument_transformHistory: (a: number) => [number, number, number];
     readonly sondocument_transformMulti: (a: number, b: number, c: number, d: number, e: any) => [number, number, number];
     readonly sondocument_transformTempoEvents: (a: number, b: number, c: number, d: number, e: number, f: any) => [number, number, number];
     readonly sondocument_undoTrack: (a: number) => number;
+    readonly sondocument_undoTransform: (a: number) => number;
     readonly sondocument_universalMap: (a: number, b: number) => [number, number, number];
     readonly sondocument_updateArrangeEntry: (a: number, b: number, c: any) => [number, number, number];
     readonly sondocument_updateEvent: (a: number, b: number, c: number, d: number, e: any) => [number, number, number];

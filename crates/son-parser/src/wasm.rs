@@ -154,6 +154,7 @@ pub struct SonDocument {
     mtc: timecode::Reader,
     ltc: ltc::Reader,
     triggers: tempo::AudioTriggers,
+    transforms: crate::transform::TransformSession,
 }
 
 #[wasm_bindgen(js_name = formatTimecode)]
@@ -248,6 +249,7 @@ impl SonDocument {
             mtc: timecode::Reader::default(),
             ltc: ltc::Reader::default(),
             triggers: tempo::AudioTriggers::default(),
+            transforms: Default::default(),
         })
     }
 
@@ -265,6 +267,7 @@ impl SonDocument {
             mtc: timecode::Reader::default(),
             ltc: ltc::Reader::default(),
             triggers: tempo::AudioTriggers::default(),
+            transforms: Default::default(),
         }
     }
 
@@ -966,6 +969,41 @@ impl SonDocument {
     }
 
     // ── Loop 1: Undo & Multi-Track Transform ────────────────────────────
+
+    /// Read the 11 sets without opening the original destructive mode selector.
+    #[wasm_bindgen(js_name = transformBank)]
+    pub fn transform_bank(&self, pattern:u16, track:u16) -> Result<JsValue, JsError> {
+        let slot = self.slot(pattern,track)?;
+        to_js(&crate::transform::bank(&self.image,slot).map_err(err)?)
+    }
+
+    #[wasm_bindgen(js_name = transformEdit)]
+    pub fn transform_edit(&mut self, pattern:u16, track:u16, change:JsValue, revision:Option<String>) -> Result<JsValue, JsError> {
+        let slot = self.slot(pattern,track)?;
+        if self.rec_session.is_some() {
+            return Err(err("Finish recording before editing Transform sets."));
+        }
+        let op:crate::transform::TransformEdit=from_js(change)?;
+        let result=self.transforms.edit(&mut self.image,slot,&op,revision.as_deref()).map_err(err)?;
+        if revision.is_some() && (result.stored || !result.tracks.is_empty()) {
+            self.song = None;
+        }
+        to_js(&result)
+    }
+
+    #[wasm_bindgen(js_name = transformHistory)]
+    pub fn transform_history(&self) -> Result<JsValue, JsError> {
+        to_js(&self.transforms.history(&self.image))
+    }
+
+    #[wasm_bindgen(js_name = undoTransform)]
+    pub fn undo_transform(&mut self) -> bool {
+        if self.rec_session.is_some() || self.transforms.swap(&mut self.image).is_none() {
+            return false;
+        }
+        self.song=None;
+        true
+    }
 
     /// Notator 3.21 Track Undo (`0x8E`): swaps Undo slot 2 back into the track
     /// recorded in header word `0x24`. Returns the restored slot, or -1 if none.

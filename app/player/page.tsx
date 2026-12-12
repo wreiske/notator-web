@@ -36,7 +36,9 @@ import { NotationTimeline } from "@/components/tracks/NotationTimeline";
 import { printScore, type PrintFromLayout } from "@/components/score/score-output";
 import { ScoreEditorModal } from "@/components/score/ScoreEditorModal";
 import { NotepadDialog } from "@/components/dialogs/NotepadDialog";
-import { processTarget, type ProcessTarget, type ProcessTab } from "@/lib/notator/processing";
+import { TransformDialog } from "@/components/dialogs/TransformDialog";
+import { historyNotice, type TransformTarget } from "@/lib/notator/transform";
+import { processTarget, type ProcessTab } from "@/lib/notator/processing";
 import { ProcessDataDialog } from "@/components/dialogs/ProcessDataDialog";
 import { FittimeDialog } from "@/components/dialogs/FittimeDialog";
 import { MapsDialog } from "@/components/dialogs/MapsDialog";
@@ -297,7 +299,7 @@ function PlayerContent() {
   const [showScoreEditor, setShowScoreEditor] = useState(false);
   const [showNotepad, setShowNotepad] = useState(false);
   const [showFittime, setShowFittime] = useState(false);
-  const [processDialog, setProcessDialog] = useState<ProcessTarget | null>(null);
+  const [processDialog, setProcessDialog] = useState<TransformTarget | null>(null);
   const [mapsDialog, setMapsDialog] = useState<"universal" | "drum" | null>(
     null,
   );
@@ -1285,6 +1287,12 @@ function PlayerContent() {
     const doc = docRef.current;
     if (!doc) return;
     stepPortRef.current?.close();
+    const group = doc.transformHistory();
+    if (group && doc.undoTransform()) {
+      refreshFromDocument(activePatternRef.current);
+      showNotice(historyNotice(group));
+      return;
+    }
     const restored = doc.undoTrack();
     if (restored < 0) {
       showNotice("Nothing in Notator Undo Slot 2");
@@ -1355,6 +1363,32 @@ function PlayerContent() {
     setGrooveDesignDialog({ tab, pattern: target.pattern, track: target.track });
   }, []);
 
+  const openProcess = useCallback((tab: ProcessTab | "transform" | "delete-keep-events", index?: number, quickGrid = false) => {
+    const data = songRef.current;
+    const engine = engineRef.current;
+    const track = index == null
+      ? data?.tracks.find((t) => t.trackIndex === selectedTrackSlotRef.current)
+      : data?.tracks[index];
+    if (!data || !track || !docRef.current) {
+      showNotice("Select a track first.");
+      return;
+    }
+    if (engine?.isRecordingActive()) {
+      showNotice("Finish recording before processing the track.");
+      return;
+    }
+    const isTransform = tab === "transform" || tab === "delete-keep-events";
+    const target = processTarget(data, track, engine?.isUsingArrangement() ? currentArrangementIndex : -1,
+      leftLocator, rightLocator, isTransform ? "data" : tab);
+    if (!target) {
+      showNotice("Choose an intact source track to process.");
+      return;
+    }
+    if (quickGrid) target.quickGrid = track.params.quantize < 10 ? track.params.quantize : 4;
+    setContextMenu(null);
+    setProcessDialog(isTransform ? { ...target, transform: tab } : target);
+  }, [currentArrangementIndex, leftLocator, rightLocator, showNotice]);
+
   // Global keyboard shortcuts (Notator transport + Undo + Save + QWERTY recording)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -1377,6 +1411,11 @@ function PlayerContent() {
         return;
       }
 
+      if (e.altKey && !e.shiftKey && !e.metaKey && !e.ctrlKey && e.code === "KeyT" && docRef.current) {
+        e.preventDefault();
+        openProcess("transform");
+        return;
+      }
       if (e.altKey && !e.metaKey && !e.ctrlKey && e.code === "KeyA" && docRef.current) {
         e.preventDefault();
         openTiming("adaptive");
@@ -1470,6 +1509,7 @@ function PlayerContent() {
   }, [
     editor,
     openTiming,
+    openProcess,
     recordArmed,
     punchActive,
     stepInputActive,
@@ -2318,30 +2358,6 @@ function PlayerContent() {
     [song, activePatternIndex, selectedTrackIndex, refreshFromDocument],
   );
 
-  const openProcess = useCallback((tab: ProcessTab, index?: number, quickGrid = false) => {
-    const data = songRef.current;
-    const engine = engineRef.current;
-    const track = index == null
-      ? data?.tracks.find((t) => t.trackIndex === selectedTrackSlotRef.current)
-      : data?.tracks[index];
-    if (!data || !track || !docRef.current) {
-      showNotice("Select a track first.");
-      return;
-    }
-    if (engine?.isRecordingActive()) {
-      showNotice("Finish recording before processing the track.");
-      return;
-    }
-    const target = processTarget(data, track, engine?.isUsingArrangement() ? currentArrangementIndex : -1, leftLocator, rightLocator, tab);
-    if (!target) {
-      showNotice("Choose an intact source track to process.");
-      return;
-    }
-    if (quickGrid) target.quickGrid = track.params.quantize < 10 ? track.params.quantize : 4;
-    setContextMenu(null);
-    setProcessDialog(target);
-  }, [currentArrangementIndex, leftLocator, rightLocator, showNotice]);
-
   // Unified track function runner (Functions + Quantize + Context Menu)
   const runTrackFunction = useCallback(
     (kind: TrackFunction, overrideTrackIdx?: number) => {
@@ -2444,29 +2460,7 @@ function PlayerContent() {
         return;
       }
       if (kind === "delete-keep-events" || kind === "transform") {
-        setPromptRequest({
-          title:
-            kind === "transform" ? "Transform Track" : "Delete / Keep Events",
-          message: "Select which Transform Set (1–11) stored in the song to run.",
-          fields: [
-            {
-              key: "setNum",
-              label: "Transform Set (1–11)",
-              type: "number",
-              defaultValue: "1",
-              min: 1,
-              max: 11,
-            },
-          ],
-          confirmLabel: "Apply",
-          onConfirm: ({ setNum }) => {
-            const n = Number(setNum);
-            if (!Number.isInteger(n) || n < 1 || n > 11) return;
-            editDocument((doc) => {
-              doc.trackFunction(pattern, slot, kind, n - 1);
-            });
-          },
-        });
+        openProcess(kind, overrideTrackIdx);
         return;
       }
       if (kind === "extract-channel") {
@@ -3905,7 +3899,25 @@ function PlayerContent() {
         />
       )}
 
-      {processDialog && docRef.current && (
+      {processDialog?.transform && docRef.current && (
+        <TransformDialog
+          doc={docRef.current}
+          target={processDialog}
+          onApply={(report) => {
+            setProcessDialog(null);
+            refreshFromDocument(activePatternRef.current);
+            const count = report.tracks.length;
+            const summary = [
+              count ? `Updated ${count} ${count === 1 ? "track" : "tracks"}` : "",
+              report.stored ? "Stored the Transform set" : "",
+            ].filter(Boolean).join(". ");
+            showNotice(`${summary}. Undo restores the full change.`);
+          }}
+          onClose={() => setProcessDialog(null)}
+        />
+      )}
+
+      {processDialog && !processDialog.transform && docRef.current && (
         <ProcessDataDialog
           doc={docRef.current}
           target={processDialog}

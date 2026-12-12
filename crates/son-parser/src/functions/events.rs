@@ -31,6 +31,11 @@ const MAPS_OFFSET: usize = 0x958;
 /// How one condition of a transform set compares a value with its two
 /// bounds `lo` and `hi`. The 2-bit codes are the program's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "wasm",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase")
+)]
 pub enum Cond {
     /// 0: every value ("*").
     All,
@@ -59,6 +64,11 @@ impl Cond {
 /// What a transform set does with the events that meet its conditions
 /// (set byte 0x3A; the program's names are from `CREATOR.RSC`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "wasm",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(from = "u8", into = "u8")
+)]
 pub enum SetMode {
     /// 0, "Transform": change the events in place.
     Transform,
@@ -71,6 +81,16 @@ pub enum SetMode {
     Other(u8),
 }
 
+impl From<u8> for SetMode {
+    fn from(value: u8) -> Self {
+        Self::from_byte(value)
+    }
+}
+impl From<SetMode> for u8 {
+    fn from(value: SetMode) -> Self {
+        value.byte()
+    }
+}
 impl SetMode {
     fn from_byte(b: u8) -> Self {
         match b {
@@ -93,6 +113,11 @@ impl SetMode {
 /// A result field of a transform set (signed words 0x22..0x28): what the
 /// field of a matching event becomes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "wasm",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(from = "i16", into = "i16")
+)]
 pub enum Result16 {
     /// `-1`: unchanged ("*").
     Keep,
@@ -105,6 +130,16 @@ pub enum Result16 {
     Field(i16),
 }
 
+impl From<i16> for Result16 {
+    fn from(value: i16) -> Self {
+        Self::from_word(value)
+    }
+}
+impl From<Result16> for i16 {
+    fn from(value: Result16) -> Self {
+        value.word()
+    }
+}
 impl Result16 {
     fn from_word(w: i16) -> Self {
         match w {
@@ -126,6 +161,11 @@ impl Result16 {
 /// THIS RESULT", "Event Value may be processed"). Layout as stored, offsets in
 /// the 0x50-byte set; positions are relative to bar 1 (`pos - 0x1E00`).
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "wasm",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase")
+)]
 pub struct TransformSet {
     /// Byte 0 bit 0: the event's status must be [`status`](Self::status)
     /// (`N:0x112ae`; a status-8 note-off also passes when it is 0x90). It
@@ -205,7 +245,12 @@ pub struct TransformSet {
     /// The set as stored; bytes not decoded above (byte 0 bit 1, byte 1 bits 6-7, byte 2
     /// bits 5-7, bytes 0x03, 0x20-0x21, 0x2B, 0x2E-0x2F, 0x34, 0x3B-0x4F) are
     /// written back from here.
+    #[cfg_attr(feature = "wasm", serde(skip, default = "empty_set_bytes"))]
     pub raw: [u8; SET_LEN],
+}
+#[cfg(feature = "wasm")]
+fn empty_set_bytes() -> [u8; SET_LEN] {
+    [0; SET_LEN]
 }
 
 fn w16(b: &[u8], o: usize) -> i16 {
@@ -448,6 +493,7 @@ pub fn tos_random_next(state: &mut u32) -> u32 {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "wasm", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "wasm", serde(rename_all = "camelCase"))]
+#[derive(Hash)]
 pub struct MultiTransformOptions {
     /// Inclusive first pattern (`0..=99`; dialog range `1..=99`).
     pub from_pattern: u8,
@@ -697,7 +743,8 @@ pub fn apply_transform_set_with_rng<F: FnMut() -> u32>(
     set: &TransformSet,
     mut rng: F,
 ) -> bool {
-    let Some((t, scratch)) = run_transform_worker(img, slot, set, &mut rng, &mut Scan::default()) else {
+    let Some((t, scratch)) = run_transform_worker(img, slot, set, &mut rng, &mut Scan::default())
+    else {
         return false;
     };
     snapshot_undo(img, slot);
@@ -721,7 +768,7 @@ pub fn transform_in_place<F: FnMut() -> u32>(
     true
 }
 
-fn finish_transform_in_place(
+pub(crate) fn finish_transform_in_place(
     img: &mut SonImage,
     slot: u16,
     set: &TransformSet,
@@ -779,6 +826,7 @@ pub(crate) struct Scan {
     pub one: bool,
     pub first: Option<usize>,
     pub matches: usize,
+    pub trace: Option<crate::transform::Trace>,
 }
 
 pub(crate) fn run_transform_worker<F: FnMut() -> u32>(
@@ -861,8 +909,8 @@ pub(crate) fn run_transform_worker<F: FnMut() -> u32>(
         if status == 0x90 && d2 != 0 {
             // C:1E8F0 tests trap 0x1D's tick result as a boolean. A
             // release at raw tick zero cannot provide a linked pointer.
-            note_off = crate::quantize::note_off_of(&t.events, i)
-                .filter(|&j| t.events[j].position() != 0);
+            note_off =
+                crate::quantize::note_off_of(&t.events, i).filter(|&j| t.events[j].position() != 0);
             length = match note_off {
                 Some(j) => t.events[j].position() as i64 - ev.position() as i64,
                 None => 0xBB8,
@@ -896,12 +944,19 @@ pub(crate) fn run_transform_worker<F: FnMut() -> u32>(
         }
         scan.first.get_or_insert(i);
         scan.matches += 1;
+        let before_length = note_off.map(|_| length);
+        let matched_index = i;
         if delete {
+            if let Some(trace) = &mut scan.trace {
+                trace.capture(&ev, before_length, None, false);
+            }
             if let Some(j) = note_off {
                 mark_deleted(&mut t.events[j]);
             }
             mark_deleted(&mut t.events[i]);
-            if scan.one { break; }
+            if scan.one {
+                break;
+            }
             i += 1;
             continue;
         }
@@ -966,6 +1021,13 @@ pub(crate) fn run_transform_worker<F: FnMut() -> u32>(
             if set.op_map {
                 let b = maps.as_ref()?;
                 let at = MAPS_OFFSET as i64 + ((set.map as i64) << 7) + v as i16 as i64;
+                if scan.trace.is_some()
+                    && !(MAPS_OFFSET as i64
+                        ..MAPS_OFFSET as i64 + 128 * crate::options::UNIVERSAL_MAP_COUNT as i64)
+                        .contains(&at)
+                {
+                    return None;
+                }
                 match usize::try_from(at).ok().and_then(|a| b.get(a)) {
                     Some(&m) => v = m as i8 as i64,
                     None => return None,
@@ -1033,6 +1095,7 @@ pub(crate) fn run_transform_worker<F: FnMut() -> u32>(
             }
         }
         let now_note = st & 0xF0 == 0x90;
+        let mut after_length = None;
         if let Some(j) = note_off {
             if copy {
                 // C:0x33358 / C:0x333b4 -> trap 0x2b: save original paired
@@ -1051,6 +1114,7 @@ pub(crate) fn run_transform_worker<F: FnMut() -> u32>(
                     l if l > 0 => l as i64,
                     _ => f[5],
                 };
+                after_length = Some(len);
                 let off = &mut t.events[j];
                 off.set_channel((st & 0xF) as u8);
                 off.set_data1(nd1 as u8);
@@ -1066,6 +1130,7 @@ pub(crate) fn run_transform_worker<F: FnMut() -> u32>(
             } else {
                 0x18
             };
+            after_length = Some(len);
             let on = &mut t.events[i];
             let mut off = Event {
                 lead: on.lead,
@@ -1076,7 +1141,18 @@ pub(crate) fn run_transform_worker<F: FnMut() -> u32>(
             t.events.insert(i + 1, off);
             i += 1;
         }
-        if scan.one { break; }
+        if let Some(trace) = &mut scan.trace {
+            let wrapped = |v| !(0..=0xF_FFFE).contains(&v);
+            trace.wrapped += usize::from(
+                wrapped(new_pos) || after_length.is_some_and(|len| wrapped(new_pos + len)),
+            );
+            let event = &t.events[matched_index];
+            let actual = after_length.map(|n| ((new_pos + n) & 0xF_FFFF) - event.position() as i64);
+            trace.capture(&ev, before_length, Some((event, actual)), copy);
+        }
+        if scan.one {
+            break;
+        }
         i += 1;
     }
     Some((t, copy.then_some(scratch)))

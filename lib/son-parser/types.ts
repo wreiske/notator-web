@@ -552,6 +552,104 @@ export interface MultiTransformOptions {
   includeMuted: boolean;
 }
 
+/** Raw 3.21 conditions use exclusive upper bounds. Result words are
+ * -1 for keep, -2 … -6 for processed fields, or non-negative constants. */
+export type TransformCondition = "all" | "equal" | "inside" | "outside";
+export interface TransformSet {
+  statusCond: boolean;
+  channelCond: TransformCondition;
+  data1Cond: TransformCondition;
+  data2Cond: TransformCondition;
+  positionCond: TransformCondition;
+  subpositionCond: TransformCondition;
+  lengthCond: TransformCondition;
+  position: [number, number];
+  length: [number, number];
+  subposition: [number, number];
+  status: number;
+  channel: [number, number];
+  data1: [number, number];
+  data2: [number, number];
+  resultStatus: number;
+  resultChannel: number;
+  resultData1: number;
+  resultData2: number;
+  resultLength: number;
+  process: number;
+  opMul: boolean;
+  opAdd: boolean;
+  opRamp: boolean;
+  opRandom: boolean;
+  opMap: boolean;
+  add: number;
+  start: number;
+  end: number;
+  map: number;
+  mul: number;
+  mode: number;
+}
+export interface NamedTransform {
+  name: string;
+  model: TransformSet;
+}
+export interface TransformBank {
+  sets: NamedTransform[];
+  canStore: boolean;
+  ppq: number;
+  slot: number;
+  name: string;
+  channel: number;
+  revision: string;
+}
+export interface TransformEdit {
+  base: string;
+  index: number;
+  preset: NamedTransform;
+  action: "store" | "apply" | "both";
+  range?: MultiTransformOptions;
+  seed: number;
+}
+export interface TransformSample {
+  tick: number;
+  kind: string;
+  status: number;
+  channel: number;
+  data1: number;
+  data2: number;
+  length?: number;
+}
+export interface TransformTrack {
+  slot: number;
+  name: string;
+  channel: number;
+  matched: number;
+  before: number;
+  after: number;
+  attacksBefore: number;
+  attacksAfter: number;
+  unpairedBefore: number;
+  unpairedAfter: number;
+  examples: {before: TransformSample; after?: TransformSample}[];
+}
+export interface TransformPreview {
+  revision: string;
+  stored: boolean;
+  eligible: number;
+  matched: number;
+  tracks: TransformTrack[];
+  commands: number;
+  setup: number;
+  wrapped: number;
+  skippedLinks: number;
+  skippedDamaged: number;
+}
+export interface TransformHistory {
+  slot: number;
+  tracks: number;
+  stored: boolean;
+  redo: boolean;
+}
+
 export interface SegmentCopyOptions {
   srcStart: number;
   srcEnd: number;

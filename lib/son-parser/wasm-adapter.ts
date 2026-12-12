@@ -31,6 +31,10 @@ import type {
   MidiMeaning,
   MidiMixerEvent,
   MultiTransformOptions,
+  TransformBank,
+  TransformEdit,
+  TransformHistory,
+  TransformPreview,
   NoteAttrParams,
   NewScoreSymbol,
   ScoreSymbolEdit,
@@ -261,6 +265,11 @@ export interface SonDocument extends PlaySource {
   upgradeResetsChannelNames(): boolean;
   /** Notator 3.21 Track Undo: swaps Undo slot 2 back; returns restored slot or -1. */
   undoTrack(): number;
+  transformBank(pattern: number, track: number): TransformBank;
+  /** Without a revision this only previews the change. */
+  transformEdit(pattern: number, track: number, edit: TransformEdit, revision?: string): TransformPreview;
+  transformHistory(): TransformHistory | undefined;
+  undoTransform(): boolean;
   /** Multi-Track Transform across patterns; returns number of tracks processed. */
   transformMulti(
     refPattern: number,
@@ -849,6 +858,10 @@ function wrapDoc(doc: InstanceType<WasmModule["SonDocument"]>, mod: WasmModule):
     upgradeTo321: () => doc.upgradeTo321() as UpgradeReport,
     upgradeResetsChannelNames: () => doc.upgradeResetsChannelNames(),
     undoTrack: () => doc.undoTrack(),
+    transformBank: (p, t) => doc.transformBank(p, t) as TransformBank,
+    transformEdit: (p, t, edit, revision) => doc.transformEdit(p, t, edit, revision) as TransformPreview,
+    transformHistory: () => doc.transformHistory() as TransformHistory | undefined,
+    undoTransform: () => doc.undoTransform(),
     transformMulti: (refPattern, refTrack, setIndex, opts) =>
       doc.transformMulti(refPattern, refTrack, setIndex, opts),
     copyTrack321: (srcPattern, srcTrack, dstPattern, dstTrack, onOccupied = 0) =>

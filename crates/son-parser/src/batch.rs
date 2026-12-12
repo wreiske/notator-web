@@ -181,7 +181,7 @@ fn validate_attrs(p: &NoteAttrParams) -> Result<bool, &'static str> {
         || p.attr10_glyph.is_some())
 }
 
-fn unpaired(t: &TrackBlock) -> usize {
+pub(crate) fn unpaired(t: &TrackBlock) -> usize {
     let links = crate::event_editor::partners(t);
     t.events
         .iter()
