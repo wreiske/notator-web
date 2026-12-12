@@ -2,7 +2,10 @@
 //! Used by tools/oracle/archive321.py. No filenames or musical content go in fixtures.
 #[path = "../tests/common/process.rs"]
 mod process;
+#[path = "../tests/common/event_sets.rs"]
+mod sets;
 use serde_json::json;
+use son_parser::functions::events::transform_in_place;
 use son_parser::functions::process::{normalize_track, process_note_attributes, ProcessSession};
 use son_parser::image::SonImage;
 use son_parser::quantize::{groove_track, quantize_track, QuantizeMode};
@@ -49,11 +52,13 @@ fn main() {
     let mut attacks = 0;
     let mut params = std::collections::BTreeMap::new();
     let mut attrs = std::collections::BTreeMap::new();
+    let transform = matches!(suite, "transform" | "delete" | "transcopy");
+    let mut models = std::collections::BTreeMap::new();
     let processing = matches!(suite, "process-grid" | "mix" | "range");
     for slot in slots {
         let Some(t) = img.track(slot) else { continue };
         let n = t.events.iter().filter(|e| e.is_note_on()).count();
-        if t.events.is_empty() || n == 0 && !processing && suite != "normalize" {
+        if t.events.is_empty() || n == 0 && !transform && !processing && suite != "normalize" {
             continue;
         }
         let key = seed * 257 + slot as u32;
@@ -64,6 +69,10 @@ fn main() {
             "restore" => orig.track(slot).unwrap().header[4].min(18) as i8,
             "adaptive" => (11 + key % 8) as i8,
             "preset" => -(1 + (key % 18) as i8),
+            "transform" | "delete" | "transcopy" => {
+                models.insert(slot, sets::model(suite, key, &t.events[0]));
+                0
+            }
             "normalize" | "attrs" => 0,
             "grid" | "process-grid" | "mix" | "range" => {
                 mode = (key % 6) as u8;
@@ -109,7 +118,14 @@ fn main() {
         let actual = read(after);
         let mut session = ProcessSession::default();
         for &(slot, _, value, mode) in &plan {
-            if processing {
+            if transform {
+                assert!(transform_in_place(
+                    &mut img,
+                    slot,
+                    &models[&slot],
+                    &mut || unreachable!()
+                ));
+            } else if processing {
                 session.run(&mut img, slot, &params[&slot]);
             } else if suite == "attrs" {
                 process_note_attributes(&mut img, slot, &attrs[&slot]);
@@ -128,7 +144,11 @@ fn main() {
             let ours = img.track(slot).unwrap();
             let theirs = actual.track(slot).expect("missing target track");
             let h = ours.header != theirs.header;
-            if h || ours.events != theirs.events {
+            let edge = transform
+                && (ours.end_mark[..4] != theirs.end_mark[..4]
+                    || ours.leading_ext != theirs.leading_ext
+                    || ours.trailer != theirs.trailer);
+            if h || edge || ours.events != theirs.events {
                 let mut changed = ours.events.len().abs_diff(theirs.events.len());
                 let mut first = None;
                 for (i, (x, y)) in ours.events.iter().zip(&theirs.events).enumerate() {
@@ -137,7 +157,7 @@ fn main() {
                         first.get_or_insert(i);
                     }
                 }
-                diffs.push(json!({"slot":slot,"target":value,"mode":mode,"first":first,"changes":changed,"header":h}));
+                diffs.push(json!({"slot":slot,"target":value,"mode":mode,"first":first,"changes":changed,"header":h,"boundary":edge}));
             }
         }
         if let Some(result) = args.get(7) {
@@ -152,6 +172,14 @@ fn main() {
                 .into_iter()
                 .map(|(slot, p)| (slot, process::packed_attrs(&p))),
         )
+        .chain(models.into_iter().map(|(slot, m)| {
+            let words = m
+                .to_bytes()
+                .chunks_exact(2)
+                .map(|b| u16::from_be_bytes([b[0], b[1]]))
+                .collect::<Vec<_>>();
+            (slot, words)
+        }))
         .collect::<std::collections::BTreeMap<_, _>>();
     println!(
         "{}",

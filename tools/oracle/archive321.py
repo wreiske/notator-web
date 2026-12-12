@@ -34,6 +34,14 @@ def check(root, work, suite, reuse, n):
     for slot, old, value, mode in plan:
         if suite == 'normalize':
             steps.append((0x19f0e, [slot, -2], [], []))
+        elif suite in ('transform', 'delete', 'transcopy'):
+            # C:32d94 receives D0=slot, D1=0 for the whole track and
+            # A0=model (here in the Fast Transform temporary buffer).
+            block = 0x4b3ea
+            params = initial['settings'][str(slot)]
+            fields = [(block + 2*i, params[i:i+8]) for i in range(0, len(params), 8)]
+            editor = [(0x4b16c, 1), (0x4ba6a, slot)] if suite == 'transcopy' else []
+            steps.append((0x32d94, [slot, 0, ('a0', block)], [], [*editor, *fields]))
         elif initial['settings']:
             # Hatari splits long lines. Keep each debugger write <= 16 bytes.
             params = initial['settings'][str(slot)]
@@ -62,7 +70,7 @@ def main():
     parser.add_argument('--jobs', type=int, default=2)
     parser.add_argument('--only', type=int, nargs='+')
     parser.add_argument('--reuse', action='store_true')
-    parser.add_argument('suites', nargs='+', choices=['off', 'restore', 'adaptive', 'grid', 'preset', 'normalize', 'process-grid', 'mix', 'range', 'attrs'])
+    parser.add_argument('suites', nargs='+', choices=['off', 'restore', 'adaptive', 'grid', 'preset', 'normalize', 'process-grid', 'mix', 'range', 'attrs', 'transform', 'delete', 'transcopy'])
     args = parser.parse_args()
     work = scratch_dir(args.work, 'timing')
     subprocess.run(['cargo', 'build', '--manifest-path', RUST/'Cargo.toml', '--locked',

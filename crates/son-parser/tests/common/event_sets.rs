@@ -265,3 +265,80 @@ pub fn prepare(img: &mut SonImage, name: &str, index: usize) {
         }
     }
 }
+
+// Use deterministic, varied settings to check real songs while keeping
+// the song-side Transform banks untouched. Each worker call starts at the
+// first event of a different track. No selection table is shared with Rust.
+pub fn model(suite: &str, key: u32, first: &son_parser::image::Event) -> TransformSet {
+    let names: &[&str] = match suite {
+        "delete" => &[
+            "d_keys",
+            "d_keys_out",
+            "d_ctrl",
+            "d_cpress",
+            "d_pos",
+            "d_pos_out",
+            "d_pos_eq",
+            "d_vel",
+            "d_vel_in",
+            "d_len",
+            "d_len_eq",
+            "d_len_out",
+            "d_sub",
+            "d_sub_out",
+            "d_ch",
+            "d_all",
+            "d_off8",
+            "d_off9",
+        ],
+        "transcopy" => &[
+            "t_transpose",
+            "t_down",
+            "t_pos",
+            "t_chan",
+            "t_len",
+            "t_ramp",
+            "t_vel_mul",
+            "t_to_ctrl",
+            "t_map",
+            "t_swap",
+            "t_ctrl",
+        ],
+        _ => &[
+            "t_transpose",
+            "t_down",
+            "t_vel_mul",
+            "t_vel_fix",
+            "t_vel_big",
+            "t_chan",
+            "t_len",
+            "t_len_proc",
+            "t_pos",
+            "t_pos_back",
+            "t_to_ctrl",
+            "t_ctrl_to_note",
+            "t_ctrl",
+            "t_ramp",
+            "t_ramp_step",
+            "t_map",
+            "t_swap",
+            "t_all_ch",
+            "t_all_pos",
+            "t_map2",
+            "t_map2_add",
+            "t_puser",
+            "t_puser_fix",
+            "t_puser_small",
+        ],
+    };
+    let mut set = preset(names[key as usize % names.len()]);
+    if suite == "transcopy" {
+        set.mode = SetMode::Copy;
+    }
+    // Every third input also checks a per-track channel condition.
+    if (key as usize / names.len()) % 3 == 0 {
+        set.channel_cond = son_parser::functions::events::Cond::Equal;
+        set.channel.0 = first.channel();
+    }
+    set
+}

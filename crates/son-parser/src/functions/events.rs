@@ -202,7 +202,7 @@ pub struct TransformSet {
     pub mul: i32,
     /// Byte 0x3A.
     pub mode: SetMode,
-    /// The set as stored; bytes not decoded above (byte 1 bits 6-7, byte 2
+    /// The set as stored; bytes not decoded above (byte 0 bit 1, byte 1 bits 6-7, byte 2
     /// bits 5-7, bytes 0x03, 0x20-0x21, 0x2B, 0x2E-0x2F, 0x34, 0x3B-0x4F) are
     /// written back from here.
     pub raw: [u8; SET_LEN],
@@ -257,7 +257,8 @@ impl TransformSet {
     /// Encode as stored.
     pub fn to_bytes(&self) -> [u8; SET_LEN] {
         let mut b = self.raw;
-        b[0] = self.status_cond as u8
+        b[0] = (b[0] & 0x02)
+            | self.status_cond as u8
             | self.channel_cond.bits() << 2
             | self.data1_cond.bits() << 4
             | self.data2_cond.bits() << 6;
@@ -707,7 +708,7 @@ pub fn apply_transform_set_with_rng<F: FnMut() -> u32>(
 /// Apply `set` to `slot` in place without taking a pre-transform undo snapshot
 /// (exact `C:0x32d94(slot, 0, set)` as called inside Multi-Track Transform
 /// `C:0x3284a`).
-fn transform_in_place<F: FnMut() -> u32>(
+pub fn transform_in_place<F: FnMut() -> u32>(
     img: &mut SonImage,
     slot: u16,
     set: &TransformSet,
@@ -858,7 +859,10 @@ pub(crate) fn run_transform_worker<F: FnMut() -> u32>(
         let (d1, d2, ch) = (ev.data1(), ev.data2(), ev.channel());
         let mut note_off: Option<usize> = None;
         if status == 0x90 && d2 != 0 {
-            note_off = crate::quantize::note_off_of(&t.events, i);
+            // C:1E8F0 tests trap 0x1D's tick result as a boolean. A
+            // release at raw tick zero cannot provide a linked pointer.
+            note_off = crate::quantize::note_off_of(&t.events, i)
+                .filter(|&j| t.events[j].position() != 0);
             length = match note_off {
                 Some(j) => t.events[j].position() as i64 - ev.position() as i64,
                 None => 0xBB8,
@@ -893,10 +897,8 @@ pub(crate) fn run_transform_worker<F: FnMut() -> u32>(
         scan.first.get_or_insert(i);
         scan.matches += 1;
         if delete {
-            if status == 0x90 && d2 != 0 {
-                if let Some(j) = crate::quantize::note_off_of(&t.events, i) {
-                    mark_deleted(&mut t.events[j]);
-                }
+            if let Some(j) = note_off {
+                mark_deleted(&mut t.events[j]);
             }
             mark_deleted(&mut t.events[i]);
             if scan.one { break; }

@@ -363,6 +363,10 @@ pub(crate) fn sort_merged(t: &mut TrackBlock) {
         resort(t);
         return;
     };
+    // N:1546A / N:15482 end a two-run merge with 000FFFFF. An
+    // already ordered track never takes this path. The word beyond
+    // the marker carries stale memory and is not written by the ST.
+    t.end_mark[..4].copy_from_slice(&[0, 0x0F, 0xFF, 0xFF]);
     let mut run2 = TrackBlock {
         events: t.events.split_off(k),
         ..TrackBlock::empty(t.header)

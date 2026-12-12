@@ -26,8 +26,14 @@ def capture(song, target, steps, skips=()):
     # to dozens of long tracks. The adapter still quits immediately on Save.
     # Each added notation record shifts the remaining song in memory.
     # Editing thousands of attacks on the emulated ST can take many frames.
+    # TransCOPY can nearly double the heap, sorting once per merge.
+    # In particular, the second run of a merge can require an
+    # insertion sort over two interleaved copies of a 12,672-event track.
+    copying = any(addr == 0x32d94 and (0x4b16c, 1) in settings
+                  for addr, _, _, settings in steps)
     attributes = any(addr == 0x3b092 for addr, *_ in steps)
-    core.RUN_VBLS = max(core.RUN_VBLS, 480000 if attributes else 60000)
+    budget = 2400000 if copying else 480000 if attributes else 60000
+    core.RUN_VBLS = max(core.RUN_VBLS, budget)
 
     def run(cmd, **options):
         # The adapter has prepared all debugger scripts in an isolated
@@ -64,8 +70,8 @@ def capture(song, target, steps, skips=()):
                 pop = 2 * len(words)
         if pop:
             save.write_text(f'r a7 = "a7+{pop}"\n' + save.read_text())
-        if attributes:
-            options["timeout"] = 640
+        if copying or attributes:
+            options["timeout"] = 3000 if copying else 640
         return subprocess.run(cmd, **options)
 
     # Swap only the loaded adapter's process launcher. Parallel runs do
