@@ -59,6 +59,7 @@ export const sondocument_lengthTrack: (a: number, b: number, c: number, d: numbe
 export const sondocument_linesToChannels: (a: number, b: number, c: number, d: number) => [number, number, number];
 export const sondocument_loadArr: (a: number, b: number, c: number, d: number) => [number, number, number];
 export const sondocument_loadPat: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number];
+export const sondocument_loadPrt: (a: number, b: number, c: number) => [number, number];
 export const sondocument_loadRef: (a: number, b: number, c: number) => [number, number, number];
 export const sondocument_loadSeq: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
 export const sondocument_loadSetupFromBytes: (a: number, b: number, c: number, d: any) => [number, number, number];
@@ -102,6 +103,7 @@ export const sondocument_rmgMidiLearn: (a: number, b: number, c: number, d: numb
 export const sondocument_rowTracks: (a: number, b: number) => [number, number, number];
 export const sondocument_saveArr: (a: number) => [number, number, number, number];
 export const sondocument_savePat: (a: number, b: number) => [number, number, number, number];
+export const sondocument_savePrt: (a: number, b: any) => [number, number, number, number];
 export const sondocument_saveRef: (a: number) => [number, number, number, number];
 export const sondocument_saveSeq: (a: number, b: number, c: number) => [number, number, number, number];
 export const sondocument_scoreFontStyles: (a: number) => [number, number, number];

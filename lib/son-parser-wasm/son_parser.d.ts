@@ -237,6 +237,7 @@ export class SonDocument {
      * Load a `.PAT` file into `pattern` (`C:0x18ece`). Returns a `LoadPatReport`.
      */
     loadPat(pattern: number, data: Uint8Array, file_stem?: string | null): any;
+    loadPrt(data: Uint8Array): void;
     /**
      * Load raw `.REF` bytes into Slot 5 (`C:0x18c86`, saves old Slot 5 to Undo).
      */
@@ -417,6 +418,10 @@ export class SonDocument {
      * Save a 16-track pattern as packed `.PAT` bytes (`C:0x1902e`).
      */
     savePat(pattern: number): Uint8Array;
+    /**
+     * Read the current adaptation or preview a draft without changing Undo.
+     */
+    savePrt(layout: any): Uint8Array;
     /**
      * Save Slot 5 Reference Track to raw `.REF` bytes (`C:0x18ca2`).
      */
@@ -814,6 +819,7 @@ export interface InitOutput {
     readonly sondocument_linesToChannels: (a: number, b: number, c: number, d: number) => [number, number, number];
     readonly sondocument_loadArr: (a: number, b: number, c: number, d: number) => [number, number, number];
     readonly sondocument_loadPat: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number];
+    readonly sondocument_loadPrt: (a: number, b: number, c: number) => [number, number];
     readonly sondocument_loadRef: (a: number, b: number, c: number) => [number, number, number];
     readonly sondocument_loadSeq: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
     readonly sondocument_loadSetupFromBytes: (a: number, b: number, c: number, d: any) => [number, number, number];
@@ -857,6 +863,7 @@ export interface InitOutput {
     readonly sondocument_rowTracks: (a: number, b: number) => [number, number, number];
     readonly sondocument_saveArr: (a: number) => [number, number, number, number];
     readonly sondocument_savePat: (a: number, b: number) => [number, number, number, number];
+    readonly sondocument_savePrt: (a: number, b: any) => [number, number, number, number];
     readonly sondocument_saveRef: (a: number) => [number, number, number, number];
     readonly sondocument_saveSeq: (a: number, b: number, c: number) => [number, number, number, number];
     readonly sondocument_scoreFontStyles: (a: number) => [number, number, number];

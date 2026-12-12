@@ -245,3 +245,105 @@ fn pat_save_load_conflict_and_ghost_tracks_match_live_321() {
     let fresh = new_song();
     assert_eq!(save_pat(&fresh, 1), Err(FileOpError::EmptySlot));
 }
+
+#[test]
+fn printer_images_and_undo_are_independent_of_adjacent_slots() {
+    use son_parser::functions::undo_track;
+    use son_parser::score_layout::{PrintPageLayout, PrinterType};
+    let mut img = new_song_loaded();
+    assert_eq!(save_prt(&img), Err(FileOpError::EmptySlot));
+    let mut layout = PrintPageLayout::from_image(&img);
+    layout.printer_type = Some(PrinterType::Pin24);
+    layout.printer_adaptation_name = "Müller 24".into();
+    layout.write_to_image(&mut img);
+    let created = save_prt(&img).unwrap();
+    assert_eq!(created.len(), 464);
+    assert_eq!(&created[458..], &[0; 6]);
+    let jet = save_prt(&fixture("DRUMMAP.SON")).unwrap();
+    assert_eq!(fnv1a(&jet), 0x4610_4a06_d3c0_1d18); // JET_300.PRT
+    let example = fixture("EXAMPLE.SON");
+    assert_eq!(save_prt(&example).unwrap()[2], 0xff);
+    assert_eq!(example.blob(SLOT_PRINTER).unwrap()[2], 0x2c);
+    load_prt(&mut img, &jet).unwrap();
+    let mut img = SonImage::parse(&img.to_bytes()).unwrap();
+    assert_eq!(img.blob(SLOT_PRINTER).unwrap().len(), 470);
+    assert_eq!(save_prt(&img).unwrap(), jet);
+    assert_eq!(undo_track(&mut img), Some(SLOT_PRINTER));
+    assert_eq!(save_prt(&img).unwrap(), created);
+    assert_eq!(PrintPageLayout::from_image(&img).printer_adaptation_name, "Müller 24");
+    let before = img.clone();
+    for (i, value) in [(2, 44), (46, 6), (53, 0)] {
+        let mut bad = jet.clone();
+        bad[i] = value;
+        assert!(load_prt(&mut img, &bad).is_err());
+    }
+    for len in [0, 2, 311, 312, 313, 458, 463] {
+        assert!(load_prt(&mut img, &jet[..len]).is_err());
+    }
+    assert_eq!(img, before);
+    let mut old = created[..312].to_vec();
+    old[53] = 0;
+    old[296..312].copy_from_slice(b"abcdefghijklmnop");
+    load_prt(&mut img, &old).unwrap();
+    let modern = save_prt(&img).unwrap();
+    assert_eq!(modern[53], 1);
+    assert_eq!(&modern[296..310], b"abcdefghijklmn");
+    assert_eq!(&modern[310..406], &[255; 96]);
+    assert_eq!(&modern[406..444], &[0; 38]);
+    assert_eq!(&modern[444..458], b"cdefghijklmnop");
+    assert_eq!(&modern[458..], &[0, 15, 255, 255, 0, 0]);
+    // Body +0xFC is also the final eight characters of the name.
+    assert_eq!(
+        PrintPageLayout::from_image(&img).printer_adaptation_name,
+        format!("{:52}abcdefgh", "Müller 24")
+    );
+    // A .SON with the unconverted import still present takes the same path.
+    let i = img.block_index(SLOT_PRINTER).unwrap();
+    old.extend_from_slice(&[0, 15, 255, 255, 0, 0]);
+    img.blocks[i].data = BlockData::Raw(old);
+    assert!(upgrade(&mut img).steps.iter().any(|s| s == "a"));
+    assert_eq!(save_prt(&img).unwrap(), modern);
+}
+
+#[test]
+fn local_printer_adaptations() {
+    fn visit(root: &Path, seen: &mut std::collections::HashSet<Vec<u8>>) {
+        let Ok(entries) = std::fs::read_dir(root) else { return };
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.is_symlink() {
+                continue;
+            }
+            if p.is_dir() {
+                visit(&p, seen);
+            } else if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("prt")) {
+                seen.insert(std::fs::read(p).unwrap());
+            }
+        }
+    }
+    let Some(roots) = std::env::var_os("SON_CORPUS") else { return };
+    let mut seen = std::collections::HashSet::new();
+    for p in std::env::split_paths(&roots) {
+        visit(&p, &mut seen);
+    }
+    let mut legacy = 0;
+    for data in &seen {
+        let mut img = new_song_loaded();
+        load_prt(&mut img, data).unwrap();
+        let restored = SonImage::parse(&img.to_bytes()).unwrap();
+        let modern = save_prt(&restored).unwrap();
+        if data.len() == 464 {
+            assert_eq!(*data, modern);
+        } else {
+            legacy += 1;
+            assert_eq!(modern.len(), 464);
+            if fnv1a(data) == 0xfb27_d9db_85f9_d0b2 {
+                // NEC_P6.PRT in both CHD_DEMO.SON and SYB_DEMO.SON.
+                assert_eq!(fnv1a(&modern[..462]), 0x960f_340e_8004_da29);
+            }
+        }
+        load_prt(&mut img, &modern).unwrap();
+        assert_eq!(save_prt(&img).unwrap(), modern);
+    }
+    eprintln!("{} unique .PRT files including {legacy} legacy", seen.len());
+}

@@ -146,3 +146,29 @@ test("ST and both Unitor inputs use their own recording and Thru filters", async
   }
   assert.equal(doc.recordCommit().eventsWritten, 8);
 });
+
+test("a .PRT draft exports without applying, imports with Undo, and rejects bad data atomically", async t => {
+  const doc = await newSonDocument();
+  t.after(() => doc.close());
+  const initial = doc.toBytes();
+  const layout = doc.printPageLayout();
+  assert.equal(layout.printerType, null);
+  assert.throws(() => doc.savePrt(), /empty/);
+  const label = "HP DeskJet 300 DPI ".padEnd(59, "A") + "ü";
+  const prt = doc.savePrt({ ...layout, printerType: "single", printerAdaptationName: label });
+  assert.equal(prt.length, 464);
+  assert.deepEqual(doc.toBytes(), initial);
+  doc.loadPrt(prt);
+  assert.equal(doc.printPageLayout().printerAdaptationName, label);
+  const copy = await openSonDocument(doc.toBytes());
+  t.after(() => copy.close());
+  assert.deepEqual(copy.savePrt(), prt);
+  const next = doc.savePrt({ ...layout, printerType: "laser", printerAdaptationName: "Alternate" });
+  doc.loadPrt(next);
+  assert.equal(doc.printPageLayout().printerType, "laser");
+  const before = doc.toBytes();
+  assert.throws(() => doc.loadPrt(prt.slice(1)), /464 byte/);
+  assert.deepEqual(doc.toBytes(), before);
+  assert.equal(doc.undoTrack(), 6);
+  assert.deepEqual(doc.savePrt(), prt);
+});

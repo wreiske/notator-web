@@ -982,6 +982,28 @@ impl SonDocument {
         Ok(ok)
     }
 
+    /// Read the current adaptation or preview a draft without changing Undo.
+    #[wasm_bindgen(js_name = savePrt)]
+    pub fn save_prt(&self, layout: JsValue) -> Result<Vec<u8>, JsError> {
+        let mut draft;
+        let image = if layout.is_null() || layout.is_undefined() {
+            &self.image
+        } else {
+            let layout: score_layout::PrintPageLayout = from_js(layout)?;
+            draft = self.image.clone();
+            layout.write_to_image(&mut draft);
+            &draft
+        };
+        file_ops::save_prt(image).map_err(|e| JsError::new(&e.to_string()))
+    }
+
+    #[wasm_bindgen(js_name = loadPrt)]
+    pub fn load_prt(&mut self, data: &[u8]) -> Result<(), JsError> {
+        file_ops::load_prt(&mut self.image, data).map_err(|e| JsError::new(&e.to_string()))?;
+        self.song = None;
+        Ok(())
+    }
+
     /// Save a 16-track pattern as packed `.PAT` bytes (`C:0x1902e`).
     #[wasm_bindgen(js_name = savePat)]
     pub fn save_pat(&self, pattern: u16) -> Result<Vec<u8>, JsError> {

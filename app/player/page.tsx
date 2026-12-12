@@ -10,6 +10,7 @@ import {
   type ChangeEvent,
 } from "react";
 import { PlaybackDisplay, followPlayback } from "@/components/transport/PlaybackDisplay";
+import { triggerDownload } from "@/lib/notator/download";
 import { useSearchParams } from "next/navigation";
 import { OpenSongDialog, type SongChoice } from "@/components/files/OpenSongDialog";
 import { FileDropZone } from "@/components/ui/FileDropZone";
@@ -154,18 +155,6 @@ function patternTicks(song: SongData, index: number): number {
     ? song.patterns.find(p => p.index === index + 1)?.totalTicks ?? 0
     : 0;
   return Math.max(lower, upper) || 4 * (song.ticksPerMeasure || 768);
-}
-
-function triggerDownload(bytes: Uint8Array, filename: string) {
-  const blob = new Blob([bytes.slice().buffer], {
-    type: "application/octet-stream",
-  });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  a.click();
-  URL.revokeObjectURL(url);
 }
 
 /** Extract EditedNote[] from a track's raw events (for merging live recordings). */

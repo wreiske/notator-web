@@ -7,6 +7,7 @@
 //!   [`load_arr`] (`C:0x18bb2`).
 //! - Raw single-track sequence files (`.SEQ`): [`save_seq`] (`C:0x1921a`),
 //!   [`load_seq`] (`C:0x19400`).
+//! - Printer adaptations (`.PRT`): [`load_prt`], [`save_prt`] (`C:0x18e0c`).
 //! - Packed 16-track pattern files (`.PAT`): [`save_pat`] (`C:0x1902e`),
 //!   [`load_pat`] (`C:0x18ece`).
 //!
@@ -18,7 +19,7 @@ use crate::functions::copy::{delete_track, repack_ext_record};
 use crate::image::*;
 use crate::upgrade::SETUP_321;
 
-/// Errors returned by `.ARR`, `.SEQ`, and `.PAT` save/load operations.
+/// Errors returned by partial file save/load operations.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FileOpError {
     /// Target or source slot is empty / has no tracks to save.
@@ -455,6 +456,50 @@ pub fn load_seq(img: &mut SonImage, target_slot: u16, data: &[u8]) -> Result<boo
     }
     let blk = parse_raw_slot(data)?;
     Ok(commit_loaded_slot(img, target_slot, blk))
+}
+
+const PRT_LEGACY: usize = 312;
+const PRT_CURRENT: usize = 464;
+const IMPORT_MARK: [u8; RECORD_LEN] = [0, 0x0F, 0xFF, 0xFF, 0, 0];
+
+/// Load a printer adaptation. Validate before touching the undo block or
+/// the current printer. The adaptation is data and never sent to a device.
+pub fn load_prt(img: &mut SonImage, data: &[u8]) -> Result<(), FileOpError> {
+    let version = match data.len() {
+        PRT_LEGACY => 0,
+        PRT_CURRENT => 1,
+        _ => return Err(FileOpError::InvalidFormat("expected a 312 or 464 byte .PRT file")),
+    };
+    if data[2] != 0xff || data[TRACK_HEADER_LEN + 9] != version || data[TRACK_HEADER_LEN + 2] > 5 {
+        return Err(FileOpError::InvalidFormat("invalid .PRT driver or version"));
+    }
+    let mut raw = data.to_vec();
+    raw.extend_from_slice(&IMPORT_MARK);
+    crate::upgrade::upgrade_printer(&mut raw);
+    delete_track(img, SLOT_PRINTER);
+    let at = img.block_index(SLOT_SENTINEL).unwrap_or(img.blocks.len());
+    img.blocks.insert(at, Block {
+        slot: SLOT_PRINTER,
+        data: BlockData::Raw(raw),
+    });
+    Ok(())
+}
+
+/// Save the fixed-size image used by C:0x18e70. When a driver was created
+/// in the editor, zero-pad its 458 bytes instead of reading the next slot.
+pub fn save_prt(img: &SonImage) -> Result<Vec<u8>, FileOpError> {
+    let mut raw = img.blob(SLOT_PRINTER).ok_or(FileOpError::EmptySlot)?.to_vec();
+    if !matches!(raw.len(), 318 | 458 | 464 | 470)
+        || !matches!(raw[2], 0x2c | 0xff)
+        || raw[TRACK_HEADER_LEN + 2] > 5
+        || raw[TRACK_HEADER_LEN + 9] != u8::from(raw.len() != 318)
+    {
+        return Err(FileOpError::InvalidFormat("invalid printer adaptation in song"));
+    }
+    crate::upgrade::upgrade_printer(&mut raw);
+    raw.resize(PRT_CURRENT, 0);
+    raw[2] = 0xff; // EXAMPLE.SON carries a regular track header on its driver.
+    Ok(raw)
 }
 
 /// Save one 16-track pattern as packed `.PAT` bytes (`C:0x1902e` -> `C:0x1903c` +

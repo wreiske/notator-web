@@ -461,6 +461,8 @@ export interface SonDocument extends PlaySource {
   setScoreFonts(fonts: ScoreFonts): boolean;
   scoreFontStyles(): ScoreFontStyles | null;
   setScoreFontStyles(styles: ScoreFontStyles): boolean;
+  savePrt(layout?: PrintPageLayout): Uint8Array;
+  loadPrt(data: Uint8Array): void;
   printPageLayout(): PrintPageLayout;
   setPrintPageLayout(layout: PrintPageLayout): void;
   trackStaffStyle(pattern: number, track: number): TrackStaffStyle | null;
@@ -925,7 +927,12 @@ function wrapDoc(doc: InstanceType<WasmModule["SonDocument"]>, mod: WasmModule):
     setScoreFonts: (fonts) => doc.setScoreFonts(fonts),
     scoreFontStyles: () => doc.scoreFontStyles() as ScoreFontStyles | null,
     setScoreFontStyles: (styles) => doc.setScoreFontStyles(styles),
-    printPageLayout: () => doc.printPageLayout() as PrintPageLayout,
+    savePrt: (layout) => doc.savePrt(layout),
+    loadPrt: (data) => doc.loadPrt(data),
+    printPageLayout: () => {
+      const layout = doc.printPageLayout() as PrintPageLayout;
+      return { ...layout, printerType: layout.printerType ?? null };
+    },
     setPrintPageLayout: (layout) => doc.setPrintPageLayout(layout),
     trackStaffStyle: (pattern, track) =>
       doc.trackStaffStyle(pattern, track) as TrackStaffStyle | null,

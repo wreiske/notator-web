@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { triggerDownload } from "@/lib/notator/download";
 import type {
   BeamMode,
   EventInfo,
@@ -95,6 +96,7 @@ export function ScoreLayoutDialog({
 }: ScoreLayoutDialogProps) {
   const [tab, setTab] = useState<ScoreLayoutTab>(initialTab);
   const [status, setStatus] = useState<string | null>(null);
+  const printerFile = useRef<HTMLInputElement>(null);
 
   const [layout, setLayout] = useState<PrintPageLayout | null>(null);
   const [globalParams, setGlobalParams] = useState<GlobalScoreParams | null>(null);
@@ -172,6 +174,34 @@ export function ScoreLayoutDialog({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, initialTab, patternIndex, selectedTrack, effectivePat, effectiveTrk]);
 
+  const importPrinter = async (file: File) => {
+    try {
+      if (file.size !== 312 && file.size !== 464) {
+        throw new Error("Select a 312 or 464 byte Notator printer adaptation (.PRT).");
+      }
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      if (!printerFile.current) return;
+      doc.loadPrt(bytes);
+      const { printerAdaptationName, printerType } = doc.printPageLayout();
+      setLayout((draft) => draft && { ...draft, printerAdaptationName, printerType });
+      onDocumentMutated();
+      setStatus(`Loaded ${file.name} into this song.`);
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : "Could not load this .PRT file.");
+    }
+  };
+
+  const exportPrinter = () => {
+    if (!layout) return;
+    try {
+      const base = layout.printerAdaptationName.trim().replace(/[^a-z0-9]+/gi, "_").slice(0, 8);
+      triggerDownload(doc.savePrt(layout), `${base || "PRINTER"}.PRT`);
+      setStatus("Downloaded the printer adaptation.");
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : "Could not export this printer adaptation.");
+    }
+  };
+
   const handleSelectNote = (evIdx: number) => {
     setSelectedEventIdx(evIdx);
     try {
@@ -192,7 +222,7 @@ export function ScoreLayoutDialog({
       footer={
         <>
           {status && (
-            <span className="mr-auto truncate text-[10px] text-notator-cyan">
+            <span role="status" className="mr-auto break-words text-[11px] text-notator-cyan">
               {status}
             </span>
           )}
@@ -224,7 +254,7 @@ export function ScoreLayoutDialog({
           <div className="space-y-3">
             <div className="rounded border border-notator-border/70 bg-notator-surface/40 p-2.5 space-y-2">
               <div className="text-[10px] font-bold uppercase text-notator-text-dim">
-                Print Range, Margins &amp; Headers (Header 0x3E0..0x3F7 + Slot 6)
+                Print range, margins &amp; headers
               </div>
               <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                 <label className="flex flex-col gap-0.5 text-[9px] text-notator-text-dim">
@@ -370,11 +400,11 @@ export function ScoreLayoutDialog({
               </div>
 
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                <label className="flex flex-col gap-0.5 text-[9px] text-notator-text-dim">
-                  Printer Adaptation (.DRI / Slot 6)
+                <label className="flex flex-col gap-0.5 text-[10px] text-notator-text-dim sm:col-span-2">
+                  Printer adaptation name
                   <input
                     type="text"
-                    maxLength={8}
+                    maxLength={60}
                     value={layout.printerAdaptationName}
                     onChange={(e) =>
                       setLayout({
@@ -400,7 +430,7 @@ export function ScoreLayoutDialog({
                     }
                     className="rounded border border-notator-border bg-notator-bg px-1.5 py-1 text-[10px]"
                   >
-                    <option value="">(Slot 6 Unallocated)</option>
+                    <option value="" disabled={layout.printerType != null}>No adaptation</option>
                     {PRINTER_TYPES.map((p) => (
                       <option key={p.value} value={p.value}>
                         {p.label}
@@ -408,8 +438,31 @@ export function ScoreLayoutDialog({
                     ))}
                   </select>
                 </label>
-                <div className="flex items-end gap-3 pb-1 text-[10px]">
-                  <label className="flex items-center gap-1.5">
+                <div className="flex flex-wrap items-center gap-2 text-[11px] sm:col-span-3">
+                  <input
+                    hidden
+                    type="file"
+                    accept=".prt,.PRT"
+                    aria-label="Printer adaptation file"
+                    ref={printerFile}
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      e.target.value = "";
+                      if (file) void importPrinter(file);
+                    }}
+                  />
+                  <button className="notator-btn px-3 py-1" type="button" onClick={() => printerFile.current?.click()}>
+                    Load .PRT…
+                  </button>
+                  <button
+                    className="notator-btn px-3 py-1"
+                    type="button"
+                    disabled={layout.printerType == null && !layout.printerAdaptationName.trim()}
+                    onClick={exportPrinter}
+                  >
+                    Save .PRT
+                  </button>
+                  <label className="ml-auto flex items-center gap-1.5">
                     <input
                       type="checkbox"
                       checked={layout.pageNumbersOn}

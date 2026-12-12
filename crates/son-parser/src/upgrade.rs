@@ -60,6 +60,22 @@ pub fn upgrade_resets_channel_names(img: &SonImage) -> bool {
     })
 }
 
+/// CREATOR 0x2b0fc converts the legacy printer record after the generic
+/// importer adds its six-byte end mark. Only 14 old bytes survive the gap.
+pub(crate) fn upgrade_printer(raw: &mut Vec<u8>) -> bool {
+    if raw.len() < 312 || raw[HDR + 9] != 0 {
+        return false;
+    }
+    let at = HDR + 0xFC;
+    let mut gap = [0u8; 0x92];
+    gap[..14].copy_from_slice(&raw[at..at + 14]);
+    raw.splice(at..at, gap);
+    raw[HDR + 9] = 1;
+    raw[HDR + 0x10A..HDR + 0x16A].fill(0xFF);
+    raw[HDR + 0x16A..HDR + 0x190].fill(0);
+    true
+}
+
 /// Bring a song to the form Notator SL 3.21 gives it on load.
 pub fn upgrade(img: &mut SonImage) -> UpgradeReport {
     let before = img.clone();
@@ -73,19 +89,7 @@ pub fn upgrade(img: &mut SonImage) -> UpgradeReport {
     // (a) printer block of an old .PRT (C:0x2b0fc).
     if let Some(i) = img.block_index(SLOT_PRINTER) {
         if let BlockData::Raw(r) = &mut img.blocks[i].data {
-            if r.len() > HDR + 0x190 && r[HDR + 9] == 0 {
-                r[HDR + 9] = 1;
-                // Open 0x92 bytes at body+0xFC; a memmove leaves the old
-                // bytes in the gap, most of which are then overwritten.
-                let at = HDR + 0xFC;
-                let gap: Vec<u8> = r[at..at + 0x92].to_vec();
-                r.splice(at..at, gap);
-                for b in &mut r[HDR + 0x10A..HDR + 0x16A] {
-                    *b = 0xFF;
-                }
-                for b in &mut r[HDR + 0x16A..HDR + 0x190] {
-                    *b = 0;
-                }
+            if upgrade_printer(r) {
                 step("a", &mut rep);
             }
         }
