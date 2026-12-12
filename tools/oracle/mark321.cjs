@@ -170,9 +170,12 @@ function body(b) {
 }
 async function reference(root, name, capture = false) {
   const p = cases[name],
-    file = join(root, name),
     bytes = await source(p),
     plan = actions(p);
+  return editorSession(root, name, bytes, plan, capture);
+}
+function editorSession(root, name, bytes, plan, capture) {
+  const file = join(root, name);
   if (capture) {
     mkdirSync(root, { recursive: true });
     writeFileSync(file + ".SON", bytes, { flag: "wx" });
@@ -237,4 +240,12 @@ async function main() {
   if (fail) process.exitCode = 1;
 }
 if (require.main === module) main();
-module.exports = { cases, source, actions, body, reference, actual };
+module.exports = {
+  cases,
+  source,
+  actions,
+  body,
+  reference,
+  actual,
+  editorSession,
+};

@@ -129,8 +129,8 @@ export function captionFont(
   return { ...result, scale, glyphs, width: Math.max(1, x * scale) };
 }
 
-export function chordLabel(text: string | null, value: number) {
-  const { root, above, below } = chordFields(text, value);
+export function chordLabel(text: string | null, value: number, chordRoot?: string) {
+  const { root, above, below } = chordFields(text, value, chordRoot);
   return root + above + below;
 }
 
@@ -148,7 +148,7 @@ export function layoutCaptions(
   const pending = score.measures.flatMap((m) =>
     m.symbols.flatMap((s) => {
       if (s.subtype < 59 || s.subtype > 61) return [];
-      const text = s.subtype === 59 ? chordLabel(s.text, s.value) : s.text;
+      const text = s.subtype === 59 ? chordLabel(s.text, s.value, s.chordRoot) : s.text;
       if (!text?.trim()) return [];
       const f = captionFont(
         text,
@@ -175,7 +175,7 @@ export function layoutCaptions(
           index: s.instance,
           caption: {
             ...f,
-            chord: s.subtype === 59 ? chordFields(s.text, s.value) : undefined,
+            chord: s.subtype === 59 ? chordFields(s.text, s.value, s.chordRoot) : undefined,
             text,
             x,
             y,

@@ -54,7 +54,7 @@ hand to targets ed46, ed10, ed3a, ed24); targets: `move.w #0x3,(A0)` + `move.w D
 | Sub | Name | Lead data1 / data2 / ch | Extension records | n |
 |---|---|---|---|---|
 | 56 | Repeat | 0x38 / D5 = repeat kind (6 for the ':' combination, F:10348) / 0 | **one copy of the lead** with byte0 `|= 0xC0` (C:2fd72: pack lead twice, `moveq -0x40,D0; or.b (A0),D0b`). A Repeat moved in the score is re-packed at the new position, lead and copy, and the copy gets byte0 `|= 0x80` only (see 6). | 12 |
-| 58 | Guitar Chord | 0x3A / 0 / ch | params count 5: `[x, y, 0,0,0,0]` (F:ece4 id 0xf6 -> 5) | 0 |
+| 58 | Guitar Chord | 0x3A / root + case / ch | params count 5, `[x, y, EA, DG, Be, 0]` and optional chord text (F:ece4 id 0xf6) | 0 |
 | 59 | Chord | 0x3B / root: low nibble = key, bit4 preserved; set by chord dialog / ch | params count 2 `[x,y,0,0,0,0]`, then text records (section 3, CREATOR dialog rule). Chord text is `field1 '|' field2`, '|' inserted at 1 + last non-space of field1 scanned 0x18 down to 1 (C:2c604). | 71 |
 | 60 | Text | 0x3C / data2 = size from dialog (0x64), 0 on creation / ch = (0x2afda) on creation, (0x68)&0xF after dialog; lead byte5 additionally ORed with (0x2afdb) | score-created: params count 3 `[x, y, font, 0,0,0]` (F:ece4 id 0xfb -> 3, E2=4 default font; dialog writes E2=(0x66), C:27d5e). Event-list-created: params count 2 `[0x40,0x40,0,..]` (C:27bc6..27cc4); the dialog later sets E2 = font and keeps count 2 (32 corpus cases, 8 of them with a font != 0). Then text records, CREATOR rule. | 2578 |
 | 61 | Lyrics | 0x3D / 0 / (0x2afda) = verse; byte5 ORed with (0x2afdb) | params count 2 `[0x40, y, 0,0,0,0]`, then text records, **score lyric rule** (section 3); after re-edit in CREATOR dialog: CREATOR rule. | 292 |
@@ -80,7 +80,21 @@ Not created through the generic path: Key (0x52) and Clef (0x50), F:ede8; time s
 (state 10 -> C:20448) and Repeat (state 13 -> C:204d8 -> C:2fe6e -> C:2ff2e: inserted 12
 bytes after the signature-track entry at (0x4b800)+12), CONFIRMED.
 
-## 3. Text records (Chord, Text, Lyrics, Line kind 3)
+### Guitar grids
+
+Twelve direct mouse edits in 3.21 confirm the six string values in extension
+bytes 2, 3 and 4. Each pair stores the left string in bits 0–2 and the next
+string in bits 4–6. In order from the left edge of the staff symbol the strings
+are low E, A, D, G, B and high E. Values 0, 1 and 2 mean blank, open and muted.
+Values 3–7 place a finger at frets 1–5. Preserve the other bits, including the
+count bit in byte 4. The first extension of a grid at (0, −9) with fingering
+× 4 3 ○ 1 ○ is `c0 b7 62 15 13 80`. Clicking the current fret clears that
+string. Clicking above a fretted string mutes it. The strip above the nut
+cycles blank, open, muted, then blank. The optional following text records
+use the two chord fields. Clearing the label leaves the grid intact.
+[Run the original mouse probes](../../tools/oracle/321.md#guitar-grids-and-chord-roots).
+
+## 3. Text records (Guitar Chord, Chord, Text, Lyrics, Line kind 3)
 
 Character codes: printable ASCII as-is; Atari high characters remapped to 0x00..0x1F codes
 by table C:44770/C:4477e (score lyrics: C:4478c, 32 entries); a high character not in the
@@ -204,7 +218,7 @@ touched after entry (26 re-edited in the dialog, 5 with the moved-lyric stale by
 flagged and unflagged symbols are mixed in 138 tracks, consistent with F:b00e being
 applied to selected events only.
 
-Not in the corpus, code-only: 58 Guitar Chord, 63 Segno, 69 mult. Rest, 73 Arpeggio.
+The initial corpus had no Guitar Chord, Segno, Multiple Rest or Arpeggio. The 3.21 probes exercise those separately.
 
 ### FTN disassembly recipe
 

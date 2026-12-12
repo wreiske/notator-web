@@ -1,7 +1,8 @@
 import type { MouseEvent, ReactNode } from "react";
 import type { EngravedSymbol, EngravedTrackScore } from "@/lib/score/engraver";
 import { placeSigns } from "@/lib/score/articulation";
-import { DYNAMICS, MARKINGS } from "@/lib/score/symbols";
+import { emptyGrid, setFret, stringName, strings } from "@/lib/score/guitar";
+import { chordFields, DYNAMICS, MARKINGS } from "@/lib/score/symbols";
 
 const step = 4.5;
 const staff = 8 * step;
@@ -152,24 +153,54 @@ function tempo(value: number, kind: number) {
   );
 }
 
-function guitar() {
+// The nut and five frets are six units apart. Keep coordinate conversion
+// local to the grid so a zoomed score and a scaled page hit the same slot.
+type FretEdit = (next: number[]) => void;
+function guitar(s: EngravedSymbol, onFret?: FretEdit) {
+  const grid = s.fingering ?? emptyGrid;
+  const { root, above, below } = chordFields(s.text, s.value, s.chordRoot);
+  const rootWidth = Math.min(25, 8 * root.length);
+  const quality = Math.min(28, Math.max(above.length, below.length) * 5);
+  const start = -(rootWidth + quality) / 2;
+  const edit = (event: MouseEvent<SVGRectElement>) => {
+    const matrix = event.currentTarget.getScreenCTM();
+    if (!matrix || !onFret) return;
+    const p = new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse());
+    const string = Math.floor((p.x + 18) / 6);
+    const fret = p.y < -15 ? 0 : 1 + Math.floor((p.y + 15) / 6);
+    if (string < 0 || string >= 6 || fret > 5) return;
+    event.stopPropagation();
+    onFret(setFret(grid, string, fret));
+  };
   return (
-    <g strokeWidth={0.9}>
-      {Array.from({ length: 6 }, (_, i) => (
-        <line key={i} x1={i * 5 - 12.5} x2={i * 5 - 12.5} y1={-18} y2={18} />
+    <g strokeWidth={0.8}>
+      <g fontFamily="sans-serif" stroke="none" fill="currentColor">
+        <text x={start} y={-27} fontSize={12} fontWeight="bold" textLength={rootWidth} lengthAdjust="spacingAndGlyphs">{root}</text>
+        {above && <text x={start+rootWidth} y={-33} fontSize={8} textLength={Math.min(28,above.length*5)} lengthAdjust="spacingAndGlyphs">{above}</text>}
+        {below && <text x={start+rootWidth} y={-25} fontSize={8} textLength={Math.min(28,below.length*5)} lengthAdjust="spacingAndGlyphs">{below}</text>}
+      </g>
+      {grid.map((v,i) => (
+        <g key={i} transform={`translate(${i*6-15} 0)`} data-string={i} data-finger={v}>
+          <line y1={-15} y2={19} />
+          {v===1 ? <circle cy={-20} r={2.1} strokeWidth={1.1} /> :
+            v===2 ? <path d="M-2 -22l4 4m0 -4l-4 4" strokeWidth={1.2} /> :
+            v>=3 ? dot(0, (v-3)*6-12, 2.55) : null}
+        </g>
       ))}
-      {Array.from({ length: 7 }, (_, i) => (
-        <line
-          key={i}
-          x1={-12.5}
-          x2={12.5}
-          y1={i * 6 - 18}
-          y2={i * 6 - 18}
-          strokeWidth={i ? 1 : 2}
-        />
+      {Array.from({length:6},(_,i)=>(
+        <line key={i} x1={-15} x2={15} y1={i*6-15} y2={i*6-15} strokeWidth={i?0.8:2}/>
       ))}
+      {onFret && <rect x={-18} y={-24} width={36} height={39} fill="transparent" stroke="none" cursor="crosshair" onClick={edit}>
+        <title>Click a fret to toggle it. Click above the nut to cycle open, muted or blank. Select the chord name to edit the whole grid.</title>
+      </rect>}
     </g>
   );
+}
+
+function guitarName(s: EngravedSymbol) {
+  const { root, above, below } = chordFields(s.text, s.value, s.chordRoot);
+  return root + above + below + " guitar grid, " + (s.fingering ?? emptyGrid)
+    .map((v, i) => strings[i] + " " + stringName(v)).join(", ");
 }
 
 /** A P_USER 75 is graphic only and never creates a sounding note. */
@@ -234,7 +265,9 @@ export function ScoreSymbol({
   y,
   color,
   onClick,
+  onFret,
 }: {
+  onFret?: FretEdit;
   sym: EngravedSymbol;
   x: number;
   y: number;
@@ -245,7 +278,7 @@ export function ScoreSymbol({
   let body: ReactNode;
   switch (s.subtype) {
     case 58:
-      body = guitar();
+      body = guitar(s, onFret);
       break;
     case 62:
       body = DYNAMICS[v] ? italic(DYNAMICS[v], 20) : null;
@@ -287,10 +320,10 @@ export function ScoreSymbol({
     ? s.yOffset * step
     : s.subtype === 62
       ? 37
-      : [58, 63, 66, 67, 74].includes(s.subtype)
+      : s.subtype === 58 ? -13 * step : [63, 66, 67, 74].includes(s.subtype)
         ? -35
         : 0;
-  const description = MARKINGS[s.subtype]?.[v] || s.kind;
+  const description = s.subtype === 58 ? guitarName(s) : MARKINGS[s.subtype]?.[v] || s.kind;
   return (
     <g
       role="img"
@@ -307,10 +340,10 @@ export function ScoreSymbol({
     >
       <title>{description}</title>
       <rect
-        x={-10}
-        y={-10}
-        width={20}
-        height={20}
+        x={s.subtype === 58 ? -18 : -10}
+        y={s.subtype === 58 ? -42 : -10}
+        width={s.subtype === 58 ? 36 : 20}
+        height={s.subtype === 58 ? 62 : 20}
         stroke="none"
         fill="transparent"
       />
@@ -507,11 +540,21 @@ export function Barline({
 
 /** Keep marks within the exported page as well as the scroll view. */
 export function symbolPadding(score: EngravedTrackScore) {
-  let above = 0,
-    below = 0;
+  let above = 0, below = 0, upperTail = 0, lowerHead = 0;
   for (const m of score.measures)
     for (const s of m.symbols) {
       if ([56, 59, 60, 61].includes(s.subtype) || s.subtype >= 80) continue;
+      if (s.subtype === 58) {
+        const center = staff / 2 + (s.yOffset || -13) * step;
+        const top = 45 - center;
+        const bottom = 23 + center - staff;
+        const grand = score.resolvedMode === "grand";
+        if (grand && s.channel === 1) lowerHead = Math.max(lowerHead, top);
+        else above = Math.max(above, top);
+        if (grand && s.channel !== 1) upperTail = Math.max(upperTail, bottom);
+        else below = Math.max(below, bottom);
+        continue;
+      }
       const y = (s.yOffset ?? 0) * step;
       const kind = (s.parameters?.[5] ?? 0) & 7;
       const curve = s.subtype === 64 ? (s.value - 64) * step : 0;
@@ -520,7 +563,6 @@ export function symbolPadding(score: EngravedTrackScore) {
       above = Math.max(
         above,
         Math.max(0, curve, -end) - y + 8,
-        s.subtype === 58 ? 42 : 0,
       );
       below = Math.max(below, Math.max(0, -curve, end, h) + y + 6);
     }
@@ -535,5 +577,5 @@ export function symbolPadding(score: EngravedTrackScore) {
       }
     }
   }
-  return { above, below };
+  return { above, below, gap: upperTail + lowerHead + 12 };
 }

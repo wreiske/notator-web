@@ -10,7 +10,7 @@
 //! program's text dialog (`C:0x27e82`, `C:0x27f34..0x2818c`, `C:0x21700`):
 //! the text is space padded in 6-character records, the last record's count
 //! is one past its last non-space character (1 if all spaces), and clearing
-//! the text deletes the symbol.
+//! the text deletes the symbol except on repeat endings and guitar grids.
 //!
 //! Time signature meta-events (`P_USER 55`, [`SIGNATURE`]) live on Slot 15
 //! and are edited via [`crate::edit::set_signatures`], not [`insert_symbol`].
@@ -85,6 +85,34 @@ pub struct NewSymbol {
     pub y2_offset: i8,
     /// Font style index (`0` = default / omit byte 2; `1..=15` = Slot 7 Font Style, written to `p[2]` with `count = 3`).
     pub font_style: u8,
+    /// Guitar strings from low E to high E. See [Fingering].
+    pub fingering: Option<Fingering>,
+}
+
+/// Six strings, low E first. A blank string is 0, open is 1 and muted
+/// is 2. Values 3 through 7 mark the first through fifth frets.
+pub type Fingering = [u8; 6];
+
+pub fn fingering(ev: &Event) -> Option<Fingering> {
+    if ev.status() != 7 || ev.data1() != GUITAR_CHORD || ev.ext.is_empty() {
+        return None;
+    }
+    let (p, count) = ev.ext_payload(0);
+    (count >= 5).then(|| std::array::from_fn(|i| (p[2 + i / 2] >> (4 * (i & 1))) & 7))
+}
+
+fn write_fingering(ev: &mut Event, strings: Fingering) -> Option<()> {
+    if strings.iter().any(|&v| v > 7) || fingering(ev).is_none() {
+        return None;
+    }
+    let (mut p, count) = ev.ext_payload(0);
+    for (out, pair) in p[2..5].iter_mut().zip(strings.chunks_exact(2)) {
+        // Leave both unused bits alone on an existing grid. The high
+        // bit of the final byte belongs to the extension count.
+        *out = (*out & 0x88) | pair[0] | (pair[1] << 4);
+    }
+    ev.ext[0] = Event::pack_ext(p, count);
+    Some(())
 }
 
 fn is_symbol(ev: &Event) -> bool {
@@ -165,6 +193,9 @@ fn params(x: u8, y: u8, rest: [u8; 4], count: u8) -> Record {
 
 /// Build a symbol event; None for subtypes or values that cannot be made.
 pub fn build_symbol(img: &SonImage, s: &NewSymbol) -> Option<Event> {
+    if s.fingering.is_some() && s.subtype != GUITAR_CHORD {
+        return None;
+    }
     let position = to_position(img, s.tick);
     // data2 above 0x7F is stored as channel bit 3 (F:d744).
     let mut ch = s.channel & 7;
@@ -173,7 +204,7 @@ pub fn build_symbol(img: &SonImage, s: &NewSymbol) -> Option<Event> {
     }
     let mut ev = Event::new(7, s.subtype, position, s.value & 0x7F, ch, 0x10);
     let text = match (s.subtype, s.text.as_deref()) {
-        (CHORD, Some(t)) if !t.trim().is_empty() => chord_text(t),
+        (CHORD | GUITAR_CHORD, Some(t)) if !t.trim().is_empty() => chord_text(t),
         (_, t) => t.unwrap_or("").to_string(),
     };
     let text = text.as_str();
@@ -196,7 +227,14 @@ pub fn build_symbol(img: &SonImage, s: &NewSymbol) -> Option<Event> {
             }
             ev.ext.extend(text_records(text));
         }
-        GUITAR_CHORD => ev.ext.push(params(rx, ry, none, 5)),
+        GUITAR_CHORD => {
+            if s.value > 31 || s.value & 15 > 11 || !valid_text(text) {
+                return None;
+            }
+            ev.ext.push(params(rx, ry, none, 5));
+            write_fingering(&mut ev, s.fingering.unwrap_or_default())?;
+            ev.ext.extend(text_records(text));
+        }
         DYNAMICS | SEGNO | TRILL | ACCENT | ARPEGGIO => ev.ext.push(params(rx, ry, none, 2)),
         GRAPHIC_TEMPO => ev.ext.push(params(rx, ry, [s.kind, 0, 0, 0], 3)),
         GRAPHIC_NOTE => ev.ext.push(params(0, 0x50, [0, 0x14, 0, 0x35], 6)),
@@ -266,7 +304,7 @@ pub(crate) fn insert_event(t: &mut TrackBlock, ev: Event) -> Option<usize> {
 
 /// Replace the text of a Text, Chord or Lyrics symbol, or the label of a
 /// Repeat Ending. The parameter or geometry record stays; an empty text
-/// deletes the symbol (except a Repeat Ending, which loses its label).
+/// deletes the symbol. Repeat endings and guitar grids lose only the label.
 pub fn set_symbol_text(img: &mut SonImage, slot: u16, index: usize, text: &str) -> bool {
     if !valid_text(text) {
         return false;
@@ -274,10 +312,11 @@ pub fn set_symbol_text(img: &mut SonImage, slot: u16, index: usize, text: &str) 
     let Some(t) = img.track_mut(slot) else { return false };
     let Some(ev) = t.events.get_mut(index) else { return false };
     let label = ev.data1() == LINE && ev.ext.first().is_some_and(|r| r[5] & 7 == LINE_REPEAT_ENDING);
-    if ev.status() != 7 || !(matches!(ev.data1(), TEXT | CHORD | LYRICS) || label) || ev.ext.is_empty() {
+    let grid = ev.data1() == GUITAR_CHORD;
+    if ev.status() != 7 || !(matches!(ev.data1(), TEXT | CHORD | LYRICS) || label || grid) || ev.ext.is_empty() {
         return false;
     }
-    let records = if ev.data1() == CHORD && !text.trim().is_empty() {
+    let records = if (ev.data1() == CHORD || grid) && !text.trim().is_empty() {
         let chord = chord_text(text);
         if !valid_text(&chord) {
             return false;
@@ -286,7 +325,7 @@ pub fn set_symbol_text(img: &mut SonImage, slot: u16, index: usize, text: &str) 
     } else {
         text_records(text)
     };
-    if records.is_empty() && !label {
+    if records.is_empty() && !label && !grid {
         t.events.remove(index);
         return true;
     }
@@ -303,7 +342,7 @@ pub fn set_symbol_value(img: &mut SonImage, slot: u16, index: usize, value: u8) 
     if !is_symbol(ev) {
         return false;
     }
-    let value = if ev.data1() == CHORD {
+    let value = if matches!(ev.data1(), CHORD | GUITAR_CHORD) {
         if value > 11 {
             return false;
         }
@@ -459,6 +498,9 @@ pub struct SymbolEdit {
     pub subtype: u8,
     pub original_file_tick: u32,
     pub original_value: u8,
+    /// Reject a stale click or inspector if a collaborator changed a string.
+    pub original_fingering: Option<Fingering>,
+    pub fingering: Option<Fingering>,
     #[cfg_attr(feature = "wasm", serde(default))]
     pub global: bool,
     #[cfg_attr(feature = "wasm", serde(default))]
@@ -489,6 +531,7 @@ pub fn edit_symbol(img: &mut SonImage, slot: u16, change: &SymbolEdit) -> Option
             || ev.data1() != change.subtype
             || ev.position().saturating_sub(TICK_ORIGIN) != change.original_file_tick
             || symbol_value(ev) != change.original_value
+            || change.original_fingering.is_some_and(|old| fingering(ev) != Some(old))
         {
             return None;
         }
@@ -508,6 +551,9 @@ pub fn edit_symbol(img: &mut SonImage, slot: u16, change: &SymbolEdit) -> Option
             }
         }
         let ev = img.track_mut(slot)?.events.get_mut(index)?;
+        if let Some(strings) = change.fingering {
+            write_fingering(ev, strings)?;
+        }
         if let Some(ch) = change.channel {
             if ch > 7 || change.global {
                 return None;
@@ -515,7 +561,7 @@ pub fn edit_symbol(img: &mut SonImage, slot: u16, change: &SymbolEdit) -> Option
             ev.set_channel((ev.channel() & 8) | ch);
         }
         if let Some(value) = change.value {
-            if change.subtype == CHORD && (value > 31 || value & 15 > 11) {
+            if matches!(change.subtype, CHORD | GUITAR_CHORD) && (value > 31 || value & 15 > 11) {
                 return None;
             }
             ev.set_data2(value & 127);
@@ -563,7 +609,7 @@ pub fn edit_symbol(img: &mut SonImage, slot: u16, change: &SymbolEdit) -> Option
             ev.ext[0] = Event::pack_ext(p, count);
         }
         if let Some(text) = &change.text {
-            if (text.trim().is_empty() && change.subtype != LINE)
+            if (text.trim().is_empty() && !matches!(change.subtype, LINE | GUITAR_CHORD))
                 || !set_symbol_text(img, slot, index, text) {
                 return None;
             }

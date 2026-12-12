@@ -1,6 +1,8 @@
 "use client";
 
 import { useState } from "react";
+import { GuitarFields } from "./GuitarFields";
+import { emptyGrid } from "@/lib/score/guitar";
 import { NativeDialog } from "@/components/ui/NativeDialog";
 import type {
   NotationSymbol,
@@ -55,6 +57,24 @@ const keyNames = [
   "B",
   "F♯",
   "C♯",
+  "",
+  ...[
+    "A♭",
+    "E♭",
+    "B♭",
+    "F",
+    "C",
+    "G",
+    "D",
+    "A",
+    "E",
+    "B",
+    "F♯",
+    "C♯",
+    "G♯",
+    "D♯",
+    "A♯",
+  ].map((name) => name + " minor"),
 ];
 const clefs = CLEFS.map((c) => c.label);
 
@@ -84,7 +104,11 @@ export function defaultMark(subtype: number): NewScoreSymbol {
     s.y2Offset = -8;
   }
   if (subtype === 62 || subtype === 65) s.yOffset = 10;
-  if ([58, 63, 66, 67, 74].includes(subtype)) s.yOffset = -9;
+  if (subtype === 58) {
+    s.fingering = [...emptyGrid];
+    s.yOffset = -13;
+  }
+  if ([63, 66, 67, 74].includes(subtype)) s.yOffset = -9;
   if (subtype === 73) s.xOffset = -2;
   return s;
 }
@@ -174,6 +198,20 @@ function MarkFields({
   scale?: number;
 }) {
   const { subtype: s, value, kind = 0 } = mark;
+  const chord = s === 58 || s === 59;
+  const name = mark.text ?? "";
+  const [upper, lower] = name.includes("|") ? name.split("|", 2) : ["", name];
+  const setQuality = (a: string, b: string) => {
+    // The original dialog reserves at least one space before the divider.
+    const above = a.replaceAll("|", "");
+    const below = b.replaceAll("|", "");
+    update({
+      text:
+        s === 58 && !above.trim() && !below.trim()
+          ? ""
+          : (above || " ") + "|" + below,
+    });
+  };
   const variants =
     MARKINGS[s] ??
     (s === 80 || s === 81
@@ -224,7 +262,7 @@ function MarkFields({
           value={value}
           set={(value) => update({ value })}
         />
-      ) : s === 59 ? (
+      ) : chord ? (
         <Choice
           label="Chord root"
           options={[
@@ -257,13 +295,34 @@ function MarkFields({
           set={(lengthTicks) => update({ lengthTicks })}
         />
       )}
-      {((s === 65 && kind === 3) || (s >= 59 && s <= 61)) && (
+      {chord && (
+        <>
+          <label className="flex flex-col gap-1">
+            Upper chord text
+            <input
+              className={inputClass}
+              value={upper === " " ? "" : upper}
+              maxLength={25}
+              placeholder="e.g. 7"
+              onChange={(e) => setQuality(e.target.value, lower)}
+            />
+          </label>
+          <label className="flex flex-col gap-1">
+            Lower chord text
+            <input
+              className={inputClass}
+              value={lower}
+              maxLength={20}
+              placeholder="e.g. m"
+              onChange={(e) => setQuality(upper, e.target.value)}
+            />
+          </label>
+        </>
+      )}
+      {s === 58 && <GuitarFields mark={mark} update={update} />}
+      {((s === 65 && kind === 3) || s === 60 || s === 61) && (
         <label className="col-span-full flex flex-col gap-1">
-          {s === 65
-            ? "Ending label"
-            : s === 59
-              ? "Chord text (upper | lower)"
-              : "Text"}
+          {s === 65 ? "Ending label" : "Text"}
           <input
             className={inputClass}
             value={mark.text ?? ""}
@@ -333,6 +392,7 @@ export function symbolDraft(s: InspectedMark, scale: number): NewScoreSymbol {
     tick: (s.fileTick ?? s.tick * scale) / scale,
     lengthTicks: (s.lengthFileTicks ?? s.lengthTicks * scale) / scale,
     text: s.text,
+    ...(s.fingering && { fingering: s.fingering.slice() }),
     value: s.value,
     channel: s.channel ?? 0,
     fontStyle: s.fontStyle ?? 0,
@@ -360,6 +420,8 @@ export function symbolPatch(
     patch.lengthFileTicks = (draft.lengthTicks ?? 0) * scale;
   if (before.channel !== draft.channel) patch.channel = draft.channel;
   if (before.value !== draft.value) patch.value = draft.value;
+  if (draft.fingering && before.fingering?.join() !== draft.fingering.join())
+    patch.fingering = draft.fingering;
   if (before.kind !== draft.kind) patch.kind = draft.kind;
   if (before.text !== draft.text && draft.text != null) patch.text = draft.text;
   if (before.fontStyle !== draft.fontStyle) patch.fontStyle = draft.fontStyle;

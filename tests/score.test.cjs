@@ -1154,3 +1154,146 @@ test("map previews and invalid drum names leave storage intact, Map 5 shares dis
   t.after(() => reopened.close());
   assert.deepEqual(reopened.drumMap(), { ...drum, outNote: curve });
 });
+
+const { pitchProbe } = require("../tools/oracle/pitch-probes.cjs");
+const { spellPitch } = require("../lib/score/pitch.ts");
+
+test("3.21 spells notes in 30 keys with independent chord root limits", async () => {
+  // Key byte (bit 4 = minor), letters read from the twelve notehead
+  // positions, letters read from the twelve chord labels in Notator 3.21.
+  const rows = readFileSync(join(__dirname, "fixtures/pitch321.txt"), "utf8")
+    .trim()
+    .split("\n");
+  assert.equal(rows.length, 30);
+  for (const line of rows) {
+    const [k, tones, labels] = line.split(" ");
+    const key = Number(k) & 15,
+      minor = !!(Number(k) & 16);
+    const bytes = await pitchProbe(newSonDocument, key, minor);
+    const doc = await openSonDocument(bytes);
+    try {
+      const sc = score(doc, 0, 3);
+      const h = heads(sc);
+      const symbols = sc.measures.flatMap((m) =>
+        m.symbols.filter((s) => s.subtype === 59),
+      );
+      const captions = layoutCaptions(sc).labels;
+      assert.equal(h.length, 12);
+      assert.equal(symbols.length, 12);
+      for (let i = 0; i < 12; i++) {
+        const letter = "CDEFGAB".indexOf(tones[i]);
+        const oct = Math.round((i - [0, 2, 4, 5, 7, 9, 11][letter]) / 12);
+        const step = oct * 7 + letter;
+        const why = line + " pitch " + i;
+        assert.equal(h[i].diatonicStep, step, why);
+        assert.equal(h[i].sourcePitch, 60 + i);
+        const delta = i - [0, 2, 4, 5, 7, 9, 11]["CDEFGAB".indexOf(labels[i])];
+        const root =
+          labels[i] +
+          (delta % 12 === 0 ? "" : (delta + 12) % 12 === 1 ? "♯" : "♭");
+        const s = symbols[i];
+        assert.equal(s.value, i);
+        assert.equal(s.chordRoot, root, why);
+        assert.equal(captions.get(s.instance).text, root, why);
+      }
+      assert.ok(Buffer.from(doc.toBytes()).equals(bytes));
+    } finally {
+      doc.close();
+    }
+  }
+});
+
+test("major and minor key changes take effect at the note, including explicit enharmonics crossing C", async (t) => {
+  const doc = await openSonDocument(await pitchProbe(newSonDocument, 7, false));
+  t.after(() => doc.close());
+  for (const [tick, value] of [
+    [3 * 192, 23],
+    [8 * 192, 7],
+  ]) {
+    assert.ok(doc.placeScoreSymbol(1, 0, { subtype: 82, tick, value }) >= 0);
+  }
+  const sc = score(doc);
+  const all = sc.measures.flatMap((m) =>
+    m.symbols.filter((s) => s.subtype === 59),
+  );
+  assert.equal(all[3].chordRoot, "D♯");
+  assert.equal(all[8].chordRoot, "A♭");
+  assert.equal(heads(sc)[3].diatonicStep, 1);
+  assert.equal(heads(sc)[8].diatonicStep, 5);
+  const c = { keyFifths: 0, minor: false };
+  assert.equal(spellPitch(60, c, 1).diatonicStep, -1);
+  assert.equal(spellPitch(71, c, -1).diatonicStep, 7);
+  assert.equal(spellPitch(61, c, 2).diatonicStep, -1);
+  assert.equal(spellPitch(58, c, -2).diatonicStep, 0);
+});
+
+test("the guitar grid follows 3.21 string clicks and survives score inspection, transpose, undo and page output", async (t) => {
+  const { setFret, stringMark } = require("../lib/score/guitar.ts");
+  const { cases } = require("../tools/oracle/guitar321.cjs");
+  const click = (actions) =>
+    actions.reduce((grid, [i, f]) => setFret(grid, i, f), undefined);
+  for (const [k, v] of Object.entries({
+    open: 1,
+    mute: 2,
+    clear: 0,
+    cancel: 0,
+    move: 5,
+    above: 2,
+    replace: 4,
+  }))
+    assert.equal(click(cases[k])[0], v, k);
+  assert.deepEqual(click(cases.strings), [7, 7, 7, 7, 7, 7]);
+  const shape = click(cases.chord);
+  assert.equal(shape.map(stringMark).join(""), "×43○1○");
+  const doc = await newSonDocument();
+  t.after(() => doc.close());
+  doc.setTrackNotes(1, 0, notes(8));
+  const original = track(doc).played;
+  doc.setTrackStaffStyle(1, 0, {
+    ...doc.trackStaffStyle(1, 0),
+    upperKey: 7,
+    upperTranspose: 2,
+    upperClef: 1,
+  });
+  const mark = {
+    ...defaultMark(58),
+    value: 19,
+    text: " |maj7",
+    fingering: shape,
+  };
+  assert.ok(doc.placeScoreSymbol(1, 0, mark) >= 0);
+  const reopened = await openSonDocument(doc.toBytes());
+  t.after(() => reopened.close());
+  const symbol = track(reopened).symbols[0];
+  assert.equal(symbol.text, " |maj7");
+  assert.deepEqual(symbol.fingering, shape);
+  assert.deepEqual(symbol.parameters.slice(2, 5), [0x62, 0x15, 0x13]);
+  const xml = scoreXml(reopened);
+  assert.match(
+    xml,
+    /aria-label="fmaj7 guitar grid, Low E muted, A fret 4, D fret 3, G open, B fret 1, High E open"/,
+  );
+  assert.equal([...xml.matchAll(/data-finger=/g)].length, 6);
+  assert.doesNotMatch(xml, /Click a fret/);
+  assert.deepEqual(track(reopened).played, original);
+  const draft = symbolDraft(symbol, 1);
+  assert.deepEqual(symbolPatch(symbol, draft, 1), identifySymbol(symbol));
+  draft.fingering[1] = 5;
+  draft.text = "";
+  draft.yOffset = 17;
+  const patch = symbolPatch(symbol, draft, 1);
+  assert.deepEqual(patch.originalFingering, shape);
+  assert.equal(reopened.editScoreSymbol(1, 0, patch), symbol.index);
+  assert.equal(
+    reopened.editScoreSymbol(1, 0, { ...identifySymbol(symbol), delete: true }),
+    -1,
+  );
+  const edited = track(reopened).symbols[0];
+  assert.deepEqual(edited.fingering, [2, 5, 5, 1, 3, 1]);
+  assert.equal(edited.value, 19);
+  assert.equal(edited.yOffset, 17);
+  assert.equal(edited.text ?? null, null);
+  assert.match(scoreXml(reopened), /aria-label="f guitar grid,/);
+  assert.equal(reopened.undoTrack(), 32);
+  assert.deepEqual(track(reopened).symbols[0], symbol);
+});

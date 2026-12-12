@@ -13,6 +13,11 @@ const { newSonDocument } = require("../../lib/son-parser/wasm-adapter.ts");
 
 async function generate(dir) {
   mkdirSync(dir);
+  const { pitchProbe } = require("./pitch-probes.cjs");
+  for (let n = 0; n < 30; n++) {
+    const bytes = await pitchProbe(newSonDocument, n % 15, n >= 15);
+    writeFileSync(join(dir, `pitch-${n}.SON`), bytes, { flag: "wx" });
+  }
   const { cases, drumProbe } = require("./drum-probes.cjs");
   for (const name of cases)
     writeFileSync(

@@ -517,6 +517,8 @@ export interface SignatureChange {
 
 /** A score symbol or other pseudo event carried by a track. */
 export interface NotationSymbol {
+  /** Guitar strings E A D G B e. 0 empty, 1 open, 2 muted, 3..7 frets 1..5. */
+  fingering?: number[];
   /** Index of the event in its track's event list (for editing). */
   index: number;
   /** Original time in the file's native resolution, before delay or looping. */
@@ -1326,6 +1328,8 @@ export interface ScoreNoteMeta {
 
 /** A new palette mark at a score position in 192-PPQN view ticks. */
 export interface NewScoreSymbol {
+  /** Guitar strings E A D G B e. 0 empty, 1 open, 2 muted, 3..7 frets 1..5. */
+  fingering?: number[];
   subtype: number;
   tick: number;
   value: number;
@@ -1341,6 +1345,9 @@ export interface NewScoreSymbol {
 }
 
 export interface ScoreSymbolEdit {
+  originalFingering?: number[];
+  /** Guitar strings E A D G B e. 0 empty, 1 open, 2 muted, 3..7 frets 1..5. */
+  fingering?: number[];
   index: number;
   subtype: number;
   originalFileTick: number;

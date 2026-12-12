@@ -134,7 +134,7 @@ pub(crate) fn kind_name(ev: &Event) -> String {
 /// 14-entry `0x4478c` table plus `[0x0A, lo]` escapes for Atari ST `0x80..=0xFF`).
 pub(crate) fn event_text(ev: &Event) -> Option<String> {
     let label = ev.data1() == 65 && ev.ext.first().is_some_and(|r| r[5] & 7 == 3);
-    if ev.status() != 7 || !(matches!(ev.data1(), 59..=61) || label) || ev.ext.len() < 2 {
+    if ev.status() != 7 || !(matches!(ev.data1(), 58..=61) || label) || ev.ext.len() < 2 {
         return None;
     }
     let mut raw = Vec::with_capacity((ev.ext.len() - 1) * 6);
@@ -1050,6 +1050,8 @@ pub struct Symbol {
     /// Staff or verse. Channel bit 3 belongs to the symbol value.
     pub channel: u8,
     pub parameters: Option<[u8; 6]>,
+    #[cfg_attr(feature = "wasm", serde(skip_serializing_if = "Option::is_none"))]
+    pub fingering: Option<crate::score::Fingering>,
     /// "Text", "Lyrics", "Chord", "Dynamics", "Slur", "Crescendo", ...
     pub kind: String,
     /// Text of Text, Lyrics and Chord symbols.
@@ -1112,6 +1114,7 @@ pub fn symbols(img: &SonImage, t: &TrackBlock) -> Vec<Symbol> {
                 file_tick: ev.position().saturating_sub(TICK_ORIGIN),
                 channel: ev.channel() & 7,
                 parameters,
+                fingering: crate::score::fingering(ev),
                 length_file_ticks,
                 x_offset,
                 y_offset,

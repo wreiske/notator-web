@@ -107,6 +107,7 @@ export interface ScoreViewProps {
   onDeleteNote?: (tick: number, pitch: number, trackSlot: number, eventIndex?: number) => void;
   onPlaceSymbol?: (tick: number, trackSlot: number, tool: ScoreTool, lower: boolean, pitch:number) => void;
   onDeleteSymbol?: (symbol: EngravedSymbol, trackSlot: number) => void;
+  onFingering?: (symbol: EngravedSymbol, trackSlot: number, grid: number[]) => void;
   onInspectSymbol?: (symbol: EngravedSymbol, trackSlot: number) => void;
 }
 
@@ -540,6 +541,7 @@ export function ScoreView({
   onPlaceSymbol,
   onDeleteSymbol,
   onInspectSymbol,
+  onFingering,
 }: ScoreViewProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const localSvgRef = useRef<SVGSVGElement | null>(null);
@@ -598,17 +600,18 @@ export function ScoreView({
       const isGrand = sc.resolvedMode === "grand";
       const captions=layoutCaptions(sc,options.typography,tier);
       const marks=symbolPadding(sc);
+      const gap=Math.max(GRAND_GAP,marks.gap);
       const topPad=Math.max(TOP_PAD,captions.above,marks.above);
       const bottomPad=Math.max(BOTTOM_PAD,captions.below,marks.below);
       const staffTopOffsets: Record<StaffId, number> = {
         treble: topY + topPad,
         bass: isGrand
-          ? topY + topPad + STAFF_HEIGHT + GRAND_GAP
+          ? topY + topPad + STAFF_HEIGHT + gap
           : topY + topPad,
         drums: topY + topPad,
       };
       const blockHeight = isGrand
-        ? topPad + STAFF_HEIGHT * 2 + GRAND_GAP + bottomPad
+        ? topPad + STAFF_HEIGHT * 2 + gap + bottomPad
         : topPad + STAFF_HEIGHT + bottomPad;
       out.push({
         score: sc,
@@ -698,7 +701,7 @@ export function ScoreView({
     let staff: StaffId = score.staffIds[0];
     if (score.resolvedMode === "grand") {
       const splitY =
-        layout.staffTopOffsets.treble + STAFF_HEIGHT + GRAND_GAP / 2;
+        (layout.staffTopOffsets.treble + STAFF_HEIGHT + layout.staffTopOffsets.bass) / 2;
       staff = sy <= splitY ? "treble" : "bass";
     }
     const bottomLineY = layout.staffTopOffsets[staff] + STAFF_HEIGHT;
@@ -780,11 +783,12 @@ export function ScoreView({
   // The full editor supplies fresh callbacks on every frame. Let click
   // handlers read the most recently committed callbacks without invalidating
   // the entire SVG whenever the playhead moves.
-  const actions = useRef({ onDeleteNote, onDeleteSymbol, onInspectSymbol, onAuditionNote, onInspectNote, onMark });
+  const actions = useRef({ onDeleteNote, onDeleteSymbol, onInspectSymbol, onFingering, onAuditionNote, onInspectNote, onMark });
   useLayoutEffect(() => {
-    actions.current = { onDeleteNote, onDeleteSymbol, onInspectSymbol, onAuditionNote, onInspectNote, onMark };
-  }, [onDeleteNote, onDeleteSymbol, onInspectSymbol, onAuditionNote, onInspectNote, onMark]);
+    actions.current = { onDeleteNote, onDeleteSymbol, onInspectSymbol, onFingering, onAuditionNote, onInspectNote, onMark };
+  }, [onDeleteNote, onDeleteSymbol, onInspectSymbol, onFingering, onAuditionNote, onInspectNote, onMark]);
 
+  const editableGrids = !!onFingering && activeTool === "select" && !output;
   const systems = useMemo(() => {
     const render = (system?:ScoreSystem) => {
       const highlights = new Map<number, Highlight[]>();
@@ -1387,6 +1391,7 @@ export function ScoreView({
                         onClick={clickMark(sym)}/>;
                       const center=sym.subtype===68 || sym.subtype===69;
                       return <ScoreSymbol key={sym.instance} sym={sym} x={mx+(center?(measure.contentStartX+measure.width-10)/2:sym.xInMeasure)}
+                        onFret={editableGrids && sym.subtype === 58 ? grid=>actions.current.onFingering?.(sym,score.trackSlot,grid) : undefined}
                         y={markY(sym)} color={pal.symbol} onClick={clickMark(sym)}/>;
                     })}
                   </g>
@@ -1447,6 +1452,7 @@ export function ScoreView({
     printLayout,
     selectedNoteId,
     activeTool,
+    editableGrids,
     isInsertNoteTool,
     isInsertSymTool,
   ]);

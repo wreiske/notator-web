@@ -14,6 +14,7 @@
  *   Crescendo/Decrescendo/Endings, Trills, Accents, Repeats, Clefs, Keys)
  */
 
+import { displayRoot, spellPitch } from "./pitch";
 import { scoreMarks, spacingFor, type ScoreMark } from "./symbols";
 import {
   CLEFS, changeWidth, mapNotatorNotehead, staffAt, staffChanges,
@@ -186,6 +187,8 @@ export interface EngravedBeamGroup {
 }
 
 export interface EngravedSymbol extends ScoreMark {
+  /** Label in the current key, without changing the source symbol. */
+  chordRoot?: string;
   staffPos?: number;
   alteration?: number;
   endTick: number;
@@ -258,43 +261,6 @@ export interface EngravedTrackScore {
 }
 
 // ─── Pitch Spelling & Key Signatures ────────────────────────────────────────
-
-// Diatonic letter index (0=C, 1=D, 2=E, 3=F, 4=G, 5=A, 6=B) & accidental for sharp vs flat keys
-const SHARP_SPELL: [number, -1 | 0 | 1][] = [
-  [0, 0], // C
-  [0, 1], // C#
-  [1, 0], // D
-  [1, 1], // D#
-  [2, 0], // E
-  [3, 0], // F
-  [3, 1], // F#
-  [4, 0], // G
-  [4, 1], // G#
-  [5, 0], // A
-  [5, 1], // A#
-  [6, 0], // B
-];
-
-const FLAT_SPELL: [number, -1 | 0 | 1][] = [
-  [0, 0], // C
-  [1, -1], // Db
-  [1, 0], // D
-  [2, -1], // Eb
-  [2, 0], // E
-  [3, 0], // F
-  [4, -1], // Gb
-  [4, 0], // G
-  [5, -1], // Ab
-  [5, 0], // A
-  [6, -1], // Bb
-  [6, 0], // B
-];
-
-// At C major the editor mixes C# and F# with Eb, Ab and Bb.
-const NATURAL_SPELL = SHARP_SPELL.map((p,i)=>[3,8,10].includes(i)?FLAT_SPELL[i]:p);
-function pitchTable(key: number) {
-  return key===0?NATURAL_SPELL:key<0?FLAT_SPELL:SHARP_SPELL;
-}
 
 // Order of sharps (F C G D A E B) and flats (B E A D G C F) as letter indices 0..6
 export const SHARP_LETTERS = [3, 0, 4, 1, 5, 2, 6];
@@ -672,43 +638,6 @@ function buildMeasureSpans(
   }
 
   return out;
-}
-
-const LETTER_TO_SEMITONE = [0, 2, 4, 5, 7, 9, 11];
-
-/**
- * Spell a MIDI pitch with an optional explicit Notator enharmonic shift
- * (`-2` = double flat, `-1` = flat, `0` = natural, `+1` = sharp, `+2` = double sharp).
- */
-function spellPitch(
-  midi: number,
-  spellTable: [number, -1 | 0 | 1][],
-  explicitAlter?: number | null,
-): { diatonicStep: number; letter: number; alter: number } {
-  const pc = ((midi % 12) + 12) % 12;
-  const baseOct = Math.floor(midi / 12) - 1;
-  if (explicitAlter != null && explicitAlter >= -2 && explicitAlter <= 2) {
-    const targetNaturalPc = ((pc - explicitAlter) % 12 + 12) % 12;
-    const letterIdx = LETTER_TO_SEMITONE.indexOf(targetNaturalPc);
-    if (letterIdx >= 0) {
-      // Adjust octave if crossing C/B boundary (e.g., B#3 = C4, Cb4 = B3)
-      let oct = baseOct;
-      const reconstructed = (oct + 1) * 12 + LETTER_TO_SEMITONE[letterIdx] + explicitAlter;
-      if (reconstructed - midi >= 6) oct -= 1;
-      else if (midi - reconstructed >= 6) oct += 1;
-      return {
-        diatonicStep: (oct - 4) * 7 + letterIdx,
-        letter: letterIdx,
-        alter: explicitAlter,
-      };
-    }
-  }
-  const [letter, alter] = spellTable[pc];
-  return {
-    diatonicStep: (baseOct - 4) * 7 + letter,
-    letter,
-    alter,
-  };
 }
 
 function alterToAccidental(alter: number): AccidentalKind {
@@ -1095,10 +1024,9 @@ export function engraveTrack(
                     activeKey = state.keyFifths;
                   }
                   const keyAlts = keyLetterAlterations(state.keyFifths);
-                  const spellTable = pitchTable(state.keyFifths);
                   const spelled = spellPitch(
                     sl.displayPitch,
-                    spellTable,
+                    state,
                     na?.enharmonicShift,
                   );
                   const staffPos = diatonicToStaffPos(
@@ -1374,10 +1302,14 @@ export function engraveTrack(
       const previous=measures[mapped.measureIndex-(sym.tick===finish?0:1)];
       if(previous && (sym.value===2 || sym.value===6)) previous.hasRepeatEnd=true;
     }
+    if (sym.subtype === 58 || sym.subtype === 59) {
+      const id = staffIds[sym.channel === 1 ? 1 : 0] ?? staffIds[0];
+      mapped.chordRoot = displayRoot(sym.value, staffAt(signs[id], sym.tick));
+    }
     if(sym.subtype===75){
       const id=staffIds[sym.channel===1?1:0]??staffIds[0];
       const state=staffAt(signs[id],sym.tick);
-      const spelled=spellPitch(sym.value,pitchTable(state.keyFifths));
+      const spelled=spellPitch(sym.value,state);
       mapped.staffPos=diatonicToStaffPos(spelled.diatonicStep,id,state.clef);
       mapped.alteration=spelled.alter;
     }

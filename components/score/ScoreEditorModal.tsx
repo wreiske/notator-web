@@ -643,7 +643,7 @@ export function ScoreEditorModal({
         <aside
           className={`${
             mobileToolsOpen ? "flex max-h-48 border-b" : "hidden"
-          } w-full flex-shrink-0 flex-col gap-2 overflow-y-auto border-notator-border-bright bg-notator-panel p-2 md:flex md:max-h-none md:w-40 md:border-r md:border-b-0`}
+          } w-full flex-shrink-0 flex-col gap-2 overflow-y-auto border-notator-border-bright bg-notator-panel p-2 md:flex md:max-h-none ${activeTool==="sym-mark" && mark.subtype===58 ? "md:w-56":"md:w-40"} md:border-r md:border-b-0`}
         >
           <div className="text-[9px] font-bold uppercase tracking-wider text-notator-text-dim">
             Pointer
@@ -752,6 +752,9 @@ export function ScoreEditorModal({
               onPlaceSymbol={handlePlaceSymbol}
               onDeleteSymbol={(sym,slot)=>{
                 if(!onEditSymbol(slot,{...identifySymbol(sym),delete:true}))setEntryError("This mark changed. Select it again.");
+              }}
+              onFingering={(sym,slot,fingering)=>{
+                setEntryError(onEditSymbol(slot,{...identifySymbol(sym),fingering})?"":"This grid changed. Select it again.");
               }}
               onInspectSymbol={(symbol,slot)=>setSelection({symbol,apply:patch=>onEditSymbol(slot,patch)})}
             />

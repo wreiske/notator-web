@@ -253,3 +253,61 @@ fn score_geometry_preserves_exact_ticks_and_failed_edits_keep_undo() {
     assert_eq!(undo_track(&mut reopened), Some(slot));
     assert_eq!(reopened.track(slot), Some(&old));
 }
+
+#[test]
+fn guitar_strings_and_chord_text_are_independent_with_stale_click_protection() {
+    use son_parser::{file_ops::new_song, functions::undo_track};
+    let mut img = new_song();
+    let slot = track_slot(1, 0);
+    if img.track(slot).is_none() {
+        assert!(img.create_track(slot));
+    }
+    let initial = [2, 6, 5, 1, 3, 1];
+    let chord = NewSymbol {
+        subtype: GUITAR_CHORD, value: 19, y_offset: -9,
+        fingering: Some(initial), text: Some("7|add9".into()), ..Default::default()
+    };
+    let index = place_symbol(&mut img, slot, &chord).unwrap();
+    let ev = &mut img.track_mut(slot).unwrap().events[index];
+    // Measured in the saved 3.21 editor after the seven clicks in
+    // tools/oracle/guitar321.cjs, low E muted, high E open.
+    assert_eq!(ev.ext[0], [0xc0, 0xb7, 0x62, 0x15, 0x13, 0x80]);
+    assert_eq!(fingering(ev), Some(initial));
+    ev.ext[0][2] |= 0x88;
+    ev.ext[0][3] |= 0x88;
+    ev.ext[0][4] |= 8;
+    let old = img.track(slot).unwrap().clone();
+    let mut change = SymbolEdit {
+        subtype: GUITAR_CHORD, index, original_value: 19, original_fingering: Some(initial),
+        fingering: Some([7;6]), text: Some("maj7".into()), ..Default::default()
+    };
+    assert_eq!(edit_symbol(&mut img, slot, &change), Some(index));
+    let bytes = img.to_bytes();
+    let mut copy = SonImage::parse(&bytes).unwrap();
+    let event = &copy.track(slot).unwrap().events[index];
+    assert_eq!(event.ext[0], [0xc0, 0xb7, 0xff, 0xff, 0x7f, 0x80]);
+    let sym = symbols(&copy, copy.track(slot).unwrap()).remove(0);
+    assert_eq!(sym.fingering, Some([7;6]));
+    assert_eq!(sym.text.as_deref(), Some(" |maj7"));
+    assert_eq!((sym.value, sym.y_offset), (19, -9));
+    change.delete = true;
+    assert_eq!(edit_symbol(&mut copy, slot, &change), None);
+    change.delete = false;
+    change.original_fingering = Some([7;6]);
+    change.fingering = Some([8;6]);
+    change.offset = Some((3, 4));
+    assert_eq!(edit_symbol(&mut copy, slot, &change), None);
+    assert_eq!(copy.to_bytes(), bytes);
+    assert_eq!(undo_track(&mut copy), Some(slot));
+    assert_eq!(copy.track(slot), Some(&old));
+    assert!(set_symbol_text(&mut copy, slot, index, ""));
+    assert_eq!(copy.track(slot).unwrap().events[index].ext.len(), 1);
+    assert_eq!(fingering(&copy.track(slot).unwrap().events[index]), Some(initial));
+    for other in [
+        NewSymbol { subtype: CHORD, ..chord.clone() },
+        NewSymbol { value: 15, ..chord.clone() },
+        NewSymbol { fingering: Some([8;6]), ..chord },
+    ] {
+        assert!(build_symbol(&copy, &other).is_none());
+    }
+}

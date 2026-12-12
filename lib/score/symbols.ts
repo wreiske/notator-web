@@ -144,9 +144,9 @@ export function parseChord(input: string) {
   const [above, below] = fields.length === 2 ? fields : ["", quality];
   return { value, text: (above.trim() || " ") + "|" + below.trim() };
 }
-export function chordFields(text: string | null, value: number) {
-  let root = ROOTS[value & 15] ?? "";
-  if (value & 16) root = root.toLowerCase();
+export function chordFields(text: string | null, value: number, displayRoot?: string) {
+  const stored = ROOTS[value & 15] ?? "";
+  const root = displayRoot ?? (value & 16 ? stored.toLowerCase() : stored);
   const raw = text ?? "";
   const sep = raw.indexOf("|");
   if (sep === -1 && raw.trim()) return { root: raw, above: "", below: "" };
@@ -165,13 +165,14 @@ export interface ScoreMark extends NotationSymbol {
 }
 
 export function identifySymbol(
-  s: Pick<ScoreMark, "subtype" | "index" | "value" | "fileTick" | "global">,
+  s: Pick<ScoreMark, "subtype" | "index" | "value" | "fileTick" | "global" | "fingering">,
 ): ScoreSymbolEdit {
   return {
     index: s.index,
     subtype: s.subtype,
     originalFileTick: s.fileTick ?? 0,
     originalValue: s.value,
+    ...(s.fingering && { originalFingering: s.fingering }),
     global: !!s.global,
   };
 }

@@ -38,6 +38,7 @@ export const CLEFS = [
 ] as const;
 
 export interface StaffState {
+  minor: boolean;
   clef: number;
   keyFifths: number;
   transpose: number;
@@ -68,6 +69,7 @@ export function staffChanges(
       (lower ? 0 : 1),
     keyFifths:
       overrideKey ?? (storedKey == null ? estimatedKey : storedKey - 7),
+    minor: !!(lower ? style?.lowerMinor : style?.upperMinor),
     transpose: (lower ? style?.lowerTranspose : style?.upperTranspose) ?? 0,
     changeClef: true,
     changeKey: true,
@@ -98,6 +100,7 @@ export function staffChanges(
     }
     if (changeKey) {
       cur.keyFifths = Math.min(14, sym.value & 15) - 7;
+      cur.minor = !!(sym.value & 16);
       cur.changeKey = true;
     }
     if (cur !== prev) changes.push(cur);
