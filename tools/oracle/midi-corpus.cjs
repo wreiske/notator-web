@@ -29,6 +29,7 @@ require("../../lib/son-parser-wasm/son_parser.js").initSync({
   ),
 });
 
+const atari = process.env.NOTATOR_CLOCK !== "exact";
 const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const readJson = (path) => JSON.parse(readFileSync(path, "utf8"));
 
@@ -45,6 +46,9 @@ function sequence(song, doc) {
           ? (song.patterns[song.activePatternIndex + 1]?.totalTicks ?? 0)
           : 0,
       );
+  // Use one nominal, score-based observation range for both rate
+  // settings. This also fixes the inclusive cut for clockless recordings
+  // whose last click is precisely on the requested second.
   const clock = new TempoClock(
     arrange ? song.tempoMap : doc.patternTempoMap(song.activePatternIndex),
     song.tempo,
@@ -163,10 +167,11 @@ async function main() {
     await compare(jobs);
   }
 }
-if (require.main === module) main().catch((e) => {
-  console.error(e.message);
-  process.exitCode = 1;
-});
+if (require.main === module)
+  main().catch((e) => {
+    console.error(e.message);
+    process.exitCode = 1;
+  });
 module.exports = { playback, openSonDocument };
 async function playback(doc, song, start, end, trace, configure) {
   let time = 0,
@@ -210,6 +215,7 @@ async function playback(doc, song, start, end, trace, configure) {
     ])
       synth[key] = () => {};
     synth.getAudioContext = () => ctx;
+    engine.setAtariTiming(atari);
     engine.loadSong(
       song,
       livePlaybackSource(() => doc),
@@ -287,8 +293,40 @@ function summarize(times) {
   };
 }
 
+// Compare dispatch deadlines separately from first-byte times on a DIN
+// link. The Web MIDI calls include status bytes. Model a simple FIFO
+// transmitting one 10-bit frame at 31,250 baud, including F8. No assumed
+// running-status compression, priority, or clock interleaving inside F0.
+// FA/FB and the initial SPP form the lead-in, before the alignment pulse.
+function serialTimes(trace, browser) {
+  const packets = [],
+    pulses = [];
+  let ready = 0;
+  for (const { time, bytes } of trace) {
+    const status = bytes[0];
+    if (status !== 0xf8 && status >= 0xf1) continue;
+    const list = status === 0xf8 ? pulses : packets;
+    const events = status === 0xf8 ? browser.clocks : browser.messages;
+    if (list.length >= events.length) continue; // lookahead past the cut
+    const event = events[list.length];
+    assert.equal(
+      time,
+      event.time ?? event,
+      "Wire order differs from timestamp order",
+    );
+    if (status !== 0xf8) assert.equal(bytes, event.bytes);
+    const start = Math.max(time, ready);
+    list.push(start);
+    ready = start + bytes.length * 0.32;
+  }
+  assert.equal(packets.length, browser.messages.length);
+  assert.equal(pulses.length, browser.clocks.length);
+  return { packets, pulses };
+}
+
 async function compare(jobs) {
   const results = {
+    clock: atari ? "Atari ST" : "exact",
     runs: 0,
     stops: 0,
     messages: 0,
@@ -302,7 +340,11 @@ async function compare(jobs) {
     absolute = [],
     setup = [],
     clockless = [],
-    durations = [];
+    serial = [],
+    serialClocks = [],
+    durations = [],
+    afterBeat = [],
+    serialAfterBeat = [];
   const combined = createHash("sha256");
   for (const job of jobs) {
     try {
@@ -321,15 +363,35 @@ async function compare(jobs) {
           (clocks.length
             ? start + clocks.length * 8
             : Math.floor(clock.tick(clock.seconds(start) + meta.seconds)) + 1);
-        const browser = await playback(doc, song, start, end);
+        const trace = [];
+        const browser = await playback(doc, song, start, end, trace);
+        const { packets, pulses } = serialTimes(trace, browser);
         if (song.korgM1) {
           // Local bank interpretations must leave physical instruments'
           // MIDI data and deadlines alone, including timed patch changes.
-          const profiles = suggestOpeningMap(song)?.map.profiles.filter(p => p.m1);
+          const profiles = suggestOpeningMap(song)?.map.profiles.filter(
+            (p) => p.m1,
+          );
           if (profiles?.length) {
-            const mapped = await playback(doc, song, start, end, null, engine =>
-              engine.applyChannelConfig(song.channelConfig, new Set([9]), new Set(), profiles));
-            assert.deepEqual(mapped, browser, "M1 profiles changed hardware output");
+            const mapped = await playback(
+              doc,
+              song,
+              start,
+              end,
+              null,
+              (engine) =>
+                engine.applyChannelConfig(
+                  song.channelConfig,
+                  new Set([9]),
+                  new Set(),
+                  profiles,
+                ),
+            );
+            assert.deepEqual(
+              mapped,
+              browser,
+              "M1 profiles changed hardware output",
+            );
           }
         }
         assert.equal(browser.late, 0, "Past-due timestamp");
@@ -392,6 +454,7 @@ async function compare(jobs) {
           // Keep every measurement, but report dump starts separately.
           const deviation = Math.abs(m.time - baseline - actual.time);
           absolute.push(deviation);
+          serial.push(Math.abs(m.time - baseline - packets[i]));
           if (!clocks.length) {
             clockless.push(deviation);
             continue;
@@ -402,6 +465,17 @@ async function compare(jobs) {
           const pulse =
             clocks[j] + (beat - j) * ((clocks[j + 1] ?? clocks[j]) - clocks[j]);
           (dump ? setup : relative).push(Math.abs(m.time - pulse));
+        }
+        for (let i = 0; i < clocks.length; i++)
+          serialClocks.push(Math.abs(clocks[i] - baseline - pulses[i]));
+        if (clocks.length > 25) {
+          const elapsed = clocks.at(-1) - clocks[24];
+          afterBeat.push(
+            Math.abs(elapsed - (browser.clocks.at(-1) - browser.clocks[24])),
+          );
+          serialAfterBeat.push(
+            Math.abs(elapsed - (pulses.at(-1) - pulses[24])),
+          );
         }
         if (clocks.length > 1)
           durations.push(
@@ -429,7 +503,11 @@ async function compare(jobs) {
         clockRelativeMs: summarize(relative),
         dumpStartVsClockMs: summarize(setup),
         firstToLastPulseMs: summarize(durations),
+        afterFirstBeatToLastPulseMs: summarize(afterBeat),
         alignedWireMs: summarize(absolute),
+        dinFifoMs: summarize(serial),
+        dinClockMs: summarize(serialClocks),
+        dinAfterFirstBeatToLastPulseMs: summarize(serialAfterBeat),
         withoutClockMs: summarize(clockless),
       },
       null,

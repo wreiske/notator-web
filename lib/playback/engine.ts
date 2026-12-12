@@ -283,6 +283,7 @@ export class PlaybackEngine {
   // Cycle / Loop Region
   private cycleEnabled: boolean = false;
   private classicCycle = false;
+  private atariTiming = false;
   private cycleTiming: CycleTiming | null = null;
   private leftLocator: number = 0;
   private rightLocator: number = 0;
@@ -907,7 +908,7 @@ export class PlaybackEngine {
       this.currentEntryTickPosition + (tick ?? this.getCurrentTick());
     return (
       this.clock.bpm(position, this.song?.ticksPerBeat || 192) *
-      this.getTempoScale()
+      (this.baseSongTempo > 0 ? this.tempo / this.baseSongTempo : 1)
     );
   }
 
@@ -957,6 +958,22 @@ export class PlaybackEngine {
     if (!this.cycleEnabled || this.rightLocator <= this.leftLocator) return null;
     const timing = this.classicTiming;
     return timing ? timing.release : this.rightLocator;
+  }
+
+  /** Match the ST timer's mean rate or use mathematically exact BPM.
+   * Keep the playhead fixed and the setting local to this player. */
+  setAtariTiming(enabled: boolean): void {
+    if (this.atariTiming === enabled) return;
+    this.atariTiming = enabled;
+    if (!this.song) return;
+    const pos = this.getSongTick();
+    const pattern = !this.isUsingArrangement()
+      ? this.song.patterns.find(p => p.index === this.currentPatternIndex)
+      : undefined;
+    this.clock = pattern
+      ? this.playbackClock(this.source?.patternTempoMap(pattern.index) ?? [], pattern)
+      : this.playbackClock(this.song.tempoMap ?? []);
+    if (this.state === "playing" && !this.external) this.seekSongTick(pos);
   }
 
   setClassicCycle(enabled: boolean): void {
@@ -1696,7 +1713,9 @@ export class PlaybackEngine {
   }
 
   private getTempoScale(): number {
-    return this.baseSongTempo > 0 ? this.tempo / this.baseSongTempo : 1;
+    return this.baseSongTempo > 0 && this.baseSongTempo !== this.tempo
+      ? this.clock.rate(this.tempo) / this.clock.rate(this.baseSongTempo)
+      : 1;
   }
 
   /** One audio/performance clock pair per pump, shared by notes and MIDI clock. */
@@ -2327,7 +2346,7 @@ export class PlaybackEngine {
         return read(pattern?.index, from, count * scale);
       },
     } : undefined;
-    return new TempoClock(map, this.baseSongTempo, song.ticksPerBeat, tail);
+    return new TempoClock(map, this.baseSongTempo, song.ticksPerBeat, tail, this.atariTiming ? scale : 0);
   }
 
   private loadArrangementEntry(index: number): void {

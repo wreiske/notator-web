@@ -816,3 +816,40 @@ test("resuming after a long stall during the silent classic pre-roll keeps the n
   assert.deepEqual(attacks.map(m => m[1]), [60, 60]);
   near(attacks[1][2], 383 * 16 / 384);
 });
+
+test("Notator's 16-bit Timer A carries at the file clock rate on either side of 144 BPM", () => {
+  const { TempoClock, atariTickRate } = require("../lib/playback/tempo-clock.ts");
+  const interrupt = 16 * 110 / 2457600;
+  // One accumulator revolution generates this many view ticks.
+  for (const [bpm, scale, ticks] of [
+    [100, 1, 15018], [123.4567, 1, 18539], [100, 2, 15018],
+    [144, 2, 43251 / 2], [144.01, 2, 21627], [250, 2, 37545]
+  ]) {
+    near(atariTickRate(bpm, scale) * interrupt * 65536, ticks);
+    const c = new TempoClock([{ tick: 192.5, bpm: 150 }], bpm, 192, undefined, scale);
+    const secs = interrupt * 65536 * (192.5 / ticks + 192 / 22527);
+    near(c.seconds(384.5), secs);
+    near(c.tick(secs), 384.5);
+    assert.equal(c.bpm(0,192),bpm);
+    assert.equal(c.bpm(192.5,192),150);
+  }
+});
+
+test("Atari clock rate keeps the nominal tempo display and uses the new rate on resume", async t => {
+  const {engine,pump,clocks} = setup(t, [[track([])]], 1536, { tempo:100 });
+  engine.setAtariTiming(true);
+  engine.setMidiClockEnabled(true);
+  near(engine.getEffectiveBpm(),100);
+  await engine.start();
+  pump(0.09);
+  const tick = 16 * 110 / 2457600 * 65536 / 15018;
+  near(clocks[3],24*tick);
+  engine.pause();
+  const before = engine.getSongTick();
+  engine.setAtariTiming(false);
+  assert.equal(engine.getSongTick(),before);
+  clocks.length=0;
+  await engine.play();
+  pump(0.14);
+  near(clocks[2]-clocks[1],0.025);
+});

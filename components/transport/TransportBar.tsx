@@ -72,6 +72,8 @@ interface TransportBarProps {
   onCycleEnding?: () => void;
   classicCycle?: boolean;
   onToggleCycleTiming?: () => void;
+  atariTiming?: boolean;
+  onToggleClockRate?: () => void;
   cycleEnabled: boolean;
   autodropEnabled: boolean;
   clickEnabled: boolean;
@@ -212,6 +214,8 @@ export function TransportBar({
   onCycleEnding,
   classicCycle,
   onToggleCycleTiming,
+  atariTiming,
+  onToggleClockRate,
   cycleEnabled,
   autodropEnabled,
   clickEnabled,
@@ -604,6 +608,12 @@ export function TransportBar({
             onClick: onToggleCycle,
             disabled: !hasSong,
           },
+          ...(atariTiming !== undefined ? [{
+            label: "Internal clock",
+            suffix: atariTiming ? "Atari ST" : "Exact BPM",
+            onClick: onToggleClockRate,
+            disabled: !hasSong || !onToggleClockRate || followingClock || state === "playing",
+          }] : []),
           ...(onToggleCycleTiming ? [{
             label: "Cycle timing",
             suffix: classicCycle ? "Notator 3.21" : "Exact locators",
@@ -830,6 +840,9 @@ export function TransportBar({
       onCycleEnding,
       classicCycle,
       onToggleCycleTiming,
+      atariTiming,
+      onToggleClockRate,
+      state,
       followingClock,
       cycleEnabled,
       autodropEnabled,

@@ -1,6 +1,20 @@
 import type { TempoChange } from "@/lib/son-parser/types";
 
-type Point = { tick: number; seconds: number; rate: number };
+type Point = { tick: number; seconds: number; rate: number; bpm: number };
+
+/** Internal ST Timer A. N:17276 sets /16, 110 and the fixed-point
+ * coefficient 0x3aaa. N:172d2 runs a double increment at 384 PPQN
+ * through 144 BPM, then advances two file ticks per carry. Use the
+ * average rate, leaving individual Web Audio events sample-accurate. */
+export function atariTickRate(bpm: number, fileScale: number) {
+  const hundredths = Math.min(
+    25_000,
+    Math.max(2_500, Math.floor(bpm * 100 + 1e-8)),
+  );
+  const ticks = fileScale > 1 && hundredths <= 14_400 ? 2 : 1;
+  const increment = Math.floor((hundredths * ticks * 0x3aaa) / 10_000);
+  return ((2_457_600 / (16 * 110)) * (increment / 65_536)) / ticks;
+}
 
 interface TempoTail {
   /** End of the finite tempo map, in absolute view ticks. */
@@ -26,6 +40,7 @@ function advance(point: Point, tick: number): Point {
     tick,
     seconds: point.seconds + (tick - point.tick) / point.rate,
     rate: point.rate,
+    bpm: point.bpm,
   };
 }
 
@@ -42,8 +57,9 @@ export class TempoClock {
     bpm: number,
     private readonly ticksPerBeat: number,
     private readonly tail?: TempoTail,
+    private readonly atariScale = 0,
   ) {
-    const zero = { tick: 0, seconds: 0, rate: (bpm * ticksPerBeat) / 60 };
+    const zero = { tick: 0, seconds: 0, bpm, rate: this.rate(bpm) };
     this.points = this.integrate(zero, changes);
     if (tail && tail.length > 0 && tail.start >= 0) {
       this.anchors.push(
@@ -52,16 +68,24 @@ export class TempoClock {
     }
   }
 
+  rate(bpm: number) {
+    return this.atariScale && this.ticksPerBeat === 192
+      ? atariTickRate(bpm, this.atariScale)
+      : (bpm * this.ticksPerBeat) / 60;
+  }
+
   private integrate(first: Point, changes: TempoChange[]) {
     const points = [{ ...first }];
     for (const change of changes) {
       const prev = points[points.length - 1];
       const tick = first.tick + change.tick;
       if (tick < prev.tick || !(change.bpm > 0)) continue;
-      const rate = (change.bpm * this.ticksPerBeat) / 60;
-      if (tick === prev.tick) prev.rate = rate;
-      else if (rate !== prev.rate)
-        points.push({ ...advance(prev, tick), rate });
+      const rate = this.rate(change.bpm);
+      if (tick === prev.tick) {
+        prev.rate = rate;
+        prev.bpm = change.bpm;
+      } else if (change.bpm !== prev.bpm)
+        points.push({ ...advance(prev, tick), rate, bpm: change.bpm });
     }
     return points;
   }
@@ -111,6 +135,7 @@ export class TempoClock {
   }
 
   bpm(tick: number, ticksPerBeat: number): number {
-    return (60 * this.at("tick", tick).rate) / ticksPerBeat;
+    // The panel displays the requested tempo, including in ST mode.
+    return this.at("tick", tick).bpm * (this.ticksPerBeat / ticksPerBeat);
   }
 }

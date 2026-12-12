@@ -252,6 +252,7 @@ function PlayerContent() {
     if (track) setPreferredTrackSlot(track.trackIndex);
   }, [song?.tracks]);
   const [loopEnabled, setLoopEnabled] = useState(false);
+  const [atariTiming, setAtariTiming] = useState(true);
   const [classicCycle, setClassicCycle] = useState(false);
   const [endingMode, setEndingMode] = useState<EndingMode>("auto");
   const [showTimeline, setShowTimeline] = useState(true);
@@ -430,6 +431,7 @@ function PlayerContent() {
   // Initialize playback engine
   useEffect(() => {
     const engine = new PlaybackEngine();
+    engine.setAtariTiming(true);
     engine.setCallbacks({
       onError: setError,
       onDeviceNotice: showNotice,
@@ -1090,6 +1092,13 @@ function PlayerContent() {
     },
     [captureEdit],
   );
+
+  const handleToggleClockRate = useCallback(() => {
+    engineRef.current?.setAtariTiming(!atariTiming);
+    setAtariTiming(!atariTiming);
+    showNotice(atariTiming ? "Internal clock follows exact BPM."
+      : "Internal clock follows the Atari ST timer rate.");
+  }, [atariTiming, showNotice]);
 
   const handleToggleCycleTiming = useCallback(() => {
     const next = !classicCycle;
@@ -2893,6 +2902,8 @@ function PlayerContent() {
           ? endingMode : undefined}
         onCycleEnding={handleCycleEnding}
         classicCycle={classicCycle}
+        atariTiming={atariTiming}
+        onToggleClockRate={countInBeatsRemaining ? undefined : handleToggleClockRate}
         onToggleCycleTiming={handleToggleCycleTiming}
         cycleEnabled={cycleEnabled}
         autodropEnabled={autodropEnabled}
