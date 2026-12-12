@@ -264,6 +264,100 @@ pub fn delete_event(img: &mut SonImage, slot: u16, index: usize) -> bool {
     }
 }
 
+/// Commit only a successful, changed single-block operation to the original
+/// undo slot. The closure may only edit the contents of the specified track.
+/// Failed validation restores the block and leaves the previous undo intact.
+pub(crate) fn with_track_undo<T>(
+    img: &mut SonImage,
+    slot: u16,
+    apply: impl FnOnce(&mut SonImage, u16) -> Option<T>,
+) -> Option<T> {
+    let before = img.track(slot)?.clone();
+    let result = apply(img, slot);
+    let track = img.track_mut(slot)?;
+    if *track != before {
+        let after = std::mem::replace(track, before);
+        if result.is_some() {
+            crate::functions::commit_track_unmarked(img, slot, after);
+        }
+    }
+    result
+}
+
+/// An untouched song has no signature block. Materialize its implicit
+/// opening meter for the first repeat or subsequent meter change. Undo
+/// must then remove the whole block, leaving the header meter alone.
+pub(crate) fn with_signature_undo<T>(
+    img: &mut SonImage,
+    apply: impl FnOnce(&mut SonImage, u16) -> Option<T>,
+) -> Option<T> {
+    if img.track(SLOT_SIGNATURE).is_some() {
+        return with_track_undo(img, SLOT_SIGNATURE, apply);
+    }
+    let n = img.param_u16(P_SIG_NUMERATOR);
+    let d = img.param_u16(P_SIG_DENOMINATOR);
+    let len = BEAT_TICKS.get(usize::from(d))? * (img.ticks_per_quarter() / 192) * u32::from(n);
+    if !(1..=99).contains(&n) || !img.create_track(SLOT_SIGNATURE) {
+        return None;
+    }
+    let opening = signature_event(TICK_ORIGIN % len, n as u8, d as u8, -((TICK_ORIGIN / len) as i16));
+    img.track_mut(SLOT_SIGNATURE)?.events.push(opening);
+    let result = apply(img, SLOT_SIGNATURE);
+    if result.is_some() {
+        img.delete_block(SLOT_UNDO);
+        img.set_param_u16(0x24, SLOT_SIGNATURE);
+    } else {
+        img.delete_block(SLOT_SIGNATURE);
+    }
+    result
+}
+
+fn signature_event(position: u32, n: u8, d: u8, bar: i16) -> Event {
+    let mut ev = Event::new(7, 55, position, n, d, 0x10);
+    let mut entered = ev.lead;
+    entered[0] |= 0x80;
+    entered[4..6].copy_from_slice(&bar.to_be_bytes());
+    ev.ext.push(entered);
+    ev
+}
+
+/// Insert, change or remove a meter at a bar line after bar one. Re-snap
+/// later signatures from their stored nominal positions. A collision is
+/// rejected rather than dropping a subsequent change from the user’s song.
+pub fn change_meter(img: &mut SonImage, tick: u32, numerator: u8, denominator: u16) -> bool {
+    let Some(code) = BEAT_TICKS.iter().position(|beat| 768 / beat == u32::from(denominator)) else { return false };
+    let Some(pos) = tick.checked_mul(img.ticks_per_quarter() / 192).and_then(|t| t.checked_add(TICK_ORIGIN)) else { return false };
+    if tick == 0 || numerator > 99 || pos > 0xF_FFFE {
+        return false;
+    }
+    let signatures = img.signatures();
+    let Some(current) = signatures.iter().rev().find(|s| s.tick <= tick) else { return false };
+    if current.bar_ticks == 0 || (tick - current.tick) % current.bar_ticks != 0
+        || (numerator == 0 && current.tick != tick) {
+        return false;
+    }
+    with_signature_undo(img, |img, slot| {
+        let track = img.track_mut(slot)?;
+        let existing = track.events.iter().position(|e| is_signature(e) && e.position() == pos);
+        if let Some(index) = existing {
+            if numerator == 0 {
+                track.events.remove(index);
+            } else {
+                let ev = &mut track.events[index];
+                ev.set_data2(numerator);
+                ev.set_channel(code as u8);
+            }
+        } else if numerator != 0 {
+            track.insert_event(signature_event(pos, numerator, code as u8, 0));
+        } else {
+            return None;
+        }
+        let count = track.events.len();
+        img.rebuild_signature_track();
+        (img.track(slot)?.events.len() == count).then_some(())
+    }).is_some()
+}
+
 /// Locate the actual owner of a linked note or symbol. Never redirect an
 /// edit into a system slot, a dangling link or another ghost.
 pub fn source_slot(img: &SonImage, slot: u16) -> Option<u16> {
@@ -889,6 +983,12 @@ pub struct Symbol {
     /// P_USER subtype.
     pub subtype: u8,
     pub tick: u32,
+    /// Exact position and span before conversion to view ticks.
+    pub file_tick: u32,
+    pub length_file_ticks: u32,
+    /// Staff or verse. Channel bit 3 belongs to the symbol value.
+    pub channel: u8,
+    pub parameters: Option<[u8; 6]>,
     /// "Text", "Lyrics", "Chord", "Dynamics", "Slur", "Crescendo", ...
     pub kind: String,
     /// Text of Text, Lyrics and Chord symbols.
@@ -926,8 +1026,9 @@ pub fn symbols(img: &SonImage, t: &TrackBlock) -> Vec<Symbol> {
         .enumerate()
         .filter(|(_, e)| e.status() == 7 && matches!(e.data1(), 56..=75 | 80..=85))
         .map(|(index, ev)| {
-            let spans = matches!(ev.data1(), 64 | 65) && !ev.ext.is_empty();
-            let first = spans.then(|| ev.ext_payload(0).0);
+            let parameters = (!ev.ext.is_empty() && ev.data1() != 56).then(|| ev.ext_payload(0).0);
+            let first = parameters.filter(|_| matches!(ev.data1(), 64 | 65));
+            let length_file_ticks = first.map_or(0, |p| u16::from_be_bytes([p[2], p[3]]) as u32);
             let kind = match (ev.data1(), first) {
                 (65, Some(p)) => LINE_KINDS.get((p[5] & 7) as usize).copied().unwrap_or("Line").to_string(),
                 _ => p_user_name(ev.data1()).to_string(),
@@ -946,7 +1047,11 @@ pub fn symbols(img: &SonImage, t: &TrackBlock) -> Vec<Symbol> {
                 kind,
                 text: event_text(ev),
                 value: crate::score::symbol_value(ev),
-                length_ticks: first.map_or(0, |p| u16::from_be_bytes([p[2], p[3]]) as u32 / sc),
+                length_ticks: length_file_ticks / sc,
+                file_tick: ev.position().saturating_sub(TICK_ORIGIN),
+                channel: ev.channel() & 7,
+                parameters,
+                length_file_ticks,
                 x_offset,
                 y_offset,
                 font_style,

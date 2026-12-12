@@ -56,6 +56,8 @@ pub const MAX_TEXT: usize = 80;
 
 /// A new symbol.
 #[derive(Debug, Clone, Default)]
+#[cfg_attr(feature = "wasm", derive(serde::Deserialize))]
+#[cfg_attr(feature = "wasm", serde(default, rename_all = "camelCase"))]
 pub struct NewSymbol {
     /// P_USER subtype (see the constants).
     pub subtype: u8,
@@ -183,7 +185,7 @@ pub fn build_symbol(img: &SonImage, s: &NewSymbol) -> Option<Event> {
             if !valid_text(text) || text.trim().is_empty() {
                 return None;
             }
-            if s.subtype == CHORD && s.value > 0x1F {
+            if s.subtype == CHORD && (s.value > 0x1F || s.value & 15 > 11) {
                 return None;
             }
             let fs = s.font_style.min(15);
@@ -199,9 +201,7 @@ pub fn build_symbol(img: &SonImage, s: &NewSymbol) -> Option<Event> {
         GRAPHIC_TEMPO => ev.ext.push(params(rx, ry, [s.kind, 0, 0, 0], 3)),
         GRAPHIC_NOTE => ev.ext.push(params(0, 0x50, [0, 0x14, 0, 0x35], 6)),
         REPEAT => {
-            let mut ext = ev.lead;
-            ext[0] |= 0xC0;
-            ev.ext.push(ext);
+            repeat_copy(&mut ev, 0xC0);
         }
         REPEAT_BAR
         | MULTI_REST
@@ -236,14 +236,27 @@ pub fn build_symbol(img: &SonImage, s: &NewSymbol) -> Option<Event> {
     Some(ev)
 }
 
+fn repeat_copy(ev: &mut Event, marker: u8) {
+    let mut copy = ev.lead;
+    copy[0] |= marker;
+    if ev.ext.is_empty() {
+        ev.ext.push(copy);
+    } else {
+        ev.ext[0] = copy;
+    }
+}
+
 /// Insert a symbol into a track. Lyrics go before the events at the same
 /// position (the score's lyric entry does not sort); every other symbol
 /// goes after them and the track is kept in the engine's order. Returns
 /// the event's index.
 pub fn insert_symbol(img: &mut SonImage, slot: u16, s: &NewSymbol) -> Option<usize> {
     let ev = build_symbol(img, s)?;
-    let t = img.track_mut(slot)?;
-    if s.subtype == LYRICS {
+    insert_event(img.track_mut(slot)?, ev)
+}
+
+fn insert_event(t: &mut TrackBlock, ev: Event) -> Option<usize> {
+    if ev.data1() == LYRICS {
         let at = t.events.iter().position(|e| e.position() >= ev.position()).unwrap_or(t.events.len());
         t.events.insert(at, ev);
         return Some(at);
@@ -261,10 +274,18 @@ pub fn set_symbol_text(img: &mut SonImage, slot: u16, index: usize, text: &str) 
     let Some(t) = img.track_mut(slot) else { return false };
     let Some(ev) = t.events.get_mut(index) else { return false };
     let label = ev.data1() == LINE && ev.ext.first().is_some_and(|r| r[5] & 7 == LINE_REPEAT_ENDING);
-    if !(matches!(ev.data1(), TEXT | CHORD | LYRICS) && ev.status() == 7 || label) || ev.ext.is_empty() {
+    if ev.status() != 7 || !(matches!(ev.data1(), TEXT | CHORD | LYRICS) || label) || ev.ext.is_empty() {
         return false;
     }
-    let records = if ev.data1() == CHORD && !label && !text.trim().is_empty() { text_records(&chord_text(text)) } else { text_records(text) };
+    let records = if ev.data1() == CHORD && !text.trim().is_empty() {
+        let chord = chord_text(text);
+        if !valid_text(&chord) {
+            return false;
+        }
+        text_records(&chord)
+    } else {
+        text_records(text)
+    };
     if records.is_empty() && !label {
         t.events.remove(index);
         return true;
@@ -296,6 +317,10 @@ pub fn set_symbol_value(img: &mut SonImage, slot: u16, index: usize, value: u8) 
     }
     ev.set_data2(value & 0x7F);
     ev.set_channel(ch);
+    if ev.data1() == REPEAT {
+        let marker = ev.ext.first().map_or(0xC0, |r| r[0] & 0xC0);
+        repeat_copy(ev, marker);
+    }
     true
 }
 
@@ -314,12 +339,10 @@ pub fn move_symbol(img: &mut SonImage, slot: u16, index: usize, tick: u32) -> Op
     }
     let mut ev = t.events.remove(index);
     ev.set_position(position);
-    if ev.data1() == LYRICS {
-        let at = t.events.iter().position(|e| e.position() >= ev.position()).unwrap_or(t.events.len());
-        t.events.insert(at, ev);
-        return Some(at);
+    if ev.data1() == REPEAT {
+        repeat_copy(&mut ev, 0x80);
     }
-    Some(t.insert_event(ev))
+    insert_event(t, ev)
 }
 
 /// Delete a score symbol.
@@ -395,4 +418,169 @@ pub fn set_symbol_font_style(img: &mut SonImage, slot: u16, index: usize, font_s
     };
     ev.ext[0] = Event::pack_ext(p, new_count);
     true
+}
+
+/// Place a palette mark at a displayed position, using the same loop and
+/// delay inversion as note entry. Global barlines live on the signature track.
+pub fn place_symbol(img: &mut SonImage, slot: u16, s: &NewSymbol) -> Option<usize> {
+    let mut ev = build_symbol(img, s)?;
+    let mut tick = s.tick.checked_mul(img.ticks_per_quarter() / 192)?;
+    let target = if s.subtype == REPEAT {
+        SLOT_SIGNATURE
+    } else {
+        let src = crate::edit::source_slot(img, slot)?;
+        let cycle = crate::view::file_loop_ticks(img.track(src)?);
+        let delay = img.track(slot)?.params().delay;
+        tick = u32::try_from((i64::from(tick) - i64::from(delay)).max(0)).ok()?;
+        if cycle != 0 {
+            tick %= cycle;
+        }
+        src
+    };
+    let position = TICK_ORIGIN.checked_add(tick)?;
+    if position > 0xF_FFFE {
+        return None;
+    }
+    ev.set_position(position);
+    if s.subtype == REPEAT {
+        repeat_copy(&mut ev, 0xC0);
+        return crate::edit::with_signature_undo(img, |img, slot| insert_event(img.track_mut(slot)?, ev));
+    }
+    crate::edit::with_track_undo(img, target, |img, slot| insert_event(img.track_mut(slot)?, ev))
+}
+
+/// Edit only the fields selected in the inspector. Guard the source index
+/// with the original position and value so sorting cannot target a new mark.
+#[derive(Clone, Debug, Default)]
+#[cfg_attr(feature = "wasm", derive(serde::Deserialize))]
+#[cfg_attr(feature = "wasm", serde(rename_all = "camelCase"))]
+pub struct SymbolEdit {
+    pub index: usize,
+    pub subtype: u8,
+    pub original_file_tick: u32,
+    pub original_value: u8,
+    #[cfg_attr(feature = "wasm", serde(default))]
+    pub global: bool,
+    #[cfg_attr(feature = "wasm", serde(default))]
+    pub delete: bool,
+    pub file_tick: Option<u32>,
+    pub length_file_ticks: Option<u16>,
+    pub channel: Option<u8>,
+    pub value: Option<u8>,
+    pub text: Option<String>,
+    pub font_style: Option<u8>,
+    pub offset: Option<(i8, i8)>,
+    pub end_offset: Option<(i8, i8)>,
+    pub kind: Option<u8>,
+}
+
+/// Return the event's new index. A failed edit leaves both the source
+/// and its undo snapshot unchanged, including on a linked track.
+pub fn edit_symbol(img: &mut SonImage, slot: u16, change: &SymbolEdit) -> Option<usize> {
+    let target = if change.global {
+        (change.subtype == REPEAT).then_some(SLOT_SIGNATURE)?
+    } else {
+        crate::edit::source_slot(img, slot)?
+    };
+    crate::edit::with_track_undo(img, target, |img, slot| {
+        let index = change.index;
+        let ev = img.track(slot)?.events.get(index)?;
+        if !is_symbol(ev)
+            || ev.data1() != change.subtype
+            || ev.position().saturating_sub(TICK_ORIGIN) != change.original_file_tick
+            || symbol_value(ev) != change.original_value
+        {
+            return None;
+        }
+        if change.delete {
+            return delete_symbol(img, slot, index).then_some(index);
+        }
+        if let Some((x, y)) = change.offset {
+            if !(-64..=63).contains(&x) || !(-64..=63).contains(&y)
+                || !set_symbol_offset(img, slot, index, x, y)
+            {
+                return None;
+            }
+        }
+        if let Some(font) = change.font_style {
+            if font > 15 || !set_symbol_font_style(img, slot, index, font) {
+                return None;
+            }
+        }
+        let ev = img.track_mut(slot)?.events.get_mut(index)?;
+        if let Some(ch) = change.channel {
+            if ch > 7 || change.global {
+                return None;
+            }
+            ev.set_channel((ev.channel() & 8) | ch);
+        }
+        if let Some(value) = change.value {
+            if change.subtype == CHORD && (value > 31 || value & 15 > 11) {
+                return None;
+            }
+            ev.set_data2(value & 127);
+            ev.set_channel((ev.channel() & 7) | ((value >> 7) << 3));
+            if change.subtype == REPEAT {
+                let marker = ev.ext.first().map_or(0xC0, |r| r[0] & 0xC0);
+                repeat_copy(ev, marker);
+            }
+        }
+        if change.length_file_ticks.is_some() || change.end_offset.is_some() || change.kind.is_some() {
+            if ev.ext.is_empty() {
+                return None;
+            }
+            let (mut p, count) = ev.ext_payload(0);
+            if let Some(len) = change.length_file_ticks {
+                if len == 0 || !matches!(change.subtype, SLUR | LINE) {
+                    return None;
+                }
+                [p[2], p[3]] = len.to_be_bytes();
+            }
+            if let Some((x, y)) = change.end_offset {
+                if !matches!(change.subtype, SLUR | LINE)
+                    || !(-64..=63).contains(&x) || !(-64..=63).contains(&y)
+                {
+                    return None;
+                }
+                let (rx, ry) = crate::score_layout::signed_to_score_offset(x, y);
+                p[4] = rx;
+                if change.subtype == SLUR {
+                    p[5] = ry;
+                }
+            }
+            if let Some(kind) = change.kind {
+                match change.subtype {
+                    GRAPHIC_TEMPO if kind <= 7 => p[2] = kind,
+                    LINE if kind <= 7 => {
+                        if p[5] & 7 == LINE_REPEAT_ENDING && kind != LINE_REPEAT_ENDING {
+                            ev.ext.truncate(1);
+                        }
+                        p[5] = (p[5] & !7) | kind;
+                    }
+                    _ => return None,
+                }
+            }
+            ev.ext[0] = Event::pack_ext(p, count);
+        }
+        if let Some(text) = &change.text {
+            if (text.trim().is_empty() && change.subtype != LINE)
+                || !set_symbol_text(img, slot, index, text) {
+                return None;
+            }
+        }
+        if let Some(tick) = change.file_tick.filter(|t| *t != change.original_file_tick) {
+            let position = TICK_ORIGIN.checked_add(tick)?;
+            if position > 0xF_FFFE {
+                return None;
+            }
+            let t = img.track_mut(slot)?;
+            let mut ev = t.events.remove(index);
+            ev.set_position(position);
+            if ev.data1() == REPEAT {
+                repeat_copy(&mut ev, 0x80);
+            }
+            return insert_event(t, ev);
+        }
+        Some(index)
+    })
 }

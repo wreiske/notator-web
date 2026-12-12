@@ -49,6 +49,10 @@ export class SonDocument {
      */
     arrangeTransposeDisabledMask(port: number): number;
     /**
+     * Change the meter at a later bar line, or remove it with numerator 0.
+     */
+    changeMeter(tick: number, numerator: number, denominator: number): boolean;
+    /**
      * Pattern Copy (`0xB4`, `C:0x2dcd6`).
      */
     copyPattern(src_pattern: number, dst_pattern: number, tracks_32: boolean, abort_on_conflict: boolean): boolean;
@@ -119,6 +123,10 @@ export class SonDocument {
      * number of notes changed, or -1 when `groove` is not 1-16.
      */
     dynamicTrack(pattern: number, track: number, groove: number): number;
+    /**
+     * Edit or erase a pinned symbol in one undoable transaction.
+     */
+    editScoreSymbol(pattern: number, track: number, change: any): number;
     /**
      * Apply one of Notator 3.21's 5 Universal Map edits (`C:0x2b920`):
      * `0=Invert`, `1=Reverse`, `2=Initialize`, `3=Smooth`, `4=SmoothPreserveExtrema`.
@@ -321,6 +329,10 @@ export class SonDocument {
      * What pattern `pattern` plays on its own: an array of PlayTrack objects.
      */
     patternTracks(pattern: number): any;
+    /**
+     * Place a symbol at the displayed position of a score, including loops.
+     */
+    placeScoreSymbol(pattern: number, track: number, symbol: any): number;
     /**
      * Read Score Print / Page Layout (`hdr 0x3E0..0x3F7` + `Slot 6 +0xC8`).
      */
@@ -784,6 +796,7 @@ export interface InitOutput {
     readonly sondocument_arrangeCopy: (a: number, b: any) => [number, number, number];
     readonly sondocument_arrangeEntries: (a: number) => [number, number, number];
     readonly sondocument_arrangeTransposeDisabledMask: (a: number, b: number) => number;
+    readonly sondocument_changeMeter: (a: number, b: number, c: number, d: number) => number;
     readonly sondocument_copyPattern: (a: number, b: number, c: number, d: number, e: number) => number;
     readonly sondocument_copyTrack321: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number];
     readonly sondocument_copyTrackTempoToRef: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number];
@@ -801,6 +814,7 @@ export interface InitOutput {
     readonly sondocument_deleteTrackWithUndo: (a: number, b: number, c: number) => [number, number, number];
     readonly sondocument_drumMap: (a: number) => [number, number, number];
     readonly sondocument_dynamicTrack: (a: number, b: number, c: number, d: number) => [number, number, number];
+    readonly sondocument_editScoreSymbol: (a: number, b: number, c: number, d: any) => [number, number, number];
     readonly sondocument_editUniversalMap: (a: number, b: number, c: number) => [number, number, number];
     readonly sondocument_eventList: (a: number, b: number, c: number) => [number, number, number];
     readonly sondocument_exportMappedMidi: (a: number, b: number, c: number, d: any, e: number, f: number) => [number, number, number, number];
@@ -850,6 +864,7 @@ export interface InitOutput {
     readonly sondocument_pasteTrack: (a: number, b: number, c: number) => [number, number, number];
     readonly sondocument_patternTempoMap: (a: number, b: number) => [number, number, number];
     readonly sondocument_patternTracks: (a: number, b: number) => [number, number, number];
+    readonly sondocument_placeScoreSymbol: (a: number, b: number, c: number, d: any) => [number, number, number];
     readonly sondocument_printPageLayout: (a: number) => [number, number, number];
     readonly sondocument_processData: (a: number, b: number, c: number, d: any) => [number, number, number];
     readonly sondocument_processNoteAttributes: (a: number, b: number, c: number, d: any) => [number, number, number];

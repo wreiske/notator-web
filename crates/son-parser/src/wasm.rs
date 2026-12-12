@@ -552,6 +552,37 @@ impl SonDocument {
         to_js(&crate::upgrade::upgrade(&mut self.image))
     }
 
+    /// Change the meter at a later bar line, or remove it with numerator 0.
+    #[wasm_bindgen(js_name = changeMeter)]
+    pub fn change_meter(&mut self, tick: u32, numerator: u8, denominator: u16) -> bool {
+        self.song = None;
+        edit::change_meter(&mut self.image, tick, numerator, denominator)
+    }
+
+    /// Place a symbol at the displayed position of a score, including loops.
+    #[wasm_bindgen(js_name = placeScoreSymbol)]
+    pub fn place_score_symbol(&mut self, pattern: u16, track: u16, symbol: JsValue) -> Result<i32, JsError> {
+        let slot = self.slot(pattern, track)?;
+        let s: crate::score::NewSymbol = from_js(symbol)?;
+        let result = crate::score::place_symbol(&mut self.image, slot, &s);
+        if result.is_some() {
+            self.song = None;
+        }
+        Ok(result.map_or(-1, |i| i as i32))
+    }
+
+    /// Edit or erase a pinned symbol in one undoable transaction.
+    #[wasm_bindgen(js_name = editScoreSymbol)]
+    pub fn edit_score_symbol(&mut self, pattern: u16, track: u16, change: JsValue) -> Result<i32, JsError> {
+        let slot = self.slot(pattern, track)?;
+        let change: crate::score::SymbolEdit = from_js(change)?;
+        let result = crate::score::edit_symbol(&mut self.image, slot, &change);
+        if result.is_some() {
+            self.song = None;
+        }
+        Ok(result.map_or(-1, |i| i as i32))
+    }
+
     /// Create a score symbol (P_USER subtype 56, 58-75, 80-85) at view tick `tick`.
     /// `value` is the lead data2 (variant, chord root, size, curvature),
     /// `kind` the line kind (0-7: 0=Crescendo, 1=Decrescendo, 2=Line,
@@ -572,7 +603,10 @@ impl SonDocument {
             kind,
             ..Default::default()
         };
-        Ok(crate::score::insert_symbol(&mut self.image, slot, &s).map_or(-1, |i| i as i32))
+        let Some(src) = edit::source_slot(&self.image, slot) else { return Ok(-1) };
+        Ok(edit::with_track_undo(&mut self.image, src, |img, src| {
+            crate::score::insert_symbol(img, src, &s)
+        }).map_or(-1, |i| i as i32))
     }
 
     /// Replace a Text, Chord or Lyrics text (or a Repeat Ending label) with
@@ -580,16 +614,22 @@ impl SonDocument {
     #[wasm_bindgen(js_name = setSymbolText)]
     pub fn set_symbol_text(&mut self, pattern: u16, track: u16, index: usize, text: &str) -> Result<bool, JsError> {
         let slot = self.slot(pattern, track)?;
+        let Some(src) = edit::source_slot(&self.image, slot) else { return Ok(false) };
         self.song = None;
-        Ok(crate::score::set_symbol_text(&mut self.image, slot, index, text))
+        Ok(edit::with_track_undo(&mut self.image, src, |img, src| {
+            crate::score::set_symbol_text(img, src, index, text).then_some(())
+        }).is_some())
     }
 
     /// Change a symbol's value (variant, chord root 0-11, size ...).
     #[wasm_bindgen(js_name = setSymbolValue)]
     pub fn set_symbol_value(&mut self, pattern: u16, track: u16, index: usize, value: u8) -> Result<bool, JsError> {
         let slot = self.slot(pattern, track)?;
+        let Some(src) = edit::source_slot(&self.image, slot) else { return Ok(false) };
         self.song = None;
-        Ok(crate::score::set_symbol_value(&mut self.image, slot, index, value))
+        Ok(edit::with_track_undo(&mut self.image, src, |img, src| {
+            crate::score::set_symbol_value(img, src, index, value).then_some(())
+        }).is_some())
     }
 
     /// Move a symbol to view tick `tick`. Returns its new index or -1.
@@ -597,15 +637,21 @@ impl SonDocument {
     pub fn move_symbol(&mut self, pattern: u16, track: u16, index: usize, tick: u32) -> Result<i32, JsError> {
         let slot = self.slot(pattern, track)?;
         self.song = None;
-        Ok(crate::score::move_symbol(&mut self.image, slot, index, tick).map_or(-1, |i| i as i32))
+        let Some(src) = edit::source_slot(&self.image, slot) else { return Ok(-1) };
+        Ok(edit::with_track_undo(&mut self.image, src, |img, src| {
+            crate::score::move_symbol(img, src, index, tick)
+        }).map_or(-1, |i| i as i32))
     }
 
     /// Delete a score symbol.
     #[wasm_bindgen(js_name = deleteSymbol)]
     pub fn delete_symbol(&mut self, pattern: u16, track: u16, index: usize) -> Result<bool, JsError> {
         let slot = self.slot(pattern, track)?;
+        let Some(src) = edit::source_slot(&self.image, slot) else { return Ok(false) };
         self.song = None;
-        Ok(crate::score::delete_symbol(&mut self.image, slot, index))
+        Ok(edit::with_track_undo(&mut self.image, src, |img, src| {
+            crate::score::delete_symbol(img, src, index).then_some(())
+        }).is_some())
     }
 
     /// Set a track's GROOVE: -1..-18 built-in, 1..16 user grooves, 0 = none.
@@ -1982,12 +2028,11 @@ impl SonDocument {
     ) -> Result<bool, JsError> {
         let st: score_layout::TrackStaffStyle = from_js(style)?;
         let slot = self.slot(pattern, track)?;
-        let Some(t) = self.image.track_mut(slot) else {
-            return Ok(false);
-        };
-        st.write_to_track(t);
         self.song = None;
-        Ok(true)
+        Ok(edit::with_track_undo(&mut self.image, slot, |img, slot| {
+            st.write_to_track(img.track_mut(slot)?);
+            Some(())
+        }).is_some())
     }
 
     /// Read Single-Note Score Attributes & N-Tuplets (`NoteOn ext[0]`) for event `eventIndex`.
@@ -1999,7 +2044,7 @@ impl SonDocument {
         event_index: usize,
     ) -> Result<JsValue, JsError> {
         let slot = self.slot(pattern, track)?;
-        let Some(ev) = self.image.track(slot).and_then(|t| t.events.get(event_index)) else {
+        let Some(ev) = edit::source_slot(&self.image, slot).and_then(|s| self.image.track(s)).and_then(|t| t.events.get(event_index)) else {
             return Ok(JsValue::NULL);
         };
         if !ev.is_note_on() {
@@ -2019,23 +2064,23 @@ impl SonDocument {
     ) -> Result<bool, JsError> {
         let mut a: score_layout::SingleNoteAttributes = from_js(attrs)?;
         let slot = self.slot(pattern, track)?;
-        let Some(ev) = self.image.track_mut(slot).and_then(|t| t.events.get_mut(event_index)) else {
-            return Ok(false);
-        };
-        if !ev.is_note_on() {
-            return Ok(false);
-        }
-        // Preserve untouched `e2_hi`/`e3_hi` bits when omitted from JS (matching `setScoreFontStyles`).
-        let existing = score_layout::SingleNoteAttributes::from_note_event(ev);
-        if a.e2_hi == 0 {
-            a.e2_hi = existing.e2_hi;
-        }
-        if a.e3_hi == 0 {
-            a.e3_hi = existing.e3_hi;
-        }
-        a.apply_to_note_event(ev);
+        let Some(src) = edit::source_slot(&self.image, slot) else { return Ok(false) };
         self.song = None;
-        Ok(true)
+        Ok(edit::with_track_undo(&mut self.image, src, |img, src| {
+            let ev = img.track_mut(src)?.events.get_mut(event_index)?;
+            if !ev.is_note_on() {
+                return None;
+            }
+            let existing = score_layout::SingleNoteAttributes::from_note_event(ev);
+            if a.e2_hi == 0 {
+                a.e2_hi = existing.e2_hi;
+            }
+            if a.e3_hi == 0 {
+                a.e3_hi = existing.e3_hi;
+            }
+            a.apply_to_note_event(ev);
+            Some(())
+        }).is_some())
     }
 
     /// Update a score symbol's graphic `(xOffset, yOffset)` (`-64..=+63`, centered on `0x40`).
@@ -2049,11 +2094,11 @@ impl SonDocument {
         y_offset: i8,
     ) -> Result<bool, JsError> {
         let slot = self.slot(pattern, track)?;
-        let ok = crate::score::set_symbol_offset(&mut self.image, slot, index, x_offset, y_offset);
-        if ok {
-            self.song = None;
-        }
-        Ok(ok)
+        let Some(src) = edit::source_slot(&self.image, slot) else { return Ok(false) };
+        self.song = None;
+        Ok(edit::with_track_undo(&mut self.image, src, |img, src| {
+            crate::score::set_symbol_offset(img, src, index, x_offset, y_offset).then_some(())
+        }).is_some())
     }
 
     /// Update a Text, Chord, or Lyrics symbol's Slot 7 font style (`0..=15`).
@@ -2066,11 +2111,11 @@ impl SonDocument {
         font_style: u8,
     ) -> Result<bool, JsError> {
         let slot = self.slot(pattern, track)?;
-        let ok = crate::score::set_symbol_font_style(&mut self.image, slot, index, font_style);
-        if ok {
-            self.song = None;
-        }
-        Ok(ok)
+        let Some(src) = edit::source_slot(&self.image, slot) else { return Ok(false) };
+        self.song = None;
+        Ok(edit::with_track_undo(&mut self.image, src, |img, src| {
+            crate::score::set_symbol_font_style(img, src, index, font_style).then_some(())
+        }).is_some())
     }
 
     // ── Loop 10: RMG, MIDI Mixer, Hyper Edit, Load Setup & SysEx Editor ─────
@@ -2392,6 +2437,7 @@ impl SonDocument {
         #[serde(rename_all = "camelCase")]
         struct JsTrackScoreMeta {
             loop_file_ticks: u32,
+            repeats: Vec<edit::Symbol>,
             display_grids: Vec<u16>,
             active_voices: Vec<u8>,
             staff_style: Option<score_layout::TrackStaffStyle>,
@@ -2399,7 +2445,7 @@ impl SonDocument {
         }
         let slot = self.slot(pattern, track)?;
         let Some(t) = self.image.track(slot) else {
-            return to_js(&JsTrackScoreMeta { staff_style: None, notes: Vec::new(), loop_file_ticks: 0, display_grids: Vec::new(), active_voices: Vec::new() });
+            return to_js(&JsTrackScoreMeta { repeats: Vec::new(), staff_style: None, notes: Vec::new(), loop_file_ticks: 0, display_grids: Vec::new(), active_voices: Vec::new() });
         };
         let style = score_layout::TrackStaffStyle::from_track(t);
         let display_grids = style.display_grids(&self.image);
@@ -2427,7 +2473,11 @@ impl SonDocument {
                 });
             }
         }
+        let repeats = self.image.track(SLOT_SIGNATURE).map(|t| {
+            edit::symbols(&self.image, t).into_iter().filter(|s| s.subtype == crate::score::REPEAT).collect()
+        }).unwrap_or_default();
         to_js(&JsTrackScoreMeta {
+            repeats,
             staff_style: Some(style),
             notes,
             loop_file_ticks: view::file_loop_ticks(src),

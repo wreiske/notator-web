@@ -30,6 +30,8 @@ import type {
   MidiMixerEvent,
   MultiTransformOptions,
   NoteAttrParams,
+  NewScoreSymbol,
+  ScoreSymbolEdit,
   NotepadData,
   PlaySource,
   PlayTrack,
@@ -161,6 +163,9 @@ export interface SonDocument extends PlaySource {
   dynamicTrack(pattern: number, track: number, groove: number): number;
   /** GROOVE: -1..-18 built-in, 1..16 user grooves, 0 = none. */
   grooveTrack(pattern: number, track: number, groove: number): boolean;
+  changeMeter(tick: number, numerator: number, denominator: number): boolean;
+  placeScoreSymbol(pattern: number, track: number, symbol: NewScoreSymbol): number;
+  editScoreSymbol(pattern: number, track: number, symbol: ScoreSymbolEdit): number;
   /** Create a score symbol (P_USER 58-75); returns its event index or -1. */
   addSymbol(
     pattern: number,
@@ -630,6 +635,11 @@ function wrapDoc(doc: InstanceType<WasmModule["SonDocument"]>, mod: WasmModule):
       doc.dynamicTrack(pattern, track, groove),
     grooveTrack: (pattern, track, groove) =>
       doc.grooveTrack(pattern, track, groove),
+    changeMeter: (tick, numerator, denominator) => doc.changeMeter(tick, numerator, denominator),
+    placeScoreSymbol: (pattern, track, symbol) =>
+      doc.placeScoreSymbol(pattern, track, symbol),
+    editScoreSymbol: (pattern, track, change) =>
+      doc.editScoreSymbol(pattern, track, change),
     addSymbol: (
       pattern,
       track,

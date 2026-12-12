@@ -166,3 +166,90 @@ fn create_edit_delete() {
     let bytes = img.to_bytes();
     assert_eq!(SonImage::parse(&bytes).unwrap().to_bytes(), bytes);
 }
+
+#[test]
+fn score_repeat_and_meter_share_one_signature_track_and_undo() {
+    use son_parser::{edit::change_meter, file_ops::new_song, functions::undo_track};
+    let mut img = new_song();
+    let slot = track_slot(1, 0);
+    let span = NewSymbol { subtype: REPEAT, value: 6, tick: 768, ..Default::default() };
+    assert!(img.track(SLOT_SIGNATURE).is_none());
+    assert_eq!(place_symbol(&mut img, slot, &span), Some(1));
+    let event = &img.track(SLOT_SIGNATURE).unwrap().events[1];
+    assert_eq!(event.ext[0][0], 0xf8);
+    assert_eq!(event.ext[0][1..], event.lead[1..]);
+    assert_eq!(undo_track(&mut img), Some(SLOT_SIGNATURE));
+    assert!(img.track(SLOT_SIGNATURE).is_none());
+    assert_eq!(undo_track(&mut img), Some(SLOT_SIGNATURE));
+    let mut change = SymbolEdit {
+        index: 1, subtype: REPEAT, global: true,
+        original_file_tick: 768, original_value: 6,
+        value: Some(4), file_tick: Some(1536), ..Default::default()
+    };
+    assert_eq!(edit_symbol(&mut img, slot, &change), Some(1));
+    let event = &img.track(SLOT_SIGNATURE).unwrap().events[1];
+    assert_eq!(event.ext[0][0], 0xb8);
+    assert_eq!(event.ext[0][1..], event.lead[1..]);
+    assert_eq!(event.data2(), 4);
+    assert_eq!(event.position(), TICK_ORIGIN + 1536);
+    change.delete = true;
+    assert_eq!(edit_symbol(&mut img, slot, &change), None);
+    assert!(change_meter(&mut img, 768, 3, 4));
+    assert!(change_meter(&mut img, 1344, 6, 8));
+    assert!(change_meter(&mut img, 1920, 5, 8));
+    let written = img.to_bytes();
+    let mut reopened = SonImage::parse(&written).unwrap();
+    let sigs = reopened.signatures();
+    assert_eq!(
+        sigs.iter().map(|s| (s.tick,s.bar,s.numerator,s.denominator)).collect::<Vec<_>>(),
+        vec![(0,0,4,4),(768,1,3,4),(1344,2,6,8),(1920,3,5,8)]
+    );
+    assert!(!change_meter(&mut reopened, 10, 2, 4));
+    assert!(!change_meter(&mut reopened, 768, 4, 5));
+    assert!(!change_meter(&mut reopened, 768, 24, 4)); // would drop later entries
+    assert_eq!(written, reopened.to_bytes());
+    assert_eq!(undo_track(&mut reopened), Some(SLOT_SIGNATURE));
+    assert_eq!(reopened.signatures(), sigs[..3]);
+    assert!(change_meter(&mut reopened, 1344, 0, 8));
+    assert_eq!(reopened.signatures(), sigs[..2]);
+    assert_eq!(symbols(&reopened, reopened.track(SLOT_SIGNATURE).unwrap()).len(), 1);
+}
+
+#[test]
+fn score_geometry_preserves_exact_ticks_and_failed_edits_keep_undo() {
+    use son_parser::{file_ops::new_song, functions::undo_track};
+    let mut img = new_song();
+    let slot = track_slot(1, 0);
+    if img.track(slot).is_none() {
+        assert!(img.create_track(slot));
+    }
+    let line = NewSymbol {
+        subtype: LINE, kind: 3, channel: 1, text: Some("1.".into()),
+        length_ticks: 384, tick: 384, value: 64, ..Default::default()
+    };
+    let index = place_symbol(&mut img, slot, &line).unwrap();
+    let old = img.track(slot).unwrap().clone();
+    let mut change = SymbolEdit {
+        subtype: LINE, index, original_file_tick: 384, original_value: 64,
+        value: Some(65), text: Some("2.".into()), channel: Some(3),
+        offset: Some((-2, -7)), end_offset: Some((4, 0)),
+        length_file_ticks: Some(385), file_tick: Some(191),
+        ..Default::default()
+    };
+    assert!(edit_symbol(&mut img, slot, &change).is_some());
+    let after = img.to_bytes();
+    let mut reopened = SonImage::parse(&after).unwrap();
+    let result = symbols(&reopened, reopened.track(slot).unwrap()).remove(0);
+    assert_eq!(result.parameters, Some([62, 57, 1, 129, 68, 3]));
+    assert_eq!((result.file_tick, result.length_file_ticks, result.channel), (191, 385, 3));
+    assert_eq!(result.text.as_deref(), Some("2."));
+    assert_eq!(edit_symbol(&mut reopened, slot, &change), None);
+    change.original_value = 65;
+    change.original_file_tick = 191;
+    change.value = Some(76);
+    change.text = Some("x".repeat(81));
+    assert_eq!(edit_symbol(&mut reopened, slot, &change), None);
+    assert_eq!(reopened.to_bytes(), after);
+    assert_eq!(undo_track(&mut reopened), Some(slot));
+    assert_eq!(reopened.track(slot), Some(&old));
+}

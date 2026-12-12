@@ -417,7 +417,12 @@ export interface SignatureChange {
 export interface NotationSymbol {
   /** Index of the event in its track's event list (for editing). */
   index: number;
-  /** P_USER subtype 56-75. */
+  /** Original time in the file's native resolution, before delay or looping. */
+  fileTick?: number;
+  lengthFileTicks?: number;
+  channel?: number;
+  parameters?: number[] | null;
+  /** P_USER subtype 56-75 or 80-85. */
   subtype: number;
   tick: number;
   kind: string;
@@ -983,7 +988,42 @@ export interface ScoreNoteMeta {
   attrs: SingleNoteAttributes;
 }
 
+/** A new palette mark at a score position in 192-PPQN view ticks. */
+export interface NewScoreSymbol {
+  subtype: number;
+  tick: number;
+  value: number;
+  channel?: number;
+  text?: string | null;
+  lengthTicks?: number;
+  kind?: number;
+  xOffset?: number;
+  yOffset?: number;
+  x2Offset?: number;
+  y2Offset?: number;
+  fontStyle?: number;
+}
+
+export interface ScoreSymbolEdit {
+  index: number;
+  subtype: number;
+  originalFileTick: number;
+  originalValue: number;
+  global?: boolean;
+  delete?: boolean;
+  fileTick?: number;
+  lengthFileTicks?: number;
+  channel?: number;
+  value?: number;
+  text?: string;
+  fontStyle?: number;
+  offset?: [number, number];
+  endOffset?: [number, number];
+  kind?: number;
+}
+
 export interface TrackScoreMetadata {
+  repeats?: NotationSymbol[];
   loopFileTicks: number;
   displayGrids: number[];
   activeVoices: number[];
