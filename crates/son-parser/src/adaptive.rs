@@ -6,8 +6,7 @@
 //! bar the program tries all ways of tiling the bar with those stretches,
 //! scores each tiling by how unevenly it would displace the notes, and
 //! applies the cheapest. A port of CREATOR.RSC FUN_3c65c; see
-//! docs/re/07-adaptive-groove.md, whose simulation of the same steps
-//! reproduces 99 % of the adaptively quantized notes in the corpus.
+//! docs/re/07-adaptive-groove.md and tests/oracle_edits.rs for comparisons.
 
 use crate::image::*;
 use crate::quantize::{note_off_of, set_quant};
@@ -21,24 +20,6 @@ const SET_LEN: usize = 0x3C;
 fn s16(x: i64) -> i64 {
     x as i16 as i64
 }
-
-const GROOVE3: [[i64; 3]; 13] = [
-    [0x30, 0x60, 0x90],
-    [0x34, 0x60, 0x94],
-    [0x38, 0x60, 0x98],
-    [0x3C, 0x60, 0x9C],
-    [0x40, 0x60, 0xA0],
-    [0x44, 0x60, 0xA4],
-    [0x60, -1, -1],
-    [0x68, -1, -1],
-    [0x70, -1, -1],
-    [0x78, -1, -1],
-    [0x80, -1, -1],
-    [0x88, -1, -1],
-    [0x40, 0x60, 0x80],
-];
-const GROOVE8: [&[i64]; 4] =
-    [&[0x30, 0x40, 0x60, 0x80, 0x90], &[0x26, 0x4D, 0x73, 0x9A], &[0x1B, 0x37, 0x52, 0x6E, 0x89, 0xA5], &[0x15, 0x2B, 0x40, 0x55, 0x6B, 0x80, 0x95, 0xAA]];
 
 struct Sim<'a> {
     ev: &'a mut Vec<Event>,
@@ -54,16 +35,6 @@ struct Sim<'a> {
     cur: [usize; 40],
     bestpath: [usize; 40],
     winstart: i64,
-    // groove generator
-    g_tab: Vec<i64>,
-    g_cycle: i64,
-    g_base: i64,
-    g_prev: i64,
-    g_next: i64,
-    g_k: usize,
-    /// Walks for the song's 16 user grooves, set up before the track is
-    /// borrowed (a track that is its own template sees its positions as
-    /// they were at the start).
     user: Vec<Option<crate::quantize::UserWalk>>,
 }
 
@@ -198,44 +169,6 @@ impl Sim<'_> {
         }
         ret
     }
-    fn groove_init(&mut self, n: i64) {
-        let m = if self.hi { 2 } else { 1 };
-        self.g_base = 0;
-        self.g_prev = 0;
-        self.g_next = 0;
-        self.g_k = 0;
-        self.g_cycle = 0xC0 * m;
-        let mut tab = vec![0];
-        match n {
-            18 => {
-                self.g_cycle = 0x60 * m;
-                tab.extend(0x30 * m..=0x40 * m);
-            }
-            1..=13 => tab.extend(GROOVE3[n as usize - 1].iter().filter(|&&x| x >= 0).map(|x| x * m)),
-            _ => tab.extend(GROOVE8[(n as usize - 14).min(3)].iter().map(|x| x * m)),
-        }
-        tab.push(-1);
-        self.g_tab = tab;
-    }
-    fn groove_adv(&mut self, p: i64) {
-        if p > self.g_base + 0x2100 {
-            self.g_base = p - p % self.g_cycle - 0x1E00;
-            self.g_k = 1;
-            self.g_prev = self.g_tab[0] + self.g_base;
-            self.g_next = self.g_tab[1].max(0) + self.g_base;
-        }
-        while p > self.g_next {
-            self.g_k += 1;
-            self.g_prev = self.g_next;
-            let mut v = self.g_tab[self.g_k];
-            if v < 0 {
-                self.g_k = 0;
-                self.g_base += self.g_cycle;
-                v = self.g_tab[0];
-            }
-            self.g_next = v + self.g_base;
-        }
-    }
     /// Try (or apply) a built-in groove on the notes up to `limit` (C:3bed6).
     fn groove_seg(&mut self, write: bool, start: usize, limit: i64, g: i64) -> usize {
         self.sum = 0;
@@ -244,16 +177,14 @@ impl Sim<'_> {
         if g > 0 {
             return self.user_groove_seg(write, start, limit, g as usize);
         }
-        self.groove_init(-g);
+        let mut grid = crate::quantize::Grid::builtin((-g) as usize, if self.hi { 2 } else { 1 });
         let mut last = 0;
         let mut prevd = self.run;
         while let Some(n) = self.next_note(i, limit) {
             let pos = self.pos(n);
-            if pos > self.g_next {
-                self.groove_adv(pos);
-            }
-            let (dp, dn) = ((pos - self.g_prev).abs(), (self.g_next - pos).abs());
-            let tgt = if dn > dp { (dp <= 0x60).then_some(self.g_prev) } else { (dn <= 0x60).then_some(self.g_next) };
+            let (prev, next) = grid.around(pos);
+            let (dp, dn) = ((pos - prev).abs(), (next - pos).abs());
+            let tgt = if dn > dp { (dp <= 0x60).then_some(prev) } else { (dn <= 0x60).then_some(next) };
             if let Some(tgt) = tgt {
                 if write {
                     self.set_pos(n, tgt);
@@ -266,7 +197,7 @@ impl Sim<'_> {
                 let e = s16(disp - prevd);
                 self.smooth(disp);
                 // 16-bit product, sign-extended (muls.w; ext.l).
-            self.sum += s16(e.abs() * e.abs());
+                self.sum += s16(e.abs() * e.abs());
                 prevd = disp;
             }
             i = n + 1;
@@ -589,12 +520,6 @@ pub fn adaptive_quantize_track(img: &mut SonImage, slot: u16, index: u8) -> bool
         cur: [0; 40],
         bestpath: [99; 40],
         winstart: 0,
-        g_tab: Vec::new(),
-        g_cycle: 0xC0,
-        g_base: 0,
-        g_prev: 0,
-        g_next: 0,
-        g_k: 0,
         user,
     };
     sim.go();

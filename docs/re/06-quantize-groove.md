@@ -453,8 +453,7 @@ grid points, absolute positions), all 0 at the start. `FUN_32118(p)`: if
 `next = base + table[1]`; then, while `p > next`: `prev = next; next = base + table[++k]`,
 and at the -1 terminator `k = 0; base += cycle; next = base`. The net effect is simply:
 **grid points = every absolute position `n * cycle + offset`** (0 and 0x1E00 are multiples
-of the cycle, so this is bar-aligned), `prev` / `next` = the two grid points around `p`
-(`prev < p <= next`). Built-in range is fixed 0x60 ticks and strength 100 %; **the range
+of the cycle, so this is bar-aligned). The cursor only advances when `p > next`. If dequantization or carry takes the next note behind the previous point, the same two points apply. This matters for dense chords in Free, confirmed with the 3.21 captures of ALEXA’S and SAVINGRC. Built-in range is fixed 0x60 ticks and strength 100 %; **the range
 0x60 is not doubled in 1/1536 songs** (C:31d64) while the offsets and the cycle are.
 
 User grooves 1..16: the grid points are the **note-on positions of the template track**

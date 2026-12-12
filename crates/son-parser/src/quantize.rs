@@ -344,7 +344,7 @@ pub const GROOVE_NAMES: [&str; 18] = [
     "nine", "Free",
 ];
 
-/// Grid points of a built-in groove inside one cycle, at 192 ticks/quarter.
+/// Grid points of built-in grooves 1..=17 at 192 ticks/quarter.
 fn builtin_points(n: usize) -> (i64, Vec<i64>) {
     let offs: &[i64] = match n {
         1..=6 => return (192, vec![0, 44 + 4 * n as i64, 96, 140 + 4 * n as i64]),
@@ -354,26 +354,44 @@ fn builtin_points(n: usize) -> (i64, Vec<i64>) {
         15 => &[38, 77, 115, 154],
         16 => &[27, 55, 82, 110, 137, 165],
         17 => &[21, 43, 64, 85, 107, 128, 149, 170],
-        _ => return (96, std::iter::once(0).chain(48..=64).collect()),
+        _ => unreachable!("Free has a resolution-dependent point count"),
     };
     (192, std::iter::once(0).chain(offs.iter().copied()).collect())
 }
 
 /// The grid of a built-in groove: offsets repeating every `cycle` ticks.
-struct Grid {
+pub(crate) struct Grid {
     cycle: i64,
     points: Vec<i64>,
+    prev: i64,
+    next: i64,
 }
 
 impl Grid {
-    /// The grid points around `p`: `prev < p <= next`.
-    fn around(&self, p: i64) -> (i64, i64) {
-        let (cycle, points) = (self.cycle, &self.points);
-        let base = p.div_euclid(cycle) * cycle;
-        let all = points.iter().flat_map(|o| [base - cycle + o, base + o, base + cycle + o]);
-        let prev = all.clone().filter(|&x| x < p).max().unwrap_or(0);
-        let next = all.filter(|&x| x >= p).min().unwrap_or(0xF_FFFF);
-        (prev, next)
+    pub(crate) fn builtin(index: usize, scale: i64) -> Self {
+        if index == 18 {
+            // Free (C:31d92..31dbc) scales the bounds and then increments
+            // by one file tick. At 384 PPQN even *and odd* ticks are legal.
+            let points = std::iter::once(0).chain(48 * scale..=64 * scale).collect();
+            return Self { cycle: 96 * scale, points, prev: 0, next: 0 };
+        }
+        let (cycle, points) = builtin_points(index.clamp(1, 17));
+        Self { cycle: cycle * scale, points: points.into_iter().map(|p| p * scale).collect(), prev: 0, next: 0 }
+    }
+
+    /// C:32118 only advances. Quantize memory and carry can bring the
+    /// next note *back* across one or more points, especially with Free.
+    /// In that case the engine keeps the previous pair, even for chords.
+    pub(crate) fn around(&mut self, p: i64) -> (i64, i64) {
+        if p > self.next {
+            // The cycle boundary belongs to the previous interval. Skip
+            // whole cycles without scanning through a long silent intro.
+            let base = (p - 1) / self.cycle * self.cycle;
+            let i = self.points.partition_point(|&x| base + x < p);
+            self.prev = base + self.points[i - 1];
+            self.next = base + self.points.get(i).copied().unwrap_or(self.cycle);
+        }
+        (self.prev, self.next)
     }
 }
 
@@ -569,8 +587,7 @@ pub fn groove_track_range(
     let m = (img.ticks_per_quarter() / 192) as i64;
     // Built-in grooves: a fixed cyclic grid. User grooves: the template walk.
     let (mut grid, mut walk, range, strength) = if groove < 0 {
-        let (cycle, points) = builtin_points(-groove as usize);
-        (Some(Grid { cycle: cycle * m, points: points.iter().map(|p| p * m).collect() }), None, 0x60, 100)
+        (Some(Grid::builtin(-groove as usize, m)), None, 0x60, 100)
     } else {
         let i = groove as usize - 1;
         let w = UserWalk::new(img, i);
@@ -641,7 +658,15 @@ pub fn dynamic_track(img: &mut SonImage, slot: u16, groove: u8) -> Option<usize>
     let i = groove as usize - 1;
     let (_, dyn_amount) = user_groove_source(img, i);
     let mut w = UserWalk::new(img, i);
+    // Dynamic is its own undoable command (C:3231e). It re-selects the
+    // template and clears plain quantize without re-timing the notes.
+    if !crate::functions::snapshot_undo(img, slot) {
+        return None;
+    }
+    crate::functions::mark_name(img, slot, b"*Dynamic");
     let t = img.track_mut(slot)?;
+    t.header[H_GROOVE] = groove;
+    t.header[H_QUANTIZE] = QUANTIZE_OFF;
     if dyn_amount == 0 {
         return Some(0);
     }

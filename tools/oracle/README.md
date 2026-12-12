@@ -1,5 +1,7 @@
 # notator_oracle
 
+For the current Rust library, see [the Notator SL 3.21 comparisons](321.md). The instructions below describe the historical 3.0 workflow.
+
 Run C-Lab Notator headless in Hatari and use it as a load→save oracle for `.SON`
 files: load a song, let the program save it back out, collect the re-saved bytes.
 Used to discover which fields Notator stamps from machine state at save time.
