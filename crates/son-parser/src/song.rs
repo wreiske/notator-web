@@ -8,6 +8,37 @@
 
 use crate::image::*;
 
+/// A note editor knows which release ends a positive-length note. Preserve
+/// that pairing when placing it on the next attack at the same tick. A raw
+/// event insertion or file import still follows the original event order.
+/// Deliberate same-tick notes keep their own release after the attack.
+pub(crate) fn insert_note_event(events: &mut Vec<Event>, ev: Event, ends_earlier: bool) {
+    let pos = ev.position();
+    let mut i = events.len();
+    while i > 0 && events[i - 1].position() > pos {
+        i -= 1;
+    }
+    let end = i;
+    if ev.status() == 9 {
+        while i > 0 && events[i - 1].position() == pos && events[i - 1].lead[0] > ev.lead[0] {
+            i -= 1;
+        }
+    }
+    if ends_earlier {
+        debug_assert!(ev.is_note_off());
+        for j in (0..end).rev() {
+            let other = &events[j];
+            if other.position() != pos {
+                break;
+            }
+            if other.is_note_on() && other.data1() == ev.data1() && other.channel() == ev.channel() {
+                i = i.min(j);
+            }
+        }
+    }
+    events.insert(i, ev);
+}
+
 // ── song parameters ────────────────────────────────────────────────────────
 
 /// Legacy integer tempo (BPM); only meaningful when [`P_TEMPO`] is absent.
@@ -217,8 +248,10 @@ impl TrackBlock {
     /// Insert a note the way the editor does (`CREATOR.RSC` 0x1fc0e): the
     /// note-off is a status-9 event with velocity 0 at `start + length`.
     pub fn insert_note(&mut self, start: u32, length: u32, key: u8, velocity: u8, channel: u8) {
-        self.insert_event(Event::new(9, key, start + length, 0, channel, 0x10));
-        self.insert_event(Event::new(9, key, start, velocity.clamp(1, 127), channel, 0x10));
+        let on = Event::new(9, key, start, velocity.clamp(1, 127), channel, 0x10);
+        let off = Event::new(9, key, start + length, 0, channel, 0x10);
+        insert_note_event(&mut self.events, on, false);
+        insert_note_event(&mut self.events, off, length > 0);
     }
 
     /// Remove the note whose note-on is `events[on_index]`, together with its

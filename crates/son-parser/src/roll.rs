@@ -148,7 +148,7 @@ pub fn apply(
         deleted: 0,
     };
     let mut modified = HashMap::new();
-    let mut additions: BTreeMap<u32, Vec<Event>> = BTreeMap::new();
+    let mut additions: BTreeMap<u32, Vec<(Event, bool)>> = BTreeMap::new();
 
     for n in notes {
         if n.key > 127
@@ -187,15 +187,20 @@ pub fn apply(
         let start = TICK_ORIGIN + n.start_file_tick;
         let moved = template.is_none_or(|old| old.start != start) || n.event_index.is_none();
         let old_off = template.and_then(|old| old.off_index);
+        let new_pair = template.is_some_and(|old| {
+            old.key != n.key || old.channel != n.channel
+                || (old.end == Some(old.start)) != (n.end_file_tick == Some(n.start_file_tick))
+        });
         let mut stage = |index: Option<usize>, ev: Event| {
             if let Some(i) = index.filter(|_| n.event_index.is_some()) {
-                if t.events[i].position() == ev.position() {
+                if !new_pair && t.events[i].position() == ev.position() {
                     modified.insert(i, Some(ev));
                     return;
                 }
                 modified.insert(i, None);
             }
-            additions.entry(ev.position()).or_default().push(ev);
+            let ends_earlier = ev.is_note_off() && ev.position() > start;
+            additions.entry(ev.position()).or_default().push((ev, ends_earlier));
         };
         let mut on = template
             .map(|old| t.events[old.on_index].clone())
@@ -242,16 +247,9 @@ pub fn apply(
     let mut updated = t.clone();
     let mut events = Vec::with_capacity(t.events.len());
     let mut pending = additions.into_iter().peekable();
-    let flush = |events: &mut Vec<Event>, (pos, group): (u32, Vec<Event>)| {
-        for ev in group {
-            let mut i = events.len();
-            if ev.status() == 9 {
-                while i > 0 && events[i - 1].position() == pos && events[i - 1].lead[0] > ev.lead[0]
-                {
-                    i -= 1;
-                }
-            }
-            events.insert(i, ev);
+    let flush = |events: &mut Vec<Event>, (_, group): (u32, Vec<(Event, bool)>)| {
+        for (ev, ends_earlier) in group {
+            crate::song::insert_note_event(events, ev, ends_earlier);
         }
     };
     for (i, ev) in updated.events.into_iter().enumerate() {

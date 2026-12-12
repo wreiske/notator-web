@@ -879,7 +879,7 @@ pub fn apply_notes(img: &mut SonImage, slot: u16, edited: &[EditedNote]) -> Opti
     // Changed notes: rewrite the records. They stay where they are unless
     // the note moved in time, in which case they are re-inserted in order.
     let mut remove: Vec<usize> = Vec::new();
-    let mut reinsert: Vec<Event> = Vec::new();
+    let mut reinsert = Vec::new();
     let t = img.track_mut(slot)?;
     for (old, new) in &changes {
         let old_view = as_view(old);
@@ -900,12 +900,13 @@ pub fn apply_notes(img: &mut SonImage, slot: u16, edited: &[EditedNote]) -> Opti
             off.set_position((new.end.max(new.start + 1) * sc + TICK_ORIGIN).min(0x000F_FFFE));
             crate::quantize::set_quant(&mut off, 0x10);
         }
-        if new.start == old_view.start && new.end == old_view.end {
+        if new.start == old_view.start && new.end == old_view.end && new.key == old_view.key {
             t.events[old.on_index] = on;
             t.events[off_index] = off;
         } else {
             remove.extend([old.on_index, off_index]);
-            reinsert.extend([off, on]);
+            let ends_earlier = off.position() > on.position();
+            reinsert.extend([(on, false), (off, ends_earlier)]);
         }
     }
     for n in &gone {
@@ -917,8 +918,8 @@ pub fn apply_notes(img: &mut SonImage, slot: u16, edited: &[EditedNote]) -> Opti
     for i in remove.into_iter().rev() {
         t.events.remove(i);
     }
-    for ev in reinsert {
-        t.insert_event(ev);
+    for (ev, ends_earlier) in reinsert {
+        crate::song::insert_note_event(&mut t.events, ev, ends_earlier);
     }
     for n in fresh {
         let start = (n.start * sc + TICK_ORIGIN).min(0x000F_FFFD);

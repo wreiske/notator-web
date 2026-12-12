@@ -424,3 +424,68 @@ test("an empty destination accepts a single undoable multichannel take", async (
   doc.undoTrack();
   assert.equal(doc.pianoRoll(5, 4).notes.length, 2);
 });
+
+test("editor keeps adjacent unisons distinct even when new releases land on existing attacks", async (t) => {
+  const doc = await newSonDocument();
+  t.after(() => doc.close());
+  const note = (start, end) => ({ start, end, key: 65, velocity: 80 });
+  const notes = (n) =>
+    Array.from({ length: n }, (_, i) =>
+      note((i * 768) / n, ((i + 1) * 768) / n),
+    );
+  const read = (d, track) =>
+    d.pianoRoll(1, track).notes.map((n) => [n.startFileTick, n.endFileTick]);
+  const pairs = (n) => notes(n).map((a) => [a.start, a.end]);
+  doc.setTrackNotes(1, 0, notes(4));
+  doc.setTrackNotes(1, 0, notes(8));
+  assert.deepEqual(read(doc, 0), pairs(8));
+  const first = doc.toBytes();
+  doc.setTrackNotes(1, 0, notes(8));
+  assert.deepEqual(doc.toBytes(), first);
+  doc.setTrackNotes(1, 0, notes(32));
+  assert.deepEqual(read(doc, 0), pairs(32));
+  doc.createTrack(1, 1);
+  for (const n of notes(4).reverse())
+    assert.equal(doc.insertScoreNote(1, 1, n, 0), true);
+  assert.deepEqual(read(doc, 1), pairs(4));
+  doc.createTrack(1, 2);
+  const roll = doc.pianoRoll(1, 2);
+  const keys = notes(8)
+    .reverse()
+    .map(({ start, end }, i) => ({
+      key: 65,
+      velocity: 80,
+      startFileTick: start,
+      endFileTick: end,
+      channel: 3,
+      viaNoteOn: !!(i & 1),
+      releaseVelocity: i & 1 ? 0 : 35,
+    }));
+  doc.applyPianoRoll(1, 2, roll, keys);
+  assert.deepEqual(read(doc, 2), pairs(8));
+  const saved = doc.pianoRoll(1, 2);
+  assert.deepEqual(
+    saved.notes.map((n) => n.releaseVelocity),
+    [0, 35, 0, 35, 0, 35, 0, 35],
+  );
+  const shifted = saved.notes.map((n, i) => ({
+    ...n,
+    key: i === 0 ? 64 : n.key,
+  }));
+  doc.applyPianoRoll(1, 2, saved, shifted);
+  const change = doc.pianoRoll(1, 2);
+  doc.applyPianoRoll(
+    1,
+    2,
+    change,
+    change.notes.map((n) => ({ ...n, key: 65 })),
+  );
+  assert.deepEqual(read(doc, 2), pairs(8));
+  const restored = await openSonDocument(doc.toBytes());
+  t.after(() => restored.close());
+  assert.deepEqual(read(restored, 0), pairs(32));
+  assert.deepEqual(read(restored, 1), pairs(4));
+  assert.deepEqual(read(restored, 2), pairs(8));
+  assert.equal(doc.undoTrack(), saved.sourceSlot);
+  assert.deepEqual(doc.pianoRoll(1, 2), change);
+});
