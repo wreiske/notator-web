@@ -120,6 +120,8 @@ export interface SonDocument extends PlaySource {
   songData(): SongData;
   /** Serialise to .SON file bytes. */
   toBytes(): Uint8Array;
+  /** Build a separate file from a damaged slot's readable channel events. */
+  repairedTrackCopy(pattern:number, track:number): Uint8Array;
   /**
    * Replace the notes of a track. Unchanged notes keep their original bytes,
    * edited notes keep everything but the edited fields, and non-note events
@@ -760,6 +762,7 @@ function wrapDoc(doc: InstanceType<WasmModule["SonDocument"]>, mod: WasmModule):
       return song;
     },
     toBytes: () => doc.toBytes(),
+    repairedTrackCopy: (pattern, track) => doc.repairedTrackCopy(pattern, track),
     setTrackNotes: (pattern, track, notes) => {
       const [kept, changed, deleted, inserted] = doc.setTrackNotes(
         pattern,

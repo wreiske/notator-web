@@ -522,6 +522,10 @@ export class SonDocument {
      * Rename a track (8 characters).
      */
     renameTrack(pattern: number, track: number, name: string): void;
+    /**
+     * Independent local copy containing only a damaged track's readable MIDI prefix.
+     */
+    repairedTrackCopy(pattern: number, track: number): Uint8Array;
     resetAudioTrigger(): void;
     /**
      * Read RMG configuration (8 banks × 16 templates + 16 snapshots) from Slot 7, or `null`.
@@ -1081,6 +1085,7 @@ export interface InitOutput {
     readonly sondocument_refTrack: (a: number) => [number, number, number];
     readonly sondocument_renamePattern: (a: number, b: number, c: number, d: number) => number;
     readonly sondocument_renameTrack: (a: number, b: number, c: number, d: number, e: number) => [number, number];
+    readonly sondocument_repairedTrackCopy: (a: number, b: number, c: number) => [number, number, number, number];
     readonly sondocument_resetAudioTrigger: (a: number) => void;
     readonly sondocument_rmgConfig: (a: number) => [number, number, number];
     readonly sondocument_rmgEvaluate: (a: number, b: number, c: number, d: number) => [number, number, number];

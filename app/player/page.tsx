@@ -826,7 +826,7 @@ function PlayerContent() {
   const openSong = useCallback(
     async (
       read?: () => Promise<{ buffer: ArrayBuffer; filename: string; revision?: number; role?: DriveRole }>,
-      source?: { fileId?: string; shared?: boolean; picker?: boolean; drive?: string; upload?: File },
+      source?: { fileId?: string; shared?: boolean; picker?: boolean; drive?: string; upload?: File; localCopy?: boolean },
     ) => {
       const id = ++loadId.current;
       const needsLogin = !!(source?.fileId || source?.upload);
@@ -872,10 +872,11 @@ function PlayerContent() {
           const query = new URLSearchParams({ file: driveFile.id });
           if (source.drive && driveFile.role !== "owner") query.set("drive", source.drive);
           window.history.replaceState(null, "", "/player?" + query);
-        } else if (!shared && (source?.picker || cloudRef.current) && window.location.search) {
+        } else if ((source?.localCopy || (!shared && (source?.picker || cloudRef.current))) && window.location.search) {
           window.history.replaceState(null, "", "/player");
         }
         attachDrive(driveFile);
+        if (source?.localCopy) setDirty(true);
         setShowSongPicker(false);
         setCommunitySource(shared);
         setShowPublish(false);
@@ -1428,12 +1429,50 @@ function PlayerContent() {
     setArrangeDialog({ selected: Math.max(0, selected) });
   }, [currentArrangementIndex]);
 
+  const offerRecovery = useCallback((track: Track) => {
+    const doc = docRef.current;
+    if (!doc || !track.recovered) return;
+    const target = resolveTrackTarget(activePatternIndex, track.trackIndex);
+    const base = (songFileName || songName || "SONG").replace(/\.(son|bon)$/i, "");
+    const filename = `${base}-repaired.SON`;
+    const repair = (open: boolean) => {
+      if (doc !== docRef.current || engineRef.current?.isRecordingActive()) {
+        showNotice("Reopen recovery options after recording or changing songs.");
+        return;
+      }
+      try {
+        const bytes = doc.repairedTrackCopy(target.pattern, target.track);
+        if (open) {
+          void openSong(async () => ({ buffer: bytes.slice().buffer, filename }), {
+            shared: communitySource || !!cloudRef.current,
+            localCopy: true,
+          });
+        } else {
+          triggerDownload(bytes, filename);
+        }
+      } catch (err) {
+        showNotice(err instanceof Error ? err.message : "Could not make an editable copy.");
+      }
+    };
+
+    setPromptRequest({
+      title: "Make an editable copy?",
+      message: `Track ${track.trackIndex + 1} has a damaged ending. The copy keeps its readable MIDI events up to the first damaged or unsupported record. The rest of that track is left out.\n\nOther tracks stay intact. Your original stays unchanged and the copy stays on this device.`,
+      confirmLabel: "Download copy",
+      onConfirm: () => repair(false),
+      secondaryLabel: "Open copy",
+      onSecondary: dirty || recordingActive || recordArmed || punchActive ? undefined : () => repair(true),
+    });
+  }, [activePatternIndex, communitySource, dirty, openSong, punchActive, recordArmed,
+    recordingActive, showNotice, songFileName, songName]);
+
   const handleOpenEventList = useCallback(
     (trackIndex: number, matrix = false) => {
       const track = song?.tracks[trackIndex];
       const doc = docRef.current;
       const engine = engineRef.current;
       if (!song || !track || !doc || !engine) return;
+      if (track.recovered) return offerRecovery(track);
       const target = resolveTrackTarget(activePatternIndex, track.trackIndex);
       try {
         const snapshot = doc.eventSnapshot(target.pattern, target.track);
@@ -1453,7 +1492,7 @@ function PlayerContent() {
         showNotice(err instanceof Error ? err.message : "Could not open the event list.");
       }
     },
-    [song, activePatternIndex, showNotice],
+    [song, activePatternIndex, showNotice, offerRecovery],
   );
 
   // Global keyboard shortcuts (Notator transport + Undo + Save + QWERTY recording)
@@ -1975,10 +2014,7 @@ function PlayerContent() {
       showNotice("Finish recording before editing the track.");
       return;
     }
-    if (track.recovered) {
-      showNotice("This track has a damaged ending. The intact part can play, and the original bytes are preserved.");
-      return;
-    }
+    if (track.recovered) return offerRecovery(track);
     const target = pianoRollTarget(
       song, track, engine.isUsingArrangement() ? currentArrangementIndex : -1,
       engine.getPatternLengthOverride(),
@@ -2004,7 +2040,7 @@ function PlayerContent() {
       ...target, roll,
       track: { ...target.track, loopTicks: roll.loopFileTicks / roll.fileTickScale },
     });
-  }, [song, currentArrangementIndex, showNotice]);
+  }, [song, currentArrangementIndex, showNotice, offerRecovery]);
 
   const handleCloseEditor = useCallback(() => {
     previewRequest.current++;

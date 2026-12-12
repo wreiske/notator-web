@@ -292,7 +292,7 @@ impl TrackBlock {
         }
     }
 
-    /// Playback-only salvage for an occupied pattern slot whose end mark
+    /// Read the playable channel prefix of an occupied pattern slot whose end mark
     /// was lost. Stop at the first questionable record and never cross the
     /// next slot. No recovered byte may become a SysEx or a device command.
     /// The authoritative image keeps the exact opaque block.
@@ -502,6 +502,20 @@ impl SonImage {
             params: data[..PARAMS_LEN].to_vec(),
             blocks,
         })
+    }
+
+    /// Build an independent repair using only the same channel prefix
+    /// available for playback. Never modify the source, its Undo slot or
+    /// other opaque blocks. Re-parse to check every block before exporting.
+    pub fn repaired_track_copy(&self, slot: u16) -> Option<Vec<u8>> {
+        if !(SLOT_FIRST_TRACK..SLOT_COUNT as u16).contains(&slot) {
+            return None;
+        }
+        let track = TrackBlock::channel_prefix(self.blob(slot)?)?;
+        let mut copy = self.clone();
+        copy.blocks[self.block_index(slot)?].data = BlockData::Track(track);
+        let bytes = copy.to_bytes();
+        (Self::parse(&bytes).ok()? == copy).then_some(bytes)
     }
 
     /// Serialise to `.SON` bytes. The slot table is rebuilt from `blocks`.

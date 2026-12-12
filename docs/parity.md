@@ -21,6 +21,8 @@ This report compares the player and its Rust library with Notator SL 3.21 runnin
 
 Use the horizontal piano roll to edit the source behind repeated notes. Open **Edit → Event List** or press **E** for the individual file records. **K** in that editor opens Matrix. **G** toggles the graphic timing column. **J** opens Hyper Edit. From the main page, **K** instead opens [Graphic Arrange](re/15-arrange.md).
 
+A **Recovered** badge marks a track with a readable start and a damaged ending. Select it or open its editor to make a separate, editable local copy. Recovery keeps consecutive, time-ordered MIDI channel events up to the first unsupported record. It replaces only the damaged track’s ending, preserves the other blocks and leaves the original and its Undo slot intact. A privately tested copy reopened and resaved in 3.21. Original and repaired runs had identical decoded messages and clock counts, including 3,287 attacks.
+
 | Capture | Reference |
 | --- | --- |
 | [Matrix and graphic rows](../tools/oracle/321.md#matrix-and-the-graphic-event-list) | 295 gestures including off-grid boundaries, chord lengths, zoom, sampling and both tick resolutions |

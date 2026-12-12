@@ -148,6 +148,7 @@ export const sondocument_recordTrigger: (a: number, b: number) => number;
 export const sondocument_refTrack: (a: number) => [number, number, number];
 export const sondocument_renamePattern: (a: number, b: number, c: number, d: number) => number;
 export const sondocument_renameTrack: (a: number, b: number, c: number, d: number, e: number) => [number, number];
+export const sondocument_repairedTrackCopy: (a: number, b: number, c: number) => [number, number, number, number];
 export const sondocument_resetAudioTrigger: (a: number) => void;
 export const sondocument_rmgConfig: (a: number) => [number, number, number];
 export const sondocument_rmgEvaluate: (a: number, b: number, c: number, d: number) => [number, number, number];

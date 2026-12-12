@@ -397,7 +397,7 @@ const TrackGrid = memo(function TrackGrid({
               const instName =
                 instrumentNames[track.channel % 16]?.trim() || "";
               const displayName = track.name || `Track ${trackNum}`;
-              const readOnly = track.recovered ? "Recovered track · Playback only" : undefined;
+              const readOnly = track.recovered ? "Recovered track · Open recovery options for an editable copy" : undefined;
 
               return (
                 <tr
@@ -515,9 +515,18 @@ const TrackGrid = memo(function TrackGrid({
                           {displayName}
                         </button>
                         {readOnly && (
-                          <span className="rounded border border-current px-1 text-[9px]" title={readOnly}>
+                          <button
+                            type="button"
+                            className="shrink-0 rounded border border-current px-1 py-0.5 text-[9px] hover:underline"
+                            title={readOnly}
+                            aria-label={`Recovery options for track ${trackNum}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onTrackDoubleClick?.(arrayIndex);
+                            }}
+                          >
                             Recovered
-                          </span>
+                          </button>
                         )}
                         {track.params.ghostOf !== 0 && (
                           <span

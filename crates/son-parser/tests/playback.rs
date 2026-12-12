@@ -394,6 +394,17 @@ fn a_damaged_slot_can_sound_its_channel_prefix_but_cannot_invent_setup_commands_
     let tracks = row_tracks(&song, 0);
     assert!(matches!(tracks[0].events.as_slice(), [TrackEvent::NoteOn(_), TrackEvent::NoteOff(_)]));
     assert!(parsed.track(slot + 1).is_some());
+    assert!(parsed.repaired_track_copy(6).is_none());
+    assert!(parsed.repaired_track_copy(slot + 1).is_none());
+    let bytes = parsed.repaired_track_copy(slot).unwrap();
+    let copy = SonImage::parse(&bytes).unwrap();
+    assert_eq!(copy.track(slot).unwrap().events.len(), 2);
+    assert!(copy.repaired_track_copy(slot).is_none());
+    for block in &parsed.blocks {
+        if block.slot != slot {
+            assert_eq!(&copy.blocks[copy.block_index(block.slot).unwrap()], block);
+        }
+    }
     assert_eq!(parsed.to_bytes(), original);
 }
 

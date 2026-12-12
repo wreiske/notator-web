@@ -344,6 +344,14 @@ impl SonDocument {
         self.image.to_bytes()
     }
 
+    /// Independent local copy containing only a damaged track's readable MIDI prefix.
+    #[wasm_bindgen(js_name = repairedTrackCopy)]
+    pub fn repaired_track_copy(&self, pattern: u16, track: u16) -> Result<Vec<u8>, JsError> {
+        let slot = self.slot(pattern, track)?;
+        self.image.repaired_track_copy(slot)
+            .ok_or_else(|| err("This track has no recoverable MIDI prefix."))
+    }
+
     /// What arrangement row `row` plays: an array of PlayTrack objects.
     #[wasm_bindgen(js_name = rowTracks)]
     pub fn row_tracks(&mut self, row: usize) -> Result<JsValue, JsError> {
