@@ -24,6 +24,7 @@ Use the horizontal piano roll to edit the source behind repeated notes. Open **E
 | Capture | Reference |
 | --- | --- |
 | [Matrix and graphic rows](../tools/oracle/321.md#matrix-and-the-graphic-event-list) | 295 gestures including off-grid boundaries, chord lengths, zoom, sampling and both tick resolutions |
+| [Cue and Catch](../tools/oracle/321.md#cue-and-catch) | Eight Atari interactions and a separate comparison against 417,566 scheduled attacks on editable tracks |
 | [Single events](../tools/oracle/321.md#single-events-in-the-list-and-matrix) | 196 Q, Shift+Q, Insert, Shift+Insert and deletion saves, including chords and both resolutions |
 | [Hyper Edit](../tools/oracle/321.md#hyper-edit) | 120 gestures and instrument operations |
 | [Step Input](../tools/oracle/321.md#midi-step-input) | 40 cases and 328 saved records |
@@ -31,6 +32,8 @@ Use the horizontal piano roll to edit the source behind repeated notes. Open **E
 | [Fast Transform, Delete and Keep](../tools/oracle/321.md#fast-transform-and-delete--keep) | 89 original saves |
 | [Transform, Delete and TransCOPY](../tools/oracle/321.md#transform-delete-and-transcopy) | 23,844 archive track comparisons |
 | [Realtime Transform](../tools/oracle/321.md#realtime-transform) | 55 monitored and recorded input runs |
+
+**Cue** or **Backslash** plays from the highlighted event. Drag across Cue to audition notes locally. Hold the right button and drag up or down for a temporary tempo. **L** toggles Catch. **O** solos the open track and **M** mutes it. If two chains play the same pattern, use the chain selector to choose which occurrence to follow.
 
 In the event list, **Q** quantizes the current event to Snap and advances. Snap initially follows the file's display format. **Shift+Q** restores the offset stored in the file. Use **Undo** for an exact reversal since some offsets exceed the available bits. **Insert** adds a controller, **Shift+Insert** adds a note and **Delete** marks events for **Space** to remove. Closing cancels unconfirmed marks.
 

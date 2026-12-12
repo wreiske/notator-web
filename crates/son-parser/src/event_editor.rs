@@ -20,11 +20,28 @@ type EditResult<T> = Result<T, &'static str>;
     derive(serde::Serialize),
     serde(rename_all = "camelCase")
 )]
+pub struct CursorTiming {
+    pub edge: u32,
+    /// Source index, first pass interrupt and repeated interrupt in file ticks.
+    pub shifts: Vec<(usize, i32, i32)>,
+}
+
+#[derive(Debug)]
+#[cfg_attr(
+    feature = "wasm",
+    derive(serde::Serialize),
+    serde(rename_all = "camelCase")
+)]
 pub struct EventSnapshot {
     pub source_slot: u16,
     pub file_tick_scale: u32,
     /// FORMAT from the song header. Zero means single file ticks.
     pub format_division: u16,
+    /// Exact P_FLAG interval before the view rounds to 192 PPQN.
+    pub loop_file_ticks: u32,
+    pub timing: CursorTiming,
+    /// Audible key, velocity and channel by attack index on this track (including ghosts).
+    pub preview: Vec<(usize, u8, u8, u8)>,
     pub revision: String,
     pub events: Vec<EventInfo>,
     pub can_undo: bool,
@@ -32,9 +49,22 @@ pub struct EventSnapshot {
 
 pub fn snapshot(img: &SonImage, slot: u16) -> Option<EventSnapshot> {
     let (source_slot, t, revision) = source(img, slot)?;
+    let loop_file_ticks = crate::view::file_loop_ticks(&t);
+    let params = img.track(slot).unwrap_or(&t).params();
+    let preview = t
+        .notes()
+        .into_iter()
+        .filter_map(|note| {
+            let (key, velocity, channel) = crate::view::played_note(&params, &note)?;
+            Some((note.on_index, key, velocity, channel))
+        })
+        .collect();
     Some(EventSnapshot {
         source_slot,
         revision,
+        loop_file_ticks,
+        timing: crate::view::cursor_timing(img, &t, loop_file_ticks),
+        preview,
         file_tick_scale: img.ticks_per_quarter() / 192,
         format_division: match crate::record::display_grid_ticks(img) {
             1 => 0,

@@ -4,15 +4,28 @@ import { StepInputBar, type StepHost } from "@/components/tracks/StepInputBar";
 
 import {
   useLayoutEffect,
+  useSyncExternalStore,
   useMemo,
   useRef,
   useState,
   type KeyboardEvent,
 } from "react";
 import { fastKey, fastSummary, fastSource } from "@/lib/notator/fast-events";
-import { EventBeam, type BeamPreview } from "./EventBeam";
+import type { BeamPreview } from "./EventBeam";
+import { EventRow, type EventRowCommands } from "./EventRow";
 import { EventMatrix, type MatrixControl } from "./EventMatrix";
 import { attack, matrixSnap } from "@/lib/notator/event-graphics";
+import {
+  EventTransport,
+  cuePosition,
+  eventTransportKey,
+  type EventPlayback,
+} from "./EventTransport";
+import {
+  eventQueues,
+  catchRow,
+  followEvent,
+} from "@/lib/notator/event-playback";
 import { FastEventBar } from "./FastEventBar";
 import {
   MidiEntry,
@@ -50,9 +63,10 @@ import {
 } from "@/lib/notator/event-list";
 import { NativeDialog } from "@/components/ui/NativeDialog";
 import { CommitNumberInput } from "@/components/ui/CommitInput";
-import { EventComposer, EventFields } from "./EventFields";
+import { EventComposer } from "./EventFields";
 
 interface EventListEditorProps {
+  playback?: EventPlayback;
   stepHost?: StepHost;
   stepActive?: boolean;
   initialMatrix?: boolean;
@@ -69,12 +83,17 @@ interface EventListEditorProps {
 }
 
 const PAGE = 100;
+// Keep an overlapping window while following. Crossing a page boundary
+// normally changes just one editable row instead of remounting a full page.
+const CATCH_ROWS = 25;
 const button =
   "notator-btn inline-flex items-center justify-center gap-1.5 rounded px-2 py-1 text-[11px] disabled:opacity-35";
 const select =
   "min-h-7 rounded border border-notator-border bg-notator-bg px-2 py-1 text-[11px] text-notator-text";
 
+const idle = () => () => {};
 export function EventListEditor({
+  playback,
   stepHost,
   stepActive,
   initialMatrix = false,
@@ -100,7 +119,6 @@ export function EventListEditor({
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Filter>("All");
   const [channel, setChannel] = useState(-1);
-  const [page, setPage] = useState(0);
   const [selected, setSelected] = useState<Set<number>>(() => new Set());
   const [deleting, setDeleting] = useState(false);
   const [delta, setDelta] = useState(192 * scale);
@@ -119,12 +137,11 @@ export function EventListEditor({
   }
   const learn = learning && !!midiIn && !inserting;
   const entry = learn ? cursorEntry?.entry : undefined;
-  const [focus, setFocus] = useState(() =>
-    !cursor ? (events[0]?.index ?? -1) : -1,
-  );
+  const [following, setFollowing] = useState(!!playback?.playing);
   const [copyField, setCopyField] = useState<FastField>("data1");
   const [review, setReview] = useState<"delete" | "keep" | null>(null);
   const list = useRef<HTMLDivElement>(null);
+  const body = useRef<HTMLTableSectionElement>(null);
   const shown = useMemo(
     () =>
       filterEvents(
@@ -139,8 +156,100 @@ export function EventListEditor({
     [events, filter, query, channel, scale, signatures, drumNames, releases],
   );
   const pages = Math.max(1, Math.ceil(shown.length / PAGE));
-  const current = Math.min(page, pages - 1);
-  const rows = shown.slice(current * PAGE, (current + 1) * PAGE);
+  const positions = useMemo(
+    () => eventQueues(shown, snapshot),
+    [shown, snapshot],
+  );
+  const [opening] = useState(() =>
+    playback
+      ? followEvent(
+          playback.timeline,
+          playback.display.snapshot().song,
+          positions,
+        )
+      : catchRow(positions.initial, cursor * scale),
+  );
+  const [page, setPage] = useState(() =>
+    Math.max(0, Math.floor(opening / PAGE)),
+  );
+  const [manual, setManual] = useState(
+    () => shown[Math.max(0, opening)]?.index ?? -1,
+  );
+  const activeCatch =
+    following &&
+    !!playback &&
+    !learn &&
+    !inserting &&
+    !stepActive &&
+    !selected.size;
+  const followed = useSyncExternalStore(
+    activeCatch ? playback.display.subscribe : idle,
+    () =>
+      activeCatch
+        ? followEvent(
+            playback.timeline,
+            playback.display.snapshot().song,
+            positions,
+          )
+        : -1,
+    () => -1,
+  );
+  const current =
+    followed >= 0 ? Math.floor(followed / PAGE) : Math.min(page, pages - 1);
+  const focus = followed >= 0 ? shown[followed].index : manual;
+  function setFocus(index: number) {
+    setFollowing(false);
+    if (activeCatch) {
+      const pos =
+        index === focus ? followed : shown.findIndex((e) => e.index === index);
+      setPage(pos < 0 ? current : Math.floor(pos / PAGE));
+    }
+    setManual(index);
+  }
+  function freeze() {
+    if (activeCatch) setFocus(focus);
+  }
+  const firstRow =
+    followed < 0
+      ? current * PAGE
+      : Math.max(
+          0,
+          Math.min(
+            followed - Math.floor(CATCH_ROWS / 2),
+            shown.length - CATCH_ROWS,
+          ),
+        );
+  const count = followed < 0 ? PAGE : CATCH_ROWS;
+  const rows = useMemo(
+    () => shown.slice(firstRow, firstRow + count),
+    [shown, firstRow, count],
+  );
+  const anchor = useRef<{ element: HTMLElement; top: number } | null>(null);
+  useLayoutEffect(() => {
+    const container = list.current;
+    if (!container) return;
+    const previous = anchor.current;
+    anchor.current = null;
+    if (previous && previous.element.isConnected) {
+      // Freezing expands the window. Keep the clicked field under the mouse.
+      container.scrollTop +=
+        previous.element.getBoundingClientRect().top - previous.top;
+      return;
+    }
+    const row =
+      followed >= 0
+        ? followed - firstRow
+        : rows.findIndex((e) => e.index === focus);
+    if (row < 0) return;
+    const element = body.current?.rows.item(row);
+    if (element) {
+      const top =
+        element.getBoundingClientRect().top -
+        container.getBoundingClientRect().top;
+      if (top < 36 || top + element.offsetHeight > container.clientHeight)
+        container.scrollTop += top - container.clientHeight / 2;
+    }
+  }, [followed, firstRow, focus, rows]);
   const movable = rows.filter((e) => e.movable);
   const all = !!movable.length && movable.every((e) => selected.has(e.index));
   const selection = Array.from(selected);
@@ -148,6 +257,7 @@ export function EventListEditor({
     ? events[selection[0]]?.fileTick
     : events[focus]?.fileTick;
   const toggle = (indices: number[], include: boolean) => {
+    freeze();
     setReview(null);
     setDeleting(false);
     const next = new Set(selected);
@@ -268,8 +378,11 @@ export function EventListEditor({
   }
   const fastEvent = events[focus];
   const info = useMemo(
-    () => (fastSource(fastEvent) ? fastSummary(fastEvent, events) : null),
-    [fastEvent, events],
+    () =>
+      !activeCatch && fastSource(fastEvent)
+        ? fastSummary(fastEvent, events)
+        : null,
+    [fastEvent, events, activeCatch],
   );
   const fastVisible =
     !learn &&
@@ -326,6 +439,28 @@ export function EventListEditor({
     );
     if (next) locate(next.index);
   }
+  function act(action: NonNullable<ReturnType<typeof eventTransportKey>>) {
+    if (!playback || learn || inserting || stepActive) return;
+    if (action === "catch") {
+      if (activeCatch) freeze();
+      else if (!selected.size) setFollowing(true);
+      return;
+    }
+    if (action === "solo") return playback.toggleSolo();
+    if (action === "mute") return playback.toggleMute();
+    if (action === "stop") return playback.stop();
+    if (playback.blocked && !(action === "cont" && playback.playing)) return;
+    if (action === "start") {
+      setFollowing(true);
+      return playback.start();
+    }
+    if (action === "cont" || playback.playing) {
+      if (!playback.playing) setFollowing(true);
+      return playback.cont();
+    }
+    const tick = cuePosition(playback, focused);
+    if (tick != null && playback.cue(tick, false)) setFollowing(true);
+  }
   function shortcut(e: KeyboardEvent<HTMLDialogElement>) {
     if (
       e.defaultPrevented ||
@@ -341,7 +476,10 @@ export function EventListEditor({
       const mod = e.metaKey || e.ctrlKey;
       const single = !mod && !e.shiftKey && !e.repeat;
       const up = e.code === "ArrowUp";
-      if (single && e.code === "KeyE") onClose();
+      const transport =
+        single && playback && !learn && !inserting && eventTransportKey(e.code);
+      if (transport) act(transport);
+      else if (single && e.code === "KeyE") onClose();
       else if (single && e.code === "KeyJ" && onHyper) onHyper();
       else if (single && e.code === "KeyK" && !learn && !inserting)
         setMatrix(!matrix);
@@ -438,6 +576,20 @@ export function EventListEditor({
     if (!midiEditable(event)) setCursorEntry(null);
     else arm(event, column === "data1" || column === "data2" ? column : "both");
   }
+  const commands = useRef<EventRowCommands | null>(null);
+  useLayoutEffect(() => {
+    commands.current = {
+      edit,
+      arm,
+      toggle,
+      chooseCell,
+      fast(index) {
+        setReview(null);
+        setFocus(index);
+        setCopyField("data1");
+      },
+    };
+  });
   const active =
     entry &&
     cursorEntry?.revision === snapshot.revision &&
@@ -579,6 +731,7 @@ export function EventListEditor({
                 title="Capture one matching MIDI message in an event or its selected field"
                 onClick={() => {
                   setReview(null);
+                  freeze();
                   setLearning(!learn);
                   setCursorEntry(null);
                   if (!learn && match) arm(match);
@@ -596,6 +749,7 @@ export function EventListEditor({
                 setReview(null);
                 setLearning(false);
                 setCursorEntry(null);
+                freeze();
                 setInserting(!inserting);
               }}
             >
@@ -790,17 +944,36 @@ export function EventListEditor({
           >
             Dequant · ⇧Q
           </button>
-          <span className="text-notator-text-muted ml-1 text-[10px]">
+          <span className="text-notator-text-muted ml-1 hidden text-[10px] tabular-nums lg:inline">
             {focused
               ? eventPosition(focused.fileTick, scale, signatures)
               : "Select an event"}
           </span>
+          {playback && !stepActive && (
+            <EventTransport
+              playback={playback}
+              signatures={signatures}
+              focused={focused}
+              visible={shown}
+              catching={activeCatch}
+              locate={locate}
+              act={act}
+              follow={() => setFollowing(true)}
+            />
+          )}
         </div>
       )}
       {!learn && !inserting && !selection.length && (
         <div className="flex h-11 shrink-0 items-center overflow-x-auto border-b border-notator-border bg-notator-panel px-3 text-[11px] whitespace-nowrap text-notator-text-muted">
           {beam?.revision === snapshot.revision ? (
             <span className="text-notator-cyan">{beam.title}</span>
+          ) : activeCatch ? (
+            <span>
+              {followed < 0
+                ? "Waiting for this track."
+                : "Following the track."}{" "}
+              Click an event or use the arrows to pause Catch. L resumes.
+            </span>
           ) : fastVisible && info ? (
             <FastEventBar
               source={fastEvent}
@@ -904,6 +1077,17 @@ export function EventListEditor({
       <div
         className={`min-h-28 flex-1 overflow-auto overscroll-contain ${matrix && !learn && !inserting ? "max-h-[32dvh]" : "max-h-[58dvh]"}`}
         ref={list}
+        onPointerDownCapture={(event) => {
+          if (!activeCatch || !(event.target instanceof Element)) return;
+          const row = event.target.closest<HTMLElement>("tr[data-event]");
+          if (row) {
+            anchor.current = {
+              element: row,
+              top: row.getBoundingClientRect().top,
+            };
+            setFocus(Number(row.dataset.event));
+          } else freeze();
+        }}
         tabIndex={-1}
       >
         <table
@@ -915,7 +1099,11 @@ export function EventListEditor({
               <th className="w-7 px-2 py-2">
                 <input
                   type="checkbox"
-                  aria-label="Select editable events on this page"
+                  aria-label={
+                    activeCatch
+                      ? "Select visible editable events"
+                      : "Select editable events on this page"
+                  }
                   checked={all}
                   disabled={!movable.length}
                   onChange={(e) =>
@@ -945,127 +1133,24 @@ export function EventListEditor({
               ))}
             </tr>
           </thead>
-          <tbody>
+          <tbody ref={body}>
             {rows.map((e) => (
-              <tr
+              <EventRow
                 key={e.index}
-                data-event={e.index}
-                aria-current={focus === e.index ? "true" : undefined}
-                onFocusCapture={(event) => chooseCell(e, event.target)}
-                onPointerDown={(event) => chooseCell(e, event.target)}
-                className={`scroll-mt-9 border-t border-notator-border/50 ${selected.has(e.index) ? "bg-notator-accent/10" : focus === e.index ? "bg-notator-cyan/5" : "hover:bg-notator-surface-hover"}`}
-              >
-                <td className="px-2">
-                  <input
-                    type="checkbox"
-                    aria-label={`Select event ${e.index}`}
-                    disabled={!e.movable}
-                    checked={selected.has(e.index)}
-                    onChange={(v) => toggle([e.index], v.target.checked)}
-                  />
-                </td>
-                {graphic && (
-                  <td className="min-w-36 px-1">
-                    <EventBeam
-                      event={e}
-                      selected={focus === e.index}
-                      snapshot={snapshot}
-                      rows={rows}
-                      signatures={signatures}
-                      snap={snap}
-                      preview={beam}
-                      setPreview={setBeam}
-                      edit={edit}
-                    />
-                  </td>
-                )}
-                <td className="whitespace-nowrap px-2 text-notator-text-dim">
-                  {eventPosition(e.fileTick, scale, signatures)}
-                </td>
-                <td className="px-2">
-                  <CommitNumberInput
-                    width={76}
-                    min={FIRST_TICK}
-                    max={LAST_TICK}
-                    value={e.fileTick}
-                    disabled={!e.movable}
-                    ariaLabel={`Event ${e.index} file tick`}
-                    onCommit={(value) =>
-                      edit({
-                        kind: "set",
-                        index: e.index,
-                        field: "fileTick",
-                        value,
-                      })
-                    }
-                  />
-                </td>
-                <td
-                  className={`whitespace-nowrap px-2 font-semibold ${e.commandValue != null ? "text-notator-amber" : e.note ? "text-notator-accent" : "text-notator-text"}`}
-                >
-                  {learn ? (
-                    midiEditable(e) ? (
-                      <button
-                        type="button"
-                        aria-pressed={e.index === entry?.event.index}
-                        title="Set MIDI In target"
-                        onClick={() => arm(e)}
-                        className={
-                          "rounded px-1 py-1 underline decoration-dotted underline-offset-2" +
-                          (entry?.event.index === e.index
-                            ? " bg-notator-cyan/20 text-notator-cyan"
-                            : "")
-                        }
-                      >
-                        {e.kind}
-                      </button>
-                    ) : (
-                      e.kind
-                    )
-                  ) : fastSource(e) ? (
-                    <button
-                      type="button"
-                      className="underline decoration-dotted underline-offset-2"
-                      title="Fast Transform and Delete / Keep"
-                      data-fast-edit
-                      aria-pressed={focus === e.index}
-                      onClick={() => {
-                        setReview(null);
-                        setFocus(e.index);
-                        setCopyField("data1");
-                      }}
-                    >
-                      {e.kind}
-                    </button>
-                  ) : (
-                    e.kind
-                  )}
-                </td>
-                <EventFields
-                  event={e}
-                  partner={e.partner == null ? undefined : events[e.partner]}
-                  drumNames={drumNames}
-                  onEdit={edit}
-                />
-                <td className="px-2 text-right">
-                  <button
-                    type="button"
-                    title={
-                      !e.movable
-                        ? "Use the dedicated editor"
-                        : e.partner != null
-                          ? "Delete the note and its release"
-                          : "Delete event"
-                    }
-                    aria-label={`Delete event ${e.index}`}
-                    disabled={!e.movable}
-                    className="rounded p-1.5 text-notator-text-muted hover:enabled:text-notator-red disabled:opacity-25"
-                    onClick={() => edit({ kind: "delete", indices: [e.index] })}
-                  >
-                    <Trash2 size={13} />
-                  </button>
-                </td>
-              </tr>
+                actions={commands}
+                event={e}
+                snapshot={snapshot}
+                signatures={signatures}
+                drumNames={drumNames}
+                focused={focus === e.index}
+                selected={selected.has(e.index)}
+                graphic={graphic}
+                snap={snap}
+                learn={learn}
+                learningIndex={entry?.event.index}
+                beam={beam}
+                setBeam={setBeam}
+              />
             ))}
             {!rows.length && (
               <tr>
@@ -1101,6 +1186,8 @@ export function EventListEditor({
           signatures={signatures}
           focus={focus}
           cursor={cursor}
+          playback={playback}
+          freeze={freeze}
           snap={snap}
           channel={channel}
           drumNames={drumNames}

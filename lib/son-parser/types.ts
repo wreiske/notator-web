@@ -455,6 +455,11 @@ export interface EventInfo {
 export interface EventSnapshot {
   /** Initial display FORMAT. Zero is a single unrounded file tick. */
   formatDivision: number;
+  loopFileTicks: number;
+  /** The P_FLAG interrupt and timing exceptions caused by the ST queue. */
+  timing: { edge: number; shifts: [index: number, first: number, repeated: number][] };
+  /** Per-attack pitch, velocity and lane after the pinned track parameters. */
+  preview: [index: number, key: number, velocity: number, channel: number][];
   sourceSlot: number;
   fileTickScale: number;
   revision: string;

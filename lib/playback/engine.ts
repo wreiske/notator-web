@@ -351,6 +351,8 @@ export class PlaybackEngine {
     note: number;
   }[] = [];
   private launchId = 0;
+  // Right-button CUE has a temporary tempo for one transport launch.
+  private cueTempo?: { launch: number; bpm: number };
   private scrubId = 0;
   private scrubRow?: { entry: ArrangementEntry; tracks: PlayTrack[] };
   private pausePosition: number = 0;
@@ -438,7 +440,8 @@ export class PlaybackEngine {
   private aheadSeconds(now: number): number {
     // Longer queues make a live tempo gesture slow to respond and can
     // commit changes to a hardware port before an incoming reply arrives.
-    if (this.buffer === "live" || this.external || this.syncMode !== "internal" ||
+    if (this.buffer === "live" || this.external || this.cueTempo?.launch === this.launchId ||
+        this.syncMode !== "internal" ||
         this.recordingNow || this.getRecordArmed() || this.punchActive ||
         this.countIn || this.touch || this.tapAnchor) return 0.15;
     for (let p = 0; p < 6; p++) if (this.resolveOutput(p)) return 0.15;
@@ -1179,7 +1182,7 @@ export class PlaybackEngine {
 
   /** Get current base tempo setting */
   getTempo(): number {
-    return this.tempo;
+    return this.cueTempo?.launch === this.launchId ? this.cueTempo.bpm : this.tempo;
   }
 
   /** Get instantaneous effective BPM at current tick (accounting for tempo map + live scale) */
@@ -1189,7 +1192,7 @@ export class PlaybackEngine {
       this.currentEntryTickPosition + (tick ?? this.getCurrentTick());
     return (
       this.clock.bpm(position, this.song?.ticksPerBeat || 192) *
-      (this.baseSongTempo > 0 ? this.tempo / this.baseSongTempo : 1)
+      (this.baseSongTempo > 0 ? this.getTempo() / this.baseSongTempo : 1)
     );
   }
 
@@ -1710,6 +1713,54 @@ export class PlaybackEngine {
 
   // ─── Seeking & Navigation ───────────────────────────────────────────
 
+  /** Upper playback boundary, including the last open-ended chain. */
+  eventDuration(row: number): number {
+    return this.playUntil(row);
+  }
+
+  /** Start the song at an editor event. An unready AudioContext must not
+   * restart a released cue. A late pointer-up must not stop a newer launch. */
+  cueEvent(tick: number, held = false) {
+    if (!this.song || !Number.isFinite(tick) || this.external || this.recordingNow ||
+        this.getRecordArmed() || this.punchActive || this.editorLength !== null) return;
+    if (this.state === "playing") this.pause();
+    // play() chases exactly once, after audio is ready.
+    this.seekSongTick(tick, false);
+    const pending = this.play();
+    const launch = this.launchId;
+    const base = this.tempo;
+    if (held) this.cueTempo = { launch, bpm: base };
+    return {
+      ready: pending.then(() => launch === this.launchId && this.state === "playing"),
+      slide: (dy: number) => {
+        if (held && launch === this.launchId && Number.isFinite(dy)) {
+          this.cueTempo = { launch, bpm: Math.min(240, Math.max(30, base - Math.round(dy))) };
+        }
+        return this.getTempo();
+      },
+      release: () => {
+        if (!held || launch !== this.launchId) return false;
+        this.pause();
+        return true;
+      },
+    };
+  }
+
+  /** Scrubbing previews a single attack locally, even if the main track
+   * selection has changed. Its release cannot cut off a held keyboard note. */
+  async previewEvent(slot: number, port: number, channel: number, note: number, velocity: number) {
+    if (this.state === "playing" || !this.song) return;
+    const id = ++this.scrubId, launch = this.launchId;
+    if (!await this.initSynth() || id !== this.scrubId || launch !== this.launchId) return;
+    const ctx = this.synth.getAudioContext();
+    if (!ctx) return;
+    const when = ctx.currentTime;
+    const owner = -2 - slot;
+    const lane = synthLane(channel, port);
+    this.synth.noteOn(lane, note, velocity, when, owner);
+    this.synth.noteOff(lane, note, when + 0.11, owner);
+  }
+
   /** Seek to a pattern-relative tick inside the currently active pattern (accounts for Arrange continuation offset) */
   seekPatternTick(patternTick: number): void {
     const target = this.isUsingArrangement()
@@ -1719,7 +1770,7 @@ export class PlaybackEngine {
   }
 
   /** Seek to an entry-relative tick inside the current arrangement row or pattern */
-  seekTo(tick: number): void {
+  seekTo(tick: number, chase = true): void {
     if (!this.song) return;
     this.externalResume = false;
     const maxTick = this.editorLength ?? this.playUntil(this.currentArrangementIndex);
@@ -1744,7 +1795,7 @@ export class PlaybackEngine {
     } else {
       this.pausePosition = clampedTick;
       this.resetTrackStateFromTick(clampedTick);
-      this.applyLocateChase(
+      if (chase) this.applyLocateChase(
         this.isUsingArrangement()
           ? this.currentEntryTickPosition + clampedTick
           : clampedTick,
@@ -1761,7 +1812,7 @@ export class PlaybackEngine {
     const clamped = Math.max(first, this.quantizeTick(songTick));
 
     if (!this.isUsingArrangement()) {
-      this.seekTo(clamped);
+      this.seekTo(clamped, chase);
       return;
     }
 
@@ -2224,8 +2275,9 @@ export class PlaybackEngine {
   }
 
   private getTempoScale(): number {
-    return this.baseSongTempo > 0 && this.baseSongTempo !== this.tempo
-      ? this.clock.rate(this.tempo) / this.clock.rate(this.baseSongTempo)
+    const tempo = this.getTempo();
+    return this.baseSongTempo > 0 && this.baseSongTempo !== tempo
+      ? this.clock.rate(tempo) / this.clock.rate(this.baseSongTempo)
       : 1;
   }
 

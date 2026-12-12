@@ -26,7 +26,6 @@ export interface BeamPreview {
 
 interface Props {
   event: EventInfo;
-  rows: EventInfo[];
   snapshot: EventSnapshot;
   signatures: SignatureChange[];
   snap: number;
@@ -38,7 +37,6 @@ interface Props {
 
 export function EventBeam({
   event,
-  rows,
   snapshot,
   signatures,
   snap,
@@ -119,7 +117,7 @@ export function EventBeam({
       }
       const command = beamLasso(
         events,
-        rows.filter((row) => keys.includes(row.index)),
+        keys.sort((a, b) => a - b).map((index) => events[index]),
         length,
       );
       const count = command.notes.length;

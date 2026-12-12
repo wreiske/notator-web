@@ -1,6 +1,8 @@
 "use client";
 
+import { useEventTick, type EventPlayback } from "./EventTransport";
 import {
+  memo,
   useState,
   useMemo,
   useRef,
@@ -77,6 +79,8 @@ interface Props {
   shown: EventInfo[];
   focus: number;
   cursor: number;
+  playback?: EventPlayback;
+  freeze?: () => void;
   snap: number;
   channel: number;
   drumNames?: string[];
@@ -111,7 +115,227 @@ function pointer(e: PointerEvent<SVGSVGElement>) {
     y: ((e.clientY - rect.top) * height) / Math.max(1, rect.height),
   };
 }
+const MatrixGrid = memo(function MatrixGrid({
+  lines,
+  first,
+  top,
+  step,
+}: {
+  lines: ReturnType<typeof matrixLines>;
+  first: number;
+  top: number;
+  step: number;
+}) {
+  const pitches = Array.from({ length: keys }, (_, i) => first + i);
+  return (
+    <>
+      <rect width={width} height={rows} fill="var(--color-notator-bg-deep)" />
+      {pitches.map((key, i) => (
+        <rect
+          key={key}
+          x={gutter + 8 * i}
+          y={0}
+          width={8}
+          height={rows}
+          fill={black(key) ? "transparent" : ink}
+          opacity={0.045}
+          stroke={ink}
+          strokeWidth={key % 12 === 0 ? 0.8 : 0.3}
+        />
+      ))}
+      <rect
+        width={gutter}
+        height={height}
+        fill="var(--color-notator-surface)"
+      />
+      {lines.map(({ tick, beat, label }) => {
+        const y = (tick - top) / step;
+        return (
+          <g key={tick} pointerEvents="none">
+            <line
+              x1={label ? 0 : gutter}
+              y1={y}
+              x2={width}
+              y2={y}
+              stroke={label ? accent : ink}
+              strokeOpacity={label ? 0.7 : beat ? 0.38 : 0.18}
+              strokeDasharray={beat ? undefined : "1 2"}
+              strokeWidth={label ? 0.8 : 0.5}
+            />
+            {label && (
+              <text
+                x={gutter - 4}
+                y={y + 7}
+                fontSize={6}
+                fontWeight="bold"
+                textAnchor="end"
+                fill={accent}
+              >
+                {label}
+              </text>
+            )}
+          </g>
+        );
+      })}
+    </>
+  );
+});
+const MatrixKey = memo(function MatrixKey({
+  pitch: key,
+  i,
+  label: name,
+  selected,
+}: {
+  pitch: number;
+  i: number;
+  label?: string;
+  selected: boolean;
+}) {
+  const label = midiNoteName(key);
+  const dark = black(key),
+    x = gutter + 8 * i;
+  return (
+    <g key={key} className="cursor-pointer">
+      <title>{name?.trim() || label}</title>
+      <rect
+        x={x}
+        y={rows}
+        width={8}
+        height={dark ? 12 : 20}
+        fill={selected ? "#46d3e7" : dark ? "#162134" : "#edf2fa"}
+        stroke="#162134"
+        strokeWidth={0.4}
+      />
+      {key % 12 === 0 && (
+        <text
+          x={x + 4}
+          y={rows + 17}
+          fontSize={4.6}
+          fontWeight="bold"
+          textAnchor="middle"
+          fill="#162134"
+        >
+          {label}
+        </text>
+      )}
+    </g>
+  );
+});
+const NoteShape = memo(function NoteShape({
+  n,
+  first,
+  top,
+  step,
+  scale,
+  signatures,
+  drumNames,
+  selected,
+  changingNote,
+  draft,
+  tool,
+  velocity,
+}: {
+  n: MatrixNote;
+  first: number;
+  top: number;
+  step: number;
+  scale: number;
+  signatures: SignatureChange[];
+  drumNames?: string[];
+  selected: boolean;
+  changingNote: boolean;
+  draft: boolean;
+  tool: Tool;
+  velocity: boolean;
+}) {
+  const x = gutter + (n.key - first) * 8 + 1;
+  const y = (n.fileTick - top) / step;
+  const end = (n.fileTick + (n.length ?? step * 4) - top) / step;
+  const color = draft ? cyan : selected ? highlight : accent;
+  const drawHeight = Math.max(2.5, end - y);
+  const label =
+    (drumNames?.[n.key]?.trim() || midiNoteName(n.key)) +
+    " · " +
+    eventPosition(n.fileTick, scale, signatures) +
+    " · " +
+    n.velocity +
+    " · " +
+    (n.length == null ? "missing release" : n.length + " ticks");
+  return (
+    <g
+      data-note={n.index}
+      opacity={changingNote && !draft ? 0.18 : 1}
+      className={
+        draft
+          ? "pointer-events-none"
+          : tool === "erase"
+            ? "cursor-crosshair"
+            : velocity
+              ? "cursor-ns-resize"
+              : "cursor-grab"
+      }
+    >
+      <title>{label}</title>
+      <rect
+        x={x}
+        y={y}
+        width={6}
+        height={drawHeight}
+        rx={0.8}
+        fill={color}
+        fillOpacity={selected || draft ? 1 : 0.48 + n.velocity / 250}
+        stroke={color}
+        strokeWidth={0.5}
+        strokeDasharray={n.length == null ? "2 1" : undefined}
+      />
+      {!draft && tool === "select" && !velocity && n.length != null && (
+        <rect
+          x={x}
+          y={y + drawHeight - Math.min(3.2, drawHeight * 0.4)}
+          width={6}
+          height={Math.min(3.2, drawHeight * 0.4)}
+          data-resize
+          className="cursor-ns-resize"
+          fill="currentColor"
+          opacity=".4"
+        />
+      )}
+    </g>
+  );
+});
+function MatrixPlayhead({
+  playback,
+  cursor,
+  top,
+  step,
+  span,
+}: {
+  playback?: EventPlayback;
+  cursor: number;
+  top: number;
+  step: number;
+  span: number;
+}) {
+  const live = useEventTick(playback);
+  const tick = playback ? live : cursor;
+  if (tick == null || tick < top || tick >= top + span) return null;
+  const y = (tick - top) / step;
+  return (
+    <line
+      x1={gutter}
+      x2={width}
+      y1={y}
+      y2={y}
+      stroke={cyan}
+      strokeWidth={0.65}
+      pointerEvents="none"
+      data-playhead="events"
+    />
+  );
+}
 export function EventMatrix({
+  playback,
+  freeze,
   snapshot,
   shown,
   signatures,
@@ -249,6 +473,7 @@ export function EventMatrix({
     const { x, y } = pointer(e);
     if (x < 0 || y < 0) return;
     e.preventDefault();
+    freeze?.();
     e.currentTarget.focus({ preventScroll: true });
     const { key } = point(x, y);
     if (y >= rows) {
@@ -387,60 +612,22 @@ export function EventMatrix({
     ...(preview?.notes.map((n) => n.index) ?? []),
   ]);
   function paint(n: MatrixNote, id: string, draft = false) {
-    const x = gutter + (n.key - first) * 8 + 1;
-    const y = (n.fileTick - top) / step;
-    const end = (endOf(n) - top) / step;
-    const selected = n.index != null && n.index === focused?.index;
-    const color = draft ? cyan : selected ? highlight : accent;
-    const changingNote = n.index != null && changing.has(n.index);
-    const drawHeight = Math.max(2.5, end - y);
-    const label =
-      describe(n) +
-      " · " +
-      n.velocity +
-      " · " +
-      (n.length == null ? "missing release" : n.length + " ticks");
     return (
-      <g
+      <NoteShape
         key={id}
-        data-note={n.index}
-        opacity={changingNote && !draft ? 0.18 : 1}
-        className={
-          draft
-            ? "pointer-events-none"
-            : tool === "erase"
-              ? "cursor-crosshair"
-              : velocity
-                ? "cursor-ns-resize"
-                : "cursor-grab"
-        }
-      >
-        <title>{label}</title>
-        <rect
-          x={x}
-          y={y}
-          width={6}
-          height={drawHeight}
-          rx={0.8}
-          fill={color}
-          fillOpacity={selected || draft ? 1 : 0.48 + n.velocity / 250}
-          stroke={color}
-          strokeWidth={0.5}
-          strokeDasharray={n.length == null ? "2 1" : undefined}
-        />
-        {!draft && tool === "select" && !velocity && n.length != null && (
-          <rect
-            x={x}
-            y={y + drawHeight - Math.min(3.2, drawHeight * 0.4)}
-            width={6}
-            height={Math.min(3.2, drawHeight * 0.4)}
-            data-resize
-            className="cursor-ns-resize"
-            fill="currentColor"
-            opacity=".4"
-          />
-        )}
-      </g>
+        n={n}
+        first={first}
+        top={top}
+        step={step}
+        scale={scale}
+        drumNames={drumNames}
+        signatures={signatures}
+        selected={n.index != null && n.index === focused?.index}
+        changingNote={n.index != null && changing.has(n.index)}
+        draft={draft}
+        tool={tool}
+        velocity={velocity}
+      />
     );
   }
   return (
@@ -574,75 +761,28 @@ export function EventMatrix({
           onPointerCancel={(e) => finish(e, false)}
           onLostPointerCapture={(e) => finish(e, false)}
         >
-          <rect
-            width={width}
-            height={rows}
-            fill="var(--color-notator-bg-deep)"
-          />
-          {pitches.map((key, i) => (
+          <MatrixGrid first={first} lines={lines} step={step} top={top} />
+          {readout && readout.key >= first && readout.key < first + keys && (
             <rect
-              key={key}
-              x={gutter + 8 * i}
-              y={0}
+              x={gutter + (readout.key - first) * 8}
               width={8}
               height={rows}
-              fill={
-                key === readout?.key ? cyan : black(key) ? "transparent" : ink
-              }
-              opacity={key === readout?.key ? 0.13 : 0.045}
-              stroke={ink}
-              strokeWidth={key % 12 === 0 ? 0.8 : 0.3}
+              fill={cyan}
+              opacity={0.13}
+              pointerEvents="none"
             />
-          ))}
-          <rect
-            width={gutter}
-            height={height}
-            fill="var(--color-notator-surface)"
-          />
-          {lines.map(({ tick, beat, label }) => {
-            const y = (tick - top) / step;
-            return (
-              <g key={tick} pointerEvents="none">
-                <line
-                  x1={label ? 0 : gutter}
-                  y1={y}
-                  x2={width}
-                  y2={y}
-                  stroke={label ? accent : ink}
-                  strokeOpacity={label ? 0.7 : beat ? 0.38 : 0.18}
-                  strokeDasharray={beat ? undefined : "1 2"}
-                  strokeWidth={label ? 0.8 : 0.5}
-                />
-                {label && (
-                  <text
-                    x={gutter - 4}
-                    y={y + 7}
-                    fontSize={6}
-                    fontWeight="bold"
-                    textAnchor="end"
-                    fill={accent}
-                  >
-                    {label}
-                  </text>
-                )}
-              </g>
-            );
-          })}
+          )}
           {notes.filter(visible).map((n) => paint(n, String(n.index)))}
           {preview?.notes
             .filter(visible)
             .map((n, i) => paint(n, "ghost" + i, true))}
-          {cursor * scale >= top && cursor * scale < top + span && (
-            <line
-              x1={gutter}
-              x2={width}
-              y1={(cursor * scale - top) / step}
-              y2={(cursor * scale - top) / step}
-              stroke={cyan}
-              strokeWidth={0.65}
-              pointerEvents="none"
-            />
-          )}
+          <MatrixPlayhead
+            playback={playback}
+            cursor={cursor * scale}
+            top={top}
+            span={span}
+            step={step}
+          />
           <rect
             x={gutter}
             y={rows}
@@ -650,43 +790,15 @@ export function EventMatrix({
             height={20}
             fill="#edf2fa"
           />
-          {pitches.map((key, i) => {
-            const label = midiNoteName(key);
-            const dark = black(key),
-              x = gutter + 8 * i;
-            return (
-              <g key={key} className="cursor-pointer">
-                <title>{drumNames?.[key]?.trim() || label}</title>
-                <rect
-                  x={x}
-                  y={rows}
-                  width={8}
-                  height={dark ? 12 : 20}
-                  fill={
-                    key === readout?.key
-                      ? "#46d3e7"
-                      : dark
-                        ? "#162134"
-                        : "#edf2fa"
-                  }
-                  stroke="#162134"
-                  strokeWidth={0.4}
-                />
-                {key % 12 === 0 && (
-                  <text
-                    x={x + 4}
-                    y={rows + 17}
-                    fontSize={4.6}
-                    fontWeight="bold"
-                    textAnchor="middle"
-                    fill="#162134"
-                  >
-                    {label}
-                  </text>
-                )}
-              </g>
-            );
-          })}
+          {pitches.map((key, i) => (
+            <MatrixKey
+              key={key}
+              pitch={key}
+              i={i}
+              label={drumNames?.[key]}
+              selected={key === readout?.key}
+            />
+          ))}
         </svg>
       </div>
       <div className="flex flex-wrap items-center gap-x-3 border-t border-notator-border px-3 py-1 text-[10px] text-notator-text-muted">

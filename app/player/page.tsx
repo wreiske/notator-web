@@ -106,6 +106,8 @@ import {
   type RecordMode,
   type SyncMode,
 } from "@/lib/playback/engine";
+import { eventChain, eventCueTick, eventSourceTick, eventTimeline, type EventTimeline } from "@/lib/notator/event-playback";
+import type { EventPlayback } from "@/components/tracks/EventTransport";
 import { EventListEditor } from "@/components/tracks/EventListEditor";
 import { changePickup, insertRow, launchIndex, removeRow, swapRows } from "@/lib/notator/arrangement";
 import { ArrangementEditor } from "@/components/tracks/ArrangementEditor";
@@ -295,6 +297,8 @@ function PlayerContent() {
     name: string;
     snapshot: EventSnapshot;
     matrix: boolean;
+    timeline: EventTimeline;
+    pinned: Track;
   } | null>(null);
   const [arrangeDialog, setArrangeDialog] = useState<{ selected: number } | null>(null);
   const [showSongSettings, setShowSongSettings] = useState(false);
@@ -468,6 +472,7 @@ function PlayerContent() {
       engineRef.current?.refreshSong(next, change);
       if (keepDirty) captureEdit();
       else setSongBuffer(doc.toBytes().slice().buffer);
+      return next;
     },
     [syncDocMeta, captureEdit],
   );
@@ -1427,7 +1432,8 @@ function PlayerContent() {
     (trackIndex: number, matrix = false) => {
       const track = song?.tracks[trackIndex];
       const doc = docRef.current;
-      if (!track || !doc) return;
+      const engine = engineRef.current;
+      if (!song || !track || !doc || !engine) return;
       const target = resolveTrackTarget(activePatternIndex, track.trackIndex);
       try {
         const snapshot = doc.eventSnapshot(target.pattern, target.track);
@@ -1435,6 +1441,9 @@ function PlayerContent() {
         setEventList({
           ...target,
           matrix,
+          pinned: track,
+          timeline: eventTimeline(song, track, snapshot, engine.isUsingArrangement(),
+            engine.getSongTick(), row => engine.eventDuration(row)),
           name: track.params.ghostOf ? `${name} · linked source` : name,
           drumNames: doc.trackStaffStyle(target.pattern, target.track)?.drumStaff
             ? doc.drumMap()?.names : undefined,
@@ -2264,6 +2273,20 @@ function PlayerContent() {
     [song, activePatternIndex, editDocument],
   );
 
+  // A note edit can move the last audible interrupt and change both
+  // the loop edge and the computed length of an otherwise open row.
+  const updateEventSnapshot = useCallback((snapshot: EventSnapshot, data?: SongData) => {
+    const engine = engineRef.current;
+    if (!eventList || !engine) return;
+    const previous = eventList.timeline;
+    const base = eventList.pattern - Number(eventList.pinned.trackIndex >= 16);
+    const timeline = data ? eventTimeline(
+      { ...data, activePatternIndex: base }, eventList.pinned, snapshot,
+      engine.isUsingArrangement(), previous.opened / previous.scale, row => engine.eventDuration(row),
+    ) : { ...previous, edge: snapshot.timing.edge, loop: snapshot.loopFileTicks };
+    setEventList({ ...eventList, snapshot, timeline: eventChain(timeline, previous.chain ?? -1) });
+  }, [eventList]);
+
   const editEvents = useCallback(
     (edit: EventEdit) => {
       const doc = docRef.current;
@@ -2273,27 +2296,23 @@ function PlayerContent() {
       const index = doc.applyEventEdit(pattern, track, before, edit);
       const snapshot = doc.eventSnapshot(pattern, track);
       if (snapshot.revision !== before.revision) {
-        setEventList({ ...eventList, snapshot });
-        refreshFromDocument(activePatternRef.current);
+        updateEventSnapshot(snapshot, refreshFromDocument(activePatternRef.current));
       }
       return { snapshot, index };
     },
-    [eventList, refreshFromDocument],
+    [eventList, refreshFromDocument, updateEventSnapshot],
   );
 
-  const reloadEvents = useCallback(() => {
+  const reloadEvents = useCallback((data?: SongData) => {
     const doc = docRef.current;
     if (!doc || !eventList) return;
     try {
-      setEventList({
-        ...eventList,
-        snapshot: doc.eventSnapshot(eventList.pattern, eventList.track),
-      });
+      updateEventSnapshot(doc.eventSnapshot(eventList.pattern, eventList.track), data);
     } catch {
       setEventList(null);
       showNotice("The event source is no longer available.");
     }
-  }, [eventList, showNotice]);
+  }, [eventList, showNotice, updateEventSnapshot]);
 
   const handleRenameTrack = useCallback(
     (trackIndex: number, newName: string) => {
@@ -2786,7 +2805,8 @@ function PlayerContent() {
       void engine.initSynth();
       return {doc, pattern, track, scale, revision, draft:!!editor,
         channel: editor?.roll.defaultChannel ?? source?.channel ?? 0,
-        tick: tick ?? Math.round(engine.getPatternTick() * scale)};
+        tick: tick ?? (eventList ? Math.round(eventSourceTick(eventList.timeline, engine.getSongTick()) ?? 0)
+          : Math.round(engine.getPatternTick() * scale))};
     },
     connect: (port) => {
       if (!port) stepMonitor.release((bytes, output) => engineRef.current?.liveMessage(bytes, output));
@@ -2794,7 +2814,10 @@ function PlayerContent() {
       stepInputActiveRef.current = !!port;
       setStepInputActive(!!port);
     },
-    audition: handlePreviewNote,
+    audition: eventList ? (note, velocity) => {
+      const {slot, params, channel} = eventList.pinned;
+      void engineRef.current?.previewEvent(slot, params.port, channel, note, velocity);
+    } : handlePreviewNote,
     update: (state, note) => {
       const engine = engineRef.current;
       const cursor = state.cursorFileTick / (song.fileTickScale || 1);
@@ -2803,13 +2826,54 @@ function PlayerContent() {
         if (tick != null) engine?.seekTo(tick);
       } else {
         if (note) {
-          if (eventList) reloadEvents();
-          refreshFromDocument(activePatternRef.current);
+          const updated = refreshFromDocument(activePatternRef.current);
+          if (eventList) reloadEvents(updated);
         }
-        if (state.heldChordCount === 0) engine?.seekPatternTick(cursor);
+        if (state.heldChordCount === 0 && engine) {
+          if (eventList) {
+            const tick = eventCueTick(eventList.timeline, engine.getSongTick(), state.cursorFileTick);
+            if (tick != null) engine.seekSongTick(tick, false);
+          } else engine.seekPatternTick(cursor);
+        }
       }
     },
   } : undefined;
+  const eventPlayback: EventPlayback | undefined = eventList ? {
+    display,
+    timeline: eventList.timeline,
+    selectChain: chain => setEventList(prev => prev && ({ ...prev, timeline: eventChain(prev.timeline, chain) })),
+    playing: playbackState === "playing",
+    blocked: recordingActive || recordArmed || punchActive || clockState === "locked" || clockState === "waiting",
+    muted: mutedSlots.has(eventList.pinned.slot),
+    soloed: soloedSlots.has(eventList.pinned.slot),
+    toggleMute: () => toggleMix(eventList.pinned.slot, "mute"),
+    toggleSolo: () => toggleMix(eventList.pinned.slot, "solo"),
+    start: handleStart,
+    cont: handleCont,
+    stop: handleStop,
+    cue: (tick, held) => {
+      const file = cloudRef.current;
+      const cue = engineRef.current?.cueEvent(tick, held);
+      if (!cue) return;
+      void cue.ready.then(started => {
+        if (started && file === cloudRef.current) file?.transport("play");
+      });
+      return {
+        slide: cue.slide,
+        release() {
+          if (cue.release() && file === cloudRef.current) file?.transport("pause");
+        },
+      };
+    },
+    preview: event => {
+      if (event.status !== 9 || !event.data2) return;
+      const {slot, params} = eventList.pinned;
+      const voice = eventList.snapshot.preview.find(([i]) => i === event.index);
+      if (voice) void engineRef.current?.previewEvent(slot, params.port, voice[3], voice[1], voice[2]);
+    },
+  } : undefined;
+  const eventCursor = eventList ?
+    (eventSourceTick(eventList.timeline, display.snapshot().song) ?? 0) / eventList.snapshot.fileTickScale : 0;
   const songPicker = showSongPicker && (
     <OpenSongDialog
       key={user?.id ?? "guest"}
@@ -3785,13 +3849,14 @@ function PlayerContent() {
           drumNames={eventList.drumNames}
           snapshot={eventList.snapshot}
           signatures={song.signatures ?? []}
-          cursor={engineRef.current?.getPatternTick() ?? 0}
+          playback={eventPlayback}
+          cursor={eventCursor}
           onApply={editEvents}
           onReload={reloadEvents}
           onHyper={() => {
             setRmgHyperDialog({
               tab: "hyper", pattern: eventList.pattern, track: eventList.track,
-              cursor: engineRef.current?.getPatternTick() ?? 0,
+              cursor: (eventSourceTick(eventList.timeline, display.snapshot().song) ?? 0) / eventList.snapshot.fileTickScale,
             });
             setEventList(null);
           }}

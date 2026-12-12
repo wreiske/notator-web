@@ -88,6 +88,7 @@ fn hardware_message(img: &SonImage, ev: &Event) -> Option<HardwareMessage> {
 /// A silent record (text, rest, flag, etc.) still occupies a position in
 /// the ST's per-track interrupt queue. Keep it until timing is resolved.
 struct Pending {
+    index: usize,
     payload: Option<TrackEvent>,
     channel: u8,
     tick: i32,
@@ -123,6 +124,7 @@ fn view_events_with_channels(img: &SonImage, t: &TrackBlock, part: Part) -> Vec<
             Part::LeadIn => (TICK_ORIGIN - ev.position()).div_ceil(scale(img)),
         };
         let mut record = Pending {
+            index,
             payload: None,
             channel: ev.channel(),
             tick: ev.position() as i32 - TICK_ORIGIN as i32,
@@ -150,6 +152,56 @@ fn view_events_with_channels(img: &SonImage, t: &TrackBlock, part: Part) -> Vec<
     out
 }
 
+fn loop_interrupt(main: &[Pending], loop_len: i32) -> i32 {
+    // The loop flag itself consumes one interrupt after all the events
+    // before it. The next pass is still anchored at the stored loop point.
+    let mut loop_edge = loop_len;
+    if loop_len > 0 {
+        let mut last = i32::MIN;
+        for e in main.iter().take_while(|e| e.tick < loop_len) {
+            last = e.due(last);
+        }
+        loop_edge = loop_len.max(last + 1);
+    }
+    loop_edge
+}
+
+/// Give the editor the same interrupt order as playback. Store only the
+/// exceptions to raw file positions. Both visible and silent records occupy
+/// the queue, including one slot per complete logical SysEx transmission.
+pub(crate) fn cursor_timing(
+    img: &SonImage,
+    block: &TrackBlock,
+    length: u32,
+) -> crate::event_editor::CursorTiming {
+    let mut main = view_events_with_channels(img, block, Part::Main);
+    let mut early = view_events_with_channels(img, block, Part::LeadIn);
+    main.sort_by_key(|ev| ev.tick);
+    early.sort_by_key(|ev| ev.tick);
+    let edge = loop_interrupt(&main, length as i32);
+    let mut repeated = edge - length as i32;
+    let mut shifts = Vec::new();
+    for records in [&early, &main] {
+        let mut first = i32::MIN;
+        for ev in records {
+            if length != 0 && ev.tick >= length as i32 {
+                break;
+            }
+            first = ev.due(first);
+            let next = if length != 0 && ev.tick >= -crate::play::WRAP_KEEP {
+                repeated = ev.due(repeated);
+                repeated
+            } else {
+                ev.tick
+            };
+            if first != ev.tick || next != ev.tick {
+                shifts.push((ev.index, first, next));
+            }
+        }
+    }
+    crate::event_editor::CursorTiming { edge: edge as u32, shifts }
+}
+
 pub(crate) fn view_track(img: &SonImage, slot: u16, t: &TrackBlock) -> Track {
     let track_index = ((slot - SLOT_FIRST_TRACK) % TRACKS_PER_PATTERN) as u8;
     let p = t.params();
@@ -173,16 +225,7 @@ pub(crate) fn view_track(img: &SonImage, slot: u16, t: &TrackBlock) -> Track {
     main_with_ch.sort_by_key(|e| e.tick);
     lead_in_with_ch.sort_by_key(|e| e.tick);
     let loop_len = file_loop_ticks(source) as i32;
-    // The loop flag itself consumes one interrupt after all the events
-    // before it. The next pass is still anchored at the stored loop point.
-    let mut loop_edge = loop_len;
-    if loop_len > 0 {
-        let mut last = i32::MIN;
-        for e in main_with_ch.iter().take_while(|e| e.tick < loop_len) {
-            last = e.due(last);
-        }
-        loop_edge = loop_len.max(last + 1);
-    }
+    let loop_edge = loop_interrupt(&main_with_ch, loop_len);
     let mut repeat = (loop_len > 0).then_some(LoopPass {
         last: loop_edge - loop_len,
         ticks: Vec::new(),
