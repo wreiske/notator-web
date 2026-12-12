@@ -18,6 +18,14 @@ async function generate(dir) {
     const bytes = await pitchProbe(newSonDocument, n % 15, n >= 15);
     writeFileSync(join(dir, `pitch-${n}.SON`), bytes, { flag: "wx" });
   }
+  for (const key of [7, 0, 14, 10, 5]) {
+    for (let code = 1; code <= 5; code++) {
+      const bytes = await pitchProbe(newSonDocument, key, false, 0, code);
+      writeFileSync(join(dir, `shift-${key}-${code}.SON`), bytes, {
+        flag: "wx",
+      });
+    }
+  }
   const { cases, drumProbe } = require("./drum-probes.cjs");
   for (const name of cases)
     writeFileSync(

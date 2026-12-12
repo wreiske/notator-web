@@ -22,6 +22,7 @@ import {
   type ScoreTheme,
   type ScoreTool,
 } from "@/components/score/ScoreView";
+import { nextSpelling } from "@/lib/score/pitch";
 import { barAt, parseChord, identifySymbol } from "@/lib/score/symbols";
 import { defaultMark, MarkPalette, SymbolInspector, type SymbolSelection } from "./ScoreSymbolControls";
 import { downloadScore, printScore, type PrintFromLayout } from "./score-output";
@@ -753,6 +754,13 @@ export function ScoreEditorModal({
               onDeleteSymbol={(sym,slot)=>{
                 if(!onEditSymbol(slot,{...identifySymbol(sym),delete:true}))setEntryError("This mark changed. Select it again.");
               }}
+              onRespell={onMarkNotes ? (slot,event,delta)=>{
+                const note=trackMetaBySlot?.[slot]?.notes.find(n=>n.eventIndex===event);
+                if(!note){setEntryError("Select the note again in the updated score.");return;}
+                const current=note.attrs.enharmonicShift==null?0:note.attrs.enharmonicShift+3;
+                const value=nextSpelling(current,delta);
+                if(value!==current)setEntryError(onMarkNotes(slot,[note],{kind:"spelling",value})?"":"Could not change the spelling. Select the note again.");
+              }:undefined}
               onFingering={(sym,slot,fingering)=>{
                 setEntryError(onEditSymbol(slot,{...identifySymbol(sym),fingering})?"":"This grid changed. Select it again.");
               }}
@@ -764,7 +772,7 @@ export function ScoreEditorModal({
           <div className="safe-pb flex items-center justify-between gap-3 border-t border-notator-border bg-notator-surface px-3 py-1.5 text-[10px] text-notator-text-dim">
             <span className="min-w-0 truncate">
               {outputError ? <span role="alert" className="text-red-500">{outputError}</span> : activeTool === "select"
-                ? "Click staff to seek · Click notehead to audition"
+                ? "Click staff to seek · Select a note, then H / Shift-H to respell · Alt-H for automatic"
                 : activeTool === "erase"
                   ? "Click any notehead or symbol to erase"
                   : activeTool === "rest-quarter"

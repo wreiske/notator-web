@@ -1304,7 +1304,7 @@ export interface SysExStream {
 
 // ── Loop 12: Batch Score Metadata, Groove Design & MIDI Mixer ──
 
-export type NoteMarkKind = "accent" | "gate" | "fermata" | "hand";
+export type NoteMarkKind = "accent" | "gate" | "fermata" | "hand" | "spelling";
 export interface NoteMark {
   kind: NoteMarkKind;
   /** One-based variant in the selected family. Zero removes a sign. */
@@ -1328,6 +1328,8 @@ export interface ScoreNoteMeta {
 
 /** A new palette mark at a score position in 192-PPQN view ticks. */
 export interface NewScoreSymbol {
+  /** Chord and grid enharmonic code. 0 automatic, 1..5 for −2..+2. */
+  spelling?: number;
   /** Guitar strings E A D G B e. 0 empty, 1 open, 2 muted, 3..7 frets 1..5. */
   fingering?: number[];
   subtype: number;
@@ -1345,6 +1347,8 @@ export interface NewScoreSymbol {
 }
 
 export interface ScoreSymbolEdit {
+  originalSpelling?: number;
+  spelling?: number;
   originalFingering?: number[];
   /** Guitar strings E A D G B e. 0 empty, 1 open, 2 muted, 3..7 frets 1..5. */
   fingering?: number[];

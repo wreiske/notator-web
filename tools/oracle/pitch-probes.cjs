@@ -1,7 +1,13 @@
 // Compare all twelve pitch classes in each of Notator's 15 key signatures.
 // The added chord roots make the expected letter and accidental readable
 // independently of the notehead and its accidental suppression.
-async function pitchProbe(newSonDocument, key, minor, transpose = 0) {
+async function pitchProbe(
+  newSonDocument,
+  key,
+  minor,
+  transpose = 0,
+  spelling = 0,
+) {
   const doc = await newSonDocument();
   try {
     doc.setArrangeMode(false);
@@ -29,12 +35,24 @@ async function pitchProbe(newSonDocument, key, minor, transpose = 0) {
     for (let n = 0; n < 12; n++) {
       const i = doc.placeScoreSymbol(1, 0, {
         subtype: 59,
+        spelling,
         value: n,
         tick: n * 192,
         yOffset: 11,
         text: " |",
       });
       if (i < 0) throw new Error("Could not insert chord " + n);
+    }
+    if (spelling) {
+      for (const note of doc.trackScoreMetadata(1, 0).notes) {
+        if (
+          !doc.setNoteAttributes(1, 0, note.eventIndex, {
+            ...note.attrs,
+            enharmonicShift: spelling - 3,
+          })
+        )
+          throw new Error("Could not set note spelling");
+      }
     }
     return Buffer.from(doc.toBytes());
   } finally {

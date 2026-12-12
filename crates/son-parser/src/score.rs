@@ -87,6 +87,8 @@ pub struct NewSymbol {
     pub font_style: u8,
     /// Guitar strings from low E to high E. See [Fingering].
     pub fingering: Option<Fingering>,
+    /// Chord and grid enharmonic code. 0 is automatic, 1..5 mean -2..+2.
+    pub spelling: Option<u8>,
 }
 
 /// Six strings, low E first. A blank string is 0, open is 1 and muted
@@ -112,6 +114,28 @@ fn write_fingering(ev: &mut Event, strings: Fingering) -> Option<()> {
         *out = (*out & 0x88) | pair[0] | (pair[1] << 4);
     }
     ev.ext[0] = Event::pack_ext(p, count);
+    Some(())
+}
+
+/// H / Shift-H on a chord updates the low bits of E5, even though
+/// the encoded count stays 5 for a grid and is only 3 for a plain chord.
+fn chord_spelling(ev: &Event) -> Option<u8> {
+    if ev.status() != 7 || !matches!(ev.data1(), GUITAR_CHORD | CHORD) {
+        return None;
+    }
+    Some(ev.ext.first()?[5] & 7)
+}
+
+fn write_spelling(ev: &mut Event, code: u8) -> Option<()> {
+    if code > 5 {
+        return None;
+    }
+    let previous = chord_spelling(ev)?;
+    if code != previous {
+        let (mut p, count) = ev.ext_payload(0);
+        p[5] = (p[5] & !7) | code;
+        ev.ext[0] = Event::pack_ext(p, count.max(3));
+    }
     Some(())
 }
 
@@ -270,6 +294,9 @@ pub fn build_symbol(img: &SonImage, s: &NewSymbol) -> Option<Event> {
             }
         }
         _ => return None,
+    }
+    if let Some(code) = s.spelling {
+        write_spelling(&mut ev, code)?;
     }
     Some(ev)
 }
@@ -448,7 +475,7 @@ pub fn set_symbol_font_style(img: &mut SonImage, slot: u16, index: usize, font_s
     let (mut p, count) = ev.ext_payload(0);
     let fs = font_style.min(15);
     p[2] = fs;
-    let new_count = if fs == 0 && count == 3 {
+    let new_count = if fs == 0 && count == 3 && (ev.data1() != CHORD || p[5] & 7 == 0) {
         2
     } else if fs > 0 && count < 3 {
         3
@@ -498,7 +525,9 @@ pub struct SymbolEdit {
     pub subtype: u8,
     pub original_file_tick: u32,
     pub original_value: u8,
-    /// Reject a stale click or inspector if a collaborator changed a string.
+    /// Reject a stale click if a collaborator changed a chord or string.
+    pub original_spelling: Option<u8>,
+    pub spelling: Option<u8>,
     pub original_fingering: Option<Fingering>,
     pub fingering: Option<Fingering>,
     #[cfg_attr(feature = "wasm", serde(default))]
@@ -531,6 +560,7 @@ pub fn edit_symbol(img: &mut SonImage, slot: u16, change: &SymbolEdit) -> Option
             || ev.data1() != change.subtype
             || ev.position().saturating_sub(TICK_ORIGIN) != change.original_file_tick
             || symbol_value(ev) != change.original_value
+            || change.original_spelling.is_some_and(|old| chord_spelling(ev) != Some(old))
             || change.original_fingering.is_some_and(|old| fingering(ev) != Some(old))
         {
             return None;
@@ -551,6 +581,9 @@ pub fn edit_symbol(img: &mut SonImage, slot: u16, change: &SymbolEdit) -> Option
             }
         }
         let ev = img.track_mut(slot)?.events.get_mut(index)?;
+        if let Some(code) = change.spelling {
+            write_spelling(ev, code)?;
+        }
         if let Some(strings) = change.fingering {
             write_fingering(ev, strings)?;
         }

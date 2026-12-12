@@ -4,11 +4,13 @@ import type {
   NoteMarkKind,
   SingleNoteAttributes,
 } from "@/lib/son-parser/types";
+import { spellingChoices } from "./pitch";
 import type { EngravedChord } from "./engraver";
 
 // Indices follow the note extensions. An independent P_USER 67 has
 // a different variant ordering and never applies MIDI Meaning.
 export const labels: Record<NoteMarkKind, readonly string[]> = {
+  spelling: spellingChoices,
   accent: [
     "No accent",
     "Accent",
@@ -44,6 +46,8 @@ export function markEffect(mark: NoteMark, meaning?: MidiMeaning | null) {
   return "Notation only";
 }
 function code(a: SingleNoteAttributes, k: NoteMarkKind) {
+  if (k === "spelling")
+    return a.enharmonicShift == null ? 0 : a.enharmonicShift + 3;
   if (k === "accent") return a.velArticulation;
   if (k === "gate") return a.gateArticulation;
   return ((k === "hand" ? a.e3Hi : a.e2Hi) ?? 0) >>> 6;

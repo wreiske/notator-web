@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { nextSpelling, spellingChoices, spellingKey } from "@/lib/score/pitch";
 import { GuitarFields } from "./GuitarFields";
 import { emptyGrid } from "@/lib/score/guitar";
 import { NativeDialog } from "@/components/ui/NativeDialog";
@@ -297,6 +298,12 @@ function MarkFields({
       )}
       {chord && (
         <>
+          <Choice
+            label="Enharmonic shift"
+            options={spellingChoices}
+            value={mark.spelling ?? 0}
+            set={(spelling) => update({ spelling })}
+          />
           <label className="flex flex-col gap-1">
             Upper chord text
             <input
@@ -393,6 +400,9 @@ export function symbolDraft(s: InspectedMark, scale: number): NewScoreSymbol {
     lengthTicks: (s.lengthFileTicks ?? s.lengthTicks * scale) / scale,
     text: s.text,
     ...(s.fingering && { fingering: s.fingering.slice() }),
+    ...((s.subtype === 58 || s.subtype === 59) && {
+      spelling: (s.parameters?.[5] ?? 0) & 7,
+    }),
     value: s.value,
     channel: s.channel ?? 0,
     fontStyle: s.fontStyle ?? 0,
@@ -422,6 +432,7 @@ export function symbolPatch(
   if (before.value !== draft.value) patch.value = draft.value;
   if (draft.fingering && before.fingering?.join() !== draft.fingering.join())
     patch.fingering = draft.fingering;
+  if (before.spelling !== draft.spelling) patch.spelling = draft.spelling;
   if (before.kind !== draft.kind) patch.kind = draft.kind;
   if (before.text !== draft.text && draft.text != null) patch.text = draft.text;
   if (before.fontStyle !== draft.fontStyle) patch.fontStyle = draft.fontStyle;
@@ -446,6 +457,25 @@ export function SymbolInspector({
   const [error, setError] = useState("");
   const update = (patch: Partial<NewScoreSymbol>) =>
     set((before) => ({ ...before, ...patch }));
+  useEffect(() => {
+    if (s.subtype !== 58 && s.subtype !== 59) return;
+    const key = (e: KeyboardEvent) => {
+      if (
+        e.target instanceof Element &&
+        e.target.closest("input,textarea,select,[contenteditable]")
+      )
+        return;
+      const delta = spellingKey(e);
+      if (delta == null) return;
+      e.preventDefault();
+      set((before) => ({
+        ...before,
+        spelling: nextSpelling(before.spelling ?? 0, delta),
+      }));
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, [s.subtype]);
   const span = s.subtype === 64 || s.subtype === 65;
   const text = s.subtype >= 59 && s.subtype <= 61;
   const offsets =

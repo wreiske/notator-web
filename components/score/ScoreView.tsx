@@ -41,6 +41,7 @@ import { CLEFS, cancelledFifths, changeWidth, staffAt, type StaffChange } from "
 import { LABEL_WIDTH, paginateScore, type ScoreSystem, type PaperSize } from "@/lib/score/pages";
 import { snapDisplay, snapTuplet } from "@/lib/score/rhythm";
 import { layoutCaptions, printerTier } from "@/lib/score/typography";
+import { spellingKey } from "@/lib/score/pitch";
 import { ScoreSymbol, ScoreSpan, Barline, symbolPadding } from "./ScoreSymbol";
 import { ScoreText } from "./ScoreText";
 import { nameOfMark, placeSigns } from "@/lib/score/articulation";
@@ -107,6 +108,7 @@ export interface ScoreViewProps {
   onDeleteNote?: (tick: number, pitch: number, trackSlot: number, eventIndex?: number) => void;
   onPlaceSymbol?: (tick: number, trackSlot: number, tool: ScoreTool, lower: boolean, pitch:number) => void;
   onDeleteSymbol?: (symbol: EngravedSymbol, trackSlot: number) => void;
+  onRespell?: (trackSlot: number, eventIndex: number, delta: -1 | 0 | 1) => void;
   onFingering?: (symbol: EngravedSymbol, trackSlot: number, grid: number[]) => void;
   onInspectSymbol?: (symbol: EngravedSymbol, trackSlot: number) => void;
 }
@@ -542,6 +544,7 @@ export function ScoreView({
   onDeleteSymbol,
   onInspectSymbol,
   onFingering,
+  onRespell,
 }: ScoreViewProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const localSvgRef = useRef<SVGSVGElement | null>(null);
@@ -783,11 +786,12 @@ export function ScoreView({
   // The full editor supplies fresh callbacks on every frame. Let click
   // handlers read the most recently committed callbacks without invalidating
   // the entire SVG whenever the playhead moves.
-  const actions = useRef({ onDeleteNote, onDeleteSymbol, onInspectSymbol, onFingering, onAuditionNote, onInspectNote, onMark });
+  const actions = useRef({ onDeleteNote, onDeleteSymbol, onInspectSymbol, onFingering, onRespell, onAuditionNote, onInspectNote, onMark });
   useLayoutEffect(() => {
-    actions.current = { onDeleteNote, onDeleteSymbol, onInspectSymbol, onFingering, onAuditionNote, onInspectNote, onMark };
-  }, [onDeleteNote, onDeleteSymbol, onInspectSymbol, onFingering, onAuditionNote, onInspectNote, onMark]);
+    actions.current = { onDeleteNote, onDeleteSymbol, onInspectSymbol, onFingering, onRespell, onAuditionNote, onInspectNote, onMark };
+  }, [onDeleteNote, onDeleteSymbol, onInspectSymbol, onFingering, onRespell, onAuditionNote, onInspectNote, onMark]);
 
+  const canRespell = !!onRespell && activeTool==="select" && !output;
   const editableGrids = !!onFingering && activeTool === "select" && !output;
   const systems = useMemo(() => {
     const render = (system?:ScoreSystem) => {
@@ -1317,6 +1321,15 @@ export function ScoreView({
                                     <g
                                       key={head.id}
                                       color={isSel ? pal.accent : pal.ink}
+                                      tabIndex={canRespell && head.sourceEvent!=null ? (isSel?0:-1) : undefined}
+                                      aria-keyshortcuts={canRespell?"H Shift+H Alt+H":undefined}
+                                      onKeyDown={canRespell ? ev=>{
+                                        const delta=spellingKey(ev.nativeEvent);
+                                        if(delta==null || head.sourceEvent==null) return;
+                                        ev.preventDefault();
+                                        ev.stopPropagation();
+                                        actions.current.onRespell?.(score.trackSlot,head.sourceEvent,delta);
+                                      }:undefined}
                                       onDoubleClick={(ev) => {
                                         if (activeTool !== "select" || head.sourceEvent == null) return;
                                         ev.stopPropagation();
@@ -1345,6 +1358,7 @@ export function ScoreView({
                                           onDeleteNote(head.sourceTick, head.sourcePitch, score.trackSlot, head.sourceEvent);
                                           return;
                                         }
+                                        if(canRespell && head.sourceEvent!=null) ev.currentTarget.focus({preventScroll:true});
                                         setSelectedNoteId(head.id);
                                         onAuditionNote?.(
                                           head.pitch,
@@ -1453,6 +1467,7 @@ export function ScoreView({
     selectedNoteId,
     activeTool,
     editableGrids,
+    canRespell,
     isInsertNoteTool,
     isInsertSymTool,
   ]);

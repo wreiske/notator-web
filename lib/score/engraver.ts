@@ -1043,8 +1043,7 @@ export function engraveTrack(
                     isFirst &&
                     !sl.tiedFromPrev &&
                     (spelled.alter !== prevAlt ||
-                      na?.courtesyFlag ||
-                      na?.enharmonicShift != null)
+                      na?.courtesyFlag)
                   ) {
                     accidental = alterToAccidental(spelled.alter);
                     activeAccidental.set(spelled.diatonicStep, spelled.alter);
@@ -1304,7 +1303,7 @@ export function engraveTrack(
     }
     if (sym.subtype === 58 || sym.subtype === 59) {
       const id = staffIds[sym.channel === 1 ? 1 : 0] ?? staffIds[0];
-      mapped.chordRoot = displayRoot(sym.value, staffAt(signs[id], sym.tick));
+      mapped.chordRoot = displayRoot(sym.value, staffAt(signs[id], sym.tick), (sym.parameters?.[5] ?? 0) & 7);
     }
     if(sym.subtype===75){
       const id=staffIds[sym.channel===1?1:0]??staffIds[0];

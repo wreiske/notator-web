@@ -20,6 +20,8 @@ pub enum Kind {
     Gate,
     Fermata,
     Hand,
+    /// H / Shift-H / Alt-H in the score affect only the written pitch.
+    Spelling,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -112,6 +114,7 @@ impl Mark {
             Kind::Gate if self.value <= 3 => Some((2, 0x30, 4)),
             Kind::Fermata if self.value <= 2 => Some((2, 0xc0, 6)),
             Kind::Hand if self.value <= 2 => Some((3, 0xc0, 6)),
+            Kind::Spelling if self.value <= 5 => Some((0, 7, 0)),
             _ => None,
         }
     }

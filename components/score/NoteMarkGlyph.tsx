@@ -115,6 +115,25 @@ export function AttachedPalette({
             }),
         )}
       </div>
+      <label className="flex flex-col gap-1 text-[10px] text-notator-text-muted">
+        Enharmonic shift
+        <select
+          className="w-full min-w-0 rounded border border-notator-border bg-notator-bg px-1.5 py-1 text-xs text-notator-text"
+          value={mark.kind === "spelling" ? String(mark.value) : ""}
+          onChange={(e) =>
+            set({ kind: "spelling", value: Number(e.target.value) })
+          }
+        >
+          <option disabled value="">
+            Choose shift…
+          </option>
+          {labels.spelling.map((name, i) => (
+            <option key={i} value={i}>
+              {name}
+            </option>
+          ))}
+        </select>
+      </label>
       <p aria-live="polite" className="text-[10px] font-bold leading-snug">
         {nameOfMark(mark)}
         <br />

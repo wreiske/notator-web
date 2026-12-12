@@ -1158,18 +1158,28 @@ test("map previews and invalid drum names leave storage intact, Map 5 shares dis
 const { pitchProbe } = require("../tools/oracle/pitch-probes.cjs");
 const { spellPitch } = require("../lib/score/pitch.ts");
 
-test("3.21 spells notes in 30 keys with independent chord root limits", async () => {
+test("3.21 spells notes in 30 keys and 25 enharmonic shifts with independent chord root limits", async () => {
   // Key byte (bit 4 = minor), letters read from the twelve notehead
   // positions, letters read from the twelve chord labels in Notator 3.21.
   const rows = readFileSync(join(__dirname, "fixtures/pitch321.txt"), "utf8")
     .trim()
     .split("\n");
   assert.equal(rows.length, 30);
-  for (const line of rows) {
-    const [k, tones, labels] = line.split(" ");
+  const shifted = readFileSync(join(__dirname, "fixtures/shift321.txt"), "utf8")
+    .trim()
+    .split("\n");
+  assert.equal(shifted.length, 25);
+  for (const line of [...rows, ...shifted]) {
+    const [k, tones, labels, code] = line.split(" ");
     const key = Number(k) & 15,
       minor = !!(Number(k) & 16);
-    const bytes = await pitchProbe(newSonDocument, key, minor);
+    const bytes = await pitchProbe(
+      newSonDocument,
+      key,
+      minor,
+      0,
+      Number(code ?? 0),
+    );
     const doc = await openSonDocument(bytes);
     try {
       const sc = score(doc, 0, 3);
@@ -1296,4 +1306,88 @@ test("the guitar grid follows 3.21 string clicks and survives score inspection, 
   assert.match(scoreXml(reopened), /aria-label="f guitar grid,/);
   assert.equal(reopened.undoTrack(), 32);
   assert.deepEqual(track(reopened).symbols[0], symbol);
+});
+
+test("enharmonic commands remember the chosen spelling and leave marks, fingers and sound intact", async (t) => {
+  const { nextSpelling } = require("../lib/score/pitch.ts");
+  assert.deepEqual(
+    [-1, -1, -1, 1, 1, 1, 1, 0].reduce(
+      (values, step) => {
+        values.push(nextSpelling(values.at(-1), step));
+        return values;
+      },
+      [0],
+    ),
+    [0, 2, 1, 1, 2, 0, 4, 5, 0],
+  );
+  const doc = await openSonDocument(await pitchProbe(newSonDocument, 7, false));
+  t.after(() => doc.close());
+  const original = track(doc).played;
+  const note = () => doc.trackScoreMetadata(1, 0).notes[1];
+  assert.ok(
+    doc.setNoteAttributes(1, 0, note().eventIndex, {
+      ...note().attrs,
+      notehead: 7,
+      miniatureSize: true,
+      independentNote: true,
+    }),
+  );
+  const attrs = note().attrs;
+  const spell = (value) =>
+    doc.markNotes(1, 0, [note()], { kind: "spelling", value });
+  assert.equal(spell(2), true);
+  assert.equal(heads(score(doc))[1].diatonicStep, 1);
+  assert.deepEqual(note().attrs, { ...attrs, enharmonicShift: -1 });
+  assert.equal(spell(0), true);
+  assert.deepEqual(note().attrs, attrs);
+  assert.equal(spell(6), false);
+  assert.deepEqual(note().attrs, attrs);
+  assert.equal(heads(score(doc))[0].accidental, null);
+  assert.deepEqual(track(doc).played, original);
+  const symbol = () =>
+    track(doc).symbols.find((s) => s.subtype === 59 && s.value === 1);
+  const s = symbol();
+  assert.equal(
+    doc.editScoreSymbol(
+      1,
+      0,
+      symbolPatch(s, { ...symbolDraft(s, 1), spelling: 2 }, 1),
+    ),
+    s.index,
+  );
+  assert.equal(symbol().parameters[5] & 7, 2);
+  const before = Buffer.from(doc.toBytes());
+  for (const patch of [
+    { ...identifySymbol(s), spelling: 1 },
+    { ...identifySymbol(symbol()), spelling: 6 },
+  ]) {
+    assert.equal(doc.editScoreSymbol(1, 0, patch), -1);
+    assert.ok(Buffer.from(doc.toBytes()).equals(before));
+  }
+  assert.equal(
+    score(doc).measures[0].symbols.find((c) => c.value === 1).chordRoot,
+    "D♭",
+  );
+  assert.equal(doc.undoTrack(), 32);
+  assert.deepEqual(symbol(), s);
+  const grid = {
+    ...defaultMark(58),
+    tick: 192,
+    value: 1,
+    spelling: 2,
+    fingering: [2, 5, 4, 1, 3, 1],
+  };
+  assert.ok(doc.placeScoreSymbol(1, 0, grid) >= 0);
+  const copy = await openSonDocument(doc.toBytes());
+  t.after(() => copy.close());
+  const placed = track(copy).symbols.find((s) => s.subtype === 58);
+  assert.deepEqual(placed.fingering, grid.fingering);
+  assert.equal(placed.parameters[5], 2);
+  assert.match(scoreXml(copy), /aria-label="D♭ guitar grid,/);
+  assert.equal(
+    copy.editScoreSymbol(1, 0, { ...identifySymbol(placed), spelling: 0 }),
+    placed.index,
+  );
+  assert.match(scoreXml(copy), /aria-label="C♯ guitar grid,/);
+  assert.deepEqual(track(copy).played, original);
 });

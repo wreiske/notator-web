@@ -94,6 +94,17 @@ cycles blank, open, muted, then blank. The optional following text records
 use the two chord fields. Clearing the label leaves the grid intact.
 [Run the original mouse probes](../../tools/oracle/321.md#guitar-grids-and-chord-roots).
 
+### Chord spelling
+
+The [3.21 keyboard probes](../../tools/oracle/321.md#enharmonic-shift)
+change the low three bits of parameter byte 5 for both kinds of chords.
+Plain chord records go from count 2 to 3, including when the font stays 0.
+The extra byte is significant even though it is beyond that count. A guitar
+grid stays at count 5. Code 0 means automatic and 1–5 encode steps −2 to +2.
+H moves down, Shift-H up and Alt-H clears the field. Stepping from either
+direction back through zero writes 0. The font slot, grid, label and root
+stay intact. Notes store the same codes in parameter byte 0.
+
 ## 3. Text records (Guitar Chord, Chord, Text, Lyrics, Line kind 3)
 
 Character codes: printable ASCII as-is; Atari high characters remapped to 0x00..0x1F codes
