@@ -412,6 +412,7 @@ export interface SonDocument extends PlaySource {
   ): void;
   /** Already in the recording track's coordinates. Make every take undoable. */
   recordInPattern(cycle: boolean, left: number, release: number, transpose: number): void;
+  recordTrigger(viewTick:number): boolean;
   recordTempo(viewTick: number, bpm: number): boolean;
   recordMute(viewTick: number, slot: number, muted: boolean): boolean;
   recordIngestMidi(
@@ -494,6 +495,8 @@ export interface SonDocument extends PlaySource {
     endViewTick: number,
     op: TempoTransformOp,
   ): number;
+  audioTrigger(ms:number): number;
+  resetAudioTrigger(): void;
   tapStepConfig(index: number): TempoInterpreterConfig;
   acceptsTempoTap(port: number, status: number, key: number, velocity: number): boolean;
   tempoInterpreter(): TempoInterpreterConfig | null;
@@ -980,6 +983,7 @@ function wrapDoc(doc: InstanceType<WasmModule["SonDocument"]>, mod: WasmModule):
       doc.recordStart(mode, pattern, track, channelize, arrangeTranspose),
     recordInPattern: (cycle, left, release, transpose) =>
       doc.recordInPattern(cycle, left, release, transpose),
+    recordTrigger: tick=>doc.recordTrigger(tick),
     recordTempo: (tick, bpm) => doc.recordTempo(tick, bpm),
     recordMute: (tick, slot, muted) => doc.recordMute(tick, slot, muted),
     recordIngestMidi: (inputPort, viewTick, bytes) =>
@@ -1108,6 +1112,8 @@ function wrapDoc(doc: InstanceType<WasmModule["SonDocument"]>, mod: WasmModule):
         ...op, startTick:7680+Math.round(op.startTick*scale),
         endTick:7680+Math.round(op.endTick*scale),
       } : op),
+    audioTrigger: ms=>doc.audioTrigger(ms),
+    resetAudioTrigger: ()=>doc.resetAudioTrigger(),
     tapStepConfig: index => doc.tapStepConfig(index) as TempoInterpreterConfig,
     acceptsTempoTap: (port,status,key,velocity) => doc.acceptsTempoTap(port,status,key,velocity),
     tempoInterpreter: () =>

@@ -309,3 +309,39 @@ fn loop8_judge_regression_cases() {
     assert!(go30.start_playback);
     assert_eq!(go30.bpm100, Some(3002));
 }
+
+#[test]
+fn human_touch_timer_and_output_bus_are_independent_of_midi() {
+    let mut cfg = TempoInterpreterConfig {
+        active: false,
+        debounce_ticks: 12,
+        ctrl_flag: true,
+        ..Default::default()
+    };
+    let mut state = AudioTriggers::default();
+    assert_eq!(state.accept(&cfg, false, 100), 0);
+    assert_eq!(state.accept(&cfg, true, u32::MAX - 8), 1);
+    assert_eq!(state.accept(&cfg, true, 2), 0);
+    assert_eq!(state.accept(&cfg, true, 12), 0);
+    cfg.audio_trigger_always = true;
+    assert_eq!(state.accept(&cfg, false, 24), 2);
+    assert_eq!(state.accept(&cfg, true, 36), 3);
+    cfg.raw[0x1b] = 0xff;
+    let mut setup = TempoInterpreterConfig::from_raw(cfg.to_raw());
+    setup.human_touch_sync = true;
+    assert!(TempoInterpreterConfig::from_raw(setup.to_raw()).human_touch_sync);
+    setup.raw[0x1b] = 0x21;
+    assert_eq!(setup.to_raw()[0x1b], 0x21);
+
+    for value in 0..=127 {
+        let action = |sub| touch_write(&Event::new(7, sub, TICK_ORIGIN, value, 0, 0x10));
+        let mask = value & 7;
+        assert_eq!(action(21), Some(TouchWrite::Pulse { mask }));
+        assert_eq!(action(22), Some(TouchWrite::Raise { mask }));
+        assert_eq!(action(23), Some(TouchWrite::Lower { mask }));
+        let hi = ((value >> 3) & 7) * 32;
+        let lo = (value & 7) * 32;
+        assert_eq!(action(24), Some(TouchWrite::Strobe { sequence: [hi, hi+4, lo+4, lo] }));
+        assert_eq!(action(25), Some(TouchWrite::Sync { enabled: value != 0 }));
+    }
+}

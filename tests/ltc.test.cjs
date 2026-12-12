@@ -206,7 +206,9 @@ function fakeAudio(t) {
       async close() {
         resources.closed++;
       }
-      async resume() {}
+      async resume() {
+        resources.ctx = this;
+      }
       createMediaStreamSource() {
         return {
           connect() {
@@ -283,4 +285,71 @@ test("cancel, release on late permission, mono guard, device unplug and owner ch
   assert.equal(resources.stopped, 4);
   assert.equal(resources.closed, 4);
   assert.equal(released, 4);
+});
+
+test("audio hits feed one trigger per transient, permit live threshold changes and ignore the other channel", async (t) => {
+  const { resources } = fakeAudio(t);
+  const doc = await owner(t, 1, 0);
+  doc.setTempoInterpreter({
+    ...doc.tapStepConfig(0),
+    audioTriggerAlways: true,
+    debounceTicks: 12,
+  });
+  const input = new TapeInput();
+  const hits = [];
+  const ready = input.triggers(
+    doc,
+    "line",
+    1,
+    () => true,
+    -20,
+    (time, action) => hits.push([Math.round(time), action]),
+  );
+  resources.wait[0]();
+  await ready;
+  assert.equal(input.listeningToTape(), false);
+  const node = resources.node;
+  const env = {
+    sampleRate: 48000,
+    currentFrame: 0,
+    AudioWorkletProcessor: class {
+      port = { postMessage: (data) => node.port.onmessage({ data }) };
+    },
+    registerProcessor: (name, cls) => {
+      env.processor = new cls({
+        processorOptions: { channel: 1, trigger: 0.1 },
+      });
+    },
+  };
+  vm.runInNewContext(
+    fs.readFileSync(require.resolve("../public/ltc-edges.js"), "utf8"),
+    env,
+  );
+  node.port.postMessage = (data) => env.processor.port.onmessage({ data });
+  let now = 0;
+  t.mock.method(performance, "now", () => now);
+  resources.ctx.currentTime = 0;
+  for (let i = 0; i < 48000; i += 128) {
+    if (i === 24064) input.setSensitivity(-40);
+    env.currentFrame = i;
+    now = (i + 128) / 48;
+    resources.ctx.currentTime = now / 1000;
+    const block = Float32Array.from({ length: 128 }, (_, n) => {
+      const ms = (i + n) / 48;
+      const pulse = [100, 130, 175, 260, 450, 605, 800].some(
+        (at) => ms >= at && ms < at + 15,
+      );
+      return !pulse
+        ? 0.001
+        : (ms < 400 ? 0.5 : 0.045) * Math.cos((i + n) * 0.12);
+    });
+    env.processor.process([[block.map(() => 0.9), block]]);
+  }
+  assert.deepEqual(hits, [
+    [100, 2],
+    [260, 2],
+    [605, 2],
+    [800, 2],
+  ]);
+  input.stop();
 });

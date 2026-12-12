@@ -70,6 +70,7 @@ fn hardware_message(img: &SonImage, ev: &Event) -> Option<HardwareMessage> {
             )?;
             HardwareMessage::Rmg { bytes }
         }
+        (7, 21..=25) => HardwareMessage::Touch { write: crate::tempo::touch_write(ev)? },
         (7, 50) => HardwareMessage::SongSelect { song: ev.data2() },
         (7, 100) => HardwareMessage::MidiByte { value: ev.data2() | ((ev.channel() & 8) << 4) },
         (7, 101) => HardwareMessage::ClockSwitch { enabled: ev.data2() != 0 },
@@ -648,6 +649,7 @@ pub fn build_song_data(img: &SonImage) -> SongData {
     let tracks = patterns[active].tracks.clone();
     let total_ticks = patterns[active].total_ticks;
     let mut song = SongData {
+        human_touch_sync: crate::tempo::read_tempo_interpreter(img).is_some_and(|c|c.human_touch_sync),
         reference: crate::timecode::Reference::read(img),
         korg_m1: None,
         tracks,

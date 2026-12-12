@@ -19,8 +19,15 @@ export function tempoTap(
   host: TapHost,
   msg?: Pick<MidiInputMessage, "timestamp" | "port" | "data">,
   remote = false,
+  audio?: { timestamp: number; actions: number },
 ): (TapTempoResult & { launch?: Promise<void> }) | undefined {
   const playing = engine.getState() === "playing";
+  // Audio triggering has no MIDI Thru and bypasses the MIDI channel
+  // gate. The input driver has already applied the ST retrigger interval.
+  if (audio) {
+    if (audio.actions & 2) engine.recordTrigger(audio.timestamp);
+    if (!(audio.actions & 1) || !engine.acceptsMidiTaps()) return;
+  }
   if (msg) {
     const [status, key, velocity] = msg.data;
     if (
@@ -33,7 +40,7 @@ export function tempoTap(
       return;
   }
   if (["waiting", "locked"].includes(engine.getClockState())) return;
-  const timestamp = msg?.timestamp ?? performance.now();
+  const timestamp = audio?.timestamp ?? msg?.timestamp ?? performance.now();
   const position = playing ? engine.inputSongTick(timestamp) : 0;
   const result = doc.tapTempo(timestamp, position, playing);
   const cfg = doc.tempoInterpreter();
@@ -55,6 +62,7 @@ export function tempoTap(
       .start(true)
       .then(() => {
         if (doc !== host.current() || engine.getState() !== "playing") return;
+        if (audio && audio.actions & 2) engine.recordTrigger(timestamp);
         if (record) engine.recordTempo(bpm, engine.inputSongTick(timestamp));
         // Thru already played the start note on arrival.
         if (msg && !remote)

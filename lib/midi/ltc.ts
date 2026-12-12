@@ -166,6 +166,8 @@ export async function saveStripe(
 
 export interface TapeStatus {
   phase: "off" | "opening" | "listening";
+  trigger?: boolean;
+  threshold?: number;
   device?: string;
   input?: number;
   peak?: number;
@@ -227,7 +229,15 @@ export class TapeInput {
     this.update({ phase: "off", message });
   };
 
-  public async listen(
+  public listeningToTape = () => this.active() && !this.value.trigger;
+
+  public setSensitivity(db: number) {
+    if (!this.value.trigger || !Number.isFinite(db)) return;
+    this.session?.node?.port.postMessage(10 ** (db / 20));
+    this.update({ ...this.value, threshold: db });
+  }
+
+  public listen(
     doc: SonDocument,
     device: string,
     channel: number,
@@ -235,10 +245,42 @@ export class TapeInput {
     onPacket: (reading: LtcReading, timestamp: number) => void,
     release: () => void,
   ) {
+    return this.open(doc, device, channel, current, release, { onPacket });
+  }
+  public triggers(
+    doc: SonDocument,
+    device: string,
+    channel: number,
+    current: () => boolean,
+    threshold: number,
+    onHit: (time: number, action: number) => void,
+  ) {
+    return this.open(doc, device, channel, current, () => {}, {
+      threshold,
+      onHit,
+    });
+  }
+  private async open(
+    doc: SonDocument,
+    device: string,
+    channel: number,
+    current: () => boolean,
+    release: () => void,
+    sourceMode:
+      | { onPacket: (reading: LtcReading, timestamp: number) => void }
+      | { threshold: number; onHit: (time: number, action: number) => void },
+  ) {
+    const trigger = "onHit" in sourceMode;
     if (this.session || !current()) return;
     const s: Session = { doc, release };
     this.session = s;
-    this.update({ phase: "opening", input: channel, device });
+    this.update({
+      phase: "opening",
+      input: channel,
+      device,
+      trigger,
+      threshold: trigger ? sourceMode.threshold : undefined,
+    });
     const valid = () => {
       if (this.session !== s) return false;
       if (current()) return true;
@@ -256,8 +298,11 @@ export class TapeInput {
         throw Error(
           "Use a browser with audio input and AudioWorklet support over HTTPS.",
         );
-      doc.clearLtc();
-      doc.clearMtc();
+      if (trigger) doc.resetAudioTrigger();
+      else {
+        doc.clearLtc();
+        doc.clearMtc();
+      }
       const ctx = (s.ctx = new AudioContext({ latencyHint: "interactive" }));
       if (
         !ctx.audioWorklet ||
@@ -294,14 +339,20 @@ export class TapeInput {
       const node = (s.node = new AudioWorkletNode(ctx, "ltc-edges", {
         numberOfInputs: 1,
         numberOfOutputs: 0,
-        processorOptions: { channel },
+        processorOptions: {
+          channel,
+          trigger: trigger
+            ? 10 ** ((this.value.threshold ?? -18) / 20)
+            : undefined,
+        },
       }));
       node.onprocessorerror = () =>
-        fail("Audio input stopped. Reconnect the timecode input.");
+        fail("Audio input stopped. Reconnect the device.");
       let seen = -Infinity,
         last = -Infinity,
         peak = 0;
       let latest: LtcReading | undefined;
+      let hits = 0;
       node.port.onmessage = ({ data }: MessageEvent<Edges>) => {
         if (!valid()) return;
         const now = performance.now();
@@ -311,23 +362,40 @@ export class TapeInput {
         const present = Math.round(ctx.currentTime * sr);
         peak = Math.max(peak, data.peak);
         try {
-          for (const packet of doc.readLtcEdges(data.edges, sr)) {
-            const lag = (present - packet.edge) >>> 0;
-            // A queued worklet message must never restart a parked transport.
-            if (lag > sr * 0.18 && lag < 0xffffffff - sr * 0.01) continue;
-            seen = now;
-            latest = packet;
-            onPacket(packet, now - (lag > sr ? 0 : (lag * 1000) / sr));
-          }
+          const timestamp = (edge: number) => {
+            const lag = (present - edge) >>> 0;
+            // Discard stale worklet messages after a suspended tab.
+            if (lag > sr * 0.18 && lag < 0xffffffff - sr * 0.01) return;
+            return now - (lag > sr ? 0 : (lag * 1000) / sr);
+          };
+          if (trigger) {
+            for (const edge of data.edges) {
+              const time = timestamp(edge);
+              if (time == null) continue;
+              const action = doc.audioTrigger(time);
+              if (!action) continue;
+              hits++;
+              sourceMode.onHit(time, action);
+            }
+          } else
+            for (const packet of doc.readLtcEdges(data.edges, sr)) {
+              const time = timestamp(packet.edge);
+              if (time == null) continue;
+              seen = now;
+              latest = packet;
+              sourceMode.onPacket(packet, time);
+            }
           if (now - last >= 100) {
             last = now;
             const hit = now - seen < 180 ? latest : undefined;
             this.update({
               ...this.value,
               peak,
-              position: hit
-                ? doc.formatTimecode(hit.fpsCode, hit.frame * 80)
-                : undefined,
+              position: trigger
+                ? hits + " hit" + (hits === 1 ? "" : "s")
+                : hit
+                  ? doc.formatTimecode(hit.fpsCode, hit.frame * 80)
+                  : undefined,
               speed: hit ? hit.speed * hit.direction : undefined,
               message:
                 hit?.issue === "range" ? "Outside this reference" : undefined,
@@ -335,11 +403,12 @@ export class TapeInput {
             peak = 0;
           }
         } catch {
-          fail("Timecode input interrupted.");
+          fail("Audio input interrupted.");
         }
       };
       source.connect(node);
       this.update({
+        ...this.value,
         phase: "listening",
         input: channel,
         device: s.stream.getAudioTracks()[0]?.label || "System input",

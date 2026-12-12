@@ -136,7 +136,7 @@ interface TransportBarProps {
   onOpenCopyTools?: (
     tab?: "track" | "segment" | "pattern" | "arrange" | "arr2pat",
   ) => void;
-  onOpenTempoSync?: (tab?: "ref" | "transform" | "tap" | "tape") => void;
+  onOpenTempoSync?: (tab?: "ref" | "transform" | "tap" | "tape" | "touch") => void;
   tapeActive?: boolean;
   onOpenRmgHyper?: (tab?: "rmg" | "hyper" | "loadSetup") => void;
   onOpenSysexEditor?: () => void;
@@ -600,6 +600,11 @@ export function TransportBar({
                 : "   Sync: External MIDI Clock",
             onClick: () => onToggleSyncMode?.(true),
             disabled: !hasSong || !onToggleSyncMode,
+          },
+          {
+            label: "Human Touch…",
+            onClick: () => onOpenTempoSync?.("touch"),
+            disabled: !hasSong || !onOpenTempoSync,
           },
           {
             label: tapeActive ? "✓ Tape sync & LTC…" : "Tape sync & LTC…",

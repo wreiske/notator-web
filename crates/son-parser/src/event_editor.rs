@@ -57,7 +57,7 @@ pub(crate) fn command_value(ev: &Event) -> Option<i32> {
     match ev.data1() {
         1 if ev.ext.len() <= 1 => Some(decode_tempo_event(ev)?.tempo_10000 as i32),
         2 if ev.ext.is_empty() => Some(i32::from(decode_relative_tempo_event(ev)?.bpm_offset)),
-        3..=12 | 50 | 101 if ev.ext.is_empty() => Some(ev.data2().into()),
+        3..=12 | 21..=25 | 50 | 101 if ev.ext.is_empty() => Some(ev.data2().into()),
         100 if ev.ext.is_empty() => Some(i32::from(ev.data2() | ((ev.channel() & 8) << 4))),
         _ => None,
     }
@@ -182,7 +182,9 @@ fn set_command(ev: &mut Event, value: i32) -> EditResult<()> {
         3 | 4 if (1..=16).contains(&value) => value,
         5..=12 | 50 if (0..=127).contains(&value) => value,
         100 if matches!(value, 0xf8 | 0xfa | 0xfb | 0xfc) => value,
-        101 if matches!(value, 0 | 1) => value,
+        21..=23 if (0..=7).contains(&value) => value,
+        24 if (0..=63).contains(&value) => value,
+        25 | 101 if matches!(value, 0 | 1) => value,
         _ => return Err(INVALID),
     } as u8;
     if !ev.ext.is_empty() {

@@ -87,6 +87,7 @@ export function recordingBackend(host: Host): RecordingBackend {
       }
       return { slot };
     },
+    trigger: tick=>current()?.recordTrigger(tick) ?? false,
     tempo: (tick, bpm) => current()?.recordTempo(tick, bpm) ?? false,
     mute: (tick, slot, muted) => current()?.recordMute(tick, slot, muted) ?? false,
     ingestMidi: (viewTick, bytes, port = 0) =>

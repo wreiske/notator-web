@@ -12,6 +12,7 @@ import {
 } from "react";
 import { PlaybackDisplay, followPlayback } from "@/components/transport/PlaybackDisplay";
 import { TapeBar } from "@/components/dialogs/TapeSync";
+import type {TouchRoute} from "@/lib/midi/human-touch";
 import { TapeInput } from "@/lib/midi/ltc";
 import { triggerDownload } from "@/lib/notator/download";
 import { useSearchParams } from "next/navigation";
@@ -191,7 +192,8 @@ function PlayerContent() {
   // The open .SON file. `song` is a view of it, rebuilt after every edit.
   const docRef = useRef<SonDocument | null>(null);
   const [tape] = useState(()=>new TapeInput());
-  const tapeActive = useSyncExternalStore(tape.subscribe,tape.active,tape.active);
+  const tapeActive = useSyncExternalStore(tape.subscribe,tape.listeningToTape,tape.listeningToTape);
+  const [touchRoute,setTouchRoute] = useState<TouchRoute|null>(null);
   const [dirty, setDirty] = useState(false);
   const [song, setSong] = useState<SongData | null>(null);
   const [songName, setSongName] = useState("");
@@ -397,8 +399,13 @@ function PlayerContent() {
   },[tape]);
 
   useEffect(()=>{
-    if (tape.active() && (editor || stepInputActive || syncMode!=="mtc" ||
-        !tape.owns(docRef.current) || !docRef.current?.hasTimecode())) tape.stop();
+    if (!tape.active()) return;
+    const doc=docRef.current;
+    const cfg=doc?.tempoInterpreter();
+    const allowed=tape.listeningToTape()
+      ? syncMode==="mtc" && doc?.hasTimecode()
+      : cfg?.audioTriggerAlways || (syncMode==="tap" && cfg?.ctrlFlag);
+    if (editor || stepInputActive || !tape.owns(doc) || !allowed) tape.stop();
   },[editor,stepInputActive,syncMode,tape,song]);
 
   const startTape = useCallback((device:string,channel:number)=>{
@@ -476,6 +483,7 @@ function PlayerContent() {
     engine.setCallbacks({
       onError: setError,
       onDeviceNotice: showNotice,
+      onTouchRoute: setTouchRoute,
       onStateChange: (state: PlaybackState) => {
         setPlaybackState(state);
         if (state !== "playing") {
@@ -1070,7 +1078,8 @@ function PlayerContent() {
     engineRef.current?.setTempo(clamped);
   }, [captureEdit]);
 
-  const handleTempoTap = useCallback((message?: MidiInputMessage, remote = false) => {
+  const handleTempoTap = useCallback((message?: MidiInputMessage, remote = false,
+    audio?: {timestamp:number;actions:number}) => {
     const doc = docRef.current;
     const engine = engineRef.current;
     if (!doc || !engine) return;
@@ -1078,15 +1087,24 @@ function PlayerContent() {
       current: () => docRef.current,
       tempo(bpm, save) {
         setTempo(bpm);
-        if (save && !message) {
+        if (save && !message && !audio) {
           doc.setTempo(bpm);
           captureEdit();
         }
       },
       started: () => cloudRef.current?.transport("play"),
       error: setError,
-    }, message, remote);
+    }, message, remote,audio);
   }, [captureEdit]);
+
+  const startTriggers=useCallback((device:string,channel:number,db:number)=>{
+    const doc=docRef.current;
+    const engine=engineRef.current;
+    if (!engine || !doc || editor || stepInputActive) return;
+    void tape.triggers(doc,device,channel,
+      ()=>docRef.current===doc && engineRef.current===engine,
+      db,(timestamp,actions)=>handleTempoTap(undefined,false,{timestamp,actions}));
+  },[tape,handleTempoTap,editor,stepInputActive]);
 
   const handleToggleArrangeMode = useCallback(() => {
     const next = !arrangeMode;
@@ -1584,7 +1602,7 @@ function PlayerContent() {
           (status === 0xf1 || (status === 0xf0 && msg.data.length === 10 &&
             msg.data[1] === 0x7f && msg.data[3] === 1 && msg.data[4] === 1))) {
         // Keep sync packets off both Thru paths and the recorded performance.
-        if (!editor && !stepInputActiveRef.current && !tape.active()) {
+        if (!editor && !stepInputActiveRef.current && !tape.listeningToTape()) {
           const reading = docRef.current?.readMtc(msg.data, msg.timestamp);
           if (reading) void engine.onTimecode(reading, msg.timestamp);
         }
@@ -3179,7 +3197,7 @@ function PlayerContent() {
         </div>
       )}
 
-      <TapeBar input={tape} onOpen={()=>setTempoSyncDialog("tape")}/>
+      <TapeBar input={tape} onOpen={()=>setTempoSyncDialog(tape.listeningToTape()?"tape":"touch")}/>
 
       {/* Mobile / Tablet panel tabs (< lg) using shared accessible SegmentedControl */}
       <div className="lg:hidden">
@@ -4034,6 +4052,12 @@ function PlayerContent() {
           initialTab={tempoSyncDialog}
           tape={tape}
           onTape={startTape}
+          touch={{
+            ports:Array.from({length:6},(_,port)=>getMidiManager().getMidiOutputForPort(port)),
+            output:touchRoute,
+            connect:route=>engineRef.current?.setTouchRoute(route) ?? false,
+            listen:startTriggers,
+          }}
           onDocumentMutated={() => refreshFromDocument(activePatternIndex)}
           onTap={() => handleTempoTap()}
           onSeek={handleSeekSong}

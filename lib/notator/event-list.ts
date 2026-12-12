@@ -1,3 +1,4 @@
+import {touchLabel} from "@/lib/midi/human-touch";
 import type {
   EventInfo,
   InsertRecord,
@@ -81,6 +82,7 @@ export function eventLabel(e: EventInfo, drumNames?: string[]) {
   if (e.status === 11) return ccNames[e.data1] ?? "";
   if (e.status === 14) return "Pitch bend";
   if (e.commandValue != null) {
+    if (e.data1>=21 && e.data1<=25) return touchLabel(e.data1,e.commandValue);
     if (e.data1 === 100)
       return (
         realtime.find((v) => v.value === e.commandValue)?.name ?? "MIDI byte"
@@ -215,6 +217,11 @@ export function insertChoices(scale: number, barTicks: number): InsertChoice[] {
   command("MIDI transport", 100, 0xfa);
   command("Switch MIDI Clock", 101, 1);
   command("Song select", 50, 0);
+  command("Touch · click",21,1);
+  command("Touch · raise",22,1);
+  command("Touch · lower",23,1);
+  command("Touch · strobe",24,0);
+  command("Touch · auto sync",25,1);
   for (let i = 0; i < 8; i++)
     command(`RMG ${i < 4 ? "fader" : "knob"} ${(i % 4) + 1}`, 5 + i, 100);
   function mark(

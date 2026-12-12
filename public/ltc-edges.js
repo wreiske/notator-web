@@ -4,6 +4,14 @@ class LtcEdges extends AudioWorkletProcessor {
   constructor({ processorOptions }) {
     super();
     this.input = processorOptions.channel;
+    this.trigger = processorOptions.trigger;
+    this.quiet = 0;
+    this.rearm = Math.ceil(sampleRate * 0.004);
+    if (this.trigger)
+      this.port.onmessage = ({ data }) => {
+        if (Number.isFinite(data))
+          this.trigger = Math.max(0.001, Math.min(1, data));
+      };
     this.edges = new Uint32Array(Math.ceil(sampleRate / 100) + 512);
     this.next = 0;
     this.at = 0;
@@ -21,11 +29,22 @@ class LtcEdges extends AudioWorkletProcessor {
         const sample = data[i] - this.dc;
         this.dc += sample * this.coeff;
         this.peak = Math.max(this.peak, Math.abs(sample));
-        if (this.high ? sample < -this.threshold : sample > this.threshold) {
+        if (this.trigger) {
+          // One event per transient, even with many loud zero crossings.
+          // The Atari timer applies its own retrigger holdoff to these hits.
+          if (Math.abs(sample) < this.trigger * 0.5) {
+            if (++this.quiet >= this.rearm) this.high = false;
+          } else this.quiet = 0;
+          if (this.high || Math.abs(sample) < this.trigger) continue;
+          this.high = true;
+        } else if (
+          this.high ? sample < -this.threshold : sample > this.threshold
+        ) {
           this.high = !this.high;
-          this.edges[this.next++] = currentFrame + i;
-          if (this.next === this.edges.length) this.send(channels.length);
-        }
+        } else continue;
+
+        this.edges[this.next++] = currentFrame + i;
+        if (this.next === this.edges.length) this.send(channels.length);
       }
     }
     if (currentFrame >= this.at) this.send(channels.length);

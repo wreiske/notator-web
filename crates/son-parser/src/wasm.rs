@@ -147,6 +147,7 @@ pub struct SonDocument {
     tap_state: Option<tempo::TempoInterpreterState>,
     mtc: timecode::Reader,
     ltc: ltc::Reader,
+    triggers: tempo::AudioTriggers,
 }
 
 #[wasm_bindgen(js_name = formatTimecode)]
@@ -240,6 +241,7 @@ impl SonDocument {
             tap_state: None,
             mtc: timecode::Reader::default(),
             ltc: ltc::Reader::default(),
+            triggers: tempo::AudioTriggers::default(),
         })
     }
 
@@ -256,6 +258,7 @@ impl SonDocument {
             tap_state: None,
             mtc: timecode::Reader::default(),
             ltc: ltc::Reader::default(),
+            triggers: tempo::AudioTriggers::default(),
         }
     }
 
@@ -1785,6 +1788,13 @@ impl SonDocument {
         })
     }
 
+    #[wasm_bindgen(js_name = recordTrigger)]
+    pub fn record_trigger(&mut self, view_tick: f64) -> bool {
+        let at = self.raw_time(view_tick);
+        let Some(cfg) = tempo::read_tempo_interpreter(&self.image) else {return false};
+        self.rec_session.as_mut().is_some_and(|s| s.capture_trigger(at, &cfg))
+    }
+
     #[wasm_bindgen(js_name = recordMute)]
     pub fn record_mute(&mut self, view_tick: f64, target_slot: u16, muted: bool) -> bool {
         let tick = self.raw_time(view_tick);
@@ -2281,9 +2291,22 @@ impl SonDocument {
         to_js(&res)
     }
 
+    #[wasm_bindgen(js_name = resetAudioTrigger)]
+    pub fn reset_audio_trigger(&mut self) { self.triggers = tempo::AudioTriggers::default(); }
+
+    #[wasm_bindgen(js_name = audioTrigger)]
+    pub fn audio_trigger(&mut self, ms: f64) -> u8 {
+        if !ms.is_finite() || ms < 0. { return 0; }
+        let Some(cfg)=tempo::read_tempo_interpreter(&self.image) else {return 0};
+        self.triggers.accept(&cfg,
+            options::SongFlags::from_image(&self.image).display_sync_mode == 255,
+            (ms / 5.).round() as u64 as u32)
+    }
+
     /// Reset Tap Tempo runtime state.
     #[wasm_bindgen(js_name = tapTempoReset)]
     pub fn tap_tempo_reset(&mut self) {
+        self.reset_audio_trigger();
         self.tap_state = None;
     }
 

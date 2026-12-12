@@ -1,5 +1,6 @@
 "use client";
 
+import { maskLabel } from "@/lib/midi/human-touch";
 import { useState } from "react";
 import type {
   EventEdit,
@@ -41,7 +42,17 @@ function CommandValue({
   label: string;
   commit: (v: number) => void;
 }) {
-  if (subtype === 100 || subtype === 101) {
+  if (subtype>=21 && subtype<=24) {
+    return <span className="inline-flex items-center gap-1">
+      {(subtype===24?[3,0]:[0]).map(shift=><select className={selectClass}
+        key={shift} aria-label={label+" outputs"+(subtype===24?(shift?" first":" second"):"")}
+        value={(value>>shift)&7}
+        onChange={e=>commit(((value & ~(7<<shift)) | (Number(e.target.value)<<shift)) & (subtype===24?63:7))}>
+        {Array.from({length:8},(_,i)=><option key={i} value={i}>{maskLabel(i)}</option>)}
+      </select>)}
+    </span>;
+  }
+  if (subtype === 100 || subtype === 101 || subtype===25) {
     const options =
       subtype === 100
         ? realtime

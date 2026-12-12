@@ -842,6 +842,22 @@ impl RecordSession {
         }
     }
 
+    /// N:18cda inserts a pair directly in the input buffer, bypassing
+    /// MIDI input filters, Thru, layer channels and the track transpose.
+    pub fn capture_trigger(&mut self, tick: u32, cfg: &crate::tempo::TempoInterpreterConfig) -> bool {
+        if !self.punch_active || !cfg.audio_trigger_always || self.mode == RecordMode::TempoTrack
+            || tick > MAX_EVENT_TICK - 8
+        {
+            return false;
+        }
+        for (at, velocity) in [(tick, cfg.midi_max_note), (tick + 8, 0)] {
+            self.slot1_events.push(Event::new(
+                9, cfg.midi_min_note, at, velocity, cfg.midi_trigger_channel, 0,
+            ));
+        }
+        true
+    }
+
     /// Screen recording (Notator SL manual 1.2.1, N:184ec..18574).
     /// Tempo-only changes have a 0xC0 extension, no SMPTE anchor.
     pub fn capture_tempo(&mut self, tick: u32, bpm_10000: u32) -> bool {

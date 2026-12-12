@@ -93,6 +93,39 @@ def tap_inputs(log, target):
     target.write_text(json.dumps(taps) + '\n')
 
 
+# Trace the software calls before the Unitor presence check. Both click
+# and clock enter 10fc4 after shifting the line mask. 11006 sees the
+# combined release and explicit P_USER 23 gates in the same layout.
+TOUCH = {0x10fc4: 'pulse', 0x10fd2: 'raise', 0x11006: 'lower',
+         0x1100e: 'strobe', 0x14182: 'sync'}
+
+
+def touch_trace(init, root):
+    marker = root / 'touch.ini'
+    marker.write_text('m $20146-$2014a\nr\n')
+    for address in TOUCH:
+        runtime = address + 0x5f94
+        init.write(f'b pc = ${runtime:x} && VBL > {START_FRAME} :trace :file {marker} :noinit\n')
+
+
+def touch_writes(log, target):
+    actions = []
+    addr = tick = None
+    for line in log.read_text(errors='replace').splitlines():
+        if m := re.search(r'pc = \$(\w+) && VBL > 2600 :trace', line):
+            addr = int(m[1], 16) - 0x5f94
+        elif line.startswith('00020146:'):
+            tick = int(''.join(line.split()[1:5]), 16) - 7680
+        elif line.startswith('  D0 ') and addr in TOUCH and tick is not None:
+            op = TOUCH[addr]
+            value = int(line.split()[5], 16) & 255
+            if op in ('pulse', 'lower'):
+                value >>= 5
+            actions.append([tick, op, value])
+            addr = tick = None
+    target.write_text(json.dumps(actions) + '\n')
+
+
 def instrument(hatari, work, options):
     """Use the adapter's isolated boot, with a private control socket and MIDI file."""
     with tempfile.TemporaryDirectory(dir='/tmp') as tmp:
@@ -114,6 +147,9 @@ def instrument(hatari, work, options):
         boot = Path(options[options.index('--parse')+1])
         with boot.open('a') as init:
             taps = bool(os.getenv('ORACLE_TAPS'))
+            touch = bool(os.getenv('ORACLE_TOUCH'))
+            if touch:
+                touch_trace(init, root)
             if taps:
                 tap_trace(init, root)
             for frame, _ in signals:
@@ -128,7 +164,7 @@ def instrument(hatari, work, options):
             server.settimeout(10)
             log = root / 'debug'
             with log.open('wb') as debug:
-                process = subprocess.Popen(cmd, stderr=debug if taps else None)
+                process = subprocess.Popen(cmd, stderr=debug if taps or touch else None)
             try:
                 conn, _ = server.accept()
                 with conn:
@@ -150,6 +186,8 @@ def instrument(hatari, work, options):
                     process.kill()
                     process.wait()
         (work / 'start.png').write_bytes((root / f'{START_FRAME}.png').read_bytes())
+        if touch:
+            touch_writes(log, work / 'touch.json')
         if taps:
             tap_inputs(log, work / 'taps.json')
         if stream:
@@ -170,7 +208,12 @@ def main():
     parser.add_argument('--preview', action='store_true', help='Capture Page Preview from the score editor')
     parser.add_argument('--input', type=Path, help='Send a raw MIDI stream to the emulated ST instead of pressing Start')
     parser.add_argument('--taps', action='store_true', help='Capture ST timer values at the tap interpreter')
+    parser.add_argument('--touch', action='store_true', help='Capture virtual Human Touch writes')
     args = parser.parse_args()
+    if args.touch:
+        os.environ['ORACLE_TOUCH'] = '1'
+    else:
+        os.environ.pop('ORACLE_TOUCH', None)
     if args.taps:
         os.environ['ORACLE_TAPS'] = '1'
     else:

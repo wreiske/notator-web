@@ -33,6 +33,7 @@ impl TempoChange {
 #[cfg_attr(feature = "wasm", derive(Serialize))]
 #[cfg_attr(feature = "wasm", serde(rename_all = "camelCase"))]
 pub struct SongData {
+    pub human_touch_sync: bool,
     /// Indexed once with the rest of the playback view.
     #[cfg_attr(feature = "wasm", serde(skip))]
     pub reference: Option<crate::timecode::Reference>,
@@ -305,6 +306,7 @@ impl Track {
 #[cfg_attr(feature = "wasm", derive(Serialize))]
 #[cfg_attr(feature = "wasm", serde(tag = "kind", rename_all = "camelCase"))]
 pub enum HardwareMessage {
+    Touch { write: crate::tempo::TouchWrite },
     Rmg { bytes: Vec<u8> },
     Mixer { event: crate::rmg::MidiMixerEvent },
     Handshake { handshake: crate::sysex::SysExHandshake },

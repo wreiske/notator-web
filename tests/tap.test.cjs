@@ -180,3 +180,94 @@ test("screen mute recording is restricted to the target track bank", async (t) =
     ],
   );
 });
+
+for (const scale of [1, 2])
+  for (const mode of ["notes", "tempo", "both"]) {
+    test("Human Touch · " + mode + " · " + scale, async (t) => {
+      const { engine, doc, to } = await player(t, scale, {
+        active: false,
+        sync: mode === "notes" ? 0 : 255,
+        pre: 2,
+      });
+      const tcfg = {
+        ...doc.tempoInterpreter(),
+        ctrlFlag: true,
+        active: false,
+        audioTriggerAlways: mode !== "tempo",
+        midiTriggerChannel: 4,
+        midiNote: 38,
+        midiVelocity: 106,
+        debounceTicks: 12,
+      };
+      assert.equal(doc.setTempoInterpreter(tcfg), true);
+      assert.deepEqual(doc.tempoInterpreter(), tcfg);
+      const host = {
+        current: () => doc,
+        tempo() {},
+        started() {},
+        error: assert.fail,
+      };
+      const action = mode === "notes" ? 2 : mode === "tempo" ? 1 : 3;
+      const hit = async (ms, expected = action) => {
+        to(ms + 8);
+        const actions = doc.audioTrigger(ms);
+        assert.equal(actions, expected);
+        const result = tempoTap(doc, engine, host, undefined, false, {
+          timestamp: ms,
+          actions,
+        });
+        await result?.launch;
+      };
+      assert.equal(doc.audioTrigger(300), action);
+      assert.equal(doc.audioTrigger(345), 0);
+      assert.equal(doc.audioTrigger(400), 0);
+      assert.equal(doc.audioTrigger(460), action);
+      doc.resetAudioTrigger();
+      engine.setRecordMode("fresh");
+      engine.setRecordArmed(true);
+      if (mode === "notes") {
+        await engine.start();
+      } else {
+        await hit(0);
+        await hit(500);
+        assert.equal(engine.getState(), "stopped");
+        await hit(1000);
+      }
+      assert.equal(engine.isRecordingActive(), true);
+      const start = mode === "notes" ? 0 : 1000;
+      await hit(start + 500);
+      await hit(start + 535, 0);
+      await hit(start + 1005);
+      to(start + 1200);
+      engine.stop();
+      const d = await openSonDocument(doc.toBytes());
+      t.after(() => d.close());
+      const events = d.eventSnapshot(1, 0).events;
+      const notes = events.filter((e) => e.status === 9);
+      const tempos = events.filter((e) => e.status === 7 && e.data1 === 1);
+      assert.equal(
+        notes.length,
+        mode === "notes" ? 4 : mode === "tempo" ? 0 : 6,
+      );
+      for (let i = 0; i < notes.length; i += 2) {
+        const a = notes[i],
+          b = notes[i + 1];
+        assert.deepEqual(
+          [
+            a.data1,
+            a.data2,
+            a.channel,
+            b.data1,
+            b.data2,
+            b.channel,
+            b.fileTick - a.fileTick,
+          ],
+          [38, 106, 4, 38, 0, 4, 8],
+        );
+      }
+      assert.equal(tempos.length, mode === "notes" ? 0 : 3);
+      if (mode === "both") assert.equal(notes[0].fileTick, 0);
+      assert.equal(d.undoTrack(), 32);
+      assert.equal(d.eventSnapshot(1, 0).events.length, 8);
+    });
+  }

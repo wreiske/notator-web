@@ -13,10 +13,11 @@ import { NativeDialog } from "@/components/ui/NativeDialog";
 import { ReferenceGrid, TimecodeInput } from "./SyncReference";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
 
+import { HumanTouch, type TouchControls } from "./HumanTouch";
 import { TapeSync } from "./TapeSync";
 import type { TapeInput } from "@/lib/midi/ltc";
 
-export type TempoSyncTab = "ref" | "transform" | "tap" | "tape";
+export type TempoSyncTab = "ref" | "transform" | "tap" | "tape" | "touch";
 
 interface TempoSyncDialogProps {
   open: boolean;
@@ -31,6 +32,7 @@ interface TempoSyncDialogProps {
   isPlaying: boolean;
   initialTab?: TempoSyncTab;
   tape: TapeInput;
+  touch: TouchControls;
   onTape: (device:string,channel:number)=>void;
   onDocumentMutated: () => void;
   onTap: () => TapTempoResult | undefined;
@@ -61,6 +63,7 @@ export function TempoSyncDialog({
   isPlaying,
   initialTab = "ref",
   tape,
+  touch,
   onTape,
   onDocumentMutated,
   onTap,
@@ -106,6 +109,7 @@ export function TempoSyncDialog({
 
   // Tap Tempo / Interpreter state
   const [interp, setInterp] = useState<TempoInterpreterConfig>(() => doc.tapStepConfig(0));
+  const [savedConfig,setSavedConfig]=useState("");
   const [tapSync, setTapSync] = useState(false);
   const [followMtc, setFollowMtc] = useState(false);
   const [indexed, setIndexed] = useState(false);
@@ -126,6 +130,7 @@ export function TempoSyncDialog({
     }
     const stored = doc.tempoInterpreter();
     const mode = doc.songFlags().displaySyncMode;
+    setSavedConfig(JSON.stringify([stored,mode===255]));
     setTapSync(mode === 255);
     setFollowMtc(mode === 2);
     setIndexed(doc.hasTimecode());
@@ -140,6 +145,23 @@ export function TempoSyncDialog({
     refreshFromDoc();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, initialTab, doc]);
+
+  const saveTap = () => {
+    try {
+      if (!doc.setTempoInterpreter(interp)) return setStatus("No interpreter storage in this song.");
+      const flags = doc.songFlags();
+      if (tapSync !== (flags.displaySyncMode === 255))
+        doc.setSongFlags({...flags,displaySyncMode:tapSync ? 255 : 0});
+      refreshFromDoc();
+      onDocumentMutated();
+      setTapCount(0);
+      setPreTapsRemaining(0);
+      setLastTapBpm(null);
+      setStatus("Saved the interpreter settings in this song.");
+    } catch (e) {
+      setStatus(e instanceof Error ? e.message : "Could not save interpreter settings.");
+    }
+  };
 
   const setFollow = (enabled:boolean) => {
     if (!enabled) tape.stop();
@@ -320,6 +342,7 @@ export function TempoSyncDialog({
               { value: "transform", label: "Transform", id: "tab-tempo-transform" },
               { value: "tap", label: "Tap Tempo", id: "tab-tempo-tap" },
               { value: "tape", label: "Tape", id: "tab-tempo-tape" },
+              { value: "touch", label: "Human Touch", id: "tab-tempo-touch" },
             ]}
           />
           <input
@@ -330,6 +353,10 @@ export function TempoSyncDialog({
             className="hidden"
           />
         </div>
+
+        {tab === "touch" && <HumanTouch cfg={interp} edit={patch=>setInterp({...interp,...patch})}
+          tap={tapSync} toggleTap={setTapSync} input={tape} controls={touch} playing={isPlaying}
+          canSave={canSaveTap} save={saveTap} stored={JSON.stringify([interp,tapSync])===savedConfig}/>}
 
         {tab === "tape" && <TapeSync input={tape} start={onTape} doc={doc} reference={refData}
           indexed={indexed} following={followMtc} playing={isPlaying} setFollow={setFollow}
@@ -908,48 +935,6 @@ export function TempoSyncDialog({
                     {Array.from({length:16},(_,i)=><option key={i} value={i}>Channel {i+1}</option>)}
                   </select>
                 </label>
-                <label className="flex flex-col gap-0.5 text-[9px] text-notator-text-dim">
-                  Trigger channel
-                  <input
-                    type="number"
-                    min={1}
-                    max={16}
-                    value={interp.midiTriggerChannel+1}
-                    onChange={(e) =>
-                      setInterp({
-                        ...interp,
-                        midiTriggerChannel: Number(e.target.value) - 1,
-                      })
-                    }
-                    className="rounded border border-notator-border bg-notator-bg px-1.5 py-1 text-[10px] tabular-nums"
-                  />
-                </label>
-                <label className="flex flex-col gap-0.5 text-[9px] text-notator-text-dim">
-                  Trigger note
-                  <input
-                    type="number"
-                    min={1}
-                    max={126}
-                    value={interp.midiNote}
-                    onChange={(e) =>
-                      setInterp({ ...interp, midiNote: Number(e.target.value) })
-                    }
-                    className="rounded border border-notator-border bg-notator-bg px-1.5 py-1 text-[10px] tabular-nums"
-                  />
-                </label>
-                <label className="flex flex-col gap-0.5 text-[9px] text-notator-text-dim">
-                  Trigger velocity
-                  <input
-                    type="number"
-                    min={1}
-                    max={127}
-                    value={interp.midiVelocity}
-                    onChange={(e) =>
-                      setInterp({ ...interp, midiVelocity: Number(e.target.value) })
-                    }
-                    className="rounded border border-notator-border bg-notator-bg px-1.5 py-1 text-[10px] tabular-nums"
-                  />
-                </label>
               </div>
               <div className="flex flex-wrap gap-3 text-[10px]">
                 {(
@@ -981,20 +966,7 @@ export function TempoSyncDialog({
                   const fields = e.currentTarget.parentElement?.querySelectorAll<HTMLInputElement>("input[type=number]");
                   if (fields && Array.from(fields).some(field => !field.reportValidity()))
                     return;
-                  try {
-                    if (!doc.setTempoInterpreter(interp)) return setStatus("No interpreter storage in this song.");
-                    const flags = doc.songFlags();
-                    if (tapSync !== (flags.displaySyncMode === 255))
-                      doc.setSongFlags({...flags,displaySyncMode:tapSync ? 255 : 0});
-                    refreshFromDoc();
-                    onDocumentMutated();
-                    setTapCount(0);
-                    setPreTapsRemaining(0);
-                    setLastTapBpm(null);
-                    setStatus("Saved the interpreter settings in this song.");
-                  } catch (e) {
-                    setStatus(e instanceof Error ? e.message : "Could not save interpreter settings.");
-                  }
+                  saveTap();
                 }}
                 className="notator-btn rounded border-notator-cyan/60 bg-notator-cyan/15 px-3 py-1 text-[10px] text-notator-cyan"
               >

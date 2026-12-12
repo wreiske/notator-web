@@ -36,6 +36,7 @@ import { TempoClock } from "./tempo-clock";
 import {
   MidiPulseClock, PULSE_TICKS, type ClockState, type ExternalRun, type PulseWindow, type TimecodeRun,
 } from "./midi-clock";
+import { TouchOutputs, type TouchRoute } from "@/lib/midi/human-touch";
 import { SynthFallback, synthLane } from "@/lib/midi/synth-fallback";
 import { universalVolume, type RoutedProfile } from "@/lib/midi/device-profile";
 import {
@@ -55,6 +56,7 @@ export type PlaybackState = "stopped" | "playing" | "paused";
 export interface PlaybackCallbacks {
   onError?: (message: string) => void;
   onDeviceNotice?: (message: string) => void;
+  onTouchRoute?: (route:TouchRoute | null)=>void;
   onStateChange?: (state: PlaybackState) => void;
   /**
    * Fires during playback and seeks.
@@ -128,6 +130,7 @@ export interface RecordingBackend {
     patternIndex: number,
     window: RecordingWindow,
   ) => boolean | void | { slot: number };
+  trigger?: (viewTick:number)=>boolean;
   tempo?: (viewTick: number, bpm: number) => boolean;
   mute?: (viewTick: number, slot: number, muted: boolean) => boolean;
   ingestMidi: (viewTick: number, bytes: number[], inputPort?: number) => ThruOutput[] | void;
@@ -213,6 +216,22 @@ export class PlaybackEngine {
   // Shared songs can contain device-memory writes. Parsing for display and
   // mapping is independent of whether the file may send SysEx to hardware.
   private allowSongSysEx = true;
+  private touch?: TouchOutputs;
+  private touchEnabled?:boolean;
+
+  setTouchRoute(route:TouchRoute | null):boolean {
+    const out=route && this.resolveOutput(route.port);
+    if (route && (!this.allowSongSysEx || !out || out.id!==route.id ||
+        !Number.isInteger(route.channel) || route.channel<0 || route.channel>15 ||
+        !Number.isInteger(route.firstNote) || route.firstNote<0 || route.firstNote>125 ||
+        !Number.isInteger(route.port) || route.port<0 || route.port>5)) return false;
+    if(this.state==="playing") this.pause();
+    this.touch?.stop();
+    this.touch=route && out ? new TouchOutputs(route,out):undefined;
+    this.touchEnabled=undefined;
+    this.callbacks.onTouchRoute?.(route);
+    return true;
+  }
   private devices = new MidiPerformance((text) =>
     (this.callbacks.onDeviceNotice ?? this.callbacks.onError)?.(text)
   );
@@ -237,6 +256,7 @@ export class PlaybackEngine {
 
   setAllowSongSysEx(allowed: boolean) {
     if (!allowed) this.devices.cancelTransfers();
+    if (!allowed && this.touch) this.setTouchRoute(null);
     this.allowSongSysEx = allowed;
   }
 
@@ -424,6 +444,12 @@ export class PlaybackEngine {
     if (reroute) {
       this.stopScheduler();
       this.silenceAll();
+    }
+    if (this.touch && ports[this.touch.route.port]?.id !== this.touch.route.id) {
+      this.touch.stop();
+      this.touch=undefined;
+      this.callbacks.onTouchRoute?.(null);
+      this.callbacks.onDeviceNotice?.("Human Touch output disconnected.");
     }
     this.midiOutput = output;
     this.portOutputResolver = resolve ? (p) => ports[p] ?? null : null;
@@ -947,6 +973,9 @@ export class PlaybackEngine {
     const wasPlaying = this.state === "playing";
     this.stopScheduler();
     this.silenceAll();
+    if(this.touch) this.callbacks.onTouchRoute?.(null);
+    this.touch=undefined;
+    this.touchEnabled=undefined;
     if (wasPlaying && this.midiClockEnabled && this.midiClockTransport) {
       this.midiClockTransport.sendRealtime(0xfc); // MIDI Stop
     }
@@ -1435,6 +1464,19 @@ export class PlaybackEngine {
     return Math.max(take.songStart, take.auto ? Math.min(this.rightLocator, tick) : tick) + take.offset;
   }
 
+  recordTrigger(timestampMs:number):boolean {
+    if (!this.recordingNow && this.isRecordingActive()) this.syncRecordingState();
+    const take=this.take;
+    if (!take || !this.backendSessionOpen || !this.recordingNow || take.mode==="tempo" ||
+        !this.recordingBackend?.trigger || this.editorLength!==null) return false;
+    const tick=this.takeTick(timestampMs);
+    if (take.auto && tick-take.offset>=this.rightLocator) return false;
+    if (!this.recordingBackend.trigger(tick)) return false;
+    take.changed=true;
+    this.publishLayers();
+    return true;
+  }
+
   recordTempo(bpm: number, songTick = this.inputSongTick()): boolean {
     const take = this.take;
     if (!take || !this.backendSessionOpen || !this.recordingBackend?.tempo ||
@@ -1783,6 +1825,7 @@ export class PlaybackEngine {
 
     this.state = "stopped";
     this.clockSwitches = [];
+    this.touchEnabled=undefined;
     const startTarget =
       this.cycleEnabled && this.rightLocator > this.leftLocator
         ? this.classicTiming?.start ?? this.leftLocator
@@ -2133,6 +2176,8 @@ export class PlaybackEngine {
     this.stopScheduler();
     this.prepareHardware();
     this.reportClock();
+    if (this.editorLength===null)
+      this.touch?.start(this.touchEnabled ?? !!this.song?.humanTouchSync, performance.now());
     const span = this.makeSpan(
       this.isUsingArrangement() ? this.currentArrangementIndex : -1,
       from, this.now(), this.scheduledTracks, "start",
@@ -2637,11 +2682,12 @@ export class PlaybackEngine {
     // The ST sends a due F8 before processing events at that tick,
     // including the pulse at an explicit terminal P_PATT 0.
     const clocksThrough = (limit: number) => {
-      if (!this.midiClockTransport || this.syncMode === "midiClock") return;
+      if (!this.touch && (!this.midiClockTransport || this.syncMode === "midiClock")) return;
       for (; pulse <= Math.min(limit, lastPulse); pulse += 8) {
         const when = this.timeAt(span, pulse - span.base);
-        if (when >= now - 0.01 && this.clockAt(when))
-          this.midiClockTransport.sendRealtime(0xf8, this.midiTime(when));
+        if (when < now - 0.01) continue;
+        if (this.editorLength===null) this.touch?.clock(this.midiTime(when));
+        if (this.clockAt(when)) this.midiClockTransport?.sendRealtime(0xf8, this.midiTime(when));
       }
     };
     while (this.clockSwitches.length > 1 && this.clockSwitches[1].time <= now)
@@ -2755,6 +2801,7 @@ export class PlaybackEngine {
       }
     }
     clocksThrough(lastPulse);
+    this.touch?.flush();
   }
 
   private signatureAt(absTick: number): SignatureChange | undefined {
@@ -2872,7 +2919,9 @@ export class PlaybackEngine {
       if (!this.allowSongSysEx) return;
       const message = event.message;
       const time = whenSecs === undefined ? undefined : this.midiTime(whenSecs);
-      if (message.kind === "clockSwitch") {
+      if (message.kind === "touch") {
+        if (this.editorLength===null) this.touch?.write(message.write,time ?? performance.now());
+      } else if (message.kind === "clockSwitch") {
         if (this.syncMode !== "midiClock")
           this.clockSwitches.push({ time: whenSecs ?? this.now(), enabled: message.enabled });
       } else if (message.kind === "midiByte") {
@@ -3007,6 +3056,10 @@ export class PlaybackEngine {
           paniced.add(out.id);
         }
       }
+    }
+    if (this.touch) {
+      this.touchEnabled=this.touch.enabledAt(performance.now(),this.touchEnabled ?? !!this.song?.humanTouchSync);
+      this.touch.stop();
     }
     for (const track of this.scheduledTracks) {
       track.active.clear();

@@ -177,9 +177,63 @@ pub enum HumanTouchKind {
 pub struct HumanTouchEvent {
     pub tick: u32,
     pub kind: HumanTouchKind,
-    /// 7-bit data2: bits `0..=2` select output `0..=7` via `(d2 << 5) & 0xE0` for 21..23;
+    /// Bits `0..=2` are a mask for three independent outputs, shifted by five;
     /// bits `0..=5` form dual 3-bit nibbles for 24.
     pub data2: u8,
+}
+
+/// N:158f4..15960. Every incoming hit updates HZ_200, including
+/// rejected ones. Audio-to-note is independent of Tap Sync and MIDI input.
+#[derive(Default)]
+pub struct AudioTriggers {
+    last: Option<u32>,
+}
+
+impl AudioTriggers {
+    pub fn accept(&mut self, cfg: &TempoInterpreterConfig, tap_sync: bool, hz_200: u32) -> u8 {
+        let note = cfg.audio_trigger_always;
+        let tap = tap_sync && (cfg.ctrl_flag || note) && cfg.tap_step_ticks != 0;
+        if !note && !tap {
+            return 0;
+        }
+        if self.last.replace(hz_200)
+            .is_some_and(|at| hz_200.wrapping_sub(at) < cfg.debounce_ticks)
+        {
+            return 0;
+        }
+        u8::from(tap) | (u8::from(note) << 1)
+    }
+}
+
+/// N:10fbe..11066. Writes to the three output lines share a single
+/// register. Strobe sends the high group, then low group, toggling bit 2.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "wasm", derive(Serialize))]
+#[cfg_attr(feature = "wasm", serde(tag="op",rename_all="camelCase"))]
+pub enum TouchWrite {
+    Pulse { mask: u8 },
+    Raise { mask: u8 },
+    Lower { mask: u8 },
+    Strobe { sequence: [u8;4] },
+    Sync { enabled: bool },
+}
+
+pub fn touch_write(ev: &Event) -> Option<TouchWrite> {
+    if ev.status()!=7 { return None; }
+    let value=ev.data2();
+    let mask=value & 7;
+    Some(match ev.data1() {
+        21 => TouchWrite::Pulse{mask},
+        22 => TouchWrite::Raise{mask},
+        23 => TouchWrite::Lower{mask},
+        24 => {
+            let upper=(value << 2) & 0xe0;
+            let lower=mask<<5;
+            TouchWrite::Strobe{sequence:[upper,upper|4,lower|4,lower]}
+        }
+        25 => TouchWrite::Sync{enabled:value!=0},
+        _ => return None,
+    })
 }
 
 /// Transform operation on `P_USER 1` tempo events (`C:0x33040..0x332de`).
@@ -248,6 +302,9 @@ pub struct TempoInterpreterConfig {
     pub record_tempo: bool,
     /// `+0x19` bit 1 (`N:0x1a03f`).
     pub smooth_no_snap: bool,
+    /// +0x1B, N:1a041. P_USER 25 sets the same run/clock switch.
+    #[cfg_attr(feature = "wasm", serde(default))]
+    pub human_touch_sync: bool,
     /// `+0x1C` low nibble (`0x90 | ch`).
     pub midi_trigger_channel: u8,
     /// N:18d00 generates a synthetic 8-tick Note On with this key
@@ -295,6 +352,7 @@ impl TempoInterpreterConfig {
             debounce_ticks: u32::from_be_bytes([raw[0x14], raw[0x15], raw[0x16], raw[0x17]]).min(199),
             record_tempo: raw[0x19] & 0x01 != 0,
             smooth_no_snap: raw[0x19] & 0x02 != 0,
+            human_touch_sync: raw[0x1B] != 0,
             midi_trigger_channel: raw[0x1C] & 0x0F,
             midi_min_note: raw[0x1D].clamp(1, 126),
             midi_max_note: raw[0x1E].clamp(1, 127),
@@ -324,6 +382,9 @@ impl TempoInterpreterConfig {
         r[0x19] = (r[0x19] & !0x03)
             | (self.record_tempo as u8)
             | ((self.smooth_no_snap as u8) << 1);
+        if old.human_touch_sync != self.human_touch_sync {
+            r[0x1B] = u8::from(self.human_touch_sync);
+        }
         r[0x1C] = 0x90 | (self.midi_trigger_channel & 0x0F);
         r[0x1D] = self.midi_min_note.clamp(1, 126);
         r[0x1E] = self.midi_max_note.clamp(1, 127);

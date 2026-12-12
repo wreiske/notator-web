@@ -55,6 +55,7 @@ export class SonDocument {
      * Read 16-bit Disable Arrange Transpose channel mask for MIDI `port` (`0..=5` = A..F).
      */
     arrangeTransposeDisabledMask(port: number): number;
+    audioTrigger(ms: number): number;
     /**
      * Change the meter at a later bar line, or remove it with numerator 0.
      */
@@ -462,6 +463,7 @@ export class SonDocument {
      */
     recordStartTick(use_count_in: boolean, arrange_mode: boolean, current_view_tick: number): number;
     recordTempo(view_tick: number, bpm: number): boolean;
+    recordTrigger(view_tick: number): boolean;
     /**
      * Read Slot 5 Reference Track (`{ header, events }`), or `null` if unallocated.
      */
@@ -474,6 +476,7 @@ export class SonDocument {
      * Rename a track (8 characters).
      */
     renameTrack(pattern: number, track: number, name: string): void;
+    resetAudioTrigger(): void;
     /**
      * Read RMG configuration (8 banks × 16 templates + 16 snapshots) from Slot 7, or `null`.
      */
@@ -887,6 +890,7 @@ export interface InitOutput {
     readonly sondocument_arrangeCopy: (a: number, b: any) => [number, number, number];
     readonly sondocument_arrangeEntries: (a: number) => [number, number, number];
     readonly sondocument_arrangeTransposeDisabledMask: (a: number, b: number) => number;
+    readonly sondocument_audioTrigger: (a: number, b: number) => number;
     readonly sondocument_changeMeter: (a: number, b: number, c: number, d: number) => number;
     readonly sondocument_clearLtc: (a: number) => void;
     readonly sondocument_clearMtc: (a: number) => void;
@@ -990,9 +994,11 @@ export interface InitOutput {
     readonly sondocument_recordStart: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number];
     readonly sondocument_recordStartTick: (a: number, b: number, c: number, d: number) => number;
     readonly sondocument_recordTempo: (a: number, b: number, c: number) => number;
+    readonly sondocument_recordTrigger: (a: number, b: number) => number;
     readonly sondocument_refTrack: (a: number) => [number, number, number];
     readonly sondocument_renamePattern: (a: number, b: number, c: number, d: number) => number;
     readonly sondocument_renameTrack: (a: number, b: number, c: number, d: number, e: number) => [number, number];
+    readonly sondocument_resetAudioTrigger: (a: number) => void;
     readonly sondocument_rmgConfig: (a: number) => [number, number, number];
     readonly sondocument_rmgEvaluate: (a: number, b: number, c: number, d: number) => [number, number, number];
     readonly sondocument_rmgMidiLearn: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];

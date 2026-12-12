@@ -176,6 +176,7 @@ export interface ArrangementEntry {
 }
 
 export interface SongData {
+  humanTouchSync?: boolean;
   korgM1?: import("../midi/korg-m1").M1Setup;
   /** Tracks of the active pattern */
   tracks: Track[];
@@ -233,6 +234,11 @@ export type TrackEvent =
   | SysExEvent
   | HardwareEvent;
 
+export type TouchWrite =
+  | { op:"pulse" | "raise" | "lower"; mask:number }
+  | { op:"strobe"; sequence:[number,number,number,number] }
+  | { op:"sync"; enabled:boolean };
+
 export interface HardwareEvent {
   type: "hardware";
   tick: number;
@@ -242,6 +248,7 @@ export interface HardwareEvent {
     | { kind: "songSelect"; song: number }
     | { kind: "midiByte"; value: number }
     | { kind: "clockSwitch"; enabled: boolean }
+    | { kind: "touch"; write: TouchWrite }
     | { kind: "handshake"; handshake: SysExHandshake };
 }
 
@@ -851,6 +858,7 @@ export interface TempoInterpreterConfig {
   adjustClickSound: boolean;
   ctrlFlag: boolean;
   audioTriggerAlways: boolean;
+  humanTouchSync: boolean;
   preTapCount: number;
   debounceTicks: number;
   recordTempo: boolean;

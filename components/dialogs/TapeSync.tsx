@@ -16,7 +16,7 @@ const field =
   "min-w-0 rounded border border-notator-border bg-notator-bg px-2 py-1.5 text-xs text-notator-text";
 const standards = ["24 fps", "25 fps", "29.97 drop", "30 fps"];
 
-function Monitor({ status }: { status: TapeStatus }) {
+export function Monitor({ status }: { status: TapeStatus }) {
   const level = Math.max(0, Math.min(1, status.peak || 0));
   const db = Math.round(Math.log10(level) * 20);
   return (
@@ -67,9 +67,9 @@ export function TapeBar({
         type="button"
         onClick={onOpen}
         className="font-semibold text-notator-cyan"
-        title="Tape sync settings"
+        title={status.trigger ? "Human Touch settings" : "Tape sync settings"}
       >
-        ● LTC
+        ● {status.trigger ? "Hits" : "LTC"}
       </button>
       <Monitor status={status} />
       <span className="hidden truncate text-notator-text-dim md:block">
@@ -86,38 +86,8 @@ export function TapeBar({
   );
 }
 
-export function TapeSync({
-  input,
-  doc,
-  reference,
-  indexed,
-  following,
-  playing,
-  setFollow,
-  start,
-  openRef,
-}: {
-  input: TapeInput;
-  doc: SonDocument;
-  reference: RefTrackData | null;
-  indexed: boolean;
-  following: boolean;
-  playing: boolean;
-  setFollow: (value: boolean) => void;
-  start: (device: string, channel: number) => void;
-  openRef: () => void;
-}) {
-  const status = useSyncExternalStore(input.subscribe, input.get, input.get);
-  const [device, setDevice] = useState("");
+export function useAudioDevices(phase: TapeStatus["phase"]) {
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
-  const [channel, setChannel] = useState(0);
-  const [rate, setRate] = useState(48000);
-  const [roll, setRoll] = useState(3);
-  const [result, setResult] = useState("");
-  const [progress, setProgress] = useState<number | null>(null);
-  const job = useRef<AbortController | null>(null);
-  const active = status.phase !== "off";
-  const busy = progress !== null;
   useEffect(() => {
     const media = navigator.mediaDevices;
     if (!media?.enumerateDevices) return;
@@ -143,7 +113,42 @@ export function TapeSync({
       mounted = false;
       media.removeEventListener?.("devicechange", refresh);
     };
-  }, [status.phase]);
+  }, [phase]);
+  return devices;
+}
+
+export function TapeSync({
+  input,
+  doc,
+  reference,
+  indexed,
+  following,
+  playing,
+  setFollow,
+  start,
+  openRef,
+}: {
+  input: TapeInput;
+  doc: SonDocument;
+  reference: RefTrackData | null;
+  indexed: boolean;
+  following: boolean;
+  playing: boolean;
+  setFollow: (value: boolean) => void;
+  start: (device: string, channel: number) => void;
+  openRef: () => void;
+}) {
+  const status = useSyncExternalStore(input.subscribe, input.get, input.get);
+  const [device, setDevice] = useState("");
+  const devices = useAudioDevices(status.phase);
+  const [channel, setChannel] = useState(0);
+  const [rate, setRate] = useState(48000);
+  const [roll, setRoll] = useState(3);
+  const [result, setResult] = useState("");
+  const [progress, setProgress] = useState<number | null>(null);
+  const job = useRef<AbortController | null>(null);
+  const active = status.phase !== "off";
+  const busy = progress !== null;
   useEffect(
     () => () => {
       job.current?.abort();
@@ -227,7 +232,7 @@ export function TapeSync({
         {active ? (
           <div className="space-y-2">
             <div className="truncate">
-              {status.phase === "opening"
+              {status.trigger ? "Human Touch is active" : status.phase === "opening"
                 ? "Waiting for audio permission…"
                 : status.device +
                   " · " +
