@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare quantize, Adaptive and Groove commands on each track with notes."""
+"""Compare timing, event processing and notation commands across an archive."""
 import argparse
 import hashlib
 from concurrent.futures import ThreadPoolExecutor
@@ -26,12 +26,22 @@ def check(root, work, suite, reuse, n):
         if json.loads(subprocess.check_output([TOOL, orig, 'off', str(n), orig]))['plan']:
             raise ValueError('Restore requires an Off capture first')
         return None
-    plan = inspect()['plan']
+    initial = inspect()
+    plan = initial['plan']
     if not plan:
         return None
     steps = []
     for slot, old, value, mode in plan:
-        if value < 0:
+        if suite == 'normalize':
+            steps.append((0x19f0e, [slot, -2], [], []))
+        elif initial['settings']:
+            # Hatari splits long lines. Keep each debugger write <= 16 bytes.
+            params = initial['settings'][str(slot)]
+            address, block, extra = ((0x3b092, 0x4bf42, []) if suite == 'attrs' else
+                                     (0x2ed00, 0x4b92c, [(0x4b856, mode)]))
+            fields = [(block + 2*i, params[i:i+8]) for i in range(0, len(params), 8)]
+            steps.append((address, [slot, ('a0', block)], [], [*extra, *fields]))
+        elif value < 0:
             steps.append((0x323ca, [], [slot, value], []))
         else:
             steps.append((0x30b62, [slot, old, value], [], [(0x4b856, mode)]))
@@ -52,7 +62,7 @@ def main():
     parser.add_argument('--jobs', type=int, default=2)
     parser.add_argument('--only', type=int, nargs='+')
     parser.add_argument('--reuse', action='store_true')
-    parser.add_argument('suites', nargs='+', choices=['off', 'restore', 'adaptive', 'grid', 'preset'])
+    parser.add_argument('suites', nargs='+', choices=['off', 'restore', 'adaptive', 'grid', 'preset', 'normalize', 'process-grid', 'mix', 'range', 'attrs'])
     args = parser.parse_args()
     work = scratch_dir(args.work, 'timing')
     subprocess.run(['cargo', 'build', '--manifest-path', RUST/'Cargo.toml', '--locked',

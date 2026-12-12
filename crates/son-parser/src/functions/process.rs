@@ -5,7 +5,7 @@
 use crate::functions::{compact, mark_deleted, mark_name_occupied, resort, snapshot_undo};
 use crate::image::*;
 use crate::quantize::{
-    dequantize, groove_track_range, note_off_of, quantize_grid, set_position, set_quant,
+    dequantize, groove_track_range, note_off_of, quantize_grid, set_position_from, set_quant,
     QuantizeMode, F_NONE, P_CAPTURE_RANGE, P_CAPTURE_WEAK, QUANTIZE_OFF,
 };
 
@@ -149,7 +149,8 @@ fn transpose_pass(events: &mut [Event], start: u32, end: u32, apply: bool, delta
             while new_p <= 0 {
                 new_p += 12;
             }
-            if let Some(off) = note_off_of(events, i) {
+            // Trap 0x1d returns a tick, not a boolean (C:22f7c).
+            if let Some(off) = note_off_of(events, i).filter(|&j| events[j].position() != 0) {
                 events[off].set_data1(new_p as u8);
             }
             events[i].set_data1(new_p as u8);
@@ -268,6 +269,29 @@ fn apply_event_2f14a(
 /// Core `Process Data` worker (`C:0x2ed00`) without undo snapshot, track rename,
 /// or optional Groove pass.
 pub fn process_data_raw(img: &mut SonImage, slot: u16, params: &ProcessDataParams) -> bool {
+    ProcessSession::default().run(img, slot, params)
+}
+
+/// Scratch register shared by repeated C:2ed00 calls in a single 3.21
+/// session. Keep this explicit so a standalone edit never inherits the
+/// Yamaha device channel of a previously opened song.
+#[derive(Default)]
+pub struct ProcessSession {
+    yamaha_channel: u8,
+}
+
+impl ProcessSession {
+    pub fn run(&mut self, img: &mut SonImage, slot: u16, params: &ProcessDataParams) -> bool {
+        process_in_session(img, slot, params, &mut self.yamaha_channel)
+    }
+}
+
+fn process_in_session(
+    img: &mut SonImage,
+    slot: u16,
+    params: &ProcessDataParams,
+    yamaha_channel: &mut u8,
+) -> bool {
     if img.track(slot).is_none_or(|t| t.events.is_empty()) {
         return false;
     }
@@ -279,11 +303,10 @@ pub fn process_data_raw(img: &mut SonImage, slot: u16, params: &ProcessDataParam
     let en_velocity = params.en_velocity && params.velocity_off != 0;
     let en_key_range = params.en_key_range && params.key_highest != 0;
     let en_channel = params.en_channel && params.channel > 0;
-    let ch_nibble = if en_channel {
-        ((params.channel - 1) & 0x0F) as u8
-    } else {
-        0
-    };
+    if en_channel {
+        *yamaha_channel = ((params.channel - 1) & 0x0F) as u8;
+    }
+    let ch_nibble = *yamaha_channel;
 
     let start = (params.range_start as i64 + TICK_ORIGIN as i64).clamp(0, 0x000F_FFFF) as u32;
     let end = (params.range_end as i64 + TICK_ORIGIN as i64).clamp(0, 0x000F_FFFF) as u32;
@@ -326,10 +349,6 @@ pub fn process_data_raw(img: &mut SonImage, slot: u16, params: &ProcessDataParam
 
     // Pass 2: Forward scan over main events (C:0x2eed8..0x2f0f8).
     for i in 0..t.events.len() {
-        // Skip records already marked deleted (e.g. a paired note-off deleted earlier).
-        if t.events[i].lead[0] == 0x7F && t.events[i].lead[1] & 0xF0 == 0 {
-            continue;
-        }
         let pos = t.events[i].position();
         if params.en_range {
             if pos < start {
@@ -340,6 +359,12 @@ pub fn process_data_raw(img: &mut SonImage, slot: u16, params: &ProcessDataParam
             }
         }
 
+        // C:2eee4 checks the range before decoding status. A quantized
+        // release marked for deletion still terminates the scan if it
+        // moved beyond the right edge.
+        if t.events[i].lead[0] == 0x7F && t.events[i].lead[1] & 0xF0 == 0 {
+            continue;
+        }
         let st = t.events[i].status();
 
         // 1. Quantize (C:0x2ef0e..0x2efa8 -> C:0x30f6e).
@@ -351,12 +376,11 @@ pub fn process_data_raw(img: &mut SonImage, slot: u16, params: &ProcessDataParam
             };
             if visit {
                 let off = if t.events[i].is_note_on() {
-                    note_off_of(&t.events, i)
+                    note_off_of(&t.events, i).filter(|&j| t.events[j].position() != 0)
                 } else {
                     None
                 };
-                dequantize(&mut t.events, i, off, linked);
-                let orig_pos = t.events[i].position() as i64;
+                let orig_pos = dequantize(&mut t.events, i, off, linked);
                 let mut new_pos = (orig_pos + half + carry) / grid * grid;
                 if q_mode == QuantizeMode::Capture {
                     let d = new_pos - orig_pos;
@@ -364,10 +388,10 @@ pub fn process_data_raw(img: &mut SonImage, slot: u16, params: &ProcessDataParam
                         if cap_weak != 0 {
                             new_pos -= d * cap_weak / 100;
                         }
-                        carry += set_position(&mut t.events, i, off, new_pos, 1, linked);
+                        carry += set_position_from(&mut t.events, i, off, orig_pos, new_pos, 1, linked);
                     }
                 } else {
-                    carry += set_position(&mut t.events, i, off, new_pos, 1, linked);
+                    carry += set_position_from(&mut t.events, i, off, orig_pos, new_pos, 1, linked);
                 }
                 if q_mode == QuantizeMode::MusicalII {
                     carry = (carry / 2).clamp(-quarter, quarter);
@@ -472,14 +496,14 @@ pub fn process_data_raw(img: &mut SonImage, slot: u16, params: &ProcessDataParam
                 // (0x2f1d4). C:0x2f78c's trap 0x1d (N:0x15292, depth-tracked)
                 // therefore searches for a note-off matching (orig_pitch, post_ch).
                 let post_ch = if en_channel { ch_nibble } else { orig_ch };
-                if let Some(off_idx) = find_note_off_depth(&t.events, i + 1, orig_pitch, post_ch) {
+                if let Some(off_idx) = find_note_off_depth(&t.events, i + 1, orig_pitch, post_ch).filter(|&j| t.events[j].position() != 0) {
                     mark_deleted(&mut t.events[off_idx]);
                 }
             }
             // C:0x2f0c0..0x2f0e6: unconditionally restores original pitch &
             // channel, calls trap 0x1d (N:0x15292, depth-tracked), and runs
             // C:0x2f14a on the found note-off.
-            if let Some(off_idx) = find_note_off_depth(&t.events, i + 1, orig_pitch, orig_ch) {
+            if let Some(off_idx) = find_note_off_depth(&t.events, i + 1, orig_pitch, orig_ch).filter(|&j| t.events[j].position() != 0) {
                 apply_event_2f14a(
                     &mut t.events[off_idx],
                     None,

@@ -131,7 +131,7 @@ pub(crate) fn set_position(events: &mut [Event], at: usize, off: Option<usize>, 
     set_position_from(events, at, off, events[at].position() as i64, new, fix, linked)
 }
 
-fn set_position_from(events: &mut [Event], at: usize, off: Option<usize>, previous: i64, new: i64, fix: u8, linked: bool) -> i64 {
+pub(crate) fn set_position_from(events: &mut [Event], at: usize, off: Option<usize>, previous: i64, new: i64, fix: u8, linked: bool) -> i64 {
     let delta = new - previous;
     let f = (delta + 0x80) >> 3;
     events[at].set_position(timing_position(new));

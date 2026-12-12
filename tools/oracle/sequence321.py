@@ -24,7 +24,10 @@ def capture(song, target, steps, skips=()):
 
     # Adaptive Groove can exhaust a single edit's frame budget when applied
     # to dozens of long tracks. The adapter still quits immediately on Save.
-    core.RUN_VBLS = max(core.RUN_VBLS, 60000)
+    # Each added notation record shifts the remaining song in memory.
+    # Editing thousands of attacks on the emulated ST can take many frames.
+    attributes = any(addr == 0x3b092 for addr, *_ in steps)
+    core.RUN_VBLS = max(core.RUN_VBLS, 480000 if attributes else 60000)
 
     def run(cmd, **options):
         # The adapter has prepared all debugger scripts in an isolated
@@ -41,19 +44,28 @@ def capture(song, target, steps, skips=()):
                 if pop:
                     script.write(f'r a7 = "a7+{pop}"\n')
                 for offset, value in settings:
-                    pair = core.ini_bytes(struct.pack('>H', value))
+                    words_to_write = value if isinstance(value, (list, tuple)) else [value]
+                    pair = core.ini_bytes(struct.pack('>' + 'H'*len(words_to_write), *words_to_write))
                     script.write(f'w ${core.RELOC + offset:x} {pair}\n')
                 payload = struct.pack('>I', core.MAIN_LOOP_RET)
                 payload += b''.join(struct.pack('>H', x & 65535) for x in words)
                 script.write(f'r a7 = "a7-{len(payload)}"\n')
                 script.write(f'w "a7" {core.ini_bytes(payload)}\n')
                 for reg, val in enumerate(regs):
+                    if isinstance(val, tuple):
+                        name, relative = val
+                        if name not in ('a0', 'a1'):
+                            raise ValueError('Use a0 or a1 for a parameter block')
+                        script.write(f'r {name} = ${core.RELOC + relative:x}\n')
+                        continue
                     script.write(f'r d{reg} = ${val & 0xffffffff:x}\n')
                 script.write(f'b pc = ${core.MAIN_LOOP_RET:x} :once :file {paths[i+1]} :noinit\n')
                 script.write(f'r pc = ${core.RELOC + addr:x}\n')
                 pop = 2 * len(words)
         if pop:
             save.write_text(f'r a7 = "a7+{pop}"\n' + save.read_text())
+        if attributes:
+            options["timeout"] = 640
         return subprocess.run(cmd, **options)
 
     # Swap only the loaded adapter's process launcher. Parallel runs do
