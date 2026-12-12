@@ -280,6 +280,8 @@ export interface SysExEvent {
 
 /** A note as the editor hands it back for saving (view ticks). */
 export interface EditedNote {
+  /** Zero-based Notator score voice requested for a new attack. */
+  voice?: number;
   start: number;
   end: number;
   key: number;
@@ -984,6 +986,7 @@ export interface ScoreNoteMeta {
 export interface TrackScoreMetadata {
   loopFileTicks: number;
   displayGrids: number[];
+  activeVoices: number[];
   staffStyle?: TrackStaffStyle | null;
   notes: ScoreNoteMeta[];
 }

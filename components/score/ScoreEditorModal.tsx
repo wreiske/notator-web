@@ -137,6 +137,7 @@ export function ScoreEditorModal({
 
   // Palette tool state
   const [activeTool, setActiveTool] = useState<ScoreTool>("select");
+  const [voice, setVoice] = useState<number>(0);
   const [dottedNote, setDottedNote] = useState(false);
   const [dynamicLevel, setDynamicLevel] = useState(4); // mf
   const [mobileToolsOpen, setMobileToolsOpen] = useState(false);
@@ -168,6 +169,7 @@ export function ScoreEditorModal({
   }, [onClose, textPrompt]);
 
   const activeTrack = tracks[selectedTrackIndex] ?? null;
+  const activeMeta = activeTrack && trackMetaBySlot?.[activeTrack.trackIndex];
   const displayedTracks = useMemo(() => {
     if (scope === "full") {
       const nonEmpty = tracks.filter((t) => t.events.length > 0);
@@ -212,7 +214,7 @@ export function ScoreEditorModal({
     return list.sort((a, b) => a.tick - b.tick).slice(0, 400);
   }, [activeTrack, showEventSplit]);
 
-  const handlePlaceNote = (tick: number, pitch: number, trackSlot: number, velocity: number) => {
+  const handlePlaceNote = (tick: number, pitch: number, trackSlot: number, velocity: number, voice?:number) => {
     const baseDur = DURATION_TICKS[activeTool] ?? 192;
     const dur = dottedNote ? Math.round(baseDur * 1.5) : baseDur;
     onInsertNote(trackSlot, {
@@ -220,6 +222,7 @@ export function ScoreEditorModal({
       end: tick + dur,
       key: pitch,
       velocity,
+      voice,
     });
   };
 
@@ -557,6 +560,14 @@ export function ScoreEditorModal({
               <option value="saved">Saved ticks {savedRange.start}–{savedRange.end??"end"}</option>
             </select>
           )}
+          {activeMeta && activeMeta.activeVoices.length>0 && (
+            <select className="notator-piano-roll-select shrink-0" aria-label="Score entry voice"
+              value={activeMeta.activeVoices.includes(voice)?voice:0} onChange={e=>setVoice(Number(e.target.value))}>
+              {activeMeta.activeVoices.map(v=><option key={v} value={v}>
+                Voice {v+1} · Ch {(activeMeta.staffStyle?.voices[v].channel??0)+1}
+              </option>)}
+            </select>
+          )}
           <select
             value={staffMode}
             onChange={(e) => setStaffMode(e.target.value as StaffMode)}
@@ -838,6 +849,7 @@ export function ScoreEditorModal({
               paper={paper}
               onSeek={onSeek}
               onAuditionNote={onAuditionNote}
+              voice={voice}
               onPlaceNote={handlePlaceNote}
               onInspectNote={onInspectNote}
               onDeleteNote={(tick, pitch, slot, eventIndex) =>

@@ -1,4 +1,8 @@
-import type { StemDirection, TrackStaffStyle } from "@/lib/son-parser/types";
+import type {
+  SignatureChange,
+  StemDirection,
+  TrackStaffStyle,
+} from "@/lib/son-parser/types";
 import type { RawScoreNote, NoteDurationType } from "./engraver";
 
 export interface TupletSpan {
@@ -149,13 +153,16 @@ export function notateRhythm(
   notes: RawScoreNote[],
   grids: number[],
   style: TrackStaffStyle | null,
+  signatures: readonly SignatureChange[] = [],
 ): WrittenNote[] {
   const voices = new Map<number, RawScoreNote[]>();
-  const poly =
-    style?.voices[0].enabled ||
-    (style?.voices.filter((v) => v.enabled).length ?? 0) >= 2;
+  const poly = style?.voices[0].enabled;
   for (const n of notes) {
-    const voice = poly ? (n.channel ?? 0) : 0;
+    const voice = poly
+      ? (n.channel ?? 0)
+      : style?.splitEnabled && n.pitch <= style.splitPointMidi
+        ? 2
+        : 0;
     const list = voices.get(voice) ?? [];
     list.push(n);
     voices.set(voice, list);
@@ -208,6 +215,7 @@ export function notateRhythm(
     // Rest Correction closes short gaps to a following note. INTER also
     // interprets very short attacks when a beat/tuplet subdivision is clear.
     let next = Infinity;
+    let signature = signatures.length - 1;
     for (let i = written.length - 1; i >= 0; i--) {
       const n = written[i];
       if (written[i + 1]?.start > n.start) next = written[i + 1].start;
@@ -218,8 +226,23 @@ export function notateRhythm(
       )
         continue;
       const inter = style?.interpretation;
+      while (signature >= 0 && signatures[signature].tick > n.start)
+        signature--;
+      const meter = signatures[signature];
+      const beat =
+        meter?.denominator === 8 && meter.numerator % 3 === 0 ? 288 : 192;
+      const origin = meter?.tick ?? 0;
       const boundaryTick =
-        n.group?.end ?? (Math.floor(n.start / 192) + 1) * 192;
+        n.group?.end ??
+        origin + (Math.floor((n.start - origin) / beat) + 1) * beat;
+      if (inter && !n.group && n.end - n.start >= 192) {
+        // Long notes played just short of a standard or dotted duration.
+        const held = n.end - n.start;
+        const full = [288, 384, 576, 768].find(
+          (x) => x > held && x - held <= Math.min(24, Math.min(...grids)),
+        );
+        if (full && n.start + full <= next) n.end = n.start + full;
+      }
       const target = Math.min(next, boundaryTick);
       if (
         inter &&
@@ -249,6 +272,7 @@ export function rhythmAtoms(
   end: number,
   spans: TupletSpan[],
   rest: boolean,
+  bar?: { startTick: number; numerator: number; denominator: number },
 ): RhythmAtom[] {
   const result: RhythmAtom[] = [];
   let cursor = start;
@@ -295,9 +319,12 @@ export function rhythmAtoms(
     let left = stop - cursor;
     // Split rests at the next stronger beat instead of crossing it with
     // a misleading dot. Ordinary notes may sustain across the same beat.
-    if (rest && cursor % 192) {
-      const strong = [192, 96, 48, 24, 12].find((x) => cursor % x === 0) ?? 12;
-      left = Math.min(left, strong, 192 - (cursor % 192));
+    const compound = bar?.denominator === 8 && bar.numerator % 3 === 0;
+    const beat = compound ? 288 : 192;
+    const offset = (cursor - (bar?.startTick ?? 0)) % beat;
+    if (rest && (offset || compound)) {
+      const strong = [192, 96, 48, 24, 12].find((x) => offset % x === 0) ?? 12;
+      left = Math.min(left, strong, beat - offset);
     }
     const exponent = Math.min(6, Math.max(0, Math.ceil(Math.log2(768 / left))));
     const whole = 768 >> exponent;

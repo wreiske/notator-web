@@ -96,7 +96,8 @@ export interface ScoreViewProps {
   svgExportRef?: React.RefObject<SVGSVGElement | null>;
   onSeek?: (tick: number) => void;
   onAuditionNote?: (pitch: number, velocity: number) => void;
-  onPlaceNote?: (tick: number, pitch: number, trackSlot: number, velocity: number) => void;
+  voice?:number;
+  onPlaceNote?: (tick: number, pitch: number, trackSlot: number, velocity: number, voice?:number) => void;
   onInspectNote?: (trackSlot: number, eventIndex: number) => void;
   onDeleteNote?: (tick: number, pitch: number, trackSlot: number, eventIndex?: number) => void;
   onPlaceSymbol?: (tick: number, trackSlot: number, tool: ScoreTool) => void;
@@ -527,6 +528,7 @@ export function ScoreView({
   onSeek,
   onAuditionNote,
   onPlaceNote,
+  voice,
   onDeleteNote,
   onInspectNote,
   onPlaceSymbol,
@@ -741,10 +743,14 @@ export function ScoreView({
     if (!hit) return;
 
     if (isInsertNoteTool && onPlaceNote) {
+      const meta=trackMetaBySlot?.[hit.trackSlot];
+      const split=meta?.staffStyle?.splitEnabled && options.staffMode!=="treble" && options.staffMode!=="bass";
+      const available=meta?.activeVoices.filter(v=>!split || (v>=2)===(hit.staff==="bass")) ?? [];
+      const target=voice!=null && available.includes(voice)?voice:available[0];
       if (activeTool === "rest-quarter") {
-        onPlaceNote(hit.tick, 127, hit.trackSlot, 64 + Math.round((hit.staffPos - 4) / 2));
+        onPlaceNote(hit.tick, 127, hit.trackSlot, 64 + Math.round((hit.staffPos - 4) / 2), target);
       } else {
-        onPlaceNote(hit.tick, hit.pitch, hit.trackSlot, 100);
+        onPlaceNote(hit.tick, hit.pitch, hit.trackSlot, 100, target);
         onAuditionNote?.(hit.pitch, 100);
       }
       return;

@@ -90,6 +90,8 @@ pub fn export_midi_wasm(data: &[u8], song_name: &str) -> Result<Vec<u8>, JsError
 
 #[derive(Deserialize)]
 struct JsNote {
+    #[serde(default)]
+    voice: Option<u8>,
     start: u32,
     end: u32,
     key: u8,
@@ -2356,7 +2358,7 @@ impl SonDocument {
         let slot = self.slot(pattern, track)?;
         let n: JsNote = from_js(note)?;
         let edited = EditedNote { start: n.start, end: n.end, key: n.key, velocity: n.velocity };
-        let changed = edit::insert_score_note(&mut self.image, slot, edited, transpose);
+        let changed = edit::insert_voice_note(&mut self.image, slot, edited, transpose, n.voice);
         if changed {
             self.song = None;
         }
@@ -2385,12 +2387,13 @@ impl SonDocument {
         struct JsTrackScoreMeta {
             loop_file_ticks: u32,
             display_grids: Vec<u16>,
+            active_voices: Vec<u8>,
             staff_style: Option<score_layout::TrackStaffStyle>,
             notes: Vec<JsScoreNoteMeta>,
         }
         let slot = self.slot(pattern, track)?;
         let Some(t) = self.image.track(slot) else {
-            return to_js(&JsTrackScoreMeta { staff_style: None, notes: Vec::new(), loop_file_ticks: 0, display_grids: Vec::new() });
+            return to_js(&JsTrackScoreMeta { staff_style: None, notes: Vec::new(), loop_file_ticks: 0, display_grids: Vec::new(), active_voices: Vec::new() });
         };
         let style = score_layout::TrackStaffStyle::from_track(t);
         let display_grids = style.display_grids(&self.image);
@@ -2423,6 +2426,7 @@ impl SonDocument {
             notes,
             loop_file_ticks: view::file_loop_ticks(src),
             display_grids,
+            active_voices: style.active_voices(),
         })
     }
 

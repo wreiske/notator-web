@@ -13,6 +13,13 @@ const { newSonDocument } = require("../../lib/son-parser/wasm-adapter.ts");
 
 async function generate(dir) {
   mkdirSync(dir);
+  const { voices, voiceProbe } = require("./voice-probes.cjs");
+  for (const name of Object.keys(voices))
+    writeFileSync(
+      join(dir, `voice-${name}.SON`),
+      await voiceProbe(newSonDocument, name),
+      { flag: "wx" },
+    );
   for (let clef = 0; clef < 8; clef++) {
     const doc = await newSonDocument();
     try {

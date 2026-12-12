@@ -313,6 +313,18 @@ pub fn insert_score_note(
     note: crate::view::EditedNote,
     arrange_transpose: i8,
 ) -> bool {
+    insert_voice_note(img, slot, note, arrange_transpose, None)
+}
+
+/// Score voices are independent of the forced MIDI output channel.
+/// Keep the chosen source channel on the pair, including user rests.
+pub fn insert_voice_note(
+    img: &mut SonImage,
+    slot: u16,
+    note: crate::view::EditedNote,
+    arrange_transpose: i8,
+    voice: Option<u8>,
+) -> bool {
     if note.end <= note.start || note.key > 127 {
         return false;
     }
@@ -320,7 +332,16 @@ pub fn insert_score_note(
     let Some(track) = img.track(src) else { return false };
     let visible = img.track(slot).expect("checked by source_slot");
     let params = visible.params();
-    let channel = crate::view::effective_channel(track, ((src - SLOT_FIRST_TRACK) % 16) as u8);
+    let style = crate::score_layout::TrackStaffStyle::from_track(visible);
+    let active = style.active_voices();
+    let channel = if let Some(index) = voice.or(active.first().copied()) {
+        if !active.contains(&index) {
+            return false;
+        }
+        style.voices[usize::from(index)].channel
+    } else {
+        crate::view::effective_channel(track, ((src - SLOT_FIRST_TRACK) % 16) as u8)
+    };
     let output = if params.channel == 0 { channel } else { (params.channel - 1) & 15 };
     let mask = img.param_u16(crate::song::P_ARR_TRANSPOSE_OFF + 4 * usize::from(params.port.min(5)));
     let arrangement = if mask & (1 << output) == 0 { arrange_transpose } else { 0 };

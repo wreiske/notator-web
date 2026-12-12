@@ -743,6 +743,20 @@ export function ScoreLayoutDialog({
                   <div className="text-[9px] font-bold uppercase text-notator-text-dim">
                     Polyphonic voices
                   </div>
+                  <label className="flex items-center gap-1.5 text-[10px]">
+                    <input type="checkbox" checked={staffStyle.voices[0].enabled}
+                      onChange={e=>{
+                        const next = structuredClone(staffStyle);
+                        next.voices[0].enabled=e.target.checked;
+                        setStaffStyle(next);
+                      }}/>
+                    Match voices by original MIDI channel
+                  </label>
+                  {staffStyle.voices[0].enabled && <p className="text-[10px] text-notator-text-dim">
+                    Unmatched channels still play. {staffStyle.splitEnabled
+                      ? "Voices 1 and 2 use the upper staff. Voices 3 and 4 use the lower staff."
+                      : "The single staff uses voices 1, 2 and 4."}
+                  </p>}
                   <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
                     {staffStyle.voices.map((v, idx) => (
                       <div
@@ -752,7 +766,8 @@ export function ScoreLayoutDialog({
                         <label className="flex items-center gap-1 font-bold text-notator-cyan">
                           <input
                             type="checkbox"
-                            checked={v.enabled}
+                            disabled={idx===0 || idx===2 || !staffStyle.voices[0].enabled}
+                            checked={idx===0 || (idx===2 ? staffStyle.splitEnabled : v.enabled && staffStyle.voices[0].enabled)}
                             onChange={(e) => {
                               const next = structuredClone(staffStyle);
                               next.voices[idx].enabled = e.target.checked;

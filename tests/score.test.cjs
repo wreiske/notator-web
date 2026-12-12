@@ -571,3 +571,76 @@ test("static printable SVG emits each measure once, escapes titles, and excludes
   );
   assert.doesNotMatch(scopes, /data-clef=|>C<\/text>|>CH 1</);
 });
+
+const { voiceProbe } = require("../tools/oracle/voice-probes.cjs");
+
+test("polyphonic acceptance, split and note-entry channels match the four 3.21 voice probes", async (t) => {
+  for (const [name, indices, upper, lower] of [
+    ["single", [0, 1], [71, 69, 60, 59], []],
+    ["double", [0, 1, 2, 3], [71, 69, 60, 59], [64, 61, 57, 55]],
+    ["master", [], [71, 69, 64, 61], [60, 59, 57, 55]],
+    ["third", [0, 1, 3], [71, 69, 61, 60, 59, 55], []],
+  ]) {
+    const source = await voiceProbe(newSonDocument, name);
+    const doc = await openSonDocument(source);
+    t.after(() => doc.close());
+    const meta = doc.trackScoreMetadata(1, 0);
+    assert.deepEqual(meta.activeVoices, indices);
+    assert.equal(meta.notes.filter((n) => n.played).length, 8);
+    const sc = score(doc);
+    const pitches = (staff) =>
+      heads(sc, staff)
+        .filter((h) => !h.tiedFromPrev)
+        .map((h) => h.pitch)
+        .sort((a, b) => b - a);
+    assert.deepEqual(pitches("treble"), upper);
+    assert.deepEqual(pitches("bass"), lower);
+    assert.deepEqual(doc.toBytes(), source);
+    for (const voice of [0, 1, 2, 3]) {
+      const ok = doc.insertScoreNote(
+        1,
+        0,
+        { voice, start: 768, end: 864, key: 60, velocity: 80 },
+        0,
+      );
+      assert.equal(ok, indices.includes(voice));
+      if (!ok) continue;
+      const inserted = doc.trackScoreMetadata(1, 0).notes.at(-1);
+      assert.equal(inserted.channel, voice);
+      assert.equal(inserted.played[2], 0);
+      assert.equal(doc.undoTrack(), 32);
+    }
+  }
+});
+
+test("POLYPHON uses the internal voices and dotted-quarter rest groups in the 9/8 opening", async (t) => {
+  const doc = await openSonDocument(
+    readFileSync(join(__dirname, "../public/demos/POLYPHON.SON")),
+  );
+  t.after(() => doc.close());
+  const song = doc.songData();
+  const readStaff = (n) =>
+    engraveTrack(
+      track(doc, n),
+      song.signatures,
+      864,
+      864,
+      { ...options, displayQuantize: 0 },
+      doc.trackScoreMetadata(1, n),
+    );
+  const upper = readStaff(0).measures[0].staves.treble;
+  assert.deepEqual(
+    upper.items.map((it) => it.durationTicks),
+    [192, 96, 192, 96, 96, 96, 96],
+  );
+  assert.equal(upper.beams.length, 1);
+  assert.equal(upper.beams[0].itemIndices.length, 3);
+  const lower = readStaff(1);
+  assert.deepEqual(
+    heads(lower)
+      .filter((h) => !h.tiedFromPrev)
+      .map((n) => n.pitch)
+      .sort((a, b) => a - b),
+    [38, 45, 50, 57, 62],
+  );
+});

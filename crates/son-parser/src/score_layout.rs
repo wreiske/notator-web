@@ -623,7 +623,7 @@ pub struct TrackStaffStyle {
     pub display_quantize: u8, // +0x26 bits 3..0 (`0..=15`)
     /// `INTER` (`+0x26` bit 4 `0x10`, normal polarity, `CR3.RSC` tree 9 `obj 10`).
     pub interpretation: bool,
-    /// `REST` (`+0x26` bit 5 `0x20`, INVERTED on disk: `0` -> show rests, `obj 8`).
+    /// `REST` correction (`+0x26` bit 5 `0x20`, INVERTED on disk: `0` -> close gaps).
     pub show_rests: bool,
     /// `NO OVERLAP` (`+0x26` bit 6 `0x40`, INVERTED on disk: `0` -> no overlap).
     pub no_overlap: bool,
@@ -637,6 +637,22 @@ pub struct TrackStaffStyle {
 }
 
 impl TrackStaffStyle {
+    /// The first enable bit is the POLYPHONIC switch. Voice 3 is the
+    /// primary lower voice, voice 4 can double as a third single-staff
+    /// voice. A disabled polyphonic mode retains its voice settings.
+    pub fn active_voices(&self) -> Vec<u8> {
+        if !self.voices[0].enabled {
+            return Vec::new();
+        }
+        (0..4u8)
+            .filter(|&i| match i {
+                0 => true,
+                2 => self.split_enabled,
+                _ => self.voices[usize::from(i)].enabled,
+            })
+            .collect()
+    }
+
     /// Notated positions in 192-tick view units (C:0x46930).
     /// Each straight value is followed by mixed, then triplet resolution.
     pub fn display_grids(&self, img: &SonImage) -> Vec<u16> {

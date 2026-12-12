@@ -709,7 +709,7 @@ export function engraveTrack(
   const staffStyle = meta?.staffStyle ?? null;
   const displayGrids = options.displayQuantize > 0
     ? [options.displayQuantize] : meta?.displayGrids?.length ? meta.displayGrids : [48];
-  const quantized = notateRhythm(rawNotes, displayGrids, staffStyle);
+  const quantized = notateRhythm(rawNotes, displayGrids, staffStyle, signatures);
 
   const lastNoteEnd = quantized.reduce((m, n) => Math.max(m, n.end), 0);
   const effectiveTotalTicks = Math.max(totalTicks, lastNoteEnd);
@@ -761,11 +761,9 @@ export function engraveTrack(
   // Determine active polyphonic voice configurations (CR3.RSC Tree 9: Voice 1 bit 7 = polyphonic mode master switch)
   const allVoices =
     staffStyle?.voices.map((v, idx) => ({ ...v, idx })) ?? [];
-  const enabledVoices = allVoices.filter((v) => v.enabled);
-  const isPolyphonic = Boolean(
-    staffStyle?.voices[0]?.enabled || enabledVoices.length >= 2,
-  );
-  const globalShowRests = isPolyphonic ? enabledVoices.some(v => v.showRests) : staffStyle?.voices[0].showRests ?? true;
+  const enabledVoices = allVoices.filter(v=>meta?.activeVoices.includes(v.idx));
+  const isPolyphonic = enabledVoices.length>0;
+  const onStaff = (voice:number, staff:StaffId) => resolvedMode!=="grand" || (voice < 2) === (staff==="treble");
 
   // Slice quantized notes across measure boundaries
   interface MeasureNoteSlice {
@@ -800,23 +798,12 @@ export function engraveTrack(
       firstMeasure++;
     }
     if (firstMeasure === spans.length) break;
-    const staff: StaffId =
-      resolvedMode === "grand"
-        ? note.pitch >= splitPoint
-          ? "treble"
-          : "bass"
-        : resolvedMode === "drums"
-          ? "drums"
-          : resolvedMode;
-
-    // Assign polyphonic voice index by 0-based MIDI channel match (Notator CR3.RSC Tree 9)
-    let voiceIndex = 0;
-    if (isPolyphonic && allVoices.length > 0) {
-      const noteCh0 = (note.channel ?? track.channel) & 0x0f;
-      const exactEnabled = enabledVoices.find((v) => v.channel === noteCh0);
-      const exactAny = allVoices.find((v) => v.channel === noteCh0);
-      voiceIndex = (exactEnabled ?? exactAny ?? enabledVoices[0] ?? allVoices[0]).idx;
-    }
+    const sourceChannel = (note.channel ?? track.channel) & 15;
+    const voice = enabledVoices.find(v => v.channel===sourceChannel);
+    if (isPolyphonic && !voice) continue;
+    const lower = voice ? voice.idx>=2 : note.pitch<=splitPoint;
+    const staff:StaffId = resolvedMode==="grand" ? lower ? "bass":"treble" : resolvedMode;
+    const voiceIndex = voice?.idx ?? (staff==="bass" && resolvedMode==="grand" ? 2:0);
 
     // Apply upper/lower display transpose from TrackStaffStyle
     const dispTranspose = staff === "drums" ? 0 : signs[staff][0].transpose;
@@ -914,6 +901,9 @@ export function engraveTrack(
       const beams: EngravedBeamGroup[] = [];
       const tuplets: EngravedTupletBracket[] = [];
 
+      const mainVoice = allVoices[staff==="bass" && resolvedMode==="grand" ? 2 : 0];
+      const globalShowRests = isPolyphonic ? enabledVoices.some(v=>onStaff(v.idx,staff) && v.showRests)
+        : mainVoice?.showRests ?? true;
       if (staffSlices.length === 0) {
         if (globalShowRests) {
           // Whole-bar centered rest
@@ -931,10 +921,10 @@ export function engraveTrack(
       } else {
         // Partition into independent voice streams when polyphonic mode is enabled
         const activeVoiceList = isPolyphonic
-          ? allVoices.filter((v) =>
+          ? enabledVoices.filter((v) =>
               staffSlices.some((s) => s.voiceIndex === v.idx),
             )
-          : [{ idx: 0, channel: 0, stemDir: "auto" as StemDirection, showRests: globalShowRests, enabled: true }];
+          : [mainVoice ?? { idx: 0, channel: 0, stemDir: "auto" as StemDirection, showRests: globalShowRests, enabled: true }];
         const multiVoiceInBar = activeVoiceList.length >= 2;
 
         for (let vi = 0; vi < activeVoiceList.length; vi++) {
@@ -960,7 +950,7 @@ export function engraveTrack(
           const addRests = (from: number, to: number, manual?: MeasureNoteSlice) => {
             if (!manual && !voiceShowRests) return;
             let tick = from;
-            for (const atom of rhythmAtoms(sp.startTick+from, sp.startTick+to, groups, true)) {
+            for (const atom of rhythmAtoms(sp.startTick+from, sp.startTick+to, groups, true, sp)) {
               items.push({
                 kind: "rest", tickInMeasure: tick, absTick: sp.startTick+tick,
                 durationTicks: atom.ticks, durationType: atom.type, dotted: atom.dotted,
