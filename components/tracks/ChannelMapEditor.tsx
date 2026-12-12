@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { SongData } from "@/lib/son-parser/types";
 import { GM_INSTRUMENTS, GM_FAMILIES } from "@/lib/midi/gm-instruments";
+import { U20BankPanel } from "./U20BankPanel";
 import { K1BankPanel, CompanionBank } from "./K1BankPanel";
 import type { RoutedProfile } from "@/lib/midi/device-profile";
 import { DeviceSetupPanel } from "./DeviceSetupPanel";
@@ -139,6 +140,8 @@ export function ChannelMapEditor({
         const now = synth.getAudioContext()!.currentTime;
         const played = new Set<string>();
         for (const layer of layers) {
+          // Audition a few representative strikes, even for a 64-key kit.
+          if (played.size >= 8) break;
           const note = Math.max(layer.low, Math.min(layer.high, 60));
           const velocity = Math.max(layer.minVelocity, Math.min(layer.maxVelocity, 94));
           const key = note + "/" + velocity;
@@ -295,6 +298,9 @@ export function ChannelMapEditor({
         </label>
       )}
       <DeviceSetupPanel setup={setup} exportHr16={exportHr16}>
+        {setup.u20?.map((library, i) => (
+          <U20BankPanel key={i} library={library} {...bankActions} />
+        ))}
         {setup.k1?.map((library, i) => (
           <K1BankPanel key={i} library={library} {...bankActions} />
         ))}

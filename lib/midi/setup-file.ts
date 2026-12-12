@@ -1,6 +1,7 @@
 // Load a companion bank into a disposable document. No MIDI connection,
 // origin song, or cloud object is needed to inspect these bytes.
 import { newSonDocument } from "@/lib/son-parser/wasm-adapter";
+import { u20Libraries } from "./roland-u20";
 import { k1Libraries } from "./kawai-k1";
 
 export const MAX_SETUP_FILE = 2 * 1024 * 1024;
@@ -38,9 +39,35 @@ export async function readSetupFile(bytes: Uint8Array) {
     if (song.kawaiK1?.warnings.length)
       throw new Error(song.kawaiK1.warnings[0]);
     const k1 = k1Libraries(song.kawaiK1);
-    if (!k1.length) throw new Error("No Kawai K1 patches found in this file.");
-    return { k1 };
+    if (song.rolandU20?.warnings.length)
+      throw new Error(song.rolandU20.warnings[0]);
+    const u20 = u20Libraries(song.rolandU20).filter(
+      (b) => b.patches.length || b.timbres.length || b.rhythms.length,
+    );
+    if (!k1.length && !u20.length)
+      throw new Error(
+        "No Kawai K1 or Roland U-20/U-220 patches found in this file.",
+      );
+    return { k1, u20 };
   } finally {
     doc.close();
   }
+}
+
+// Separate DT1 files may contain the setup, sounds, timbres and rhythm
+// for one instrument. Never join two fragments into a synthetic packet.
+export async function readCompanionFiles(files: readonly File[]) {
+  const size = files.reduce((sum, f) => sum + f.size, 0);
+  if (!files.length || files.length > 256 || size > MAX_SETUP_FILE)
+    throw new Error("Choose a MIDI file or up to 256 SysEx files, 2 MB total.");
+  const data = new Uint8Array(size);
+  let pos = 0;
+  for (const file of files) {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    if (files.length > 1 && (bytes[0] !== 240 || bytes.at(-1) !== 247))
+      throw new Error("Choose one MIDI file or a set of complete .syx files.");
+    data.set(bytes, pos);
+    pos += bytes.length;
+  }
+  return readSetupFile(data);
 }

@@ -99,7 +99,12 @@ export function localVoice(map: ChannelMap, ch:number, port?:number) {
   const profile = map.useProfiles ? map.profiles.find(p => p.channel === ch &&
     (port === undefined || p.port === port) && (p.m1 || p.layers)) : undefined;
   const layer = profile?.layers?.[0];
-  if (layer) return { name: profile!.name, gm: layer.gm, drum: false, shift: layer.shift };
+  if (layer && profile?.layers) return {
+    name: profile.name,
+    gm: layer.gm,
+    drum: profile.layers.every(v => v.rhythm || v.drumKey !== undefined),
+    shift: layer.shift,
+  };
   return profile?.m1?.voices[profile.m1.initial];
 }
 

@@ -1,0 +1,289 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { readFileSync } = require("node:fs");
+const { join } = require("node:path");
+const { File } = require("node:buffer");
+require("./register.cjs");
+require("../lib/son-parser-wasm/son_parser.js").initSync({
+  module: readFileSync(
+    join(__dirname, "../lib/son-parser-wasm/son_parser_bg.wasm"),
+  ),
+});
+const {
+  newSonDocument,
+  openSonDocument,
+} = require("../lib/son-parser/wasm-adapter.ts");
+const { createElement } = require("react");
+const { renderToStaticMarkup } = require("react-dom/server");
+const { U20BankPanel } = require("../components/tracks/U20BankPanel.tsx");
+const { CompanionBank } = require("../components/tracks/K1BankPanel.tsx");
+const { analyzeDeviceSetup } = require("../lib/midi/device-setup.ts");
+const { suggestOpeningMap } = require("../lib/midi/opening-map.ts");
+const {
+  readSetupFile,
+  readCompanionFiles,
+} = require("../lib/midi/setup-file.ts");
+const {
+  u20Patch,
+  u20Timbre,
+  u20Parts,
+  u20Libraries,
+  rhythmLayer,
+  silentKey,
+} = require("../lib/midi/roland-u20.ts");
+const {
+  stageLocalParts,
+  songMap,
+  localVoice,
+} = require("../lib/midi/channel-map.ts");
+const area = 128 * 128;
+function blocks(address, bytes, step = 128, unit = 16) {
+  const result = [];
+  const n = [...bytes].flatMap((x) => [x & 15, x >> 4]);
+  for (let i = 0; i < n.length; i += step) {
+    const a = address + i;
+    const body = [a >> 14, (a >> 7) & 127, a & 127, ...n.slice(i, i + step)];
+    result.push(
+      Buffer.from([
+        240,
+        65,
+        unit,
+        43,
+        18,
+        ...body,
+        -body.reduce((a, b) => a + b) & 127,
+        247,
+      ]),
+    );
+  }
+  return result;
+}
+function packets({ temp = false, control = true, card = false } = {}) {
+  const offset = card ? 64 : 0;
+  const patch = Buffer.alloc(80);
+  patch.write("Night Set");
+  patch[27] = 16;
+  for (let i = 0; i < 6; i++) patch[32 + i * 8] = 16;
+  patch.set([1, 1, 224, 127, 128, 59, 1, 127], 30);
+  patch.set([2, 2, 224, 15, 60, 127, 32, 111], 38);
+  const timbres = Buffer.alloc(64);
+  timbres.write("Low End");
+  timbres.set([46, 0, 0, 127, 136, 136, 60, 20, 78], 12);
+  timbres.write("Horns", 32);
+  timbres.set([22, 3, 0, 96, 136, 136, 69, 32, 78], 44);
+  return [
+    ...(control ? blocks(0, [125, 48, 0, 0, 0, 16]) : []),
+    ...blocks(temp ? 6 * 128 : 3 * area + (offset + 2) * 160, patch, 97),
+    ...(temp
+      ? [
+          ...blocks(16 * 128, timbres.slice(0, 32)),
+          ...blocks(17 * 128, timbres.slice(32)),
+        ]
+      : blocks(2 * area + (1 + offset * 2) * 64, timbres, 113)),
+  ];
+}
+async function setup(t, options = {}, programs = [2]) {
+  const d = await newSonDocument();
+  t.after(() => d.close());
+  d.setArrangeMode(false);
+  d.createTrack(1, 0);
+  packets(options).forEach((p, i) => d.addSysexPacket(1, 0, i, p));
+  programs.forEach((pc, i) => d.insertEvent(1, 0, 12, 16 + i, pc, 0, 0));
+  d.setTrackNotes(1, 0, [
+    { start: 20, end: 45, key: 40, velocity: 90 },
+    { start: 50, end: 88, key: 63, velocity: 89 },
+  ]);
+  return d;
+}
+test("Roland control channel selects a layered bank without rewriting MIDI or song bytes", async (t) => {
+  const d = await setup(t);
+  const song = d.songData(),
+    before = d.toBytes();
+  const baseline = d.exportMidi("Set", song.channelConfig, []);
+  const a = analyzeDeviceSetup(song);
+  assert.deepEqual(a.warnings, []);
+  const [lib] = a.u20;
+  assert.equal(lib.unit, 17);
+  assert.equal(lib.selected, 2);
+  assert.equal(lib.setup.receiveTimbre, false);
+  assert.equal(a.channels[0].profile.name, "Night Set");
+  const plan = suggestOpeningMap(song);
+  assert.ok(plan);
+  const map = plan.map;
+  assert.equal(localVoice(map, 0, 0).name, "Night Set");
+  assert.equal(map.overrides.size, 0);
+  assert.deepEqual(
+    map.profiles[0].layers.map((v) => [
+      v.gm,
+      v.low,
+      v.high,
+      v.minVelocity,
+      v.maxVelocity,
+      v.shift,
+      v.cents,
+      v.pan,
+    ]),
+    [
+      [33, 0, 59, 1, 127, -12, -4, 64],
+      [60, 60, 127, 32, 111, 0, 5, 1],
+    ],
+  );
+  assert.deepEqual(
+    d.exportMidi("Set", map.config, [...map.overrides]),
+    baseline,
+  );
+  assert.deepEqual(d.toBytes(), before);
+  const html = renderToStaticMarkup(
+    createElement(U20BankPanel, { library: lib, stage() {}, listen() {} }),
+  );
+  for (const word of [
+    "Night Set",
+    "I-13",
+    "Low End",
+    "Horns",
+    "SN-U110-06",
+    "32–111",
+  ])
+    assert.ok(html.includes(word), word);
+});
+test("Temporary patches, control mode, card slots and ambiguous changes stay distinct", async (t) => {
+  const doc = await setup(t, { temp: true, control: false }, []);
+  const a = analyzeDeviceSetup(doc.songData());
+  assert.deepEqual(a.warnings, []);
+  assert.equal(a.u20[0].selected, 128);
+  assert.equal(a.channels[0].profile.layers.length, 2);
+  const card = await setup(t, { card: true }, [66]);
+  assert.equal(
+    analyzeDeviceSetup(card.songData()).channels[0].profile.layers[1].gm,
+    60,
+  );
+  assert.equal(u20Patch(66), "C-13");
+  assert.equal(u20Timbre(194), "C-B13");
+  for (const [options, programs] of [
+    [{ control: false }, [2]],
+    [{}, [2, 5]],
+    [{}, []],
+    [{ temp: true, control: false }, [44]],
+  ]) {
+    const x = await setup(t, options, programs),
+      s = analyzeDeviceSetup(x.songData());
+    assert.equal(s.channels[0].profile, undefined);
+    assert.ok(s.u20[0].reason);
+  }
+  const s = card.songData().rolandU20;
+  s.libraries[0].completePlayback = false;
+  assert.equal(u20Libraries(s)[0].parts.length, 0);
+});
+test("DEADNITE offers a slot hint only, then reads separate sound & timbre files together", async (t) => {
+  const d = await openSonDocument(
+    readFileSync(
+      join(__dirname, "../crates/son-parser/tests/fixtures/DEADNITE.SON"),
+    ),
+  );
+  t.after(() => d.close());
+  const initial = d.toBytes(),
+    song = d.songData(),
+    a = analyzeDeviceSetup(song);
+  assert.equal(a.u20, undefined);
+  const html = renderToStaticMarkup(
+    createElement(CompanionBank, { setup: a, stage() {}, listen() {} }),
+  );
+  assert.match(html, /U-20 I-13\?/);
+  assert.equal(a.channels[10].program, null);
+  const p = packets();
+  const files = p.map((bytes, i) => new File([bytes], i + ".syx"));
+  const {
+    u20: [lib],
+  } = await readCompanionFiles(files.reverse());
+  assert.equal(lib.selected, undefined);
+  const parts = u20Parts(lib, lib.patches[0]).parts.map((v) => ({
+    ...v.profile,
+    channel: v.channel,
+    port: 2,
+  }));
+  const cfg = song.channelConfig;
+  const map = stageLocalParts(songMap(cfg), parts, cfg);
+  assert.equal(localVoice(map, 0, 2).name, "Night Set");
+  assert.equal(localVoice(map, 0, 0), undefined);
+  assert.deepEqual(
+    d.exportMidi("DEADNITE", map.config, [...map.overrides]),
+    d.exportMidi("DEADNITE", cfg, []),
+  );
+  assert.deepEqual(d.toBytes(), initial);
+  await assert.rejects(
+    readCompanionFiles([
+      new File([p[0].slice(0, 9)], "a"),
+      new File([p[0].slice(9)], "b"),
+    ]),
+    /complete/,
+  );
+  await assert.rejects(
+    readSetupFile(Buffer.concat(p.slice(0, -1))),
+    /ncomplete/,
+  );
+  p[1][39] ^= 1;
+  await assert.rejects(readSetupFile(Buffer.concat(p)), /checksum/);
+});
+
+test("Rhythm assignments follow source keys, mute targets and Latin percussion card zones", async () => {
+  const kit = Buffer.alloc(784);
+  kit.write("Drums");
+  kit.set([127, 0, 64, 7, 206, 185, 143, 136, 46, 42, 247, 1], 14);
+  kit.set([1, 1, 64, 7, 206, 185, 143, 136, 54, 34, 247, 1], 26);
+  kit.set([27, 1, 64, 7, 206, 185, 143, 136, 70, 77, 247, 1], 38);
+  const {
+    u20: [lib],
+  } = await readSetupFile(Buffer.concat(blocks(5 * area, kit)));
+  const r = lib.rhythms[0];
+  assert.equal(r.instruments.length, 64);
+  const a = r.instruments.slice(0, 3).map((k) => rhythmLayer(k));
+  assert.deepEqual(
+    a.map((x) => [x.low, x.drumKey, x.muteKey, x.gate, x.pan, x.level]),
+    [
+      [35, 46, 42, false, 64, 127],
+      [36, 54, undefined, false, 64, 127],
+      [37, 74, 77, false, 64, 127],
+    ],
+  );
+  const html = renderToStaticMarkup(
+    createElement(U20BankPanel, {
+      library: lib,
+      companion: true,
+      stage() {},
+      listen() {},
+    }),
+  );
+  for (const word of ["GM drum 46", "SN-U110-02", "3 voice zones", "Drums"])
+    assert.ok(html.includes(word), word);
+});
+
+test(
+  "Independent U-220 DT1 setup, including card and blank keys",
+  { skip: !process.env.SON_U220_INIT },
+  async () => {
+    const {
+      u20: [lib],
+    } = await readSetupFile(
+      Buffer.concat(
+        ["Timbre", "Multi", "Drum"].map((ty) =>
+          readFileSync(
+            join(process.env.SON_U220_INIT, "RolandU220" + ty + ".init"),
+          ),
+        ),
+      ),
+    );
+    assert.equal(lib.unit, 17);
+    const { parts, missing } = u20Parts(lib, lib.patches[0]);
+    assert.deepEqual(missing, [0, 1, 2, 3, 4, 5]);
+    const kit = parts[0];
+    assert.equal(kit.channel, 9);
+    assert.equal(kit.profile.layers.length, 63);
+    assert.deepEqual(
+      lib.rhythms[0].instruments.filter(silentKey).map((k) => k.key),
+      [98],
+    );
+    assert.equal(kit.profile.layers[20].drumKey, 49);
+    assert.equal(kit.profile.layers[20].cents, 1200);
+    assert.equal(kit.profile.layers[19].drumKey, 54);
+  },
+);

@@ -31,6 +31,13 @@ export interface VoiceLayer {
   fixed?: number;
   drumKey?: number;
   poly?: number;
+  receiveHold?: boolean;
+  bendUp?: number;
+  bendDown?: number;
+  /** One-way mute target in source keys, distinct from a choke group. */
+  muteKey?: number;
+  rhythm?: boolean;
+  gate?: boolean;
 }
 
 export interface PartProfile {

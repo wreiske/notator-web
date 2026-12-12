@@ -3,7 +3,8 @@
 import type { SysExEvent } from "@/lib/son-parser/types";
 import { gsKit, gsMix, hrTriggers, type PartProfile } from "./device-profile";
 import { K1, k1Slot } from "./kawai-k1";
-export { K1, k1Slot };
+import { U20, u20Family } from "./roland-u20";
+export { K1, k1Slot, U20 };
 import { M1 } from "./korg-m1";
 import { GM_INSTRUMENTS } from "./gm-instruments";
 
@@ -21,7 +22,6 @@ type Warn = (detail: string) => void;
 
 export const HR16 = "Alesis HR-16";
 
-export const U20 = "Roland U-20";
 export const GS = "Roland GS / Sound Canvas";
 
 function ascii(data: Bytes, start: number, length: number) {
@@ -147,17 +147,7 @@ function gsPartNumber(block: number) {
   return block === 0 ? 10 : block < 10 ? block : block + 1;
 }
 
-// U-20 internal PCM tones, numbered 1–128 in the manual. Each upper bound
-// ends a family. The GM voice is a listening approximation, not a patch ID.
-const u20Families: [number, number | "drum" | null][] = [
-  [10, 0], [17, 4], [20, 11], [22, 14], [23, 12], [28, 25], [32, 27],
-  [34, 30], [46, 36], [48, 33], [50, 34], [52, 35], [53, 32], [61, 38],
-  [65, 52], [69, 48], [78, 16], [80, 18], [82, 56], [85, 61], [90, 65],
-  [91, 61], [92, 73], [94, 77], [95, 88], [96, null], [100, 54], [102, 82],
-  [103, null], [106, 62], [107, null], [110, 50], [111, 45], [114, null],
-  [115, 46], [118, 80], [120, 81], [121, 45], [127, null], [128, "drum"],
-];
-
+// Compatibility for older serialized views without Rust bank inspection.
 type UTimbre = { name: string; tone: number; media: number };
 type UState = { patch?: number[]; timbres: Map<number, UTimbre>; dump?: Dump };
 
@@ -173,7 +163,7 @@ function u20Parts({ patch, timbres, dump }: UState) {
     if (channel >= 16) continue;
     const timbre = patch[0x1e + i * 8] & 127;
     const temp = timbres.get(i);
-    const gm = temp?.media === 0 ? u20Families.find(([last]) => temp.tone <= last)?.[1] : null;
+    const gm = temp?.media === 0 ? u20Family(temp) : null;
     dump.parts.push({
       channel, gm: gm ?? undefined, confidence: "medium",
       patch: temp?.name || `U-20 timbre ${timbre + 1}`,
@@ -195,7 +185,7 @@ const manufacturers: Record<number, string> = {
 };
 
 /** One track at a time, to prevent assembly across patterns or MIDI ports. */
-export function decodeDumps(packets: Bytes[], warn: Warn): Dump[] {
+export function decodeDumps(packets: Bytes[], warn: Warn, hasU20Banks = false): Dump[] {
   const dumps: Dump[] = [];
   const gsBlocks = new Map<number, GSBulk>();
   const drums = new Map<number, DrumBlock>();
@@ -242,6 +232,10 @@ export function decodeDumps(packets: Bytes[], warn: Warn): Dump[] {
     }
     const dump: Dump = { name, detail: `Data Set 1 · device ID ${unit}`, parts: [] };
     dumps.push(dump);
+    if (!gs && hasU20Banks) {
+      dump.detail = "DT1 · unit " + (unit + 1);
+      continue;
+    }
     const area = data[5], page = data[6], offset = data[7];
     const body = Array.from(data.slice(8, -2));
     if (gs && area === 0x49) {

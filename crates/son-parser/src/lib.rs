@@ -23,6 +23,7 @@ pub mod device;
 pub mod hr16;
 pub mod hyper;
 pub mod kawai_k1;
+pub mod roland_u20;
 pub mod korg_m1;
 pub mod midi_export;
 pub mod midi_import;

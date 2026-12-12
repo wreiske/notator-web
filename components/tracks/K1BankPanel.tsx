@@ -10,7 +10,9 @@ import {
   k1Slot,
   type K1Library,
 } from "@/lib/midi/kawai-k1";
-import { MAX_SETUP_FILE, readSetupFile } from "@/lib/midi/setup-file";
+import { readCompanionFiles } from "@/lib/midi/setup-file";
+import { U20, u20Patch, type U20Library } from "@/lib/midi/roland-u20";
+import { U20BankPanel } from "./U20BankPanel";
 import { getInstrumentName } from "@/lib/midi/gm-instruments";
 
 type Actions = {
@@ -407,6 +409,7 @@ export function CompanionBank({
   ...actions
 }: Actions & { setup: DeviceSetup }) {
   const [banks, setBanks] = useState<K1Library[]>([]);
+  const [roland, setRoland] = useState<U20Library[]>([]);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const token = useRef<symbol | null>(null);
@@ -415,19 +418,24 @@ export function CompanionBank({
       ? c.programs.map((program) => ({ channel, program }))
       : [],
   );
-  async function open(file: File) {
+  const rolandHint = setup.channels.flatMap((c, channel) =>
+    c.devices.includes(U20)
+      ? c.programs.map((program) => ({ channel, program }))
+      : [],
+  );
+  async function open(files: File[]) {
     const now = Symbol();
     token.current = now;
     setLoading(true);
     setError("");
     setBanks([]);
+    setRoland([]);
     try {
-      if (file.size > MAX_SETUP_FILE)
-        throw new Error("Choose a sound bank up to 2 MB.");
-      const { k1 } = await readSetupFile(
-        new Uint8Array(await file.arrayBuffer()),
-      );
-      if (token.current === now) setBanks(k1);
+      const { k1, u20 } = await readCompanionFiles(files);
+      if (token.current === now) {
+        setBanks(k1);
+        setRoland(u20);
+      }
     } catch (e) {
       if (token.current === now)
         setError(e instanceof Error ? e.message : "Could not open this bank.");
@@ -438,23 +446,25 @@ export function CompanionBank({
   return (
     <details className="border-b border-notator-border px-3 py-2 font-sans text-xs leading-relaxed">
       <summary className="cursor-pointer text-notator-accent">
-        Load a local Kawai K1 bank
+        Load a Kawai K1 or Roland U-20 / U-220 bank
+        {rolandHint.length === 1 ? " · U-20 " + u20Patch(rolandHint[0].program) + "?" : ""}
         {hint.length === 1 ? " · " + k1Slot(hint[0].program) : ""}
       </summary>
       <div className="mt-2 space-y-2">
         <p className="text-notator-text-muted">
-          Have a separate dump? Preview a .syx or .mid file here. The bank stays
+          Choose one .mid file or related .syx files together. The bank stays
           on this device. Applying a patch affects this listening session only.
         </p>
         <input
           type="file"
           accept=".syx,.mid,.midi"
-          aria-label="Choose Kawai K1 MIDI or SysEx file"
+          multiple
+          aria-label="Choose K1 or U-20 MIDI or SysEx files"
           className="w-full max-w-full file:mr-2 file:rounded file:border file:border-notator-border file:bg-notator-panel file:px-2 file:py-1 file:text-notator-accent"
           onChange={(e) => {
-            const file = e.currentTarget.files?.[0];
+            const files = Array.from(e.currentTarget.files ?? []);
             e.currentTarget.value = "";
-            if (file) void open(file);
+            if (files.length) void open(files);
           }}
         />
         {loading && <p role="status">Reading patches…</p>}
@@ -463,6 +473,15 @@ export function CompanionBank({
             {error}
           </p>
         )}
+        {roland.map((lib, i) => (
+          <U20BankPanel
+            key={i}
+            library={lib}
+            companion
+            hint={rolandHint.length === 1 ? rolandHint[0] : undefined}
+            {...actions}
+          />
+        ))}
         {banks.map((lib, i) => (
           <K1BankPanel
             key={i}

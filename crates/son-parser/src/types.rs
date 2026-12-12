@@ -43,6 +43,9 @@ pub struct SongData {
     /// Kawai K1 Single and Multi patches, plus scheduled selections.
     #[cfg_attr(feature = "wasm", serde(skip_serializing_if = "Option::is_none"))]
     pub kawai_k1: Option<crate::kawai_k1::Setup>,
+    /// Roland U-20/U-220 sound, timbre and rhythm banks.
+    #[cfg_attr(feature = "wasm", serde(skip_serializing_if = "Option::is_none"))]
+    pub roland_u20: Option<crate::roland_u20::Setup>,
     /// Korg M1 bank contents and the scheduled messages that select them.
     #[cfg_attr(feature = "wasm", serde(skip_serializing_if = "Option::is_none"))]
     pub korg_m1: Option<crate::korg_m1::Setup>,

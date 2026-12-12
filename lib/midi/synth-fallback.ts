@@ -90,6 +90,15 @@ function channelPan(state: Channel): number {
   return Math.max(-1, Math.min(1, (state.pan - 64) / 63));
 }
 
+// A layered patch can assign different up/down bend ranges to voices
+// that share a channel. Use the same range at attack and during a bend.
+function pitchOffset(state: Channel, layer?: VoiceLayer) {
+  const range = state.wheel < 0 ? layer?.bendDown : layer?.bendUp;
+  return range === undefined
+    ? state.bend
+    : (Math.abs(state.wheel) / 8192) * range * 100;
+}
+
 interface Attack {
   ctx: AudioContext;
   ch: number;
@@ -97,7 +106,7 @@ interface Attack {
   t: number;
   slot?: number;
   velocity: number;
-  wheel: number;
+  state: Channel;
 }
 
 interface Voice {
@@ -490,7 +499,7 @@ export class SynthFallback {
     state.bend = cents;
     for (const voice of this.voices[ch]) {
       if (voice.state !== "released") {
-        voice.source.detune?.setValueAtTime(cents + (voice.tuning ?? 0), t);
+        voice.source.detune?.setValueAtTime(pitchOffset(state, voice.layer) + (voice.tuning ?? 0), t);
       }
     }
   }
@@ -514,7 +523,7 @@ export class SynthFallback {
     const t = this.time(when);
     const channelState = this.channelAt(ch, t);
     const profile = this.profiles.get(ch);
-    const attack: Attack = { ctx, ch, key, velocity, t, slot, wheel: channelState.bend };
+    const attack: Attack = { ctx, ch, key, velocity, t, slot, state: channelState };
     if (profile?.layers) {
       const strike = ++this.serial;
       const owner = (slot ?? -1) * 128 + key;
@@ -554,14 +563,22 @@ export class SynthFallback {
   }
 
   private startVoice(
-    { ctx, ch, key, velocity, t, slot, wheel }: Attack,
+    { ctx, ch, key, velocity, t, slot, state }: Attack,
     nn: number, drum: boolean, id: number, tuning: number,
     pad?: DrumTrigger, layer?: VoiceLayer, strike?: number,
   ) {
     const pan = layer?.pan ?? pad?.pan;
     const level = layer?.level ?? pad?.level ?? 127;
     const group = pad?.group;
-    const closeHat = drum && group === undefined && (nn === 42 || nn === 44);
+    // A U-series instrument can mute one other source key without
+    // requiring the target to mute it back. Shared GM samples are common.
+    if (layer?.muteKey !== undefined) {
+      for (const voice of this.voices[ch]) {
+        if (voice.start <= t && voice.layer?.rhythm && voice.note === layer.muteKey)
+          this.releaseVoice(voice, t);
+      }
+    }
+    const closeHat = drum && !layer?.rhythm && group === undefined && (nn === 42 || nn === 44);
     if (group || closeHat) {
       for (const voice of this.voices[ch]) {
         if (
@@ -586,6 +603,7 @@ export class SynthFallback {
     }
     const volume =
       (Math.min(127, velocity) / 127) * 0.8 * (level / 127);
+    const percussive = drum || (layer?.rhythm && !layer.gate);
     const envelope = preset
       ? this.player?.queueWaveTable(
           ctx,
@@ -593,7 +611,7 @@ export class SynthFallback {
           preset,
           t,
           nn,
-          drum ? 1.5 : 120,
+          percussive ? 1.5 : 120,
           volume,
         )
       : null;
@@ -610,8 +628,8 @@ export class SynthFallback {
           end: envelope.when + envelope.duration,
           state: "held",
         }
-      : this.localVoice(ctx, target, nn, volume, drum, t);
-    const bend = drum ? 0 : wheel;
+      : this.localVoice(ctx, target, nn, volume, !!percussive, t);
+    const bend = drum ? 0 : pitchOffset(state, layer);
     voice.layer = layer;
     voice.strike = strike;
     voice.tuning = tuning;
@@ -623,7 +641,7 @@ export class SynthFallback {
     voice.note = key;
     voice.sounding = nn;
     voice.group = group;
-    voice.gate = pad?.gate;
+    voice.gate = layer?.gate ?? pad?.gate;
     voice.slot = slot;
     voices.add(voice);
     voice.source.onended = () => voices.delete(voice);
@@ -675,14 +693,14 @@ export class SynthFallback {
     for (const voice of this.voices[ch]) {
       if (
         voice.strike !== strike ||
-        voice.layer?.drumKey !== undefined ||
+        ((voice.layer?.drumKey !== undefined || voice.layer?.rhythm) && !voice.gate) ||
         (drum && !voice.gate) ||
         voice.slot !== slot ||
         voice.note !== (note & 0x7f) ||
         voice.state !== "held"
       )
         continue;
-      if (this.channelAt(ch, t).sustain) {
+      if (voice.layer?.receiveHold !== false && this.channelAt(ch, t).sustain) {
         voice.state = "sustained";
       } else {
         this.releaseVoice(voice, t);

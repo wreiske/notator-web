@@ -1,5 +1,6 @@
 import type { SongData, SysExEvent, TrackEvent } from "@/lib/son-parser/types";
 import { hrLibraries, hrSlot, type Hr16Library } from "./hr16";
+import { u20Libraries, type U20Library } from "./roland-u20";
 import { k1Libraries, type K1Library } from "./kawai-k1";
 import { M1, m1Libraries, type M1Library } from "./korg-m1";
 import { universalVolume, type RoutedProfile } from "./device-profile";
@@ -33,6 +34,7 @@ export type DeviceChannel = {
 export type DeviceSetup = {
   m1?: M1Library[];
   k1?: K1Library[];
+  u20?: U20Library[];
   hr16?: Hr16Library[];
   channels: DeviceChannel[];
   devices: DeviceEvidence[];
@@ -44,7 +46,7 @@ export type DeviceSetup = {
 
 function deviceLabel(name: string) {
   if (/\bhr[- ]?16b?(?!\d)/i.test(name)) return HR16;
-  if (/\bu[- ]?20\b/i.test(name)) return U20;
+  if (/\bu[- ]?2?20\b/i.test(name)) return U20;
   if (/\bk[- ]?1m?\b/i.test(name)) return K1;
   if (/\bk[- ]?5\b/i.test(name)) return "Kawai K5";
   if (/^quad(?:ra?v[er]?b|rvrb|vrb)/i.test(name)) return "Alesis QuadraVerb";
@@ -132,6 +134,7 @@ export function analyzeDeviceSetup(song: SongData): DeviceSetup {
     if (ch.confidence !== "high") ch.confidence = muted ? "medium" : (voice.confidence ?? "medium");
   }
 
+  const u20 = u20Libraries(song.rolandU20);
   const k1 = k1Libraries(song.kawaiK1);
   const seen = new Set<number>();
   // The opening SETUP is often stored in a higher-numbered pattern.
@@ -203,7 +206,7 @@ export function analyzeDeviceSetup(song: SongData): DeviceSetup {
       if (filtered && track.played && !packets.length) visit(track.events ?? [], undefined, true);
       if (!packets.length) continue;
       const location = filtered ? `${origin} (filtered)` : origin;
-      for (const dump of decodeDumps(packets, warn)) {
+      for (const dump of decodeDumps(packets, warn, !!song.rolandU20)) {
         const device = record(dump.name, "sysex", `${location} · ${dump.detail}`);
         // A stored K1 Multi can describe a different slot than the one
         // actually selected. Only its selected sections are actionable.
@@ -216,6 +219,11 @@ export function analyzeDeviceSetup(song: SongData): DeviceSetup {
   const kawai = devices.get(K1);
   if (kawai) {
     for (const b of k1) for (const v of b.parts) part(kawai, v, b.port, K1, "sysex", false);
+  }
+  for (const message of song.rolandU20?.warnings ?? []) warn(message);
+  const roland = devices.get(U20);
+  if (roland) {
+    for (const b of u20) for (const v of b.parts) part(roland, v, b.port, U20, "sysex", false);
   }
   const hr16 = hrLibraries(song.hr16);
   for (const message of song.hr16?.warnings ?? []) warn(message);
@@ -255,5 +263,5 @@ export function analyzeDeviceSetup(song: SongData): DeviceSetup {
   for (const device of list) device.channels.sort((a, b) => a - b);
   list.sort((a, b) => (a.channels[0] ?? 16) - (b.channels[0] ?? 16));
   return { channels, devices: list, sysexCount, masterVolumes, programCount, warnings,
-    ...(k1.length ? { k1 } : {}), ...(hr16.length ? { hr16 } : {}), ...(m1.length ? { m1 } : {}) };
+    ...(u20.length ? { u20 } : {}), ...(k1.length ? { k1 } : {}), ...(hr16.length ? { hr16 } : {}), ...(m1.length ? { m1 } : {}) };
 }

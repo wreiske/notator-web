@@ -371,3 +371,45 @@ test("local splits release all layers of exactly one strike, including velocity 
   assert.equal(states(), "rrrrrr");
   assert.equal(synth.strikes[25].size, 0);
 });
+
+test("U-series rhythm mute targets are directional source keys, with per-key envelope mode", async t => {
+  const { synth } = fixture(t);
+  await synth.preloadForSong([], [42,46]);
+  await synth.init();
+  const base = { gm:0, minVelocity:1, maxVelocity:127, name:"Kit", level:127,
+    pan:64, shift:0, cents:0, drumKey:46, rhythm:true, gate:false };
+  const layers = [{...base, low:60,high:60,muteKey:61,drumKey:42},
+    {...base,low:61,high:61},{...base,low:62,high:62,gate:true}];
+  synth.setProfiles([{ port:1,channel:2,layers }]);
+  const states=()=>[...synth.voices[18]].map(v=>v.state[0]).join("");
+  synth.noteOn(18,61,100,1);
+  synth.noteOff(18,61,1.01);
+  synth.noteOn(18,62,100,1.02);
+  assert.equal(states(),"hh");
+  synth.noteOn(18,60,100,1.04);
+  assert.equal(states(),"rhh");
+  synth.noteOn(18,61,100,1.05);
+  assert.equal(states(),"rhhh");
+  synth.noteOff(18,62,1.06);
+  assert.equal(states(),"rrhh");
+  synth.noteOff(18,60,1.07);
+  assert.equal(states(),"rrhh");
+});
+
+test("U-series melodic layers retain different pedal responses and asymmetric bend at attack and in flight", async t => {
+  const {synth,sources}=fixture(t);
+  await synth.preloadForSong([0]);
+  await synth.init();
+  const base={gm:0,minVelocity:1,maxVelocity:127,low:0,high:127,level:127,pan:64,shift:0,cents:4};
+  const layers=[{...base,bendDown:-12,bendUp:2,receiveHold:false},
+    {...base,bendDown:-2,bendUp:0,receiveHold:true}];
+  synth.setProfiles([{port:0,channel:3,layers}]);
+  synth.pitchWheel(3,-4096,1.01);
+  synth.noteOn(3,63,100,1.02);
+  assert.deepEqual(sources.map(v=>v.detune.events.at(-1)[1]),[-596,-96]);
+  synth.pitchWheel(3,4096,1.03);
+  assert.deepEqual(sources.map(v=>v.detune.events.at(-1)[1]),[104,4]);
+  synth.controlChange(3,64,127,1.04);
+  synth.noteOff(3,63,1.05);
+  assert.deepEqual([...synth.voices[3]].map(v=>v.state),["released","sustained"]);
+});
