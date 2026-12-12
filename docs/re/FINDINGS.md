@@ -87,10 +87,7 @@ misaligned by two bytes (terminator's trailing 2 bytes + 44-byte header).
 
 ## Emulator oracle status
 
-Headless Hatari boots NOTATOR.PRG → CREATOR.RSC → CR3.RSC, SUP16.RSC, PAR.TAB,
-NOTATOR.FTN, then tries `language.t` and dies with an address error at
-Ghidra 0x1a932 (`FUN_0001a91c`, song base pointer garbage). Cause not yet known
-(dongle check, missing file, or headless artefact).
+The original boot attempt failed at 0x1a932. The [historical 3.0 harness](04-emulator-oracle.md) documents that investigation. The current [3.21 harness](../../tools/oracle/321.md) opens and saves songs, exercises editing operations and captures serial MIDI, the editor screen and GEM printer files. See the [compatibility report](../parity.md) for the measured coverage.
 
 ## Arrangement playback (from the corpus, used by the player)
 
@@ -109,9 +106,7 @@ Ghidra 0x1a932 (`FUN_0001a91c`, song base pointer garbage). Cause not yet known
   or the key is outside LOWEST..HIGHEST (only when HIGHEST != 0); then track transpose, arrange transpose, COMPRESS,
   VELOCITY (result clamped to 1-127). Track flag bit 0 skips the whole track. DELAY shifts the track in file ticks.
   A ghost track plays its source's events with its own parameters.
-- **Upbeat.** The pattern position stored in ext1 plays at the entry's position; normally that is the tick origin.
-  Only two entries in the corpus use it (both in ALEXA'S.SON). The player shifts the pattern correctly but does not
-  yet play the upbeat notes themselves at their true time: events before bar 1 are clamped to bar 1 in the view.
+- **Upbeat.** The signed position affects both the launch and the cutoff. Source events before bar one keep negative file ticks in the event list. See [Graphic Arrange](15-arrange.md) and [the pickup comparison](../../tools/oracle/321.md#starting-before-bar-one) for the distinction between launch, cut and bar 1.
 
 ## Editing operations checked against the program
 
@@ -133,11 +128,9 @@ come from the corpus:
 
 Two songs with every kind of edit applied (`examples/oracle_edit.rs ... full`)
 were loaded and re-saved by Notator SL 3.0 under Hatari; `examples/content_diff.rs`
-reports 0 content differences (only the save stamps differ). Notator 3.21
-itself cannot be run without its hardware key.
+reports 0 content differences (only the save stamps differ). The [3.21 capture guide](../../tools/oracle/321.md#edit-and-file-checks) describes the subsequent tests against that version.
 
-No corpus file sets option flag 0x32B bit 0 ("32 Track/Pattern") or bit 2
-("Delay in ms"); the library warns when it meets either.
+The original corpus had neither of the following flags. In 32-track mode (0x32B bit 0), tracks 17–32 come from the next physical pattern when available. Delay in milliseconds (bit 2) changes the label shown by the track editor. Playback still uses file ticks. See [view.rs](../../crates/son-parser/src/view.rs) and [options.rs](../../crates/son-parser/src/options.rs).
 
 ## Pattern names, signatures, tempo events
 

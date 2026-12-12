@@ -1,0 +1,74 @@
+# Compatibility with Notator SL 3.21
+
+This report compares the player and its Rust library with Notator SL 3.21 running under Hatari. Each result has a specific scope. An exact event comparison establishes what will be sent or saved. Audio latency, a device's sound, page appearance and interaction with the physical equipment need separate checks.
+
+| Area | What was measured | Remaining uncertainty |
+| --- | --- | --- |
+| [Playback](#playback) | Both 129-song MIDI passes matched the corresponding Atari capture in order and content. The busy and hidden timer simulations reproduced all scheduled notes in a separate 145-file test. | Real device latency, tab suspension, setup packet delays and songs that run indefinitely |
+| [Editing](#editing) | Saved bytes from Matrix, Graphic, Hyper, Step Input, MIDI In, Transform and other edits were checked against the original program. | Unmeasured gesture combinations, keyboard layouts and live device input |
+| [Groove](#groove) | 638,550 complete track comparisons matched across 86 timing settings. Saved Adaptive and Groove operations also matched. | Recovering an unknown performance or reconstructing the editing history of a changed song |
+| [Score](#score) | Original screens and print output were compared for pitch spelling, rhythm, symbols, spacing, staff positions and breaks. | Exact glyph shapes, every font or printer, pathological layouts and full-page visual identity |
+| [Hardware](#hardware) | File and MIDI checks cover setup dumps, port routing, instrument banks, sync, recording and live transforms. The browser synth was rendered offline. | Physical device behavior, replies, electrical signals, ROM samples and exact hardware timbre |
+
+## Playback
+
+- **Original MIDI.** The first 129-song comparison covered 919,430 messages, including 381,404 note attacks and 563 system exclusive messages, plus 1,130,821 clock pulses. A second independent capture covered 919,399 messages, 381,389 attacks, 563 dumps and 1,130,652 clocks. In each pass 62 runs reached Stop and 67 were cut off manually. Different cutoffs change the totals. Both passes matched their own reference. The test keeps the startup position preamble and additional sustain clearing separate. See [MIDI comparisons](../tools/oracle/321.md).
+- **Clock timing.** With Atari ST timing and a modeled serial MIDI link, the first pass had a 19.044 ms 99th percentile message-start difference and 21.919 ms maximum. Measured from the second beat to the last clock, the longest interval discrepancy was 2.041 ms. Raw dispatch can diverge substantially when a long setup dump occupies the cable. See [clock rate and cable time](../tools/oracle/321.md#clock-rate-and-cable-time).
+- **Browser scheduling.** The 145-file stress run covered 405,299 attacks, 405,976 releases and 1,236,400 clock pulses per pass. Scheduled times agreed with the steady timer to the microsecond with recurring 320 ms stalls and separately with 1,000–1,050 ms hidden-page callbacks. These are simulated timers. The browser can still suspend an audio context or a tab. [Automatic buffering](../tools/oracle/321.md#browser-synth-timing) increases the scheduling horizon during listening. Live input and external hardware use a shorter horizon.
+- **Export.** A finite pass through the 129 input songs reproduced 888,040 ordered musical messages with their file ticks in the original-port MIDI export. This pass omits repeated Cycle playback. See [MIDI export](../tools/oracle/321.md#ordered-standard-midi-file-export).
+
+## Editing
+
+Use the horizontal piano roll to edit the source behind repeated notes. Open **Edit → Event List** or press **E** for the individual file records. **K** in that editor opens Matrix. **G** toggles the graphic timing column. **J** opens Hyper Edit. From the main page, **K** instead opens [Graphic Arrange](re/15-arrange.md).
+
+| Capture | Reference |
+| --- | --- |
+| [Matrix and graphic rows](../tools/oracle/321.md#matrix-and-the-graphic-event-list) | 295 gestures including off-grid boundaries, chord lengths, zoom, sampling and both tick resolutions |
+| [Hyper Edit](../tools/oracle/321.md#hyper-edit) | 120 gestures and instrument operations |
+| [Step Input](../tools/oracle/321.md#midi-step-input) | 40 cases and 328 saved records |
+| [MIDI In](../tools/oracle/321.md#midi-in-in-the-event-list) | 33 captures of MIDI edits to event fields |
+| [Fast Transform, Delete and Keep](../tools/oracle/321.md#fast-transform-and-delete--keep) | 89 original saves |
+| [Transform, Delete and TransCOPY](../tools/oracle/321.md#transform-delete-and-transcopy) | 23,844 archive track comparisons |
+| [Realtime Transform](../tools/oracle/321.md#realtime-transform) | 55 monitored and recorded input runs |
+
+Within a gesture, Rust checks source identity and revision before committing to the track. Edits to an occurrence of a linked or looping note stay on its source. The web editor uses explicit controls for some Atari mouse gestures. For example a held right button in Matrix does not repeatedly create and erase a stationary note.
+
+## Groove
+
+The [full timing sweep](../tools/oracle/321.md) used the 122 eligible files from 129 originals. Each pass exercised 7,425 tracks with 536,872 note attacks.
+
+| Operation | Settings | Matching track images |
+| --- | ---: | ---: |
+| Adaptive | 8 | 59,400 |
+| Preset grooves | 18 | 133,650 |
+| Six quantization modes on ten grids | 60 | 445,500 |
+| **Total** | **86** | **638,550** |
+
+These are repeated operations on the same inputs. Reapplying saved settings also matched 369 Adaptive edits and 72 groove edits on the original program. A separate historical test asks if a song still contains the result of its last recorded Adaptive operation. It reconstructed 1,572 of 1,688 displaced attacks. Edits made after quantizing can change that result even in the original program. The historical ratio does not measure implementation coverage.
+
+## Score
+
+The [print comparison](re/score-image.md) reads real GEM images. The rhythm tests checked 1,832 bars with 4,783 noteheads and 2,070 dots. The staff tests checked 176 first pages with 611 staves, 866 closing barlines and 3,435 stems. Separate runs cover 30 key signatures, enharmonic shifts, chord roots, guitar grids, note signs, part formats, joined staves, pickup bars and bar continuations. These assertions cover particular positions, counts and stored fields. On sheets too narrow for even a beat, the web layout always advances to avoid repeatedly printing the same material.
+
+Use the original printer adaptation and local font files when comparing stored sizes. Preview the page before printing. A modern browser or operating system may scale the print job.
+
+## Hardware
+
+[Device setup](device-setup.md) distinguishes recorded bytes, matched patches and inferred sounds. The implementation covers selected Korg M1, Kawai K1/K1m, Alesis HR-16/16B, Roland U-20/U-220 and Sound Canvas data. A program number alone cannot identify the contents of a user's rewritable bank. The browser uses General MIDI instruments, layers, splits, rhythm assignments and effects where the data supports them.
+
+Use **MIDI Map → Device setup** to inspect the source. For example, the tested DEADNITE file contains setup program changes and no embedded patch bank. A companion bank can be auditioned locally. Keep the original MIDI routing when using the corresponding physical instruments.
+
+The [offline listening tests](../tools/oracle/321.md#offline-sound-canvas-listening-checks) measure signal output, pitch, levels and routing. The [clock](../tools/oracle/321.md), [timecode](../tools/oracle/321.md#sync-reference-fittime-and-midi-time-code), [tape sync](../tools/oracle/321.md#tape-sync-and-ltc-stripes) and [Human Touch](../tools/oracle/321.md#human-touch) tests use captured or generated input. Hardware validation still requires the actual interfaces, peripherals and banks.
+
+## Repeating the checks
+
+Run these from the repository root after installing dependencies.
+
+```sh
+cargo test --locked --manifest-path crates/son-parser/Cargo.toml --all-features
+npm test
+npm run lint
+npm run build
+```
+
+[Rebuild the WebAssembly package](../README.md#-round-trip-serialization) after a Rust change. The public tests use generated songs, bundled demos and saved reference fingerprints. The [capture guide](../tools/oracle/321.md) describes the additional local tests. The Atari software, ROMs, user songs, recovered disk material, device banks and raw captures stay out of the published reference data.

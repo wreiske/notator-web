@@ -1,4 +1,6 @@
-# Emulator oracle — running Notator in Hatari to resave `.SON` files
+# Historical 3.0 emulator harness
+
+For the current 3.21 comparisons, see the [capture guide](../../tools/oracle/321.md) and the [compatibility report](../parity.md). The investigation below describes the older 3.0 setup.
 
 Goal: run C-Lab Notator headless in Hatari and use it as a format oracle — load a
 `.SON`, save it under a new name, collect the re-saved bytes — to discover which

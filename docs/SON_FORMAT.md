@@ -1,4 +1,6 @@
-# Notator SL .SON File Format Specification
+# Early Notator SL file format investigation
+
+> **Historical notes.** This first pass misidentified the slot table, track boundaries and tick width. For implementation, use [file layout](re/01-file-layout.md), [header fields](re/02-header-fields.md), [track events](re/03-tracks-events.md) and the [current compatibility report](parity.md).
 
 > **Version**: Notator SL 3.21 / Creator 3.16  
 > **Platform**: Atari ST (Motorola 68000, big-endian)  

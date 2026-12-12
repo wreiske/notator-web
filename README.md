@@ -4,29 +4,32 @@
 
 **🌐 Live Demo: [notator.online](https://notator.online)**
 
-A browser-based player and parser for **Notator SL 3.21** `.SON` files, built with modern Web Audio and Web MIDI APIs. A tribute to the legendary C-Lab/eMagic Notator sequencer for the Atari ST.
+A browser-based sequencer, score editor and player for **Notator SL 3.21** `.SON` files, built with modern Web Audio and Web MIDI APIs. A tribute to the legendary C-Lab/eMagic Notator sequencer for the Atari ST.
 
 ## ✨ Features
 
-- **Complete `.SON` parser** — all 14+ event types (confirmed via Ghidra decompilation of `NOTATOR.PRG`)
-- **General MIDI playback** — realistic instrument sounds via [WebAudioFont](https://github.com/surikov/webaudiofont) (FluidR3 GM SoundFont)
-- **Full GM drum kit** on channel 10 with real kick, snare, hi-hat, cymbal samples
-- **Program Change** support — songs that specify instruments switch sounds correctly
-- **Arrangement playback** — automatic pattern sequencing (auto-advance to next pattern)
-- **Web MIDI output** — route audio to connected hardware synths/modules
-- **Edit and save `.SON`** — edits go through the Rust/WASM library; an unedited file saves byte-identical
-- **SysEx chain support** — multi-record System Exclusive messages via continuation bit
-- **Transport controls** — play, pause, stop, tempo adjustment
-- **Track mute/solo** — per-track audio control
-- **Demo files included** — 8 bundled `.SON` files from Notator tutorials
-- **My Files** — email code sign-in, 20 MB of free song storage, revocable links and optional Stripe subscriptions
-- **Community** — publish songs with original year, description, hardware and tags, then search and listen without an account
+- Play patterns, loops and four Arrange chains with either Atari ST clock timing or exact BPM. Mute and solo tracks, change tempo, and follow the same track through pattern changes.
+- Use browser instruments or route MIDI to external devices. Review Auto Map suggestions, inspect setup data and audition compatible [device banks](docs/device-setup.md).
+- Record MIDI, enter chords in steps, edit notes in the piano roll or vertical Matrix, draw controller data in Hyper Edit and apply saved Transform and Groove settings.
+- Edit and print scores with individual voices, chord charts, staff and part formatting, page preview and GEM image export.
+- Open local `.SON` songs, `.BON` backups or songs inside Atari `.ST` images. Raw disk searches are optional and local.
+- Sign in by email for a private 20 MB drive. Search shared drives, collaborate on songs, restore revisions, or publish selected songs to the community. Optional Stripe subscriptions add storage.
+
+See [compatibility with Notator SL 3.21](docs/parity.md) for measured results and limitations. The [reference guide](tools/oracle/321.md) explains how the Atari and browser tests work.
 
 ## Editing a looping track
 
 Double-click a track to open the piano roll. **Repeats** shows the full arrangement row or pattern. Select any repeat to edit its source note across every pass. **Source** shows the stored notes, including silent notes beyond the loop marker. Saving keeps the loop intact.
 
 Use **Play** to audition the current draft. After further edits, pause and play again to hear them. **Loop** (L) repeats the entry or a region you mark on the ruler with Option/Alt-click and Shift-click. **Mute** (M) and **Solo** (S) also update the main mixer. **Cancel** discards note edits and keeps the mix settings.
+
+## Editing source events
+
+Press **E** for the event list. **G** shows timing beams alongside the events. Drag a beam to move it or pull a note's lower edge across rows to give them the same duration. Use **Note offs** to reveal paired releases.
+
+Choose **Matrix** on the toolbar or press **K** inside the event list. Pitch runs left to right and time runs down. Select a note and drag on one axis to change pitch or start time, or pull the lower tip to change length. Right-click to place or lift a note. Draw and Erase also work without a second mouse button.
+
+Press **J** for Hyper Edit. On the main page, **K** opens Graphic Arrange. The [editing guide](tools/oracle/321.md#matrix-and-the-graphic-event-list) covers navigation and shortcuts.
 
 ## 🛠 Tech Stack
 
@@ -46,7 +49,7 @@ notator-web/
 │   ├── layout.tsx                 # Root layout + metadata
 │   ├── page.tsx                   # Landing page
 │   ├── player/page.tsx            # Main player view
-│   └── globals.css                # Notator dark theme
+│   └── globals.css                # System, dark and light themes
 ├── components/
 │   ├── ui/FileDropZone.tsx        # Drag-and-drop .SON upload
 │   ├── transport/TransportBar.tsx # Play/stop/pause/tempo controls
@@ -66,7 +69,8 @@ notator-web/
 │   ├── demos/                     # Bundled .SON demo files
 │   └── webaudiofont/              # Vendored WebAudioFont player
 ├── tools/
-│   └── notator-floppy/               # Floppy disk reader tool
+│   ├── oracle/                    # Local Atari regression harnesses
+│   └── notator-floppy/           # Floppy disk reader tool
 │       ├── notator_floppy.py          # CLI for disk detection/extraction
 │       ├── notator_floppy_gui.py      # GUI for bulk transfers
 │       ├── disk_reader.py             # Raw disk reading (macOS/Linux/Win)
@@ -144,7 +148,9 @@ npm test
 cargo test --manifest-path crates/son-parser/Cargo.toml --features wasm
 ```
 
-The engine schedules 150 ms ahead on the audio clock. The tests run the production WASM on four complete demo arrangements with simulated timer delays up to 131 ms. They check note and controller order, metronome clicks, and MIDI clock times against the song tempo map. For an audible check, open `/player?demo=alexa`, press Start and listen across bars 9 and 10. Repeat with a connected MIDI device to check its output latency.
+**Flags → Synth buffer** defaults to Automatic. It schedules up to 380 ms ahead for internal playback, or 1.2 seconds when the page is hidden. Live mode, MIDI output, recording and external synchronization use a shorter 150 ms window. A browser that suspends the audio context can still interrupt playback.
+
+[Timing tests](tools/oracle/321.md#browser-synth-timing) compare the production WASM and browser scheduler under steady, delayed and hidden-page timers. To listen, open [ALEXA'S](https://notator.online/player?demo=alexa) and press Start. Check the transition across bars 9 and 10. Repeat with a connected MIDI device to measure its latency.
 
 ## 🎹 Usage
 
@@ -168,47 +174,22 @@ Use **▶** to audition a sound, search the 128 GM instruments by name or number
 
 ## 📄 .SON File Format
 
-The `.SON` format is a proprietary binary format used by Notator SL/Creator on the Atari ST. This parser supports the complete format, verified against Ghidra decompilation of `NOTATOR.PRG 3.21`:
+The Atari ST file stores a big-endian image of the song heap. See the [file layout](docs/re/01-file-layout.md), [track and event fields](docs/re/03-tracks-events.md) and [Rust image model](crates/son-parser/src/image.rs). Unknown fields are preserved.
 
-### File Layout
+| Region | Start | Contents |
+| --- | --- | --- |
+| Parameters | `0x0000` | Magic `0x3B9E`, song settings and saved state |
+| Slot table | `0x0400` | 1,616 big-endian 32-bit file offsets |
+| Heap | `0x1D40` | Blocks addressed by slot, including the arrangement in slot 3 and setup in slot 7 |
 
-| Region         | Offset   | Description                                       |
-| -------------- | -------- | ------------------------------------------------- |
-| Header         | `0x0000` | Magic, tempo, ticks/measure, instrument names     |
-| Channel Config | `0x0330` | MIDI channels, programs, volumes, pans (16 slots) |
-| Arrangement    | `0x0370` | Pattern sequencing data                           |
-| Track Data     | `0x5AC8` | Boundary-separated track slots                    |
+In the normal layout, pattern 1 track 1 is slot 32. Track blocks have a 44-byte header, six-byte records and a terminator. Older songs can have 32-byte track headers. An event may have extension records for data such as SysEx, notation or arrangement entries.
 
-### Event Types (6 bytes each)
-
-| Status (& 0xF0) | Type             | Description                             |
-| --------------- | ---------------- | --------------------------------------- |
-| `0x00`          | Meta             | Pattern end markers, system events      |
-| `0x30`          | Bar Marker       | Bar/pattern boundary markers            |
-| `0x40`          | Track Setup      | Track initialization data               |
-| `0x60`          | Track Config     | Filter flags, channel/port assignment   |
-| `0x70`          | Notation         | Display-only notation data              |
-| `0x80`          | Note Off         | MIDI note release                       |
-| `0x90`          | Note On          | MIDI note with velocity                 |
-| `0xA0`          | Aftertouch       | Polyphonic key pressure                 |
-| `0xB0`          | Control Change   | CC messages (sustain, modulation, etc.) |
-| `0xC0`          | Program Change   | GM instrument selection                 |
-| `0xD0`          | Channel Pressure | Monophonic aftertouch                   |
-| `0xE0`          | Pitch Wheel      | Pitch bend data                         |
-| `0xF0`          | SysEx            | System Exclusive (multi-record chains)  |
-
-### Key Details
-
-- **768 ticks per measure** (192 ticks per beat in 4/4)
-- **Track boundaries**: `7F FF FF FF` (type A) or `00 0F FF FF` (type B)
-- **SysEx continuation**: `byte[5] & 0x80` chains records into single messages
-- **Track preamble**: 24-byte header + 8-byte name + 14-byte config = 46 bytes per slot
+The high nibble of the second byte identifies the event type. Examples include Arrange entries, loop flags, tempo commands, score events, note and controller messages, and SysEx. The low 20 bits of the first longword hold the file position. Bar 1 starts at `0x1E00`. Earlier events are pickups. A quarter note spans 192 or 384 file ticks, so a 4/4 bar spans 768 or 1,536 ticks.
 
 ## 🔧 Round-Trip Serialization
 
 All reading and writing is done by the Rust library in `crates/son-parser`
-(built to WASM in `lib/son-parser-wasm`). The file is kept as a lossless image,
-so an unedited document saves back byte-identical:
+(built to WASM in `lib/son-parser-wasm`). The Rust library keeps a lossless image. Saving an unedited document preserves every byte.
 
 ```typescript
 import { openSonDocument } from "@/lib/son-parser/wasm-adapter";
@@ -220,6 +201,7 @@ doc.setTrackNotes(2, 0, [{ start: 0, end: 192, key: 60, velocity: 100 }]);
 doc.renameTrack(2, 0, "Bass");
 
 const output = doc.toBytes(); // a complete .SON file
+doc.close();
 ```
 
 Rebuild the WASM package after changing the crate:
@@ -232,12 +214,7 @@ The format itself is documented in `docs/re/`.
 
 ## 🔬 Reverse Engineering
 
-The `.SON` format specification was derived from:
-
-1. **Hex analysis** of 15 `.SON` files from Notator tutorials
-2. **Ghidra decompilation** of `NOTATOR.PRG 3.21` using a custom [RetroGhidra](https://github.com/hippietrail/RetroGhidra) Atari ST loader (ported to Ghidra 12 API)
-3. **`FUN_000149dc`** — the 666-line main event dispatcher (`switch(status & 0xF0)`)
-4. Prior work by [Simon Cozens (son2midi)](https://github.com/simoncozens/son2midi)
+The [research notes](docs/re/FINDINGS.md) combine file analysis, disassembly of the 3.21 engine, editor and notation modules, and controlled saves, MIDI traces and print captures in Hatari. The project also builds on earlier work by [Simon Cozens](https://github.com/simoncozens/son2midi) and uses the [RetroGhidra Atari ST loader](https://github.com/hippietrail/RetroGhidra).
 
 ## 📝 License
 
