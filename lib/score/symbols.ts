@@ -199,6 +199,7 @@ export function scoreMarks(
   meta: TrackScoreMetadata | null | undefined,
   fileScale: number,
   limit: number,
+  lower = 0,
 ): ScoreMark[] {
   const out: ScoreMark[] = [];
   const scale = Math.max(1, fileScale);
@@ -212,15 +213,16 @@ export function scoreMarks(
     if (loop && start >= loop) continue;
     const lengthTicks =
       s.lengthFileTicks == null ? s.lengthTicks : s.lengthFileTicks / scale;
-    const first = loop
-      ? Math.max(0, Math.floor((-start - delay - lengthTicks) / loop))
+    const repeats = start >= 0 && loop > 0;
+    const first = repeats
+      ? Math.max(0, Math.floor((lower - start - delay - lengthTicks) / loop))
       : 0;
-    const end = loop
+    const end = repeats
       ? Math.ceil((Math.max(limit, loop) - start - delay) / loop)
       : 1;
     for (let cycle = first; cycle < end; cycle++) {
       const tick = start + cycle * loop + delay;
-      if (tick < 0 && tick + lengthTicks <= 0) continue;
+      if (tick < lower && tick + lengthTicks <= lower) continue;
       out.push({ ...s, instance: out.length, tick, lengthTicks });
     }
   }

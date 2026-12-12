@@ -5,6 +5,7 @@ import type {
   TrackScoreMetadata,
 } from "@/lib/son-parser/types";
 import { formatNotatorPos, midiNoteName } from "@/lib/notator/format";
+import { eventPosition } from "@/lib/notator/event-list";
 import { MARKINGS } from "@/lib/score/symbols";
 import type { InspectedMark } from "./ScoreSymbolControls";
 
@@ -121,7 +122,9 @@ export function ScoreEventPane({
                 }
               >
                 <span className="w-24 shrink-0 whitespace-pre tabular-nums text-notator-text-muted">
-                  {formatNotatorPos(entry.tick, signatures).formatted}
+                  {entry.tick < 0
+                    ? eventPosition(entry.tick * scale, scale, signatures)
+                    : formatNotatorPos(entry.tick, signatures, scale).formatted}
                 </span>
                 <span className="w-24 shrink-0 truncate font-semibold text-notator-accent">
                   {entry.type}

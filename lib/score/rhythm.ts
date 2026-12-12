@@ -25,6 +25,7 @@ export interface RhythmAtom {
   ticks: number;
   type: NoteDurationType;
   dotted: boolean;
+  dots?: number;
   triplet: boolean;
   group?: TupletSpan;
 }
@@ -65,7 +66,7 @@ export function snapDisplay(tick: number, grids: readonly number[]): number {
       best = error;
     }
   }
-  return Math.max(0, nearest);
+  return nearest;
 }
 
 /** Index of the first span whose exclusive end lies after tick. */
@@ -107,18 +108,18 @@ function tupletSpans(notes: RawScoreNote[], grids: number[]): TupletSpan[] {
   const detected: TupletSpan[] = [];
   const fixedGrid = grids.length === 1;
   const straight = (triplet * 3) / 2;
-  for (const span of [384, 192, 96, 48, 24]) {
+  for (const span of [768, 384, 192, 96, 48, 24]) {
     const step = span / 3;
     if (step < triplet || (fixedGrid && step !== triplet)) continue;
     const tolerance = Math.max(1, step / 5);
-    let slot = -1,
+    let slot = -Infinity,
       hits = 0,
       conflicts = false,
       dupleError = 0,
       tripleError = 0;
     const found: TupletSpan[] = [];
     const finish = () => {
-      if (slot < 0 || !hits) return;
+      if (!hits) return;
       // Prefer a larger triplet when all three subdivisions fit. For the
       // finest mixed grid, compare both readings of the entire group. This
       // also handles performances faster than either display resolution.
@@ -147,7 +148,7 @@ function tupletSpans(notes: RawScoreNote[], grids: number[]): TupletSpan[] {
       const tick = fixedGrid
         ? Math.round(note.start / step) * step
         : note.start;
-      const base = Math.max(0, Math.floor(tick / span) * span);
+      const base = Math.floor(tick / span) * span;
       if (base !== slot) {
         finish();
         slot = base;
@@ -169,6 +170,15 @@ function tupletSpans(notes: RawScoreNote[], grids: number[]): TupletSpan[] {
     detected.sort((a, b) => a.start - b.start);
   }
   return [...explicit, ...detected].sort((a, b) => a.start - b.start);
+}
+
+// F:10510 builds a table of divisors against the 768-tick whole note.
+// The alignment of an off-beat start decides the shorter candidate.
+function pulseAt(tick: number, grid: number) {
+  let a = 768,
+    b = Math.abs(Math.floor(tick)) % 768;
+  while (b) [a, b] = [b, a % b];
+  return a % 3 ? grid : a;
 }
 
 /** Quantize for engraving only. The audio/highlight clock and source event
@@ -281,30 +291,37 @@ export function notateRhythm(
       const boundaryTick =
         n.group?.end ??
         origin + (Math.floor((n.start - origin) / beat) + 1) * beat;
-      if (inter && !n.group && n.end - n.start >= 192) {
-        // Long notes played just short of a standard or dotted duration.
-        const held = n.end - n.start;
-        const full = [288, 384, 576, 768].find(
-          (x) => x > held && x - held <= Math.min(24, Math.min(...grids)),
-        );
-        if (full && n.start + full <= next) n.end = n.start + full;
+      const grid = Math.min(...ordinary);
+      if (inter && !n.group) {
+        // F:22f4c..23090. Before the next beat the choices are the
+        // subdivision at the attack and that beat. On longer holds round
+        // to a beat, preferring the earlier end on an exact half-beat.
+        if (n.end < boundaryTick) {
+          const shorter = n.start + pulseAt(n.start - origin, grid);
+          n.end =
+            boundaryTick - n.end < Math.abs(shorter - n.end)
+              ? boundaryTick
+              : shorter;
+        } else {
+          const bar = Math.max(beat, meter?.barTicks ?? 768);
+          const barEnd =
+            origin + (Math.floor((n.start - origin) / bar) + 1) * bar;
+          if (n.end < barEnd + beat / 2) {
+            n.end =
+              boundaryTick +
+              Math.ceil((n.end - boundaryTick) / beat - 0.5) * beat;
+          }
+        }
+        n.end = Math.min(n.end, next);
+      } else if (inter && n.group && n.end < boundaryTick) {
+        n.end = Math.min(next, boundaryTick);
       }
-      const target = Math.min(next, boundaryTick);
-      if (
-        inter &&
-        n.end < target &&
-        (next <= boundaryTick ||
-          target - n.end <= Math.max(48, n.end - n.start))
-      ) {
-        n.end = target;
-      } else if (
-        style?.showRests &&
-        next <= boundaryTick &&
-        n.end < next &&
-        n.end - n.start >= (next - n.start) / 2
-      ) {
+      // REST is independent of the voice's rest-visibility bit.
+      // F:288c4..28938 sets the tolerance to two binary subdivisions
+      // (three triplet subdivisions). F:23096..230ee closes the gap.
+      const tolerance = n.group ? unit(n.group) * 3 : grid * 2;
+      if (style?.showRests && next > n.end && next - n.end <= tolerance)
         n.end = next;
-      }
     }
     for (const n of written) result.push(n);
   }
@@ -318,7 +335,12 @@ export function rhythmAtoms(
   end: number,
   spans: TupletSpan[],
   rest: boolean,
-  bar?: { startTick: number; numerator: number; denominator: number },
+  bar?: {
+    startTick: number;
+    originTick?: number;
+    numerator: number;
+    denominator: number;
+  },
 ): RhythmAtom[] {
   const result: RhythmAtom[] = [];
   let cursor = start;
@@ -363,20 +385,40 @@ export function rhythmAtoms(
     }
     const stop = Math.min(end, g?.start ?? Infinity);
     let left = stop - cursor;
-    // Split rests at the next stronger beat instead of crossing it with
-    // a misleading dot. Ordinary notes may sustain across the same beat.
+    // A sustained attack between beats first finishes that beat. The
+    // remaining duration can then use the longer note values. In simple
+    // time 3.21 writes separate rests for the powers of two.
     const compound = bar?.denominator === 8 && bar.numerator % 3 === 0;
     const beat = compound ? 288 : 192;
-    const offset = (cursor - (bar?.startTick ?? 0)) % beat;
+    const origin = bar?.originTick ?? bar?.startTick ?? 0;
+    const offset = (((cursor - origin) % beat) + beat) % beat;
     if (rest && (offset || compound)) {
       const strong = [192, 96, 48, 24, 12].find((x) => offset % x === 0) ?? 12;
       left = Math.min(left, strong, beat - offset);
+    } else if (bar) {
+      if (offset) left = Math.min(left, beat - offset);
+      else if (!compound && (cursor - origin) % (2 * beat) && left < 2 * beat)
+        left = Math.min(left, beat); // preserve a stronger midpoint
     }
     const exponent = Math.min(6, Math.max(0, Math.ceil(Math.log2(768 / left))));
     const whole = 768 >> exponent;
-    const dotted = whole >= 24 && left >= whole * 1.5;
-    const ticks = Math.min(left, dotted ? whole * 1.5 : whole);
-    result.push({ ticks, type: NAMES[exponent], dotted, triplet: false });
+    let ticks = Math.min(whole, left);
+    let dots = 0;
+    if (!rest) {
+      // Each successive dot halves the preceding addition. The original
+      // displays up to five dots on a half note at 1/64 resolution.
+      for (let add = whole / 2; add >= 12 && ticks + add <= left; add /= 2) {
+        ticks += add;
+        dots++;
+      }
+    }
+    result.push({
+      ticks,
+      type: NAMES[exponent],
+      dotted: dots > 0,
+      dots,
+      triplet: false,
+    });
     cursor += ticks;
   }
   return result;

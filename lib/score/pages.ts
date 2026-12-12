@@ -1,6 +1,18 @@
 import type { PrintPageLayout, ScoreRepeatScope } from "@/lib/son-parser/types";
-import type { EngravedMeasure, EngravedTrackScore } from "./engraver";
-import { changeWidth, staffAt, type StaffChange } from "./notation";
+import {
+  tickInMeasureToX,
+  type TickAnchor,
+  type EngravedMeasure,
+  type EngravedTrackScore,
+} from "./engraver";
+import {
+  printBar,
+  PRINT_METRICS,
+  type PrintBar,
+  type PrintMetrics,
+  type PrintSurface,
+} from "./print-spacing";
+import { cancelledFifths, staffAt, type StaffChange } from "./notation";
 
 export const PAPER = {
   a4: { width: 794, height: 1123, name: "A4" },
@@ -34,11 +46,14 @@ export interface ScorePage {
 
 /** The left limit is always used. With the right limit disabled the
  * original continues from that position through the remaining material. */
-export function scoreRange(layout?: PrintPageLayout | null) {
+export function scoreRange(layout?: PrintPageLayout | null, fileTickScale = 1) {
   if (!layout) return;
-  const start = Math.max(0, layout.rangeStart);
-  if (layout.flag3e8 && layout.rangeEnd > start)
-    return { start, end: layout.rangeEnd };
+  // The signed limits at 3E0/3E4 count native file ticks. In 1/1536 mode
+  // a four-quarter pickup runs from -1536 to 0 (two ticks per view tick).
+  const scale = Math.max(1, fileTickScale);
+  const start = Math.max(-7680, layout.rangeStart) / scale;
+  const end = layout.rangeEnd / scale;
+  if (layout.flag3e8 && end > start) return { start, end };
   if (start) return { start };
 }
 
@@ -96,19 +111,23 @@ function withSignature(
   );
 }
 
-/** Change spacing between onsets, never shape or scale individual noteheads.
- * Recompute anchors and symbol endpoints as well as the visual positions. */
+interface PlacedBar {
+  width: number;
+  contentStartX: number;
+  tickAnchors: TickAnchor[];
+}
+
+/** Recompute all visual anchors, including crossing hairpins, text,
+ * crescendos and input hit targets. Every staff shares the same columns. */
 function placeScore(
   score: EngravedTrackScore,
   position: number,
   first: number,
-  after: number,
+  placed: PlacedBar[],
   line: number,
-  header: number,
-  stretch: number,
   layout?: PrintPageLayout | null,
 ): EngravedTrackScore {
-  const slice = score.measures.slice(first, after);
+  const slice = score.measures.slice(first, first + placed.length);
   const startTick = slice[0].startTick;
   const last = slice[slice.length - 1];
   const endTick = last.startTick + last.lengthTicks;
@@ -120,37 +139,34 @@ function placeScore(
     ];
   }
   let x = 0;
-  const convert = (i: number, rel: number) => {
-    const m = slice[i];
-    const pad = i === 0 ? header : m.contentStartX;
-    return pad + Math.max(0, rel - m.contentStartX) * stretch;
-  };
   const measures = slice.map((m, i) => {
-    const staves = { ...m.staves };
-    for (const id of score.staffIds) {
-      const staff = m.staves[id];
-      staves[id] = {
-        ...staff,
-        items: staff.items.map((it) => ({ ...it, x: convert(i, it.x) })),
-      };
-    }
-    const width = convert(i, m.width);
-    const result = {
+    const next = {
       ...m,
       x,
-      width,
-      staves,
-      contentStartX: i === 0 ? header : m.contentStartX,
+      ...placed[i],
+      staves: { ...m.staves },
       showTimeSig:
         i === 0 ? withSignature(m, position, line, layout) : m.showTimeSig,
-      tickAnchors: m.tickAnchors.map((a) => ({ ...a, x: convert(i, a.x) })),
-      symbols: m.symbols.map((sym) => ({
-        ...sym,
-        xInMeasure: convert(i, sym.xInMeasure),
-      })),
     };
-    x += width;
-    return result;
+    for (const id of score.staffIds) {
+      const staff = m.staves[id];
+      next.staves[id] = {
+        ...staff,
+        items: staff.items.map((it) => ({
+          ...it,
+          x:
+            it.kind === "rest" && it.wholeBar
+              ? (next.contentStartX + next.width - 12) / 2
+              : tickInMeasureToX(next, it.tickInMeasure),
+        })),
+      };
+    }
+    next.symbols = m.symbols.map((sym) => ({
+      ...sym,
+      xInMeasure: tickInMeasureToX(next, sym.tick - m.startTick),
+    }));
+    x += next.width;
+    return next;
   });
   const spanningSymbols = score.spanningSymbols
     .filter((s) => s.tick < endTick && s.endTick > startTick)
@@ -160,91 +176,211 @@ function placeScore(
         measures.length - 1,
         s.endMeasureIndex - first,
       );
+      const a = measures[measureIndex],
+        b = measures[endMeasureIndex];
       return {
         ...s,
         measureIndex,
         endMeasureIndex,
         xInMeasure:
-          s.tick < startTick ? header - 5 : convert(measureIndex, s.xInMeasure),
+          s.tick < startTick
+            ? a.contentStartX - 5
+            : tickInMeasureToX(a, s.tick - a.startTick),
         endXInEndMeasure:
           s.endTick >= endTick
-            ? measures[endMeasureIndex].width - 2
-            : convert(endMeasureIndex, s.endXInEndMeasure),
+            ? b.width - 2
+            : tickInMeasureToX(b, s.endTick - b.startTick),
       };
     });
   return { ...score, signs, measures, spanningSymbols, totalWidth: x };
 }
 
+interface LineMeasure extends PrintBar {
+  prefix: number;
+  clef: number;
+}
+
+function barPrefix(
+  scores: EngravedTrackScore[],
+  initial: EngravedMeasure,
+  first: boolean,
+  line: number,
+  metrics: PrintMetrics,
+  layout?: PrintPageLayout | null,
+) {
+  let prefix = 0,
+    clef = 0,
+    position = 0;
+  for (const score of scores) {
+    const sig = first
+      ? withSignature(initial, position, line, layout)
+      : initial.showTimeSig;
+    for (const id of score.staffIds) {
+      const change = first
+        ? initialChange(
+            score.signs[id],
+            initial.startTick,
+            position,
+            line,
+            layout,
+          )
+        : staffAt(score.signs[id], initial.startTick);
+      const changed = first || change.tick === initial.startTick;
+      const sign = changed && change.changeClef ? metrics.clef : 0;
+      const fifths =
+        changed && change.changeKey
+          ? Math.abs(change.keyFifths) + cancelledFifths(change)
+          : 0;
+      const key = fifths ? (9 * fifths + 6) * metrics.scale : 0;
+      clef = Math.max(clef, sign);
+      prefix = Math.max(prefix, sign + key + (sig ? 3 * metrics.unit : 0));
+      position++;
+    }
+  }
+  return { prefix, clef };
+}
+
+function placeBar(
+  bar: LineMeasure,
+  stretch: number,
+  metrics: PrintMetrics,
+): PlacedBar {
+  const project = (x: number) =>
+    (bar.clef + (bar.prefix - bar.clef + x) * stretch) / metrics.scale;
+  const tickAnchors = bar.anchors.map(({ tick, x }) => ({
+    tick,
+    x: project(x),
+  }));
+  return {
+    contentStartX: tickAnchors[0].x,
+    width: project(bar.width),
+    tickAnchors,
+  };
+}
+
+/** F:2760c..276ba. Project each column's left edge and advance
+ * independently, keeping the size of the notehead. Work in printer
+ * dots and align the last column backwards from the right margin. */
+function printerLine(
+  row: LineMeasure[],
+  extent: number,
+  natural: number,
+  { unit, scale }: PrintMetrics,
+) {
+  const rigid = row[0].clef;
+  const stretch = (dots: number) =>
+    Math.trunc((dots * (extent - rigid)) / (natural - rigid));
+  let source = 0,
+    left = 0;
+  return row.map((bar, i) => {
+    const final = i === row.length - 1;
+    const start = source + bar.prefix;
+    source = start + bar.width;
+    const last = bar.anchors.length - 2;
+    const half = unit / 2;
+    const advance = stretch(bar.width - (bar.anchors[last].x - half));
+    const at = (index: number) =>
+      final && index === last
+        ? extent - advance
+        : rigid + stretch(start + bar.anchors[index].x - half - rigid);
+    const right = at(last) + advance;
+    const tickAnchors = bar.anchors.map(({ tick }, j) => ({
+      tick,
+      x: ((j > last ? right : at(j) + half) - left) / scale,
+    }));
+    const width = (right - left) / scale;
+    left = right;
+    return { contentStartX: tickAnchors[0].x, width, tickAnchors };
+  });
+}
+
 export function paginateScore(
   scores: EngravedTrackScore[],
   height: number,
-  paper: PaperSize | {width:number; height:number},
+  paper: PaperSize | PrintSurface,
   layout?: PrintPageLayout | null,
   minDistance = 50,
 ): ScorePage[] {
   const ms = scores[0]?.measures;
   if (!ms?.length) return [];
-  const page = typeof paper === 'string' ? PAPER[paper] : paper;
-  const marginA = layout?.marginA ?? 0;
-  const marginB = layout?.marginB ?? 0;
-  const fit = Math.min(1, (page.width - 64 - 128) / Math.max(1, marginA + marginB));
-  const left = 32 + marginA * fit;
-  const right = page.width - 32 - marginB * fit;
+  const page: PrintSurface = typeof paper === "string" ? PAPER[paper] : paper;
+  const dpi = page.dpi;
+  const metrics = PRINT_METRICS[dpi ?? 180];
+  const pad = dpi ? 0 : 32;
+  const pen = dpi ? metrics.pen : 0;
+  const marginA = (layout?.marginA ?? 0) * (dpi ? metrics.margin : 1);
+  const marginB = (layout?.marginB ?? 0) * (dpi ? metrics.margin : 1);
+  // Degenerate margins on a small custom sheet must not put music outside it.
+  const fit = Math.min(
+    1,
+    Math.max(0, page.width - 2 * pad - pen - 96) /
+      Math.max(1, marginA + marginB),
+  );
+  const left = pad + marginA * fit;
+  const right = page.width - pad - pen - marginB * fit;
   const available = right - left;
-  const bottom = page.height - 54;
-  const labels = layout?.flag3efBit0On === false ? 12 : LABEL_WIDTH;
+  const bottom = page.height - (dpi ? 0 : 54);
+  const labels = dpi ? 0 : layout?.flag3efBit0On === false ? 12 : LABEL_WIDTH;
   const fixed = Math.max(0, Math.min(15, layout?.barsOrSize3ef ?? 0));
-  const gap = Math.max(6, Math.min(110, minDistance * 0.4));
-  // The standard 50-unit minimum distance yields a 1:1 display in the
-  // editor and about 80% of that size on a sheet.
-  const nominal = Math.min(0.8, (bottom - 88) / height);
-  const target = available / nominal - labels - 6;
+  const topEdge = dpi ? Math.max(0, metrics.top - 46 * metrics.scale) : 34;
+  // An IMG driver does not invent a title line for a song without a
+  // header. Retain the document title on modern paper layouts.
+  const hasHeader = !dpi && (layout?.flag3e9 ?? true);
+  const heading = hasHeader ? 52 : 0;
+  const nominal = Math.min(
+    dpi ? metrics.scale : 0.8,
+    (bottom - topEdge - heading - 2) / height,
+  );
+  const endPad = dpi ? 0 : 6;
+  const target = (available / nominal - labels - endPad) * metrics.scale;
+  const bars = ms.map((_, i) => printBar(scores, i, minDistance, metrics));
   const pages: ScorePage[] = [];
   let top = 0,
     line = 0;
   for (let first = 0; first < ms.length; line++) {
-    const initial = ms[first];
-    let header = 22;
-    for (const [t, score] of scores.entries()) {
-      const sig = withSignature(initial, t, line, layout);
-      for (const [i, id] of score.staffIds.entries()) {
-        const change = initialChange(
-          score.signs[id],
-          initial.startTick,
-          t + i,
-          line,
-          layout,
-        );
-        header = Math.max(header, 22 + changeWidth(change) + (sig ? 24 : 0));
-      }
-    }
-    let after = first,
-      padding = header,
-      music = 0;
-    while (after < ms.length) {
-      const bar = ms[after];
-      if (
-        after > first &&
-        (fixed ? after - first >= fixed : music + padding + bar.width > target)
-      )
+    let natural = 0,
+      rigid = 0;
+    const row: LineMeasure[] = [];
+    while (first + row.length < ms.length) {
+      const i = first + row.length;
+      const { prefix, clef } = barPrefix(
+        scores,
+        ms[i],
+        !row.length,
+        line,
+        metrics,
+        layout,
+      );
+      const bar = bars[i];
+      const next = natural + prefix + bar.width;
+      if (row.length && (fixed ? row.length >= fixed : next > target + 1e-6))
         break;
-      if (after !== first) padding += bar.contentStartX;
-      music += bar.width - bar.contentStartX;
-      after++;
+      natural = next;
+      rigid += clef;
+      row.push({ ...bar, prefix, clef });
     }
+    const after = first + row.length;
     const final = after === ms.length;
     const justify = fixed > 0 || !final || layout?.flag3efBit1;
-    const stretch = justify
-      ? Math.max(1, (target - padding) / Math.max(1, music))
-      : 1;
-    const scale = Math.min(
-      nominal,
-      available / (labels + padding + music * stretch + 6),
-    );
+    const ratio = (target - rigid) / Math.max(1, natural - rigid);
+    // Keep a legible space around noteheads before reducing a crowded
+    // fixed system uniformly. An automatic final line stays at natural width.
+    const stretch = justify ? Math.max(0.72, ratio) : 1;
+    const placed =
+      dpi && (!justify || ratio >= 0.5)
+        ? printerLine(
+            row,
+            justify ? Math.round(target) : natural,
+            natural,
+            metrics,
+          )
+        : row.map((bar) => placeBar(bar, stretch, metrics));
+    const total = placed.reduce((sum, m) => sum + m.width, labels + endPad);
+    const scale = Math.min(nominal, available / total);
     if (!pages.length || top + scale * height > bottom + 1e-6) {
       const number = pages.length + 1 + (layout?.pageNumberOffset ?? 0);
       const align = layout?.pageNumAlign ?? "center";
-      const header = pages.length === 0 && (layout?.flag3e9 ?? true);
+      const header = !pages.length && hasHeader;
       pages.push({
         number,
         systems: [],
@@ -262,16 +398,19 @@ export function paginateScore(
                 : "left"
               : align,
       });
-      top = header ? 86 : 34;
+      top = topEdge + (header ? heading : 0);
     }
+    let position = 0;
+    const printed = scores.map((score) => {
+      const out = placeScore(score, position, first, placed, line, layout);
+      position += score.staffIds.length;
+      return out;
+    });
     const last = ms[after - 1];
-    const row = scores.map((sc, t) =>
-      placeScore(sc, t, first, after, line, header, stretch, layout),
-    );
     pages[pages.length - 1].systems.push({
       index: line,
-      scores: row,
-      firstTick: initial.startTick,
+      scores: printed,
+      firstTick: ms[first].startTick,
       endTick: last.startTick + last.lengthTicks,
       labels,
       scale,
@@ -279,7 +418,9 @@ export function paginateScore(
       y: top,
       final,
     });
-    top += scale * height + gap;
+    top += dpi
+      ? Math.max(scale * height, metrics.line + scale * (height - 126))
+      : scale * height + 20;
     first = after;
   }
   return pages;

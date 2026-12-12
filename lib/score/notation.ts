@@ -59,10 +59,11 @@ export function staffChanges(
   overrideClef: number | null,
   overrideKey: number | null,
   estimatedKey: number,
+  firstTick = 0,
 ): StaffChange[] {
   const storedKey = lower ? style?.lowerKey : style?.upperKey;
   const first = {
-    tick: 0,
+    tick: firstTick,
     clef:
       overrideClef ??
       (lower ? style?.lowerClef : style?.upperClef) ??

@@ -173,7 +173,7 @@ export function ScoreEditorModal({
   const [useLimits, setUseLimits] = useState(false);
   const [outputError, setOutputError] = useState("");
   const [imgJob, setImgJob] = useState<{score:ScoreOutput; name:string} | null>(null);
-  const savedRange = useMemo(()=>scoreRange(printLayout),[printLayout]);
+  const savedRange = useMemo(()=>scoreRange(printLayout,fileTickScale),[printLayout,fileTickScale]);
 
   // Close on Escape (unless textPrompt is open)
   useEffect(() => {
@@ -225,6 +225,10 @@ export function ScoreEditorModal({
     setEntryError("");
     const channel=lower?1:0;
     if(tool==="sym-meter"){
+      if(tick<0){
+        setEntryError("Set the opening meter at bar one. It also applies to pickup measures.");
+        return;
+      }
       const bar=barAt(tick,signatures);
       if(!onChangeMeter(bar,meter[0],meter[1])){
         setEntryError(bar?"Choose a later bar without overlapping another meter change.":"Use a nonzero meter at bar one.");

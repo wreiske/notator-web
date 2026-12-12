@@ -71,7 +71,7 @@ function renderScore(props: ScoreOutput & Pick<ScoreViewProps, 'imagePage'>, pag
   }
 }
 
-export function imageSheets(props: ScoreOutput, page: {width:number; height:number}) {
+export function imageSheets(props: ScoreOutput, page: import('@/lib/score/print-spacing').PrintSurface) {
   return renderScore({ ...props, theme: "atari", imagePage: page }, true);
 }
 
@@ -107,7 +107,7 @@ export function downloadScore(
 
 export function printScore(props: ScoreOutput, useLimits = true) {
   const paper = PAPER[props.paper ?? "a4"];
-  const range = useLimits ? scoreRange(props.printLayout) : undefined;
+  const range = useLimits ? scoreRange(props.printLayout, props.options.fileTickScale) : undefined;
   const sheets = renderScore(
     { ...props, theme: "atari", options: { ...props.options, range } },
     true,

@@ -325,7 +325,7 @@ export function ScoreLayoutDialog({
               </div>
               <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                 <label className="flex flex-col gap-0.5 text-[9px] text-notator-text-dim">
-                  Range Start Tick
+                  Start (file ticks)
                   <input
                     type="number"
                     min={-7680} max={1040880}
@@ -337,7 +337,7 @@ export function ScoreLayoutDialog({
                   />
                 </label>
                 <label className="flex flex-col gap-0.5 text-[9px] text-notator-text-dim">
-                  Range End Tick
+                  End (file ticks)
                   <input
                     type="number"
                     min={-7680} max={1040880}
@@ -615,7 +615,7 @@ export function ScoreLayoutDialog({
                   id="btn-print-layout-draft"
                   onClick={() => {
                     try {
-                      if (layout.flag3e8 && layout.rangeEnd<=Math.max(0,layout.rangeStart)) {
+                      if (layout.flag3e8 && layout.rangeEnd<=layout.rangeStart) {
                         throw new Error("The right limit must be after the left limit.");
                       }
                       onPrint(layout, globalParams ?? undefined);

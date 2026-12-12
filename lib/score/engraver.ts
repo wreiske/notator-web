@@ -130,6 +130,7 @@ export interface EngravedChord {
   durationTicks: number;
   durationType: NoteDurationType;
   dotted: boolean;
+  dots?: number;
   triplet: boolean;
   tupletCount?: number;
   tupletDir?: StemDirection;
@@ -154,6 +155,7 @@ export interface EngravedRest {
   durationTicks: number;
   durationType: NoteDurationType;
   dotted: boolean;
+  dots?: number;
   wholeBar: boolean;
   group?: TupletSpan;
   sourceEvent?: number;
@@ -216,6 +218,8 @@ export interface EngravedMeasure {
   showTimeSig: boolean;
   showKeySig: boolean;
   keyFifths: number;
+  /** Last position on the sheet falls inside a source measure. */
+  clippedEnd?: boolean;
   /** Horizontal room reserved before the beat for a mid-bar clef / key change. */
   signWidths: Map<number, number>;
   tailSpace?: number;
@@ -455,6 +459,7 @@ export function extractRawNotes(
   fileTickScale: number = 1,
   arrangeTranspose: number = 0,
   meta?: TrackScoreMetadata | null,
+  earliestTick = 0,
 ): RawScoreNote[] {
   const scale = Math.max(1, fileTickScale);
   const loopTicks = meta ? meta.loopFileTicks / scale : Math.max(0, track.loopTicks);
@@ -513,13 +518,15 @@ export function extractRawNotes(
   if (!baseNotes.length) return [];
   const out: RawScoreNote[] = [];
   const maxSpan = loopTicks > 0 ? Math.max(expandTotalTicks, loopTicks) : Infinity;
-  const firstCycle = loopTicks ? Math.max(0, Math.floor(-delayView / loopTicks)) : 0;
+  const lower = Math.max(-7680 / scale, Math.min(0, earliestTick));
+  const firstCycle = loopTicks ? Math.max(0, Math.floor((lower - delayView) / loopTicks)) : 0;
   const cycles = loopTicks ? Math.ceil((maxSpan - delayView) / loopTicks) : 1;
   for (let cycle = firstCycle; cycle < cycles; cycle++) {
     const offset = cycle * loopTicks + delayView;
     const limit = loopTicks > 0 ? Math.min(maxSpan, offset + loopTicks) : Infinity;
     for (const note of baseNotes) {
-      const start = Math.max(0, note.start + offset);
+      if (note.start < 0 && cycle > 0) continue;
+      const start = Math.max(lower, note.start + offset);
       const end = Math.min(limit, note.end + offset);
       if (start >= end) continue;
       out.push({
@@ -568,6 +575,7 @@ interface MeasureSpan {
   index: number;
   barNumber: number;
   startTick: number;
+  originTick: number;
   lengthTicks: number;
   numerator: number;
   denominator: number;
@@ -596,8 +604,9 @@ function buildMeasureSpans(
   const start = range?.start ?? 0;
   const minTotal = range?.end ?? Math.max(totalTicks, start+1, sigs[0].barTicks * (range ? 1 : 4));
   const out: MeasureSpan[] = [];
-  let tick = 0;
-  let barIdx = 0;
+  const firstLength = Math.max(1, sigs[0].barTicks || 768);
+  let barIdx = Math.floor(Math.max(-7680, Math.min(0, start)) / firstLength);
+  let tick = barIdx * firstLength;
   let sigIdx = 0;
   let prevNum = -1;
   let prevDen = -1;
@@ -628,6 +637,7 @@ function buildMeasureSpans(
       index: out.length,
       barNumber: barIdx + 1,
       startTick: barStart,
+      originTick: tick,
       lengthTicks: barEnd - barStart,
       numerator: sig.numerator,
       denominator: sig.denominator,
@@ -665,9 +675,11 @@ export function engraveTrack(
     options.fileTickScale ?? 1,
     options.arrangeTranspose ?? 0,
     meta,
+    options.range?.start,
   );
 
-  const marks=scoreMarks(track,meta,options.fileTickScale??1,options.range?.end??totalTicks);
+  const firstTick = Math.min(0, options.range?.start ?? 0);
+  const marks=scoreMarks(track,meta,options.fileTickScale??1,options.range?.end??totalTicks,firstTick);
   const staffStyle = meta?.staffStyle ?? null;
   const drumMap=staffStyle?.drumStaff?meta?.drumMap:null;
   const displayGrids = Array.isArray(options.displayQuantize)
@@ -712,7 +724,7 @@ export function engraveTrack(
       ? null : id === "bass" ? 0 : 1;
     return staffChanges(
       marks, staffStyle, lower, clef,
-      percussionClef ? 0 : options.keyFifths, estimated,
+      percussionClef ? 0 : options.keyFifths, estimated, firstTick,
     );
   };
   const signs = { treble: signsFor("treble"), bass: signsFor("bass"), drums: signsFor("drums") };
@@ -946,7 +958,7 @@ export function engraveTrack(
             for (const atom of rhythmAtoms(sp.startTick+from, sp.startTick+to, groups, true, sp)) {
               items.push({
                 kind: "rest", tickInMeasure: tick, absTick: sp.startTick+tick,
-                durationTicks: atom.ticks, durationType: atom.type, dotted: atom.dotted,
+                durationTicks: atom.ticks, durationType: atom.type, dotted: atom.dotted, dots: atom.dots,
                 wholeBar:false, voiceIndex:voiceCfg.idx,
                 sourceEvent:manual?.sourceEvent, sourceTick:manual?.sourceTick, sourcePitch:manual?.sourcePitch,
                 group:atom.group,
@@ -976,7 +988,7 @@ export function engraveTrack(
             const end = staffStyle?.noOverlap === false && !staffStyle.interpretation
               ? rawEnd : Math.min(rawEnd, nextOnset);
             const firstAttrs = chordSlices.find((s) => s.attrs)?.attrs;
-            const atoms = rhythmAtoms(sp.startTick + onset, sp.startTick + end, groups, false);
+            const atoms = rhythmAtoms(sp.startTick + onset, sp.startTick + end, groups, false, sp);
 
             let atomTick = onset;
             for (let ai = 0; ai < atoms.length; ai++) {
@@ -1130,7 +1142,7 @@ export function engraveTrack(
                 absTick: sp.startTick + atomTick,
                 durationTicks: atom.ticks,
                 durationType: atom.type,
-                dotted: atom.dotted,
+                dotted: atom.dotted, dots: atom.dots,
                 triplet: atom.triplet,
                 group: atom.group,
                 tupletCount: atom.group?.count,
@@ -1221,7 +1233,7 @@ export function engraveTrack(
     if (extra.size) uniqueTicks.sort((a,b)=>a-b);
     const tickX = new Map<number, number>();
     let prevX = -Infinity;
-    let prevDotted = false;
+    let prevDots = 0;
     let rightMostX = contentStartX + contentW;
     for (const t of uniqueTicks) {
       const atTick = allMeasureItems.filter((it) => it.tickInMeasure === t);
@@ -1231,15 +1243,15 @@ export function engraveTrack(
           it.kind === "chord" && it.notes.some((n) => n.accidental !== null),
       );
       const space = signWidths.get(t) ?? 0;
-      const minGap = (hasAcc ? 34 : 24) + (prevDotted ? 6 : 0) + space;
+      const minGap = (hasAcc ? 34 : 24) + prevDots * 6 + space;
       if (space > 0) x = Math.max(x, contentStartX + space + 8);
       if (prevX > -Infinity && x - prevX < minGap) {
         x = prevX + minGap;
       }
       tickX.set(t, x);
       prevX = x;
-      prevDotted = atTick.some((it) => it.dotted);
-      if (x + 18 > rightMostX) rightMostX = x + 18;
+      prevDots = atTick.reduce((n,it)=>Math.max(n,it.dots ?? Number(it.dotted)),0);
+      rightMostX = Math.max(rightMostX, x + 18 + Math.max(0,prevDots-1)*6);
     }
     if (rightMostX + 12 > maxMeasureWidth) {
       maxMeasureWidth = Math.ceil(rightMostX + 12);
@@ -1267,6 +1279,7 @@ export function engraveTrack(
       barNumber: sp.barNumber,
       startTick: sp.startTick,
       lengthTicks: sp.lengthTicks,
+      clippedEnd: options.range?.end === sp.startTick + sp.lengthTicks && sp.startTick + sp.lengthTicks < sp.originTick + sp.numerator * 768 / sp.denominator,
       numerator: sp.numerator,
       denominator: sp.denominator,
       showTimeSig: sp.showTimeSig,
@@ -1592,7 +1605,7 @@ export function alignEngravedTracks(
     );
     const tickX = new Map<number, number>();
     let prevX = -Infinity;
-    let prevDotted = false;
+    let prevDots = 0;
     let rightMostX = maxStartX + minContentW;
 
     for (const t of uniqueTicks) {
@@ -1603,15 +1616,15 @@ export function alignEngravedTracks(
           it.kind === "chord" && it.notes.some((n) => n.accidental !== null),
       );
       const space = signWidths.get(t) ?? 0;
-      const minGap = (hasAcc ? 34 : 24) + (prevDotted ? 6 : 0) + space;
+      const minGap = (hasAcc ? 34 : 24) + prevDots * 6 + space;
       if (space > 0) x = Math.max(x, maxStartX + space + 8);
       if (prevX > -Infinity && x - prevX < minGap) {
         x = prevX + minGap;
       }
       tickX.set(t, x);
       prevX = x;
-      prevDotted = atTick.some((it) => it.dotted);
-      if (x + 18 > rightMostX) rightMostX = x + 18;
+      prevDots = atTick.reduce((n,it)=>Math.max(n,it.dots ?? Number(it.dotted)),0);
+      rightMostX = Math.max(rightMostX, x + 18 + Math.max(0,prevDots-1)*6);
     }
 
     // Hyper Edit's Lock Score replaces optical spacing with a clock

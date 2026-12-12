@@ -530,6 +530,7 @@ export function SymbolInspector({
         <NumberBox
           label="Source tick"
           value={draft.tick}
+          min={-0x1e00 / scale}
           step={1 / scale}
           max={Math.floor((0xffffe - 0x1e00) / scale)}
           set={(tick) => update({ tick })}

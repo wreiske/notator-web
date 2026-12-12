@@ -34,21 +34,14 @@ export function imageProfile(
     height < 128 ||
     width > 8192 ||
     height > 8192 ||
-    width * height > 16_000_000 ||
-    width > 6 * height ||
-    height > 6 * width
+    width * height > 16_000_000
   ) {
     throw new Error(
       "This printer size is outside the supported page range. Choose another profile.",
     );
   }
-  // Match print preview for paper sheets. Use the driver's actual aspect
-  // ratio for custom sizes, with space for the title, staff and footer.
-  const factor = Math.max(96 / printer.dpi, 340 / width, 264 / height);
-  const page =
-    mode === "paper"
-      ? sheet
-      : { width: width * factor, height: height * factor };
+  // Work in actual printer dots for legacy page geometry.
+  const page = mode === "paper" ? sheet : { width, height, dpi: printer.dpi };
   return { printer, page };
 }
 

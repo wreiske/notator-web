@@ -38,6 +38,7 @@ import {
   type StaffId,
 } from "@/lib/score/engraver";
 import { CLEFS, cancelledFifths, changeWidth, staffAt, type StaffChange } from "@/lib/score/notation";
+import { PRINT_METRICS, type PrintSurface } from "@/lib/score/print-spacing";
 import { LABEL_WIDTH, paginateScore, printedBarNumber, type ScoreSystem, type PaperSize } from "@/lib/score/pages";
 import { snapDisplay, snapTuplet } from "@/lib/score/rhythm";
 import { layoutCaptions, printerTier } from "@/lib/score/typography";
@@ -89,7 +90,7 @@ export interface ScoreViewProps {
   /** Multi-system paginated sheet music mode (`Page Mode`) */
   pageMode?: boolean;
   paper?: PaperSize;
-  imagePage?: {width:number; height:number};
+  imagePage?: PrintSurface;
   /** Produce self-contained static sheet output without transport overlays. */
   output?: boolean;
   /** Song title shown in Page Mode sheet header */
@@ -203,22 +204,20 @@ function TrebleClefGlyph({
   bottomLineY: number;
   color: string;
 }) {
-  // Anchored so the G4 spiral centers squarely on bottomLineY - 2*STEP_PX (line 2)
+  // The inner loop wraps the G line. Use an outline for the variations
+  // in pen width so it also survives one-bit printing at 72 dpi.
   const gLineY = bottomLineY - LINE_GAP;
   return (
-    <g
-      transform={`translate(${x}, ${gLineY}) scale(0.95)`}
-      fill="none"
-      stroke={color}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      {/* Main G-clef S-curve & lower spiral */}
-      <path
-        d="M 1 20 C -5 22, -7 16, -3 14 C 0 13, 2 16, 0 18 M 1 20 L 2 -27 C 2 -32, 7 -32, 8 -26 C 9 -18, -7 -10, -7 1 C -7 9, 1 12, 7 8 C 12 4, 11 -4, 4 -5 C -2 -6, -5 -1, -2 4 C 0 6, 3 5, 4 3"
-        strokeWidth="1.95"
-      />
-      <circle cx="-2.5" cy="17.2" r="2.1" fill={color} stroke="none" />
+    <g transform={`translate(${x}, ${gLineY})`} fill={color}>
+      <path d="M 3 -41 C -3 -35 -5 -29 -3 -19 L 4 13
+        C 5.5 21 -2 23 -5 19 C -1 21 1 16 -1 14
+        C -4 11 -9 14 -7 19 C -4 25 7 23 5.4 13
+        L -1.6 -20 C -3 -27 0 -33 4 -35
+        C 8 -26 -4 -19 -10 -10 C -18 2 -7 13 3 10
+        C 16 7 14 -9 3 -9 C -6 -9 -9 2 -1 5
+        C -7 -1 -2 -6 3 -5 C 11 -4 12 7 3 9
+        C -5 11 -13 3 -8 -5 C -3 -13 7 -20 6 -32
+        C 6 -36 4 -39 3 -41 Z" />
     </g>
   );
 }
@@ -467,8 +466,8 @@ function RestGlyph({
           ))}
         </g>
       )}
-      {rest.dotted && (
-        <circle cx={x + 9} cy={line3Y - 3} r="1.7" fill={color} />
+      {Array.from({length:rest.dots ?? Number(rest.dotted)},(_,i) =>
+        <circle key={i} cx={x + 9 + i * 6} cy={line3Y - 3} r="1.7" fill={color} />
       )}
     </g>
   );
@@ -781,7 +780,7 @@ export function ScoreView({
       return;
     }
     if (activeTool === "select" && onSeek) {
-      onSeek(hit.tick);
+      onSeek(Math.max(0, hit.tick));
     }
   };
 
@@ -799,6 +798,12 @@ export function ScoreView({
     const render = (system?:ScoreSystem) => {
       const highlights = new Map<number, Highlight[]>();
       const labels = system?.labels ?? TRACK_LABEL_W;
+      const dpi = imagePage?.dpi;
+      const metrics = dpi && PRINT_METRICS[dpi];
+      const hairline = metrics ? (dpi === 300 ? 2 : 1) / metrics.scale : 0;
+      const rule = metrics ? metrics.pen / metrics.scale : 0;
+      const stemOffset = metrics ? metrics.unit / (2 * metrics.scale) : 4.6;
+      const stemShift = metrics && dpi !== 300 ? hairline / 2 : 0;
       const notation = (
       <g>
         {/* Render each engraved track */}
@@ -824,6 +829,11 @@ export function ScoreView({
 
           return (
             <g key={`${score.trackSlot}-${tIdx}`}>
+              {imagePage?.dpi && printLayout?.flag3efBit0On !== false &&
+                <text data-part-name={score.trackSlot} x={6}
+                  y={firstTopY - (imagePage.dpi === 180 ? 22 : 21)}
+                  fontSize={imagePage.dpi === 72 ? 9 : imagePage.dpi === 180 ? 10 : 7}
+                  fontFamily="monospace" fill={pal.ink}>{score.trackName}</text>}
               {/* Track Name label on left */}
               {labels === LABEL_WIDTH && <>
               <text
@@ -853,12 +863,12 @@ export function ScoreView({
               </>}
               {/* System initial barline + Piano brace for Grand Staff */}
               <line
-                x1={labels}
+                x1={labels + rule / 2}
                 y1={firstTopY}
-                x2={labels}
-                y2={lastBottomY}
+                x2={labels + rule / 2}
+                y2={lastBottomY + hairline}
                 stroke={pal.barLine}
-                strokeWidth="1.6"
+                strokeWidth={rule || 1.6}
               />
               {isGrand && (
                 <PianoBraceGlyph
@@ -888,8 +898,9 @@ export function ScoreView({
                       return (
                         <text
                           data-bar-number={displayBar}
-                          x={mx + (system && mIdx === 0 ? Math.min(52, measure.contentStartX - 8) : 4)}
-                          y={firstTopY - (system ? 6 : 12)}
+                          x={mx + (imagePage?.dpi ? (mIdx === 0 ? (imagePage.dpi === 72 ? 55 : imagePage.dpi === 180 ? 53 : 46) : 0)
+                            : system && mIdx === 0 ? Math.min(52, measure.contentStartX - 8) : 4)}
+                          y={firstTopY - (imagePage?.dpi ? (imagePage.dpi === 72 ? 3 : 4) : system ? 6 : 12)}
                           textAnchor={system ? "middle" : "start"}
                           fontSize="9"
                           fontFamily="IBM Plex Mono, monospace"
@@ -908,7 +919,13 @@ export function ScoreView({
                       const changes = score.signs[staffId].filter(c =>
                         c.tick >= measure.startTick && c.tick < measure.startTick + measure.lengthTicks
                       );
-                      const timeSigX = mx + measure.contentStartX - 24;
+                      const timeSigX = metrics
+                        ? mx + Math.max(5, Math.min(
+                            measure.contentStartX - stemOffset * 3,
+                            ((changes[0]?.changeClef ? metrics.clef : 0) + metrics.unit) / metrics.scale
+                              + (changes[0]?.changeKey && changes[0].keyFifths ? 9 * Math.abs(changes[0].keyFifths) + 6 : 0),
+                          )) - 4
+                        : mx + measure.contentStartX - 24;
 
                       return (
                         <g key={staffId}>
@@ -917,17 +934,17 @@ export function ScoreView({
                               key={lineIdx}
                               data-staff-line={lineIdx}
                               x1={mx}
-                              y1={sTopY + lineIdx * LINE_GAP}
+                              y1={sTopY + lineIdx * LINE_GAP + hairline / 2}
                               x2={mEndX}
-                              y2={sTopY + lineIdx * LINE_GAP}
+                              y2={sTopY + lineIdx * LINE_GAP + hairline / 2}
                               stroke={pal.staffLine}
-                              strokeWidth="0.95"
+                              strokeWidth={hairline || 0.95}
                             />
                           ))}
 
                           {changes.map((change) => {
                             const rel = change.tick - measure.startTick;
-                            const x = rel === 0 ? mx + 3 : mx + tickInMeasureToX(measure, rel) - changeWidth(change) - 18;
+                            const x = rel === 0 ? mx + (metrics ? 6 : 3) : mx + tickInMeasureToX(measure, rel) - changeWidth(change) - 18;
                             if(score.singleLine)return null;
                             return <StaffSigns key={change.tick} change={change} x={x}
                               bottom={sBottomY} color={pal.ink} drums={score.percussionClef} />;
@@ -946,7 +963,8 @@ export function ScoreView({
                               fill={pal.ink}
                               fontFamily="Georgia, serif"
                               fontWeight="700"
-                              fontSize="17"
+                              fontSize={metrics ? 20 : 17}
+                              fontStyle={metrics ? "italic" : undefined}
                               textAnchor="middle"
                             >
                               <text x={timeSigX + 4} y={sTopY + 15}>
@@ -965,7 +983,7 @@ export function ScoreView({
                             );
                             const first = chords[0];
                             const last = chords[chords.length - 1];
-                            const stemXOffset = beam.stemDir === 1 ? 4.6 : -4.6;
+                            const stemXOffset = beam.stemDir * stemOffset + stemShift;
                             const x1 = mx + first.x + stemXOffset;
                             const x2 = mx + last.x + stemXOffset;
                             const y1 =
@@ -1048,7 +1066,7 @@ export function ScoreView({
                                       x2={cx}
                                       y2={beamY}
                                       stroke={pal.ink}
-                                      strokeWidth="1.2"
+                                      strokeWidth={hairline || 1.2}
                                     />
                                   );
                                 })}
@@ -1160,18 +1178,19 @@ export function ScoreView({
                             const highHead =
                               chord.notes[chord.notes.length - 1];
                             const stemX =
-                              cx + (chord.stemDir === 1 ? 4.6 : -4.6);
+                              cx + chord.stemDir * stemOffset + stemShift;
                             const stemStartY =
                               sBottomY -
                               (chord.stemDir === 1
                                 ? lowHead.staffPos
                                 : highHead.staffPos) *
                                 STEP_PX;
+                            const stemHeight = metrics ? 7 : 6.5;
                             const stemEndY =
                               sBottomY -
                               (chord.stemDir === 1
-                                ? highHead.staffPos + 6.5
-                                : lowHead.staffPos - 6.5) *
+                                ? highHead.staffPos + stemHeight
+                                : lowHead.staffPos - stemHeight) *
                                 STEP_PX;
 
                             // Ledger lines needed for this chord
@@ -1221,7 +1240,7 @@ export function ScoreView({
                                       x2={stemX}
                                       y2={stemEndY}
                                       stroke={pal.ink}
-                                      strokeWidth="1.2"
+                                      strokeWidth={hairline || 1.2}
                                     />
                                     {flagCount > 0 && (
                                       <FlagGlyph
@@ -1277,7 +1296,7 @@ export function ScoreView({
                                         />
                                       )}
 
-                                      <g transform={`translate(${hx}, ${hy}) scale(${sc})`} data-head={head.headStyle}>
+                                      <g transform={`translate(${hx}, ${hy}) scale(${sc * (metrics ? stemOffset / 4.8 : 1)} ${sc})`} data-head={head.headStyle}>
                                         <title>{`${score.drumMap?.names[head.sourcePitch]?.trim() || midiNoteName(head.pitch)} · vel ${head.velocity} · tick ${chord.absTick}`}</title>
                                         <NoteheadGlyph
                                           style={head.headStyle}
@@ -1288,9 +1307,9 @@ export function ScoreView({
                                       </g>
 
                                       {/* Augmentation dot */}
-                                      {chord.dotted && (
-                                        <circle
-                                          cx={hx + 8.5}
+                                      {Array.from({length:chord.dots ?? Number(chord.dotted)},(_,i) =>
+                                        <circle key={i} data-augmentation-dot={i+1}
+                                          cx={hx + (metrics ? 12 : 8.5) + i * 6}
                                           cy={
                                             head.staffPos % 2 === 0
                                               ? hy - 2.5
@@ -1396,7 +1415,10 @@ export function ScoreView({
                     )}
                     {!measure.symbols.some(s=>s.subtype===56 && s.tick===measure.startTick+measure.lengthTicks) &&
                       !score.measures[mIdx+1]?.symbols.some(s=>s.subtype===56 && s.tick===measure.startTick+measure.lengthTicks) &&
-                      <Barline x={mEndX} top={firstTopY} bottom={lastBottomY} kind={isLastMeasure?8:undefined} color={pal.barLine}/>}
+                      (metrics
+                        ? <line x1={mEndX + rule / 2} x2={mEndX + rule / 2} y1={firstTopY} y2={lastBottomY + hairline}
+                            stroke={pal.barLine} strokeWidth={rule} />
+                        : <Barline x={mEndX} top={firstTopY} bottom={lastBottomY} kind={isLastMeasure?8:undefined} color={pal.barLine}/>)}
                     {measure.symbols.map(sym=>{
                       const caption = captions.labels.get(sym.instance);
                       if(caption) return <ScoreText key={sym.instance} caption={caption}
@@ -1461,7 +1483,7 @@ export function ScoreView({
     };
     return pageMode ? pages.flatMap(p=>p.systems.map(render)) : [render()];
   }, [
-    trackLayouts, pages, pageMode, output, options.graphics, options.typography, tier,
+    trackLayouts, pages, pageMode, imagePage, output, options.graphics, options.typography, tier,
     pal,
     printLayout,
     selectedNoteId,
@@ -1590,7 +1612,8 @@ export function ScoreView({
                   {body(sys)}
                 </g>)}
               {align && <text data-page-number={page.number} x={align==="left"?page.left:align==="right"?page.right:(page.left+page.right)/2}
-                y={20} fill={pal.muted} fontFamily="Georgia,serif" fontSize={14}
+                y={imagePage?.dpi === 72 ? 12 : imagePage?.dpi ? 25 : 20} fill={pal.muted} fontFamily="Georgia,serif"
+                fontSize={imagePage?.dpi === 72 ? 9 : imagePage?.dpi ? 17 : 14}
                 textAnchor={align==="left"?"start":align==="right"?"end":"middle"}>{page.number}</text>}
             </svg>
           );

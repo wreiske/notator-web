@@ -1579,3 +1579,161 @@ test("explicit triplet format leaves ordinary divisions unmarked and ties subdiv
     );
   }
 });
+
+test("pickup notes keep their ticks through notation, repeats, marking and deletion", async (t) => {
+  for (const scale of [1, 2]) {
+    const d = await newSonDocument();
+    t.after(() => d.close());
+    if (scale === 2) d.setHiRes1536(true);
+    d.setTrackNotes(1, 0, notes(4, 64));
+    d.setTrackLoop(1, 0, 4);
+    for (const n of notes(4, 67))
+      assert.equal(
+        d.insertScoreNote(
+          1,
+          0,
+          { ...n, start: n.start - 768, end: n.end - 768 },
+          0,
+        ),
+        true,
+      );
+    assert.equal(
+      d.insertScoreNote(
+        1,
+        0,
+        { key: 63, start: -7680, end: -7670, velocity: 80 },
+        0,
+      ),
+      scale === 1,
+    );
+    if (scale === 1) d.undoTrack();
+    assert.equal(
+      d.insertScoreNote(
+        1,
+        0,
+        { key: 63, start: -7681, end: -7600, velocity: 80 },
+        0,
+      ),
+      false,
+    );
+    const layout = {
+      ...d.printPageLayout(),
+      rangeStart: -768 * scale,
+      rangeEnd: 1536 * scale,
+    };
+    d.setPrintPageLayout(layout);
+    const range = scoreRange(d.printPageLayout(), scale);
+    assert.deepEqual(range, { start: -768, end: 1536 });
+    const first = d.trackScoreMetadata(1, 0).notes[0];
+    assert.deepEqual(
+      [first.tick, first.fileTick, first.endFileTick],
+      [-768, -768 * scale, -576 * scale],
+    );
+    const sc = score(d, 0, 4, { range });
+    assert.deepEqual(
+      sc.measures.map((m) => m.barNumber),
+      [0, 1, 2],
+    );
+    assert.deepEqual(
+      heads(sc).map((n) => n.sourceTick),
+      [-768, -576, -384, -192, 0, 192, 384, 576, 0, 192, 384, 576],
+    );
+    const system = paginateScore(
+      alignEngravedTracks([sc]),
+      126,
+      { width: 1064, height: 710, dpi: 180 },
+      layout,
+      50,
+    )[0].systems[0];
+    assert.deepEqual(
+      system.scores[0].measures.map((m) =>
+        Math.round((m.x + m.width) * system.scale),
+      ),
+      [385, 661, 937],
+    );
+    for (const tick of [-768, -576, -384, -192, 0, 192])
+      assert.equal(scoreXToTick(sc, tickToScoreX(sc, tick)), tick);
+    assert.equal(heads(score(d, 0, 2)).length, 8);
+    assert.ok(d.markNotes(1, 0, [first], { kind: "spelling", value: 1 }));
+    const text = d.placeScoreSymbol(1, 0, {
+      subtype: 60,
+      tick: -192,
+      text: "Pickup",
+    });
+    assert.ok(text >= 0);
+    const re = await openSonDocument(d.toBytes());
+    t.after(() => re.close());
+    const sym = track(re).symbols.find((s) => s.index === text);
+    assert.equal(sym.fileTick, -192 * scale);
+    const patch = { ...identifySymbol(sym), fileTick: -192 * scale + 1 };
+    assert.ok(re.editScoreSymbol(1, 0, patch) >= 0);
+    assert.equal(re.editScoreSymbol(1, 0, patch), -1);
+    const ms = score(re, 0, 4, { range }).measures.flatMap((m) =>
+      m.symbols.filter((s) => s.subtype === 60),
+    );
+    assert.deepEqual(
+      ms.map((s) => s.tick),
+      [-192 + 1 / scale],
+    );
+    const actual = re.trackScoreMetadata(1, 0).notes[0];
+    assert.equal(
+      re.deleteScoreNote(1, 0, actual.eventIndex, 0, actual.pitch),
+      false,
+    );
+    assert.equal(
+      re.deleteScoreNote(1, 0, actual.eventIndex, actual.tick, actual.pitch),
+      true,
+    );
+    assert.equal(re.trackScoreMetadata(1, 0).notes[0].tick, -576);
+    assert.ok(re.undoTrack());
+    assert.equal(re.trackScoreMetadata(1, 0).notes[0].tick, -768);
+    const pickup = score(re, 0, 4, {
+      range: scoreRange(
+        { ...layout, rangeStart: -384 * scale, rangeEnd: -192 * scale },
+        scale,
+      ),
+    });
+    assert.deepEqual(
+      heads(pickup).map((n) => n.sourceTick),
+      [-384],
+    );
+  }
+});
+
+test("pickup triplets, an odd high-resolution tick and the start of bar one stay distinct", async (t) => {
+  const d = await newSonDocument();
+  t.after(() => d.close());
+  d.setHiRes1536(true);
+  d.setTrackNotes(1, 0, notes(2));
+  for (const n of notes(3, 67, 64))
+    d.insertScoreNote(
+      1,
+      0,
+      { ...n, start: n.start - 192, end: n.end - 192 },
+      0,
+    );
+  const sc = score(d, 0, 2, {
+    displayQuantize: [48, 32],
+    range: { start: -192, end: 384 },
+  });
+  assert.deepEqual(
+    sc.measures[0].staves.treble.items.map((it) => [
+      it.absTick,
+      it.group?.count,
+    ]),
+    [
+      [-192, 3],
+      [-128, 3],
+      [-64, 3],
+    ],
+  );
+  d.applyEventEdit(1, 0, d.eventSnapshot(1, 0), {
+    kind: "insert",
+    fileTick: -1,
+    record: { kind: "note", channel: 0, key: 60, velocity: 92, length: 1 },
+  });
+  const odd = d.trackScoreMetadata(1, 0).notes.find((n) => n.fileTick === -1);
+  assert.deepEqual([odd.tick, odd.endFileTick], [-1, 0]);
+  assert.equal(d.deleteScoreNote(1, 0, odd.eventIndex, 0, 60), false);
+  assert.equal(d.deleteScoreNote(1, 0, odd.eventIndex, -1, 60), true);
+});
