@@ -758,6 +758,14 @@ pub struct Transport {
     /// Locators in view ticks (0 = bar 1); the right locator is exclusive.
     pub left_locator: u32,
     pub right_locator: u32,
+    /// Remainders for odd file ticks at 384 PPQN. Keep the integer view
+    /// tick API usable for native callers, including older serialized edits.
+    #[cfg_attr(feature = "wasm", serde(default))]
+    pub count_in_half_tick: bool,
+    #[cfg_attr(feature = "wasm", serde(default))]
+    pub left_half_tick: bool,
+    #[cfg_attr(feature = "wasm", serde(default))]
+    pub right_half_tick: bool,
 }
 
 impl SonImage {
@@ -781,15 +789,21 @@ impl SonImage {
     pub fn transport(&self) -> Transport {
         let sc = self.ticks_per_quarter() / 192;
         let pre = self.locator_preroll();
+        let count = self.param_u16(P_COUNT_IN) as u32;
+        let left = self.param_u32(P_LEFT_LOCATOR).saturating_add(pre).saturating_sub(TICK_ORIGIN);
+        let right = self.param_u32(P_RIGHT_LOCATOR).saturating_add(1 + pre).saturating_sub(TICK_ORIGIN);
         Transport {
             cycle: self.param_u8(P_CYCLE) != 0,
             autodrop: self.param_u8(P_AUTODROP) != 0,
             play_click: self.param_u8(P_PLAY_CLICK) != 0,
             midi_click: self.param_u8(P_OPTION_FLAGS) & 0x08 == 0,
             midi_timing: Some(self.midi_timing()),
-            count_in_ticks: self.param_u16(P_COUNT_IN) as u32 / sc,
-            left_locator: to_view_tick(self, self.param_u32(P_LEFT_LOCATOR).saturating_add(pre)),
-            right_locator: to_view_tick(self, self.param_u32(P_RIGHT_LOCATOR).saturating_add(1 + pre)),
+            count_in_ticks: count / sc,
+            left_locator: left / sc,
+            right_locator: right / sc,
+            count_in_half_tick: count % sc != 0,
+            left_half_tick: left % sc != 0,
+            right_half_tick: right % sc != 0,
         }
     }
 
@@ -810,11 +824,14 @@ impl SonImage {
             if m.velocity != before.velocity { self.set_param_u8(0x372, m.velocity.min(127)); }
             if m.clock_port != before.clock_port { self.set_param_u8(0x378, m.clock_port.min(5) * 4); }
         }
-        self.set_param_u16(P_COUNT_IN, t.count_in_ticks.saturating_mul(sc).min(0x7FFF) as u16);
-        let left = to_raw_position(self, t.left_locator).saturating_sub(pre);
-        let right = to_raw_position(self, t.right_locator.max(t.left_locator.saturating_add(1))).saturating_sub(pre + 1);
-        self.set_param_u32(P_LEFT_LOCATOR, left);
-        self.set_param_u32(P_RIGHT_LOCATOR, right);
+        let full = |ticks: u32, half| ticks.saturating_mul(sc)
+            .saturating_add(u32::from(sc == 2 && half));
+        self.set_param_u16(P_COUNT_IN, full(t.count_in_ticks, t.count_in_half_tick).min(0x7FFF) as u16);
+        let limit = 0x000F_FFFE - TICK_ORIGIN;
+        let left = full(t.left_locator, t.left_half_tick).min(limit - 1);
+        let right = full(t.right_locator, t.right_half_tick).clamp(left + 1, limit);
+        self.set_param_u32(P_LEFT_LOCATOR, TICK_ORIGIN + left - pre);
+        self.set_param_u32(P_RIGHT_LOCATOR, TICK_ORIGIN + right - pre - 1);
     }
 
     /// Set the time signature. Supported denominators: 4, 8, 16.

@@ -3,13 +3,16 @@
 /** Song settings stored in the file: time signature, cycle, click, locators. */
 
 import { useState } from "react";
-import type { Transport } from "@/lib/son-parser/types";
+import { formatNotatorPos, parseNotatorPos } from "@/lib/notator/format";
+import type { SignatureChange, Transport } from "@/lib/son-parser/types";
 import { NativeDialog } from "@/components/ui/NativeDialog";
 
 interface SongSettingsDialogProps {
   timeSignature: [number, number];
   transport: Transport;
   ticksPerMeasure: number;
+  signatures?: SignatureChange[];
+  fileTickScale?: number;
   onApply: (timeSignature: [number, number], transport: Transport) => void;
   onClose: () => void;
 }
@@ -18,13 +21,27 @@ export function SongSettingsDialog({
   timeSignature,
   transport,
   ticksPerMeasure,
+  signatures,
+  fileTickScale = 1,
   onApply,
   onClose,
 }: SongSettingsDialogProps) {
   const [num, setNum] = useState(timeSignature[0]);
   const [den, setDen] = useState(timeSignature[1]);
   const [t, setT] = useState(transport);
-  const bar = (tick: number) => Math.floor(tick / ticksPerMeasure) + 1;
+  const initial = (tick: number) =>
+    formatNotatorPos(tick, signatures, fileTickScale).compact;
+  const [left, setLeft] = useState(() => initial(transport.leftLocator));
+  const [right, setRight] = useState(() => initial(transport.rightLocator));
+  const leftTick = parseNotatorPos(left, signatures, fileTickScale);
+  const rightTick = parseNotatorPos(right, signatures, fileTickScale);
+  const error =
+    leftTick === null || rightTick === null
+      ? "Enter a bar number or a valid bar.beat.16th.tick position."
+      : leftTick >= rightTick
+        ? "The right locator must come after the left."
+        : null;
+  const maxBars = Math.floor(0x7fff / (fileTickScale * ticksPerMeasure));
   const input =
     "w-16 rounded border border-notator-border bg-notator-bg px-1.5 py-1 text-right tabular-nums text-notator-text";
 
@@ -67,30 +84,25 @@ export function SongSettingsDialog({
     </label>
   );
 
-  const bars = (
-    label: string,
-    key: "leftLocator" | "rightLocator" | "countInTicks",
-    base: number,
-  ) => (
-    <label className="flex items-center justify-between py-1">
-      <span className="text-notator-text-dim">{label}</span>
-      <input
-        type="number"
-        className={input}
-        min={base}
-        max={1300}
-        value={base === 0 ? Math.floor(t[key] / ticksPerMeasure) : bar(t[key])}
-        onChange={(e) =>
-          setT({
-            ...t,
-            [key]: Math.max(0, Number(e.target.value) - base) * ticksPerMeasure,
-          })
-        }
-        onKeyDown={(e) => e.stopPropagation()}
-        id={`song-setting-${key}`}
-      />
-    </label>
-  );
+  const locator = (which: "left" | "right") => {
+    const isLeft = which === "left";
+    return (
+      <label className="flex items-center justify-between py-1">
+        <span className="text-notator-text-dim">
+          {isLeft ? "LEFT" : "RIGHT"} LOCATOR
+        </span>
+        <input
+          className={input + " min-w-32"}
+          id={`song-setting-${which}Locator`}
+          value={isLeft ? left : right}
+          aria-invalid={(isLeft ? leftTick : rightTick) === null}
+          aria-describedby="locator-help"
+          onChange={(e) => (isLeft ? setLeft : setRight)(e.target.value)}
+          onKeyDown={(e) => e.stopPropagation()}
+        />
+      </label>
+    );
+  };
 
   return (
     <NativeDialog
@@ -113,15 +125,16 @@ export function SongSettingsDialog({
             type="button"
             className="notator-btn rounded border-notator-accent bg-notator-accent px-4 py-1 text-[10px] text-white"
             id="song-settings-apply"
-            onClick={() =>
-              onApply([Math.max(1, Math.min(99, num)), den], {
-                ...t,
-                rightLocator: Math.max(
-                  t.rightLocator,
-                  t.leftLocator + ticksPerMeasure,
-                ),
-              })
-            }
+            disabled={!!error || !Number.isInteger(num) || num < 1 || num > 99}
+            onClick={() => {
+              if (!error && leftTick !== null && rightTick !== null) {
+                onApply([num, den], {
+                  ...t,
+                  leftLocator: leftTick,
+                  rightLocator: rightTick,
+                });
+              }
+            }}
           >
             Apply
           </button>
@@ -149,7 +162,7 @@ export function SongSettingsDialog({
               onChange={(e) => setDen(Number(e.target.value))}
               id="song-setting-denominator"
             >
-              {[2, 4, 8, 16].map((d) => (
+              {[4, 8, 16].map((d) => (
                 <option key={d} value={d}>
                   {d}
                 </option>
@@ -158,8 +171,16 @@ export function SongSettingsDialog({
           </span>
         </label>
         {check("CYCLE", "cycle")}
-        {bars("LEFT LOCATOR (BAR)", "leftLocator", 1)}
-        {bars("RIGHT LOCATOR (BAR)", "rightLocator", 1)}
+        {locator("left")}
+        {locator("right")}
+        <p
+          id="locator-help"
+          aria-live="polite"
+          className={`py-1 text-xs ${error ? "text-notator-red" : "text-notator-text-dim"}`}
+        >
+          {error ??
+            "Bar.beat.16th.tick in the current meter. The right locator is exclusive."}
+        </p>
         {check("AUTODROP", "autodrop")}
         {check("PLAY CLICK", "playClick")}
         {check("MIDI CLICK", "midiClick")}
@@ -206,7 +227,25 @@ export function SongSettingsDialog({
             </div>
           </div>
         )}
-        {bars("COUNT-IN (BARS)", "countInTicks", 0)}
+        <label className="flex items-center justify-between py-1">
+          <span className="text-notator-text-dim">COUNT-IN (BARS)</span>
+          <input
+            type="number"
+            className={input}
+            min={0}
+            max={maxBars}
+            value={Number((t.countInTicks / ticksPerMeasure).toFixed(4))}
+            onChange={(e) => {
+              const bars = Math.max(
+                0,
+                Math.min(maxBars, Math.round(Number(e.target.value))),
+              );
+              setT({ ...t, countInTicks: bars * ticksPerMeasure });
+            }}
+            onKeyDown={(e) => e.stopPropagation()}
+            id="song-setting-countInTicks"
+          />
+        </label>
         {port("MIDI CLOCK OUTPUT", "clockPort")}
       </div>
     </NativeDialog>

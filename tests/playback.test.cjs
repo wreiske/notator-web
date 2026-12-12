@@ -750,3 +750,17 @@ test("an indefinite tempo track keeps phase on both sides of a window and throug
   pump(22.9);
   assert.equal(engine.getSongTick(),960);
 });
+
+test("odd locator seeks and paused pattern position stay on the 384 PPQN grid", async t => {
+  const { engine, output } = setup(t, [[track([on(16,50),on(16.5,51),on(17,52)])]], 768, {fileTickScale: 2});
+  engine.setLocators(16.5,322.5);
+  assert.deepEqual(engine.getLocators(),{left:16.5,right:322.5});
+  engine.seekPatternTick(16.5);
+  assert.equal(engine.getSongTick(),16.5);
+  engine.seekSongTick(17.5);
+  assert.equal(engine.getSongTick(),17.5);
+  engine.setCycle(true);
+  await engine.start();
+  assert.deepEqual(output.map(e=>e[1]),[51,52]);
+  near(output[1][2] - output[0][2],0.5/384);
+});

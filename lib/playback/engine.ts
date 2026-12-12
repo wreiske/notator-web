@@ -558,7 +558,7 @@ export class PlaybackEngine {
   }
 
   setCountInTicks(ticks: number): void {
-    this.countInTicks = Math.max(0, Math.round(ticks));
+    this.countInTicks = Math.max(0, this.quantizeTick(ticks));
   }
 
   getCountInTicks(): number {
@@ -635,7 +635,7 @@ export class PlaybackEngine {
     let res: LocateChaseResult | null = null;
     try {
       res = this.locateChaseProvider(
-        Math.max(0, Math.round(targetTick)),
+        Math.max(0, this.quantizeTick(targetTick)),
         this.isUsingArrangement(),
         pattern,
       );
@@ -955,10 +955,15 @@ export class PlaybackEngine {
     return this.cycleEnabled;
   }
 
+  private quantizeTick(tick: number): number {
+    const scale = this.song?.fileTickScale || 1;
+    return Number.isFinite(tick) ? Math.round(tick * scale) / scale : 0;
+  }
+
   /** Set Left & Right Locators (song-absolute ticks in Arrange mode, pattern ticks in Pattern mode) */
   setLocators(leftTick: number, rightTick: number): void {
-    this.leftLocator = Math.max(0, Math.round(leftTick));
-    this.rightLocator = Math.max(0, Math.round(rightTick));
+    this.leftLocator = Math.max(0, this.quantizeTick(leftTick));
+    this.rightLocator = Math.max(0, this.quantizeTick(rightTick));
     this.checkCyclePosition();
   }
 
@@ -1202,8 +1207,8 @@ export class PlaybackEngine {
   /** Seek to a pattern-relative tick inside the currently active pattern (accounts for Arrange continuation offset) */
   seekPatternTick(patternTick: number): void {
     const target = this.isUsingArrangement()
-      ? Math.max(0, Math.round(patternTick) - this.currentLeadPatternOffset)
-      : Math.max(0, Math.round(patternTick));
+      ? Math.max(0, this.quantizeTick(patternTick) - this.currentLeadPatternOffset)
+      : Math.max(0, this.quantizeTick(patternTick));
     this.seekTo(target);
   }
 
@@ -1246,7 +1251,7 @@ export class PlaybackEngine {
   seekSongTick(songTick: number): void {
     if (!this.song) return;
     this.externalResume = false;
-    const clamped = Math.max(0, Math.round(songTick));
+    const clamped = Math.max(0, this.quantizeTick(songTick));
 
     if (!this.isUsingArrangement()) {
       this.seekTo(clamped);
@@ -1305,7 +1310,7 @@ export class PlaybackEngine {
     const beatTicks = sig
       ? sig.barTicks / Math.max(1, sig.numerator)
       : this.song.ticksPerBeat || 192;
-    const target = Math.max(0, Math.round(cur + deltaBeats * beatTicks));
+    const target = Math.max(0, this.quantizeTick(cur + deltaBeats * beatTicks));
     this.seekSongTick(target);
   }
 
@@ -1960,8 +1965,9 @@ export class PlaybackEngine {
     }
 
     const exact = this.clock.tick(seconds);
-    const position = Math.floor(exact + 1e-7);
-    const next = Math.ceil(exact - 1e-7);
+    const scale = this.song.fileTickScale || 1;
+    const position = Math.floor(exact * scale + 1e-7) / scale;
+    const next = Math.ceil(exact * scale - 1e-7) / scale;
     this.stopScheduler();
     this.silenceAll();
     if (tail.row >= 0) {

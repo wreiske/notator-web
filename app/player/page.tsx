@@ -121,7 +121,7 @@ import { CloudBar, SaveCopy } from "@/components/cloud/CloudBar";
 import { useMidi } from "@/lib/midi/use-midi";
 import { getMidiManager } from "@/lib/midi/midi-manager";
 import { MidiSettingsPanel } from "@/components/midi/MidiSettingsPanel";
-import { midiNoteName, portLetter } from "@/lib/notator/format";
+import { lastLocatorTick, midiNoteName, portLetter } from "@/lib/notator/format";
 
 import { DEMO_FILES } from "@/lib/notator/demos";
 import { buildPatternTracksView, trackInputTarget, trackSelection } from "@/lib/notator/track-selection";
@@ -1110,22 +1110,26 @@ function PlayerContent() {
     persistTransport({ playClick: next });
   }, [clickEnabled, persistTransport]);
 
-  const handleSetLeftLocator = useCallback(
-    (tick: number) => {
-      setLeftLocator(tick);
-      engineRef.current?.setLocators(tick, rightLocator);
-      persistTransport({ leftLocator: tick });
+  const setLocator = useCallback(
+    (side: "left" | "right", tick: number) => {
+      const scale = songRef.current?.fileTickScale || 1;
+      const position = Math.round(tick * scale) / scale;
+      if (!Number.isFinite(position) || position < 0 || position > lastLocatorTick(scale)) {
+        setError("This position is outside the song’s locator range.");
+        return;
+      }
+      const left = side === "left" ? position : leftLocator;
+      const right = side === "right" ? position : rightLocator;
+      if (left >= right) {
+        setError("The right locator must be later than the left locator.");
+        return;
+      }
+      setLeftLocator(left);
+      setRightLocator(right);
+      engineRef.current?.setLocators(left, right);
+      persistTransport({ leftLocator: left, rightLocator: right });
     },
-    [rightLocator, persistTransport],
-  );
-
-  const handleSetRightLocator = useCallback(
-    (tick: number) => {
-      setRightLocator(tick);
-      engineRef.current?.setLocators(leftLocator, tick);
-      persistTransport({ rightLocator: tick });
-    },
-    [leftLocator, persistTransport],
+    [leftLocator, rightLocator, persistTransport],
   );
 
   const handleSetPatternLength = useCallback((ticks: number | null) => {
@@ -1152,9 +1156,11 @@ function PlayerContent() {
 
   const handleChangeCountInBars = useCallback(
     (bars: number) => {
-      setCountInBars(bars);
       const barTicks = songRef.current?.ticksPerMeasure || 768;
-      const ticks = Math.max(0, bars) * barTicks;
+      const maxBars = Math.floor(0x7fff / (barTicks * (songRef.current?.fileTickScale || 1)));
+      const count = Math.max(0, Math.min(maxBars, Math.round(bars)));
+      setCountInBars(count);
+      const ticks = count * barTicks;
       engineRef.current?.setCountInTicks(ticks);
       persistTransport({ countInTicks: ticks });
     },
@@ -3346,8 +3352,8 @@ function PlayerContent() {
                 song.undoSlot ? `Restore Slot ${song.undoSlot}` : undefined
               }
               playbackState={playbackState}
-              onSetLeftLocator={handleSetLeftLocator}
-              onSetRightLocator={handleSetRightLocator}
+              onSetLeftLocator={(tick) => setLocator("left", tick)}
+              onSetRightLocator={(tick) => setLocator("right", tick)}
               onGotoLocator={handleSeekSong}
               onToggleCycle={handleToggleCycle}
               onToggleAutodrop={handleToggleAutodrop}
@@ -3642,6 +3648,8 @@ function PlayerContent() {
       {/* Song Settings */}
       {showSongSettings && (
         <SongSettingsDialog
+          signatures={song.signatures}
+          fileTickScale={song.fileTickScale}
           timeSignature={song.timeSignature}
           transport={song.transport}
           ticksPerMeasure={song.ticksPerMeasure}

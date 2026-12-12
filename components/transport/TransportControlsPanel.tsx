@@ -70,10 +70,10 @@ function LocatorBox({
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
   const pos = formatNotatorPos(tick, signatures, fileTickScale);
+  const parsed = parseNotatorPos(draft, signatures, fileTickScale);
 
   const commit = () => {
     setEditing(false);
-    const parsed = parseNotatorPos(draft, signatures, fileTickScale);
     if (parsed !== null) onCommit(parsed);
   };
 
@@ -110,15 +110,17 @@ function LocatorBox({
             type="text"
             autoFocus
             value={draft}
+            aria-label={label + " bar.beat.16th.tick"}
+            aria-invalid={parsed === null}
             onChange={(e) => setDraft(e.target.value)}
             onBlur={commit}
             onKeyDown={(e) => {
-              if (e.key === "Enter") commit();
+              if (e.key === "Enter" && parsed !== null) commit();
               if (e.key === "Escape") setEditing(false);
               e.stopPropagation();
             }}
             placeholder="bar.beat.16.tick"
-            className="w-full rounded border border-notator-accent bg-notator-bg px-1.5 py-0.5 text-center text-xs font-bold tabular-nums text-notator-text outline-none"
+            className="w-full rounded border border-notator-accent aria-invalid:border-red-500 bg-notator-bg px-1.5 py-0.5 text-center text-xs font-bold tabular-nums text-notator-text outline-none"
             id={`input-${id}`}
           />
         ) : (

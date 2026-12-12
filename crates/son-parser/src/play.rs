@@ -327,6 +327,18 @@ pub fn locate_chase(
     active_pattern: u8,
     silent: bool,
 ) -> ChaseResult {
+    let scale = (img.ticks_per_quarter() / 192).max(1);
+    locate_chase_file(img, target_view_tick.saturating_mul(scale), arrange_mode, active_pattern, silent)
+}
+
+/// Chase strictly before a position in file ticks relative to bar 1.
+pub fn locate_chase_file(
+    img: &SonImage,
+    target_file_tick: u32,
+    arrange_mode: bool,
+    active_pattern: u8,
+    silent: bool,
+) -> ChaseResult {
     let mut st = ChaseState {
         pc: [None; 96],
         cc7: [None; 96],
@@ -342,10 +354,8 @@ pub fn locate_chase(
     let true_program = options & 0x20 != 0;
     let true_volume = options & 0x40 != 0;
 
-    let scale = (img.ticks_per_quarter() / 192).max(1);
-    // `N:0x16e88..0x16ea6`: saturating scale + origin, clamped `<= 0x0FFFF0` (no even mask!).
-    let target_raw = target_view_tick
-        .saturating_mul(scale)
+    // `N:0x16e88..0x16ea6`: saturating origin, clamped `<= 0x0FFFF0` (no even mask!).
+    let target_raw = target_file_tick
         .saturating_add(TICK_ORIGIN)
         .min(0x000F_FFF0);
 

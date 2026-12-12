@@ -1593,29 +1593,36 @@ impl SonDocument {
     #[wasm_bindgen(js_name = locateChase)]
     pub fn locate_chase(
         &self,
-        target_view_tick: u32,
+        target_view_tick: f64,
         arrange_mode: bool,
         active_pattern: u8,
         silent: bool,
     ) -> Result<JsValue, JsError> {
-        let res = play::locate_chase(&self.image, target_view_tick, arrange_mode, active_pattern, silent);
+        let target = self.raw_time(target_view_tick).saturating_sub(TICK_ORIGIN);
+        let res = play::locate_chase_file(&self.image, target, arrange_mode, active_pattern, silent);
         to_js(&res)
     }
 
-    /// Exact Cycle wrap check (`N:0x15eb6`): returns rewind view tick, or `-1` if no wrap.
-    ///
-    /// Converts `current_view_tick` using the stored Right Locator offset
-    /// (`to_raw_position(right) - preroll - 1`, matching `edit::set_transport`)
-    /// so it matches in both `1/768` and `1/1536` modes.
+    /// Signed view positions can include half ticks and count-in pickups.
+    fn raw_time(&self, view_tick: f64) -> u32 {
+        let scale = f64::from(self.image.ticks_per_quarter() / 192);
+        (f64::from(TICK_ORIGIN) + (view_tick * scale).round())
+            .clamp(0., f64::from(record::MAX_EVENT_TICK)) as u32
+    }
+
+    fn view_time(&self, position: u32) -> f64 {
+        (f64::from(position) - f64::from(TICK_ORIGIN)) / f64::from(self.image.ticks_per_quarter() / 192)
+    }
+
+    /// Probe the displayed right locator. Its stored value is earlier by
+    /// the pre-roll and one file tick. Return the displayed left or -1.
     #[wasm_bindgen(js_name = cycleWrapsAt)]
-    pub fn cycle_wraps_at(&self, current_view_tick: u32) -> i32 {
-        let sc = (self.image.ticks_per_quarter() / 192).max(1);
-        let pre = 0x10 * sc;
-        let raw_right_probe = view::to_raw_position(&self.image, current_view_tick)
-            .saturating_sub(pre + 1);
-        match play::cycle_wraps_at(&self.image, raw_right_probe) {
-            Some(left) => view::to_view_tick(&self.image, left.saturating_add(pre)) as i32,
-            None => -1,
+    pub fn cycle_wraps_at(&self, current_view_tick: f64) -> f64 {
+        let pre = 0x10 * (self.image.ticks_per_quarter() / 192);
+        let raw = self.raw_time(current_view_tick).saturating_sub(pre + 1);
+        match play::cycle_wraps_at(&self.image, raw) {
+            Some(left) => self.view_time(left.saturating_add(pre)),
+            None => -1.,
         }
     }
 
@@ -1625,12 +1632,10 @@ impl SonDocument {
         &self,
         use_count_in: bool,
         arrange_mode: bool,
-        current_view_tick: u32,
-    ) -> i32 {
-        let cur_raw = view::to_raw_position(&self.image, current_view_tick);
-        let raw = record::record_start_tick(&self.image, use_count_in, arrange_mode, cur_raw);
-        let sc = (self.image.ticks_per_quarter() / 192).max(1) as i32;
-        (raw as i32 - TICK_ORIGIN as i32) / sc
+        current_view_tick: f64,
+    ) -> f64 {
+        let cur_raw = self.raw_time(current_view_tick);
+        self.view_time(record::record_start_tick(&self.image, use_count_in, arrange_mode, cur_raw))
     }
 
     /// Start a real-time recording session (`mode`: `"fresh"` | `"overdub"` | `"punch"` | `"tempo"`).
@@ -1669,11 +1674,10 @@ impl SonDocument {
     pub fn record_ingest_midi(
         &mut self,
         input_port: u8,
-        view_tick: i32,
+        view_tick: f64,
         bytes: &[u8],
     ) -> Result<JsValue, JsError> {
-        let sc = (self.image.ticks_per_quarter() / 192).max(1) as i32;
-        let raw_tick = (TICK_ORIGIN as i32 + view_tick * sc).clamp(0, record::MAX_EVENT_TICK as i32) as u32;
+        let raw_tick = self.raw_time(view_tick);
         let msg = record::IncomingMidi {
             input_port,
             tick: raw_tick,
@@ -1696,9 +1700,8 @@ impl SonDocument {
 
     /// Trigger manual or Autodrop Punch-In (`N:0x145ca(1)`). Returns MIDI NoteOffs to send.
     #[wasm_bindgen(js_name = recordPunchIn)]
-    pub fn record_punch_in(&mut self, view_tick: i32) -> Result<JsValue, JsError> {
-        let sc = (self.image.ticks_per_quarter() / 192).max(1) as i32;
-        let raw_tick = (TICK_ORIGIN as i32 + view_tick * sc).clamp(0, record::MAX_EVENT_TICK as i32) as u32;
+    pub fn record_punch_in(&mut self, view_tick: f64) -> Result<JsValue, JsError> {
+        let raw_tick = self.raw_time(view_tick);
         let Some(sess) = &mut self.rec_session else {
             return Err(err("no active recording session"));
         };
@@ -1708,9 +1711,8 @@ impl SonDocument {
 
     /// Trigger manual or Autodrop Punch-Out (`N:0x145ca(0)`). Returns MIDI NoteOffs to send.
     #[wasm_bindgen(js_name = recordPunchOut)]
-    pub fn record_punch_out(&mut self, view_tick: i32) -> Result<JsValue, JsError> {
-        let sc = (self.image.ticks_per_quarter() / 192).max(1) as i32;
-        let raw_tick = (TICK_ORIGIN as i32 + view_tick * sc).clamp(0, record::MAX_EVENT_TICK as i32) as u32;
+    pub fn record_punch_out(&mut self, view_tick: f64) -> Result<JsValue, JsError> {
+        let raw_tick = self.raw_time(view_tick);
         let Some(sess) = &mut self.rec_session else {
             return Err(err("no active recording session"));
         };
@@ -1725,15 +1727,14 @@ impl SonDocument {
         #[derive(Serialize)]
         #[serde(rename_all = "camelCase")]
         struct CycleWrapOut {
-            rewind_view_tick: i32,
+            rewind_view_tick: f64,
             note_offs: Vec<record::ThruOutput>,
         }
-        let sc = (self.image.ticks_per_quarter() / 192).max(1) as i32;
         let Some(sess) = &mut self.rec_session else {
             return Err(err("no active recording session"));
         };
         let (rewind_raw, note_offs) = sess.on_cycle_wrap(&self.image);
-        let rewind_view_tick = (rewind_raw as i32 - TICK_ORIGIN as i32) / sc;
+        let rewind_view_tick = self.view_time(rewind_raw);
         to_js(&CycleWrapOut {
             rewind_view_tick,
             note_offs,

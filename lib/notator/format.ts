@@ -110,12 +110,13 @@ export function parseNotatorPos(
   signatures?: SignatureChange[],
   fileTickScale: number = 1,
 ): number | null {
+  if (!/^\s*\d+(?:[\s.:/-]+\d+){0,3}\s*$/.test(raw)) return null;
   const parts = raw
     .trim()
     .split(/[\s.:/-]+/)
     .filter(Boolean)
     .map((p) => Number(p));
-  if (parts.length === 0 || parts.some((n) => !Number.isFinite(n))) {
+  if (parts.length === 0 || parts.some((n) => !Number.isSafeInteger(n) || n < 1)) {
     return null;
   }
   const bar1 = Math.max(1, Math.floor(parts[0]));
@@ -134,11 +135,18 @@ export function parseNotatorPos(
   }
   const beatTicks = sig.barTicks / Math.max(1, sig.numerator);
   const barTick = sig.tick + (targetBar0 - sig.bar) * sig.barTicks;
-  const subView = Math.floor((sub1 - 1) / Math.max(1, fileTickScale));
-  return Math.max(
-    0,
-    Math.round(barTick + (beat1 - 1) * beatTicks + (six1 - 1) * 48 + subView),
-  );
+  const scale = Math.max(1, fileTickScale);
+  const subView = (sub1 - 1) / scale;
+  if (beat1 > sig.numerator || (six1 - 1) * 48 + subView >= beatTicks || subView >= 48) {
+    return null;
+  }
+  const tick = barTick + (beat1 - 1) * beatTicks + (six1 - 1) * 48 + subView;
+  return tick >= 0 && tick <= lastLocatorTick(scale) ? tick : null;
+}
+
+/** Twenty-bit file position, excluding the end marker and bar-one origin. */
+export function lastLocatorTick(fileTickScale: number): number {
+  return (0xffffe - 0x1e00) / fileTickScale;
 }
 
 /** Convert a song tick into elapsed seconds using the tempo map and live tempo. */

@@ -650,6 +650,12 @@ function wrapDoc(doc: InstanceType<WasmModule["SonDocument"]>, mod: WasmModule):
       }
       for (const t of song.tracks) tempoChanges(t.tempoEvents, scale);
       if (scale === 2) {
+        const t = song.transport as Transport & {
+          leftHalfTick?: boolean; rightHalfTick?: boolean; countInHalfTick?: boolean;
+        };
+        if (t.leftHalfTick) t.leftLocator += 0.5;
+        if (t.rightHalfTick) t.rightLocator += 0.5;
+        if (t.countInHalfTick) t.countInTicks += 0.5;
         if (song.stopFileTick != null) song.stopTick = song.stopFileTick / scale;
         for (const row of song.arrangement) {
           if (row.fileTickPosition !== undefined) row.tickPosition = row.fileTickPosition / scale;
@@ -759,7 +765,20 @@ function wrapDoc(doc: InstanceType<WasmModule["SonDocument"]>, mod: WasmModule):
     updateArrangeEntry: (index, entry) => doc.updateArrangeEntry(index, entry),
     deleteArrangeEntry: (index) => doc.deleteArrangeEntry(index),
     setTimeSignature: (n, d) => doc.setTimeSignature(n, d),
-    setTransport: (t) => doc.setTransport(t),
+    setTransport: (t) => {
+      const left = Math.round(t.leftLocator * scale);
+      const right = Math.round(t.rightLocator * scale);
+      const count = Math.round(t.countInTicks * scale);
+      doc.setTransport({
+        ...t,
+        leftLocator: Math.floor(left / scale),
+        rightLocator: Math.floor(right / scale),
+        countInTicks: Math.floor(count / scale),
+        leftHalfTick: left % scale !== 0,
+        rightHalfTick: right % scale !== 0,
+        countInHalfTick: count % scale !== 0,
+      });
+    },
     setArrangeMode: (enabled) => doc.setArrangeMode(enabled),
     setChannelName: (channel, name) => doc.setChannelName(0, channel, name),
     exportMidi: (name, channels, programOverrides = []) => {
