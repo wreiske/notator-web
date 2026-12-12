@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { CLEFS, DISPLAY_FORMATS, NOTEHEADS } from "@/lib/score/notation";
+import { SymbolInspector, type SymbolSelection } from "@/components/score/ScoreSymbolControls";
 import { NoteheadGlyph } from "@/components/score/NoteheadGlyph";
 import { triggerDownload } from "@/lib/notator/download";
 import type {
@@ -149,6 +150,7 @@ export function ScoreLayoutDialog({
 
   // Notes & Symbols inspector
   const [notePage, setNotePage] = useState(0);
+  const [selection,setSelection]=useState<SymbolSelection|null>(null);
   const [symbolPage, setSymbolPage] = useState(0);
   const [noteEvents, setNoteEvents] = useState<EventInfo[]>([]);
   const [selectedEventIdx, setSelectedEventIdx] = useState<number | null>(null);
@@ -163,7 +165,10 @@ export function ScoreLayoutDialog({
   const effectivePat =
     ghostSlot >= 16 ? Math.floor(ghostSlot / 16) - 1 : patternIndex;
   const effectiveTrk = ghostSlot >= 16 ? ghostSlot % 16 : selectedTrack;
-  const symbols = activeTrack?.symbols ?? [];
+  const symbols = useMemo(()=>{
+    const repeats=doc.trackScoreMetadata(patternIndex,selectedTrack)?.repeats??[];
+    return [...(activeTrack?.symbols ?? []), ...repeats.map(s=>({...s,global:true}))].sort((a,b)=>a.tick-b.tick);
+  },[activeTrack,doc,patternIndex,selectedTrack]);
 
   const reloadAll = () => {
     try {
@@ -1323,88 +1328,24 @@ export function ScoreLayoutDialog({
               </div>
             </div>
 
-            {/* Score Symbols Offset & Font Style Editor */}
+            {selection&&<SymbolInspector scale={song.fileTickScale??1} selection={selection} onClose={()=>setSelection(null)}/>}
             {symbols.length > 0 && (
               <div className="rounded border border-notator-border bg-notator-bg">
-                <div className="border-b border-notator-border bg-notator-surface px-2.5 py-1 text-[9px] font-bold uppercase text-notator-text-dim">
-                  Track Graphic Symbols ({symbols.length}) — X/Y Offsets &amp; Font Style
-                </div>
-                <div className="max-h-36 overflow-y-auto divide-y divide-notator-border/30">
+                <h3 className="border-b border-notator-border bg-notator-surface px-2.5 py-1 text-[10px] font-bold">Score symbols ({symbols.length})</h3>
+                <div className="max-h-48 overflow-y-auto divide-y divide-notator-border/30">
                   <ListPager count={symbols.length} page={symbolPage} onPage={setSymbolPage} />
-                  {symbols.slice(symbolPage * 100, (symbolPage + 1) * 100).map((sym) => (
-                    <div
-                      key={sym.index}
-                      className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1 text-[10px]"
-                    >
-                      <span className="truncate font-mono text-[9px]">
-                        t:{sym.tick} {sym.kind}
-                        {sym.text ? ` "${sym.text}"` : ""}
-                      </span>
-                      <div className="flex items-center gap-1.5">
-                        <label className="flex items-center gap-1 text-[9px] text-notator-text-dim">
-                          X
-                          <input
-                            type="number"
-                            min={-64}
-                            max={63}
-                            defaultValue={sym.xOffset ?? 0}
-                            onBlur={(e) => {
-                              doc.setSymbolOffset(
-                                effectivePat,
-                                effectiveTrk,
-                                sym.index,
-                                Number(e.target.value),
-                                sym.yOffset ?? 0,
-                              );
-                              onDocumentMutated();
-                              setStatus(`Updated symbol #${sym.index} offset.`);
-                            }}
-                            className="w-12 rounded border border-notator-border bg-notator-surface px-1 py-0.5 text-[9px] tabular-nums"
-                          />
-                        </label>
-                        <label className="flex items-center gap-1 text-[9px] text-notator-text-dim">
-                          Y
-                          <input
-                            type="number"
-                            min={-64}
-                            max={63}
-                            defaultValue={sym.yOffset ?? 0}
-                            onBlur={(e) => {
-                              doc.setSymbolOffset(
-                                effectivePat,
-                                effectiveTrk,
-                                sym.index,
-                                sym.xOffset ?? 0,
-                                Number(e.target.value),
-                              );
-                              onDocumentMutated();
-                              setStatus(`Updated symbol #${sym.index} offset.`);
-                            }}
-                            className="w-12 rounded border border-notator-border bg-notator-surface px-1 py-0.5 text-[9px] tabular-nums"
-                          />
-                        </label>
-                        <label className="flex items-center gap-1 text-[9px] text-notator-text-dim">
-                          Font
-                          <input
-                            type="number"
-                            min={0}
-                            max={15}
-                            defaultValue={sym.fontStyle ?? 0}
-                            onBlur={(e) => {
-                              doc.setSymbolFontStyle(
-                                effectivePat,
-                                effectiveTrk,
-                                sym.index,
-                                Number(e.target.value) & 0x0f,
-                              );
-                              onDocumentMutated();
-                              setStatus(`Updated symbol #${sym.index} font style.`);
-                            }}
-                            className="w-10 rounded border border-notator-border bg-notator-surface px-1 py-0.5 text-[9px] tabular-nums"
-                          />
-                        </label>
-                      </div>
-                    </div>
+                  {symbols.slice(symbolPage * 100, (symbolPage + 1) * 100).map((symbol) => (
+                    <button type="button" key={symbol.subtype+"-"+symbol.index} className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left text-[11px] hover:bg-notator-panel"
+                      onClick={()=>setSelection({symbol,apply:change=>{
+                        if(doc.editScoreSymbol(patternIndex,selectedTrack,change)<0)return false;
+                        onDocumentMutated();reloadAll();
+                        setStatus(change.delete?"Removed the mark.":"Saved the mark.");
+                        return true;
+                      }})}>
+                      <span className="w-14 shrink-0 font-mono text-notator-text-muted">{(symbol.fileTick??symbol.tick)/(song.fileTickScale??1)}</span>
+                      <span className="flex-1 truncate">{symbol.kind} {symbol.text??symbol.value}</span>
+                      <span className="text-notator-accent">Edit</span>
+                    </button>
                   ))}
                 </div>
               </div>

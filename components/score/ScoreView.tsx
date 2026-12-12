@@ -30,6 +30,7 @@ import {
   type AccidentalKind,
   type EngravedChord,
   type EngravedRest,
+  type EngravedSymbol,
   type EngravedTrackScore,
   type ScoreOptions,
   type StaffId,
@@ -38,6 +39,7 @@ import { CLEFS, cancelledFifths, changeWidth, staffAt, type StaffChange } from "
 import { LABEL_WIDTH, paginateScore, type ScoreSystem, type PaperSize } from "@/lib/score/pages";
 import { snapDisplay, snapTuplet } from "@/lib/score/rhythm";
 import { layoutCaptions, printerTier } from "@/lib/score/typography";
+import { ScoreSymbol, ScoreSpan, Barline, symbolPadding } from "./ScoreSymbol";
 import { ScoreText } from "./ScoreText";
 import { NoteheadGlyph } from "./NoteheadGlyph";
 import { midiNoteName } from "@/lib/notator/format";
@@ -56,16 +58,7 @@ export type ScoreTool =
   | "note-thirtysecond"
   | "note-sixtyfourth"
   | "rest-quarter"
-  | "sym-text"
-  | "sym-lyrics"
-  | "sym-chord"
-  | "sym-dynamics"
-  | "sym-slur"
-  | "sym-cresc"
-  | "sym-decresc"
-  | "sym-ending"
-  | "sym-trill"
-  | "sym-accent";
+  | "sym-text" | "sym-chord" | "sym-lyrics" | "sym-mark" | "sym-meter";
 
 export interface ScoreViewProps {
   /** One or more tracks to engrave (1 = Single Track, >1 = Multi-Track Full Score) */
@@ -102,8 +95,9 @@ export interface ScoreViewProps {
   onPlaceNote?: (tick: number, pitch: number, trackSlot: number, velocity: number, voice?:number) => void;
   onInspectNote?: (trackSlot: number, eventIndex: number) => void;
   onDeleteNote?: (tick: number, pitch: number, trackSlot: number, eventIndex?: number) => void;
-  onPlaceSymbol?: (tick: number, trackSlot: number, tool: ScoreTool) => void;
-  onDeleteSymbol?: (symbolIndex: number, trackSlot: number) => void;
+  onPlaceSymbol?: (tick: number, trackSlot: number, tool: ScoreTool, lower: boolean, pitch:number) => void;
+  onDeleteSymbol?: (symbol: EngravedSymbol, trackSlot: number) => void;
+  onInspectSymbol?: (symbol: EngravedSymbol, trackSlot: number) => void;
 }
 
 // Score ticks are always normalized to 192 per quarter note. Bucket the
@@ -126,9 +120,6 @@ const GRAND_GAP = 48; // Vertical space between Treble bottom line and Bass top 
 const TRACK_LABEL_W = LABEL_WIDTH;
 const TOP_PAD = 38;
 const BOTTOM_PAD = 34;
-
-const DYNAMICS_LABELS = ["ppp", "pp", "p", "mp", "mf", "f", "ff", "fff"];
-const ACCENT_GLYPHS = [">", ".", "—", "^", "sfz", "𝄐"];
 
 const THEME_PALETTE: Record<
   Exclude<ScoreTheme, "auto">,
@@ -535,6 +526,7 @@ export function ScoreView({
   onInspectNote,
   onPlaceSymbol,
   onDeleteSymbol,
+  onInspectSymbol,
 }: ScoreViewProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const localSvgRef = useRef<SVGSVGElement | null>(null);
@@ -567,7 +559,7 @@ export function ScoreView({
         signatures,
         totalTicks,
         ticksPerMeasure,
-        options,
+        { ...options, separateBars: tracks.length>1 },
         trackMetaBySlot?.[t.trackIndex] ?? null,
       ),
     );
@@ -589,8 +581,9 @@ export function ScoreView({
       const topY = cursorY;
       const isGrand = sc.resolvedMode === "grand";
       const captions=layoutCaptions(sc,options.typography,tier);
-      const topPad=Math.max(TOP_PAD,captions.above);
-      const bottomPad=Math.max(BOTTOM_PAD,captions.below);
+      const marks=symbolPadding(sc);
+      const topPad=Math.max(TOP_PAD,captions.above,marks.above);
+      const bottomPad=Math.max(BOTTOM_PAD,captions.below,marks.below);
       const staffTopOffsets: Record<StaffId, number> = {
         treble: topY + topPad,
         bass: isGrand
@@ -756,7 +749,8 @@ export function ScoreView({
       return;
     }
     if (isInsertSymTool && onPlaceSymbol) {
-      onPlaceSymbol(hit.tick, hit.trackSlot, activeTool);
+      const split = trackMetaBySlot?.[hit.trackSlot]?.staffStyle?.splitEnabled || options.staffMode==="grand";
+      onPlaceSymbol(hit.tick, hit.trackSlot, activeTool, !!split && hit.staff==="bass", hit.pitch);
       return;
     }
     if (activeTool === "select" && onSeek) {
@@ -767,10 +761,10 @@ export function ScoreView({
   // The full editor supplies fresh callbacks on every frame. Let click
   // handlers read the most recently committed callbacks without invalidating
   // the entire SVG whenever the playhead moves.
-  const actions = useRef({ onDeleteNote, onDeleteSymbol, onAuditionNote, onInspectNote });
+  const actions = useRef({ onDeleteNote, onDeleteSymbol, onInspectSymbol, onAuditionNote, onInspectNote });
   useLayoutEffect(() => {
-    actions.current = { onDeleteNote, onDeleteSymbol, onAuditionNote, onInspectNote };
-  }, [onDeleteNote, onDeleteSymbol, onAuditionNote, onInspectNote]);
+    actions.current = { onDeleteNote, onDeleteSymbol, onInspectSymbol, onAuditionNote, onInspectNote };
+  }, [onDeleteNote, onDeleteSymbol, onInspectSymbol, onAuditionNote, onInspectNote]);
 
   const systems = useMemo(() => {
     const render = (system?:ScoreSystem) => {
@@ -785,6 +779,16 @@ export function ScoreView({
           const captions=system ? layoutCaptions(score,options.typography,tier):layout.captions;
           const isGrand = score.resolvedMode === "grand";
           const firstTopY = staffTopOffsets[score.staffIds[0]];
+          const markY = (sym:EngravedSymbol)=>isGrand && sym.channel===1 ? staffTopOffsets.bass:firstTopY;
+          const clickMark = (sym:EngravedSymbol) => (event:MouseEvent)=>{
+            if(activeTool==="erase" && actions.current.onDeleteSymbol){
+              event.stopPropagation();
+              actions.current.onDeleteSymbol(sym,score.trackSlot);
+            } else if(activeTool==="select" && actions.current.onInspectSymbol){
+              event.stopPropagation();
+              actions.current.onInspectSymbol(sym,score.trackSlot);
+            }
+          };
           const lastBottomY =
             staffTopOffsets[score.staffIds[score.staffIds.length - 1]] +
             STAFF_HEIGHT;
@@ -1323,162 +1327,23 @@ export function ScoreView({
                       );
                     })}
 
-                    {/* Barlines (including Repeat start/end & Final double barline) */}
-                    {measure.hasRepeatStart && (
-                      <g>
-                        <line
-                          x1={mx + 2}
-                          y1={firstTopY}
-                          x2={mx + 2}
-                          y2={lastBottomY}
-                          stroke={pal.barLine}
-                          strokeWidth="3"
-                        />
-                        <line
-                          x1={mx + 6}
-                          y1={firstTopY}
-                          x2={mx + 6}
-                          y2={lastBottomY}
-                          stroke={pal.barLine}
-                          strokeWidth="1"
-                        />
-                        <circle
-                          cx={mx + 10}
-                          cy={firstTopY + LINE_GAP * 1.5}
-                          r="1.6"
-                          fill={pal.barLine}
-                        />
-                        <circle
-                          cx={mx + 10}
-                          cy={firstTopY + LINE_GAP * 2.5}
-                          r="1.6"
-                          fill={pal.barLine}
-                        />
-                      </g>
+                    {measure.symbols.filter(s=>s.subtype===56).map(s=>
+                      <Barline key={s.instance} x={s.tick===measure.startTick?mx:s.tick===measure.startTick+measure.lengthTicks?mEndX:mx+s.xInMeasure}
+                        top={firstTopY} bottom={lastBottomY} kind={s.value} color={pal.barLine} onClick={clickMark(s)}/>
                     )}
-
-                    {measure.hasRepeatEnd ? (
-                      <g>
-                        <circle
-                          cx={mEndX - 10}
-                          cy={firstTopY + LINE_GAP * 1.5}
-                          r="1.6"
-                          fill={pal.barLine}
-                        />
-                        <circle
-                          cx={mEndX - 10}
-                          cy={firstTopY + LINE_GAP * 2.5}
-                          r="1.6"
-                          fill={pal.barLine}
-                        />
-                        <line
-                          x1={mEndX - 6}
-                          y1={firstTopY}
-                          x2={mEndX - 6}
-                          y2={lastBottomY}
-                          stroke={pal.barLine}
-                          strokeWidth="1"
-                        />
-                        <line
-                          x1={mEndX - 2}
-                          y1={firstTopY}
-                          x2={mEndX - 2}
-                          y2={lastBottomY}
-                          stroke={pal.barLine}
-                          strokeWidth="3"
-                        />
-                      </g>
-                    ) : isLastMeasure ? (
-                      <g>
-                        <line
-                          x1={mEndX - 5}
-                          y1={firstTopY}
-                          x2={mEndX - 5}
-                          y2={lastBottomY}
-                          stroke={pal.barLine}
-                          strokeWidth="1"
-                        />
-                        <line
-                          x1={mEndX - 1.5}
-                          y1={firstTopY}
-                          x2={mEndX - 1.5}
-                          y2={lastBottomY}
-                          stroke={pal.barLine}
-                          strokeWidth="3"
-                        />
-                      </g>
-                    ) : (
-                      <line
-                        x1={mEndX}
-                        y1={firstTopY}
-                        x2={mEndX}
-                        y2={lastBottomY}
-                        stroke={pal.barLine}
-                        strokeWidth="1"
-                      />
-                    )}
-
-                    {/* Measure-anchored .SON Score Symbols (with collision-free vertical stacking for multi-line TEXT) */}
-                    {(() => {
-                      return measure.symbols.map((sym) => {
-                        const sx = mx + sym.xInMeasure + (sym.xOffsetPx ?? 0);
-                        const syOff = sym.yOffsetPx ?? 0;
-                        const clickSym = (ev: MouseEvent) => {
-                          const { onDeleteSymbol } = actions.current;
-                          if (activeTool === "erase" && onDeleteSymbol) {
-                            ev.stopPropagation();
-                            onDeleteSymbol(sym.index, score.trackSlot);
-                          }
-                        };
-
-                        const caption = captions.labels.get(sym.index);
-                        if(caption) return <ScoreText key={`sym-${sym.index}`} caption={caption}
-                          left={labels} top={firstTopY} bottom={lastBottomY}
-                          color={sym.subtype===59 ? pal.chord:sym.subtype===61 ? pal.lyric:pal.symbol}
-                          onClick={clickSym}/>;
-                        if (sym.subtype === 62) {
-                          const dyn =
-                            DYNAMICS_LABELS[
-                              sym.value % DYNAMICS_LABELS.length
-                            ] ?? "mf";
-                          return (
-                            <text
-                              key={`sym-${sym.index}`}
-                              x={sx}
-                              y={lastBottomY + 15 + syOff}
-                              fontSize="12"
-                              fontWeight="700"
-                              fontStyle="italic"
-                              fontFamily="Georgia, serif"
-                              fill={pal.symbol}
-                              onClick={clickSym}
-                            >
-                              {dyn}
-                            </text>
-                          );
-                        }
-                        if (sym.subtype === 67) {
-                          const glyph =
-                            ACCENT_GLYPHS[sym.value % ACCENT_GLYPHS.length] ??
-                            ">";
-                          return (
-                            <text
-                              key={`sym-${sym.index}`}
-                              x={sx}
-                              y={firstTopY - 5 + syOff}
-                              textAnchor="middle"
-                              fontSize="11"
-                              fontWeight="700"
-                              fill={pal.symbol}
-                              onClick={clickSym}
-                            >
-                              {glyph}
-                            </text>
-                          );
-                        }
-                        return null;
-                      });
-                    })()}
+                    {!measure.symbols.some(s=>s.subtype===56 && s.tick===measure.startTick+measure.lengthTicks) &&
+                      !score.measures[mIdx+1]?.symbols.some(s=>s.subtype===56 && s.tick===measure.startTick+measure.lengthTicks) &&
+                      <Barline x={mEndX} top={firstTopY} bottom={lastBottomY} kind={isLastMeasure?8:undefined} color={pal.barLine}/>}
+                    {measure.symbols.map(sym=>{
+                      const caption = captions.labels.get(sym.instance);
+                      if(caption) return <ScoreText key={sym.instance} caption={caption}
+                        left={labels} top={firstTopY} bottom={lastBottomY}
+                        color={sym.subtype===59 ? pal.chord:sym.subtype===61 ? pal.lyric:pal.symbol}
+                        onClick={clickMark(sym)}/>;
+                      const center=sym.subtype===68 || sym.subtype===69;
+                      return <ScoreSymbol key={sym.instance} sym={sym} x={mx+(center?(measure.contentStartX+measure.width-10)/2:sym.xInMeasure)}
+                        y={markY(sym)} color={pal.symbol} onClick={clickMark(sym)}/>;
+                    })}
                   </g>
                 );
               })}
@@ -1513,117 +1378,15 @@ export function ScoreView({
                   );
                 })()}
 
-              {/* Spanning .SON Score Symbols (Slurs, Hairpins, Repeat Endings, Trills) */}
-              {score.spanningSymbols.map((sym) => {
-                const startM = score.measures[sym.measureIndex];
-                const endM = score.measures[sym.endMeasureIndex] ?? startM;
-                if (!startM || !endM) return null;
-                const x1 = labels + startM.x + sym.xInMeasure;
-                const x2 = Math.max(
-                  x1 + 22,
-                  labels + endM.x + sym.endXInEndMeasure,
-                );
-                const clickSym = (ev: MouseEvent) => {
-                  const { onDeleteSymbol } = actions.current;
-                  if (activeTool === "erase" && onDeleteSymbol) {
-                    ev.stopPropagation();
-                    onDeleteSymbol(sym.index, score.trackSlot);
-                  }
-                };
-
-                if (sym.subtype === 64) {
-                  // Slur Bezier arc above top staff
-                  const y = firstTopY - 8;
-                  return (
-                    <path
-                      key={`span-${sym.index}`}
-                      d={`M ${x1} ${y} Q ${(x1 + x2) / 2} ${y - 14}, ${x2} ${y}`}
-                      fill="none"
-                      stroke={pal.symbol}
-                      strokeWidth={Math.max(0.6, (options.graphics?.nibbleA ?? 3) * 0.53)}
-                      onClick={clickSym}
-                    />
-                  );
-                }
-                if (sym.subtype === 65) {
-                  const kindLower = sym.kind.toLowerCase();
-                  if (kindLower.includes("decresc")) {
-                    const y = lastBottomY + 13;
-                    return (
-                      <polyline
-                        key={`span-${sym.index}`}
-                        points={`${x1},${y - 4.5} ${x2},${y} ${x1},${y + 4.5}`}
-                        fill="none"
-                        stroke={pal.symbol}
-                        strokeWidth="1.3"
-                        onClick={clickSym}
-                      />
-                    );
-                  }
-                  if (kindLower.includes("ending")) {
-                    const y = firstTopY - 22;
-                    return (
-                      <g key={`span-${sym.index}`} onClick={clickSym}>
-                        <polyline
-                          points={`${x1},${y + 9} ${x1},${y} ${x2},${y}`}
-                          fill="none"
-                          stroke={pal.symbol}
-                          strokeWidth="1.3"
-                        />
-                        <text
-                          x={x1 + 4}
-                          y={y + 10}
-                          fontSize="9"
-                          fontWeight="700"
-                          fill={pal.symbol}
-                        >
-                          {(sym.value || 0) + 1}.
-                        </text>
-                      </g>
-                    );
-                  }
-                  // Default: Crescendo hairpin `<`
-                  const y = lastBottomY + 13;
-                  return (
-                    <polyline
-                      key={`span-${sym.index}`}
-                      points={`${x2},${y - 4.5} ${x1},${y} ${x2},${y + 4.5}`}
-                      fill="none"
-                      stroke={pal.symbol}
-                      strokeWidth="1.3"
-                      onClick={clickSym}
-                    />
-                  );
-                }
-                if (sym.subtype === 66) {
-                  // Trill
-                  const y = firstTopY - 12;
-                  return (
-                    <g key={`span-${sym.index}`} onClick={clickSym}>
-                      <text
-                        x={x1}
-                        y={y}
-                        fontSize="10"
-                        fontWeight="700"
-                        fontStyle="italic"
-                        fontFamily="Georgia, serif"
-                        fill={pal.symbol}
-                      >
-                        tr
-                      </text>
-                      <line
-                        x1={x1 + 12}
-                        y1={y - 3}
-                        x2={x2}
-                        y2={y - 3}
-                        stroke={pal.symbol}
-                        strokeWidth="1.3"
-                        strokeDasharray="3 2"
-                      />
-                    </g>
-                  );
-                }
-                return null;
+              {score.spanningSymbols.map(sym=>{
+                const from=score.measures[sym.measureIndex],to=score.measures[sym.endMeasureIndex];
+                const last=score.measures.at(-1);
+                if(!from||!to||!last)return null;
+                return <ScoreSpan key={sym.instance} sym={sym}
+                  left={labels+from.x+sym.xInMeasure} right={labels+to.x+sym.endXInEndMeasure}
+                  top={markY(sym)} color={pal.symbol} onClick={clickMark(sym)}
+                  weight={Math.max(0.6,(options.graphics?.nibbleA??3)*0.53)}
+                  start={score.measures[0].startTick} end={last.startTick+last.lengthTicks}/>;
               })}
             </g>
           );

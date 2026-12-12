@@ -760,3 +760,256 @@ test("score text keeps its staff side without colliding with other tutorial capt
   assert.equal(chordLabel(" |m7", 9), "Am7");
   assert.equal(chordLabel(null, 6), "F♯");
 });
+
+const {
+  parseChord,
+  identifySymbol,
+  DYNAMICS,
+  barAt,
+} = require("../lib/score/symbols.ts");
+const {
+  defaultMark,
+  symbolDraft,
+  symbolPatch,
+} = require("../components/score/ScoreSymbolControls.tsx");
+
+function scoreXml(doc, bars = 4, slot = 0) {
+  const tr = track(doc, slot);
+  return renderToStaticMarkup(
+    React.createElement(ScoreView, {
+      tracks: [tr],
+      trackMetaBySlot: { [slot]: doc.trackScoreMetadata(1, slot) },
+      signatures: doc.songData().signatures,
+      options: { ...options, fileTickScale: doc.songData().fileTickScale },
+      ticksPerMeasure: 768,
+      pageMode: true,
+      output: true,
+      totalTicks: bars * 768,
+      currentTick: 0,
+      isPlaying: false,
+      theme: "atari",
+    }),
+  );
+}
+
+test("the 3.21 score palette writes the observed variants, chord fields and silent graphic pitches", async (t) => {
+  const doc = await newSonDocument();
+  t.after(() => doc.close());
+  doc.setTrackNotes(1, 0, notes(24));
+  const before = track(doc).played;
+  assert.equal(defaultMark(62).value, 5);
+  assert.equal(defaultMark(67).value, 1);
+  assert.deepEqual(DYNAMICS, [
+    "pppp",
+    "ppp",
+    "pp",
+    "p",
+    "mp",
+    "mf",
+    "f",
+    "ff",
+    "fff",
+    "sfz",
+    "fp",
+    "fz",
+    "sf",
+  ]);
+  assert.deepEqual(parseChord("Am7"), { value: 9, text: " |m7" });
+  assert.deepEqual(parseChord("f#m|7"), { value: 22, text: "m|7" });
+  assert.deepEqual(parseChord("B♭"), { value: 10, text: " |" });
+  assert.equal(parseChord("1|bad"), null);
+  assert.equal(chordLabel(" m|7", 21), "fm7");
+  assert.equal(chordLabel(" m|7", 0), "Cm7");
+  for (const [value, label] of DYNAMICS.entries()) {
+    assert.ok(
+      doc.placeScoreSymbol(1, 0, {
+        ...defaultMark(62),
+        value,
+        tick: value * 192,
+      }) >= 0,
+      label,
+    );
+  }
+  for (const [subtype, value] of [
+    [67, 17],
+    [66, 8],
+    [63, 5],
+    [58, 0],
+    [73, 3],
+    [74, 144],
+    [75, 62],
+    [62, 14],
+  ]) {
+    assert.ok(
+      doc.placeScoreSymbol(1, 0, {
+        ...defaultMark(subtype),
+        value,
+        tick: 1536 + (subtype - 58) * 48,
+      }) >= 0,
+    );
+  }
+  assert.ok(
+    doc.placeScoreSymbol(1, 0, {
+      subtype: 59,
+      tick: 0,
+      ...parseChord("F♯m|9"),
+    }) >= 0,
+  );
+  const reopened = await openSonDocument(doc.toBytes());
+  t.after(() => reopened.close());
+  assert.deepEqual(track(reopened).played, before);
+  const chord = track(reopened).symbols.find((s) => s.subtype === 59);
+  assert.deepEqual([chord.text, chord.value], ["m|9", 6]);
+  const xml = scoreXml(reopened, 6);
+  for (const label of DYNAMICS)
+    assert.ok(xml.includes('aria-label="' + label + '"'));
+  assert.equal([...xml.matchAll(/data-mark="62"/g)].length, 13);
+  for (const type of [58, 63, 66, 67, 73, 74, 75])
+    assert.ok(xml.includes('data-mark="' + type + '"'));
+  assert.ok(xml.includes("F♯</tspan>"));
+  assert.ok(xml.includes('aria-label="Fermata"'));
+});
+
+test("linked marks have separate instances, a single source at 384 PPQN and atomic changes", async (t) => {
+  const doc = await newSonDocument();
+  t.after(() => doc.close());
+  doc.setHiRes1536(true);
+  doc.setTrackNotes(1, 0, notes(1, 65, 96));
+  doc.setTrackLoop(1, 0, 1);
+  doc.createTrack(1, 1);
+  doc.setTrackParams(1, 1, { ...track(doc, 1).params, delay: 15, ghostOf: 32 });
+  const index = doc.placeScoreSymbol(1, 1, {
+    ...defaultMark(64),
+    tick: 240,
+    lengthTicks: 96,
+  });
+  assert.ok(index >= 0);
+  const src = track(doc).symbols.find((s) => s.index === index);
+  assert.equal(src.fileTick, 81);
+  const sc = score(doc, 1, 1);
+  assert.deepEqual(
+    sc.spanningSymbols.map((s) => s.tick),
+    [48, 240, 432, 624],
+  );
+  const copy = sc.spanningSymbols[1];
+  const next = {
+    ...symbolDraft(copy, 2),
+    tick: 47.5,
+    lengthTicks: 72.5,
+    y2Offset: 7,
+    value: 61,
+  };
+  const patch = symbolPatch(copy, next, 2);
+  assert.equal(patch.originalFileTick, 81);
+  assert.ok(doc.editScoreSymbol(1, 1, patch) >= 0);
+  assert.equal(
+    doc.editScoreSymbol(1, 1, { ...identifySymbol(copy), delete: true }),
+    -1,
+  );
+  const changed = track(doc).symbols[0];
+  assert.deepEqual(
+    [
+      changed.fileTick,
+      changed.lengthFileTicks,
+      changed.parameters[5],
+      changed.value,
+    ],
+    [95, 145, 71, 61],
+  );
+  assert.equal(doc.undoTrack(), 32);
+  assert.deepEqual(track(doc).symbols[0], src);
+  assert.ok(
+    doc.placeScoreSymbol(1, 1, {
+      subtype: 60,
+      tick: 42,
+      text: "Café",
+      value: 0,
+    }) >= 0,
+  );
+  const xml = scoreXml(doc, 1, 1);
+  assert.equal([...xml.matchAll(/Café/g)].length, 4);
+  assert.equal([...xml.matchAll(/data-mark="64"/g)].length, 4);
+});
+
+test("barlines follow the global signature track and meter edits survive the WASM save path", async (t) => {
+  const doc = await newSonDocument();
+  t.after(() => doc.close());
+  doc.setTrackNotes(1, 0, notes(24));
+  doc.setTrackNotes(1, 1, notes(24, 62));
+  assert.equal(doc.changeMeter(768, 3, 4), true);
+  assert.equal(doc.changeMeter(1344, 6, 8), true);
+  assert.equal(doc.changeMeter(1920, 5, 8), true);
+  assert.equal(barAt(2300, doc.songData().signatures), 1920);
+  for (const [i, value] of [1, 2, 4, 6, 8].entries()) {
+    assert.ok(
+      doc.placeScoreSymbol(1, 0, {
+        subtype: 56,
+        tick: [768, 1344, 1920, 2400, 2880][i],
+        value,
+      }) >= 0,
+    );
+  }
+  const second = await openSonDocument(doc.toBytes());
+  t.after(() => second.close());
+  assert.deepEqual(
+    second.songData().signatures.map((s) => s.tick),
+    [0, 768, 1344, 1920],
+  );
+  assert.deepEqual(track(second, 1).symbols, []);
+  const xml = scoreXml(second, 4, 1);
+  assert.match(xml, /data-clef="1"/);
+  for (const v of [1, 2, 4, 6, 8])
+    assert.ok(xml.includes('data-barline="' + v + '"'));
+  const s = second.trackScoreMetadata(1, 1).repeats[3];
+  assert.ok(
+    second.editScoreSymbol(1, 1, {
+      ...identifySymbol(s),
+      global: true,
+      delete: true,
+    }) >= 0,
+  );
+  assert.equal(second.trackScoreMetadata(1, 0).repeats.length, 4);
+  assert.equal(second.undoTrack(), 15);
+  assert.equal(second.trackScoreMetadata(1, 0).repeats.length, 5);
+});
+
+test("part multirests and repeat bars condense the saved count without altering the shared bar grid", async (t) => {
+  const doc = await newSonDocument();
+  t.after(() => doc.close());
+  doc.setTrackNotes(1, 0, notes(24));
+  const played = track(doc).played;
+  for (const [tick, value] of [
+    [0, 2],
+    [1536, 4],
+  ])
+    assert.ok(doc.placeScoreSymbol(1, 0, { subtype: 69, tick, value }) >= 0);
+  const sc = score(doc, 0, 6);
+  assert.deepEqual(
+    sc.measures.map((m) => [m.barNumber, m.lengthTicks]),
+    [
+      [1, 1536],
+      [3, 3072],
+    ],
+  );
+  assert.equal(heads(sc).length, 0);
+  assert.equal(score(doc, 0, 6, { separateBars: true }).measures.length, 6);
+  assert.deepEqual(track(doc).played, played);
+  const xml = scoreXml(doc, 6);
+  assert.match(xml, /data-clef="1"/);
+  assert.equal([...xml.matchAll(/data-mark="69"/g)].length, 2);
+  assert.equal(
+    doc.editScoreSymbol(1, 0, {
+      ...identifySymbol(track(doc).symbols[1]),
+      delete: true,
+    }) >= 0,
+    true,
+  );
+  assert.ok(
+    doc.placeScoreSymbol(1, 0, { subtype: 68, tick: 1536, value: 2 }) >= 0,
+  );
+  assert.deepEqual(
+    score(doc, 0, 6).measures.map((m) => m.barNumber),
+    [1, 3, 5, 6],
+  );
+  assert.ok(scoreXml(doc, 6).includes('data-mark="68"'));
+});

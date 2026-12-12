@@ -14,6 +14,7 @@
  *   Crescendo/Decrescendo/Endings, Trills, Accents, Repeats, Clefs, Keys)
  */
 
+import { scoreMarks, spacingFor, type ScoreMark } from "./symbols";
 import {
   CLEFS, changeWidth, mapNotatorNotehead, staffAt, staffChanges,
   type StaffChange, type NoteheadStyle,
@@ -21,7 +22,6 @@ import {
 import { notateRhythm, rhythmAtoms, type TupletSpan } from "./rhythm";
 import type {
   GlobalScoreParams,
-  NotationSymbol,
   SignatureChange,
   SingleNoteAttributes,
   StemDirection,
@@ -50,6 +50,8 @@ export type NoteDurationType =
   | "thirtysecond" | "sixtyfourth" | "128th" | "256th" | "512th";
 
 export interface ScoreOptions {
+  /** Multi-part systems retain the same bar grid across every instrument. */
+  separateBars?: boolean;
   staffMode: StaffMode;
   /** Display quantization grid in view ticks (192=1/4, 96=1/8, 64=1/12, 48=1/16, 32=1/24, 24=1/32) */
   displayQuantize: number;
@@ -179,14 +181,10 @@ export interface EngravedBeamGroup {
   tupletCount?: number;
 }
 
-export interface EngravedSymbol {
-  index: number;
-  subtype: number;
-  kind: string;
-  tick: number;
+export interface EngravedSymbol extends ScoreMark {
+  staffPos?: number;
+  alteration?: number;
   endTick: number;
-  text: string | null;
-  value: number;
   measureIndex: number;
   endMeasureIndex: number;
   xInMeasure: number;
@@ -213,6 +211,8 @@ export interface EngravedMeasure {
   keyFifths: number;
   /** Horizontal room reserved before the beat for a mid-bar clef / key change. */
   signWidths: Map<number, number>;
+  tailSpace?: number;
+  covered?: boolean;
   /** X offset inside measure where beat 1 (`tickInMeasure === 0`) begins */
   contentStartX: number;
   /** Monotonic piecewise-linear anchors mapping `tickInMeasure -> x` through actual optical note positions */
@@ -708,6 +708,7 @@ export function engraveTrack(
     meta,
   );
 
+  const marks=scoreMarks(track,meta,options.fileTickScale??1,options.range?.end??totalTicks);
   const staffStyle = meta?.staffStyle ?? null;
   const displayGrids = options.displayQuantize > 0
     ? [options.displayQuantize] : meta?.displayGrids?.length ? meta.displayGrids : [48];
@@ -743,23 +744,40 @@ export function engraveTrack(
   const estimated = staffStyle || resolvedMode === "drums" ? 0 : estimateKeyFifths(quantized);
   const signsFor = (id: StaffId) => {
     const lower = id === "bass" && resolvedMode === "grand";
-    const clef = options.staffMode === "auto" && (staffStyle || track.symbols.some(s => s.subtype === 80))
+    const clef = options.staffMode === "auto" && (staffStyle || marks.some(s => s.subtype === 80))
       ? null : id === "bass" ? 0 : 1;
     return staffChanges(
-      track.symbols, staffStyle, lower, clef,
+      marks, staffStyle, lower, clef,
       id === "drums" ? 0 : options.keyFifths, estimated,
     );
   };
   const signs = { treble: signsFor("treble"), bass: signsFor("bass"), drums: signsFor("drums") };
   const keyFifths = signs[staffIds[0]][0].keyFifths;
 
-  const spans = buildMeasureSpans(
+  const bars = buildMeasureSpans(
     signatures,
     effectiveTotalTicks,
     fallbackTicksPerMeasure,
     options.range,
   );
 
+  // A repeat-bar or multirest replaces the notation, never the source
+  // notes. In a part, condense its bars into one measure with the original
+  // tick range. A full score keeps matching columns on every staff.
+  const replacements = new Map(marks.filter(s=>s.subtype===68 || s.subtype===69).map(s=>[s.tick,s]));
+  const spans:MeasureSpan[]=[];
+  const covered=new Set<number>();
+  for(let i=0;i<bars.length;i++){
+    const bar=bars[i];
+    const mark=replacements.get(bar.startTick);
+    const count=mark?Math.min(bars.length-i,Math.max(1,mark.value)):1;
+    const take=options.separateBars?1:count;
+    const last=bars[i+take-1];
+    if(mark)for(let j=0;j<(options.separateBars?count:1);j++)covered.add(spans.length+j);
+    spans.push({...bar,index:spans.length,lengthTicks:last.startTick+last.lengthTicks-bar.startTick});
+    i+=take-1;
+  }
+  const spacing=marks.filter(s=>s.subtype>=70 && s.subtype<=72);
   // Determine active polyphonic voice configurations (CR3.RSC Tree 9: Voice 1 bit 7 = polyphonic mode master switch)
   const allVoices =
     staffStyle?.voices.map((v, idx) => ({ ...v, idx })) ?? [];
@@ -813,6 +831,7 @@ export function engraveTrack(
 
     for (let m = firstMeasure; m < spans.length; m++) {
       const sp = spans[m];
+      if(covered.has(m)) continue;
       const barEnd = sp.startTick + sp.lengthTicks;
       if (note.end <= sp.startTick) break;
       if (note.start >= barEnd) continue;
@@ -866,9 +885,10 @@ export function engraveTrack(
     const headerPad = 12 + (signWidths.get(0) ?? 0) + (sp.showTimeSig ? 24 : 0);
     signWidths.delete(0);
 
+    const barCovered = covered.has(m);
     // Measure width scales cleanly with rhythmic density & bar length
     const uniqueOnsets = new Set(barSlices.map((s) => s.startInBar)).size;
-    const minContentW = Math.max(
+    const minContentW = barCovered ? 94 : Math.max(
       115,
       Math.round((sp.lengthTicks / 768) * 165),
       uniqueOnsets * 30 + 24,
@@ -1214,6 +1234,7 @@ export function engraveTrack(
       staves[staff] = { items, beams, tuplets };
     }
 
+    if(barCovered)for(const id of staffIds)staves[id]={items:[],beams:[]};
     // Unified optical spacing pass across ALL staves in this measure (keeps Grand Staff Treble & Bass + all polyphonic voices aligned!)
     const allMeasureItems = staffIds.flatMap((sid) =>
       staves[sid].items.filter((it) => !(it.kind === "rest" && it.wholeBar)),
@@ -1221,6 +1242,12 @@ export function engraveTrack(
     const uniqueTicks = [
       ...new Set([...allMeasureItems.map((it) => it.tickInMeasure), ...signWidths.keys()]),
     ].sort((a, b) => a - b);
+    const {extra,tail} = spacingFor(spacing,sp.startTick,sp.lengthTicks,uniqueTicks);
+    for (const [tick,width] of extra) {
+      signWidths.set(tick,(signWidths.get(tick)??0)+width);
+      if (!uniqueTicks.includes(tick)) uniqueTicks.push(tick);
+    }
+    if (extra.size) uniqueTicks.sort((a,b)=>a-b);
     const tickX = new Map<number, number>();
     let prevX = -Infinity;
     let prevDotted = false;
@@ -1246,7 +1273,7 @@ export function engraveTrack(
     if (rightMostX + 12 > maxMeasureWidth) {
       maxMeasureWidth = Math.ceil(rightMostX + 12);
     }
-    const finalWidth = maxMeasureWidth;
+    const finalWidth = maxMeasureWidth + tail;
     for (const sid of staffIds) {
       for (const it of staves[sid].items) {
         if (it.kind === "rest" && it.wholeBar) {
@@ -1274,6 +1301,8 @@ export function engraveTrack(
       showTimeSig: sp.showTimeSig,
       showKeySig,
       signWidths,
+      tailSpace:tail,
+      covered:barCovered,
       keyFifths: staffAt(signs[staffIds[0]], sp.startTick).keyFifths,
       contentStartX,
       tickAnchors,
@@ -1289,23 +1318,29 @@ export function engraveTrack(
 
   // Map `.SON` score symbols onto engraved measures
   const spanningSymbols: EngravedSymbol[] = [];
-  for (const sym of track.symbols) {
-    if (options.range) {
-      const span = sym.subtype >= 64 && sym.subtype <= 66 ? Math.max(sym.lengthTicks||192, 48) : 1;
-      if (sym.tick + span <= options.range.start || sym.tick >= (options.range.end ?? Infinity)) continue;
-    }
+  const last = measures.at(-1);
+  const finish = last ? last.startTick+last.lengthTicks : 0;
+  for (const sym of marks) {
+    const spans = sym.subtype===64 || sym.subtype===65;
+    if (sym.tick >= finish && !(sym.subtype===56 && sym.tick===finish)) continue;
+    if (sym.tick + (spans ? Math.max(sym.lengthTicks, 1) : 1) <= (options.range?.start??0)) continue;
     const mapped = mapSymbolToMeasures(sym, measures);
     if (!mapped) continue;
     const m = measures[mapped.measureIndex];
     if (sym.subtype === 56) {
-      // Repeat barline
-      if (sym.value === 0 || (sym.value & 1) === 0) m.hasRepeatStart = true;
-      else m.hasRepeatEnd = true;
+      if(sym.value===4 || sym.value===6)m.hasRepeatStart=true;
+      const previous=measures[mapped.measureIndex-(sym.tick===finish?0:1)];
+      if(previous && (sym.value===2 || sym.value===6)) previous.hasRepeatEnd=true;
+    }
+    if(sym.subtype===75){
+      const id=staffIds[sym.channel===1?1:0]??staffIds[0];
+      const state=staffAt(signs[id],sym.tick);
+      const spelled=spellPitch(sym.value,state.keyFifths<0?FLAT_SPELL:SHARP_SPELL);
+      mapped.staffPos=diatonicToStaffPos(spelled.diatonicStep,id,state.clef);
+      mapped.alteration=spelled.alter;
     }
     m.symbols.push(mapped);
-    if (sym.subtype === 64 || sym.subtype === 65 || sym.subtype === 66) {
-      spanningSymbols.push(mapped);
-    }
+    if (spans) spanningSymbols.push(mapped);
   }
 
   return {
@@ -1600,7 +1635,7 @@ export function alignEngravedTracks(
       if (x + 18 > rightMostX) rightMostX = x + 18;
     }
 
-    const width = Math.ceil(rightMostX + 12);
+    const width = Math.ceil(rightMostX + 12 + Math.max(0,...scores.map(sc=>sc.measures[m]?.tailSpace??0)));
     const tickAnchors = buildTickAnchors(tickX, maxStartX, lengthTicks, width);
     unifiedMeasuresMeta.push({
       contentStartX: maxStartX,
@@ -1682,24 +1717,19 @@ export function alignEngravedTracks(
 }
 
 function mapSymbolToMeasures(
-  sym: NotationSymbol,
+  sym: ScoreMark,
   measures: EngravedMeasure[],
 ): EngravedSymbol | null {
   if (measures.length === 0) return null;
 
   const locate = (tick: number) => {
-    let mIdx = measures.length - 1;
-    for (let i = 0; i < measures.length; i++) {
-      const m = measures[i];
-      if (tick >= m.startTick && tick < m.startTick + m.lengthTicks) {
-        mIdx = i;
-        break;
-      }
-      if (tick < m.startTick) {
-        mIdx = Math.max(0, i - 1);
-        break;
-      }
+    let lo=0,hi=measures.length;
+    while(lo+1<hi){
+      const mid=(lo+hi)>>>1;
+      if(measures[mid].startTick<=tick)lo=mid;
+      else hi=mid;
     }
+    const mIdx=lo;
     const m = measures[mIdx];
     const rel = Math.max(0, Math.min(m.lengthTicks, tick - m.startTick));
     const xIn = tickInMeasureToX(m, rel);
@@ -1707,17 +1737,12 @@ function mapSymbolToMeasures(
   };
 
   const start = locate(sym.tick);
-  const endTick = sym.tick + Math.max(48, sym.lengthTicks || 192);
+  const endTick = sym.tick + sym.lengthTicks;
   const end = locate(endTick);
 
   return {
-    index: sym.index,
-    subtype: sym.subtype,
-    kind: sym.kind,
-    tick: sym.tick,
+    ...sym,
     endTick,
-    text: sym.text,
-    value: sym.value,
     measureIndex: start.mIdx,
     endMeasureIndex: end.mIdx,
     xInMeasure: start.xIn,

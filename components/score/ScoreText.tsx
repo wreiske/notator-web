@@ -51,7 +51,27 @@ export function ScoreText({
       lengthAdjust="spacingAndGlyphs"
       onClick={onClick}
     >
-      {c.text}
+      {c.chord ? (
+        <>
+          <tspan>{c.chord.root}</tspan>
+          {c.chord.above && (
+            <tspan dy={-c.size * 0.45} fontSize={c.size * 0.68}>
+              {c.chord.above}
+            </tspan>
+          )}
+          {c.chord.below && (
+            <tspan
+              dx={-c.chord.above.length * c.size * 0.36}
+              dy={c.size * (c.chord.above ? 0.51 : 0.06)}
+              fontSize={c.size * 0.68}
+            >
+              {c.chord.below}
+            </tspan>
+          )}
+        </>
+      ) : (
+        c.text
+      )}
     </text>
   );
 }

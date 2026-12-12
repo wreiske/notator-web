@@ -3494,28 +3494,23 @@ function PlayerContent() {
           }}
           onInsertSymbol={(trackSlot, sym) => {
             const tgt = resolveTrackTarget(activePatternIndex, trackSlot);
-            editDocument((doc) => {
-              const idx = doc.addSymbol(
-                tgt.pattern,
-                tgt.track,
-                sym.subtype,
-                sym.tick,
-                sym.value,
-                0,
-                sym.text,
-                sym.lengthTicks,
-                sym.kind,
-              );
-              if (idx < 0) {
-                setError("Could not store symbol (text must be ASCII <= 80 chars)");
-              }
-            });
+            const doc=docRef.current;
+            if (!doc || doc.placeScoreSymbol(tgt.pattern,tgt.track,sym)<0) return false;
+            refreshFromDocument(activePatternRef.current);
+            return true;
           }}
-          onDeleteSymbol={(trackSlot, symbolIndex) => {
+          onEditSymbol={(trackSlot, change) => {
             const tgt = resolveTrackTarget(activePatternIndex, trackSlot);
-            editDocument((doc) => {
-              doc.deleteSymbol(tgt.pattern, tgt.track, symbolIndex);
-            });
+            const doc=docRef.current;
+            if (!doc || doc.editScoreSymbol(tgt.pattern,tgt.track,change)<0) return false;
+            refreshFromDocument(activePatternRef.current);
+            return true;
+          }}
+          onChangeMeter={(tick,n,d)=>{
+            const doc=docRef.current;
+            if(!doc || !(tick===0 ? doc.setTimeSignature(n,d) : doc.changeMeter(tick,n,d)))return false;
+            refreshFromDocument(activePatternRef.current);
+            return true;
           }}
           onOpenScoreLayout={() => openScoreLayout("staff")}
           onInspectNote={(slot, event) => openScoreLayout("notes", slot, event)}

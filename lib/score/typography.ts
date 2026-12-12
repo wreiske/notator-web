@@ -1,3 +1,4 @@
+import { chordFields } from "./symbols";
 import type {
   FontScale,
   GdosFont,
@@ -17,6 +18,7 @@ export interface Glyph {
   path: string;
 }
 export interface ScoreCaption {
+  chord?: ReturnType<typeof chordFields>;
   text: string;
   size: number;
   family: string;
@@ -127,16 +129,9 @@ export function captionFont(
   return { ...result, scale, glyphs, width: Math.max(1, x * scale) };
 }
 
-const ROOT = ["C", "C♯", "D", "E♭", "E", "F", "F♯", "G", "A♭", "A", "B♭", "B"];
 export function chordLabel(text: string | null, value: number) {
-  const raw = text ?? "";
-  const sep = raw.indexOf("|");
-  if (sep === -1 && raw.trim()) return raw;
-  const prefix = sep === -1 ? "" : raw.slice(0, sep).trim();
-  const suffix = sep === -1 ? "" : raw.slice(sep + 1).trim();
-  if (!prefix && /^[A-G][#♯♭b]?/.test(suffix)) return suffix;
-  const root = ROOT[value & 15] ?? "";
-  return `${prefix}${root}${suffix}`;
+  const { root, above, below } = chordFields(text, value);
+  return root + above + below;
 }
 
 /** Place text independently on either side of the staff. Preserve the
@@ -177,9 +172,10 @@ export function layoutCaptions(
         : Math.min(-24, 22.5 + dy);
       return [
         {
-          index: s.index,
+          index: s.instance,
           caption: {
             ...f,
+            chord: s.subtype === 59 ? chordFields(s.text, s.value) : undefined,
             text,
             x,
             y,

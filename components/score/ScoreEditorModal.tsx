@@ -3,6 +3,8 @@
 import { useState, useImperativeHandle, useMemo, useEffect, type Ref } from "react";
 import type {
   EditedNote,
+  NewScoreSymbol,
+  ScoreSymbolEdit,
   GlobalScoreParams,
   PrintPageLayout,
   SignatureChange,
@@ -15,10 +17,13 @@ import {
   type ScoreTheme,
   type ScoreTool,
 } from "@/components/score/ScoreView";
+import { barAt, parseChord, identifySymbol } from "@/lib/score/symbols";
+import { defaultMark, MarkPalette, SymbolInspector, type SymbolSelection } from "./ScoreSymbolControls";
 import { downloadScore, printScore, type PrintFromLayout } from "./score-output";
 import { scoreRange, type PaperSize } from "@/lib/score/pages";
 import { useTheme } from "@/components/ui/ThemeSwitcher";
-import { formatNotatorPos, midiNoteName } from "@/lib/notator/format";
+import { ScoreEventPane } from "./ScoreEventPane";
+import { formatNotatorPos } from "@/lib/notator/format";
 import { NativeDialog } from "@/components/ui/NativeDialog";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
 
@@ -47,18 +52,9 @@ interface ScoreEditorModalProps {
   onAuditionNote: (pitch: number, velocity: number) => void;
   onInsertNote: (trackSlot: number, note: EditedNote) => void;
   onDeleteNote: (trackSlot: number, tick: number, pitch: number, eventIndex?: number) => void;
-  onInsertSymbol: (
-    trackSlot: number,
-    sym: {
-      subtype: number;
-      tick: number;
-      value: number;
-      text: string | null;
-      lengthTicks: number;
-      kind: number;
-    },
-  ) => void;
-  onDeleteSymbol: (trackSlot: number, symbolIndex: number) => void;
+  onInsertSymbol: (trackSlot:number, symbol:NewScoreSymbol)=>boolean;
+  onEditSymbol: (trackSlot:number, patch:ScoreSymbolEdit)=>boolean;
+  onChangeMeter: (tick:number,n:number,d:number)=>boolean;
   onOpenScoreLayout?: () => void;
   onInspectNote?: (trackSlot: number, eventIndex: number) => void;
   onClose: () => void;
@@ -94,8 +90,6 @@ const KEY_OPTIONS: [string, number | null][] = [
   ["C♭ / A♭m (7♭)", -7],
 ];
 
-const DYNAMICS_LIST = ["ppp", "pp", "p", "mp", "mf", "f", "ff", "fff"];
-
 export function ScoreEditorModal({
   tracks,
   selectedTrackIndex,
@@ -121,7 +115,8 @@ export function ScoreEditorModal({
   onInsertNote,
   onDeleteNote,
   onInsertSymbol,
-  onDeleteSymbol,
+  onEditSymbol,
+  onChangeMeter,
   onOpenScoreLayout,
   onInspectNote,
   onClose,
@@ -140,7 +135,10 @@ export function ScoreEditorModal({
   const [activeTool, setActiveTool] = useState<ScoreTool>("select");
   const [voice, setVoice] = useState<number>(0);
   const [dottedNote, setDottedNote] = useState(false);
-  const [dynamicLevel, setDynamicLevel] = useState(4); // mf
+  const [mark,setMark]=useState(()=>defaultMark(62));
+  const [selection,setSelection]=useState<SymbolSelection|null>(null);
+  const [meter,setMeter]=useState([3,4]);
+  const [entryError,setEntryError]=useState("");
   const [mobileToolsOpen, setMobileToolsOpen] = useState(false);
 
   // Inline text prompt dialog for TEXT / LYRICS / CHORD symbols
@@ -149,6 +147,8 @@ export function ScoreEditorModal({
     label: string;
     tick: number;
     trackSlot: number;
+    channel: number;
+    insert: ScoreEditorModalProps["onInsertSymbol"];
   } | null>(null);
   const [promptDraft, setPromptDraft] = useState("");
 
@@ -161,19 +161,19 @@ export function ScoreEditorModal({
   // Close on Escape (unless textPrompt is open)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !textPrompt && !e.defaultPrevented && !(e.target instanceof HTMLSelectElement)) {
+      if (e.key === "Escape" && !textPrompt && !selection && !document.querySelector("dialog[open]") && !e.defaultPrevented && !(e.target instanceof HTMLSelectElement)) {
         onClose();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose, textPrompt]);
+  }, [onClose, textPrompt, selection]);
 
   const activeTrack = tracks[selectedTrackIndex] ?? null;
   const activeMeta = activeTrack && trackMetaBySlot?.[activeTrack.trackIndex];
   const displayedTracks = useMemo(() => {
     if (scope === "full") {
-      const nonEmpty = tracks.filter((t) => t.events.length > 0);
+      const nonEmpty = tracks.filter((t) => t.events.length > 0 || t.symbols.length > 0);
       return nonEmpty.length > 0 ? nonEmpty : tracks.slice(0, 4);
     }
     return activeTrack ? [activeTrack] : [];
@@ -192,29 +192,6 @@ export function ScoreEditorModal({
     [staffMode, displayQuantize, keyFifths, fileTickScale, arrangeTranspose, graphics, typography, layoutMode, useLimits, savedRange],
   );
 
-  // Compact event list for the classic Notator split pane
-  const splitEvents = useMemo(() => {
-    if (!activeTrack || !showEventSplit) return [];
-    const list: { tick: number; type: string; detail: string }[] = [];
-    for (const ev of activeTrack.events) {
-      if (ev.type === "note_on" && ev.velocity > 0) {
-        list.push({
-          tick: ev.tick,
-          type: "NOTE",
-          detail: `${midiNoteName(ev.note)}  vel ${ev.velocity}`,
-        });
-      }
-    }
-    for (const sym of activeTrack.symbols) {
-      list.push({
-        tick: sym.tick,
-        type: sym.kind.toUpperCase(),
-        detail: sym.text || `val=${sym.value}`,
-      });
-    }
-    return list.sort((a, b) => a.tick - b.tick).slice(0, 400);
-  }, [activeTrack, showEventSplit]);
-
   const handlePlaceNote = (tick: number, pitch: number, trackSlot: number, velocity: number, voice?:number) => {
     const baseDur = DURATION_TICKS[activeTool] ?? 192;
     const dur = dottedNote ? Math.round(baseDur * 1.5) : baseDur;
@@ -227,107 +204,43 @@ export function ScoreEditorModal({
     });
   };
 
-  const handlePlaceSymbol = (
-    tick: number,
-    trackSlot: number,
-    tool: ScoreTool,
-  ) => {
-    if (tool === "sym-text") {
-      setPromptDraft("");
-      setTextPrompt({ subtype: 60, label: "Score Text", tick, trackSlot });
+  const handlePlaceSymbol = (tick:number,slot:number,tool:ScoreTool,lower:boolean,pitch:number) => {
+    setEntryError("");
+    const channel=lower?1:0;
+    if(tool==="sym-meter"){
+      const bar=barAt(tick,signatures);
+      if(!onChangeMeter(bar,meter[0],meter[1])){
+        setEntryError(bar?"Choose a later bar without overlapping another meter change.":"Use a nonzero meter at bar one.");
+      }
       return;
     }
-    if (tool === "sym-lyrics") {
-      setPromptDraft("");
-      setTextPrompt({ subtype: 61, label: "Lyric Syllable", tick, trackSlot });
+    if(tool==="sym-mark"){
+      const staffChange=mark.subtype===80 || mark.subtype===82;
+      const bar=[56,68,69].includes(mark.subtype);
+      const next={...mark,
+        tick:bar?barAt(tick,signatures):tick,
+        value:mark.subtype===75?pitch:mark.value,
+        channel:bar||staffChange?0:channel,
+        subtype:mark.subtype+(staffChange&&lower?1:0)};
+      if(!onInsertSymbol(slot,next))setEntryError("Could not place the mark. Check the track, length and text.");
       return;
     }
-    if (tool === "sym-chord") {
-      setPromptDraft("");
-      setTextPrompt({
-        subtype: 59,
-        label: "Chord Symbol (e.g. Cmaj7)",
-        tick,
-        trackSlot,
-      });
+    setPromptDraft("");
+    const [subtype,label]=tool==="sym-chord"?[59,"Chord"]:tool==="sym-lyrics"?[61,"Lyric syllable"]:[60,"Score text"];
+    setTextPrompt({subtype,label,tick,trackSlot:slot,channel,insert:onInsertSymbol});
+  };
+  const insertCaption=()=>{
+    if(!textPrompt || !promptDraft.trim())return;
+    const {subtype,tick,trackSlot,channel,insert}=textPrompt;
+    const caption=subtype===59?parseChord(promptDraft):{text:promptDraft.trim(),value:0};
+    if(!caption){setEntryError("Enter a chord starting with A through G.");return;}
+    const symbol={subtype,tick,channel,...caption,yOffset:subtype===61?12:-10};
+    if(!insert(trackSlot,symbol)){
+      setEntryError("Check the text. The file holds up to 80 encoded Atari ST bytes per label.");
       return;
     }
-    if (tool === "sym-dynamics") {
-      onInsertSymbol(trackSlot, {
-        subtype: 62,
-        tick,
-        value: dynamicLevel,
-        text: null,
-        lengthTicks: 0,
-        kind: 0,
-      });
-      return;
-    }
-    if (tool === "sym-slur") {
-      onInsertSymbol(trackSlot, {
-        subtype: 64,
-        tick,
-        value: 0,
-        text: null,
-        lengthTicks: 384,
-        kind: 0,
-      });
-      return;
-    }
-    if (tool === "sym-cresc") {
-      onInsertSymbol(trackSlot, {
-        subtype: 65,
-        tick,
-        value: 0,
-        text: null,
-        lengthTicks: 384,
-        kind: 0,
-      });
-      return;
-    }
-    if (tool === "sym-decresc") {
-      onInsertSymbol(trackSlot, {
-        subtype: 65,
-        tick,
-        value: 0,
-        text: null,
-        lengthTicks: 384,
-        kind: 1,
-      });
-      return;
-    }
-    if (tool === "sym-ending") {
-      onInsertSymbol(trackSlot, {
-        subtype: 65,
-        tick,
-        value: 0,
-        text: null,
-        lengthTicks: ticksPerMeasure,
-        kind: 3,
-      });
-      return;
-    }
-    if (tool === "sym-trill") {
-      onInsertSymbol(trackSlot, {
-        subtype: 66,
-        tick,
-        value: 0,
-        text: null,
-        lengthTicks: 192,
-        kind: 0,
-      });
-      return;
-    }
-    if (tool === "sym-accent") {
-      onInsertSymbol(trackSlot, {
-        subtype: 67,
-        tick,
-        value: 0,
-        text: null,
-        lengthTicks: 0,
-        kind: 0,
-      });
-    }
+    setTextPrompt(null);
+    setEntryError("");
   };
 
   const outputProps = {
@@ -354,7 +267,7 @@ export function ScoreEditorModal({
       key={tool}
       type="button"
       aria-pressed={activeTool === tool}
-      onClick={() => setActiveTool(tool)}
+      onClick={() => {setActiveTool(tool);setEntryError("");}}
       className={`flex items-center gap-1.5 rounded border px-2 py-1 text-left text-[10px] font-bold transition-colors ${
         activeTool === tool
           ? "border-notator-accent bg-notator-highlight text-white"
@@ -375,10 +288,11 @@ export function ScoreEditorModal({
       aria-label="Notator SL 3.21 Music Score Editor"
       id="score-editor-modal"
     >
+      {selection&&<SymbolInspector selection={selection} scale={fileTickScale} onClose={()=>setSelection(null)}/>}
       {/* Text / Lyrics / Chord symbol prompt */}
       <NativeDialog
         open={!!textPrompt}
-        onClose={() => setTextPrompt(null)}
+        onClose={() => {setTextPrompt(null);setEntryError("");}}
         title={`Insert ${textPrompt?.label ?? "Symbol"}`}
         widthClass="w-[380px]"
         id="score-symbol-text-dialog"
@@ -386,26 +300,15 @@ export function ScoreEditorModal({
           <>
             <button
               type="button"
-              onClick={() => setTextPrompt(null)}
+              onClick={() => {setTextPrompt(null);setEntryError("");}}
               className="notator-btn rounded border-notator-border bg-notator-bg px-3 py-1 text-[10px] text-notator-text-dim"
             >
               Cancel
             </button>
             <button
               type="button"
-              onClick={() => {
-                if (textPrompt && promptDraft.trim()) {
-                  onInsertSymbol(textPrompt.trackSlot, {
-                    subtype: textPrompt.subtype,
-                    tick: textPrompt.tick,
-                    value: 0,
-                    text: promptDraft.trim().slice(0, 80),
-                    lengthTicks: 0,
-                    kind: 0,
-                  });
-                }
-                setTextPrompt(null);
-              }}
+              disabled={!promptDraft.trim()}
+              onClick={insertCaption}
               className="notator-btn rounded border-notator-accent bg-notator-accent px-4 py-1 text-[10px] text-white"
             >
               Insert
@@ -415,8 +318,7 @@ export function ScoreEditorModal({
       >
         <div className="space-y-2">
           <p className="text-[10px] text-notator-text-muted">
-            Plain ASCII text (max 80 characters, saved losslessly in the `.SON`
-            track):
+            {textPrompt?.subtype===59 ? "Enter a chord like Am7 or F#maj7. Use Am|7 to stack the upper and lower fields.":"Use up to 80 encoded Atari ST bytes."}
           </p>
           <input
             type="text"
@@ -425,24 +327,16 @@ export function ScoreEditorModal({
             value={promptDraft}
             onChange={(e) => setPromptDraft(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Enter" && textPrompt && promptDraft.trim()) {
-                onInsertSymbol(textPrompt.trackSlot, {
-                  subtype: textPrompt.subtype,
-                  tick: textPrompt.tick,
-                  value: 0,
-                  text: promptDraft.trim().slice(0, 80),
-                  lengthTicks: 0,
-                  kind: 0,
-                });
-                setTextPrompt(null);
-              }
+              if (e.key === "Enter" && !e.nativeEvent.isComposing) insertCaption();
               e.stopPropagation();
             }}
             placeholder={textPrompt?.label}
             className="w-full rounded border border-notator-border-bright bg-notator-bg px-2 py-1.5 text-xs text-notator-text outline-none"
           />
+          {entryError&&<p role="alert" className="text-xs text-notator-amber">{entryError}</p>}
         </div>
       </NativeDialog>
+      {!textPrompt && entryError&&<button type="button" className="bg-notator-panel p-2 text-xs text-notator-amber" onClick={()=>setEntryError("")}>{entryError} · Dismiss</button>}
 
       {/* Top Toolbar — compact 2-row layout on mobile, single row on desktop */}
       <div
@@ -768,65 +662,29 @@ export function ScoreEditorModal({
             {toolBtn("sym-text", "T", "TEXT")}
             {toolBtn("sym-lyrics", "L", "LYRICS")}
             {toolBtn("sym-chord", "C", "CHORD")}
-            {toolBtn("sym-dynamics", "f", `DYN (${DYNAMICS_LIST[dynamicLevel]})`)}
-            {activeTool === "sym-dynamics" && (
-              <div className="col-span-2 grid grid-cols-4 gap-0.5 pt-0.5 md:col-span-1">
-                {DYNAMICS_LIST.map((lbl, idx) => (
-                  <button
-                    key={lbl}
-                    type="button"
-                    onClick={() => setDynamicLevel(idx)}
-                    className={`rounded border py-0.5 text-[9px] font-bold italic ${
-                      dynamicLevel === idx
-                        ? "border-notator-accent bg-notator-highlight text-white"
-                        : "border-notator-border bg-notator-bg text-notator-text-dim"
-                    }`}
-                  >
-                    {lbl}
-                  </button>
-                ))}
-              </div>
-            )}
-            {toolBtn("sym-slur", "⌒", "Slur")}
-            {toolBtn("sym-cresc", "<", "Crescendo")}
-            {toolBtn("sym-decresc", ">", "Decrescendo")}
-            {toolBtn("sym-ending", "1.", "1st Ending")}
-            {toolBtn("sym-trill", "tr", "Trill")}
-            {toolBtn("sym-accent", ">", "Accent")}
+            {toolBtn("sym-mark","ƒ","Markings")}
+            {activeTool==="sym-mark"&&<MarkPalette mark={mark} set={setMark} activate={()=>setActiveTool("sym-mark")}/>}
+            {toolBtn("sym-meter","¾","Meter")}
+            {activeTool==="sym-meter"&&<div className="col-span-full grid grid-cols-2 gap-1 text-[10px]">
+              <select aria-label="Beats per bar" value={meter[0]} onChange={e=>setMeter([Number(e.target.value),meter[1]])}>
+                <option value={0}>Remove</option>
+                {Array.from({length:99},(_,i)=><option key={i} value={i+1}>{i+1}</option>)}
+              </select>
+              <select aria-label="Meter denominator" value={meter[1]} onChange={e=>setMeter([meter[0],Number(e.target.value)])}>
+                {[4,8,16].map(d=><option key={d} value={d}>/ {d}</option>)}
+              </select>
+              <span className="col-span-full leading-relaxed text-notator-text-muted">Click a bar to change the meter for all parts.</span>
+            </div>}
           </div>
         </aside>
 
         {/* Right Score Workspace */}
         <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-          {/* Optional Split Event Pane (matching Atari Notator 3.21!) */}
           {showEventSplit && activeTrack && (
-            <div className="h-36 flex-shrink-0 overflow-y-auto border-b-2 border-notator-border-bright bg-notator-panel px-2 py-1 text-[10px]">
-              <div className="mb-1 flex items-center justify-between text-[9px] font-bold uppercase tracking-wider text-notator-text-dim">
-                <span>
-                  Events &amp; Symbols — {activeTrack.name || `Track ${activeTrack.trackIndex + 1}`}
-                </span>
-                <span>{splitEvents.length} shown</span>
-              </div>
-              <table className="w-full border-collapse">
-                <tbody className="divide-y divide-notator-border/20">
-                  {splitEvents.map((ev, i) => (
-                    <tr
-                      key={i}
-                      onClick={() => onSeek(ev.tick)}
-                      className="cursor-pointer hover:bg-notator-surface-hover"
-                    >
-                      <td className="w-28 py-0.5 tabular-nums text-notator-text-muted">
-                        {formatNotatorPos(ev.tick, signatures).formatted}
-                      </td>
-                      <td className="w-20 py-0.5 font-bold text-notator-accent">
-                        {ev.type}
-                      </td>
-                      <td className="py-0.5 text-notator-text">{ev.detail}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+            <ScoreEventPane key={activeTrack.slot} track={activeTrack} meta={activeMeta}
+              signatures={signatures} scale={fileTickScale} onSeek={onSeek}
+              onNote={index=>onInspectNote?.(activeTrack.trackIndex,index)}
+              onMark={symbol=>setSelection({symbol,apply:patch=>onEditSymbol(activeTrack.trackIndex,patch)})}/>
           )}
 
           {/* Engraved Music Score Canvas */}
@@ -857,7 +715,10 @@ export function ScoreEditorModal({
                 onDeleteNote(slot, tick, pitch, eventIndex)
               }
               onPlaceSymbol={handlePlaceSymbol}
-              onDeleteSymbol={(symIdx, slot) => onDeleteSymbol(slot, symIdx)}
+              onDeleteSymbol={(sym,slot)=>{
+                if(!onEditSymbol(slot,{...identifySymbol(sym),delete:true}))setEntryError("This mark changed. Select it again.");
+              }}
+              onInspectSymbol={(symbol,slot)=>setSelection({symbol,apply:patch=>onEditSymbol(slot,patch)})}
             />
           </div>
 
