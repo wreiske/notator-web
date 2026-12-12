@@ -3,6 +3,7 @@
  * are seconds on the AudioContext clock, including controller changes.
  */
 
+import { CanvasEffects, type SendMix } from "./gs-effects";
 import { gsTone, gsPad } from "./gs-tones";
 import { gsController, gsPrograms, gsReceivesNotes, gsTuning,
   gsVelocity, gsWritesTone, type GsSetup } from "./sound-canvas";
@@ -23,12 +24,14 @@ interface Preset {
 // The vendored WebAudioFont player pools GainNodes and attaches the current
 // sample source and its scheduled lifetime to each one.
 interface Envelope extends GainNode {
+  target?: AudioNode;
   audioBufferSourceNode: AudioBufferSourceNode;
   when: number;
   duration: number;
 }
 
 interface WebAudioFontPlayer {
+  envelopes?: Envelope[];
   queueWaveTable(
     audioContext: AudioContext,
     target: AudioNode,
@@ -68,6 +71,8 @@ function defaultChannel() {
     // Bank select takes effect on the NEXT Program Change.
     pendingBank: 0,
     gsTone: 0,
+    reverb: 0,
+    chorus: 0,
     volume: 100,
     expression: 127,
     pan: 64,
@@ -97,6 +102,11 @@ function channelGain(state: Channel): number {
 
 function channelPan(state: Channel): number {
   return Math.max(-1, Math.min(1, (state.pan - 64) / 63));
+}
+
+function sendMix(state: Channel): SendMix {
+  return { gain: channelGain(state), pan: channelPan(state),
+    reverb: state.reverb, chorus: state.chorus };
 }
 
 // A layered patch can assign different up/down bend ranges to voices
@@ -144,6 +154,7 @@ export class SynthFallback {
   private audioContext: AudioContext | null = null;
   private decodeContext: OfflineAudioContext | null = null;
   private masterGain: GainNode | null = null;
+  private effects?: CanvasEffects;
   private channelGains: GainNode[] = [];
   private portGains: GainNode[] = [];
   private portVolumes = Array.from({ length: PORTS }, () => [
@@ -180,6 +191,8 @@ export class SynthFallback {
       this.masterGain = ctx.createGain();
       this.masterGain.gain.value = 0.55;
       this.masterGain.connect(ctx.destination);
+      if ([ctx.createDelay, ctx.createStereoPanner, ctx.createBiquadFilter].every(fn => typeof fn === "function"))
+        this.effects = new CanvasEffects(ctx);
 
       this.initPort(0);
       void this.loadPreset(0);
@@ -242,6 +255,28 @@ export class SynthFallback {
     });
   }
 
+  private retireTargets(nodes?: AudioNode[]) {
+    const pool = this.player?.envelopes;
+    if (!pool || !nodes?.length) return;
+    const retired = new Set(nodes);
+    for (let i = pool.length - 1; i >= 0; i--) {
+      const env = pool[i];
+      if (!env.target || !retired.has(env.target)) continue;
+      env.disconnect?.();
+      pool.splice(i, 1);
+    }
+  }
+
+  private prepareEffects(ch: number) {
+    const gs = this.profiles.get(ch)?.gs;
+    const port = this.portGains[ch >> 4];
+    if (gs && port && this.effects && !this.effects.has(ch)) {
+      // Initialize from the audible snapshot. A controller in lookahead
+      // is scheduled afterward, not applied to earlier live strikes.
+      this.effects.ensure(ch, gs, port, sendMix(this.channelAt(ch, this.time())));
+    }
+  }
+
   setProfiles(profiles: readonly RoutedProfile[]): Set<number> {
     const changed = new Set<number>();
     const next = new Map(profiles.map(p => [synthLane(p.channel, p.port), p]));
@@ -257,10 +292,12 @@ export class SynthFallback {
       for (const voice of this.voices[ch]) this.releaseVoice(voice, now, true);
       if (old?.gs || profile?.gs) this.replaceChannel(ch, defaultChannel());
       this.pads.delete(ch);
+      this.retireTargets(this.effects?.remove(ch));
       for (const [index, panner] of this.padPanners) {
         if ((index >> 7) !== ch) continue;
         panner.disconnect?.();
         this.padPanners.delete(index);
+        this.retireTargets([panner]);
       }
       if (!profile) continue;
       for (const layer of profile.layers ?? []) {
@@ -280,6 +317,8 @@ export class SynthFallback {
         state.program = profile.gs.program;
         state.pendingBank = profile.gs.bank;
         state.gsTone = profile.gs.gm;
+        state.reverb = profile.gs.mix?.reverb ?? 40;
+        state.chorus = profile.gs.mix?.chorus ?? 0;
         if (!profile.gs.rhythm) void this.loadPreset(state.gsTone);
       }
       if (profile?.m1) {
@@ -434,6 +473,7 @@ export class SynthFallback {
     state.pan = Math.max(0, Math.min(127, pan));
     this.channelGains[ch]?.gain.setTargetAtTime(channelGain(state), t, 0.005);
     this.channelPanners[ch]?.pan.setTargetAtTime(channelPan(state), t, 0.005);
+    this.effects?.mix(ch, sendMix(state), t);
   }
 
   resetControllers(): void {
@@ -465,6 +505,7 @@ export class SynthFallback {
     const gs = this.profiles.get(ch)?.gs;
     if (gs && !gsController(gs, controller & 127)) return;
     this.initPort(ch >> 4);
+    if (gs) this.prepareEffects(ch);
     const val = value & 0x7f;
     const t = this.time(when);
     const state = this.channelAt(ch, t, true);
@@ -490,6 +531,12 @@ export class SynthFallback {
           t,
           0.005,
         );
+        break;
+      case 91:
+        state.reverb = val;
+        break;
+      case 93:
+        state.chorus = val;
         break;
       case 64: // Sustain / damper
         state.sustain = val >= 64;
@@ -556,6 +603,7 @@ export class SynthFallback {
         this.pitchWheel(ch, 0, t);
         break;
     }
+    if (gs && [7, 10, 11, 91, 93, 121].includes(controller)) this.effects?.mix(ch, sendMix(state), t);
   }
 
   channelPressure(channel: number, value: number, when?: number): void {
@@ -565,7 +613,9 @@ export class SynthFallback {
     const t = this.time(when);
     const state = this.channelAt(ch, t, true);
     this.initPort(ch >> 4);
+    if (gs) this.prepareEffects(ch);
     state.pressure = value & 127;
+    if (gs) this.effects?.mix(ch, sendMix(state), t);
     this.channelGains[ch]?.gain.setTargetAtTime(channelGain(state), t, 0.005);
   }
 
@@ -723,7 +773,11 @@ export class SynthFallback {
     }
     const preset = this.presets.get(id);
     let target: AudioNode = this.channelGains[ch];
-    if (pan && pan !== 64 && ctx.createStereoPanner) {
+    const gs = this.profiles.get(ch)?.gs;
+    if (this.effects && gs) {
+      this.prepareEffects(ch);
+      target = this.effects.target(ch, target, gs, pad);
+    } else if (pan && pan !== 64 && ctx.createStereoPanner) {
       const index = (ch << 7) | pan;
       let panner = this.padPanners.get(index);
       if (!panner) {
@@ -922,6 +976,7 @@ export class SynthFallback {
       this.voices[ch].clear();
     }
     if (this.audioContext) this.player?.cancelQueue(this.audioContext);
+    this.retireTargets(this.effects?.clear());
   }
 
   setVolume(volume: number): void {
@@ -944,6 +999,7 @@ export class SynthFallback {
     this.audioContext = null;
     this.decodeContext = null;
     this.masterGain = null;
+    this.effects = undefined;
     this.player = null;
     this.portGains = [];
     this.padPanners.clear();

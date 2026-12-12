@@ -1,0 +1,316 @@
+// Offline, speaker-free test of the actual synth, vendored envelope pool
+// and Web Audio graph. See tools/oracle/321.md for the optional runtime.
+const test = require("node:test");
+const assert = require("node:assert/strict");
+require("../../tests/register.cjs");
+const { SynthFallback } = require("../../lib/midi/synth-fallback.ts");
+const { gsProfile } = require("../../lib/midi/sound-canvas.ts");
+const { OfflineAudioContext } = require("node-web-audio-api");
+const vm = require("node:vm"),
+  fs = require("node:fs");
+const env = { atob };
+vm.runInNewContext(
+  fs.readFileSync(
+    require.resolve("../../public/webaudiofont/WebAudioFontPlayer.js"),
+    "utf8",
+  ),
+  env,
+);
+async function signal(opts = {}) {
+  const sr = 44100;
+  const ctx = new OfflineAudioContext(2, sr * 2, sr);
+  Object.defineProperty(ctx, "state", { get: () => "running" });
+  const saved = global.AudioContext;
+  const synth = new SynthFallback();
+  try {
+    global.AudioContext = class {
+      constructor() {
+        return ctx;
+      }
+    };
+    await synth.init();
+  } finally {
+    if (!saved) delete global.AudioContext;
+    else global.AudioContext = saved;
+  }
+  synth.player = new env.WebAudioFontPlayer();
+  const buffer = ctx.createBuffer(1, sr * 0.08, sr);
+  const mono = buffer.getChannelData(0);
+  for (let i = 0; i < mono.length; i++)
+    mono[i] =
+      Math.sin((Math.PI * 2 * 221 * i) / sr) *
+      Math.min(i / 22, 1) *
+      Math.exp(-i / 770);
+  const preset = {
+    zones: [
+      {
+        keyRangeLow: 0,
+        keyRangeHigh: 127,
+        originalPitch: 6000,
+        coarseTune: 0,
+        fineTune: 0,
+        loopStart: 0,
+        loopEnd: 0,
+        sampleRate: sr,
+        buffer,
+      },
+    ],
+  };
+  for (let id = 0; id < 210; id++) synth.presets.set(id, preset);
+  if (opts.sequence) {
+    opts.sequence(synth);
+    const rendered = await ctx.startRendering();
+    return [0, 1].map((i) => rendered.getChannelData(i));
+  }
+  const part = {
+    number: 1,
+    channel: 0,
+    bank: 0,
+    program: 0,
+    rhythm: opts.pad ? 1 : 0,
+    poly: true,
+    assign: 2,
+    receive: 255,
+    pedals: 255,
+    mix: {
+      shift: 0,
+      pan: 64,
+      low: 0,
+      high: 127,
+      level: 100,
+      reverb: 127,
+      chorus: 0,
+      depth: 64,
+      offset: 64,
+      bend: 2,
+      fine: 0,
+      scale: Array(12).fill(0),
+      tone: Array(8).fill(0),
+      ...opts.mix,
+    },
+  };
+  const kits = opts.pad
+    ? [
+        {
+          number: 1,
+          name: "POWER",
+          keys: [
+            {
+              note: 38,
+              pan: 64,
+              receive: true,
+              level: 127,
+              gate: false,
+              pitch: 60,
+              ...opts.pad,
+            },
+          ],
+        },
+      ]
+    : [];
+  const profile = gsProfile(
+    { slot: 32, unit: 16, port: 0, common: opts.common ?? null, kits },
+    part,
+  );
+  synth.setProfiles([profile, ...(opts.more?.(profile) ?? [])]);
+  const key = opts.pad ? 38 : 60;
+  if (opts.before) opts.before(synth);
+  synth.noteOn(0, key, 94, 0.1, 1);
+  synth.noteOff(0, key, 0.21, 1);
+  if (opts.after) opts.after(synth);
+  const rendered = await ctx.startRendering();
+  return [0, 1].map((i) => rendered.getChannelData(i));
+}
+function power(out, from, to) {
+  let e = 0,
+    peak = 0;
+  for (const samples of out) {
+    const sub = samples.slice(44100 * from, 44100 * to);
+    for (let v of sub) {
+      e += v * v;
+      peak = Math.max(peak, Math.abs(v));
+    }
+  }
+  return [Math.sqrt(e / (2 * 44100 * (to - from))), peak];
+}
+
+const rms = (out, start = 0.48, end = 0.92) => power(out, start, end)[0];
+function difference(a, b) {
+  return a.map((samples, i) => samples.map((value, n) => value - b[i][n]));
+}
+test("equal dry attack, wet decay, silent send, no residual audio after panic", async () => {
+  const dry = await signal({ mix: { reverb: 0 } }),
+    wet = await signal();
+  assert.ok(rms(wet, 0.1, 0.12) > 0.02);
+  assert.ok(rms(difference(wet, dry), 0.08, 0.12) < 1e-8);
+  assert.equal(rms(dry), 0);
+  assert.ok(rms(wet) > 0.0001);
+  assert.ok(rms(wet, 1.5, 1.99) < rms(wet) * 0.01);
+  const cut = await signal({ before: (s) => s.controlChange(0, 91, 0, 0.025) });
+  assert.ok(rms(cut) < 1e-8);
+  const silent = await signal({
+    after: (s) => {
+      s.panic();
+      assert.equal(s.effects.buses.size, 0);
+      assert.equal(s.effects.strips.size, 0);
+      assert.equal(s.player.envelopes.length, 0);
+    },
+  });
+  assert.equal(rms(silent, 0, 2), 0);
+});
+test("drum sends multiply part sends without changing the source note or truncating the dry sample", async () => {
+  const pad = (reverb) => signal({ pad: { reverb } });
+  const dry = await pad(0),
+    half = await pad(64),
+    full = await pad(127);
+  assert.ok(rms(dry, 0.105, 0.15) > 0.02);
+  assert.ok(rms(dry) < 1e-7);
+  const middle = rms(difference(half, dry)),
+    top = rms(difference(full, dry));
+  assert.ok(top > 0.0001);
+  assert.ok(Math.abs(middle / top - 64 / 127) < 0.00001);
+});
+test("shared returns stay isolated by port and follow expression, pressure and channel faders", async () => {
+  const wet = await signal();
+  const muted = await signal({
+    more: (p) => [
+      { ...p, channel: 2 },
+      { ...p, port: 1 },
+    ],
+    before: (s) => {
+      // Allow the 5 ms fader ramp to settle before measuring bleed.
+      s.noteOn(2, 60, 100, 0.08, 2);
+      s.noteOn(16, 60, 100, 0.08, 3);
+      assert.equal(s.effects.buses.size, 2);
+      s.setPortVolume(1, 0, 0);
+      s.controlChange(2, 7, 0, 0);
+      s.controlChange(0, 11, 0, 0);
+    },
+    after: (s) => {
+      assert.equal(s.effects.buses.size, 2);
+      assert.equal(s.effects.strips.size, 3);
+    },
+  });
+  assert.ok(rms(muted) < 1e-9);
+  const reduced = await signal({ before: (s) => s.setChannelMix(0, 50, 64) });
+  assert.ok(Math.abs(rms(reduced) / rms(wet) - 0.5) < 0.00001);
+  const boosted = await signal({ before: (s) => s.channelPressure(0, 127, 0) });
+  assert.ok(Math.abs(rms(boosted) / rms(wet) - 1.2) < 0.00001);
+});
+test("CC93 opens a stereo chorus path, and lookahead never colors earlier notes", async () => {
+  const basic = { mix: { chorus: 0, reverb: 0 } };
+  const dry = await signal(basic);
+  const early = await signal({
+    ...basic,
+    before: (s) => s.controlChange(0, 93, 127, 0.02),
+  });
+  const late = await signal({
+    ...basic,
+    before: (s) => s.controlChange(0, 93, 127, 0.4),
+  });
+  assert.ok(rms(difference(early, dry), 0.12, 0.21) > 0.001);
+  assert.ok(rms(difference(early, [early[1], early[0]]), 0.12, 0.21) > 0.001);
+  assert.equal(rms(difference(late, dry), 0, 0.35), 0);
+});
+test("repeated starts, pending controller changes and patch swaps retire stale soundfont nodes", async () => {
+  const out = await signal({
+    before: (s) => {
+      const profile = s.profiles.get(0);
+      for (let i = 0; i < 100; i++) {
+        s.setProfiles([profile]);
+        s.controlChange(0, 91, 0, 0.015);
+        s.noteOn(0, 60, 95, 0.02, 42);
+        assert.equal(s.effects.buses.size, 1);
+        assert.equal(s.player.envelopes.length, 1);
+        if (i % 2) s.panic();
+        else s.setProfiles([]);
+        assert.equal(s.effects.buses.size, 0);
+        assert.equal(s.player.envelopes.length, 0);
+      }
+      s.setProfiles([profile]);
+    },
+  });
+  assert.ok(rms(out) > 0.0001);
+});
+
+if (process.env.SON_GS_PAIRS)
+  test("archived part mixes and every enabled drum key render finite output", async (t) => {
+    const { join, delimiter } = require("node:path");
+    const { gsKitPart } = require("../../lib/midi/sound-canvas.ts");
+    require("../../lib/son-parser-wasm/son_parser.js").initSync({
+      module: fs.readFileSync(
+        require.resolve("../../lib/son-parser-wasm/son_parser_bg.wasm"),
+      ),
+    });
+    const { openSonDocument } = require("../../lib/son-parser/wasm-adapter.ts");
+    let banks = 0,
+      parts = 0,
+      keys = 0,
+      peak = 0;
+    for (const folder of process.env.SON_GS_PAIRS.split(delimiter)) {
+      for (const name of fs
+        .readdirSync(folder)
+        .filter((n) => n.endsWith(".in.SON"))) {
+        const bytes = fs.readFileSync(join(folder, name));
+        if (!bytes.includes(65)) continue;
+        const doc = await openSonDocument(bytes);
+        let setup;
+        try {
+          setup = doc.songData().soundCanvas;
+        } finally {
+          doc.close();
+        }
+        for (const library of setup?.libraries ?? []) {
+          const available = library.parts.filter((p) => gsProfile(library, p));
+          if (!available.length && !library.kits.length) continue;
+          banks++;
+          const out = await signal({
+            sequence: (s) => {
+              // Assign separate test lanes even to stacked parts; the file's
+              // actual collisions are checked independently by the mapping tests.
+              const choices = [
+                ...available,
+                ...library.kits.map((k) => gsKitPart(k, 9)),
+              ];
+              const profiles = choices.map((p, i) => ({
+                ...gsProfile(library, p),
+                port: i >> 4,
+                channel: i & 15,
+              }));
+              s.setProfiles(profiles);
+              profiles.forEach((p, i) => {
+                const mix = p.gs.mix;
+                s.setChannelMix(i, mix?.level ?? 100, mix?.pan || 64);
+                if (i < available.length) {
+                  parts++;
+                  const key = p.gs.rhythm
+                    ? p.triggers.find((t) => t.receive)?.note
+                    : Math.max(mix?.low ?? 0, Math.min(mix?.high ?? 127, 60));
+                  if (key == null) return;
+                  const time = 0.04 + i * 0.022;
+                  s.noteOn(i, key, 66, time, i);
+                  s.noteOff(i, key, time + 0.07, i);
+                } else {
+                  const pads = p.triggers.filter(
+                    (k) => k.receive !== false && k.level !== 0,
+                  );
+                  pads.forEach((pad, index) => {
+                    keys++;
+                    const time =
+                      0.48 + (i - available.length) * 0.005 + 0.014 * index;
+                    s.noteOn(i, pad.note, 60, time, i);
+                    s.noteOff(i, pad.note, time + 0.012, i);
+                  });
+                }
+              });
+            },
+          });
+          const [rms, max] = power(out, 0, 2);
+          assert.ok(Number.isFinite(rms) && Number.isFinite(max));
+          peak = Math.max(peak, max);
+        }
+      }
+    }
+    assert.ok(banks && parts && keys && peak > 0);
+    t.diagnostic(JSON.stringify({ banks, parts, keys, peak }));
+  });
