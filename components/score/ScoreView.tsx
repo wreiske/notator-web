@@ -89,6 +89,7 @@ export interface ScoreViewProps {
   /** Multi-system paginated sheet music mode (`Page Mode`) */
   pageMode?: boolean;
   paper?: PaperSize;
+  imagePage?: {width:number; height:number};
   /** Produce self-contained static sheet output without transport overlays. */
   output?: boolean;
   /** Song title shown in Page Mode sheet header */
@@ -528,6 +529,7 @@ export function ScoreView({
   printLayout,
   pageMode = false,
   paper = "a4",
+  imagePage,
   output = false,
   songTitle,
   activeTool = "select",
@@ -647,8 +649,8 @@ export function ScoreView({
   }, [engravedTracks, currentTick]);
 
   const pages = useMemo(() => pageMode
-    ? paginateScore(engravedTracks, totalSvgHeight, paper, printLayout, options.graphics?.scale || 50) : [],
-    [pageMode, engravedTracks, totalSvgHeight, paper, printLayout, options.graphics?.scale]);
+    ? paginateScore(engravedTracks, totalSvgHeight, imagePage ?? paper, printLayout, options.graphics?.scale || 50) : [],
+    [pageMode, engravedTracks, totalSvgHeight, imagePage, paper, printLayout, options.graphics?.scale]);
   const activeSystem = useMemo(() => {
     if (!pageMode || output) return;
     for (const page of pages) {
@@ -1583,7 +1585,7 @@ export function ScoreView({
               {page.header && <text x={(page.left+page.right)/2} y={55} textAnchor="middle" fontFamily="Georgia,serif"
                 fontSize={Math.min(22,(page.right-page.left)/Math.max(1,heading.length*0.7))} fontWeight={700} fill={pal.ink}>{heading}</text>}
               {page.systems.map(sys=>
-                <g key={sys.index} data-system={sys.index} transform={`translate(${sys.x} ${sys.y}) scale(${sys.scale})`}
+                <g key={sys.index} data-system={sys.index} data-print-scale={sys.scale} transform={`translate(${sys.x} ${sys.y}) scale(${sys.scale})`}
                   onMouseMove={e=>handleSvgMouseMove(e,sys)} onMouseLeave={()=>setHoverGhost(null)}
                   onClick={e=>handleSvgClick(e,sys)}
                   style={{cursor:isInsertNoteTool||isInsertSymTool?"crosshair":activeTool==="erase"?"not-allowed":"pointer"}}>

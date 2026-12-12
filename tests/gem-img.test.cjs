@@ -1,0 +1,164 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { readFileSync, readdirSync } = require("node:fs");
+const { join } = require("node:path");
+const { execFileSync } = require("node:child_process");
+require("./register.cjs");
+require("../lib/son-parser-wasm/son_parser.js").initSync({
+  module: readFileSync(
+    join(__dirname, "../lib/son-parser-wasm/son_parser_bg.wasm"),
+  ),
+});
+const {
+  encodeGemImg,
+  newSonDocument,
+} = require("../lib/son-parser/wasm-adapter.ts");
+const {
+  imageProfile,
+  IMG_PROFILES,
+  imgName,
+  packMonochrome,
+} = require("../lib/score/img.ts");
+const { imageArchive } = require("../lib/score/image-archive.ts");
+
+test("imgFile printer body drives page size and resolution independently of its label", async (t) => {
+  const doc = await newSonDocument();
+  t.after(() => doc.close());
+  const draft = doc.savePrt({
+    ...doc.printPageLayout(),
+    printerType: "imgFile",
+    printerAdaptationName: "C:\\TEST.IMG",
+  });
+  for (const [i, profile] of Object.values(IMG_PROFILES).entries()) {
+    const view = new DataView(draft.buffer, draft.byteOffset);
+    view.setUint16(44, profile.width + 4);
+    view.setUint16(48, profile.height);
+    draft[55] = (i + 1) * 16 + 2;
+    doc.loadPrt(draft);
+    const before = doc.toBytes();
+    const settings = doc.printPageLayout();
+    assert.deepEqual(settings.imgPrinter, profile);
+    const job = imageProfile("loaded", "letter", 72, settings.imgPrinter);
+    assert.equal(job.printer.dpi, profile.dpi);
+    assert.ok(
+      Math.abs(
+        job.page.width / job.page.height - profile.width / profile.height,
+      ) < 1e-6,
+    );
+    const bytes = await encodeGemImg(
+      new Uint8Array((profile.width / 8) * profile.height),
+      job.printer,
+    );
+    assert.equal(Buffer.from(bytes).readUInt16BE(8), profile.pixelWord);
+    assert.deepEqual(doc.toBytes(), before);
+    assert.deepEqual(doc.savePrt(), draft);
+    doc.setPrintPageLayout({
+      ...settings,
+      marginA: 12,
+      imgPrinter: { ...profile, width: 999 },
+    });
+    assert.deepEqual(doc.printPageLayout().imgPrinter, profile);
+    assert.deepEqual(doc.savePrt(), draft);
+  }
+});
+
+test("GEM sheets use monochrome pixels in reading order, aligned per row and composited on white", async () => {
+  const data = new Uint8ClampedArray([
+    0, 0, 0, 255, 0, 0, 0, 0, 120, 120, 120, 240, 255, 255, 255, 255, 156, 156,
+    156, 255, 0, 0, 0, 255,
+  ]);
+  const packed = packMonochrome(data, 3, 300);
+  assert.deepEqual([...packed], [160, 32]);
+  const bytes = await encodeGemImg(packed, {
+    width: 3,
+    height: 2,
+    pixelWord: 85,
+  });
+  assert.deepEqual(
+    [...bytes],
+    [0, 1, 0, 8, 0, 1, 0, 2, 0, 85, 0, 85, 0, 3, 0, 2, 128, 1, 160, 128, 1, 32],
+  );
+  await assert.rejects(
+    encodeGemImg(packed, { width: 65539, height: 2, pixelWord: 85 }),
+  );
+  await assert.rejects(
+    encodeGemImg(packed, { width: 3, height: 3, pixelWord: 85 }),
+  );
+  assert.deepEqual(imageProfile("paper", "a4", 300).printer, {
+    width: 2480,
+    height: 3508,
+    dpi: 300,
+    pixelWord: 85,
+  });
+  assert.deepEqual(imageProfile("paper", "letter", 72).printer, {
+    width: 612,
+    height: 792,
+    dpi: 72,
+    pixelWord: 353,
+  });
+  assert.throws(() =>
+    imageProfile("loaded", "letter", 180, {
+      width: 8192,
+      height: 8192,
+      dpi: 72,
+      pixelWord: 97,
+    }),
+  );
+});
+
+test("multi-page Atari names and ZIP index address the original encoded bytes", () => {
+  assert.equal(imgName("Dëadnite1", 0, 1), "DEADNITE.IMG");
+  assert.equal(imgName("../../", 2, 5), "SCORE03.IMG");
+  assert.equal(imgName("AUX", 0, 1), "_AUX.IMG");
+  const payloads = [Buffer.from("123456789"), Buffer.from("foo")];
+  const zip = Buffer.from(imageArchive("Dëadnite1", payloads));
+  assert.equal(zip.readUInt32LE(14), 0xcbf43926);
+  assert.equal(zip.readUInt32LE(zip.length - 22), 0x06054b50);
+  assert.equal(zip.readUInt16LE(zip.length - 12), 2);
+  let dir = zip.readUInt32LE(zip.length - 6);
+  for (const [i, bytes] of payloads.entries()) {
+    const start = zip.readUInt32LE(dir + 42);
+    const name = imgName("Dëadnite1", i, 2);
+    assert.equal(zip.readUInt32LE(start), 0x04034b50);
+    assert.equal(zip.toString("ascii", dir + 46, dir + 46 + name.length), name);
+    assert.equal(
+      zip.toString("ascii", start + 30, start + 30 + name.length),
+      name,
+    );
+    const body = start + 30 + name.length;
+    assert.deepEqual(zip.subarray(body, body + bytes.length), bytes);
+    dir += 46 + name.length;
+  }
+  assert.equal(dir, zip.length - 22);
+});
+
+const root = process.env.SON_GEM_PRINT;
+if (root)
+  test("FFmpeg PBM from original 3.21 prints re-encodes byte for byte", (t) => {
+    const files = readdirSync(root, { recursive: true }).filter((file) =>
+      file.endsWith(".IMG"),
+    );
+    assert.ok(files.length);
+    return Promise.all(
+      files.map(async (file) => {
+        const path = join(root, file);
+        const page = readFileSync(path);
+        const [pixelWord, width, height] = [8, 12, 14].map((off) =>
+          page.readUInt16BE(off),
+        );
+        const pbm = execFileSync(
+          "ffmpeg",
+          ["-v", "error", "-i", path, "-c:v", "pbm", "-f", "image2pipe", "-"],
+          { maxBuffer: 16777344 },
+        );
+        const header = "P4\n" + width + " " + height + "\n";
+        assert.equal(pbm.toString("ascii", 0, header.length), header);
+        const packed = pbm.subarray(header.length);
+        const actual = await encodeGemImg(packed, { pixelWord, width, height });
+        assert.deepEqual(Buffer.from(actual), page, file);
+        t.diagnostic(
+          file + " " + width + "x" + height + " " + page.length + " bytes",
+        );
+      }),
+    );
+  });

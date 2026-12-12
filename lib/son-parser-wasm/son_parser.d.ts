@@ -866,6 +866,11 @@ export class SonDocument {
 export function delayTicksToTenthsMs(ticks: number, bpm_100: number, hi_res_1536: boolean): number;
 
 /**
+ * Encode a monochrome page, packed MSB first with byte-aligned rows.
+ */
+export function encodeGemImg(pixels: Uint8Array, width: number, height: number, pixel_word: number): Uint8Array;
+
+/**
  * Export a .SON file to Standard MIDI File bytes.
  */
 export function export_midi_wasm(data: Uint8Array, song_name: string): Uint8Array;
@@ -918,6 +923,7 @@ export interface InitOutput {
     readonly ataridisk_new: (a: number, b: number, c: number) => [number, number, number];
     readonly ataridisk_songBytes: (a: number, b: number) => [number, number, number, number];
     readonly delayTicksToTenthsMs: (a: number, b: number, c: number) => number;
+    readonly encodeGemImg: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
     readonly export_midi_wasm: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly formatTimecode: (a: number, b: number, c: number) => [number, number];
     readonly ltcPcm: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];

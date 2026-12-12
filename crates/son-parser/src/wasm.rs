@@ -129,6 +129,17 @@ impl AtariDisk {
     }
 }
 
+/// Encode a monochrome page, packed MSB first with byte-aligned rows.
+#[wasm_bindgen(js_name = encodeGemImg)]
+pub fn encode_gem_img(
+    pixels: &[u8],
+    width: u16,
+    height: u16,
+    pixel_word: u16,
+) -> Result<Vec<u8>, JsError> {
+    crate::gem_img::encode(pixels, width, height, pixel_word).map_err(JsError::new)
+}
+
 /// Decode a browser-selected GDOS font. Font data is kept separate from the song.
 #[wasm_bindgen(js_name = parseGdosFont)]
 pub fn parse_gdos_font(data: &[u8]) -> Result<JsValue, JsError> {

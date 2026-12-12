@@ -1074,6 +1074,13 @@ export type PrinterType =
   | "imgFile"
   | "pin48";
 
+export interface ImgPrinter {
+  width: number;
+  height: number;
+  dpi: 72 | 180 | 300;
+  pixelWord: number;
+}
+
 export interface PrintPageLayout {
   rangeStart: number;
   rangeEnd: number;
@@ -1097,6 +1104,7 @@ export interface PrintPageLayout {
   printClef: ScoreRepeatScope;
   printerAdaptationName: string;
   printerType: PrinterType | null;
+  readonly imgPrinter?: ImgPrinter;
 }
 
 export type StemDirection = "auto" | "up" | "down" | "hide";

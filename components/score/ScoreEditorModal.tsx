@@ -25,7 +25,8 @@ import {
 import { nextSpelling } from "@/lib/score/pitch";
 import { barAt, parseChord, identifySymbol } from "@/lib/score/symbols";
 import { defaultMark, MarkPalette, SymbolInspector, type SymbolSelection } from "./ScoreSymbolControls";
-import { downloadScore, printScore, type PrintFromLayout } from "./score-output";
+import { downloadScore, printScore, type PrintFromLayout, type ScoreOutput } from "./score-output";
+import { ScoreImageDialog } from "./ScoreImageDialog";
 import { scoreRange, type PaperSize } from "@/lib/score/pages";
 import { useTheme } from "@/components/ui/ThemeSwitcher";
 import { AttachedPalette } from "./NoteMarkGlyph";
@@ -171,6 +172,7 @@ export function ScoreEditorModal({
   const [paper, setPaper] = useState<PaperSize>("a4");
   const [useLimits, setUseLimits] = useState(false);
   const [outputError, setOutputError] = useState("");
+  const [imgJob, setImgJob] = useState<{score:ScoreOutput; name:string} | null>(null);
   const savedRange = useMemo(()=>scoreRange(printLayout),[printLayout]);
 
   // Close on Escape (unless textPrompt is open)
@@ -267,11 +269,12 @@ export function ScoreEditorModal({
     printScore({...outputProps,printLayout:layout,options:{...options,graphics:global ?? graphics}});
   });
 
+  const exportName = `${songName||"score"}_${scope==="full"?"full":activeTrack?.name||"score"}`;
   const makeOutput = (format:"print"|"svg") => {
     setOutputError("");
     try {
       if(format==="print") printScore(outputProps, useLimits);
-      else downloadScore(outputProps, layoutMode==="page", `${songName||"score"}_${scope==="full"?"full":activeTrack?.name||"score"}`);
+      else downloadScore(outputProps, layoutMode==="page", exportName);
     } catch(err) {
       setOutputError(err instanceof Error ? err.message : "Unable to prepare the score.");
     }
@@ -303,6 +306,7 @@ export function ScoreEditorModal({
       aria-label="Notator SL 3.21 Music Score Editor"
       id="score-editor-modal"
     >
+      {imgJob && <ScoreImageDialog {...imgJob} close={()=>setImgJob(null)} />}
       {selection&&<SymbolInspector selection={selection} scale={fileTickScale} onClose={()=>setSelection(null)}/>}
       {/* Text / Lyrics / Chord symbol prompt */}
       <NativeDialog
@@ -626,6 +630,15 @@ export function ScoreEditorModal({
             id="btn-export-score-svg"
           >
             SVG
+          </button>
+          <button
+            type="button"
+            id="btn-export-score-img"
+            title="Preview and save a monochrome Atari GEM image"
+            onClick={()=>setImgJob({name:exportName, score:{...outputProps, options:{...options, range:useLimits?savedRange:undefined}}})}
+            className="notator-btn shrink-0 rounded border-notator-border bg-notator-bg px-2 py-0.5 text-[9px] text-notator-text-muted hover:border-notator-accent hover:text-notator-text"
+          >
+            IMG…
           </button>
           <button
             type="button"

@@ -14,7 +14,7 @@ export type PrintFromLayout = (
   graphics?: GlobalScoreParams,
 ) => void;
 
-type ScoreOutput = Pick<
+export type ScoreOutput = Pick<
   ScoreViewProps,
   | "tracks"
   | "signatures"
@@ -33,7 +33,7 @@ const ns = "http://www.w3.org/2000/svg";
 /** Build fresh, static artwork. No cursor, selection, play position, scroll
  * offset or app chrome can leak into the print job. Titles and lyrics are
  * always text nodes, including when supplied by a shared song. */
-function renderScore(props: ScoreOutput, paged: boolean) {
+function renderScore(props: ScoreOutput & Pick<ScoreViewProps, 'imagePage'>, paged: boolean) {
   const host = document.createElement("div");
   const root = createRoot(host);
   try {
@@ -57,6 +57,9 @@ function renderScore(props: ScoreOutput, paged: boolean) {
     );
     if (!art.length) throw new Error("No music within the selected range.");
     for (const svg of art) {
+      // React creates a plain xmlns attribute in an HTML document.
+      // XMLSerializer supplies the namespace from the SVG element itself.
+      svg.removeAttribute("xmlns");
       svg.removeAttribute("class");
       svg.removeAttribute("id");
       for (const el of svg.querySelectorAll<SVGElement>("[style]"))
@@ -66,6 +69,10 @@ function renderScore(props: ScoreOutput, paged: boolean) {
   } finally {
     root.unmount();
   }
+}
+
+export function imageSheets(props: ScoreOutput, page: {width:number; height:number}) {
+  return renderScore({ ...props, theme: "atari", imagePage: page }, true);
 }
 
 export function downloadScore(

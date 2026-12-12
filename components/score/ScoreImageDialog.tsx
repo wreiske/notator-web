@@ -1,0 +1,272 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { NativeDialog } from "@/components/ui/NativeDialog";
+import {
+  imageProfile,
+  IMG_PROFILES,
+  imgName,
+  type ImageProfile,
+  type ImgMode,
+} from "@/lib/score/img";
+import { imageArchive } from "@/lib/score/image-archive";
+import { PAPER } from "@/lib/score/pages";
+import { encodeGemImg } from "@/lib/son-parser/wasm-adapter";
+import type { ImgPrinter } from "@/lib/son-parser/types";
+import { triggerDownload } from "@/lib/notator/download";
+import { imageSheets, type ScoreOutput } from "./score-output";
+import { rasterPage } from "./score-raster";
+
+interface Props {
+  score: ScoreOutput;
+  name: string;
+  close: () => void;
+}
+
+const button =
+  "notator-btn rounded border-notator-border bg-notator-bg px-3 py-1.5 disabled:opacity-40";
+function message(err: unknown) {
+  return err instanceof Error ? err.message : "Unable to prepare this image.";
+}
+
+export function ScoreImageDialog({ score, name, close }: Props) {
+  const loaded = score.printLayout?.imgPrinter;
+  const paper = score.paper ?? "a4";
+  const [mode, setMode] = useState<ImgMode>(loaded ? "loaded" : "paper");
+  const [dpi, setDpi] = useState<ImgPrinter["dpi"]>(180);
+  const [job, setJob] = useState<{
+    profile: ImageProfile;
+    sheets: SVGSVGElement[];
+  }>();
+  const [index, setIndex] = useState(0);
+  const [preview, setPreview] = useState<Uint8Array>();
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState("");
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const exporting = useRef<AbortController | null>(null);
+  const count = job?.sheets.length ?? 0;
+  const printer = job?.profile.printer;
+
+  useEffect(() => {
+    // Build the static React print root outside the dialog's render commit.
+    let disposed = false;
+    queueMicrotask(() => {
+      if (disposed) return;
+      try {
+        const profile = imageProfile(mode, paper, dpi, loaded);
+        setJob({ profile, sheets: imageSheets(score, profile.page) });
+      } catch (error) {
+        setError(message(error));
+      }
+    });
+    return () => {
+      disposed = true;
+    };
+  }, [score, mode, paper, dpi, loaded]);
+
+  useEffect(() => {
+    if (!job || !canvas.current) return;
+    const request = new AbortController();
+    rasterPage(job.sheets[index], job.profile, request.signal, canvas.current)
+      .then((bits) => {
+        if (!request.signal.aborted) setPreview(bits);
+      })
+      .catch((e) => {
+        if (!request.signal.aborted) setError(message(e));
+      });
+    return () => request.abort();
+  }, [job, index]);
+
+  useEffect(() => () => exporting.current?.abort(), []);
+
+  function showPage(number: number) {
+    setPreview(undefined);
+    setError("");
+    setIndex(number);
+  }
+  function reset() {
+    setJob(undefined);
+    showPage(0);
+  }
+
+  async function save(all: boolean) {
+    if (!preview || !job || !printer || exporting.current) return;
+    const request = new AbortController();
+    exporting.current = request;
+    setError("");
+    try {
+      const pages: Uint8Array[] = [];
+      let total = 0;
+      for (let i = all ? 0 : index; i < (all ? count : index + 1); i++) {
+        setBusy("Preparing page " + (i + 1) + " of " + count + "…");
+        const bits =
+          i === index
+            ? preview
+            : await rasterPage(job.sheets[i], job.profile, request.signal);
+        const encoded = await encodeGemImg(bits, printer);
+        request.signal.throwIfAborted();
+        total += encoded.length;
+        if (total > 128 * 1024 * 1024)
+          throw new Error("Choose a shorter score range for this download.");
+        pages.push(encoded);
+      }
+      if (all && count > 1) {
+        triggerDownload(
+          imageArchive(name, pages),
+          imgName(name, 0, 1).replace(".IMG", ".ZIP"),
+        );
+      } else {
+        triggerDownload(pages[0], imgName(name, index, count));
+      }
+    } catch (e) {
+      if (!request.signal.aborted) setError(message(e));
+    } finally {
+      exporting.current = null;
+      if (!request.signal.aborted) setBusy("");
+    }
+  }
+
+  return (
+    <NativeDialog
+      id="score-image"
+      open
+      title="Export GEM image"
+      subtitle={score.songTitle || "Notator Score"}
+      onClose={() => {
+        exporting.current?.abort();
+        close();
+      }}
+      widthClass="w-[620px]"
+      footer={
+        <>
+          <button
+            type="button"
+            className={button}
+            onClick={() => {
+              exporting.current?.abort();
+              close();
+            }}
+          >
+            {busy ? "Cancel" : "Close"}
+          </button>
+          {count > 1 && (
+            <button
+              type="button"
+              className={button}
+              disabled={!preview || !!busy}
+              onClick={() => save(true)}
+            >
+              All pages (.ZIP)
+            </button>
+          )}
+          <button
+            type="button"
+            className="notator-btn rounded border-notator-accent bg-notator-accent/10 px-3 py-1.5 text-notator-accent disabled:opacity-40"
+            disabled={!preview || !!busy}
+            onClick={() => save(false)}
+          >
+            Save {count && index < count ? imgName(name, index, count) : ".IMG"}
+          </button>
+        </>
+      }
+    >
+      <fieldset disabled={!!busy} className="flex flex-wrap items-end gap-2">
+        <label className="grid min-w-0 grow gap-1">
+          Page size
+          <select
+            className="notator-piano-roll-select"
+            data-dialog-focus
+            value={mode}
+            onChange={(e) => {
+              reset();
+              setMode(e.target.value as ImgMode);
+            }}
+          >
+            <option value="paper">{PAPER[paper].name} · print preview</option>
+            {loaded && (
+              <option value="loaded">
+                Song printer · {loaded.dpi} dpi (.PRT)
+              </option>
+            )}
+            {Object.entries(IMG_PROFILES).map(([id, p]) => (
+              <option value={id} key={id}>
+                Notator 3.21 · {p.dpi} dpi · {p.width} × {p.height}
+              </option>
+            ))}
+          </select>
+        </label>
+        {mode === "paper" && (
+          <label className="grid gap-1">
+            Resolution
+            <select
+              className="notator-piano-roll-select"
+              value={dpi}
+              onChange={(e) => {
+                reset();
+                setDpi(Number(e.target.value) as ImgPrinter["dpi"]);
+              }}
+            >
+              {[72, 180, 300].map((d) => (
+                <option key={d} value={d}>
+                  {d} dpi
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+      </fieldset>
+      <div className="my-3 grid min-h-32 place-items-center rounded border border-notator-border bg-notator-bg p-2">
+        <canvas
+          ref={canvas}
+          aria-label="Monochrome score preview"
+          className={
+            preview ? "max-h-[42dvh] max-w-full bg-white shadow" : "hidden"
+          }
+        />
+        {!preview && !error && <span role="status">Rendering page…</span>}
+        {error && (
+          <p role="alert" className="text-notator-danger">
+            {error}
+          </p>
+        )}
+      </div>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span role="status" className="tabular-nums">
+          {busy ||
+            (printer &&
+              printer.width + " × " + printer.height + " pixels · 1 bit")}
+        </span>
+        {count > 1 && (
+          <div className="flex items-center gap-2 tabular-nums">
+            <button
+              type="button"
+              disabled={!!busy || !index}
+              className={button}
+              onClick={() => showPage(index - 1)}
+            >
+              Previous
+            </button>
+            <span>
+              Page {index + 1} of {count}
+            </span>
+            <button
+              type="button"
+              disabled={!!busy || index + 1 >= count}
+              className={button}
+              onClick={() => showPage(index + 1)}
+            >
+              Next
+            </button>
+          </div>
+        )}
+      </div>
+      <p className="mt-2 text-notator-text-muted">
+        {mode === "paper"
+          ? "Uses the current score and print range. Choose a Notator printer for Atari-compatible page sizes."
+          : "Keeps the original printer header, including its pixel size. Choose " +
+            PAPER[paper].name +
+            " for true physical dimensions."}
+      </p>
+    </NativeDialog>
+  );
+}

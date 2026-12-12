@@ -167,16 +167,19 @@ function placeScore(
 export function paginateScore(
   scores: EngravedTrackScore[],
   height: number,
-  paper: PaperSize,
+  paper: PaperSize | {width:number; height:number},
   layout?: PrintPageLayout | null,
   minDistance = 50,
 ): ScorePage[] {
   const ms = scores[0]?.measures;
   if (!ms?.length) return [];
-  const page = PAPER[paper];
-  const left = 32 + (layout?.marginA ?? 0);
-  const right = page.width - 32 - (layout?.marginB ?? 0);
-  const available = Math.max(128, right - left);
+  const page = typeof paper === 'string' ? PAPER[paper] : paper;
+  const marginA = layout?.marginA ?? 0;
+  const marginB = layout?.marginB ?? 0;
+  const fit = Math.min(1, (page.width - 64 - 128) / Math.max(1, marginA + marginB));
+  const left = 32 + marginA * fit;
+  const right = page.width - 32 - marginB * fit;
+  const available = right - left;
   const bottom = page.height - 54;
   const labels = layout?.flag3efBit0On === false ? 12 : LABEL_WIDTH;
   const fixed = Math.max(0, Math.min(15, layout?.barsOrSize3ef ?? 0));

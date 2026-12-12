@@ -1365,6 +1365,16 @@ export async function midiMixerToPitchBend(
   );
 }
 
+export async function encodeGemImg(
+  pixels: Uint8Array,
+  { width, height, pixelWord }: Pick<import("./types").ImgPrinter, "width" | "height" | "pixelWord">,
+): Promise<Uint8Array> {
+  if (![width, height, pixelWord].every((n) => Number.isInteger(n) && n > 0 && n <= 0xffff)) {
+    throw new Error("Invalid GEM image header.");
+  }
+  return (await loadWasm()).encodeGemImg(pixels, width, height, pixelWord);
+}
+
 export async function parseGdosFont(data: Uint8Array): Promise<import("./types").GdosFont> {
   const mod = await loadWasm();
   const font = mod.parseGdosFont(data);

@@ -420,6 +420,10 @@ pub struct PrintPageLayout {
     pub printer_adaptation_name: String,
     /// Printer driver type (`Slot 6 body +0x02`, `0..=5`; `None` if Slot 6 unallocated).
     pub printer_type: Option<PrinterType>,
+    /// Derived from the current printer body. Editing other page settings
+    /// never rewrites the printer's binary fields.
+    #[cfg_attr(feature = "wasm", serde(skip_deserializing, skip_serializing_if = "Option::is_none"))]
+    pub img_printer: Option<crate::gem_img::ImgPrinter>,
 }
 
 impl PrintPageLayout {
@@ -468,6 +472,7 @@ impl PrintPageLayout {
             print_clef: ScoreRepeatScope::from_raw(f3f7),
             printer_adaptation_name,
             printer_type,
+            img_printer: s6.and_then(crate::gem_img::ImgPrinter::from_slot),
         }
     }
 
