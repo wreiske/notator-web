@@ -764,3 +764,55 @@ test("odd locator seeks and paused pattern position stay on the 384 PPQN grid", 
   assert.deepEqual(output.map(e=>e[1]),[51,52]);
   near(output[1][2] - output[0][2],0.5/384);
 });
+
+test("a saved ST cycle sends the end clocks before SPP, cuts held notes and honors pre-roll", async t => {
+  const transport = { cycle: true, leftLocator: 0, rightLocator: 384 };
+  const { engine, output, pump } = setup(t, [
+    [track([on(0, 60), off(48, 60), on(336, 62), on(367, 64), off(376, 62)])],
+  ], 768, { transport }, {
+    cycleTiming: () => ({ start: 0, release: 367, rewind: 0, lead: 16 }),
+  });
+  const pulses = [], spp = [];
+  engine.setMidiClockTransport({
+    sendSpp(b) { spp.push([b, pulses.length]); },
+    sendRealtime(b, time) { if (b === 248) pulses.push(time); },
+  });
+  engine.setMidiClockEnabled(true);
+  await engine.start();
+  for (let i = 1; i < 110; i++) pump(i * .02);
+  assert.deepEqual(spp, [[0, 48], [0, 96]]);
+  assert.deepEqual(output.filter(m => m[0] === "on").map(m => m[1]), [60, 62, 60, 62, 60]);
+  near(output[3][2], 367 / 384);
+  near(output[4][2], 383 / 384);
+  near(output[8][2], 766 / 384);
+});
+
+test("classic cycles below the minimum play through, with exact cycles available explicitly", async t => {
+  const transport = { cycle: true, leftLocator: 0, rightLocator: 161 };
+  const { engine, output, pump } = setup(t, [
+    [track([on(0),off(2),on(161, 64),off(165,64)])],
+  ], 768, { transport }, {
+    cycleTiming: () => ({ start: 0, release: null, rewind: 0, lead: 16 }),
+  });
+  await engine.start();
+  for (let i = 1; i < 30; i++) pump(i * .02);
+  assert.deepEqual(output.filter(m => m[0] === "on").map(m => m[1]), [60,64]);
+  engine.setClassicCycle(false);
+  for (let i = 30; i < 57; i++) pump(i * .02);
+  assert.deepEqual(output.filter(m => m[0] === "on").map(m => m[1]), [60,64,60,60]);
+  assert.deepEqual(engine.getLocators(), {left:0, right:161});
+});
+
+test("resuming after a long stall during the silent classic pre-roll keeps the next downbeat", async t => {
+  const transport = { cycle: true, leftLocator: 0, rightLocator: 384 };
+  const { engine, pump, output } = setup(t, [
+    [track([on(0), off(8), on(370, 71)])],
+  ], 768, { transport }, {
+    cycleTiming: () => ({ start: 0, release: 367, rewind: 0, lead: 16 }),
+  });
+  await engine.start();
+  pump((383 * 16 - 4) / 384);
+  const attacks = output.filter(m => m[0] === "on");
+  assert.deepEqual(attacks.map(m => m[1]), [60, 60]);
+  near(attacks[1][2], 383 * 16 / 384);
+});

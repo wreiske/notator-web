@@ -16,6 +16,7 @@
 import type {
   ArrangementEntry,
   ChannelConfig,
+  CycleTiming,
   EditedNote,
   LocateChaseResult,
   Pattern,
@@ -281,6 +282,8 @@ export class PlaybackEngine {
 
   // Cycle / Loop Region
   private cycleEnabled: boolean = false;
+  private classicCycle = false;
+  private cycleTiming: CycleTiming | null = null;
   private leftLocator: number = 0;
   private rightLocator: number = 0;
   /** Editor-specific override loop region (Piano Roll / Score); -1 when inactive */
@@ -809,6 +812,8 @@ export class PlaybackEngine {
       this.applyChannelConfig(song.channelConfig, new Set([GM_KIT]));
     }
 
+    this.classicCycle = !!song.transport?.cycle;
+    this.cycleTiming = null;
     // Transport flags stored in the .SON header
     if (song.transport) {
       this.cycleEnabled = song.transport.cycle;
@@ -817,6 +822,7 @@ export class PlaybackEngine {
       this.leftLocator = song.transport.leftLocator;
       this.rightLocator = song.transport.rightLocator;
       this.countInTicks = song.transport.countInTicks ?? 0;
+      this.updateCycleTiming();
     }
 
     // Respect .SON header 0x324 (ARRANGE ON/--) when present
@@ -856,6 +862,7 @@ export class PlaybackEngine {
     if (!this.song || !this.source) return;
     const tick = this.getSongTick();
     this.song = song;
+    this.updateCycleTiming();
     this.baseSongTempo = song.tempo || 120;
     this.setTempo(this.baseSongTempo);
     if (this.isUsingArrangement()) {
@@ -928,25 +935,48 @@ export class PlaybackEngine {
     return this.loopEnabled;
   }
 
+  private updateCycleTiming() {
+    this.cycleTiming = this.classicCycle && this.rightLocator > this.leftLocator
+      ? this.source?.cycleTiming?.(this.leftLocator, this.rightLocator) ?? null
+      : null;
+  }
+
+  /** An external clock supplies its own elapsed ticks. Editor loops always
+   * use the selected region. Neither inherits the Atari internal pre-roll. */
+  private get classicTiming() {
+    return this.cycleEnabled && this.editorLength === null && !this.external
+      ? this.cycleTiming : null;
+  }
+
+  private get cycleEnd(): number | null {
+    if (!this.cycleEnabled || this.rightLocator <= this.leftLocator) return null;
+    const timing = this.classicTiming;
+    return timing ? timing.release : this.rightLocator;
+  }
+
+  setClassicCycle(enabled: boolean): void {
+    if (this.classicCycle === enabled) return;
+    this.classicCycle = enabled;
+    this.updateCycleTiming();
+    if (this.cycleEnabled) this.checkCyclePosition();
+  }
+
   /** Set Cycle mode (loops between Left and Right Locators) */
   setCycle(enabled: boolean): void {
+    if (this.cycleEnabled === enabled) return;
     this.cycleEnabled = enabled;
-    if (enabled) this.checkCyclePosition();
+    this.checkCyclePosition();
   }
 
   private checkCyclePosition(): void {
-    if (
-      this.editorLength !== null ||
-      !this.cycleEnabled ||
-      this.state !== "playing" ||
-      this.rightLocator <= this.leftLocator
-    )
-      return;
+    if (this.editorLength !== null || this.state !== "playing") return;
+    const end = this.cycleEnd;
     const tail = this.spans[this.spans.length - 1];
-    if (this.getSongTick() >= this.rightLocator) {
-      this.seekSongTick(this.leftLocator);
-    } else if (tail && tail.base + tail.nextTick > this.rightLocator) {
-      // The new right locator falls inside the already scheduled audio.
+    const queued = this.spans.slice(1).some((s) => s.transition === "cycle");
+    if (end !== null && this.getSongTick() >= end) {
+      this.seekSongTick(this.classicTiming?.rewind ?? this.leftLocator);
+    } else if (queued || (tail && end !== null && tail.base + tail.nextTick > end)) {
+      // Discard a wrap in the lookahead window if Cycle or the locators changed.
       this.seekSongTick(this.getSongTick());
     }
   }
@@ -964,6 +994,7 @@ export class PlaybackEngine {
   setLocators(leftTick: number, rightTick: number): void {
     this.leftLocator = Math.max(0, this.quantizeTick(leftTick));
     this.rightLocator = Math.max(0, this.quantizeTick(rightTick));
+    this.updateCycleTiming();
     this.checkCyclePosition();
   }
 
@@ -1386,7 +1417,7 @@ export class PlaybackEngine {
       if (!this.song || id !== this.launchId) return;
       const startTarget =
         this.cycleEnabled && this.rightLocator > this.leftLocator
-          ? this.leftLocator
+          ? this.classicTiming?.start ?? this.leftLocator
           : 0;
 
       if (this.isUsingArrangement()) {
@@ -1406,6 +1437,7 @@ export class PlaybackEngine {
         // locates the actual start position and sends Continue there.
         const start = this.getSongTick();
         if (start === 0) {
+          if (this.classicTiming && this.leftLocator > 0) this.midiClockTransport.sendSpp(0);
           this.midiClockTransport.sendRealtime(0xfa); // MIDI Start
         } else {
           this.midiClockTransport.sendSpp(Math.floor(start / 48));
@@ -1669,7 +1701,15 @@ export class PlaybackEngine {
 
   private timeAt(span: Span, tick: number): number {
     if (span.pulse) return span.time + (tick - span.pulse.from) * span.pulse.secondsPerTick;
-    return span.origin + this.clock.seconds(span.base + tick) / span.scale;
+    const time = span.origin + this.clock.seconds(span.base + tick) / span.scale;
+    return span.transition === "cycle" ? Math.max(span.time, time) : time;
+  }
+
+  private cycleGap(timing: CycleTiming): number {
+    const { rewind, lead } = timing;
+    return lead >= 0
+      ? this.clock.seconds(rewind + lead) - this.clock.seconds(rewind)
+      : this.clock.seconds(rewind) - this.clock.seconds(rewind - lead);
   }
 
   private tickAt(span: Span, time: number): number {
@@ -1737,7 +1777,12 @@ export class PlaybackEngine {
 
   private rowStart(row: number): number {
     if (row !== 0 || this.editorLength !== null || this.song?.startTick == null) return 0;
-    return this.song.startTick - (this.song.arrangement[0]?.tickPosition ?? 0);
+    // A saved lead-in can precede the first Arrange bar. Keep that
+    // silence so a rewind before the first row makes forward progress.
+    const first = this.cycleEnabled
+      ? Math.min(this.song.startTick, this.classicTiming?.rewind ?? this.leftLocator)
+      : this.song.startTick;
+    return first - (this.song.arrangement[0]?.tickPosition ?? 0);
   }
 
   private rowLength(row: number): number {
@@ -1760,6 +1805,9 @@ export class PlaybackEngine {
     }
     if (this.loopEnabled || this.endingMode === "finite") return false;
     if (this.endingMode === "untilStop") return true;
+    // A cycle can intentionally contain silence past the last note.
+    const base = song.arrangement[row]?.tickPosition ?? 0;
+    if (this.cycleEnd !== null && this.cycleEnd > base + this.rowLength(row)) return true;
     const loops = (index: number, mask = 0) =>
       (song.patterns[index]?.index === index ? song.patterns[index] : song.patterns.find(p => p.index === index))
         ?.tracks.some(t => t.loopTicks > 0 && !t.params?.muted &&
@@ -1830,15 +1878,11 @@ export class PlaybackEngine {
         cycle: false,
       };
     }
-    if (
-      !editorLoop &&
-      this.cycleEnabled &&
-      this.rightLocator > this.leftLocator &&
-      this.rightLocator - span.base <= length
-    ) {
+    const cycleEnd = this.cycleEnd;
+    if (!editorLoop && cycleEnd !== null && cycleEnd - span.base <= length) {
       return {
-        end: Math.max(0, this.rightLocator - span.base),
-        loopTo: this.leftLocator,
+        end: cycleEnd - span.base,
+        loopTo: this.classicTiming?.rewind ?? this.leftLocator,
         cycle: true,
       };
     }
@@ -1855,6 +1899,14 @@ export class PlaybackEngine {
     // A seek past the right locator should wrap immediately, never start
     // scheduling in the past or replay the skipped region.
     const time = Math.max(span.time, this.timeAt(span, end));
+    const timing = cycle ? this.classicTiming : null;
+    if (timing && this.syncMode === "internal" && this.clockAt(time)) {
+      // N:174fe. The two pulses in the pre-roll go out before SPP.
+      const ts = this.midiTime(time);
+      this.midiClockTransport?.sendRealtime(0xf8, ts);
+      this.midiClockTransport?.sendRealtime(0xf8, ts);
+      this.midiClockTransport?.sendSpp(timing.rewind / 48, ts);
+    }
     const rows = this.song.arrangement;
     let row = span.row;
     let from = 0;
@@ -1897,11 +1949,11 @@ export class PlaybackEngine {
         tracks.find(t => t.key === old.key &&
           (transition === "window" || t.offset === old.offset + end));
       if (carry) carry.active = old.active;
-      else this.releaseTrack(old, time);
+      else this.releaseTrack(old, time, !!timing);
     }
     if (transition === "cycle") {
-      this.applyLocateChase(this.leftLocator, time, rows[row]?.patternIndex);
-      if (this.midiClockEnabled) {
+      this.applyLocateChase(timing?.rewind ?? this.leftLocator, time, rows[row]?.patternIndex);
+      if (!timing && this.midiClockEnabled) {
         this.midiClockTransport?.sendSpp(
           Math.floor(this.leftLocator / 48),
           this.midiTime(time),
@@ -1909,6 +1961,13 @@ export class PlaybackEngine {
       }
     }
     const next = this.makeSpan(row, from, time, tracks, transition);
+    if (timing?.lead) {
+      // The stored right locator fires early. Positioning at the previous
+      // sixteenth can put the first few messages in the catch-up interval.
+      const gap = this.cycleGap(timing) / next.scale;
+      next.time += Math.max(0, gap);
+      next.origin += gap;
+    }
     if (span.pulse) {
       next.pulse = {
         from,
@@ -1943,16 +2002,15 @@ export class PlaybackEngine {
       end = tail.base + boundary.end;
       repeat = null;
     } else if (
-      this.cycleEnabled &&
-      this.rightLocator > this.leftLocator &&
-      this.rightLocator <= songEnd
+      this.cycleEnd !== null && this.cycleEnd <= songEnd
     ) {
-      end = this.rightLocator;
-      repeat = this.leftLocator;
+      end = this.cycleEnd;
+      repeat = this.classicTiming?.rewind ?? this.leftLocator;
     }
 
     let seconds = (now - tail.origin) * tail.scale;
     const finish = this.clock.seconds(end);
+    let earliest = 0;
     if (seconds >= finish) {
       if (repeat === null || repeat >= end) {
         if (this.editorLength !== null) this.stopEditor();
@@ -1960,11 +2018,16 @@ export class PlaybackEngine {
         return;
       }
       const start = this.clock.seconds(repeat);
-      seconds = start + ((seconds - start) % (finish - start));
+      earliest = start;
+      const gap = this.classicTiming && end === this.cycleEnd ? this.cycleGap(this.classicTiming) : 0;
+      const period = finish - start + gap;
+      if (period <= 0) { this.stop(true); return; }
+      // A stall can finish in the silent pre-roll before the next pass.
+      seconds = start + ((seconds - finish) % period) - gap;
       if (this.backendSessionOpen) this.recordingBackend?.cycleWrap();
     }
 
-    const exact = this.clock.tick(seconds);
+    const exact = this.clock.tick(Math.max(seconds, earliest));
     const scale = this.song.fileTickScale || 1;
     const position = Math.floor(exact * scale + 1e-7) / scale;
     const next = Math.ceil(exact * scale - 1e-7) / scale;
@@ -2105,9 +2168,10 @@ export class PlaybackEngine {
     const nextRow = linear && this.editorLength === null && span.row >= 0 &&
       until >= end && this.song?.arrangement[span.row + 1]?.tickPosition === span.base + end;
     const terminal = span.row >= 0 && this.editorLength === null && !this.loopEnabled &&
-      !(this.cycleEnabled && this.rightLocator > this.leftLocator) &&
+      linear &&
       this.song?.stopTick === span.base + end && until >= end;
-    const lastPulse = terminal || nextRow ? span.base + end : absEnd;
+    const cut = !linear && until >= end && this.classicTiming?.release === span.base + end;
+    const lastPulse = terminal || nextRow || cut ? span.base + end : absEnd;
     let pulse = Math.ceil(absStart / 8) * 8;
     // The ST sends a due F8 before processing events at that tick,
     // including the pulse at an explicit terminal P_PATT 0.
@@ -2165,7 +2229,7 @@ export class PlaybackEngine {
         const event = track.events[idx];
         if (event.tick > until) break;
         track.nextEventIndex++;
-        if (!audible || (!terminal && event.tick >= end && event.type !== "note_off"))
+        if (!audible || (!terminal && event.tick >= end && (cut || event.type !== "note_off")))
           continue;
         if (event.type === "hardware" && event.message.kind === "rmg") {
           const parsed = templateMessage(event.message.bytes, event.tick);
@@ -2582,14 +2646,19 @@ export class PlaybackEngine {
   }
 
   /** Send note-offs for whatever a track still has sounding (exact per-event channel!) */
-  private releaseTrack(track: ScheduledTrack, when?: number): void {
-    for (const [packed, count] of track.active) {
+  private releaseTrack(track: ScheduledTrack, when?: number, atCycle = false): void {
+    // N:14db8 uses one rotated bitset per MIDI channel.
+    const bit = (key: number) => ((key >> 7) * 16 + key) & 127;
+    const active = atCycle
+      ? [...track.active].sort(([a], [b]) => bit(b) - bit(a))
+      : track.active;
+    for (const [packed, count] of active) {
       const ch = packed >> 7;
       const note = packed & 0x7f;
       for (let i = 0; i < count; i++) {
         this.dispatchEvent(
           ch,
-          { type: "note_off", tick: 0, note },
+          { type: "note_off", tick: 0, note, viaNoteOn: atCycle },
           when,
           track.port,
           track.slot,

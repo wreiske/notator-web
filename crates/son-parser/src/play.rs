@@ -86,6 +86,37 @@ fn tidy(mut map: Vec<TempoChange>) -> Vec<TempoChange> {
 /// Minimum Cycle span in file ticks (`N:0x15eb8`: `(right - left) > 0xA0`).
 pub const MIN_CYCLE_SPAN_FILE_TICKS: u32 = 0xA1;
 
+/// Positions relative to bar one, all in original file ticks. An ordinary
+/// START visits the sequencer after one interrupt. A wrap visits it directly.
+/// Both re-locate via 16th-note Song Position Pointer units (N:174d4..17588).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "wasm", derive(Serialize))]
+#[cfg_attr(feature = "wasm", serde(rename_all = "camelCase"))]
+pub struct CycleTiming {
+    pub start: u32,
+    pub rewind: u32,
+    /// None for a cycle too short to trigger the Atari rewind interrupt.
+    pub release: Option<u32>,
+    /// Time between cutting the held keys and reaching the first new event.
+    /// A negative value means the new pass has to catch up immediately.
+    pub lead: i32,
+}
+
+/// Resolve the displayed half-open locators at the current PPQN. The
+/// interrupt runs before dispatch at the *stored* right, cutting held
+/// keys and sending two final clocks before the new position pointer.
+pub fn cycle_timing(img: &SonImage, left: u32, right: u32) -> CycleTiming {
+    let scale = img.ticks_per_quarter() / 192;
+    let sixteenth = 48 * scale;
+    let preroll = 16 * scale;
+    let rewind = left / sixteenth * sixteenth;
+    let start = left.saturating_add(1) / sixteenth * sixteenth;
+    let release = (right.saturating_sub(left) > MIN_CYCLE_SPAN_FILE_TICKS)
+        .then(|| right - 1 - preroll);
+    let lead = preroll as i32 - (left - rewind) as i32;
+    CycleTiming { start, rewind, release, lead }
+}
+
 /// Exact `NOTATOR.PRG` Cycle wrap check (`N:0x15eb6..0x15f68`).
 ///
 /// Runs BEFORE event dispatch at `current_raw_tick`: if `CYCLE` (`hdr 0x328`) is

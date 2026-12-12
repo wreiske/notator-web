@@ -27,6 +27,7 @@ export const sondocument_copyTrackToClipboard: (a: number, b: number, c: number)
 export const sondocument_copyTrackToPattern: (a: number, b: number, c: number, d: number) => [number, number, number];
 export const sondocument_createFixedRef: (a: number, b: number, c: number, d: number, e: number, f: number) => number;
 export const sondocument_createTrack: (a: number, b: number, c: number) => [number, number, number];
+export const sondocument_cycleTiming: (a: number, b: number, c: number) => [number, number, number];
 export const sondocument_cycleWrapsAt: (a: number, b: number) => number;
 export const sondocument_deleteArrangeEntry: (a: number, b: number) => number;
 export const sondocument_deleteEvent: (a: number, b: number, c: number, d: number) => [number, number, number];

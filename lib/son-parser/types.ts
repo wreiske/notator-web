@@ -370,8 +370,17 @@ export interface PlayTrack {
   fileTicks?: number[];
 }
 
+/** Atari cycle interrupt timing, in view ticks (including half ticks). */
+export interface CycleTiming {
+  start: number;
+  rewind: number;
+  release: number | null;
+  lead: number;
+}
+
 /** Where the playback engine gets what a row or a pattern plays. */
 export interface PlaySource {
+  cycleTiming?(left: number, right: number): CycleTiming | null;
   mixerBytes?(event: MidiMixerEvent, muted: boolean, restoredLevel?: number): number[] | null;
   rowTracks(row: number): PlayTrack[];
   /** Bounded windows when no Pattern 0 ends the final row. */

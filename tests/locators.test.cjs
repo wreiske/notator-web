@@ -123,3 +123,20 @@ test("live recording retains both odd attack and release ticks", async (t) => {
   assert.equal(note.startFileTick, 97);
   assert.equal(note.endFileTick, 119);
 });
+
+test("the original start interrupt, cycle rewind and minimum cycle size use file ticks", async (t) => {
+  const doc = await newSonDocument();
+  t.after(() => doc.close());
+  for (const scale of [1, 2]) {
+    if (scale === 2) doc.setHiRes1536(true);
+    const left = 48 - 1 / scale;
+    const right = left + 162 / scale;
+    assert.deepEqual(doc.cycleTiming(left, right), {
+      start: 48,
+      rewind: 0,
+      release: right - 16 - 1 / scale,
+      lead: 16 - left,
+    });
+    assert.equal(doc.cycleTiming(left, right - 1 / scale).release, null);
+  }
+});

@@ -252,6 +252,7 @@ function PlayerContent() {
     if (track) setPreferredTrackSlot(track.trackIndex);
   }, [song?.tracks]);
   const [loopEnabled, setLoopEnabled] = useState(false);
+  const [classicCycle, setClassicCycle] = useState(false);
   const [endingMode, setEndingMode] = useState<EndingMode>("auto");
   const [showTimeline, setShowTimeline] = useState(true);
 
@@ -660,6 +661,7 @@ function PlayerContent() {
       // CYCLE and track loops are independent of whole-song repeat.
       setLoopEnabled(false);
       setEndingMode("auto");
+      setClassicCycle(!!t?.cycle);
       setCycleEnabled(!!t?.cycle);
       setAutodropEnabled(!!t?.autodrop);
       setClickEnabled(!!t?.playClick);
@@ -1088,6 +1090,17 @@ function PlayerContent() {
     },
     [captureEdit],
   );
+
+  const handleToggleCycleTiming = useCallback(() => {
+    const next = !classicCycle;
+    setClassicCycle(next);
+    engineRef.current?.setClassicCycle(next);
+    const minLength = 162 / (songRef.current?.fileTickScale || 1);
+    showNotice(!next ? "Cycle repeats the exact range between locators."
+      : rightLocator - leftLocator < minLength
+        ? `Notator 3.21 starts here but only repeats ranges of at least ${minLength} ticks.`
+        : "Notator 3.21 repositions to a sixteenth and cuts held notes before the right locator.");
+  }, [classicCycle, leftLocator, rightLocator, showNotice]);
 
   const handleToggleCycle = useCallback(() => {
     const next = !cycleEnabled;
@@ -2876,6 +2889,8 @@ function PlayerContent() {
         endingMode={(arrangeMode && song.arrangement.length ? song.stopTick == null : patternLengthOverride == null)
           ? endingMode : undefined}
         onCycleEnding={handleCycleEnding}
+        classicCycle={classicCycle}
+        onToggleCycleTiming={handleToggleCycleTiming}
         cycleEnabled={cycleEnabled}
         autodropEnabled={autodropEnabled}
         clickEnabled={clickEnabled}

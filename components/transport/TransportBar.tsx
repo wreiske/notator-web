@@ -70,6 +70,8 @@ interface TransportBarProps {
   loopEnabled: boolean;
   endingMode?: EndingMode;
   onCycleEnding?: () => void;
+  classicCycle?: boolean;
+  onToggleCycleTiming?: () => void;
   cycleEnabled: boolean;
   autodropEnabled: boolean;
   clickEnabled: boolean;
@@ -208,6 +210,8 @@ export function TransportBar({
   loopEnabled,
   endingMode,
   onCycleEnding,
+  classicCycle,
+  onToggleCycleTiming,
   cycleEnabled,
   autodropEnabled,
   clickEnabled,
@@ -600,6 +604,12 @@ export function TransportBar({
             onClick: onToggleCycle,
             disabled: !hasSong,
           },
+          ...(onToggleCycleTiming ? [{
+            label: "Cycle timing",
+            suffix: classicCycle ? "Notator 3.21" : "Exact locators",
+            onClick: onToggleCycleTiming,
+            disabled: !hasSong || followingClock,
+          }] : []),
           {
             label: autodropEnabled ? "✓ Autodrop" : "   Autodrop",
             onClick: onToggleAutodrop,
@@ -818,6 +828,9 @@ export function TransportBar({
       loopEnabled,
       endingMode,
       onCycleEnding,
+      classicCycle,
+      onToggleCycleTiming,
+      followingClock,
       cycleEnabled,
       autodropEnabled,
       clickEnabled,

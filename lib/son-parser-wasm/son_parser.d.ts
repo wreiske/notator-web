@@ -84,6 +84,10 @@ export class SonDocument {
      */
     createTrack(pattern: number, track: number): boolean;
     /**
+     * Atari interrupt timing for a pair of displayed locators in file ticks.
+     */
+    cycleTiming(left: number, right: number): any;
+    /**
      * Probe the displayed right locator. Its stored value is earlier by
      * the pre-roll and one file tick. Return the displayed left or -1.
      */
@@ -834,6 +838,7 @@ export interface InitOutput {
     readonly sondocument_copyTrackToPattern: (a: number, b: number, c: number, d: number) => [number, number, number];
     readonly sondocument_createFixedRef: (a: number, b: number, c: number, d: number, e: number, f: number) => number;
     readonly sondocument_createTrack: (a: number, b: number, c: number) => [number, number, number];
+    readonly sondocument_cycleTiming: (a: number, b: number, c: number) => [number, number, number];
     readonly sondocument_cycleWrapsAt: (a: number, b: number) => number;
     readonly sondocument_deleteArrangeEntry: (a: number, b: number) => number;
     readonly sondocument_deleteEvent: (a: number, b: number, c: number, d: number) => [number, number, number];

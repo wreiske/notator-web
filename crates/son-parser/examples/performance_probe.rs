@@ -188,9 +188,57 @@ fn open_tempo(mode: u8) -> son_parser::image::SonImage {
     img
 }
 
+/// Controllers before, on and after the cycle interrupt, plus a held
+/// key whose authored release falls inside the pre-roll. Use the original
+/// file ticks so a cycle can also be one tick off a 16th-note boundary.
+pub fn cycle_song(left: u32, right: u32, high: bool, clock: bool) -> son_parser::image::SonImage {
+    let mut img = clock_song(u8::from(!clock));
+    img.set_param_u32(0x3f0, 1_200_000);
+    if high {
+        assert!(son_parser::options::set_hi_res_1536(&mut img, true));
+    }
+    let sc = img.ticks_per_quarter() / 192;
+    assert!(left < right && right >= 44 * sc && right < 0xf0000);
+    img.set_param_u8(0x328, 1);
+    img.set_param_u32(0x388, T + left - 16 * sc);
+    img.set_param_u32(0x3b0, T + right - 16 * sc - 1);
+    let a = img.track_mut(track_slot(1, 0)).unwrap();
+    a.events.clear();
+    for i in 0..128 {
+        a.events
+            .push(Event::new(11, 11, T + i * 12 * sc, i as u8, 0, 16));
+    }
+    let b = img.track_mut(track_slot(1, 1)).unwrap();
+    let points = [
+        right - 16 * sc - 3,
+        right - 16 * sc - 1,
+        right - 16 * sc,
+        right - 1,
+        right,
+        right + 1,
+    ];
+    for (i, p) in points.into_iter().enumerate() {
+        b.events.push(Event::new(11, 12, T + p, i as u8, 1, 16));
+    }
+    let c = img.track_mut(track_slot(1, 2)).unwrap();
+    c.events
+        .push(Event::new(9, 67, T + right - 44 * sc, 103, 1, 16));
+    c.events
+        .push(Event::new(8, 67, T + right - 8 * sc, 54, 1, 16));
+    img
+}
+
 fn main() {
     let path = std::env::args_os().nth(1).expect("output file path");
     let image = match std::env::args().nth(2) {
+        Some(mode) if mode.starts_with("cycle-") => {
+            let args: Vec<u32> = mode[6..].split('-').map(|s| s.parse().unwrap()).collect();
+            assert!(
+                args.len() == 4 && matches!(args[2], 192 | 384),
+                "cycle-left-right-ppqn-clock"
+            );
+            cycle_song(args[0], args[1], args[2] == 384, args[3] != 0)
+        }
         Some(mode) if mode.starts_with("tempo-") => {
             open_tempo(mode[6..].parse().expect("tempo mode 0..3"))
         }

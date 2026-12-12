@@ -1614,6 +1614,12 @@ impl SonDocument {
         (f64::from(position) - f64::from(TICK_ORIGIN)) / f64::from(self.image.ticks_per_quarter() / 192)
     }
 
+    /// Atari interrupt timing for a pair of displayed locators in file ticks.
+    #[wasm_bindgen(js_name = cycleTiming)]
+    pub fn cycle_timing(&self, left: u32, right: u32) -> Result<JsValue, JsError> {
+        to_js(&play::cycle_timing(&self.image, left, right))
+    }
+
     /// Probe the displayed right locator. Its stored value is earlier by
     /// the pre-roll and one file tick. Return the displayed left or -1.
     #[wasm_bindgen(js_name = cycleWrapsAt)]

@@ -69,6 +69,7 @@ import type {
   TrackScoreMetadata,
   TrackStaffStyle,
   Transport,
+  CycleTiming,
   UpgradeReport,
   UserGrooveEntry,
 } from "./types";
@@ -94,6 +95,7 @@ function loadWasm(): Promise<WasmModule> {
 
 /** An open .SON file. Patterns are addressed by number (0-99), tracks 0-15. */
 export interface SonDocument extends PlaySource {
+  cycleTiming(left: number, right: number): CycleTiming;
   openRowTracks(fromFileTick: number, fileCount: number): PlayTrack[];
   openPatternTracks(pattern: number, fromFileTick: number, fileCount: number): PlayTrack[];
   openTempoMap(pattern: number | undefined, fromFileTick: number, fileCount: number): TempoChange[];
@@ -625,6 +627,7 @@ function playTracks(tracks: PlayTrack[], scale: number): PlayTrack[] {
  * replacement while a previous row is playing. Never retain a freed handle. */
 export function livePlaybackSource(current: () => SonDocument | null): Required<PlaySource> {
   return {
+    cycleTiming: (left, right) => current()?.cycleTiming(left, right) ?? null,
     mixerBytes: (event, muted, level) => current()?.mixerBytes?.(event, muted, level) ?? null,
     rowTracks: row => current()?.rowTracks(row) ?? [],
     openRowTracks: (from, count) => current()?.openRowTracks(from, count) ?? [],
@@ -919,6 +922,13 @@ function wrapDoc(doc: InstanceType<WasmModule["SonDocument"]>, mod: WasmModule):
         if (kind === "volumeCc7") volumes[address] = bytes[2];
       }
       return { messages: events, programs, volumes, chainMutes, stoppedByPat0, tempoBpm };
+    },
+    cycleTiming: (left, right) => {
+      const plan = doc.cycleTiming(Math.round(left * scale), Math.round(right * scale)) as CycleTiming;
+      return {
+        start: plan.start / scale, rewind: plan.rewind / scale, lead: plan.lead / scale,
+        release: plan.release == null ? null : plan.release / scale,
+      };
     },
     cycleWrapsAt: (currentViewTick) => doc.cycleWrapsAt(currentViewTick),
     recordStartTick: (useCountIn, arrangeMode, currentViewTick) =>
