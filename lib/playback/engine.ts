@@ -1515,7 +1515,8 @@ export class PlaybackEngine {
 
   private tickAt(span: Span, time: number): number {
     const ticks = this.clock.tick((time - span.origin) * span.scale);
-    return Math.max(0, Math.floor(ticks - span.base + 1e-7));
+    const scale = this.song?.fileTickScale || 1;
+    return Math.max(0, Math.floor((ticks - span.base) * scale + 1e-7) / scale);
   }
 
   private makeSpan(
@@ -1780,7 +1781,7 @@ export class PlaybackEngine {
       const until = Math.min(end, this.tickAt(tail, horizon));
       if (until >= tail.nextTick) {
         this.scheduleEvents(tail, until, end, now);
-        tail.nextTick = until + 1;
+        tail.nextTick = until + 1 / (this.song.fileTickScale || 1);
       }
       if (until < end) break;
       const next = this.nextSpan(tail, end, loopTo, cycle);
@@ -1834,7 +1835,7 @@ export class PlaybackEngine {
     now: number,
   ): void {
     const absStart = span.base + span.nextTick;
-    const absEnd = span.base + Math.min(until, end - 1);
+    const absEnd = span.base + Math.min(until, end - 1 / (this.song?.fileTickScale || 1));
     const terminal = span.row >= 0 && this.editorLength === null && !this.loopEnabled &&
       !(this.cycleEnabled && this.rightLocator > this.leftLocator) &&
       this.song?.stopTick === span.base + end && until >= end;
@@ -1894,7 +1895,7 @@ export class PlaybackEngine {
         const event = track.events[idx];
         if (event.tick > until) break;
         track.nextEventIndex++;
-        if (!audible || (event.tick >= end && event.type !== "note_off"))
+        if (!audible || (!terminal && event.tick >= end && event.type !== "note_off"))
           continue;
         if (event.type === "hardware" && event.message.kind === "rmg") {
           const parsed = templateMessage(event.message.bytes, event.tick);

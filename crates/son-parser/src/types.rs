@@ -32,6 +32,10 @@ pub struct SongData {
     /// An explicit P_PATT 0 ends playback at this view tick. Otherwise
     /// the last visible row is an estimate of a useful listening window.
     pub stop_tick: Option<u32>,
+    pub stop_file_tick: Option<u32>,
+    /// Chains replaced on the stopping tick do not get the final interrupt.
+    #[cfg_attr(feature = "wasm", serde(skip))]
+    pub(crate) stop_mask: u8,
     pub ticks_per_beat: u16,
     pub ticks_per_measure: u16,
     pub total_ticks: u32,
@@ -211,10 +215,13 @@ pub struct ChainPlay {
     /// split it into several rows without restarting the playing tracks.
     #[cfg_attr(feature = "wasm", serde(skip))]
     pub start_tick: u32,
+    #[cfg_attr(feature = "wasm", serde(skip))]
+    pub(crate) start_file_tick: u32,
     /// Pattern tick that falls on the start of the row: 0 if the pattern
     /// starts with this row, positive if the chain has been playing it since
     /// an earlier row, negative while an upbeat is still running.
     pub offset_ticks: i32,
+    pub offset_file_ticks: i32,
     /// Bit n set = track n+1 of the pattern is muted in this entry.
     pub mute_mask: u16,
     /// Tracks 17..32 mute mask in 32-track mode (`ext3[4..5]`, `N:0x16b20`).
@@ -239,6 +246,9 @@ pub struct ArrangementEntry {
     pub length: u32,
     pub tick_position: u32,
     pub length_ticks: u32,
+    /// Unrounded row start and duration in 192 or 384 PPQN file ticks.
+    pub file_tick_position: u32,
+    pub file_length_ticks: u32,
     pub name: String,
     pub columns: ArrangementColumns,
     /// Every chain sounding during this row, chain a first.

@@ -143,6 +143,7 @@ export interface ChainPlay {
    * row, negative while an upbeat is still running.
    */
   offsetTicks: number;
+  offsetFileTicks?: number;
   /** Bit n set = track n+1 of the pattern is muted in this entry */
   muteMask: number;
   /** Tracks 17-32 mute mask in 32-track mode (`ext3[4..5]`) */
@@ -162,6 +163,8 @@ export interface ArrangementEntry {
   length: number;
   tickPosition: number;
   lengthTicks: number;
+  fileTickPosition?: number;
+  fileLengthTicks?: number;
   name: string;
   /** Pattern numbers in chains a-d (0 = stopped) */
   columns: { a: number; b: number; c: number; d: number };
@@ -178,6 +181,7 @@ export interface SongData {
   arrangement: ArrangementEntry[];
   /** Explicit P_PATT 0. Missing when the last chain runs until manual Stop. */
   stopTick?: number | null;
+  stopFileTick?: number | null;
   ticksPerBeat: number;
   ticksPerMeasure: number;
   totalTicks: number;
@@ -349,6 +353,7 @@ export interface PlayTrack {
   chain: number;
   /** Pattern tick that falls on tick 0 of `events` */
   offsetTicks: number;
+  offsetFileTicks?: number;
   /** True when the next row carries this chain on with the same pattern */
   continues: boolean;
   events: TrackEvent[];

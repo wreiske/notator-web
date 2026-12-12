@@ -133,7 +133,9 @@ fn unordered_tracks_keep_file_order_but_play_in_time_on_original_channels() {
             .iter()
             .map(TrackEvent::tick)
             .collect::<Vec<_>>(),
-        [0, 0, 0, 800]
+        // The next program waits for a separate interrupt. Its following
+        // positive note-on can sound immediately in the same interrupt.
+        [0, 1, 1, 800]
     );
 }
 
@@ -316,4 +318,57 @@ fn raw_midi_messages_take_the_high_bit_from_the_channel_and_clock_switches_follo
         (36, HardwareMessage::ClockSwitch { enabled: false }),
         (40, HardwareMessage::ClockSwitch { enabled: true }),
     ]));
+}
+
+#[test]
+fn chords_fit_one_interrupt_but_each_stored_release_needs_its_own_file_tick() {
+    // Six equal releases starting 1..4 ticks before a change give exactly
+    // 1..4 stored releases in the ST captures at 64..240 BPM and both PPQNs.
+    for hi in [0, 1] {
+        for lead in 1..=4 {
+            let mut events = Vec::new();
+            for key in 60..66 {
+                events.push(Event::new(9, key, TICK_ORIGIN + 48, 92, 3, 16));
+            }
+            for key in 60..66 {
+                events.push(Event::new(8, key, TICK_ORIGIN + 384 - lead, 64, 3, 16));
+            }
+            let mut img = song_with_track(1, &events);
+            img.set_param_u8(0x32f, hi);
+            arrange(&mut img, 384, 0, 0);
+            let song = build_song_data(&img);
+            let tr = row_tracks(&song, 0).remove(0);
+            assert_eq!(tr.events.len(), 12);
+            for (i, e) in tr.events.iter().enumerate() {
+                let tick = if hi == 1 { tr.file_ticks[i] } else { e.tick() };
+                if i < 6 {
+                    assert_eq!(tick, 48);
+                } else if let TrackEvent::NoteOff(off) = e {
+                    let j = (i - 6) as u32;
+                    assert_eq!(tick, (384 - lead + j).min(384));
+                    assert_eq!(off.via_note_on, j >= lead);
+                    assert_eq!(off.velocity, if j < lead { 64 } else { 0 });
+                    assert_eq!(off.note as u32, if j < lead { 60 + j } else { 65 - j + lead });
+                } else {
+                    panic!("expected release");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn an_odd_arrange_split_preserves_half_ticks_and_an_unreplaced_chain_gets_its_last_interrupt() {
+    let mut img = song_with_track(1, &[Event::new(9, 62, TICK_ORIGIN + 101, 80, 1, 16)]);
+    img.set_param_u8(0x32f, 1);
+    arrange(&mut img, 99, 1, 2);
+    arrange(&mut img, 101, 1, 0);
+    let song = build_song_data(&img);
+    assert_eq!(song.stop_file_tick, Some(101));
+    assert_eq!(song.arrangement[0].file_length_ticks, 99);
+    assert_eq!(song.arrangement[1].file_tick_position, 99);
+    assert_eq!(song.arrangement[1].chains[0].offset_file_ticks, 99);
+    let tr = row_tracks(&song, 1).remove(0);
+    assert_eq!(tr.file_ticks, [2, 2]);
+    assert!(matches!(tr.events.as_slice(), [TrackEvent::NoteOn(_), TrackEvent::NoteOff(_)]));
 }

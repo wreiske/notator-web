@@ -390,7 +390,7 @@ fn flatten_arrangement(song: &SongData) -> Vec<FlatTrack> {
                     &mut track_map.last_mut().unwrap().3
                 }
             };
-            events_vec.extend(flat_events(played, entry.tick_position * song.file_tick_scale.max(1) as u32));
+            events_vec.extend(flat_events(played, entry.file_tick_position));
         }
     }
     // A song without an arrangement: the active pattern on its own.

@@ -31,6 +31,7 @@ pub struct PlayTrack {
     pub chain: i8,
     /// Pattern tick that falls on tick 0 of `events`.
     pub offset_ticks: i32,
+    pub offset_file_ticks: i32,
     /// True when the next row carries this chain on with the same pattern,
     /// so notes still sounding at the end are not ended here.
     pub continues: bool,

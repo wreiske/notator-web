@@ -13,6 +13,7 @@ struct Window {
     offset: i64,
     transpose: i8,
     continues: bool,
+    final_pass: bool,
 }
 
 impl Window {
@@ -114,7 +115,9 @@ struct Voice<'a> {
 
 impl Voice<'_> {
     fn release(&mut self, t: i64) {
-        for (note, ch) in self.held.drain(..) {
+        // N:14cb6..14ce4 scans the pitch bitset from the top down.
+        self.held.sort_unstable();
+        for (note, ch) in self.held.drain(..).rev() {
             let off = NoteOffEvent {
                 tick: 0,
                 note,
@@ -174,6 +177,9 @@ impl Voice<'_> {
         if pos.main.is_empty() && pos.lead_in.is_empty() {
             return;
         }
+        // An explicit stop replaces one bank before the next interrupt.
+        // Other banks get a final turn on that tick before the global flush.
+        let limit = w.len + i64::from(w.final_pass);
         let lp = pos.loop_len as i64;
         let offset = w.offset(track);
         let mut cycle = if lp > 0 { offset.max(0) / lp } else { 0 };
@@ -184,7 +190,7 @@ impl Voice<'_> {
             } else {
                 0
             };
-            if base + earliest >= w.len {
+            if base + earliest >= limit {
                 break;
             }
             let wraps = lp > 0 && base + lp <= w.len;
@@ -201,7 +207,7 @@ impl Voice<'_> {
                 } else {
                     continue;
                 };
-                if (from..w.len).contains(&t) {
+                if (from..limit).contains(&t) {
                     self.event(&track.lead_in[idx], track.lead_in_channels[idx], t);
                 }
             }
@@ -210,7 +216,7 @@ impl Voice<'_> {
                 .partition_point(|&tick| (tick as i64) + base < from);
             for (idx, &tick) in pos.main.iter().enumerate().skip(first) {
                 let t = base + tick as i64;
-                if t >= w.len || (lp > 0 && tick as i64 >= lp) {
+                if t >= limit || (lp > 0 && tick as i64 >= lp) {
                     break;
                 }
                 self.event(&track.played[idx], track.played_channels[idx], t);
@@ -263,6 +269,7 @@ impl Bank<'_> {
                 index_in_pattern: if self.upper { 16 + i } else { i },
                 chain: self.chain,
                 offset_ticks: (self.w.offset / self.w.scale) as i32,
+                offset_file_ticks: self.w.offset as i32,
                 continues: self.w.continues,
                 events: Vec::new(),
                 event_channels: Vec::new(),
@@ -308,14 +315,15 @@ fn row_banks(song: &SongData, row: usize, mut visit: impl FnMut(Bank<'_>)) {
         return;
     };
     let scale = song.file_tick_scale.max(1) as i64;
+    let end = entry.file_tick_position + entry.file_length_ticks;
     for c in &entry.chains {
         let next = song
             .arrangement
             .get(row + 1)
-            .filter(|n| n.tick_position == entry.tick_position + entry.length_ticks)
+            .filter(|n| n.file_tick_position == end)
             .and_then(|n| {
                 n.chains.iter().find(|n| {
-                    (n.chain, n.pattern, n.start_tick) == (c.chain, c.pattern, c.start_tick)
+                    (n.chain, n.pattern, n.start_file_tick) == (c.chain, c.pattern, c.start_file_tick)
                 })
             });
         for upper in [false, true] {
@@ -333,9 +341,10 @@ fn row_banks(song: &SongData, row: usize, mut visit: impl FnMut(Bank<'_>)) {
                 mask: if upper { c.mute_mask_hi } else { c.mute_mask },
                 w: Window {
                     scale,
-                    len: entry.length_ticks as i64 * scale,
-                    prior: entry.tick_position.saturating_sub(c.start_tick) as i64 * scale,
-                    offset: c.offset_ticks as i64 * scale,
+                    len: entry.file_length_ticks as i64,
+                    prior: entry.file_tick_position.saturating_sub(c.start_file_tick) as i64,
+                    offset: c.offset_file_ticks as i64,
+                    final_pass: song.stop_file_tick == Some(end) && song.stop_mask & (1 << c.chain) == 0,
                     transpose: c.transpose,
                     continues: next.is_some_and(|c| !upper || c.upper_active),
                 },
@@ -362,6 +371,7 @@ fn pattern_banks(song: &SongData, index: usize, mut visit: impl FnMut(Bank<'_>))
         offset: 0,
         transpose: 0,
         continues: false,
+        final_pass: false,
     };
     visit(Bank {
         pattern,

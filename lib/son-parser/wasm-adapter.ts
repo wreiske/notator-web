@@ -596,9 +596,10 @@ function thruResult(result: {
 }
 
 // Adapt a freshly deserialized playback list once, outside the audio pump.
-// Editing keeps integral view ticks. Playback preserves every half tick.
-function playTracks(tracks: PlayTrack[]): PlayTrack[] {
+// Keep the exact attack and release positions through 384 PPQN row changes.
+function playTracks(tracks: PlayTrack[], scale: number): PlayTrack[] {
   for (const track of tracks) {
+    if (track.offsetFileTicks !== undefined) track.offsetTicks = track.offsetFileTicks / scale;
     const ticks = track.fileTicks;
     if (!ticks?.length) continue;
     track.events.forEach((event, i) => { event.tick = ticks[i] / 2; });
@@ -607,9 +608,24 @@ function playTracks(tracks: PlayTrack[]): PlayTrack[] {
 }
 
 function wrapDoc(doc: InstanceType<WasmModule["SonDocument"]>, mod: WasmModule): SonDocument {
+  let scale = 1;
   return {
     mixerBytes: (event, muted, level) => mod.midiMixerToPitchBend(event, muted, level) ?? null,
-    songData: () => doc.songData() as SongData,
+    songData: () => {
+      const song = doc.songData() as SongData;
+      scale = song.fileTickScale || 1;
+      if (scale === 2) {
+        if (song.stopFileTick != null) song.stopTick = song.stopFileTick / scale;
+        for (const row of song.arrangement) {
+          if (row.fileTickPosition !== undefined) row.tickPosition = row.fileTickPosition / scale;
+          if (row.fileLengthTicks !== undefined) row.lengthTicks = row.fileLengthTicks / scale;
+          for (const c of row.chains) {
+            if (c.offsetFileTicks !== undefined) c.offsetTicks = c.offsetFileTicks / scale;
+          }
+        }
+      }
+      return song;
+    },
     toBytes: () => doc.toBytes(),
     setTrackNotes: (pattern, track, notes) => {
       const [kept, changed, deleted, inserted] = doc.setTrackNotes(
@@ -626,8 +642,8 @@ function wrapDoc(doc: InstanceType<WasmModule["SonDocument"]>, mod: WasmModule):
       );
       return { kept, changed, deleted, inserted };
     },
-    rowTracks: (row) => playTracks(doc.rowTracks(row) as PlayTrack[]),
-    patternTracks: (pattern) => playTracks(doc.patternTracks(pattern) as PlayTrack[]),
+    rowTracks: (row) => playTracks(doc.rowTracks(row) as PlayTrack[], scale),
+    patternTracks: (pattern) => playTracks(doc.patternTracks(pattern) as PlayTrack[], scale),
     patternTempoMap: (pattern) => doc.patternTempoMap(pattern) as TempoChange[],
     renamePattern: (pattern, name) => doc.renamePattern(pattern, name),
     eventList: (pattern, track) => doc.eventList(pattern, track) as EventInfo[],
