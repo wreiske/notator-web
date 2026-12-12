@@ -1,0 +1,413 @@
+//! One scheduler for a pattern, an Arrange bank and its tempo track.
+//! Internal arithmetic stays in signed file ticks, including partial rows.
+use super::{transposed, PlayTrack};
+use crate::types::*;
+
+const WRAP_KEEP: i64 = 16;
+
+#[derive(Clone, Copy)]
+struct Window {
+    scale: i64,
+    len: i64,
+    prior: i64,
+    offset: i64,
+    transpose: i8,
+    continues: bool,
+}
+
+impl Window {
+    fn offset(self, track: &Track) -> i64 {
+        self.offset - track.params.delay as i64
+    }
+
+    /// Visit repetitions of a single marker. A clip may already be in the
+    /// middle of a loop. Include earlier rows when reconstructing mute state.
+    fn repeats(self, track: &Track, tick: i64, prior: i64, mut emit: impl FnMut(i64)) {
+        let len = track.timing.loop_len as i64;
+        let first = tick - self.offset(track);
+        if len == 0 || (tick < -WRAP_KEEP) {
+            if (-prior..self.len).contains(&first) {
+                emit(first);
+            }
+            return;
+        }
+        if tick >= len {
+            return;
+        }
+        if tick < 0 && (-prior..self.len).contains(&first) {
+            emit(first);
+        }
+        let base = tick.max(0) - self.offset(track);
+        let mut n = ((-prior - base + len - 1) / len).max(i64::from(tick < 0));
+        while base + n * len < self.len {
+            emit(base + n * len);
+            n += 1;
+        }
+    }
+}
+
+#[derive(Default)]
+struct Mutes {
+    initial: bool,
+    changes: Vec<(i64, bool)>,
+}
+
+impl Mutes {
+    fn at(&self, t: i64) -> bool {
+        let n = self.changes.partition_point(|&(tick, _)| tick <= t);
+        if n == 0 {
+            self.initial
+        } else {
+            self.changes[n - 1].1
+        }
+    }
+}
+
+/// P_USER 3/4 addresses a 1-based physical track within a 16-track bank.
+/// A change survives other chains' row boundaries and is reset by a new
+/// P_PATT on this chain. A file-header mute is independent of that mask.
+fn bank_mutes(pattern: &Pattern, w: Window, mut mask: u16) -> [Mutes; 16] {
+    let mut lanes = std::array::from_fn(|i| Mutes {
+        initial: mask & (1 << i) != 0,
+        changes: Vec::new(),
+    });
+    let mut commands = Vec::new();
+    for source in pattern.tracks.iter().filter(|t| !t.params.muted) {
+        for &(tick, target, mute) in &source.timing.mutes {
+            w.repeats(source, tick as i64, w.prior, |t| {
+                commands.push((t, source.track_index, target, mute));
+            });
+        }
+    }
+    commands.sort_by_key(|&(t, source, ..)| (t, source));
+    for (t, source, target, mute) in commands {
+        if mask & (1 << source) != 0 || (mask & (1 << target) != 0) == mute {
+            continue;
+        }
+        mask ^= 1 << target;
+        lanes[target as usize].changes.push((t, mute));
+    }
+    lanes
+}
+
+impl PlayTrack {
+    fn send(&mut self, event: TrackEvent, channel: u8, time: i64, scale: i64) {
+        if time < 0 {
+            return;
+        }
+        self.events.push(event.with_tick((time / scale) as u32));
+        self.event_channels.push(channel);
+        if scale > 1 {
+            self.file_ticks.push(time as u32);
+        }
+    }
+}
+
+struct Voice<'a> {
+    w: Window,
+    source: &'a Track,
+    out: &'a mut PlayTrack,
+    muted: bool,
+    changes: &'a [(i64, bool)],
+    held: Vec<(u8, u8)>,
+}
+
+impl Voice<'_> {
+    fn release(&mut self, t: i64) {
+        for (note, ch) in self.held.drain(..) {
+            let off = NoteOffEvent {
+                tick: 0,
+                note,
+                velocity: 0,
+                via_note_on: true,
+            };
+            self.out.send(TrackEvent::NoteOff(off), ch, t, self.w.scale);
+        }
+    }
+
+    fn advance(&mut self, time: i64) {
+        while let Some((&(t, mute), rest)) = self.changes.split_first() {
+            if t > time {
+                break;
+            }
+            if mute {
+                // N:14572 ends sounding keys at the mute, including when
+                // the next stored note-off will be suppressed.
+                self.release(t);
+            }
+            self.muted = mute;
+            self.changes = rest;
+        }
+    }
+
+    fn event(&mut self, event: &TrackEvent, channel: u8, time: i64) {
+        self.advance(time);
+        if self.muted
+            || (time < 0 && !matches!(event, TrackEvent::NoteOn(_) | TrackEvent::NoteOff(_)))
+        {
+            return;
+        }
+        let event = transposed(
+            event,
+            self.w.transpose,
+            channel,
+            self.source.arrange_transpose_off_mask,
+        );
+        match &event {
+            TrackEvent::NoteOn(e) => {
+                // The ST keeps a key bit per track/channel, not an attack
+                // count. Stored duplicate attacks and releases still play.
+                if !self.held.contains(&(e.note, channel)) {
+                    self.held.push((e.note, channel));
+                }
+            }
+            TrackEvent::NoteOff(e) => self.held.retain(|&k| k != (e.note, channel)),
+            _ => {}
+        }
+        self.out.send(event, channel, time, self.w.scale);
+    }
+
+    fn expand(&mut self) {
+        let w = self.w;
+        let track = self.source;
+        let pos = &track.timing;
+        if pos.main.is_empty() && pos.lead_in.is_empty() {
+            return;
+        }
+        let lp = pos.loop_len as i64;
+        let offset = w.offset(track);
+        let mut cycle = if lp > 0 { offset.max(0) / lp } else { 0 };
+        loop {
+            let base = cycle * lp - offset;
+            let earliest = if cycle == 0 {
+                pos.lead_in.first().copied().unwrap_or(0) as i64
+            } else {
+                0
+            };
+            if base + earliest >= w.len {
+                break;
+            }
+            let wraps = lp > 0 && base + lp <= w.len;
+            let from = if wraps || !w.continues || !self.changes.is_empty() {
+                -w.prior
+            } else {
+                0
+            };
+            for (idx, &tick) in pos.lead_in.iter().enumerate() {
+                let t = if cycle == 0 {
+                    base + tick as i64
+                } else if tick as i64 >= -WRAP_KEEP {
+                    base
+                } else {
+                    continue;
+                };
+                if (from..w.len).contains(&t) {
+                    self.event(&track.lead_in[idx], track.lead_in_channels[idx], t);
+                }
+            }
+            let first = pos
+                .main
+                .partition_point(|&tick| (tick as i64) + base < from);
+            for (idx, &tick) in pos.main.iter().enumerate().skip(first) {
+                let t = base + tick as i64;
+                if t >= w.len || (lp > 0 && tick as i64 >= lp) {
+                    break;
+                }
+                self.event(&track.played[idx], track.played_channels[idx], t);
+            }
+            if lp == 0 {
+                break;
+            }
+            if wraps {
+                self.advance(base + lp);
+                self.release(base + lp);
+            }
+            cycle += 1;
+        }
+        self.advance(w.len);
+        if !w.continues {
+            self.release(w.len);
+        }
+    }
+}
+
+/// The same traversal drives playback, tempo and MIDI export. A bank is a
+/// physical group of 16 tracks, including the upper half of a 32-track row.
+struct Bank<'a> {
+    pattern: &'a Pattern,
+    chain: i8,
+    upper: bool,
+    mask: u16,
+    w: Window,
+}
+
+impl Bank<'_> {
+    fn visit(&self, mut visit: impl FnMut(usize, &Track, &Mutes)) {
+        let lanes = bank_mutes(self.pattern, self.w, self.mask);
+        for (i, track) in self.pattern.tracks.iter().enumerate() {
+            visit(i, track, &lanes[track.track_index as usize]);
+        }
+    }
+
+    fn play(&self, out: &mut Vec<PlayTrack>) {
+        self.visit(|i, track, lane| {
+            let silent = track.params.muted || (lane.initial && lane.changes.is_empty());
+            if silent && self.chain >= 0 {
+                return;
+            }
+            let mut played = PlayTrack {
+                slot: track.slot,
+                channel: track.channel,
+                name: track.name.clone(),
+                pattern: self.pattern.index as u8,
+                index_in_pattern: if self.upper { 16 + i } else { i },
+                chain: self.chain,
+                offset_ticks: (self.w.offset / self.w.scale) as i32,
+                continues: self.w.continues,
+                events: Vec::new(),
+                event_channels: Vec::new(),
+                file_ticks: Vec::new(),
+            };
+            if !silent {
+                Voice {
+                    w: self.w,
+                    source: track,
+                    out: &mut played,
+                    muted: lane.initial,
+                    changes: &lane.changes,
+                    held: Vec::new(),
+                }
+                .expand();
+            }
+            out.push(played);
+        });
+    }
+
+    fn tempo(&self, start: u32, out: &mut Vec<TempoChange>) {
+        self.visit(|_, track, lane| {
+            if track.params.muted {
+                return;
+            }
+            for ev in &track.tempo_events {
+                self.w
+                    .repeats(track, ev.tick as i64 * self.w.scale, 0, |rel| {
+                        if !lane.at(rel) {
+                            out.push(TempoChange {
+                                tick: start + (rel / self.w.scale) as u32,
+                                bpm: ev.bpm,
+                            });
+                        }
+                    });
+            }
+        });
+    }
+}
+
+fn row_banks(song: &SongData, row: usize, mut visit: impl FnMut(Bank<'_>)) {
+    let Some(entry) = song.arrangement.get(row) else {
+        return;
+    };
+    let scale = song.file_tick_scale.max(1) as i64;
+    for c in &entry.chains {
+        let next = song
+            .arrangement
+            .get(row + 1)
+            .filter(|n| n.tick_position == entry.tick_position + entry.length_ticks)
+            .and_then(|n| {
+                n.chains.iter().find(|n| {
+                    (n.chain, n.pattern, n.start_tick) == (c.chain, c.pattern, c.start_tick)
+                })
+            });
+        for upper in [false, true] {
+            if upper && !(song.tracks_32_mode && c.upper_active && c.chain <= 2 && c.pattern <= 98)
+            {
+                continue;
+            }
+            let Some(pattern) = song.patterns.get(c.pattern as usize + usize::from(upper)) else {
+                continue;
+            };
+            visit(Bank {
+                pattern,
+                chain: c.chain as i8,
+                upper,
+                mask: if upper { c.mute_mask_hi } else { c.mute_mask },
+                w: Window {
+                    scale,
+                    len: entry.length_ticks as i64 * scale,
+                    prior: entry.tick_position.saturating_sub(c.start_tick) as i64 * scale,
+                    offset: c.offset_ticks as i64 * scale,
+                    transpose: c.transpose,
+                    continues: next.is_some_and(|c| !upper || c.upper_active),
+                },
+            });
+        }
+    }
+}
+
+fn pattern_banks(song: &SongData, index: usize, mut visit: impl FnMut(Bank<'_>)) {
+    let Some(pattern) = song.patterns.get(index) else {
+        return;
+    };
+    let upper = if song.tracks_32_mode && index <= 98 {
+        song.patterns.get(index + 1)
+    } else {
+        None
+    };
+    let scale = song.file_tick_scale.max(1) as i64;
+    let len = pattern.total_ticks.max(upper.map_or(0, |p| p.total_ticks)) as i64 * scale;
+    let w = Window {
+        scale,
+        len,
+        prior: 0,
+        offset: 0,
+        transpose: 0,
+        continues: false,
+    };
+    visit(Bank {
+        pattern,
+        chain: -1,
+        upper: false,
+        mask: 0,
+        w,
+    });
+    if let Some(pattern) = upper {
+        visit(Bank {
+            pattern,
+            chain: -1,
+            upper: true,
+            mask: 0,
+            w,
+        });
+    }
+}
+
+/// All sounding banks, with entry masks, automation and loops applied.
+pub fn row_tracks(song: &SongData, row: usize) -> Vec<PlayTrack> {
+    let mut out = Vec::new();
+    row_banks(song, row, |b| b.play(&mut out));
+    out
+}
+
+/// Keep muted tracks in the pattern view so UI indices remain stable.
+pub fn pattern_tracks(song: &SongData, pattern: usize) -> Vec<PlayTrack> {
+    let mut out = Vec::new();
+    pattern_banks(song, pattern, |b| b.play(&mut out));
+    out
+}
+
+pub fn tempo_map(song: &SongData) -> Vec<TempoChange> {
+    let mut map = song.tempo_map.clone();
+    for (row, entry) in song.arrangement.iter().enumerate() {
+        row_banks(song, row, |b| b.tempo(entry.tick_position, &mut map));
+    }
+    super::tidy(map)
+}
+
+pub fn pattern_tempo_map(song: &SongData, pattern: usize) -> Vec<TempoChange> {
+    let mut map = vec![TempoChange {
+        tick: 0,
+        bpm: song.tempo,
+    }];
+    pattern_banks(song, pattern, |b| b.tempo(0, &mut map));
+    super::tidy(map)
+}

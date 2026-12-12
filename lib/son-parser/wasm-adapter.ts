@@ -572,6 +572,17 @@ function thruResult(result: {
   };
 }
 
+// Adapt a freshly deserialized playback list once, outside the audio pump.
+// Editing keeps integral view ticks. Playback preserves every half tick.
+function playTracks(tracks: PlayTrack[]): PlayTrack[] {
+  for (const track of tracks) {
+    const ticks = track.fileTicks;
+    if (!ticks?.length) continue;
+    track.events.forEach((event, i) => { event.tick = ticks[i] / 2; });
+  }
+  return tracks;
+}
+
 function wrapDoc(doc: InstanceType<WasmModule["SonDocument"]>): SonDocument {
   return {
     songData: () => doc.songData() as SongData,
@@ -584,8 +595,8 @@ function wrapDoc(doc: InstanceType<WasmModule["SonDocument"]>): SonDocument {
       );
       return { kept, changed, deleted, inserted };
     },
-    rowTracks: (row) => doc.rowTracks(row) as PlayTrack[],
-    patternTracks: (pattern) => doc.patternTracks(pattern) as PlayTrack[],
+    rowTracks: (row) => playTracks(doc.rowTracks(row) as PlayTrack[]),
+    patternTracks: (pattern) => playTracks(doc.patternTracks(pattern) as PlayTrack[]),
     patternTempoMap: (pattern) => doc.patternTempoMap(pattern) as TempoChange[],
     renamePattern: (pattern, name) => doc.renamePattern(pattern, name),
     eventList: (pattern, track) => doc.eventList(pattern, track) as EventInfo[],
@@ -766,13 +777,16 @@ function wrapDoc(doc: InstanceType<WasmModule["SonDocument"]>): SonDocument {
 
     // Loop 7
     locateChase: (targetViewTick, arrangeMode, activePattern, silent = false) => {
-      const { events } = doc.locateChase(
+      const { events, chainMutes, stoppedByPat0, tempoBpm } = doc.locateChase(
         targetViewTick,
         arrangeMode,
         activePattern,
         silent,
       ) as {
-        events: { port: number; channel: number; kind: string; bytes: number[] }[];
+        events: (LocateChaseResult["messages"][number] & { channel: number })[];
+        chainMutes: number[];
+        stoppedByPat0: boolean;
+        tempoBpm?: number | null;
       };
       // Preserve Notator's flush order, including RMG messages. Program and
       // volume snapshots are indexed by the 0..95 port/channel address.
@@ -783,7 +797,7 @@ function wrapDoc(doc: InstanceType<WasmModule["SonDocument"]>): SonDocument {
         if (kind === "programChange") programs[address] = bytes[1];
         if (kind === "volumeCc7") volumes[address] = bytes[2];
       }
-      return { messages: events, programs, volumes };
+      return { messages: events, programs, volumes, chainMutes, stoppedByPat0, tempoBpm };
     },
     cycleWrapsAt: (currentViewTick) => doc.cycleWrapsAt(currentViewTick),
     recordStartTick: (useCountIn, arrangeMode, currentViewTick) =>

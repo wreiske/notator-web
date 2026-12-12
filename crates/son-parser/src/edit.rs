@@ -480,6 +480,19 @@ pub const P_LEFT_LOCATOR: usize = 0x388;
 pub const P_RIGHT_LOCATOR: usize = 0x3B0;
 pub const P_CHANNEL_NAMES: usize = crate::song::P_CHANNEL_NAMES;
 
+/// Hardware click and synchronization destinations. Ports and channels
+/// are zero based. Keep separate from the GM remapping used for voices.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "wasm", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "wasm", serde(rename_all = "camelCase"))]
+pub struct MidiTiming {
+    pub port: u8,
+    pub channel: u8,
+    pub note: u8,
+    pub velocity: u8,
+    pub clock_port: u8,
+}
+
 /// Transport settings stored in the song.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "wasm", derive(Serialize, Deserialize))]
@@ -489,6 +502,8 @@ pub struct Transport {
     pub autodrop: bool,
     pub play_click: bool,
     pub midi_click: bool,
+    #[cfg_attr(feature = "wasm", serde(default))]
+    pub midi_timing: Option<MidiTiming>,
     /// Count-in length in view ticks.
     pub count_in_ticks: u32,
     /// Locators in view ticks (0 = bar 1); the right locator is exclusive.
@@ -503,6 +518,17 @@ impl SonImage {
         0x10 * (self.ticks_per_quarter() / 192)
     }
 
+    fn midi_timing(&self) -> MidiTiming {
+        let dest = self.param_u8(0x370);
+        MidiTiming {
+            port: if dest & 0x80 != 0 { 0 } else { (dest >> 4).min(5) },
+            channel: dest & 15,
+            note: self.param_u8(0x371) & 127,
+            velocity: self.param_u8(0x372) & 127,
+            clock_port: (self.param_u8(0x378) / 4).min(5),
+        }
+    }
+
     pub fn transport(&self) -> Transport {
         let sc = self.ticks_per_quarter() / 192;
         let pre = self.locator_preroll();
@@ -511,9 +537,10 @@ impl SonImage {
             autodrop: self.param_u8(P_AUTODROP) != 0,
             play_click: self.param_u8(P_PLAY_CLICK) != 0,
             midi_click: self.param_u8(P_OPTION_FLAGS) & 0x08 == 0,
+            midi_timing: Some(self.midi_timing()),
             count_in_ticks: self.param_u16(P_COUNT_IN) as u32 / sc,
-            left_locator: to_view_tick(self, self.param_u32(P_LEFT_LOCATOR) + pre),
-            right_locator: to_view_tick(self, self.param_u32(P_RIGHT_LOCATOR) + 1 + pre),
+            left_locator: to_view_tick(self, self.param_u32(P_LEFT_LOCATOR).saturating_add(pre)),
+            right_locator: to_view_tick(self, self.param_u32(P_RIGHT_LOCATOR).saturating_add(1 + pre)),
         }
     }
 
@@ -525,9 +552,18 @@ impl SonImage {
         self.set_param_u8(P_PLAY_CLICK, t.play_click as u8);
         let flags = self.param_u8(P_OPTION_FLAGS);
         self.set_param_u8(P_OPTION_FLAGS, if t.midi_click { flags & !0x08 } else { flags | 0x08 });
-        self.set_param_u16(P_COUNT_IN, (t.count_in_ticks * sc).min(0x7FFF) as u16);
+        if let Some(m) = t.midi_timing {
+            let before = self.midi_timing();
+            if (m.port, m.channel) != (before.port, before.channel) {
+                self.set_param_u8(0x370, (m.port.min(5) << 4) | (m.channel & 15));
+            }
+            if m.note != before.note { self.set_param_u8(0x371, m.note.min(127)); }
+            if m.velocity != before.velocity { self.set_param_u8(0x372, m.velocity.min(127)); }
+            if m.clock_port != before.clock_port { self.set_param_u8(0x378, m.clock_port.min(5) * 4); }
+        }
+        self.set_param_u16(P_COUNT_IN, t.count_in_ticks.saturating_mul(sc).min(0x7FFF) as u16);
         let left = to_raw_position(self, t.left_locator).saturating_sub(pre);
-        let right = to_raw_position(self, t.right_locator.max(t.left_locator + 1)).saturating_sub(pre + 1);
+        let right = to_raw_position(self, t.right_locator.max(t.left_locator.saturating_add(1))).saturating_sub(pre + 1);
         self.set_param_u32(P_LEFT_LOCATOR, left);
         self.set_param_u32(P_RIGHT_LOCATOR, right);
     }

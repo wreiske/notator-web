@@ -1,0 +1,116 @@
+//! Generate a small .SON for comparing the Atari MIDI wire output and the player.
+//! Contains notes, a mixer fader, a controller template and a non-commercial SysEx.
+use son_parser::edit::arrange_insert;
+use son_parser::file_ops::new_song;
+use son_parser::image::{track_slot, Event, SLOT_ARRANGE, TICK_ORIGIN as T};
+use son_parser::rmg::{MidiMixerEvent as Mixer, RmgConfig, RmgTemplate};
+use son_parser::song::ArrangeEntry;
+use son_parser::sysex::pack_sysex_event;
+
+pub fn song() -> son_parser::image::SonImage {
+    let mut img = new_song();
+    img.set_param_u8(0x324, 1);
+    img.track_mut(SLOT_ARRANGE).unwrap().events.clear();
+    for (pos, pattern) in [(0, 1), (1536, 0)] {
+        arrange_insert(
+            &mut img,
+            &ArrangeEntry {
+                pattern,
+                position: T + pos,
+                chain: 0,
+                transpose: 0,
+                upbeat: T,
+                mute_mask: 0,
+                mute_mask_hi: 0,
+                name: String::new(),
+                event_index: 0,
+            },
+        )
+        .unwrap();
+    }
+    let mut rmg = RmgConfig::from_image(&img).unwrap();
+    rmg.banks[0].templates[3] = RmgTemplate::control_change(3, 11);
+    assert!(rmg.write_to_image(&mut img));
+    let mut track = |index, name: &str, events: Vec<Event>| {
+        let slot = track_slot(1, index);
+        img.create_track(slot);
+        let track = img.track_mut(slot).unwrap();
+        track.header[3] = 0;
+        track.set_name(name);
+        track.events = events;
+    };
+    let e = |tick, kind, a, b, ch| Event::new(kind, a, T + tick, b, ch, 0x10);
+    track(
+        0,
+        "Mute",
+        vec![
+            e(0, 12, 1, 0, 1),
+            e(192, 7, 3, 2, 0),
+            e(576, 7, 4, 2, 0),
+            e(768, 7, 3, 3, 0),
+            e(1152, 7, 4, 3, 0),
+        ],
+    );
+    track(
+        1,
+        "Piano",
+        vec![
+            e(48, 9, 60, 80, 1),
+            e(96, 8, 60, 36, 1),
+            e(144, 9, 61, 81, 1),
+            e(240, 8, 61, 38, 1),
+            e(288, 9, 62, 82, 1),
+            e(336, 8, 62, 40, 1),
+            e(432, 11, 7, 85, 1),
+            e(576, 9, 63, 83, 1),
+            e(624, 9, 63, 0, 1),
+            e(864, 9, 64, 84, 1),
+            e(912, 8, 64, 44, 1),
+        ],
+    );
+    track(
+        2,
+        "Loop",
+        vec![e(16, 9, 70, 97, 2), e(32, 8, 70, 42, 2), e(192, 4, 0, 0, 0)],
+    );
+    track(
+        3,
+        "Devices",
+        vec![
+            e(60, 7, 5, 98, 3),
+            Mixer::Level {
+                index: 1,
+                level: 101,
+            }
+            .to_event(T + 96),
+            Mixer::Flag {
+                index: 1,
+                flag_type: 6,
+                on: true,
+            }
+            .to_event(T + 156),
+            Mixer::Level {
+                index: 1,
+                level: 88,
+            }
+            .to_event(T + 216),
+            Mixer::Flag {
+                index: 1,
+                flag_type: 6,
+                on: false,
+            }
+            .to_event(T + 276),
+            pack_sysex_event(T + 336, &[0x7d, 0x01, 0, 0x23]).unwrap(),
+            e(408, 7, 50, 37, 0),
+            e(488, 10, 63, 88, 3),
+            e(536, 13, 44, 0, 3),
+            e(584, 14, 20, 64, 3),
+        ],
+    );
+    img
+}
+
+fn main() {
+    let path = std::env::args_os().nth(1).expect("output file path");
+    std::fs::write(path, song().to_bytes()).unwrap();
+}

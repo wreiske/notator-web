@@ -1,0 +1,131 @@
+#!/usr/bin/env python3
+"""Record the emulated Atari's MIDI port. Never opens a host MIDI device."""
+import argparse
+import importlib.util
+import os
+from pathlib import Path
+import re
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+
+from check321 import RESAVE
+
+# Hatari STE, PAL oscillator, monochrome. Time is measured in video lines,
+# not wall time. The emulator can run with fast-forward enabled.
+LINES_PER_FRAME = 501
+LINES_PER_SECOND = 8_021_247 / 224
+READY_FRAME = 1300
+START_FRAME = 2600
+WRITE = re.compile(rb'midi write fffc06 tdr=0x([0-9a-f]+) VBL=(\d+) HBL=(\d+)')
+
+
+def export(trace, output, raw):
+    recorded = bytearray()
+    rows = []
+    with trace.open('rb') as log:
+        for line in log:
+            m = WRITE.search(line)
+            if not m:
+                continue
+            byte, vbl, hbl = m.groups()
+            recorded.append(int(byte, 16))
+            if int(vbl) >= START_FRAME:
+                lines = (int(vbl) - START_FRAME) * LINES_PER_FRAME + int(hbl)
+                rows.append(f'{lines} {byte.decode()}\n')
+    if raw.read_bytes() != recorded:
+        raise ValueError('The ACIA trace and the MIDI output file disagree')
+    if not rows:
+        raise ValueError('No MIDI writes recorded after Start. Check the screenshot.')
+    output.write_text(''.join(rows))
+
+
+def instrument(hatari, work, options):
+    """Use the adapter's isolated boot, with a private control socket and MIDI file."""
+    with tempfile.TemporaryDirectory(dir='/tmp') as tmp:
+        root = Path(tmp)
+        endpoint = str(root / 'control')
+        trace = root / 'trace'
+        raw = root / 'midi'
+        signals = [(START_FRAME, 'keypress 112')]  # ST numeric keypad 0
+        if os.getenv('ORACLE_DISMISS'):
+            signals[0:0] = [(READY_FRAME, 'keypress 28'), (1900, 'keypress 114')]  # Return closes the startup Notepad
+        boot = Path(options[options.index('--parse')+1])
+        with boot.open('a') as init:
+            for frame, _ in signals:
+                marker = root / f'{frame}.ini'
+                marker.write_text(f'screenshot {root}/{frame}.png\n')
+                init.write(f'b VBL = {frame} :once :file {marker} :noinit\n')
+        cmd = [hatari, *options, '--control-socket', endpoint, '--midi-in', '/dev/null',
+               '--midi-out', str(raw), '--trace', 'midi_raw', '--trace-file', str(trace)]
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as server:
+            server.bind(endpoint)
+            server.listen()
+            server.settimeout(10)
+            process = subprocess.Popen(cmd)
+            try:
+                conn, _ = server.accept()
+                with conn:
+                    for frame, key in signals:
+                        marker = root / f'{frame}.png'
+                        timeout = time.monotonic() + 25
+                        while not marker.exists():
+                            if process.poll() is not None or time.monotonic() >= timeout:
+                                raise RuntimeError(f'Hatari did not reach frame {frame}')
+                            time.sleep(.001)
+                        conn.sendall(f'hatari-event {key}\n'.encode())
+                    if process.wait(timeout=135):
+                        raise RuntimeError('Hatari exited abnormally')
+            finally:
+                if process.poll() is None:
+                    process.kill()
+                    process.wait()
+        (work / 'start.png').write_bytes((root / f'{START_FRAME}.png').read_bytes())
+        export(trace, work / 'midi.txt', raw)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('song', type=Path)
+    parser.add_argument('--work', type=Path, required=True, help='Fresh directory for private output')
+    parser.add_argument('--seconds', type=int, default=40)
+    parser.add_argument('--verbose', action='store_true')
+    parser.add_argument('--dismiss', action='store_true', help='Dismiss Notepad before Start')
+    args = parser.parse_args()
+    if not 5 <= args.seconds <= 600 or not args.song.is_file():
+        parser.error('Provide a .SON and between 5 and 600 seconds')
+    if not RESAVE.is_file():
+        parser.error('Set NOTATOR321_RESAVE to the local notator321_oracle.py adapter')
+    spec = importlib.util.spec_from_file_location('adapter', RESAVE)
+    adapter = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(adapter)
+    help_text = subprocess.run([adapter.HATARI, '--help'], stdout=subprocess.PIPE,
+                               stderr=subprocess.STDOUT).stdout
+    if not re.search(rb'--midi-out\s+<file>', help_text):
+        parser.error('Use a Hatari build with file MIDI output, without PortMidi')
+    work = args.work.resolve()
+    work.mkdir(parents=True, exist_ok=False)
+    if args.dismiss:
+        os.environ['ORACLE_DISMISS'] = '1'
+    os.environ['ORACLE_HATARI'] = adapter.HATARI
+    os.environ['ORACLE_WORK'] = str(work)
+    os.environ['PYTHONDONTWRITEBYTECODE'] = '1'
+    adapter.HATARI = str(Path(__file__).resolve())
+    adapter.INJECT_VBL = START_FRAME + int(args.seconds * LINES_PER_SECOND / LINES_PER_FRAME)
+    adapter.RUN_VBLS = adapter.INJECT_VBL + 2500
+    with tempfile.TemporaryDirectory() as tmp:
+        rc = adapter.resave(str(args.song), str(Path(tmp) / 'discard.SON'), str(work / 'end.png'), verbose=args.verbose)
+    if not (work / 'midi.txt').is_file():
+        sys.exit('Capture failed. Check the adapter output.')
+    if rc:
+        print('Song could not be re-saved after playback. Check end.png.', file=sys.stderr)
+    print(f'Recorded {work / "midi.txt"}')
+
+
+if __name__ == '__main__':
+    if 'ORACLE_HATARI' in os.environ:
+        instrument(os.environ['ORACLE_HATARI'], Path(os.environ['ORACLE_WORK']), sys.argv[1:])
+    else:
+        main()

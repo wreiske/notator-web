@@ -151,7 +151,7 @@ export class PlaybackEngine {
   private allowSongSysEx = true;
 
   setAllowSongSysEx(allowed: boolean) {
-    this.allowSongSysEx=allowed;
+    this.allowSongSysEx = allowed;
   }
 
   private hardwareSetup = new Set<number>();
@@ -168,7 +168,13 @@ export class PlaybackEngine {
     | null = null;
 
   // MIDI Clock & SPP TX (24 PPQN = every 8 view ticks) + External Clock Slave
-  private midiClockEnabled: boolean = false;
+  private clockTx = false;
+
+  private get midiClockEnabled(): boolean {
+    // An external master already supplies transport and clock. Echoing it
+    // back to the selected output can create a feedback loop.
+    return this.clockTx && this.syncMode === "internal";
+  }
   private midiClockTransport: MidiClockTransport | null = null;
   private syncMode: SyncMode = "internal";
   private extClockTimestamps: number[] = [];
@@ -326,7 +332,7 @@ export class PlaybackEngine {
 
   /** Enable or disable 24 PPQN MIDI Clock + Start/Cont/Stop/SPP TX */
   setMidiClockEnabled(enabled: boolean): void {
-    this.midiClockEnabled = enabled;
+    this.clockTx = enabled;
   }
 
   /** Set MIDI Clock / Real-Time transport sink */
@@ -440,11 +446,25 @@ export class PlaybackEngine {
         return;
       }
       this.callbacks.onCountInChange?.(remaining);
-      this.synth.playClick(step % numerator === 0);
+      this.playClick(step % numerator === 0);
       step++;
       this.countInTimer = setTimeout(tickBeat, beatMs);
     };
     tickBeat();
+  }
+
+  private playClick(accent: boolean, when?: number): void {
+    const transport = this.song?.transport;
+    const midi = transport?.midiClick && transport.midiTiming;
+    const out = midi && this.resolveOutput(midi.port);
+    if (!midi || !out) {
+      this.synth.playClick(accent, when);
+    } else if (midi.velocity > 0) {
+      // The Atari sends an immediate velocity-zero release on the same key.
+      const time = when === undefined ? undefined : this.midiTime(when);
+      midiNoteOn(out, midi.channel, midi.note, midi.velocity, time);
+      midiNoteOn(out, midi.channel, midi.note, 0, time);
+    }
   }
 
   /** Resolve output device for a given Notator Port (0..5 = A..F) */
@@ -1815,8 +1835,9 @@ export class PlaybackEngine {
         }
         if (click > absEnd) break;
         const when = this.timeAt(span, click - span.base);
-        if (when >= now - 0.025)
-          this.synth.playClick(index % count === 0, when);
+        if (when >= now - 0.025) {
+          this.playClick(index % count === 0, when);
+        }
         tick = click + 1;
       }
     }
@@ -1855,8 +1876,11 @@ export class PlaybackEngine {
       if (event.type === "note_on" || event.type === "note_off") {
         const key = (channel << 7) | (event.note & 0x7f);
         const count = track.active.get(key) ?? 0;
+        // External MIDI follows the ST's one held bit per key. The
+        // internal synth can stack independent voices and releases one
+        // voice at a time, so keep its reference count through row changes.
         if (event.type === "note_on" && event.velocity > 0)
-          track.active.set(key, count + 1);
+          track.active.set(key, this.resolveOutput(track.port) ? 1 : count + 1);
         else if (count <= 1) track.active.delete(key);
         else track.active.set(key, count - 1);
       }
@@ -1982,7 +2006,8 @@ export class PlaybackEngine {
           }
           break;
         case "note_off":
-          midiNoteOff(out, channel, event.note, timestamp);
+          if (event.viaNoteOn) midiNoteOn(out, channel, event.note, 0, timestamp);
+          else midiNoteOff(out, channel, event.note, timestamp, event.velocity);
           break;
         case "pitch_wheel":
           midiPitchWheel(out, channel, event.value, timestamp);

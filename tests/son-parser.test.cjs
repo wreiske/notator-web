@@ -50,7 +50,7 @@ test("DEADNITE exports the applied GM map without changing the original song", a
   assert.equal(first("HR-16 08"), undefined); // Suppress the kit's non-GM program change.
   assert.deepEqual([...first("U-20  02").subarray(0, 3)], [0, 0xca, 2]); // Unpinned.
   assert.deepEqual([...first("kick").subarray(0, 5)], [0x86, 0, 0x99, 36, 121]);
-  assert.ok(first("kick").includes(Buffer.from([0x89, 36, 0])));
+  assert.ok(first("kick").includes(Buffer.from([0x89, 36, 64])));
   assert.deepEqual(doc.exportMidi("DEADNITE"), original);
   assert.deepEqual(Buffer.from(doc.toBytes()), bytes);
 });

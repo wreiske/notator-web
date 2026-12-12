@@ -28,6 +28,30 @@ export function SongSettingsDialog({
   const input =
     "w-16 rounded border border-notator-border bg-notator-bg px-1.5 py-1 text-right tabular-nums text-notator-text";
 
+  const timing = t.midiTiming;
+  const port = (label: string, key: "clockPort" | "port") =>
+    timing && (
+      <label className="flex items-center justify-between gap-3 py-1.5">
+        <span className="text-notator-text-dim">{label}</span>
+        <select
+          className="min-w-24 rounded border border-notator-border bg-notator-bg px-2 py-1 text-notator-text"
+          value={timing[key]}
+          onChange={(e) =>
+            setT({
+              ...t,
+              midiTiming: { ...timing, [key]: Number(e.target.value) },
+            })
+          }
+        >
+          {Array.from("ABCDEF", (letter, index) => (
+            <option key={letter} value={index}>
+              Port {letter}
+            </option>
+          ))}
+        </select>
+      </label>
+    );
+
   const check = (
     label: string,
     key: "cycle" | "autodrop" | "playClick" | "midiClick",
@@ -139,7 +163,51 @@ export function SongSettingsDialog({
         {check("AUTODROP", "autodrop")}
         {check("PLAY CLICK", "playClick")}
         {check("MIDI CLICK", "midiClick")}
+        {timing && t.midiClick && (
+          <div className="pb-3">
+            {port("CLICK OUTPUT", "port")}
+            <div className="grid grid-cols-3 gap-2">
+              {(["channel", "note", "velocity"] as const).map((key) => {
+                const offset = key === "channel" ? 1 : 0;
+                const max = offset ? 16 : 127;
+                return (
+                  <label
+                    key={key}
+                    className="flex flex-col gap-1 pt-1 capitalize text-notator-text-dim"
+                  >
+                    {key}
+                    <input
+                      type="number"
+                      min={offset}
+                      max={max}
+                      className={input + " w-full"}
+                      value={timing[key] + offset}
+                      onKeyDown={(e) => e.stopPropagation()}
+                      onChange={(e) =>
+                        setT({
+                          ...t,
+                          midiTiming: {
+                            ...timing,
+                            [key]:
+                              Math.min(
+                                max,
+                                Math.max(
+                                  offset,
+                                  Math.trunc(Number(e.target.value)),
+                                ),
+                              ) - offset,
+                          },
+                        })
+                      }
+                    />
+                  </label>
+                );
+              })}
+            </div>
+          </div>
+        )}
         {bars("COUNT-IN (BARS)", "countInTicks", 0)}
+        {port("MIDI CLOCK OUTPUT", "clockPort")}
       </div>
     </NativeDialog>
   );

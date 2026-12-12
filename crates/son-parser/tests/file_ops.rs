@@ -39,11 +39,17 @@ fn new_song_loaded() -> SonImage {
 }
 
 #[test]
-fn new_song_matches_live_321_byte_for_byte() {
+fn new_song_matches_live_321_content_and_factory_save_metadata() {
     let img = new_song();
     let bytes = img.to_bytes();
     assert_eq!(bytes.len(), 23_292);
     assert_eq!(content_hash(&img), 0x57f6_3693_65ed_1ff2);
+    // These two fields are deliberately outside content_hash. Without
+    // them, 3.21 discards every track on load, even in a well-formed heap.
+    let template = fixture("AUTOLOAD.SON");
+    assert_ne!(img.param_u32(0x3DC), 0);
+    assert_eq!(img.param_u32(0x3DC), template.param_u32(0x3DC));
+    assert_eq!(img.param_u16(2), template.param_u16(2));
     // Round-trip parse stability.
     let reparsed = SonImage::parse(&bytes).expect("reparse new_song");
     assert_eq!(reparsed.to_bytes(), bytes);

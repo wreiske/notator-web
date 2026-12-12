@@ -288,7 +288,7 @@ fn export_smf(song: &SongData, song_name: &str, map: Option<(&ChannelConfig, [bo
         ));
     }
 
-    build_smf_file(song.ticks_per_beat, &track_chunks)
+    build_smf_file(song.ticks_per_beat * song.file_tick_scale.max(1) as u16, &track_chunks)
 }
 
 /// Put setup before the performance tracks, once per sounding destination.
@@ -357,7 +357,7 @@ pub fn export_track_to_midi(song: &SongData, pattern: usize, slot: u16, song_nam
         build_conductor_track(song, song_name),
         build_midi_track(&events, channel, &name, Some(&song.channel_config)),
     ];
-    Some(build_smf_file(song.ticks_per_beat, &chunks))
+    Some(build_smf_file(song.ticks_per_beat * song.file_tick_scale.max(1) as u16, &chunks))
 }
 
 /// A flattened track with events at absolute tick positions.
@@ -390,7 +390,7 @@ fn flatten_arrangement(song: &SongData) -> Vec<FlatTrack> {
                     &mut track_map.last_mut().unwrap().3
                 }
             };
-            events_vec.extend(flat_events(played, entry.tick_position));
+            events_vec.extend(flat_events(played, entry.tick_position * song.file_tick_scale.max(1) as u32));
         }
     }
     // A song without an arrangement: the active pattern on its own.
@@ -433,7 +433,7 @@ struct FlatEvent {
 
 fn flat_events(played: crate::play::PlayTrack, base: u32) -> impl Iterator<Item = FlatEvent> {
     played.events.into_iter().enumerate().map(move |(i, event)| FlatEvent {
-        abs_tick: base + event.tick(),
+        abs_tick: base + played.file_ticks.get(i).copied().unwrap_or_else(|| event.tick()),
         channel: played.event_channels.get(i).copied().unwrap_or(played.channel) & 0x0F,
         event,
     })
@@ -499,8 +499,9 @@ fn build_conductor_track(song: &SongData, song_name: &str) -> Vec<u8> {
     let mut data = Vec::new();
     let mut last_tick: u32 = 0;
     for (tick, event_data) in &events {
+        let tick = tick * song.file_tick_scale.max(1) as u32;
         let delta = tick.saturating_sub(last_tick);
-        last_tick = *tick;
+        last_tick = tick;
         data.extend_from_slice(&vlq(delta));
         data.extend_from_slice(event_data);
     }
@@ -545,7 +546,12 @@ fn build_midi_track(
     // Events with delta times
     let mut last_tick: u32 = 0;
     for flat in events {
-        let ch = if defaults.is_some() { channel } else { flat.channel };
+        // Handshakes and proprietary mixer commands have no SMF event
+        // counterpart. Do not turn fader moves into audible pitch bends.
+        if matches!(flat.event, TrackEvent::Hardware(_)) {
+            continue;
+        }
+        let ch = flat.channel;
         let delta = flat.abs_tick.saturating_sub(last_tick);
         last_tick = flat.abs_tick;
 
@@ -556,7 +562,8 @@ fn build_midi_track(
             }
             TrackEvent::NoteOff(e) => {
                 data.extend_from_slice(&vlq(delta));
-                data.extend_from_slice(&[0x80 | ch, e.note & 0x7F, 0x00]);
+                let status = if e.via_note_on { 0x90 } else { 0x80 };
+                data.extend_from_slice(&[status | ch, e.note & 0x7F, e.velocity & 0x7F]);
             }
             TrackEvent::Aftertouch(e) => {
                 data.extend_from_slice(&vlq(delta));
@@ -583,6 +590,7 @@ fn build_midi_track(
                     ((midi_val >> 7) & 0x7F) as u8,
                 ]);
             }
+            TrackEvent::Hardware(_) => unreachable!(),
             TrackEvent::SysEx(e) => {
                 data.extend_from_slice(&vlq(delta));
                 data.push(0xF0);

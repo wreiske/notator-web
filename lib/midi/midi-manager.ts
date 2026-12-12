@@ -355,33 +355,14 @@ export class MidiManager {
     return [...map.values()];
   }
 
-  /** Send a 1-byte MIDI Real-Time message (0xF8 Clock, 0xFA Start, 0xFB Cont, 0xFC Stop) */
-  sendRealtime(statusByte: number, timestamp?: number): void {
-    const outputs = this.getDistinctActiveOutputs();
-    for (const out of outputs) {
-      try {
-        out.send([statusByte & 0xff], timestamp);
-      } catch {
-        // Ignore transient disconnect
-      }
-    }
-    if (outputs.length > 0) this.emit("outputActivity");
+  /** Clock, transport and position follow the song's dedicated output. */
+  sendRealtime(statusByte: number, timestamp?: number, port = 0): void {
+    this.sendRaw([statusByte & 0xff], port, timestamp);
   }
 
-  /** Send Song Position Pointer (0xF2 lsb msb) in 16th-note MIDI beats */
-  sendSpp(midiBeats16th: number, timestamp?: number): void {
+  sendSpp(midiBeats16th: number, timestamp?: number, port = 0): void {
     const clamped = Math.max(0, Math.min(16383, Math.floor(midiBeats16th)));
-    const lsb = clamped & 0x7f;
-    const msb = (clamped >> 7) & 0x7f;
-    const outputs = this.getDistinctActiveOutputs();
-    for (const out of outputs) {
-      try {
-        out.send([0xf2, lsb, msb], timestamp);
-      } catch {
-        // Ignore transient disconnect
-      }
-    }
-    if (outputs.length > 0) this.emit("outputActivity");
+    this.sendRaw([0xf2, clamped & 0x7f, (clamped >> 7) & 0x7f], port, timestamp);
   }
 
   private persistSelection(): void {

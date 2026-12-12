@@ -258,3 +258,29 @@ test("a rejected audio start is recoverable and reports a usable message", async
   await engine.start();
   assert.equal(engine.getState(), "playing");
 });
+
+test("MIDI Click selects its own port and external clock is never echoed", async t => {
+  const transport = {
+    playClick: true, midiClick: true,
+    midiTiming: {port: 5, channel: 15, note: 35, velocity: 84, clockPort: 3},
+  };
+  const { engine, clicks, clocks } = setup(t, [[track([])]], 768, {transport});
+  const sent = [];
+  engine.setPortOutputResolver(port => ({
+    id: String(port),
+    send(bytes, stamp) { if (stamp !== undefined) sent.push([port, bytes, stamp]); },
+  }));
+  engine.setMidiClockEnabled(true);
+  engine.setSyncMode("midiClock");
+  await engine.start();
+  assert.deepEqual(sent, [[5, [0x9f,35,84], 0], [5, [0x9f,35,0], 0]]);
+  assert.deepEqual(clicks, []);
+  assert.deepEqual(clocks, []);
+});
+
+test("a MIDI click mapped to the internal synth still plays once", async t => {
+  const transport = { playClick: true, midiClick: true, midiTiming: {port: 2, velocity: 80} };
+  const {engine, clicks} = setup(t, [[track([])]], 768, {transport});
+  await engine.start();
+  assert.deepEqual(clicks, [0]);
+});

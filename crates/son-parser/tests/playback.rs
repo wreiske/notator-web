@@ -128,7 +128,160 @@ fn unordered_tracks_keep_file_order_but_play_in_time_on_original_channels() {
     let track = pattern_tracks(&song, 1).remove(0);
     assert_eq!(track.event_channels, [3, 5, 3, 3]);
     assert_eq!(
-        track.events.iter().map(TrackEvent::tick).collect::<Vec<_>>(),
+        track
+            .events
+            .iter()
+            .map(TrackEvent::tick)
+            .collect::<Vec<_>>(),
         [0, 0, 0, 800]
     );
+}
+
+#[allow(dead_code)]
+#[path = "../examples/performance_probe.rs"]
+mod probe;
+
+#[test]
+fn performance_probe_plays_the_atari_mute_loop_setup_and_releases() {
+    use son_parser::types::HardwareMessage;
+    let song = build_song_data(&probe::song());
+    let tracks = row_tracks(&song, 0);
+    let ticks = |i: usize| {
+        tracks[i]
+            .events
+            .iter()
+            .map(TrackEvent::tick)
+            .collect::<Vec<_>>()
+    };
+    // Captured with tools/oracle/midi321.py. T2 is cut off at 192, T3
+    // loses two loop iterations, and the original note-off velocities survive.
+    assert_eq!(ticks(1), [48, 96, 144, 192, 576, 624, 864, 912]);
+    assert!(
+        matches!(&tracks[1].events[1], TrackEvent::NoteOff(e) if !e.via_note_on && e.velocity == 36)
+    );
+    assert!(
+        matches!(&tracks[1].events[3], TrackEvent::NoteOff(e) if e.via_note_on && e.note == 61)
+    );
+    assert!(
+        matches!(&tracks[1].events[5], TrackEvent::NoteOff(e) if e.via_note_on && e.note == 63)
+    );
+    assert_eq!(
+        ticks(2),
+        [16, 32, 208, 224, 400, 416, 592, 608, 1168, 1184, 1360, 1376]
+    );
+    assert_eq!(ticks(3), [60, 96, 156, 216, 276, 336, 408, 488, 536, 584]);
+    let devices = &tracks[3].events;
+    assert!(matches!(&devices[0], TrackEvent::Hardware(e) if matches!(
+        &e.message, HardwareMessage::Rmg { bytes } if bytes == &[0xb3,11,98]
+    )));
+    assert!(matches!(&devices[5], TrackEvent::SysEx(e) if e.data == [0xf0,0x7d,1,0,0x23,0xf7]));
+    assert!(matches!(&devices[6], TrackEvent::Hardware(e)
+        if matches!(e.message, HardwareMessage::SongSelect { song: 37 })));
+}
+
+#[test]
+fn delayed_looping_mute_survives_other_chains_and_resets_on_pattern_start() {
+    let mut img = song_with_track(
+        1,
+        &[
+            Event::new(7, 3, TICK_ORIGIN + 20, 2, 0, 0x10),
+            Event::new(7, 4, TICK_ORIGIN + 90, 2, 0, 0x10),
+            Event::new(4, 0, TICK_ORIGIN + 120, 0, 0, 0),
+        ],
+    );
+    img.track_mut(track_slot(1, 0)).unwrap().header[0x10..0x12]
+        .copy_from_slice(&10i16.to_be_bytes());
+    let slot = track_slot(1, 1);
+    img.create_track(slot);
+    let voice = img.track_mut(slot).unwrap();
+    voice.events = [10, 20, 45, 80, 105, 145, 205, 225]
+        .into_iter()
+        .map(|tick| Event::new(9, 60, TICK_ORIGIN + tick, 96, 0, 0x10))
+        .collect();
+    for pos in [24, 32, 99, 130, 160] {
+        arrange(&mut img, pos, 1, 3);
+    }
+    arrange(&mut img, 190, 0, 1);
+    arrange(&mut img, 320, 0, 0);
+    let song = build_song_data(&img);
+    let events = song
+        .arrangement
+        .iter()
+        .enumerate()
+        .flat_map(|(i, row)| {
+            row_tracks(&song, i)
+                .into_iter()
+                .filter(|tr| tr.slot == slot)
+                .flat_map(|tr| tr.events)
+                .map(|e| {
+                    (
+                        row.tick_position + e.tick(),
+                        matches!(e, TrackEvent::NoteOn(_)),
+                    )
+                })
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        events,
+        [
+            (10, true),
+            (20, true),
+            (30, false),
+            (105, true),
+            (145, true),
+            (150, false),
+            (200, true),
+            (210, true),
+            (220, false),
+            (295, true),
+            (320, false)
+        ]
+    );
+}
+
+#[test]
+fn high_resolution_delays_and_original_midi_channels_survive_smf_export() {
+    let mut img = song_with_track(
+        1,
+        &[
+            Event::new(9, 61, TICK_ORIGIN + 2, 88, 4, 0x10),
+            Event::new(8, 61, TICK_ORIGIN + 5, 22, 4, 0x10),
+            Event::new(9, 62, TICK_ORIGIN + 6, 80, 6, 0x10),
+            Event::new(9, 62, TICK_ORIGIN + 8, 0, 6, 0x10),
+        ],
+    );
+    img.set_param_u8(son_parser::options::P_HI_RES_1536, 1);
+    img.track_mut(track_slot(1, 0)).unwrap().header[0x10..0x12]
+        .copy_from_slice(&(-1i16).to_be_bytes());
+    arrange(&mut img, 768, 0, 0);
+    let song = build_song_data(&img);
+    let tr = row_tracks(&song, 0).remove(0);
+    assert_eq!(tr.file_ticks, [1, 4, 5, 7]);
+    assert_eq!(tr.event_channels, [4, 4, 6, 6]);
+    let mid = son_parser::midi_export::export_song_to_midi(&song, "hi");
+    assert_eq!(&mid[12..14], &384u16.to_be_bytes());
+    assert!(mid
+        .windows(16)
+        .any(|w| w == [1, 0x94, 61, 88, 3, 0x84, 61, 22, 1, 0x96, 62, 80, 2, 0x96, 62, 0]));
+}
+
+#[test]
+fn click_and_clock_ports_round_trip_without_normalizing_old_header_bytes() {
+    let mut img = new_song();
+    img.set_param_u8(0x370, 0x89);
+    img.set_param_u8(0x378, 0x09);
+    let mut transport = img.transport();
+    img.set_transport(&transport);
+    assert_eq!(img.param_u8(0x370), 0x89);
+    assert_eq!(img.param_u8(0x378), 0x09);
+    let m = transport.midi_timing.as_mut().unwrap();
+    m.clock_port = 3;
+    m.port = 5;
+    m.channel = 14;
+    m.note = 59;
+    m.velocity = 97;
+    img.set_transport(&transport);
+    assert_eq!(img.param_u8(0x370), 0x5e);
+    assert_eq!(img.param_u8(0x378), 12);
+    assert_eq!(img.transport().midi_timing, transport.midi_timing);
 }

@@ -24,7 +24,7 @@ pub fn to_view_tick(img: &SonImage, position: u32) -> u32 {
 
 /// View tick -> raw position.
 pub fn to_raw_position(img: &SonImage, tick: u32) -> u32 {
-    (tick * scale(img) + TICK_ORIGIN).min(0x000F_FFFE)
+    tick.saturating_mul(scale(img)).saturating_add(TICK_ORIGIN).min(0x000F_FFFE)
 }
 
 /// The MIDI channel (0-15) a track plays on: the forced channel if the track
@@ -53,7 +53,30 @@ enum Part {
     LeadIn,
 }
 
-fn view_events_with_channels(img: &SonImage, t: &TrackBlock, part: Part) -> Vec<(TrackEvent, u8)> {
+fn hardware_message(img: &SonImage, ev: &Event) -> Option<HardwareMessage> {
+    use crate::rmg::MidiMixerEvent;
+    Some(match (ev.status(), ev.data1()) {
+        (4 | 6, _) => {
+            let event = MidiMixerEvent::from_event(ev)?;
+            match event {
+                MidiMixerEvent::Level { index: 1..=64, .. }
+                | MidiMixerEvent::Flag { index: 1..=64, flag_type: 6, .. } => HardwareMessage::Mixer { event },
+                _ => return None,
+            }
+        }
+        (7, sub @ 5..=12) => {
+            let bytes = crate::play::eval_rmg_template(
+                img.blob(SLOT_SETUP)?, (sub - 5) as usize, ev.channel() as usize, ev.data2(),
+            )?;
+            HardwareMessage::Rmg { bytes }
+        }
+        (7, 50) => HardwareMessage::SongSelect { song: ev.data2() },
+        (7, 120 | 125..=127) => HardwareMessage::Handshake { handshake: crate::sysex::decode_sysex_handshake(ev)? },
+        _ => return None,
+    })
+}
+
+fn view_events_with_channels(img: &SonImage, t: &TrackBlock, part: Part) -> Vec<(TrackEvent, u8, i32)> {
     let mut out = Vec::new();
     for ev in &t.events {
         let early = ev.position() < TICK_ORIGIN;
@@ -65,8 +88,8 @@ fn view_events_with_channels(img: &SonImage, t: &TrackBlock, part: Part) -> Vec<
         };
         let ch = ev.channel();
         let e = match ev.status() {
-            8 => TrackEvent::NoteOff(NoteOffEvent { tick, note: ev.data1() }),
-            9 if ev.data2() == 0 => TrackEvent::NoteOff(NoteOffEvent { tick, note: ev.data1() }),
+            8 => TrackEvent::NoteOff(NoteOffEvent { tick, note: ev.data1(), velocity: ev.data2(), via_note_on: false }),
+            9 if ev.data2() == 0 => TrackEvent::NoteOff(NoteOffEvent { tick, note: ev.data1(), velocity: 0, via_note_on: true }),
             9 => TrackEvent::NoteOn(NoteOnEvent { tick, note: ev.data1(), velocity: ev.data2() }),
             0xA => TrackEvent::Aftertouch(AftertouchEvent { tick, note: ev.data1(), pressure: ev.data2() }),
             0xB => TrackEvent::ControlChange(ControlChangeEvent { tick, controller: ev.data1(), value: ev.data2() }),
@@ -81,9 +104,12 @@ fn view_events_with_channels(img: &SonImage, t: &TrackBlock, part: Part) -> Vec<
                 tick,
                 data: crate::record::unpack_event_to_midi(ev).expect("SysEx status"),
             }),
-            _ => continue,
+            _ => {
+                let Some(message) = hardware_message(img, ev) else { continue };
+                TrackEvent::Hardware(HardwareEvent { tick, message })
+            }
         };
-        out.push((e, ch));
+        out.push((e, ch, ev.position() as i32 - TICK_ORIGIN as i32));
     }
     // Clamping pre-roll events to 0 keeps order; hi-res halving keeps order.
     out
@@ -103,13 +129,15 @@ fn view_track(img: &SonImage, slot: u16, t: &TrackBlock) -> Track {
     // lead-in (below) and is left alone by the note editor.
     let mut main_with_ch = view_events_with_channels(img, source, Part::Main);
     let mut lead_in_with_ch = view_events_with_channels(img, source, Part::LeadIn);
-    let events: Vec<TrackEvent> = main_with_ch.iter().map(|(e, _)| e.clone()).collect();
+    let events: Vec<TrackEvent> = main_with_ch.iter()
+        .filter(|(e, _, _)| !matches!(e, TrackEvent::Hardware(_)))
+        .map(|(e, _, _)| e.clone()).collect();
     // Keep the editor's file order, but make even out-of-order imports safe
     // for binary search during playback. Equal ticks retain their MIDI order.
-    main_with_ch.sort_by_key(|(e, _)| e.tick());
-    lead_in_with_ch.sort_by_key(|(e, _)| std::cmp::Reverse(e.tick()));
-    let (played, played_channels) = played_events(&p, &main_with_ch);
-    let (lead_in, lead_in_channels) = played_events(&p, &lead_in_with_ch);
+    main_with_ch.sort_by_key(|(_, _, tick)| *tick);
+    lead_in_with_ch.sort_by_key(|(_, _, tick)| *tick);
+    let (played, played_channels, main) = played_events(&p, &main_with_ch);
+    let (lead_in, lead_in_channels, early) = played_events(&p, &lead_in_with_ch);
     // N:0x17b62: port_off = (trk_hdr[0x03] & 0xE0) >> 3 -> song_hdr[0x042 + port_off].
     let off_mask = img.param_u16(crate::song::P_ARR_TRANSPOSE_OFF + 4 * (p.port as usize).min(5));
     Track {
@@ -136,6 +164,15 @@ fn view_track(img: &SonImage, slot: u16, t: &TrackBlock) -> Track {
         // P_FLAG marks the loop point; the header's loop length is the same
         // value in quarter notes.
         loop_ticks: loop_ticks(img, source),
+        timing: PlaybackTiming {
+            main, lead_in: early, loop_len: file_loop_ticks(source) as i32,
+            mutes: source.events.iter().filter_map(|ev| {
+                if ev.status() != 7 || !matches!(ev.data1(), 3 | 4) || !(1..=16).contains(&ev.data2()) {
+                    return None;
+                }
+                Some((ev.position() as i32 - TICK_ORIGIN as i32, ev.data2() - 1, ev.data1() == 3))
+            }).collect(),
+        },
         arrange_transpose: off_mask >> channel & 1 == 0,
         arrange_transpose_off_mask: off_mask,
         played,
@@ -159,6 +196,10 @@ fn view_track(img: &SonImage, slot: u16, t: &TrackBlock) -> Track {
 /// driven purely by a `P_FLAG` index-0 event (`status == 4`, 10-bit idx == 0)
 /// with `position > TICK_ORIGIN`, without gating on `trk_hdr[0x12]`.
 pub fn loop_ticks(img: &SonImage, t: &TrackBlock) -> u32 {
+    file_loop_ticks(t) / scale(img)
+}
+
+fn file_loop_ticks(t: &TrackBlock) -> u32 {
     t.events
         .iter()
         .find(|e| {
@@ -167,7 +208,7 @@ pub fn loop_ticks(img: &SonImage, t: &TrackBlock) -> u32 {
                 && ((e.lead[5] >> 1) & 7) == 0
                 && e.position() > TICK_ORIGIN
         })
-        .map(|e| to_view_tick(img, e.position()))
+        .map(|e| e.position() - TICK_ORIGIN)
         .unwrap_or(0)
 }
 
@@ -200,21 +241,22 @@ fn shape_velocity(velocity: u8, compress: i8, add: i8) -> u8 {
 /// Also returns each surviving event's final output MIDI channel (0..=15).
 fn played_events(
     p: &crate::song::TrackParams,
-    events: &[(TrackEvent, u8)],
-) -> (Vec<TrackEvent>, Vec<u8>) {
+    events: &[(TrackEvent, u8, i32)],
+) -> (Vec<TrackEvent>, Vec<u8>, Vec<i32>) {
     let filtered = |bit: u8| p.event_filter >> bit & 1 != 0;
     let in_range = |key: u8| p.highest_note == 0 || (p.lowest_note..=p.highest_note).contains(&key);
     let note_ok = |key: u8| key != 0 && key != 127 && in_range(key);
     let mut out = Vec::with_capacity(events.len());
     let mut channels = Vec::with_capacity(events.len());
-    for (ev, raw_ch) in events {
+    let mut ticks = Vec::with_capacity(events.len());
+    for (ev, raw_ch, tick) in events {
         let mut ev = ev.clone();
         // N:0x1464c..0x1467e: channel filter applies to all channel messages (0x80..0xE0)
         // when forced channel != 0; SysEx (0xF0) bypasses N:0x1464c completely.
-        let is_sysex = matches!(ev, TrackEvent::SysEx(_));
+        let bypass_channel = matches!(ev, TrackEvent::SysEx(_) | TrackEvent::Hardware(_));
         let out_ch = if p.channel != 0 {
             let forced = p.channel.wrapping_sub(1);
-            if !is_sysex && p.channel_filter && *raw_ch != forced {
+            if !bypass_channel && p.channel_filter && *raw_ch != forced {
                 continue;
             }
             forced & 0x0F
@@ -243,13 +285,19 @@ fn played_events(
             TrackEvent::ChannelPressure(_) => !filtered(5),
             TrackEvent::PitchWheel(_) => !filtered(6),
             TrackEvent::SysEx(_) => !filtered(7),
+            TrackEvent::Hardware(e) => match &e.message {
+                HardwareMessage::Handshake { .. } => !filtered(7),
+                HardwareMessage::Rmg { bytes } if bytes.first() == Some(&0xf0) => !filtered(7),
+                _ => true,
+            },
         };
         if keep {
             out.push(ev);
             channels.push(out_ch);
+            ticks.push(*tick);
         }
     }
-    (out, channels)
+    (out, channels, ticks)
 }
 
 /// Tempo set by a tempo event: P_USER 1 ("abs. Tempo") carries the BPM,
@@ -326,7 +374,7 @@ pub fn build_song_data(img: &SonImage) -> SongData {
         let Some(t) = img.track(slot) else { continue };
         let pi = ((slot - SLOT_FIRST_TRACK) / TRACKS_PER_PATTERN) as usize;
         let track = view_track(img, slot, t);
-        let last = track.events.iter().map(TrackEvent::tick).max().unwrap_or(0);
+        let last = track.events.iter().chain(&track.played).map(TrackEvent::tick).max().unwrap_or(0);
         let pat = &mut patterns[pi];
         pat.total_ticks = pat.total_ticks.max((last / bar + 1) * bar);
         pat.tracks.push(track);

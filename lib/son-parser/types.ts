@@ -216,7 +216,18 @@ export type TrackEvent =
   | ProgramChangeEvent
   | ChannelPressureEvent
   | PitchWheelEvent
-  | SysExEvent;
+  | SysExEvent
+  | HardwareEvent;
+
+export interface HardwareEvent {
+  type: "hardware";
+  tick: number;
+  message:
+    | { kind: "mixer"; event: MidiMixerEvent }
+    | { kind: "rmg"; bytes: number[] }
+    | { kind: "songSelect"; song: number }
+    | { kind: "handshake"; handshake: SysExHandshake };
+}
 
 export interface NoteOnEvent {
   type: "note_on";
@@ -228,6 +239,8 @@ export interface NoteOffEvent {
   type: "note_off";
   tick: number;
   note: number;
+  velocity?: number;
+  viaNoteOn?: boolean;
 }
 export interface AftertouchEvent {
   type: "aftertouch";
@@ -309,6 +322,8 @@ export interface PlayTrack {
   events: TrackEvent[];
   /** Output MIDI channel (0-15) for each event in `events` (preserves original channels) */
   eventChannels?: number[];
+  /** Original positions for 384 PPQN material. Absent at 192 PPQN. */
+  fileTicks?: number[];
 }
 
 /** Where the playback engine gets what a row or a pattern plays. */
@@ -325,6 +340,13 @@ export interface Transport {
   autodrop: boolean;
   playClick: boolean;
   midiClick: boolean;
+  midiTiming?: {
+    port: number;
+    channel: number;
+    note: number;
+    velocity: number;
+    clockPort: number;
+  };
   countInTicks: number;
   leftLocator: number;
   /** Exclusive */
@@ -616,11 +638,15 @@ export interface FittimeState {
 // ── Loop 7: Locate Chase, Live Thru, Real-Time Recording & Step Input ──
 
 export interface ChasedMessage {
+  kind?: "rmgControl" | "rmgSwitch" | "programChange" | "volumeCc7";
   port: number;
   bytes: number[];
 }
 
 export interface LocateChaseResult {
+  chainMutes?: number[];
+  stoppedByPat0?: boolean;
+  tempoBpm?: number | null;
   messages: ChasedMessage[];
   programs: Record<string, number>;
   volumes: Record<string, number>;

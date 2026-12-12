@@ -19,6 +19,7 @@ export interface MidiOutput {
   name: string;
   id: string;
   clear?: () => void;
+  sysexEnabled?: boolean;
   send: (data: number[], timestamp?: number) => void;
 }
 
@@ -74,9 +75,10 @@ export function noteOff(
   channel: number,
   note: number,
   timestamp?: number,
+  velocity: number = 0,
 ): void {
   const status = 0x80 | (channel & 0x0f);
-  output.send([status, note & 0x7f, 0], timestamp);
+  output.send([status, note & 0x7f, velocity & 0x7f], timestamp);
 }
 
 /** Send a Pitch Wheel change message */

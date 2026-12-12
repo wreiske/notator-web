@@ -94,7 +94,7 @@ test("DEADNITE sends mapped programs at Start and routes drum attacks and releas
   engine.seekSongTick(intro + 5562);
   assert.ok(has(messages, 0x99, 36, 121));
   assert.ok(has(messages, 0x99, 38, 127));
-  assert.ok(has(messages, 0x89, 38, 0));
+  assert.ok(has(messages, 0x99, 38, 0), "first snare uses a velocity-zero Note On release");
   assert.ok(has(messages, 0xd9, 7), "drum pressure follows the mapped notes");
   assert.ok(!has(messages, 0x98) && !has(messages, 0x88));
   assert.ok(has(messages, 0x90, 41, 121), "melodic notes keep their own channel");

@@ -106,7 +106,7 @@ fn default_arrange_event(hdr_tail: [u8; 2]) -> Event {
 /// Create a fresh Notator SL 3.21 song (`New Song`, `C:0x13bb2` + `trap #8 0x0d` +
 /// `C:0x185f2` + `C:0x13fa4`).
 ///
-/// Produces the exact 23,292-byte (`0x5AFC`) `.SON` image written by Notator SL 3.21
+/// Produces a 23,292-byte (`0x5AFC`) `.SON` image written by Notator SL 3.21
 /// immediately after `File -> New Song` followed by `Save Song`:
 /// - Default `0x400`-byte parameter header (120.0000 BPM, 4/4, 768 ticks/bar,
 ///   65 port labels, 8 locator pairs, refresh defaults at `0x40`/`0x5A`/`0x330..0x36F`/`0x3E4..0x3EB`).
@@ -124,6 +124,12 @@ pub fn new_song() -> SonImage {
     };
 
     set_u16(&mut params, 0x00, MAGIC);
+    // New documents inherit the factory AUTOLOAD save metadata. The SL
+    // loader silently falls back to a blank document if these are zero.
+    // Leave the old session's RAM pointer out and preserve imported headers.
+    const TEMPLATE: &[u8] = include_bytes!("../tests/fixtures/AUTOLOAD.SON");
+    params[2..4].copy_from_slice(&TEMPLATE[2..4]);
+    params[0x3DC..0x3E0].copy_from_slice(&TEMPLATE[0x3DC..0x3E0]);
     set_u16(&mut params, 0x04, SLOT_COUNT as u16);
     set_u16(&mut params, 0x06, 120);
     for off in [0x10, 0x12, 0x14, 0x16] {

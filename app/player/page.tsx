@@ -535,8 +535,8 @@ function PlayerContent() {
       manager.getMidiOutputForPort(port),
     );
     engine.setMidiClockTransport({
-      sendRealtime: (b, ts) => manager.sendRealtime(b, ts),
-      sendSpp: (s, ts) => manager.sendSpp(s, ts),
+      sendRealtime: (b, ts) => manager.sendRealtime(b, ts, transportRef.current?.midiTiming?.clockPort),
+      sendSpp: (s, ts) => manager.sendSpp(s, ts, transportRef.current?.midiTiming?.clockPort),
     });
     engine.setLocateChaseProvider((tick, isArr, pat) => {
       const doc = docRef.current;
@@ -3697,6 +3697,8 @@ function PlayerContent() {
             setRightLocator(transport.rightLocator);
             engineRef.current?.setCycle(transport.cycle);
             engineRef.current?.setAutodropEnabled(transport.autodrop);
+            engineRef.current?.setCountInTicks(transport.countInTicks);
+            setCountInBars(Math.round(transport.countInTicks / (songRef.current?.ticksPerMeasure || 768)));
             engineRef.current?.setClickEnabled(transport.playClick);
             engineRef.current?.setLocators(
               transport.leftLocator,

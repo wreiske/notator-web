@@ -153,6 +153,10 @@ pub struct Track {
     /// filter, note range, transpose, compress and velocity applied. Mute,
     /// delay and loop are not applied here; see [`crate::view::row_events`].
     pub played: Vec<TrackEvent>,
+    /// The editor uses whole view ticks. The scheduler keeps the original
+    /// positions so odd 1/1536 ticks and negative delays survive playback.
+    #[cfg_attr(feature = "wasm", serde(skip))]
+    pub(crate) timing: PlaybackTiming,
     /// Final output channel (0..=15) for each event in `played` (`N:0x1464c`).
     pub played_channels: Vec<u8>,
     /// Playback parameters from the track header (not applied to `events`).
@@ -238,6 +242,35 @@ pub struct ArrangementEntry {
     pub chains: Vec<ChainPlay>,
 }
 
+#[derive(Debug, Clone)]
+pub(crate) struct PlaybackTiming {
+    pub main: Vec<i32>,
+    pub lead_in: Vec<i32>,
+    pub loop_len: i32,
+    /// File tick, target track (0..15), mute on/off.
+    pub mutes: Vec<(i32, u8, bool)>,
+}
+
+/// These messages belong to the device, not to the internal GM voices.
+/// Keep mixer commands symbolic until dispatch because a mute or restore can
+/// depend on another track's fader earlier in the stream.
+#[derive(Debug, Clone)]
+#[cfg_attr(feature = "wasm", derive(Serialize))]
+#[cfg_attr(feature = "wasm", serde(tag = "kind", rename_all = "camelCase"))]
+pub enum HardwareMessage {
+    Rmg { bytes: Vec<u8> },
+    Mixer { event: crate::rmg::MidiMixerEvent },
+    Handshake { handshake: crate::sysex::SysExHandshake },
+    SongSelect { song: u8 },
+}
+
+#[derive(Debug, Clone)]
+#[cfg_attr(feature = "wasm", derive(Serialize))]
+pub struct HardwareEvent {
+    pub tick: u32,
+    pub message: HardwareMessage,
+}
+
 /// Playable MIDI events.
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "wasm", derive(Serialize))]
@@ -259,6 +292,8 @@ pub enum TrackEvent {
     PitchWheel(PitchWheelEvent),
     #[cfg_attr(feature = "wasm", serde(rename = "sysex"))]
     SysEx(SysExEvent),
+    #[cfg_attr(feature = "wasm", serde(rename = "hardware"))]
+    Hardware(HardwareEvent),
 }
 
 impl TrackEvent {
@@ -272,6 +307,7 @@ impl TrackEvent {
             TrackEvent::ChannelPressure(e) => e.tick,
             TrackEvent::PitchWheel(e) => e.tick,
             TrackEvent::SysEx(e) => e.tick,
+            TrackEvent::Hardware(e) => e.tick,
         }
     }
 
@@ -285,6 +321,7 @@ impl TrackEvent {
             TrackEvent::ChannelPressure(e) => &mut e.tick,
             TrackEvent::PitchWheel(e) => &mut e.tick,
             TrackEvent::SysEx(e) => &mut e.tick,
+            TrackEvent::Hardware(e) => &mut e.tick,
         }
     }
 
@@ -305,9 +342,13 @@ pub struct NoteOnEvent {
 
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "wasm", derive(Serialize))]
+#[cfg_attr(feature = "wasm", serde(rename_all = "camelCase"))]
 pub struct NoteOffEvent {
     pub tick: u32,
     pub note: u8,
+    /// The original release velocity (0x8n) or zero for a 0x9n release.
+    pub velocity: u8,
+    pub via_note_on: bool,
 }
 
 #[derive(Debug, Clone)]
