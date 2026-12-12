@@ -81,6 +81,8 @@ import {
 } from "@/lib/son-parser/wasm-adapter";
 import type {
   ArrangeEntryEdit,
+  ArrangementSnapshot,
+  ArrangementWrite,
   EditedNote,
   RollNote,
   TimingEdit,
@@ -104,6 +106,7 @@ import {
   type SyncMode,
 } from "@/lib/playback/engine";
 import { EventListEditor } from "@/components/tracks/EventListEditor";
+import { changePickup, insertRow, launchIndex, removeRow, swapRows } from "@/lib/notator/arrangement";
 import { ArrangementEditor } from "@/components/tracks/ArrangementEditor";
 import { SongSettingsDialog } from "@/components/tracks/SongSettingsDialog";
 import { TrackParamsEditor } from "@/components/tracks/TrackParamsEditor";
@@ -194,9 +197,7 @@ function PlayerContent() {
   const [loadingFile, setLoadingFile] = useState(false);
 
   // Document metadata cached on load/refresh
-  const [rawArrangeEntries, setRawArrangeEntries] = useState<
-    ArrangeEntryEdit[]
-  >([]);
+  const [rawArrangement, setRawArrangement] = useState<ArrangementSnapshot | null>(null);
   const [songFlags, setSongFlags] = useState<SongFlags | null>(null);
   const [smpteFps, setSmpteFps] = useState(1);
   const [hasNotepad, setHasNotepad] = useState(false);
@@ -292,9 +293,7 @@ function PlayerContent() {
     name: string;
     snapshot: EventSnapshot;
   } | null>(null);
-  const [arrangeEntries, setArrangeEntries] = useState<
-    ArrangeEntryEdit[] | null
-  >(null);
+  const [arrangeDialog, setArrangeDialog] = useState<{ selected: number } | null>(null);
   const [showSongSettings, setShowSongSettings] = useState(false);
   const [showScoreEditor, setShowScoreEditor] = useState(false);
   const [showNotepad, setShowNotepad] = useState(false);
@@ -359,7 +358,7 @@ function PlayerContent() {
   // Editors can hold unsaved drafts. Never rebind them to a newer document.
   const editing = !!(loadingFile || showSongPicker || recordingActive || recordArmed || punchActive ||
     stepInputActive || editor !== null || contextMenu || eventList ||
-    arrangeEntries || showSongSettings || showScoreEditor || showNotepad ||
+    arrangeDialog || showSongSettings || showScoreEditor || showNotepad ||
     showFittime || processDialog || mapsDialog || copyDialog || tempoSyncDialog ||
     rmgHyperDialog || showSysexEditor || scoreLayoutDialog || midiOptionsDialog ||
     grooveDesignDialog || showMidiMixer || promptRequest || showPublish || channelMapDialog);
@@ -417,7 +416,7 @@ function PlayerContent() {
   },[editor,stepInputActive,tape]);
 
   const syncDocMeta = useCallback((doc: SonDocument) => {
-    setRawArrangeEntries(doc.arrangeEntries());
+    setRawArrangement(doc.arrangementSnapshot());
     const flags = doc.songFlags();
     setSongFlags(flags);
     songFlagsRef.current = flags;
@@ -642,7 +641,7 @@ function PlayerContent() {
       setTrackClipboard(false);
       setRmgHyperDialog(null);
       setEventList(null);
-      setArrangeEntries(null);
+      setArrangeDialog(null);
       setPatternLengthOverride(null);
       setRecordArmed(false);
       setPunchActive(false);
@@ -1393,6 +1392,14 @@ function PlayerContent() {
     setProcessDialog(isTransform ? { ...target, transform: tab } : target);
   }, [currentArrangementIndex, leftLocator, rightLocator, showNotice]);
 
+  const openArrange = useCallback((row = currentArrangementIndex, chain?: number) => {
+    const origin = docRef.current?.arrangementSnapshot();
+    if (!origin) return;
+    setRawArrangement(origin);
+    const selected = launchIndex(origin.entries, songRef.current?.arrangement[row], chain);
+    setArrangeDialog({ selected: Math.max(0, selected) });
+  }, [currentArrangementIndex]);
+
   // Global keyboard shortcuts (Notator transport + Undo + Save + QWERTY recording)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -1429,6 +1436,11 @@ function PlayerContent() {
 
       // Step Input handles its own keyboard while its panel is active.
       if (stepInputActive) return;
+      if (e.code === "KeyK" && !e.shiftKey && !recordArmed && !punchActive && docRef.current) {
+        e.preventDefault();
+        openArrange();
+        return;
+      }
       if (e.code === "KeyJ" && !recordArmed && !punchActive && docRef.current) {
         const at = trackInputTarget(songRef.current, activePatternRef.current, selectedTrackSlotRef.current);
         if (at) {
@@ -1522,6 +1534,7 @@ function PlayerContent() {
     editor,
     openTiming,
     openProcess,
+    openArrange,
     recordArmed,
     punchActive,
     stepInputActive,
@@ -1728,142 +1741,69 @@ function PlayerContent() {
     cloudRef.current?.transport("seek");
   }, [captureEdit]);
 
-  const findRawEntryIndex = useCallback(
-    (rowIndex: number): number => {
-      const row = songRef.current?.arrangement[rowIndex];
-      const entries = docRef.current?.arrangeEntries() ?? [];
-      if (!row) return -1;
-      const exact = entries.findIndex(
-        (e) => e.tick === row.tickPosition && e.pattern === row.patternIndex,
-      );
-      if (exact >= 0) return exact;
-      return entries.findIndex((e) => e.tick === row.tickPosition);
-    },
-    [],
-  );
+  // One action updates the physical .ARR records in a single transaction,
+  // even for simultaneous launches and repeated patterns on parallel chains.
+  const editArrangement = useCallback((revision: string, writes?: ArrangementWrite[]) => {
+    const doc = docRef.current;
+    if (!doc) throw Error("The song has closed.");
+    const indices = writes ? doc.applyArrangement(revision, writes) : [];
+    if (!writes) doc.undoArrangement(revision);
+    const next = doc.arrangementSnapshot();
+    if (next.revision !== revision) refreshFromDocument(activePatternRef.current);
+    return { next, indices };
+  }, [refreshFromDocument]);
 
-  const handleUpdateRowMuteMask = useCallback(
-    (rowIndex: number, muteMask: number) => {
-      const rawIdx = findRawEntryIndex(rowIndex);
-      if (rawIdx < 0) return;
-      editDocument((doc) => {
-        const list = doc.arrangeEntries();
-        const item = list[rawIdx];
-        if (item) doc.updateArrangeEntry(rawIdx, { ...item, muteMask });
-      });
-    },
-    [findRawEntryIndex, editDocument],
-  );
+  const editRows = useCallback((make: (entries: ArrangeEntryEdit[]) => ArrangementWrite[]) => {
+    if (!rawArrangement) return;
+    try {
+      const writes = make(rawArrangement.entries);
+      if (writes.length) editArrangement(rawArrangement.revision, writes);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }, [rawArrangement, editArrangement]);
 
-  const handleUpdateRowMuteMaskHi = useCallback(
-    (rowIndex: number, muteMaskHi: number) => {
-      const rawIdx = findRawEntryIndex(rowIndex);
-      if (rawIdx < 0) return;
-      editDocument((doc) => {
-        const list = doc.arrangeEntries();
-        const item = list[rawIdx];
-        if (item) doc.updateArrangeEntry(rawIdx, { ...item, muteMaskHi });
-      });
-    },
-    [findRawEntryIndex, editDocument],
-  );
+  const handleUpdateRowParams = useCallback((index: number, patch: Partial<ArrangeEntryEdit>) => {
+    editRows(entries => {
+      const e = entries[index];
+      if (!e) return [];
+      const entry = patch.upbeatTicks === undefined ? { ...e, ...patch } : changePickup(e, patch.upbeatTicks);
+      return [{ index, entry }];
+    });
+  }, [editRows]);
 
-  const handleUpdateRowParams = useCallback(
-    (rowIndex: number, patch: { transpose?: number; upbeatTicks?: number }) => {
-      const rawIdx = findRawEntryIndex(rowIndex);
-      if (rawIdx < 0) return;
-      editDocument((doc) => {
-        const list = doc.arrangeEntries();
-        const item = list[rawIdx];
-        if (item) doc.updateArrangeEntry(rawIdx, { ...item, ...patch });
-      });
-    },
-    [findRawEntryIndex, editDocument],
-  );
+  const handleUpdateRowMuteMask = useCallback((index: number, muteMask: number) =>
+    handleUpdateRowParams(index, { muteMask }), [handleUpdateRowParams]);
 
-  const handleDuplicateRow = useCallback(
-    (rowIndex: number) => {
-      const row = songRef.current?.arrangement[rowIndex];
-      const rawIdx = findRawEntryIndex(rowIndex);
-      if (!row || rawIdx < 0) return;
-      editDocument((doc) => {
-        const list = doc.arrangeEntries();
-        const item = list[rawIdx];
-        if (!item) return;
-        const nextTick =
-          row.tickPosition +
-          (row.lengthTicks || (songRef.current?.ticksPerMeasure ?? 768));
-        doc.insertArrangeEntry({ ...item, tick: nextTick });
-      });
-    },
-    [findRawEntryIndex, editDocument],
-  );
+  const handleUpdateRowMuteMaskHi = useCallback((index: number, muteMaskHi: number) =>
+    handleUpdateRowParams(index, { muteMaskHi }), [handleUpdateRowParams]);
 
-  const handleInsertRow = useCallback(
-    (afterRowIndex: number) => {
-      const curSong = songRef.current;
-      if (!curSong) return;
-      const refRow =
-        afterRowIndex >= 0 ? curSong.arrangement[afterRowIndex] : undefined;
-      const tick = refRow
-        ? refRow.tickPosition +
-          (refRow.lengthTicks || curSong.ticksPerMeasure || 768)
-        : 0;
-      const pat = curSong.patterns.find(
-        (p) => p.index === activePatternRef.current,
-      );
-      editDocument((doc) => {
-        doc.insertArrangeEntry({
-          pattern: activePatternRef.current || 1,
-          tick,
-          chain: 0,
-          transpose: 0,
-          muteMask: 0,
-          upbeatTicks: 0,
-          name: (pat?.name || `Pat ${activePatternRef.current || 1}`).slice(
-            0,
-            8,
-          ),
-        });
-      });
-    },
-    [editDocument],
-  );
+  const handleDuplicateRow = useCallback((rowIndex: number) => {
+    const row = songRef.current?.arrangement[rowIndex];
+    if (row) editRows(entries => insertRow(entries, row.tickPosition + row.lengthTicks, row.lengthTicks, row.tickPosition));
+  }, [editRows]);
 
-  const handleDeleteRow = useCallback(
-    (rowIndex: number) => {
-      const rawIdx = findRawEntryIndex(rowIndex);
-      if (rawIdx < 0) return;
-      editDocument((doc) => {
-        doc.deleteArrangeEntry(rawIdx);
-      });
-    },
-    [findRawEntryIndex, editDocument],
-  );
+  const handleInsertRow = useCallback((after: number) => {
+    const song = songRef.current;
+    if (!song) return;
+    const row = song.arrangement[after];
+    const tick = row ? row.tickPosition + row.lengthTicks : 0;
+    const pattern = activePatternRef.current || 1;
+    const name = song.patterns.find(p => p.index === pattern)?.name || `Pat ${pattern}`;
+    editRows(entries => insertRow(entries, tick, row?.lengthTicks || song.ticksPerMeasure || 768, {
+      tick, pattern, name: name.slice(0, 9), chain: 0, transpose: 0, muteMask: 0, upbeatTicks: 0,
+    }));
+  }, [editRows]);
 
-  const handleReorderRow = useCallback(
-    (fromIndex: number, toIndex: number) => {
-      const fromRaw = findRawEntryIndex(fromIndex);
-      const toRaw = findRawEntryIndex(toIndex);
-      if (fromRaw < 0 || toRaw < 0 || fromRaw === toRaw) return;
-      editDocument((doc) => {
-        const entries = doc.arrangeEntries();
-        const a = entries[fromRaw];
-        const b = entries[toRaw];
-        if (!a || !b) return;
-        // Swap the two rows' positions cleanly
-        doc.updateArrangeEntry(fromRaw, { ...a, tick: b.tick });
-        const refreshed = doc.arrangeEntries();
-        const bNow = refreshed.findIndex(
-          (e, i) => i !== fromRaw && e.tick === b.tick && e.pattern === b.pattern,
-        );
-        if (bNow >= 0) {
-          doc.updateArrangeEntry(bNow, { ...b, tick: a.tick });
-        }
-      });
-    },
-    [findRawEntryIndex, editDocument],
-  );
+  const handleDeleteRow = useCallback((rowIndex: number) => {
+    const row = songRef.current?.arrangement[rowIndex];
+    if (row) editRows(entries => removeRow(entries, row));
+  }, [editRows]);
+
+  const handleReorderRow = useCallback((from: number, to: number) => {
+    const a = songRef.current?.arrangement[from], b = songRef.current?.arrangement[to];
+    if (a && b) editRows(entries => swapRows(entries, a.tickPosition, b.tickPosition));
+  }, [editRows]);
 
   // ─── Track Operations ───────────────────────────────────────────────
 
@@ -2323,14 +2263,6 @@ function PlayerContent() {
     }
   }, [eventList, showNotice]);
 
-  const editArrangement = useCallback(
-    (edit: (doc: SonDocument) => void) => {
-      editDocument(edit);
-      if (docRef.current) setArrangeEntries(docRef.current.arrangeEntries());
-    },
-    [editDocument],
-  );
-
   const handleRenameTrack = useCallback(
     (trackIndex: number, newName: string) => {
       const track = song?.tracks[trackIndex];
@@ -2615,9 +2547,6 @@ function PlayerContent() {
     [editDocument, openProcess, showNotice],
   );
 
-  const openArrange = useCallback(() => {
-    setArrangeEntries(docRef.current?.arrangeEntries() ?? []);
-  }, []);
   const openArrangeCopy = useCallback(() => setCopyDialog("arr2pat"), []);
   const closeSong = useCallback(() => {
     setGrooveDesignDialog(null);
@@ -2806,7 +2735,7 @@ function PlayerContent() {
   const stepTarget = editor ? { pattern: editor.filePattern, track: editor.fileTrack } : eventList ?? selectedTrackTarget;
   const stepHost: StepHost | undefined = song && stepTarget && !(
     showSongPicker || showSongSettings || showNotepad || mapsDialog || scoreLayoutDialog ||
-    processDialog || arrangeEntries || copyDialog || midiOptionsDialog || grooveDesignDialog ||
+    processDialog || arrangeDialog || copyDialog || midiOptionsDialog || grooveDesignDialog ||
     rmgHyperDialog || showSysexEditor || showMidiMixer || showFittime || tempoSyncDialog ||
     promptRequest || showPublish || showLogin || channelMapDialog || loadingFile
   ) ? {
@@ -3129,9 +3058,7 @@ function PlayerContent() {
         onOpenScoreEditor={() => setShowScoreEditor(true)}
         onOpenPianoRoll={() => handleOpenEditor(selectedTrackIndex)}
         onOpenEventList={() => handleOpenEventList(selectedTrackIndex)}
-        onOpenArrangement={() =>
-          setArrangeEntries(docRef.current?.arrangeEntries() ?? [])
-        }
+        onOpenArrangement={() => openArrange()}
         onOpenSongSettings={() => setShowSongSettings(true)}
         onOpenProcessData={(tab) => openProcess(tab ?? "data")}
         onOpenNotepad={() => setShowNotepad(true)}
@@ -3251,7 +3178,7 @@ function PlayerContent() {
           <LiveArrange
             display={display}
             arrangement={song.arrangement}
-            rawEntries={rawArrangeEntries}
+            rawEntries={rawArrangement?.entries ?? []}
             patterns={song.patterns}
             signatures={song.signatures}
             ticksPerMeasure={song.ticksPerMeasure}
@@ -3825,26 +3752,28 @@ function PlayerContent() {
       )}
 
       {/* Arrangement Editor */}
-      {arrangeEntries && (
+      {arrangeDialog && rawArrangement && (
         <ArrangementEditor
-          entries={arrangeEntries}
-          ticksPerMeasure={song.ticksPerMeasure}
-          onUpdate={(index, entry) =>
-            editArrangement((doc) => {
-              doc.updateArrangeEntry(index, entry);
-            })
-          }
-          onInsert={(entry) =>
-            editArrangement((doc) => {
-              doc.insertArrangeEntry(entry);
-            })
-          }
-          onDelete={(index) =>
-            editArrangement((doc) => {
-              doc.deleteArrangeEntry(index);
-            })
-          }
-          onClose={() => setArrangeEntries(null)}
+          snapshot={rawArrangement}
+          initialIndex={arrangeDialog.selected}
+          signatures={song.signatures ?? []}
+          display={display}
+          playing={playbackState === "playing"}
+          range={[leftLocator, rightLocator]}
+          onWrite={editArrangement}
+          onLocate={setLocator}
+          onScrub={(from, to) => void engineRef.current?.scrubArrangement(from, to)}
+          onSeek={(tick, preview) => {
+            if (!arrangeMode) handleToggleArrangeMode();
+            if (preview) engineRef.current?.seekSongTick(tick, false);
+            else handleSeekSong(tick);
+          }}
+          onCont={() => {
+            if (!arrangeMode) handleToggleArrangeMode();
+            handleCont();
+          }}
+          onStop={handleStop}
+          onClose={() => setArrangeDialog(null)}
         />
       )}
 

@@ -33,6 +33,7 @@ import { MidiPerformance, templateMessage } from "@/lib/midi/performance";
 import type { DumpCommand } from "@/lib/midi/bulk-transfer";
 import { GM_KIT } from "@/lib/midi/channel-map";
 import { TempoClock } from "./tempo-clock";
+import { scrubNotes } from "./scrub";
 import {
   MidiPulseClock, PULSE_TICKS, type ClockState, type ExternalRun, type PulseWindow, type TimecodeRun,
 } from "./midi-clock";
@@ -341,6 +342,8 @@ export class PlaybackEngine {
     note: number;
   }[] = [];
   private launchId = 0;
+  private scrubId = 0;
+  private scrubRow?: { entry: ArrangementEntry; tracks: PlayTrack[] };
   private pausePosition: number = 0;
   private scheduledTracks: ScheduledTrack[] = [];
   private schedulerTimer: ReturnType<typeof setTimeout> | null = null;
@@ -1003,6 +1006,7 @@ export class PlaybackEngine {
     this.recordedNotes = [];
     this.scheduledTracks = [];
     this.song = null;
+    this.scrubRow = undefined;
     this.source = null;
     this.currentArrangementIndex = -1;
     this.currentEntryTickPosition = 0;
@@ -1092,6 +1096,7 @@ export class PlaybackEngine {
     if (!this.song || !this.source) return;
     const tick = this.getSongTick();
     this.song = song;
+    this.scrubRow = undefined;
     this.updateCycleTiming();
     this.baseSongTempo = song.tempo || 120;
     this.setTempo(this.baseSongTempo);
@@ -1697,7 +1702,7 @@ export class PlaybackEngine {
   }
 
   /** Seek to a song-absolute tick (switches Arrange row automatically when in Arrange mode) */
-  seekSongTick(songTick: number): void {
+  seekSongTick(songTick: number, chase = true): void {
     if (!this.song) return;
     this.externalResume = false;
     const first = this.isUsingArrangement() ? Math.min(0, this.song.startTick ?? 0) : 0;
@@ -1720,7 +1725,10 @@ export class PlaybackEngine {
     this.loadArrangementEntry(targetIdx);
     const relClamped = Math.min(rel, this.editorLength ?? this.playUntil(targetIdx));
     this.resetTrackStateFromTick(relClamped);
-    this.applyLocateChase(this.currentEntryTickPosition + relClamped);
+    // A stopped ruler audition is local. Starting or continuing later
+    // performs the normal chase for the final target.
+    if (chase || wasPlaying)
+      this.applyLocateChase(this.currentEntryTickPosition + relClamped);
 
     if (wasPlaying) {
       this.state = "playing";
@@ -1818,6 +1826,33 @@ export class PlaybackEngine {
     if (this.soloedTracks.size > 0 && !this.soloedTracks.has(slot))
       return false;
     return true;
+  }
+
+  /** Short local previews for the Graphic Arrange ruler. Scrubbing must
+   * neither change the active MIDI routes nor leave the transport running. */
+  async scrubArrangement(from: number, to: number): Promise<void> {
+    const song = this.song, source = this.source;
+    const id = ++this.scrubId, launch = this.launchId;
+    if (!song || !source || this.state === "playing" || this.recordArmed || this.external) return;
+    if (!await this.initSynth() || id !== this.scrubId || song !== this.song ||
+        launch !== this.launchId || this.getState() === "playing") return;
+    const ctx = this.synth.getAudioContext();
+    if (!ctx) return;
+    const notes = scrubNotes(song.arrangement, row => {
+      const entry = song.arrangement[row];
+      if (this.scrubRow?.entry !== entry)
+        this.scrubRow = { entry, tracks: source.rowTracks(row) };
+      return this.scrubRow.tracks;
+    }, from, to, slot => this.isTrackAudible(slot));
+    const time = ctx.currentTime;
+    for (const hit of notes) {
+      const ch = synthLane(hit.channel, hit.port);
+      const when = time + Math.abs(hit.tick - notes[0].tick) / 1200;
+      // A separate owner keeps a preview release off the live keyboard.
+      const owner = -2 - hit.slot;
+      this.synth.noteOn(ch, hit.note, hit.velocity, when, owner);
+      this.synth.noteOff(ch, hit.note, when + 0.11, owner);
+    }
   }
 
   // ─── Authentic Notator Transport: START / CONT / STOP ───────────────

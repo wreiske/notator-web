@@ -787,7 +787,7 @@ export function TransportBar({
             disabled: !hasSong || !onOpenRmgHyper,
           },
           {
-            label: "Arrangement Editor…",
+            label: "Graphic Arrange…  K",
             onClick: onOpenArrangement,
             disabled: !hasSong || !onOpenArrangement,
           },

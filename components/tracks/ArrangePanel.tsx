@@ -11,7 +11,9 @@ import {
   formatNotatorPos,
   formatPatternLength,
   signatureAtTick,
+  lastLocatorTick,
 } from "@/lib/notator/format";
+import { chains, launchIndex } from "@/lib/notator/arrangement";
 import { ContextMenu } from "./ContextMenu";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
 
@@ -38,11 +40,11 @@ interface ArrangePanelProps {
   onSelectPattern: (patternIndex: number) => void;
   onRenamePattern: (patternIndex: number, name: string) => void;
   onSetPatternLength: (ticks: number | null) => void;
-  onOpenArrangementEditor: () => void;
-  onUpdateRowMuteMask: (rowIndex: number, muteMask: number) => void;
-  onUpdateRowMuteMaskHi?: (rowIndex: number, muteMaskHi: number) => void;
+  onOpenArrangementEditor: (row?: number, chain?: number) => void;
+  onUpdateRowMuteMask: (entryIndex: number, muteMask: number) => void;
+  onUpdateRowMuteMaskHi?: (entryIndex: number, muteMaskHi: number) => void;
   onUpdateRowParams: (
-    rowIndex: number,
+    entryIndex: number,
     patch: { transpose?: number; upbeatTicks?: number },
   ) => void;
   onDuplicateRow: (rowIndex: number) => void;
@@ -58,7 +60,7 @@ export function ArrangePanel({ patternTick, fileTickScale = 1, ...props }: Arran
   const pos = formatNotatorPos(patternTick, props.signatures, fileTickScale);
   return (
     <div className="flex h-full min-h-0 flex-col overflow-y-auto font-mono text-[11px] select-none">
-      <ArrangeWorkspace {...props} />
+      <ArrangeWorkspace {...props} fileTickScale={fileTickScale} />
       <div className="flex items-center gap-2 bg-notator-bg px-2 pt-1 pb-2">
         <span className="w-16 text-[10px] font-bold uppercase tracking-wide text-notator-text-muted">
           Position
@@ -80,6 +82,7 @@ export function ArrangePanel({ patternTick, fileTickScale = 1, ...props }: Arran
 const ArrangeWorkspace = memo(function ArrangeWorkspace({
   arrangement,
   rawEntries,
+  fileTickScale = 1,
   patterns,
   signatures,
   ticksPerMeasure,
@@ -104,7 +107,7 @@ const ArrangeWorkspace = memo(function ArrangeWorkspace({
   onReorderRow,
   onOpenArrToPatt,
   onCloseSong,
-}: Omit<ArrangePanelProps, "patternTick" | "fileTickScale">) {
+}: Omit<ArrangePanelProps, "patternTick">) {
   const defaultTab: "arrange" | "patterns" =
     arrangeMode && arrangement.length > 0 ? "arrange" : "patterns";
   const [tabOverride, setTabOverride] = useState<{
@@ -148,36 +151,15 @@ const ArrangeWorkspace = memo(function ArrangeWorkspace({
     else if (target.bottom > bounds.bottom) list.scrollTop += target.bottom - bounds.bottom;
   }, [currentArrangementIndex, catchEnabled, viewTab]);
 
-  // Selected arrangement entry & its lead chain raw data (for MUTE strip, UP BEAT, TRANSPOSE)
-  const selectedRow = arrangement[currentArrangementIndex] ?? null;
-  const leadChain = useMemo(() => {
-    if (!selectedRow) return null;
-    return (
-      selectedRow.chains?.find((c) => c.pattern === selectedRow.patternIndex) ??
-      selectedRow.chains?.[0] ??
-      null
-    );
-  }, [selectedRow]);
-
-  const rawLeadEntry = useMemo(() => {
-    if (!selectedRow || !rawEntries.length) return null;
-    return (
-      rawEntries.find(
-        (e) =>
-          e.tick === selectedRow.tickPosition &&
-          e.pattern === selectedRow.patternIndex,
-      ) ??
-      rawEntries.find((e) => e.tick === selectedRow.tickPosition) ??
-      null
-    );
-  }, [selectedRow, rawEntries]);
-
-  const currentMuteMask = rawLeadEntry?.muteMask ?? leadChain?.muteMask ?? 0;
-  const currentMuteMaskHi =
-    rawLeadEntry?.muteMaskHi ?? leadChain?.muteMaskHi ?? 0;
-  const currentTranspose =
-    rawLeadEntry?.transpose ?? leadChain?.transpose ?? 0;
-  const currentUpbeat = rawLeadEntry?.upbeatTicks ?? 0;
+  // A playback row can also contain patterns continuing from earlier bars.
+  const [chain, setChain] = useState<number>();
+  const selectedRow = arrangement[currentArrangementIndex];
+  const entryIndex = launchIndex(rawEntries, selectedRow, chain);
+  const entry = rawEntries[entryIndex];
+  const currentMuteMask = entry?.muteMask ?? 0;
+  const currentMuteMaskHi = entry?.muteMaskHi ?? 0;
+  const currentTranspose = entry?.transpose ?? 0;
+  const currentUpbeat = entry?.upbeatTicks ?? 0;
 
   // Patterns to list (populated + active, or 1..99 when expanded)
   const visiblePatterns = useMemo(() => {
@@ -246,10 +228,10 @@ const ArrangeWorkspace = memo(function ArrangeWorkspace({
               </button>
               <button
                 type="button"
-                onClick={onOpenArrangementEditor}
+                onClick={() => onOpenArrangementEditor(currentArrangementIndex, chain)}
                 className="size-6 rounded border border-notator-border bg-notator-bg text-sm text-notator-text-muted hover:border-notator-accent hover:text-notator-text"
                 aria-label="Edit arrangement"
-                title="Open full Arrangement Editor"
+                title="Graphic Arrange (K)"
                 id="btn-open-arrange-editor"
               >
                 ✎
@@ -520,11 +502,11 @@ const ArrangeWorkspace = memo(function ArrangeWorkspace({
       )}
 
       {/* ─── ARRANGE ROW MUTE STRIP & QUICK CONTROLS (Notator bottom-left) ─── */}
-      {selectedRow && viewTab === "arrange" && (
+      {selectedRow && entry && viewTab === "arrange" && (
         <div className="border-t border-notator-border bg-notator-surface/60 px-2 py-1.5 text-[10px]">
           <div className="mb-1 flex items-center justify-between">
             <span className="font-bold uppercase tracking-wider text-notator-text-muted">
-              Row mute
+              Mute · {chains[entry.chain]}
             </span>
             <div className="flex items-center gap-1">
               <button
@@ -571,6 +553,19 @@ const ArrangeWorkspace = memo(function ArrangeWorkspace({
             </div>
           </div>
 
+          {selectedRow.chains.length > 1 && (
+            <div className="mb-1.5 flex gap-1">
+              {selectedRow.chains.map((c) => (
+                <button key={c.chain} type="button"
+                  aria-label={`Edit chain ${chains[c.chain]} pattern ${c.pattern}`}
+                  aria-pressed={entry.chain === c.chain}
+                  onClick={() => setChain(c.chain)}
+                  className="min-w-0 flex-1 rounded border border-notator-border bg-notator-bg py-1 text-notator-text-muted aria-pressed:border-notator-accent aria-pressed:text-notator-accent">
+                  {chains[c.chain]} {c.pattern}
+                </button>
+              ))}
+            </div>
+          )}
           <div className="mb-1.5 grid grid-cols-8 gap-0.5">
             {Array.from({ length: tracks32Enabled && onUpdateRowMuteMaskHi ? 32 : 16 }, (_, i) => {
               const mask = i < 16 ? currentMuteMask : currentMuteMaskHi;
@@ -583,7 +578,7 @@ const ArrangeWorkspace = memo(function ArrangeWorkspace({
                   type="button"
                   aria-pressed={muted}
                   aria-label={`Mute track ${i + 1} at bar ${selectedRow.bar}`}
-                  onClick={() => update?.(currentArrangementIndex, mask ^ bit)}
+                  onClick={() => update?.(entryIndex, mask ^ bit)}
                   className={`h-6 rounded-sm border text-center text-[11px] font-bold tabular-nums pointer-coarse:h-8 ${
                     muted
                       ? "border-notator-red bg-notator-red text-notator-bg"
@@ -598,23 +593,23 @@ const ArrangeWorkspace = memo(function ArrangeWorkspace({
           </div>
 
           {/* Key by row so a draft cannot spill into the next playing row. */}
-          <div key={currentArrangementIndex} className="grid grid-cols-2 gap-1">
+          <div key={`${entryIndex}:${currentArrangementIndex}`} className="grid grid-cols-2 gap-1">
             <RowParameter
               label="Upbeat"
-              title="Upbeat in ticks"
+              title="Upbeat (+) or cut (−) in ticks"
               value={currentUpbeat}
-              min={0}
-              max={3072}
-              step={48}
-              onCommit={(upbeatTicks) => onUpdateRowParams(currentArrangementIndex, { upbeatTicks })}
+              min={-lastLocatorTick(fileTickScale)}
+              max={7680 / fileTickScale}
+              step={1 / fileTickScale}
+              onCommit={(upbeatTicks) => onUpdateRowParams(entryIndex, { upbeatTicks })}
             />
             <RowParameter
               label="Transp"
               title="Transpose in semitones"
               value={currentTranspose}
-              min={-48}
-              max={48}
-              onCommit={(transpose) => onUpdateRowParams(currentArrangementIndex, { transpose })}
+              min={-63}
+              max={64}
+              onCommit={(transpose) => onUpdateRowParams(entryIndex, { transpose })}
             />
           </div>
         </div>
@@ -699,7 +694,7 @@ const ArrangeWorkspace = memo(function ArrangeWorkspace({
             role="menuitem"
             className="notator-menu-item"
             onClick={() => {
-              onOpenArrangementEditor();
+              onOpenArrangementEditor(rowMenu.rowIndex, chain);
               setRowMenu(null);
             }}
           >
@@ -789,7 +784,7 @@ function RowParameter({
         step={step}
         onBlur={(e) => {
           const raw = e.currentTarget.valueAsNumber;
-          const next = Number.isFinite(raw) ? Math.max(min, Math.min(max, Math.round(raw))) : value;
+          const next = Number.isFinite(raw) ? Math.max(min, Math.min(max, Math.round(raw / step) * step)) : value;
           e.currentTarget.value = String(next);
           if (next !== value) onCommit(next);
         }}
