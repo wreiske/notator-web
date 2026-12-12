@@ -271,9 +271,7 @@ fn export_smf(song: &SongData, song_name: &str, map: Option<(&ChannelConfig, [bo
     let pattern = song.arrangement.is_empty().then_some(song.active_pattern_index);
     let mut track_chunks = vec![build_conductor_track(song, song_name, pattern)];
     if let Some((config, pinned)) = map {
-        if let Some(setup) = apply_gm_map(&mut flat_tracks, config, &pinned) {
-            track_chunks.push(setup);
-        }
+        track_chunks.extend(apply_gm_map(&mut flat_tracks, config, &pinned));
     }
 
     // Data tracks — grouped by Notator track (track_index + name)
@@ -284,6 +282,7 @@ fn export_smf(song: &SongData, song_name: &str, map: Option<(&ChannelConfig, [bo
         track_chunks.push(build_midi_track(
             &flat_track.events,
             flat_track.channel,
+            flat_track.port,
             &flat_track.name,
             map.is_none().then_some(&song.channel_config),
         ));
@@ -299,8 +298,8 @@ fn apply_gm_map(
     tracks: &mut [FlatTrack],
     config: &ChannelConfig,
     pinned: &[bool; 16],
-) -> Option<Vec<u8>> {
-    let mut first_note = [None; 16];
+) -> Vec<Vec<u8>> {
+    let mut ports = [[None; 16]; 6];
     for track in tracks {
         track.events.retain_mut(|flat| {
             let source = flat.channel as usize;
@@ -315,7 +314,7 @@ fn apply_gm_map(
                 return false;
             }
             if matches!(flat.event, TrackEvent::NoteOn(_)) {
-                let first = &mut first_note[dest as usize];
+                let first = &mut ports[track.port as usize][dest as usize];
                 if first.is_none_or(|(tick, _)| flat.abs_tick < tick) {
                     *first = Some((flat.abs_tick, source));
                 }
@@ -324,23 +323,31 @@ fn apply_gm_map(
             true
         });
     }
-    if first_note.iter().all(Option::is_none) {
-        return None;
-    }
-    let mut data = midi_track_name("GM setup");
-    for (dest, first) in first_note.into_iter().enumerate() {
-        let Some((_, src)) = first else { continue };
-        let ch = dest as u8;
-        // GM percussion uses the note number to choose the sound. A source
-        // drum machine's program number is not a melodic GM patch.
-        if ch != 9 {
-            data.extend_from_slice(&[0, 0xC0 | ch, config.programs[src].min(127)]);
+    ports.into_iter().enumerate().filter_map(|(port, first_note)| {
+        if first_note.iter().all(Option::is_none) {
+            return None;
         }
-        data.extend_from_slice(&[0, 0xB0 | ch, 7, config.volumes[src].min(127)]);
-        data.extend_from_slice(&[0, 0xB0 | ch, 10, config.pans[src].min(127)]);
-    }
-    data.extend_from_slice(&[0, 0xFF, 0x2F, 0]);
-    Some(wrap_track_chunk(&data))
+        let name = if port == 0 {
+            "GM setup".to_string()
+        } else {
+            format!("GM setup {}", (b'A' + port as u8) as char)
+        };
+        let mut data = midi_track_name(&name);
+        output_port(&mut data, port as u8);
+        for (dest, first) in first_note.into_iter().enumerate() {
+            let Some((_, src)) = first else { continue };
+            let ch = dest as u8;
+            // GM percussion uses the note number to choose the sound. A source
+            // drum machine's program number is not a melodic GM patch.
+            if ch != 9 {
+                data.extend_from_slice(&[0, 0xC0 | ch, config.programs[src].min(127)]);
+            }
+            data.extend_from_slice(&[0, 0xB0 | ch, 7, config.volumes[src].min(127)]);
+            data.extend_from_slice(&[0, 0xB0 | ch, 10, config.pans[src].min(127)]);
+        }
+        data.extend_from_slice(&[0, 0xFF, 0x2F, 0]);
+        Some(wrap_track_chunk(&data))
+    }).collect()
 }
 
 /// Export one track as it plays in its pattern (track parameters, loop and
@@ -353,91 +360,130 @@ pub fn export_track_to_midi(song: &SongData, pattern: usize, slot: u16, song_nam
     }
     let name = if played.name.trim().is_empty() { format!("Ch {}", (played.channel & 15) + 1) } else { played.name.clone() };
     let channel = played.channel & 0x0F;
+    let port = played.port;
     let events: Vec<FlatEvent> = flat_events(played, 0).collect();
+    if events.is_empty() {
+        return None;
+    }
     let chunks = vec![
         build_conductor_track(song, song_name, Some(pattern)),
-        build_midi_track(&events, channel, &name, Some(&song.channel_config)),
+        build_midi_track(&events, channel, port, &name, Some(&song.channel_config)),
     ];
     Some(build_smf_file(song.ticks_per_beat * song.file_tick_scale.max(1) as u16, &chunks))
 }
 
-/// A flattened track with events at absolute tick positions.
+/// Keep simultaneous events in playback order for a device-oriented SMF.
+/// Include the original channels, patches and full setup packets. Omit
+/// synthetic initialization, click, handshake waits and mixer commands.
+/// A pattern plays once. An open arrangement ends at its last finite row.
+pub fn export_ports_to_midi(song: &SongData, name: &str, pattern: Option<usize>) -> Option<Vec<u8>> {
+    if let Some(index) = pattern {
+        if index == 0 || index >= song.patterns.len() {
+            return None;
+        }
+    }
+    let mut ports: [Vec<FlatEvent>; 6] = Default::default();
+    visit_tracks(song, pattern, |played, base| {
+        ports[played.port as usize].extend(flat_events(played, base));
+    });
+    let mut chunks = vec![build_conductor_track(song, name, pattern)];
+    for (port, mut lane) in ports.into_iter().enumerate() {
+        if lane.is_empty() {
+            continue;
+        }
+        // The chain that reaches a stop marker releases keys first.
+        lane.sort_by_key(|e| {
+            let last = pattern.is_none() && song.stop_file_tick == Some(e.abs_tick)
+                && e.chain >= 0 && song.stop_mask & (1 << e.chain) == 0;
+            (e.abs_tick, last)
+        });
+        let label = format!("Port {}", (b'A' + port as u8) as char);
+        chunks.push(build_midi_track(&lane, 0, port as u8, &label, None));
+    }
+    (chunks.len() > 1).then(|| {
+        build_smf_file(song.ticks_per_beat * song.file_tick_scale.max(1) as u16, &chunks)
+    })
+}
+
 struct FlatTrack {
-    /// Notator track name (e.g., "kick", "snare")
     name: String,
-    /// MIDI channel
+    port: u8,
     channel: u8,
-    /// Events sorted by absolute tick
     events: Vec<FlatEvent>,
 }
 
-/// Flatten the arrangement into per-Notator-track event lists with absolute ticks.
-///
-/// Groups by (track_index, track_name) to preserve the original Notator
-/// track structure, rather than merging by MIDI channel.
-fn flatten_arrangement(song: &SongData) -> Vec<FlatTrack> {
-    // Track key: (track_index_within_pattern, track_name)
-    // We need stable ordering, so use a Vec of (key, events)
-    // (slot, name, channel, events), in order of first appearance
-    let mut track_map: Vec<(u16, String, u8, Vec<FlatEvent>)> = Vec::new();
-
+/// Follow row, bank and slot order. Preserve ties at row boundaries.
+fn visit_tracks(
+    song: &SongData,
+    pattern: Option<usize>,
+    mut visit: impl FnMut(crate::play::PlayTrack, u32),
+) {
+    if let Some(index) = pattern {
+        for played in crate::play::pattern_tracks(song, index) {
+            visit(played, 0);
+        }
+        return;
+    }
     for (i, entry) in song.arrangement.iter().enumerate() {
         for played in crate::play::row_tracks(song, i) {
-            let pos = track_map.iter().position(|(slot, _, _, _)| *slot == played.slot);
-            let events_vec = match pos {
-                Some(i) => &mut track_map[i].3,
-                None => {
-                    track_map.push((played.slot, played.name.clone(), played.channel & 0x0F, Vec::new()));
-                    &mut track_map.last_mut().unwrap().3
-                }
+            visit(played, entry.file_tick_position);
+        }
+    }
+}
+
+/// Group the studio export by source slot in order of first appearance.
+fn flatten_arrangement(song: &SongData) -> Vec<FlatTrack> {
+    let mut tracks = Vec::new();
+    let mut slots = std::collections::HashMap::new();
+    let pattern = song.arrangement.is_empty().then_some(song.active_pattern_index);
+    visit_tracks(song, pattern, |played, base| {
+        let index = *slots.entry(played.slot).or_insert_with(|| {
+            let channel = played.channel & 15;
+            let name = if played.name.trim().is_empty() {
+                format!("Ch {}", channel + 1)
+            } else {
+                played.name.clone()
             };
-            events_vec.extend(flat_events(played, entry.file_tick_position));
-        }
+            tracks.push(FlatTrack { name, channel, port: played.port, events: Vec::new() });
+            tracks.len() - 1
+        });
+        tracks[index].events.extend(flat_events(played, base));
+    });
+    tracks.retain(|track| !track.events.is_empty());
+    for track in &mut tracks {
+        track.events.sort_by_key(|e| e.abs_tick);
     }
-    // A song without an arrangement: the active pattern on its own.
-    if song.arrangement.is_empty() {
-        for played in crate::play::pattern_tracks(song, song.active_pattern_index) {
-            track_map.push((
-                played.slot,
-                played.name.clone(),
-                played.channel & 0x0F,
-                flat_events(played, 0).collect(),
-            ));
-        }
-    }
-
-    // Sort each track's events by absolute tick
-    let mut result = Vec::new();
-    for (_, name, channel, mut events) in track_map {
-        events.sort_by_key(|e| e.abs_tick);
-        if !events.is_empty() {
-            result.push(FlatTrack {
-                name: if name.trim().is_empty() {
-                    format!("Ch {}", channel + 1)
-                } else {
-                    name
-                },
-                channel,
-                events,
-            });
-        }
-    }
-
-    result
+    tracks
 }
 
 struct FlatEvent {
     abs_tick: u32,
+    chain: i8,
     channel: u8,
     event: TrackEvent,
 }
 
 fn flat_events(played: crate::play::PlayTrack, base: u32) -> impl Iterator<Item = FlatEvent> {
-    played.events.into_iter().enumerate().map(move |(i, event)| FlatEvent {
-        abs_tick: base + played.file_ticks.get(i).copied().unwrap_or_else(|| event.tick()),
-        channel: played.event_channels.get(i).copied().unwrap_or(played.channel) & 0x0F,
-        event,
+    played.events.into_iter().enumerate().filter_map(move |(i, event)| {
+        let abs_tick = base + played.file_ticks.get(i).copied().unwrap_or_else(|| event.tick());
+        let (channel, event) = match event {
+            TrackEvent::Hardware(HardwareEvent { tick, message: HardwareMessage::Rmg { bytes } }) => {
+                TrackEvent::from_template(tick, &bytes)?
+            }
+            // The mixer uses pitch-wheel bytes for proprietary fader
+            // commands. Replaying those on a synthesizer bends notes.
+            TrackEvent::Hardware(_) => return None,
+            event => (played.event_channels.get(i).copied().unwrap_or(played.channel) & 15, event),
+        };
+        Some(FlatEvent { abs_tick, channel, event, chain: played.chain })
     })
+}
+
+/// Port A is the SMF default. Keep existing single-port files compatible.
+fn output_port(data: &mut Vec<u8>, port: u8) {
+    if port != 0 {
+        data.extend_from_slice(&[0, 0xff, 0x21, 1, port]);
+    }
 }
 
 /// Build the conductor track (Track 0) with tempo map and time signature.
@@ -511,10 +557,12 @@ fn midi_track_name(track_name: &str) -> Vec<u8> {
 fn build_midi_track(
     events: &[FlatEvent],
     channel: u8,
+    port: u8,
     track_name: &str,
     defaults: Option<&ChannelConfig>,
 ) -> Vec<u8> {
     let mut data = midi_track_name(track_name);
+    output_port(&mut data, port);
     if let Some(config) = defaults {
         let idx = channel as usize;
         if let Some(&program) = config.programs.get(idx).filter(|&&p| p > 0) {
@@ -531,11 +579,6 @@ fn build_midi_track(
     // Events with delta times
     let mut last_tick: u32 = 0;
     for flat in events {
-        // Handshakes and proprietary mixer commands have no SMF event
-        // counterpart. Do not turn fader moves into audible pitch bends.
-        if matches!(flat.event, TrackEvent::Hardware(_)) {
-            continue;
-        }
         let ch = flat.channel;
         let delta = flat.abs_tick.saturating_sub(last_tick);
         last_tick = flat.abs_tick;

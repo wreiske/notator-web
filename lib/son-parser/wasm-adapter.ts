@@ -243,6 +243,8 @@ export interface SonDocument extends PlaySource {
     channels?: ChannelConfig,
     programOverrides?: number[],
   ): Uint8Array;
+  /** Original MIDI per port. Zero selects the arrangement, 1–99 a pattern. */
+  exportPortsMidi(name: string, pattern: number): Uint8Array;
   /** One track as it plays in its pattern; empty when it plays nothing. */
   exportTrackMidi(pattern: number, track: number, name: string): Uint8Array;
   /** Returns the track's index in the target pattern, or -1 if it is full. */
@@ -792,6 +794,7 @@ function wrapDoc(doc: InstanceType<WasmModule["SonDocument"]>, mod: WasmModule):
       const empty = new Uint8Array();
       return doc.exportMidi(name, empty, empty, empty);
     },
+    exportPortsMidi: (name, pattern) => doc.exportPortsMidi(name, pattern),
     exportTrackMidi: (pattern, track, name) =>
       doc.exportTrackMidi(pattern, track, name),
     renameTrack: (pattern, track, name) =>

@@ -351,6 +351,7 @@ export function ticksToPosition(
 /** One track's part in an arrangement row or a pattern, ready to send. */
 export interface PlayTrack {
   slot: number;
+  port?: number;
   channel: number;
   name: string;
   /** Pattern number the track belongs to */

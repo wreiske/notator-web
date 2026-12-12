@@ -122,17 +122,7 @@ fn view_events_with_channels(img: &SonImage, t: &TrackBlock, part: Part) -> Vec<
             immediate: matches!(ev.status(), 3 | 7) || (ev.status() == 9 && ev.data2() != 0),
         };
         let e = match ev.status() {
-            8 => TrackEvent::NoteOff(NoteOffEvent { tick, note: ev.data1(), velocity: ev.data2(), via_note_on: false }),
-            9 if ev.data2() == 0 => TrackEvent::NoteOff(NoteOffEvent { tick, note: ev.data1(), velocity: 0, via_note_on: true }),
-            9 => TrackEvent::NoteOn(NoteOnEvent { tick, note: ev.data1(), velocity: ev.data2() }),
-            0xA => TrackEvent::Aftertouch(AftertouchEvent { tick, note: ev.data1(), pressure: ev.data2() }),
-            0xB => TrackEvent::ControlChange(ControlChangeEvent { tick, controller: ev.data1(), value: ev.data2() }),
-            0xC => TrackEvent::ProgramChange(ProgramChangeEvent { tick, program: ev.data1() }),
-            0xD => TrackEvent::ChannelPressure(ChannelPressureEvent { tick, pressure: ev.data1() }),
-            0xE => TrackEvent::PitchWheel(PitchWheelEvent {
-                tick,
-                value: (((ev.data2() as i16) << 7) | ev.data1() as i16) - 8192,
-            }),
+            kind @ 8..=14 => TrackEvent::channel_message(tick, kind, ev.data1(), ev.data2()),
             0xF => {
                 let Some((packet, n)) = crate::sysex::transmission(&t.events[index..], tick) else { continue };
                 consumed = index + n;

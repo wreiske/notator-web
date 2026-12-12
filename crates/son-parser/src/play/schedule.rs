@@ -273,6 +273,7 @@ impl Bank<'_> {
             }
             let mut played = PlayTrack {
                 slot: track.slot,
+                port: track.params.port.min(5),
                 channel: track.channel,
                 name: track.name.clone(),
                 pattern: self.pattern.index as u8,

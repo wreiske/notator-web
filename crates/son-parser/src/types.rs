@@ -345,6 +345,42 @@ pub enum TrackEvent {
 }
 
 impl TrackEvent {
+    pub(crate) fn channel_message(tick: u32, kind: u8, a: u8, b: u8) -> Self {
+        match kind {
+            8 => TrackEvent::NoteOff(NoteOffEvent { tick, note: a, velocity: b, via_note_on: false }),
+            9 if b == 0 => TrackEvent::NoteOff(NoteOffEvent { tick, note: a, velocity: 0, via_note_on: true }),
+            9 => TrackEvent::NoteOn(NoteOnEvent { tick, note: a, velocity: b }),
+            0xA => TrackEvent::Aftertouch(AftertouchEvent { tick, note: a, pressure: b }),
+            0xB => TrackEvent::ControlChange(ControlChangeEvent { tick, controller: a, value: b }),
+            0xC => TrackEvent::ProgramChange(ProgramChangeEvent { tick, program: a }),
+            0xD => TrackEvent::ChannelPressure(ChannelPressureEvent { tick, pressure: a }),
+            0xE => TrackEvent::PitchWheel(PitchWheelEvent {
+                tick,
+                value: (((b as i16) << 7) | a as i16) - 8192,
+            }),
+            _ => unreachable!("expected a MIDI channel message"),
+        }
+    }
+
+    /// RMG encodes the channel in the evaluated status, independent of
+    /// the host track. Validate the complete frame before exporting it.
+    pub(crate) fn from_template(tick: u32, bytes: &[u8]) -> Option<(u8, Self)> {
+        let (&status, data) = bytes.split_first()?;
+        if status == 0xf0 {
+            let payload = data.strip_suffix(&[0xf7])?;
+            if payload.is_empty() || payload.iter().any(|&x| x > 127) {
+                return None;
+            }
+            return Some((0, Self::SysEx(SysExEvent { tick, data: bytes.to_vec(), waits: vec![] })));
+        }
+        let kind = status >> 4;
+        let size = if matches!(kind, 12 | 13) { 1 } else { 2 };
+        if !(8..=14).contains(&kind) || data.len() != size || data.iter().any(|&x| x > 127) {
+            return None;
+        }
+        Some((status & 15, Self::channel_message(tick, kind, data[0], data.get(1).copied().unwrap_or(0))))
+    }
+
     pub fn tick(&self) -> u32 {
         match self {
             TrackEvent::NoteOn(e) => e.tick,

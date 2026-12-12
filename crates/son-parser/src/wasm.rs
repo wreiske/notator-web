@@ -354,6 +354,14 @@ impl SonDocument {
             .map_err(err)
     }
 
+    /// One ordered Standard MIDI File track per device port. Pattern zero
+    /// selects the arrangement. An empty song has no exportable data.
+    #[wasm_bindgen(js_name = exportPortsMidi)]
+    pub fn export_ports_midi(&mut self, name: &str, pattern: u16) -> Vec<u8> {
+        midi_export::export_ports_to_midi(self.song(), name, (pattern != 0).then_some(pattern as usize))
+            .unwrap_or_default()
+    }
+
     /// Standard MIDI File of one track as it plays in its pattern. Empty
     /// when the track plays nothing.
     #[wasm_bindgen(js_name = exportTrackMidi)]

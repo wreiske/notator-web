@@ -1300,6 +1300,20 @@ function PlayerContent() {
     downloadMidi(midiData, filename);
   }, [song, songName, channelMap]);
 
+  const handleExportPortsMidi = useCallback(() => {
+    const doc = docRef.current;
+    if (!song || !doc) return;
+    const pattern = arrangeMode && song.arrangement.length ? 0 : activePatternRef.current;
+    const base = (songName || "export").replace(/\s+/g, "_");
+    const bytes = doc.exportPortsMidi(songName || "", pattern);
+    if (!bytes.length) {
+      showNotice("No playable MIDI messages in this selection.");
+      return;
+    }
+    downloadMidi(bytes, `${base}${pattern ? `_P${pattern}` : ""}_ports.mid`);
+    showNotice("Exported original channels and SysEx, one track per port. Device handshakes and mixer commands stay in the .SON.");
+  }, [arrangeMode, song, songName, showNotice]);
+
   const handleExportPatternMidi321 = useCallback(() => {
     const doc = docRef.current;
     if (!doc) return;
@@ -2931,6 +2945,7 @@ function PlayerContent() {
         onUpgradeSon={handleUpgradeSon}
         onImportMidi={() => triggerAuxImport("mid", ".mid,.MID,.midi")}
         onExportMidi={handleExportMidi}
+        onExportPortsMidi={handleExportPortsMidi}
         onExportPatternMidi321={handleExportPatternMidi321}
         onLoadArr={() => triggerAuxImport("arr", ".arr,.ARR")}
         onSaveArr={() => {

@@ -104,6 +104,7 @@ interface TransportBarProps {
   onUpgradeSon?: () => void;
   onImportMidi?: () => void;
   onExportMidi?: () => void;
+  onExportPortsMidi?: () => void;
   onExportPatternMidi321?: () => void;
   onLoadArr?: () => void;
   onSaveArr?: () => void;
@@ -244,6 +245,7 @@ export function TransportBar({
   onUpgradeSon,
   onImportMidi,
   onExportMidi,
+  onExportPortsMidi,
   onExportPatternMidi321,
   onLoadArr,
   onSaveArr,
@@ -386,6 +388,12 @@ export function TransportBar({
             onClick: onExportMidi,
             disabled: !hasSong || !onExportMidi,
             suffix: "⌘E",
+          },
+          {
+            label: "Export Original MIDI by Port…",
+            onClick: onExportPortsMidi,
+            disabled: !hasSong || !onExportPortsMidi,
+            suffix: arrangeMode ? "Arrange" : "Pattern",
           },
           {
             label: "Export Pattern 3.21 MIDI…",
@@ -825,6 +833,7 @@ export function TransportBar({
       onUpgradeSon,
       onImportMidi,
       onExportMidi,
+      onExportPortsMidi,
       onExportPatternMidi321,
       onLoadArr,
       onSaveArr,

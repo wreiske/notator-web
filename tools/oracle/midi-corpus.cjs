@@ -172,7 +172,7 @@ if (require.main === module)
     console.error(e.message);
     process.exitCode = 1;
   });
-module.exports = { playback, openSonDocument };
+module.exports = { playback, openSonDocument, sequence };
 async function playback(doc, song, start, end, trace, configure) {
   let time = 0,
     late = 0,

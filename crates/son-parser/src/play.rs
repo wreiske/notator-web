@@ -20,6 +20,8 @@ use crate::view::shift_key;
 pub struct PlayTrack {
     /// Slot of the track in the file.
     pub slot: u16,
+    /// Output port A..F, including when the notes come from a ghost.
+    pub port: u8,
     /// MIDI channel, 0-15.
     pub channel: u8,
     pub name: String,
