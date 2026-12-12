@@ -90,6 +90,7 @@ function defaultChannel() {
     motion: undefined as Response | undefined,
     sustain: false,
     sostenuto: false,
+    sostenutoSince: -Infinity,
     soft: false,
     mono: undefined as boolean | undefined,
   };
@@ -576,6 +577,7 @@ export class SynthFallback {
       case 66: // Sostenuto captures only keys already down at the edge.
         if (state.sostenuto === (val >= 64)) break;
         state.sostenuto = val >= 64;
+        if (state.sostenuto) state.sostenutoSince = t;
         for (const voice of this.voices[ch]) {
           voice.sostenuto = state.sostenuto && (voice.pressed ?? voice.start) <= t &&
             voice.end > t && voice.state === "held";
@@ -950,6 +952,19 @@ export class SynthFallback {
     voice.drum = drum;
     voice.tuning = tuning;
     if (tuning || bend) voice.source.detune?.setValueAtTime(tuning + bend, t);
+    // A live or restored strike can arrive inside an already scheduled
+    // bend. Ordinary playback appends in order and never scans the queue.
+    const states = this.channels[ch];
+    if (states[states.length - 1].when > pressed) {
+      let previous = bend;
+      for (const next of states) {
+        if (next.when <= pressed || next.when >= voice.end) continue;
+        const cents = pitchOffset(next, layer);
+        if (cents !== previous)
+          voice.source.detune?.setValueAtTime(tuning + cents, Math.max(t, next.when));
+        previous = cents;
+      }
+    }
 
     // Preserve repeated key presses independently. An old note-off must never
     // cut off a newer strike, including under the sustain pedal.
@@ -1023,11 +1038,7 @@ export class SynthFallback {
         voice.state !== "held"
       )
         continue;
-      if (voice.sostenuto || (voice.layer?.receiveHold !== false && this.channelAt(ch, t).sustain)) {
-        voice.state = "sustained";
-      } else {
-        this.releaseVoice(voice, t);
-      }
+      this.liftVoice(ch, voice, t);
       if (strike === undefined) break;
     }
     if (strike !== undefined) this.liftSoloKey(ch, strike, t);
@@ -1051,6 +1062,33 @@ export class SynthFallback {
     for (const voices of this.voices) {
       for (const voice of voices) {
         if (voice.slot === slot) this.releaseVoice(voice, now, true);
+      }
+    }
+  }
+
+  /** The pedal-up callback may already have run for a future audio
+   * deadline before this note was inserted. Follow those transitions
+   * once, then leave any remaining hold to incoming controller events. */
+  private liftVoice(ch: number, voice: Voice, when: number): void {
+    const state = this.channelAt(ch, when);
+    const down = voice.pressed ?? voice.start;
+    voice.sostenuto = state.sostenuto && (state.sostenutoSince > down ||
+      (state.sostenutoSince === down && !!voice.sostenuto));
+    const damper = voice.layer?.receiveHold !== false;
+    if (!voice.sostenuto && !(damper && state.sustain)) {
+      this.releaseVoice(voice, when);
+      return;
+    }
+    voice.state = "sustained";
+    const states = this.channels[ch];
+    if (states[states.length - 1].when <= when) return;
+    for (const next of states) {
+      if (next.when <= when) continue;
+      // A later press cannot recapture a key that is already up.
+      voice.sostenuto &&= next.sostenuto;
+      if (!voice.sostenuto && !(damper && next.sustain)) {
+        this.releaseVoice(voice, next.when);
+        return;
       }
     }
   }

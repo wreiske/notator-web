@@ -93,6 +93,7 @@ export interface PlaybackCallbacks {
   onClockStateChange?: (state: ClockState) => void;
 }
 
+export type PlaybackBuffer = "auto" | "live";
 /** Manual stop is useful when using Notator as the clock master. */
 export type EndingMode = "auto" | "untilStop" | "finite";
 const WINDOW_TICKS = 1536;
@@ -177,6 +178,13 @@ interface ScheduledTrack {
   /** Active notes keyed by `(channel << 7) | note` -> refcount */
   active: Map<number, number>;
 }
+
+/** Per-song audio-clock actions that can still be recalled on unmute.
+ * No device commands, MIDI clock, clicks or track-wide controller resets. */
+type PendingNote = { track: ScheduledTrack; when: number } & (
+  | { kind: "note"; row: number; channel: number; event: TrackEvent }
+  | { kind: "end"; cycle: boolean }
+);
 
 /** One uninterrupted part of a row, pattern or tempo change, on the audio clock. */
 interface Span {
@@ -332,6 +340,7 @@ export class PlaybackEngine {
     index: number;
     event: TrackEvent;
   }[] = [];
+  private localNotes: PendingNote[] = [];
   private performanceOffsetMs = 0;
   // Web MIDI can clear a port, but cannot retract one track's queued note.
   private pendingAttacks: {
@@ -399,8 +408,43 @@ export class PlaybackEngine {
   private callbacks: PlaybackCallbacks = {};
 
   // Scheduling constants
-  private readonly SCHEDULE_AHEAD_SECS = 0.15;
+  // Callers that do not own a page keep the original live queue.
+  private buffer: PlaybackBuffer = "live";
+  private background = false;
+  private liveUntil = 0;
   private readonly LOOKAHEAD_MS = 20;
+
+  setPlaybackBuffer(mode: PlaybackBuffer): void {
+    if (mode === this.buffer) return;
+    this.buffer = mode;
+    if (mode === "auto") this.fillBuffer();
+  }
+
+  /** Queue audio immediately, before a hidden page's next timer can be
+   * delayed. On return let the existing queue drain without restarting. */
+  setBackgroundPlayback(hidden: boolean): void {
+    if (this.background === hidden) return;
+    this.background = hidden;
+    if (hidden && this.buffer === "auto") this.fillBuffer();
+  }
+
+  private fillBuffer(): void {
+    if (this.state !== "playing" || !this.spans.length || this.external ||
+        this.schedulerTimer === null) return;
+    clearTimeout(this.schedulerTimer);
+    this.scheduleLoop();
+  }
+
+  private aheadSeconds(now: number): number {
+    // Longer queues make a live tempo gesture slow to respond and can
+    // commit changes to a hardware port before an incoming reply arrives.
+    if (this.buffer === "live" || this.external || this.syncMode !== "internal" ||
+        this.recordingNow || this.getRecordArmed() || this.punchActive ||
+        this.countIn || this.touch || this.tapAnchor) return 0.15;
+    for (let p = 0; p < 6; p++) if (this.resolveOutput(p)) return 0.15;
+    if (this.background) return 1.2;
+    return now < this.liveUntil ? 0.15 : 0.38;
+  }
 
   /** Get the synth for note preview */
   getSynth(): SynthFallback {
@@ -1129,6 +1173,7 @@ export class PlaybackEngine {
   /** Set playback tempo (live-safe during playback — zero jump!) */
   setTempo(bpm: number): void {
     if (!Number.isFinite(bpm)) return;
+    if (this.state === "playing" && bpm !== this.tempo) this.liveUntil = this.now() + 2;
     this.tempo = Math.max(25, Math.min(250, bpm));
   }
 
@@ -1783,6 +1828,7 @@ export class PlaybackEngine {
   toggleMute(slot: number): void {
     if (this.mutedTracks.has(slot)) {
       this.mutedTracks.delete(slot);
+      this.restoreUpcoming(new Set([slot]));
     } else {
       this.mutedTracks.add(slot);
       // Immediately silence any sounding notes on the newly muted track
@@ -1797,13 +1843,31 @@ export class PlaybackEngine {
 
   /** Toggle solo for the track in file slot `slot` */
   toggleSolo(slot: number): void {
+    const silent = new Set<number>();
+    for (const p of this.localNotes) {
+      if (!this.isTrackAudible(p.track.slot)) silent.add(p.track.slot);
+    }
     if (this.soloedTracks.has(slot)) {
       this.soloedTracks.delete(slot);
     } else {
       this.soloedTracks.add(slot);
     }
-    // Silence tracks that are no longer audible
     this.silenceMutedTracks();
+    this.restoreUpcoming(silent);
+  }
+
+  private restoreUpcoming(slots: Set<number>): void {
+    if (!slots.size || this.state !== "playing" || this.recordingNow) return;
+    const now = this.now();
+    for (const p of this.localNotes) {
+      const { track, when } = p;
+      if (when <= now || !slots.has(track.slot) || !this.isTrackAudible(track.slot) ||
+          this.resolveOutput(track.port)) continue;
+      if (p.kind === "end") this.releaseTrack(track, when, p.cycle);
+      else this.emitScheduled(track, p.event, p.channel, p.row, when, now);
+    }
+    // The other slots are already in the activity queue at their true times.
+    this.activity.sort((a,b) => a.time - b.time);
   }
 
   private silenceMutedTracks(replacing?: number): void {
@@ -2496,13 +2560,18 @@ export class PlaybackEngine {
     }
     if (from > 0 || tracks.some(t => t.layer)) this.resetTrackStateFromTick(from, tracks);
     for (const old of span.tracks) {
-      if (!old.active.size) continue;
+      // A currently muted part can become audible within this span.
+      // Carry the key counts across its boundary even when still empty.
       const carry =
         (transition === "row" || transition === "window") &&
         tracks.find(t => t.key === old.key &&
           (transition === "window" || t.offset === old.offset + end));
       if (carry) carry.active = old.active;
-      else this.releaseTrack(old, time, !!timing);
+      else {
+        if (!old.layer && !this.resolveOutput(old.port))
+          this.localNotes.push({ kind: "end", track: old, when: time, cycle: !!timing });
+        if (old.active.size) this.releaseTrack(old, time, !!timing);
+      }
     }
     if (transition === "cycle") {
       this.applyLocateChase(timing?.rewind ?? this.leftLocator, time, rows[row]?.patternIndex);
@@ -2617,7 +2686,10 @@ export class PlaybackEngine {
       this.pendingAttacks = this.pendingAttacks.filter(
         (p) => p.timestamp > nowMs,
       );
-    const horizon = now + this.SCHEDULE_AHEAD_SECS;
+    let due = 0;
+    while (due < this.localNotes.length && this.localNotes[due].when <= now) due++;
+    if (due) this.localNotes.splice(0, due);
+    const horizon = now + this.aheadSeconds(now);
     this.scheduleCountIn(this.spans[0], now, horizon);
     const scheduled = this.spans[this.spans.length - 1];
     // Preserve sounding notes through shorter hiccups. A half-second
@@ -2791,7 +2863,6 @@ export class PlaybackEngine {
       this.song?.arrangement[span.row]?.patternIndex ?? this.currentPatternIndex,
     ) : undefined;
     for (const track of span.tracks) {
-      const audible = this.isTrackAudible(track.slot);
       const replace = !track.layer && track.slot === this.take?.slot &&
         (this.take.mode === "fresh" || this.take.mode === "punch");
       const inRange = !track.layer && (track.slot === autoSlot || (replace && this.take?.auto));
@@ -2800,7 +2871,7 @@ export class PlaybackEngine {
         const event = track.events[idx];
         if (event.tick > until) break;
         track.nextEventIndex++;
-        if (!audible || (!terminal && event.tick >= end && (cut || event.type !== "note_off")))
+        if (!terminal && event.tick >= end && (cut || event.type !== "note_off"))
           continue;
         if (inRange) {
           const pos = event.tick + span.base;
@@ -2824,40 +2895,56 @@ export class PlaybackEngine {
       // A long tab suspension must not replay a burst of stale attacks.
       if (event.type === "note_on" && event.velocity > 0 && when < now - 0.05)
         continue;
-      if (event.type === "note_on" || event.type === "note_off") {
-        const key = (channel << 7) | (event.note & 0x7f);
-        const count = track.active.get(key) ?? 0;
-        // External MIDI follows the ST's one held bit per key. The
-        // internal synth can stack independent voices and releases one
-        // voice at a time, so keep its reference count through row changes.
-        if (event.type === "note_on" && event.velocity > 0)
-          track.active.set(key, this.resolveOutput(track.port) ? 1 : count + 1);
-        else if (count <= 1) track.active.delete(key);
-        else track.active.set(key, count - 1);
+      if (when > now && !track.layer && !this.resolveOutput(track.port) &&
+          (event.type === "note_on" || event.type === "note_off")) {
+        this.localNotes.push({ kind: "note", when, track, row: span.row, event, channel });
       }
-      this.dispatchEvent(
-        channel,
-        event,
-        Math.max(now, when),
-        track.port,
-        track.slot,
-      );
-      if (
-        track.uiIndex >= 0 &&
-        event.type === "note_on" &&
-        event.velocity > 0
-      ) {
-        this.activity.push({
-          time: when,
-          row: span.row,
-          slot: track.slot,
-          index: track.uiIndex,
-          event,
-        });
-      }
+      if (this.isTrackAudible(track.slot))
+        this.emitScheduled(track, event, channel, span.row, when, now);
     }
     clocksThrough(lastPulse);
     this.touch?.flush();
+  }
+
+  private emitScheduled(
+    track: ScheduledTrack,
+    event: TrackEvent,
+    channel: number,
+    row: number,
+    when: number,
+    now: number,
+  ): void {
+    if (event.type === "note_on" || event.type === "note_off") {
+      const key = (channel << 7) | (event.note & 0x7f);
+      const count = track.active.get(key) ?? 0;
+      // External MIDI follows the ST's one held bit per key. The
+      // internal synth can stack independent voices and releases one
+      // voice at a time, so keep its reference count through row changes.
+      if (event.type === "note_on" && event.velocity > 0)
+        track.active.set(key, this.resolveOutput(track.port) ? 1 : count + 1);
+      else if (count <= 1) track.active.delete(key);
+      else track.active.set(key, count - 1);
+    }
+    this.dispatchEvent(
+      channel,
+      event,
+      Math.max(now, when),
+      track.port,
+      track.slot,
+    );
+    if (
+      track.uiIndex >= 0 &&
+      event.type === "note_on" &&
+      event.velocity > 0
+    ) {
+      this.activity.push({
+        time: when,
+        row,
+        slot: track.slot,
+        index: track.uiIndex,
+        event,
+      });
+    }
   }
 
   private signatureAt(absTick: number): SignatureChange | undefined {
@@ -3099,6 +3186,7 @@ export class PlaybackEngine {
   private silenceAll(): void {
     this.devices.reset();
     this.pendingAttacks = [];
+    this.localNotes = [];
     this.synth.panic();
     const paniced = new Set<string>();
     if (this.midiOutput) {
@@ -3124,6 +3212,7 @@ export class PlaybackEngine {
   }
 
   private stopScheduler(): void {
+    this.liveUntil = 0;
     this.tapAnchor = undefined;
     this.cancelCountIn();
     if (this.clockSwitches.length) {
@@ -3132,6 +3221,7 @@ export class PlaybackEngine {
     }
     this.spans = [];
     this.activity = [];
+    this.localNotes = [];
     if (this.schedulerTimer) {
       clearTimeout(this.schedulerTimer);
       this.schedulerTimer = null;

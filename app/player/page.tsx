@@ -265,6 +265,7 @@ function PlayerContent() {
   }, [song?.tracks]);
   const [loopEnabled, setLoopEnabled] = useState(false);
   const [atariTiming, setAtariTiming] = useState(true);
+  const [autoBuffer, setAutoBuffer] = useState(true);
   const [classicCycle, setClassicCycle] = useState(false);
   const [endingMode, setEndingMode] = useState<EndingMode>("auto");
   const [showTimeline, setShowTimeline] = useState(true);
@@ -474,6 +475,9 @@ function PlayerContent() {
   useEffect(() => {
     const engine = new PlaybackEngine();
     engine.setAtariTiming(true);
+    const visibility = () => engine.setBackgroundPlayback(document.hidden);
+    visibility();
+    document.addEventListener("visibilitychange", visibility);
     engine.setCallbacks({
       onError: setError,
       onDeviceNotice: showNotice,
@@ -563,6 +567,7 @@ function PlayerContent() {
     return () => {
       engine.setCallbacks({});
       cloudRef.current?.dispose();
+      document.removeEventListener("visibilitychange", visibility);
       midiManager.off("panic", onPanic);
       engine.destroy();
       display.dispose();
@@ -571,6 +576,10 @@ function PlayerContent() {
       docRef.current = null;
     };
   }, [refreshFromDocument, showNotice, display]);
+
+  useEffect(() => {
+    engineRef.current?.setPlaybackBuffer(autoBuffer ? "auto" : "live");
+  }, [autoBuffer, refreshFromDocument, showNotice, display]);
 
   // Wire selected MIDI output, 6-port routing, MIDI Clock TX, and Locate Chase to engine
   useEffect(() => {
@@ -1143,6 +1152,12 @@ function PlayerContent() {
     },
     [captureEdit],
   );
+
+  const handleToggleBuffer = useCallback(() => {
+    setAutoBuffer(!autoBuffer);
+    showNotice(autoBuffer ? "Live buffer for faster tempo changes."
+      : "Automatic buffering protects synth playback during busy frames and tab changes.");
+  }, [autoBuffer, showNotice]);
 
   const handleToggleClockRate = useCallback(() => {
     engineRef.current?.setAtariTiming(!atariTiming);
@@ -2977,6 +2992,8 @@ function PlayerContent() {
         onCycleEnding={handleCycleEnding}
         classicCycle={classicCycle}
         atariTiming={atariTiming}
+        autoBuffer={autoBuffer}
+        onToggleBuffer={handleToggleBuffer}
         onToggleClockRate={countInBeatsRemaining ? undefined : handleToggleClockRate}
         onToggleCycleTiming={handleToggleCycleTiming}
         cycleEnabled={cycleEnabled}

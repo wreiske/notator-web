@@ -623,3 +623,37 @@ test("K1 Solo resumes the previous key with its own release, Poly 2 overlaps key
   synth.panic();
   assert.equal(synth.soloKeys.size,0);
 })
+
+test("restored and live notes see queued bends and cannot miss their damper release", async t => {
+  const { synth, sources } = fixture(t);
+  await synth.init();
+  await synth.preloadForSong([0]);
+  synth.controlChange(0, 64, 127, 1.025);
+  synth.pitchWheel(0, 4096, 1.12);
+  synth.pitchWheel(0, -4096, 1.16);
+  synth.controlChange(0, 64, 0, 1.21);
+  synth.noteOn(0, 64, 92, 1.05, 6);
+  synth.noteOff(0, 64, 1.09, 6);
+  assert.equal(sources[0].stopTime, 1.21 + 0.065);
+  assert.deepEqual(sources[0].detune.events, [["set",100,1.12], ["set",-100,1.16]]);
+  synth.noteOn(0, 61, 92, 1.125);
+  synth.noteOff(0, 61, 1.195);
+  assert.equal(sources[1].stopTime, 1.21 + 0.065);
+  assert.deepEqual(sources[1].detune.events, [["set",100,1.125], ["set",-100,1.16]]);
+});
+
+test("a queued sostenuto edge catches exactly those keys down before it, including a later damper handover", async t => {
+  const { synth, sources } = fixture(t);
+  await synth.init();
+  await synth.preloadForSong([0]);
+  synth.controlChange(0,66,127,1.08);
+  synth.controlChange(0,64,127,1.17);
+  synth.controlChange(0,66,0,1.2);
+  synth.controlChange(0,64,0,1.28);
+  synth.noteOn(0,60,100,1.02,2);
+  synth.noteOn(0,62,100,1.09,2);
+  synth.noteOff(0,60,1.12,2);
+  synth.noteOff(0,62,1.13,2);
+  assert.equal(sources[0].stopTime,1.28+0.065);
+  assert.equal(sources[1].stopTime,1.13+0.065);
+});
