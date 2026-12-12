@@ -490,7 +490,7 @@ function Editor({
             {operation === "apply"
               ? "Apply edits the music and leaves the stored set alone. "
               : storeOnly
-                ? "Store only leaves all tracks alone. "
+                ? "Assign sets 1–10 to an input in MIDI Options → Thru. "
                 : ""}
             Undo restores the full change together.
           </p>

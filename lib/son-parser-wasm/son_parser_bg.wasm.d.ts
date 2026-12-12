@@ -77,6 +77,7 @@ export const sondocument_insertEvent: (a: number, b: number, c: number, d: numbe
 export const sondocument_insertScoreNote: (a: number, b: number, c: number, d: any, e: number) => [number, number, number];
 export const sondocument_lengthTrack: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
 export const sondocument_linesToChannels: (a: number, b: number, c: number, d: number) => [number, number, number];
+export const sondocument_liveTransformNames: (a: number) => [number, number, number];
 export const sondocument_loadArr: (a: number, b: number, c: number, d: number) => [number, number, number];
 export const sondocument_loadPat: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number];
 export const sondocument_loadPrt: (a: number, b: number, c: number) => [number, number];

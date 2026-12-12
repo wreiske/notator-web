@@ -1570,7 +1570,9 @@ function PlayerContent() {
         // it off Key Remote and both Thru paths. Sync uses its own route.
         try {
           const routed = docRef.current?.thruProcessMidi(entry.pattern, entry.track, msg.port ?? 0, msg.data, 0);
-          if (routed?.recordable) entry.send(msg.data);
+          if (routed?.recordable) {
+            for (const bytes of routed.transformed ?? [msg.data]) entry.send(bytes);
+          }
         } catch {
           showNotice("Select a valid track for MIDI In.");
         }
@@ -1611,7 +1613,7 @@ function PlayerContent() {
       if (step && doc) {
         // The step panel owns notes even in the event editor and the
         // piano roll. Apply the input filter regardless of raw Thru.
-        if (msg.data.length >= 3 && ((status >> 4) === 8 || (status >> 4) === 9)) {
+        if (status >= 0x80 && status < 0xf0) {
           try {
             const input = doc.thruProcessMidi(step.pattern, step.track, msg.port ?? 0, msg.data, engine.getArrangeTranspose());
             if (!manager.midiThruEnabled && !editor) {
@@ -1619,7 +1621,11 @@ function PlayerContent() {
                 if (engine.liveMessage(out.bytes, out.port)) stepMonitor.observe(out.port, out.bytes);
               }
             }
-            if (input.recordable) step.send(status, msg.data[1], msg.data[2]);
+            if (input.recordable) {
+              for (const bytes of input.transformed ?? [msg.data]) {
+                if (bytes.length >= 3 && (bytes[0] >> 4) <= 9) step.send(bytes[0], bytes[1], bytes[2]);
+              }
+            }
           } catch {
             step.close();
             showNotice("Step Input stopped because its track is unavailable.");

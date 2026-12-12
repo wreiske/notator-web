@@ -147,6 +147,7 @@ pub struct SonDocument {
     rec_session: Option<record::RecordSession>,
     /// Live MIDI input filter / Thru processor (voice 0x43).
     thru_proc: Option<record::LiveThruProcessor>,
+    live_latch: [u8; 3],
     /// Step-Time Input state machine (Event/Matrix/Score `IN` mode).
     step_input: Option<record::StepInputState>,
     /// Tempo Interpreter / Tap Tempo runtime state (`N:0x10d4a`).
@@ -244,6 +245,7 @@ impl SonDocument {
             clipboard: None,
             rec_session: None,
             thru_proc: None,
+            live_latch: [0; 3],
             step_input: None,
             tap_state: None,
             mtc: timecode::Reader::default(),
@@ -262,6 +264,7 @@ impl SonDocument {
             clipboard: None,
             rec_session: None,
             thru_proc: None,
+            live_latch: [0; 3],
             step_input: None,
             tap_state: None,
             mtc: timecode::Reader::default(),
@@ -969,6 +972,16 @@ impl SonDocument {
     }
 
     // ── Loop 1: Undo & Multi-Track Transform ────────────────────────────
+
+    /// Input Handling is also available on an empty song.
+    #[wasm_bindgen(js_name = liveTransformNames)]
+    pub fn live_transform_names(&self) -> Result<JsValue, JsError> {
+        let names = (1..=10).map(|i| {
+            crate::functions::events::transform_set(&self.image, i)
+                .map(|m| crate::transform::set_name(&m)).unwrap_or_default()
+        }).collect::<Vec<_>>();
+        to_js(&names)
+    }
 
     /// Read the 11 sets without opening the original destructive mode selector.
     #[wasm_bindgen(js_name = transformBank)]
@@ -1834,7 +1847,9 @@ impl SonDocument {
         let (Some(sess), Some(thru)) = (&mut self.rec_session, &mut self.thru_proc) else {
             return Err(err("no active recording session"));
         };
+        thru.live_latch = self.live_latch;
         let res = sess.ingest_midi(&msg, thru);
+        self.live_latch = thru.live_latch;
         to_js(&res)
     }
 
@@ -1965,7 +1980,7 @@ impl SonDocument {
     /// for monitoring while stopped or playing.
     #[wasm_bindgen(js_name = thruProcessMidi)]
     pub fn thru_process_midi(
-        &self,
+        &mut self,
         pattern: u16,
         track: u16,
         input_port: u8,
@@ -1980,12 +1995,10 @@ impl SonDocument {
             tick: TICK_ORIGIN,
             bytes: bytes.to_vec(),
         };
-        let (ev, thru, control) = proc.process_incoming(&msg);
-        to_js(&record::ThruProcessResult {
-            recordable: ev.is_some(),
-            thru,
-            control,
-        })
+        proc.live_latch = self.live_latch;
+        let (_, result) = proc.process_group(&msg);
+        self.live_latch = proc.live_latch;
+        to_js(&result)
     }
 
     /// Pin a step session to a reviewed source without changing the document.

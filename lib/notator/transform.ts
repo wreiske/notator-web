@@ -99,6 +99,7 @@ export function openPreset(b: TransformBank, deleting: boolean) {
 export function factoryModel(): TransformSet {
   return {
     statusCond: true,
+    autoNoteOff: true,
     status: 0x90,
     channelCond: "all",
     channel: [0, 0],

@@ -48,11 +48,13 @@ export function keyRemote(
   const [status, key] = msg.data;
   const kind = status >> 4;
   const base = flags.remoteBasicNote ?? 36;
-  if (!flags.midiRemoteControl || msg.data.length !== 3) return false;
+  if (!flags.midiRemoteControl || kind < 8 || kind > 14 || msg.data.length < 2)
+    return false;
   const pedal = kind === 11 && key === (flags.dropControlCc ?? 65);
   const inRange =
     (kind === 8 || kind === 9) && key >= base && key < base + remoteKeys.length;
-  if (!pedal && !inRange) return false;
+  // A live Transform may turn e.g. a wheel or pressure message into a
+  // remote key. Only Rust knows the final event and the port's data latch.
   // Transport interception occurs before track filtering. Use a valid
   // slot even on an empty pattern or while switching the upper bank.
   const r: ThruProcessResult = doc.thruProcessMidi(
@@ -67,5 +69,9 @@ export function keyRemote(
   } else if (r.control === "dropControl" && r.controlValue) {
     run("Drop");
   }
-  return !r.recordable;
+  // A transformed copy can be a command alongside a recordable original.
+  // Raw hardware Thru remains independent for unrelated filtered messages.
+  return (
+    !r.recordable && (r.control !== null || pedal || inRange || !!r.transformed)
+  );
 }

@@ -7,6 +7,7 @@ import type {
   SongFlags,
 } from "@/lib/son-parser/types";
 import type { SonDocument } from "@/lib/son-parser/wasm-adapter";
+import { LiveTransformSlots } from "./LiveTransformSlots";
 import { KeyRemoteSettings } from "./KeyRemoteSettings";
 import { NativeDialog } from "@/components/ui/NativeDialog";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
@@ -34,6 +35,7 @@ export function MidiOptionsDialog({
   const [tab, setTab] = useState<MidiOptionsTab>(initialTab);
   const [status, setStatus] = useState<string | null>(null);
 
+  const [setNames, setSetNames] = useState<string[]>([]);
   const [inputHandling, setInputHandling] = useState<InputHandling | null>(null);
   const [flags, setFlags] = useState<SongFlags | null>(null);
   const [transposeMasks, setTransposeMasks] = useState<number[]>([0, 0, 0, 0, 0, 0]);
@@ -42,6 +44,7 @@ export function MidiOptionsDialog({
   const loadAll = () => {
     try {
       setInputHandling(doc.inputHandling());
+      setSetNames(doc.liveTransformNames());
     } catch {
       setInputHandling(null);
     }
@@ -235,6 +238,8 @@ export function MidiOptionsDialog({
                 </div>
               ))}
             </div>
+
+            <LiveTransformSlots value={inputHandling} names={setNames} onChange={setInputHandling} />
 
             <button
               type="button"

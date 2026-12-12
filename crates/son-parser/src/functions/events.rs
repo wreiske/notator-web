@@ -193,6 +193,9 @@ pub struct TransformSet {
     /// no note-off) against longs 0x0C/0x10. Inside = `lo <= l < hi`.
     /// Outside lets every note pass: the program compares with `lo` twice.
     pub length_cond: Cond,
+    /// Byte 1 bit 7 clear. N:11236 emits a zero-velocity release after
+    /// transforming a non-note into an attack in the live input path.
+    pub auto_note_off: bool,
     pub position: (i32, i32),
     pub length: (i32, i32),
     pub subposition: (i16, i16),
@@ -242,7 +245,7 @@ pub struct TransformSet {
     pub mul: i32,
     /// Byte 0x3A.
     pub mode: SetMode,
-    /// The set as stored; bytes not decoded above (byte 0 bit 1, byte 1 bits 6-7, byte 2
+    /// The set as stored; bytes not decoded above (byte 0 bit 1, byte 1 bit 6, byte 2
     /// bits 5-7, bytes 0x03, 0x20-0x21, 0x2B, 0x2E-0x2F, 0x34, 0x3B-0x4F) are
     /// written back from here.
     #[cfg_attr(feature = "wasm", serde(skip, default = "empty_set_bytes"))]
@@ -271,6 +274,7 @@ impl TransformSet {
             position_cond: Cond::from_bits(b[1]),
             subposition_cond: Cond::from_bits(b[1] >> 2),
             length_cond: Cond::from_bits(b[1] >> 4),
+            auto_note_off: b[1] & 0x80 == 0,
             position: (w32(b, 4), w32(b, 8)),
             length: (w32(b, 0xC), w32(b, 0x10)),
             subposition: (w16(b, 0x14), w16(b, 0x16)),
@@ -307,7 +311,8 @@ impl TransformSet {
             | self.channel_cond.bits() << 2
             | self.data1_cond.bits() << 4
             | self.data2_cond.bits() << 6;
-        b[1] = (b[1] & 0xC0)
+        b[1] = (b[1] & 0x40)
+            | ((!self.auto_note_off as u8) << 7)
             | self.position_cond.bits()
             | self.subposition_cond.bits() << 2
             | self.length_cond.bits() << 4;
@@ -584,7 +589,7 @@ pub fn transform_multi_with_rng<F: FnMut() -> u32>(
 
 /// Engine filter for status, channel, data 1 and data 2 (`N:0x11274`).
 /// All comparisons are unsigned bytes.
-fn engine_filter(s: &[u8; SET_LEN], status: u8, ch: u8, d1: u8, d2: u8) -> bool {
+pub(crate) fn engine_filter(s: &[u8; SET_LEN], status: u8, ch: u8, d1: u8, d2: u8) -> bool {
     let b0 = s[0];
     if b0 & 1 != 0 && s[0x18] != status && !(status == 0x80 && s[0x18] == 0x90) {
         return false;

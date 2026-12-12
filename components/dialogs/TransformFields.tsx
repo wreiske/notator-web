@@ -433,6 +433,16 @@ export function ResultFields({ model: m, update }: Props) {
           </select>
         </label>
       )}
+      {m.statusCond && m.status > 0x90 && m.resultStatus === 0x90 && (
+        <label className={line}>
+          <input
+            type="checkbox"
+            checked={m.autoNoteOff}
+            onChange={(e) => update({ autoNoteOff: e.target.checked })}
+          />
+          Automatic note-off on live input
+        </label>
+      )}
       {keys.map((k, i) => {
         const name = dimensionLabel(dimensions[i], dest);
         const length = i === 3;

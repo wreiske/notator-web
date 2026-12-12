@@ -28,7 +28,7 @@ pub struct NamedSet {
     pub model: TransformSet,
 }
 
-fn set_name(model: &TransformSet) -> String {
+pub(crate) fn set_name(model: &TransformSet) -> String {
     model.raw[NAME]
         .iter()
         .copied()

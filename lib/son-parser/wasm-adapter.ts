@@ -265,6 +265,7 @@ export interface SonDocument extends PlaySource {
   upgradeResetsChannelNames(): boolean;
   /** Notator 3.21 Track Undo: swaps Undo slot 2 back; returns restored slot or -1. */
   undoTrack(): number;
+  liveTransformNames(): string[];
   transformBank(pattern: number, track: number): TransformBank;
   /** Without a revision this only previews the change. */
   transformEdit(pattern: number, track: number, edit: TransformEdit, revision?: string): TransformPreview;
@@ -630,21 +631,25 @@ export interface SonDocument extends PlaySource {
   close(): void;
 }
 
-// The Rust MIDI processor returns one optional output and an externally
+// The Rust MIDI processor returns an ordered output queue and an externally
 // tagged control action. The player iterates a list for both live and record.
 function thruResult(result: {
   recordable: boolean;
   thru?: ThruOutput;
+  extraThru?: ThruOutput[];
+  transformed?: number[][];
   control?: { dropControl: { value: number } } | { keyRemote: { note: number } } | { keyRelease: { note: number } };
 }): ThruProcessResult {
   const { recordable, control } = result;
   const thru = result.thru ? [result.thru] : [];
-  if (!control) return { recordable, thru, control: null };
+  if (result.extraThru) thru.push(...result.extraThru);
+  const messages = result.transformed ? { recordable, thru, transformed: result.transformed } : { recordable, thru };
+  if (!control) return { ...messages, control: null };
   if ("dropControl" in control)
-    return { recordable, thru, control: "dropControl", controlValue: control.dropControl.value };
+    return { ...messages, control: "dropControl", controlValue: control.dropControl.value };
   if ("keyRelease" in control)
-    return { recordable, thru, control: "keyRelease", controlValue: control.keyRelease.note };
-  return { recordable, thru, control: "keyRemote", controlValue: control.keyRemote.note };
+    return { ...messages, control: "keyRelease", controlValue: control.keyRelease.note };
+  return { ...messages, control: "keyRemote", controlValue: control.keyRemote.note };
 }
 
 // Adapt a freshly deserialized playback list once, outside the audio pump.
@@ -858,6 +863,7 @@ function wrapDoc(doc: InstanceType<WasmModule["SonDocument"]>, mod: WasmModule):
     upgradeTo321: () => doc.upgradeTo321() as UpgradeReport,
     upgradeResetsChannelNames: () => doc.upgradeResetsChannelNames(),
     undoTrack: () => doc.undoTrack(),
+    liveTransformNames: () => doc.liveTransformNames() as string[],
     transformBank: (p, t) => doc.transformBank(p, t) as TransformBank,
     transformEdit: (p, t, edit, revision) => doc.transformEdit(p, t, edit, revision) as TransformPreview,
     transformHistory: () => doc.transformHistory() as TransformHistory | undefined,

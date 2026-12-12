@@ -265,6 +265,10 @@ export class SonDocument {
      */
     linesToChannels(pattern: number, track: number, high_priority: boolean): boolean;
     /**
+     * Input Handling is also available on an empty song.
+     */
+    liveTransformNames(): any;
+    /**
      * Load a `.ARR` file into Slot 3 (`C:0x18bb2`).
      */
     loadArr(data: Uint8Array, repair: boolean): boolean;
@@ -962,6 +966,7 @@ export interface InitOutput {
     readonly sondocument_insertScoreNote: (a: number, b: number, c: number, d: any, e: number) => [number, number, number];
     readonly sondocument_lengthTrack: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
     readonly sondocument_linesToChannels: (a: number, b: number, c: number, d: number) => [number, number, number];
+    readonly sondocument_liveTransformNames: (a: number) => [number, number, number];
     readonly sondocument_loadArr: (a: number, b: number, c: number, d: number) => [number, number, number];
     readonly sondocument_loadPat: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number];
     readonly sondocument_loadPrt: (a: number, b: number, c: number) => [number, number];

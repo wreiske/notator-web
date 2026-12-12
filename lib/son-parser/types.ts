@@ -557,6 +557,7 @@ export interface MultiTransformOptions {
 export type TransformCondition = "all" | "equal" | "inside" | "outside";
 export interface TransformSet {
   statusCond: boolean;
+  autoNoteOff: boolean;
   channelCond: TransformCondition;
   data1Cond: TransformCondition;
   data2Cond: TransformCondition;
@@ -900,6 +901,8 @@ export interface ThruOutput {
 
 export interface ThruProcessResult {
   recordable: boolean;
+  /** Input after realtime Transform, before track overrides. */
+  transformed?: number[][];
   thru: ThruOutput[];
   control: "keyRemote" | "keyRelease" | "dropControl" | null;
   controlValue?: number;

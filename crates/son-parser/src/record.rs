@@ -8,6 +8,8 @@
 #[cfg(feature = "wasm")]
 use serde::{Deserialize, Serialize};
 
+mod realtime;
+
 use crate::edit::{P_AUTODROP, P_COUNT_IN, P_CYCLE, P_LEFT_LOCATOR, P_RIGHT_LOCATOR};
 use crate::functions::{commit_track_unmarked, mark_name, place_loop_marker, resort, undo_track};
 use crate::image::*;
@@ -100,7 +102,7 @@ pub enum ControlAction {
 }
 
 /// Result of processing one incoming MIDI message through [`LiveThruProcessor`].
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "wasm", derive(Serialize))]
 #[cfg_attr(feature = "wasm", serde(rename_all = "camelCase"))]
 pub struct ThruProcessResult {
@@ -108,6 +110,11 @@ pub struct ThruProcessResult {
     pub recordable: bool,
     /// Live MIDI Thru output to send (if Thru is active and filters pass).
     pub thru: Option<ThruOutput>,
+    /// TransCOPY and automatic releases, in send order after the first output.
+    pub extra_thru: Vec<ThruOutput>,
+    /// Input bytes for MIDI In and Step Input, before any track parameters.
+    /// None when neither live Transform slot is in use.
+    pub transformed: Option<Vec<Vec<u8>>>,
     /// Intercepted Drop CC or Key Remote action (if configured and matched).
     pub control: Option<ControlAction>,
 }
@@ -294,6 +301,10 @@ pub struct LiveThruProcessor {
     pub key_remote_range: Option<(u8, u8)>,
     /// Active live notes per 0-based stored channel (`128-bit` bitmap per channel).
     pub active_live_notes: [u128; 16],
+    live_sets: [[Option<realtime::Stage>; 2]; 3],
+    /// N:18254 / N:18c9e leave the previous data byte in the input buffer
+    /// for program changes and channel pressure. This is per input, not channel.
+    pub(crate) live_latch: [u8; 3],
 }
 
 impl LiveThruProcessor {
@@ -319,36 +330,88 @@ impl LiveThruProcessor {
             drop_control_cc: remote.then(|| img.param_u8(0x374)),
             key_remote_range: remote.then(|| (base, base.saturating_add(11))),
             active_live_notes: [0; 16],
+            live_sets: input_handling.ports.map(|port| realtime::Stage::pair(img, port)),
+            live_latch: [0; 3],
         }
     }
 
-    /// Process one incoming MIDI message (`N:0x181a8` pre-filter + `N:0x17a28`/`N:0x149dc` Thru).
-    /// Returns `(recordable_event, thru_output, control_action)`.
+    /// First-result compatibility API. For live TransCOPY or automatic
+    /// note-offs use process_group to retain every generated event.
     pub fn process_incoming(
         &mut self,
         msg: &IncomingMidi,
     ) -> (Option<Event>, Option<ThruOutput>, Option<ControlAction>) {
-        let Some(&status) = msg.bytes.first() else {
-            return (None, None, None);
-        };
-        let data1 = msg.bytes.get(1).copied().unwrap_or(0);
-        let data2 = msg.bytes.get(2).copied().unwrap_or(0);
+        let (events, result) = self.process_group(msg);
+        (events.into_iter().next(), result.thru, result.control)
+    }
 
-        // 1. Pre-buffer ISR Input Filter (`Slot 7 +0x0000`, `N:0x1837c`):
-        // runs BEFORE both recording and Thru; unconditionally drops CC 122..=127.
-        let port_cfg = self
-            .input_handling
-            .ports
-            .get(msg.input_port as usize)
-            .copied()
-            .unwrap_or_default();
-        if port_cfg.drops_midi(status, data1) {
-            return (None, None, None);
+    /// One incoming wire message can write multiple records. Preserve the
+    /// queue order through Key Remote, Channelize, both Thru paths and Rec.
+    pub fn process_group(&mut self, msg: &IncomingMidi) -> (Vec<Event>, ThruProcessResult) {
+        let mut result = ThruProcessResult::default();
+        let mut events = Vec::new();
+        let Some(mut primary) = pack_midi_to_event(&msg.bytes, msg.tick) else {
+            return (events, result);
+        };
+        let port = msg.input_port as usize;
+        if let Some(latch) = self.live_latch.get_mut(port) {
+            match primary.status() {
+                12 | 13 => primary.set_data2(*latch),
+                8..=11 | 14 => *latch = primary.data2(),
+                _ => {}
+            }
         }
+        // N:1837c filters the wire status once, before the first set.
+        let cfg = self.input_handling.ports.get(port).copied().unwrap_or_default();
+        if cfg.drops_midi(msg.bytes[0], primary.data1()) {
+            return (events, result);
+        }
+        let mut extra = Vec::new();
+        let mut keep = true;
+        if primary.status() < 15 {
+            if let Some(pair) = self.live_sets.get(port) {
+                for stage in pair.iter().flatten() {
+                    result.transformed.get_or_insert_with(Vec::new);
+                    if !stage.apply(&mut primary, &mut extra) {
+                        keep = false;
+                        break;
+                    }
+                }
+            }
+        }
+        for ev in keep.then_some(primary).into_iter().chain(extra) {
+            let input = result.transformed.as_ref().and_then(|_| unpack_event_to_midi(&ev));
+            let (record, output, control) = self.process_filtered(ev, &msg.bytes);
+            if let Some(ev) = record {
+                if let (Some(input), Some(ref mut list)) = (input, &mut result.transformed) {
+                    list.push(input);
+                }
+                events.push(ev);
+            }
+            if let Some(output) = output {
+                if result.thru.is_some() {
+                    result.extra_thru.push(output);
+                } else {
+                    result.thru = Some(output);
+                }
+            }
+            result.control = result.control.or(control);
+        }
+        result.recordable = !events.is_empty();
+        (events, result)
+    }
 
-        let Some(mut ev) = pack_midi_to_event(&msg.bytes, msg.tick) else {
-            return (None, None, None);
-        };
+    fn process_filtered(
+        &mut self,
+        mut ev: Event,
+        raw: &[u8],
+    ) -> (Option<Event>, Option<ThruOutput>, Option<ControlAction>) {
+        if ev.status() < 8 {
+            return (Some(ev), None, None);
+        }
+        let status = (ev.status() << 4) | ev.channel();
+        let data1 = ev.data1();
+        let data2 = ev.data2();
 
         // 2. Voice 0x43 Key Remote & Drop Control CC intercept (`N:0x14686..0x14744`).
         if (status & 0xF0) == 0xB0 {
@@ -393,7 +456,7 @@ impl LiveThruProcessor {
         }
 
         // 4. Compute live MIDI Thru output (`N:0x149dc` -> `N:0x1464c`).
-        let thru = self.compute_thru(&msg.bytes, status, data1, data2);
+        let thru = self.compute_thru(raw, status, data1, data2);
         (Some(ev), thru, None)
     }
 
@@ -796,21 +859,18 @@ impl RecordSession {
         msg: &IncomingMidi,
         thru: &mut LiveThruProcessor,
     ) -> ThruProcessResult {
-        let (maybe_ev, thru_out, ctrl) = thru.process_incoming(msg);
-        let Some(mut ev) = maybe_ev else {
-            return ThruProcessResult {
-                recordable: false,
-                thru: thru_out,
-                control: ctrl,
-            };
-        };
+        let (events, mut result) = thru.process_group(msg);
         if !self.punch_active || self.mode == RecordMode::TempoTrack {
-            return ThruProcessResult {
-                recordable: false,
-                thru: thru_out,
-                control: ctrl,
-            };
+            result.recordable = false;
+        } else {
+            for ev in events {
+                self.store_live(ev);
+            }
         }
+        result
+    }
+
+    fn store_live(&mut self, mut ev: Event) {
         // N:14760 uses the layer counter, *not* the track's output channel.
         // Channel "Original" needs the input channel to reproduce the take.
         if self.cycle && (8..=14).contains(&ev.status()) {
@@ -835,11 +895,6 @@ impl RecordSession {
             }
         }
         self.slot1_events.push(ev);
-        ThruProcessResult {
-            recordable: true,
-            thru: thru_out,
-            control: ctrl,
-        }
     }
 
     /// N:18cda inserts a pair directly in the input buffer, bypassing
@@ -1025,7 +1080,14 @@ impl RecordSession {
             end_mark: [0x7F, 0xFF, 0xFF, 0xFF, 0x00, 0x00],
             trailer: Vec::new(),
         };
-        resort(&mut take);
+        // A fresh take is written in buffer order (N:1112a). A full
+        // pitch resort changes simultaneous copies and generated releases.
+        // Cycle wraps still use the original track resort.
+        if self.cycle {
+            resort(&mut take);
+        } else {
+            take.events.sort_by_key(Event::position);
+        }
 
         // 3. CYCLE orphan NoteOn cleanup (`C:0x2d02a` -> `C:0x1e932`).
         if self.cycle {
