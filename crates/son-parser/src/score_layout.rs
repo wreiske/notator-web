@@ -637,6 +637,24 @@ pub struct TrackStaffStyle {
 }
 
 impl TrackStaffStyle {
+    /// Notated positions in 192-tick view units (C:0x46930).
+    /// Each straight value is followed by mixed, then triplet resolution.
+    pub fn display_grids(&self, img: &SonImage) -> Vec<u16> {
+        if self.display_quantize == 0 {
+            let song = crate::record::display_grid_ticks(img);
+            let scale = img.ticks_per_quarter() / crate::view::VIEW_TPQ;
+            return vec![(song / scale).max(1) as u16];
+        }
+        let code = usize::from(self.display_quantize.min(15) - 1);
+        let i = code / 3 * 2;
+        let grid = crate::record::DISPLAY_GRID_TABLE;
+        match code % 3 {
+            0 => vec![grid[i]],
+            1 => vec![grid[i], grid[i + 1]],
+            _ => vec![grid[i + 1]],
+        }
+    }
+
     pub fn from_track(t: &TrackBlock) -> Self {
         let h = &t.header;
         Self {

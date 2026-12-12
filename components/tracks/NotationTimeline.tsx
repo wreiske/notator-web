@@ -67,7 +67,7 @@ export function NotationTimeline({
 }: NotationTimelineProps) {
   const [viewMode, setViewMode] = useState<"score" | "matrix">("score");
   const [staffMode, setStaffMode] = useState<StaffMode>("auto");
-  const [displayQuantize, setDisplayQuantize] = useState<number>(48);
+  const [displayQuantize, setDisplayQuantize] = useState<number>(0);
   const [scoreTheme, setScoreTheme] = useState<ScoreTheme>("auto");
   const colors = useCanvasColors();
 
@@ -310,11 +310,17 @@ export function NotationTimeline({
                 className="notator-piano-roll-select"
                 aria-label="Docked score quantize"
               >
+                <option value={0}>Track format</option>
                 <option value={192}>1/4</option>
+                <option value={128}>1/6</option>
                 <option value={96}>1/8</option>
                 <option value={64}>1/12</option>
                 <option value={48}>1/16</option>
+                <option value={32}>1/24</option>
                 <option value={24}>1/32</option>
+                <option value={16}>1/48</option>
+                <option value={12}>1/64</option>
+                <option value={8}>1/96</option>
               </select>
               <span className="hidden shrink-0 sm:inline-flex">
                 <select

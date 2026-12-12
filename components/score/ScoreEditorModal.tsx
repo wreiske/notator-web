@@ -64,6 +64,8 @@ const DURATION_TICKS: Record<string, number> = {
   "note-eighth": 96,
   "note-sixteenth": 48,
   "note-thirtysecond": 24,
+  "note-sixtyfourth": 12,
+  "rest-quarter": 192,
 };
 
 const KEY_OPTIONS: [string, number | null][] = [
@@ -118,7 +120,7 @@ export function ScoreEditorModal({
   const [scope, setScope] = useState<"single" | "full">("single");
   const [layoutMode, setLayoutMode] = useState<"scroll" | "page">("scroll");
   const [staffMode, setStaffMode] = useState<StaffMode>("auto");
-  const [displayQuantize, setDisplayQuantize] = useState<number>(48);
+  const [displayQuantize, setDisplayQuantize] = useState<number>(0);
   const [keyFifths, setKeyFifths] = useState<number | null>(null);
   const [theme, setTheme] = useState<ScoreTheme>("auto");
   const [zoom, setZoom] = useState<number>(1.05);
@@ -196,14 +198,14 @@ export function ScoreEditorModal({
     return list.sort((a, b) => a.tick - b.tick).slice(0, 400);
   }, [activeTrack, showEventSplit]);
 
-  const handlePlaceNote = (tick: number, pitch: number, trackSlot: number) => {
+  const handlePlaceNote = (tick: number, pitch: number, trackSlot: number, velocity: number) => {
     const baseDur = DURATION_TICKS[activeTool] ?? 192;
     const dur = dottedNote ? Math.round(baseDur * 1.5) : baseDur;
     onInsertNote(trackSlot, {
       start: tick,
       end: tick + dur,
       key: pitch,
-      velocity: 100,
+      velocity,
     });
   };
 
@@ -558,12 +560,17 @@ export function ScoreEditorModal({
             aria-label="Display quantize"
             id="score-display-quantize"
           >
+            <option value={0}>Track format</option>
             <option value={192}>Q 1/4</option>
+            <option value={128}>Q 1/6</option>
             <option value={96}>Q 1/8</option>
             <option value={64}>Q 1/12</option>
             <option value={48}>Q 1/16</option>
             <option value={32}>Q 1/24</option>
             <option value={24}>Q 1/32</option>
+            <option value={16}>Q 1/48</option>
+            <option value={12}>Q 1/64</option>
+            <option value={8}>Q 1/96</option>
           </select>
 
           <select
@@ -706,6 +713,8 @@ export function ScoreEditorModal({
             {toolBtn("note-eighth", "♪", "Eighth (1/8)")}
             {toolBtn("note-sixteenth", "♬", "16th (1/16)")}
             {toolBtn("note-thirtysecond", "32", "32nd (1/32)")}
+            {toolBtn("note-sixtyfourth", "64", "64th (1/64)")}
+            {toolBtn("rest-quarter", "𝄽", "Quarter rest (1/4)")}
             <button
               type="button"
               aria-pressed={dottedNote}
@@ -826,6 +835,8 @@ export function ScoreEditorModal({
                 ? "Click staff to seek · Click notehead to audition"
                 : activeTool === "erase"
                   ? "Click any notehead or symbol to erase"
+                  : activeTool === "rest-quarter"
+                    ? "Tap to place a rest · Move vertically to set its height"
                   : activeTool.startsWith("note-")
                     ? "Tap staff to insert note at pitch & beat"
                     : "Tap staff to place score symbol"}

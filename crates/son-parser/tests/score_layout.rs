@@ -324,3 +324,30 @@ fn loop9_full_corpus_zero_diff_stress() {
     }
     assert!(files_checked >= 4 && notes_checked > 0);
 }
+
+#[test]
+fn staff_format_comes_from_track_or_song_in_either_resolution() {
+    let mut img = SonImage::parse(&read_demo("N_TUPLET.SON")).unwrap();
+    let mut style = TrackStaffStyle::from_track(img.track(32).unwrap());
+    for hi in 0..=1 {
+        img.set_param_u8(son_parser::song::P_HIGH_RESOLUTION, hi);
+        style.display_quantize = 0;
+        for (i, ticks) in [192, 128, 96, 64, 48, 32, 24, 16, 12, 8, 1, 1].iter().enumerate() {
+            img.set_param_u16(0x020, i as u16);
+            assert_eq!(style.display_grids(&img), vec![*ticks]);
+        }
+        for (i, (straight, swing)) in [(192, 128), (96, 64), (48, 32), (24, 16), (12, 8)]
+            .into_iter().enumerate()
+        {
+            let base = (i as u8) * 3 + 1;
+            for (code, expected) in [
+                (base, vec![straight]),
+                (base + 1, vec![straight, swing]),
+                (base + 2, vec![swing]),
+            ] {
+                style.display_quantize = code;
+                assert_eq!(style.display_grids(&img), expected);
+            }
+        }
+    }
+}

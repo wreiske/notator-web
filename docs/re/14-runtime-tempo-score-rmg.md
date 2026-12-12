@@ -89,3 +89,9 @@ All offsets, bitmasks, and formulas below were verified directly against `NOTATO
 - **SysEx Editor & Bulk Dump Handshakes (`N:0x14336..0x14912`, `C:0x2a022`)**:
   - `P_USER 120` (`IgnoreBytes`) & `P_USER 125` (`WaitEox`) encode 8-bit values via channel bit 3; `P_USER 126` (`WaitBytesContinue`, mid-SysEx split without `0xF7`/`0xF0`) & `P_USER 127` (`WaitBytesRestart`) encode 7-bit counts.
   - Exact 49-entry Notator SL 3.21 MIDI Manufacturer ID lookup table (`0x01..=0x49` across 5 13-byte tables at `C:0x44c6a..0x44f7b`, plus `0x51 = Fostex` at `C:0x45e36`).
+
+### Rhythm and staff format checks
+
+The track's display format at 0x26 uses zero to follow the song FORMAT. Codes 1–15 select five groups of straight, mixed and triplet grids from 1/4 through 1/96. The engraver uses 192 ticks per quarter in both file resolutions. See [display quantization in the manual](https://storage.atari-source.org/atari/mirrors/atari-midi/C-Lab_Notator-SL-v3-Manual.pdf#page=108). The main staff field previously named `showRests` controls [rest correction](https://storage.atari-source.org/atari/mirrors/atari-midi/C-Lab_Notator-SL-v3-Manual.pdf#page=109). Each voice has a separate rest visibility bit. A user rest on key 0 or 127 has a staff height based on velocity, centered at 64. Its event identity, pitch and offset survive edits.
+
+An E5 on the first event of an [N-tuplet](https://storage.atari-source.org/atari/mirrors/atari-midi/C-Lab_Notator-SL-v3-Manual.pdf#page=110) describes the entire group. For a span of S ticks and count N, boundary i falls at round(i × S / N) ticks from the start. The written duration can combine several subdivisions or cross into the next group with a tie. Playback and release positions stay in the original clock. See [reference probes](../../tools/oracle/321.md) for cases, assumptions and limits.

@@ -324,10 +324,15 @@ pub fn insert_score_note(
     let output = if params.channel == 0 { channel } else { (params.channel - 1) & 15 };
     let mask = img.param_u16(crate::song::P_ARR_TRANSPOSE_OFF + 4 * usize::from(params.port.min(5)));
     let arrangement = if mask & (1 << output) == 0 { arrange_transpose } else { 0 };
-    let key = crate::view::shift_key(
-        crate::view::shift_key(note.key, arrangement.wrapping_neg()),
-        params.transpose.wrapping_neg(),
-    );
+    // Both reserved pitches are user rests. Their velocity sets the
+    // vertical position and they must remain silent under transposition.
+    let key = match note.key {
+        0 | 127 => note.key,
+        key => crate::view::shift_key(
+            crate::view::shift_key(key, arrangement.wrapping_neg()),
+            params.transpose.wrapping_neg(),
+        ),
+    };
     let scale = img.ticks_per_quarter() / crate::view::VIEW_TPQ;
     let cycle = crate::view::file_loop_ticks(track);
     let local = i64::from(note.start) * i64::from(scale) - i64::from(params.delay);

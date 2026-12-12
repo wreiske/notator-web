@@ -35,6 +35,7 @@ import {
   type StaffId,
 } from "@/lib/score/engraver";
 import { CLEFS, cancelledFifths, changeWidth, staffAt, type StaffChange } from "@/lib/score/notation";
+import { snapDisplay, snapTuplet } from "@/lib/score/rhythm";
 import { NoteheadGlyph } from "./NoteheadGlyph";
 import { midiNoteName } from "@/lib/notator/format";
 import { useTheme } from "@/components/ui/ThemeSwitcher";
@@ -50,6 +51,8 @@ export type ScoreTool =
   | "note-eighth"
   | "note-sixteenth"
   | "note-thirtysecond"
+  | "note-sixtyfourth"
+  | "rest-quarter"
   | "sym-text"
   | "sym-lyrics"
   | "sym-chord"
@@ -89,7 +92,7 @@ interface ScoreViewProps {
   svgExportRef?: React.RefObject<SVGSVGElement | null>;
   onSeek?: (tick: number) => void;
   onAuditionNote?: (pitch: number, velocity: number) => void;
-  onPlaceNote?: (tick: number, pitch: number, trackSlot: number) => void;
+  onPlaceNote?: (tick: number, pitch: number, trackSlot: number, velocity: number) => void;
   onInspectNote?: (trackSlot: number, eventIndex: number) => void;
   onDeleteNote?: (tick: number, pitch: number, trackSlot: number, eventIndex?: number) => void;
   onPlaceSymbol?: (tick: number, trackSlot: number, tool: ScoreTool) => void;
@@ -441,37 +444,15 @@ function RestGlyph({
         />
       ) : (
         <g>
-          {/* Eighth / 16th / 32nd flag rest */}
-          <line
-            x1={x + 3}
-            y1={line3Y - 6}
-            x2={x - 2}
-            y2={line3Y + 12}
-            stroke={color}
-            strokeWidth="1.5"
-          />
-          <circle cx={x - 2.2} cy={line3Y - 4} r="2.2" fill={color} />
-          <path
-            d={`M ${x - 2} ${line3Y - 3} Q ${x + 1} ${line3Y - 1}, ${x + 3} ${line3Y - 6}`}
-            fill="none"
-            stroke={color}
-            strokeWidth="1.5"
-          />
-          {(rest.durationType === "sixteenth" ||
-            rest.durationType === "thirtysecond") && (
-            <>
-              <circle cx={x - 3.8} cy={line3Y + 3} r="2.1" fill={color} />
+          {Array.from({length: beamLevelForDuration(rest.durationType)}, (_, level) => (
+            <g key={level} transform={`translate(${level * -1.7} ${level * 6})`}>
+              <circle cx={x - 2.2} cy={line3Y - 4} r="2.2" fill={color} />
               <path
-                d={`M ${x - 3.5} ${line3Y + 4} Q ${x - 0.5} ${line3Y + 6}, ${x + 1.5} ${line3Y + 1}`}
-                fill="none"
-                stroke={color}
-                strokeWidth="1.4"
+                d={`M ${x - 2} ${line3Y - 3} Q ${x + 1} ${line3Y - 1}, ${x + 3} ${line3Y - 6} l -3.3 12`}
+                fill="none" stroke={color} strokeWidth="1.5"
               />
-            </>
-          )}
-          {rest.durationType === "thirtysecond" && (
-            <circle cx={x - 5} cy={line3Y + 9.5} r="1.9" fill={color} />
-          )}
+            </g>
+          ))}
         </g>
       )}
       {rest.dotted && (
@@ -653,7 +634,7 @@ export function ScoreView({
     }
   }, [playheadX, isPlaying, catchPlayhead, zoom]);
 
-  const isInsertNoteTool = activeTool.startsWith("note-");
+  const isInsertNoteTool = activeTool.startsWith("note-") || activeTool === "rest-quarter";
   const isInsertSymTool = activeTool.startsWith("sym-");
 
   // Map pointer position into SVG coordinates -> (tick, staffPos, pitch, trackSlot)
@@ -684,8 +665,11 @@ export function ScoreView({
     const staffPos = Math.max(-6, Math.min(14, rawPos));
     const snapY = bottomLineY - staffPos * STEP_PX;
     const rawTick = scoreXToTick(layout.score, relX);
-    const q = layout.score.displayGrid;
-    const tick = Math.max(0, Math.round(rawTick / q) * q);
+    const bar = layout.score.measures.find(m => m.startTick <= rawTick && rawTick < m.startTick + m.lengthTicks);
+    const group = bar?.staves[staff]?.items.find(it =>
+      it.group && it.group.start <= rawTick && it.group.end > rawTick
+    )?.group;
+    const tick = group ? snapTuplet(rawTick, group) : snapDisplay(rawTick, layout.score.displayGrids);
     const state = staffAt(layout.score.signs[staff], tick);
     const displayPitch = staffPosToMidiPitch(staffPos, staff, state.keyFifths, state.clef);
     const pitch = Math.max(0, Math.min(127, displayPitch - (staff === "drums" ? 0 : state.transpose)));
@@ -726,8 +710,12 @@ export function ScoreView({
     if (!hit) return;
 
     if (isInsertNoteTool && onPlaceNote) {
-      onPlaceNote(hit.tick, hit.pitch, hit.trackSlot);
-      onAuditionNote?.(hit.pitch, 100);
+      if (activeTool === "rest-quarter") {
+        onPlaceNote(hit.tick, 127, hit.trackSlot, 64 + Math.round((hit.staffPos - 4) / 2));
+      } else {
+        onPlaceNote(hit.tick, hit.pitch, hit.trackSlot, 100);
+        onAuditionNote?.(hit.pitch, 100);
+      }
       return;
     }
     if (isInsertSymTool && onPlaceSymbol) {
@@ -950,13 +938,14 @@ export function ScoreView({
                                   points={`${x1},${y1} ${x2},${y2} ${x2},${y2 + 4 * beam.stemDir} ${x1},${y1 + 4 * beam.stemDir}`}
                                   fill={pal.ink}
                                 />
-                                {/* Secondary 16th & tertiary 32nd sub-beams */}
-                                {beam.beamCount >= 2 &&
+                                {/* Draw each beam level once, with a short hook for an isolated flag. */}
+                                {Array.from({ length: beam.beamCount - 1 }, (_, k) =>
                                   chords.map((c, ci) => {
+                                    const level = k + 2;
                                     const lvl = beamLevelForDuration(
                                       c.durationType,
                                     );
-                                    if (lvl < 2) return null;
+                                    if (lvl < level) return null;
                                     const cx = mx + c.x + stemXOffset;
                                     const nextC = chords[ci + 1];
                                     const prevC = chords[ci - 1];
@@ -964,12 +953,12 @@ export function ScoreView({
                                       nextC &&
                                       beamLevelForDuration(
                                         nextC.durationType,
-                                      ) >= 2;
+                                      ) >= level;
                                     const prevHas =
                                       prevC &&
                                       beamLevelForDuration(
                                         prevC.durationType,
-                                      ) >= 2;
+                                      ) >= level;
                                     let sx1 = cx;
                                     let sx2 = cx;
                                     if (nextHas) {
@@ -985,19 +974,19 @@ export function ScoreView({
                                     const by1 =
                                       y1 +
                                       (y2 - y1) * t1 +
-                                      6.2 * beam.stemDir;
+                                      (level - 1) * 6.2 * beam.stemDir;
                                     const by2 =
                                       y1 +
                                       (y2 - y1) * t2 +
-                                      6.2 * beam.stemDir;
+                                      (level - 1) * 6.2 * beam.stemDir;
                                     return (
                                       <polygon
-                                        key={`sub-${ci}`}
+                                        key={`sub-${k}-${ci}`}
                                         points={`${sx1},${by1} ${sx2},${by2} ${sx2},${by2 + 3.2 * beam.stemDir} ${sx1},${by1 + 3.2 * beam.stemDir}`}
                                         fill={pal.ink}
                                       />
                                     );
-                                  })}
+                                  }))}
                                 {/* Stems meeting the slanted beam */}
                                 {chords.map((c, ci) => {
                                   const cx = mx + c.x + stemXOffset;
@@ -1022,9 +1011,7 @@ export function ScoreView({
                                   );
                                 })}
                                 {/* N-Tuplet number (3, 5, 6, 7...) on beamed tuplet */}
-                                {(beam.tupletCount ??
-                                  (chords.some((c) => c.triplet) ? 3 : 0)) >=
-                                  2 && (
+                                {beam.tupletCount != null && (
                                   <text
                                     x={(x1 + x2) / 2}
                                     y={
@@ -1037,7 +1024,7 @@ export function ScoreView({
                                     fontStyle="italic"
                                     fill={pal.ink}
                                   >
-                                    {beam.tupletCount ?? 3}
+                                    {beam.tupletCount}
                                   </text>
                                 )}
                               </g>
@@ -1048,13 +1035,7 @@ export function ScoreView({
                           {(staffData.tuplets ?? []).map((tup, ti) => {
                             const sIt = staffData.items[tup.startItemIdx];
                             const eIt = staffData.items[tup.endItemIdx];
-                            if (
-                              !sIt ||
-                              !eIt ||
-                              sIt.kind !== "chord" ||
-                              eIt.kind !== "chord"
-                            )
-                              return null;
+                            if (!sIt || !eIt) return null;
                             const tx1 = mx + sIt.x - 4;
                             const tx2 = mx + eIt.x + 6;
                             const midX = (tx1 + tx2) / 2;
@@ -1096,13 +1077,27 @@ export function ScoreView({
                           {staffData.items.map((item, itemIdx) => {
                             if (item.kind === "rest") {
                               return (
-                                <RestGlyph
+                                <g
                                   key={`r-${itemIdx}`}
-                                  rest={item}
-                                  x={mx + item.x}
-                                  bottomLineY={sBottomY}
-                                  color={pal.muted}
-                                />
+                                  onDoubleClick={ev => {
+                                    if (activeTool !== "select" || item.sourceEvent == null) return;
+                                    ev.stopPropagation();
+                                    actions.current.onInspectNote?.(score.trackSlot, item.sourceEvent);
+                                  }}
+                                  onClick={ev => {
+                                    if (activeTool !== "erase" || item.sourceEvent == null) return;
+                                    ev.stopPropagation();
+                                    actions.current.onDeleteNote?.(item.sourceTick!, item.sourcePitch!, score.trackSlot, item.sourceEvent);
+                                  }}
+                                  style={item.sourceEvent != null ? {cursor:"pointer"} : undefined}
+                                >
+                                  <RestGlyph
+                                    rest={item}
+                                    x={mx + item.x}
+                                    bottomLineY={sBottomY}
+                                    color={item.sourceEvent != null ? pal.ink : pal.muted}
+                                  />
+                                </g>
                               );
                             }
 
@@ -1755,7 +1750,7 @@ export function ScoreView({
                   fontFamily="IBM Plex Mono, monospace"
                   fill={pal.accent}
                 >
-                  {midiNoteName(hoverGhost.pitch)}
+                  {activeTool === "rest-quarter" ? "Rest" : midiNoteName(hoverGhost.pitch)}
                 </text>
               </>
             )}

@@ -2384,14 +2384,16 @@ impl SonDocument {
         #[serde(rename_all = "camelCase")]
         struct JsTrackScoreMeta {
             loop_file_ticks: u32,
+            display_grids: Vec<u16>,
             staff_style: Option<score_layout::TrackStaffStyle>,
             notes: Vec<JsScoreNoteMeta>,
         }
         let slot = self.slot(pattern, track)?;
         let Some(t) = self.image.track(slot) else {
-            return to_js(&JsTrackScoreMeta { staff_style: None, notes: Vec::new(), loop_file_ticks: 0 });
+            return to_js(&JsTrackScoreMeta { staff_style: None, notes: Vec::new(), loop_file_ticks: 0, display_grids: Vec::new() });
         };
-        let staff_style = Some(score_layout::TrackStaffStyle::from_track(t));
+        let style = score_layout::TrackStaffStyle::from_track(t);
+        let display_grids = style.display_grids(&self.image);
         let ghost = t.params().ghost_of;
         let src = if ghost != 0 && ghost != slot {
             self.image.track(ghost).unwrap_or(t)
@@ -2416,7 +2418,12 @@ impl SonDocument {
                 });
             }
         }
-        to_js(&JsTrackScoreMeta { staff_style, notes, loop_file_ticks: view::file_loop_ticks(src) })
+        to_js(&JsTrackScoreMeta {
+            staff_style: Some(style),
+            notes,
+            loop_file_ticks: view::file_loop_ticks(src),
+            display_grids,
+        })
     }
 
     /// Read all 16 User Grooves (`0x330..0x36F`).

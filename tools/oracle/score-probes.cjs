@@ -45,6 +45,44 @@ async function generate(dir) {
       doc.close();
     }
   }
+  // Put each demo pattern first by swapping its sixteen slot pointers.
+  // This only touches scratch copies and also leaves the original zoom
+  // and display data in place for direct comparison with 3.21.
+  const demo = readFileSync(join(__dirname, "../../public/demos/N_TUPLET.SON"));
+  for (let i = 1; i <= 8; i++) {
+    const probe = Buffer.from(demo),
+      first = 0x400 + 32 * 4,
+      other = 0x400 + (i + 1) * 64;
+    demo.copy(probe, first, other, other + 64);
+    demo.copy(probe, other, first, first + 64);
+    writeFileSync(join(dir, `tuplet${i}.SON`), probe, { flag: "wx" });
+  }
+  for (const [name, flags] of Object.entries({
+    "rest-correction": {},
+    literal: { showRests: false },
+    interpret: { interpretation: true },
+  })) {
+    const probe = await newSonDocument();
+    try {
+      probe.setTrackNotes(
+        1,
+        0,
+        [11, 83, 128, 154].map((len, i) => ({
+          start: i * 192,
+          end: i * 192 + len,
+          key: 72,
+          velocity: 90,
+        })),
+      );
+      probe.setTrackStaffStyle(1, 0, {
+        ...probe.trackStaffStyle(1, 0),
+        ...flags,
+      });
+      writeFileSync(join(dir, `${name}.SON`), probe.toBytes(), { flag: "wx" });
+    } finally {
+      probe.close();
+    }
+  }
   const doc = await newSonDocument();
   try {
     doc.setTrackNotes(

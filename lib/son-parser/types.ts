@@ -838,6 +838,7 @@ export interface TrackStaffStyle {
   lowerMinor: boolean;
   displayQuantize: number;
   interpretation: boolean;
+  /** Staff REST correction. Per-voice showRests controls visibility. */
   showRests: boolean;
   noOverlap: boolean;
   upperTranspose: number;
@@ -982,6 +983,7 @@ export interface ScoreNoteMeta {
 
 export interface TrackScoreMetadata {
   loopFileTicks: number;
+  displayGrids: number[];
   staffStyle?: TrackStaffStyle | null;
   notes: ScoreNoteMeta[];
 }

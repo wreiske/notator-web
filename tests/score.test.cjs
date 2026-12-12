@@ -228,3 +228,173 @@ test("overlapping unisons on separate channels retain their own releases and odd
     [[1, 5, 181]],
   );
 });
+
+const {
+  notateRhythm,
+  rhythmAtoms,
+  snapTuplet,
+  snapDisplay,
+} = require("../lib/score/rhythm.ts");
+
+test("the eight N_TUPLET examples match the written rhythm of the reference staff", async (t) => {
+  const doc = await openSonDocument(
+    readFileSync(join(__dirname, "../public/demos/N_TUPLET.SON")),
+  );
+  t.after(() => doc.close());
+  const song = doc.songData();
+  // Closed heads grouped with rests. Uppercase = a rest. Inspect the
+  // first staff of each pattern in 3.21, bar 2 for the pickup in pattern 1.
+  const expected = [
+    ["qeqeeee ssss", [3, 3, 3]],
+    ["eEeeEeeEeeee", [3, 3, 3, 3]],
+    ["qeeeeqqq", [3, 3, 3]],
+    ["eEeEeeEqssss", [3, 3, 3]],
+    ["esseeee esseeee", [6, 3, 6, 3]],
+    ["eeeSseeH", [3, 6]],
+    ["eeeEssssqQ", [3, 6]],
+    ["sssssqH", [5]],
+  ];
+  for (const [i, [durations, counts]] of expected.entries()) {
+    const pat = i + 1;
+    const track = song.patterns.find((p) => p.index === pat).tracks[0];
+    const sc = engraveTrack(
+      track,
+      song.signatures,
+      1536,
+      song.ticksPerMeasure,
+      {
+        ...options,
+        displayQuantize: 0,
+        fileTickScale: song.fileTickScale,
+      },
+      doc.trackScoreMetadata(pat, track.trackIndex),
+    );
+    const staff = sc.measures[pat === 1 ? 1 : 0].staves.treble;
+    const items = staff.items;
+    assert.equal(
+      items
+        .map((it) =>
+          it.kind === "rest"
+            ? it.durationType[0].toUpperCase()
+            : it.durationType[0],
+        )
+        .join(""),
+      durations.replaceAll(" ", ""),
+      "pattern " + pat,
+    );
+    assert.deepEqual(
+      [...new Set(items.map((it) => it.group).filter(Boolean))].map(
+        (g) => g.count,
+      ),
+      counts,
+      "pattern " + pat,
+    );
+    assert.equal(
+      staff.tuplets.length + staff.beams.filter((b) => b.tupletCount).length,
+      counts.length,
+    );
+    assert.equal(
+      items.reduce((n, i) => n + i.durationTicks, 0),
+      768,
+    );
+    if (pat === 3) {
+      assert.ok(items[1].notes[0].tiedToNext);
+      assert.ok(items[2].notes[0].tiedFromPrev);
+    }
+    if (pat === 6 || pat === 7) {
+      assert.equal(items[3].sourcePitch, 127);
+      assert.equal(items[3].staffPosOffset, pat === 6 ? 0 : -2);
+      assert.equal(staff.tuplets.find((t) => t.count === 6).startItemIdx, 3);
+    }
+    if (pat === 8)
+      assert.deepEqual(
+        items.map((i) => i.absTick),
+        [0, 38, 77, 115, 154, 192, 384],
+      );
+  }
+});
+
+test("all 2–15 tuplets preserve the total beat and original attack positions at both PPQ resolutions", () => {
+  for (const scale of [1, 2])
+    for (let count = 2; count <= 15; count++) {
+      const attacks = Array.from({ length: count }, (_, i) => ({
+        start: Math.floor((i * 192 * scale) / count) / scale,
+        end: Math.floor(((i + 1) * 192 * scale) / count) / scale,
+        pitch: 72,
+        velocity: 100,
+        attrs:
+          i === 0
+            ? {
+                ntupletEnabled: true,
+                ntupletCount: count,
+                ntupletBaseDur: 2,
+                ntupletDir: "auto",
+              }
+            : undefined,
+      }));
+      const written = notateRhythm(attacks, [48], null);
+      const g = written[0].group;
+      assert.equal(g.count, count);
+      const atoms = written.flatMap((n) =>
+        rhythmAtoms(n.start, n.end, [g], false),
+      );
+      assert.equal(atoms.length, count);
+      assert.equal(
+        atoms.reduce((n, atom) => n + atom.ticks, 0),
+        192,
+      );
+      for (const [i, n] of written.entries()) {
+        assert.equal(n.playStart, attacks[i].start);
+        assert.equal(n.playEnd, attacks[i].end);
+        assert.equal(n.start, snapTuplet(attacks[i].start, g));
+        assert.equal(n.end, written[i + 1]?.start ?? 192);
+      }
+    }
+  assert.deepEqual(
+    [33, 48, 63, 96].map((t) => snapDisplay(t, [48, 32])),
+    [32, 48, 64, 96],
+  );
+});
+
+test("rest correction and interpretation differ from voice rest visibility", async (t) => {
+  const doc = await newSonDocument();
+  t.after(() => doc.close());
+  doc.setTrackNotes(
+    1,
+    0,
+    notes(4).map((n, i) => ({ ...n, end: n.start + [11, 83, 128, 154][i] })),
+  );
+  const style = doc.trackStaffStyle(1, 0);
+  for (const [flags, expected] of [
+    [{ showRests: false }, [48, 96, 144, 144]],
+    [{ showRests: true }, [48, 192, 192, 144]],
+    [{ interpretation: true }, [192, 192, 192, 192]],
+  ]) {
+    doc.setTrackStaffStyle(1, 0, { ...style, ...flags });
+    const items = score(doc).measures[0].staves.treble.items;
+    assert.deepEqual(
+      items.filter((i) => i.kind === "chord").map((i) => i.durationTicks),
+      expected,
+    );
+    assert.equal(
+      items.some((i) => i.kind === "rest"),
+      !flags.interpretation,
+    );
+  }
+  doc.setTrackNotes(1, 0, [
+    { key: 127, start: 0, end: 192, velocity: 65 },
+    { key: 0, start: 384, end: 576, velocity: 63 },
+  ]);
+  doc.setTrackStaffStyle(1, 0, {
+    ...style,
+    voices: style.voices.map((v) => ({ ...v, showRests: false })),
+  });
+  const items = score(doc).measures[0].staves.treble.items;
+  assert.deepEqual(
+    items.map((i) => [i.kind, i.sourcePitch, i.staffPosOffset]),
+    [
+      ["rest", 127, 2],
+      ["rest", 0, -2],
+    ],
+  );
+});

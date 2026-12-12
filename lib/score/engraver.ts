@@ -18,6 +18,7 @@ import {
   CLEFS, changeWidth, mapNotatorNotehead, staffAt, staffChanges,
   type StaffChange, type NoteheadStyle,
 } from "./notation";
+import { notateRhythm, rhythmAtoms, type TupletSpan } from "./rhythm";
 import type {
   NotationSymbol,
   SignatureChange,
@@ -45,7 +46,7 @@ export type NoteDurationType =
   | "quarter"
   | "eighth"
   | "sixteenth"
-  | "thirtysecond";
+  | "thirtysecond" | "sixtyfourth" | "128th" | "256th" | "512th";
 
 export interface ScoreOptions {
   staffMode: StaffMode;
@@ -69,6 +70,7 @@ export interface RawScoreNote {
   channel?: number;
   attrs?: SingleNoteAttributes;
   /** Original pre-loop, pre-delay start tick in cycle 0 (for metadata matching) */
+  userRest?: boolean;
   origStart?: number;
   sourceEvent?: number;
   /** Original pre-transpose pitch (for metadata matching) */
@@ -118,6 +120,7 @@ export interface EngravedChord {
   triplet: boolean;
   tupletCount?: number;
   tupletDir?: StemDirection;
+  group?: TupletSpan;
   voiceIndex?: number;
   hideStem?: boolean;
   beamMode?: "auto" | "beamOn" | "breakBeam";
@@ -139,6 +142,10 @@ export interface EngravedRest {
   durationType: NoteDurationType;
   dotted: boolean;
   wholeBar: boolean;
+  group?: TupletSpan;
+  sourceEvent?: number;
+  sourceTick?: number;
+  sourcePitch?: number;
   voiceIndex?: number;
   /** Optional vertical shift in half-spaces for multi-voice rest separation */
   staffPosOffset?: number;
@@ -225,7 +232,7 @@ export interface EngravedTrackScore {
   resolvedMode: ResolvedStaffMode;
   staffIds: StaffId[];
   signs: Record<StaffId, StaffChange[]>;
-  displayGrid: number;
+  displayGrids: number[];
   keyFifths: number;
   measures: EngravedMeasure[];
   totalWidth: number;
@@ -408,63 +415,6 @@ function mapDrumPitch(pitch: number): {
 
 // ─── Rhythm Decomposition ───────────────────────────────────────────────────
 
-interface RhythmAtom {
-  ticks: number;
-  type: NoteDurationType;
-  dotted: boolean;
-  triplet: boolean;
-}
-
-const CANONICAL_DURATIONS: RhythmAtom[] = [
-  { ticks: 768, type: "whole", dotted: false, triplet: false },
-  { ticks: 576, type: "half", dotted: true, triplet: false },
-  { ticks: 384, type: "half", dotted: false, triplet: false },
-  { ticks: 288, type: "quarter", dotted: true, triplet: false },
-  { ticks: 192, type: "quarter", dotted: false, triplet: false },
-  { ticks: 144, type: "eighth", dotted: true, triplet: false },
-  { ticks: 96, type: "eighth", dotted: false, triplet: false },
-  { ticks: 72, type: "sixteenth", dotted: true, triplet: false },
-  { ticks: 64, type: "eighth", dotted: false, triplet: true },
-  { ticks: 48, type: "sixteenth", dotted: false, triplet: false },
-  { ticks: 32, type: "sixteenth", dotted: false, triplet: true },
-  { ticks: 24, type: "thirtysecond", dotted: false, triplet: false },
-];
-
-const REST_DURATIONS: RhythmAtom[] = CANONICAL_DURATIONS.filter(
-  (d) => !d.triplet,
-);
-
-/** Pick closest canonical duration <= ticks, or decompose greedily into tied atoms. */
-function decomposeDuration(
-  ticks: number,
-  forRest: boolean,
-  maxAtoms: number = 3,
-): RhythmAtom[] {
-  const table = forRest ? REST_DURATIONS : CANONICAL_DURATIONS;
-  const out: RhythmAtom[] = [];
-  let rem = Math.max(24, Math.round(ticks));
-
-  while (rem >= 24 && out.length < maxAtoms) {
-    // Allow small tolerance (±6 ticks) to snap neatly to dotted/triplet figures
-    let picked = table.find((d) => Math.abs(d.ticks - rem) <= 6);
-    if (!picked) {
-      picked = table.find((d) => d.ticks <= rem) ?? table[table.length - 1];
-    }
-    out.push(picked);
-    rem -= picked.ticks;
-  }
-
-  if (out.length === 0) {
-    out.push({
-      ticks: 24,
-      type: "thirtysecond",
-      dotted: false,
-      triplet: false,
-    });
-  }
-  return out;
-}
-
 export function beamLevelForDuration(type: NoteDurationType): number {
   switch (type) {
     case "eighth":
@@ -473,6 +423,14 @@ export function beamLevelForDuration(type: NoteDurationType): number {
       return 2;
     case "thirtysecond":
       return 3;
+    case "sixtyfourth":
+      return 4;
+    case "128th":
+      return 5;
+    case "256th":
+      return 6;
+    case "512th":
+      return 7;
     default:
       return 0;
   }
@@ -511,15 +469,16 @@ export function extractRawNotes(
   // forced output channel. Carry that identity through every repetition.
   if (meta) {
     for (const note of meta.notes) {
-      if (!note.played) continue;
-      const [key, velocity, channel] = note.played;
+      const userRest = note.pitch === 0 || note.pitch === 127;
+      if (!note.played && !userRest) continue;
+      const [key, velocity, channel] = note.played ?? [note.pitch, note.velocity, note.channel];
       const start = note.fileTick / scale;
       if (loopTicks > 0 && start >= loopTicks) continue;
       const end = note.endFileTick == null
         ? loopTicks || start + 192
         : Math.max(start + 1 / scale, note.endFileTick / scale);
       baseNotes.push({
-        start, end, pitch: transpose(key, channel), velocity, channel: note.channel,
+        start, end, userRest, pitch: userRest ? key : transpose(key, channel), velocity, channel: note.channel,
         origStart: note.tick, origPitch: note.pitch, attrs: note.attrs,
         sourceEvent: note.eventIndex,
       });
@@ -638,12 +597,14 @@ function buildMeasureSpans(
   let prevNum = -1;
   let prevDen = -1;
 
-  while (tick < minTotal && out.length < 512) {
+  // Keep a finite bound for corrupt signature maps without cutting short
+  // valid scores at the old 512-bar viewport limit.
+  while (tick < minTotal && out.length < 16384) {
     while (sigIdx + 1 < sigs.length && sigs[sigIdx + 1].tick <= tick) {
       sigIdx++;
     }
     const sig = sigs[sigIdx];
-    const barTicks = Math.max(192, sig.barTicks || 768);
+    const barTicks = Math.max(1, sig.barTicks || 768);
     const nextSigTick =
       sigIdx + 1 < sigs.length ? sigs[sigIdx + 1].tick : Infinity;
     const len =
@@ -737,31 +698,9 @@ export function engraveTrack(
   );
 
   const staffStyle = meta?.staffStyle ?? null;
-  const grid = Math.max(24, options.displayQuantize || 48);
-
-  // Quantize note starts/ends to display grid while preserving exact unquantized playback ticks
-  const quantized: (RawScoreNote & { playStart: number; playEnd: number })[] =
-    rawNotes.map((n) => {
-      if (n.attrs?.ntupletEnabled && n.attrs.ntupletCount >= 2) {
-        return {
-          ...n,
-          playStart: n.start,
-          playEnd: n.end,
-          start: Math.max(0, n.start),
-          end: Math.max(n.start + 16, n.end),
-        };
-      }
-      const qStart = Math.max(0, Math.round(n.start / grid) * grid);
-      const rawLen = Math.max(grid, n.end - n.start);
-      const qLen = Math.max(grid, Math.round(rawLen / grid) * grid);
-      return {
-        ...n,
-        playStart: n.start,
-        playEnd: n.end,
-        start: qStart,
-        end: qStart + qLen,
-      };
-    });
+  const displayGrids = options.displayQuantize > 0
+    ? [options.displayQuantize] : meta?.displayGrids?.length ? meta.displayGrids : [48];
+  const quantized = notateRhythm(rawNotes, displayGrids, staffStyle);
 
   const lastNoteEnd = quantized.reduce((m, n) => Math.max(m, n.end), 0);
   const effectiveTotalTicks = Math.max(totalTicks, lastNoteEnd);
@@ -816,7 +755,7 @@ export function engraveTrack(
   const isPolyphonic = Boolean(
     staffStyle?.voices[0]?.enabled || enabledVoices.length >= 2,
   );
-  const globalShowRests = staffStyle ? staffStyle.showRests : true;
+  const globalShowRests = isPolyphonic ? enabledVoices.some(v => v.showRests) : staffStyle?.voices[0].showRests ?? true;
 
   // Slice quantized notes across measure boundaries
   interface MeasureNoteSlice {
@@ -830,6 +769,8 @@ export function engraveTrack(
     sourceTick: number;
     sourcePitch: number;
     sourceEvent?: number;
+    group?: TupletSpan;
+    userRest?: boolean;
     playStart: number;
     playEnd: number;
     isLoopRepeat?: boolean;
@@ -841,7 +782,14 @@ export function engraveTrack(
   }
 
   const slicesByMeasure: MeasureNoteSlice[][] = spans.map(() => []);
+  // Quantized attacks are sorted. Only revisit bars crossed by a sustain.
+  let firstMeasure = 0;
   for (const note of quantized) {
+    while (firstMeasure < spans.length &&
+        spans[firstMeasure].startTick + spans[firstMeasure].lengthTicks <= note.start) {
+      firstMeasure++;
+    }
+    if (firstMeasure === spans.length) break;
     const staff: StaffId =
       resolvedMode === "grand"
         ? note.pitch >= splitPoint
@@ -864,7 +812,7 @@ export function engraveTrack(
     const dispTranspose = staff === "drums" ? 0 : signs[staff][0].transpose;
     const displayPitch = Math.max(0, Math.min(127, note.pitch + dispTranspose));
 
-    for (let m = 0; m < spans.length; m++) {
+    for (let m = firstMeasure; m < spans.length; m++) {
       const sp = spans[m];
       const barEnd = sp.startTick + sp.lengthTicks;
       if (note.end <= sp.startTick) break;
@@ -881,6 +829,8 @@ export function engraveTrack(
         sourceTick: note.origStart ?? note.start,
         sourcePitch: note.origPitch ?? note.pitch,
         sourceEvent: note.sourceEvent,
+        userRest: note.userRest,
+        group: note.group,
         velocity: note.velocity,
         startInBar: segStart - sp.startTick,
         endInBar: segEnd - sp.startTick,
@@ -984,7 +934,8 @@ export function engraveTrack(
             : staffSlices;
           if (vSlices.length === 0) continue;
 
-          const voiceShowRests = globalShowRests && voiceCfg.showRests;
+          const voiceShowRests = voiceCfg.showRests;
+          const groups = [...new Set(vSlices.flatMap(s => s.group ? [s.group] : []))].sort((a,b)=>a.start-b.start);
           const restShift = multiVoiceInBar ? (vi % 2 === 0 ? 3 : -3) : 0;
           const voiceStartItemIdx = items.length;
 
@@ -996,6 +947,22 @@ export function engraveTrack(
           }
           const onsets = [...onsetMap.keys()].sort((a, b) => a - b);
 
+          const addRests = (from: number, to: number, manual?: MeasureNoteSlice) => {
+            if (!manual && !voiceShowRests) return;
+            let tick = from;
+            for (const atom of rhythmAtoms(sp.startTick+from, sp.startTick+to, groups, true)) {
+              items.push({
+                kind: "rest", tickInMeasure: tick, absTick: sp.startTick+tick,
+                durationTicks: atom.ticks, durationType: atom.type, dotted: atom.dotted,
+                wholeBar:false, voiceIndex:voiceCfg.idx,
+                sourceEvent:manual?.sourceEvent, sourceTick:manual?.sourceTick, sourcePitch:manual?.sourcePitch,
+                group:atom.group,
+                staffPosOffset:manual ? Math.max(-20, Math.min(20, (manual.velocity-64)*2)) : restShift,
+                x:contentStartX+(tick/sp.lengthTicks)*contentW,
+              });
+              tick+=atom.ticks;
+            }
+          };
           let curTick = 0;
 
           for (let oi = 0; oi < onsets.length; oi++) {
@@ -1003,64 +970,20 @@ export function engraveTrack(
             const nextOnset =
               oi + 1 < onsets.length ? onsets[oi + 1] : sp.lengthTicks;
 
-            // Fill leading/intermediate gap with rests
-            if (voiceShowRests && onset > curTick + 12) {
-              let rTick = curTick;
-              for (const atom of decomposeDuration(onset - curTick, true, 4)) {
-                items.push({
-                  kind: "rest",
-                  tickInMeasure: rTick,
-                  absTick: sp.startTick + rTick,
-                  durationTicks: atom.ticks,
-                  durationType: atom.type,
-                  dotted: atom.dotted,
-                  wholeBar: false,
-                  voiceIndex: voiceCfg.idx,
-                  staffPosOffset: restShift,
-                  x: contentStartX + (rTick / sp.lengthTicks) * contentW,
-                });
-                rTick += atom.ticks;
-              }
+            if (onset > curTick) addRests(curTick,onset);
+            const slices = onsetMap.get(onset)!;
+            for (const rest of slices.filter(s=>s.userRest)) {
+              const end = Math.min(rest.endInBar,nextOnset);
+              addRests(onset,end,rest);
+              curTick=Math.max(curTick,end);
             }
-
-            const chordSlices = onsetMap.get(onset)!;
-            const rawChordEnd = Math.max(...chordSlices.map((s) => s.endInBar));
-            const cappedDur = Math.max(
-              24,
-              Math.min(rawChordEnd, nextOnset) - onset,
-            );
+            const chordSlices = slices.filter(s=>!s.userRest);
+            if (!chordSlices.length) continue;
+            const rawEnd = Math.max(...chordSlices.map((s) => s.endInBar));
+            const end = staffStyle?.noOverlap === false && !staffStyle.interpretation
+              ? rawEnd : Math.min(rawEnd, nextOnset);
             const firstAttrs = chordSlices.find((s) => s.attrs)?.attrs;
-            const explicitTuplet =
-              firstAttrs?.ntupletEnabled && firstAttrs.ntupletCount >= 2
-                ? firstAttrs.ntupletCount
-                : undefined;
-
-            // For explicit N-tuplets, use single atom matching base duration when possible
-            let atoms: RhythmAtom[];
-            if (explicitTuplet) {
-              const baseMap: NoteDurationType[] = [
-                "quarter",
-                "eighth",
-                "sixteenth",
-                "thirtysecond",
-                "thirtysecond",
-                "half",
-                "whole",
-              ];
-              const baseType =
-                baseMap[firstAttrs?.ntupletBaseDur ?? 1] ??
-                decomposeDuration(cappedDur, false, 1)[0].type;
-              atoms = [
-                {
-                  ticks: cappedDur,
-                  type: baseType,
-                  dotted: false,
-                  triplet: explicitTuplet === 3,
-                },
-              ];
-            } else {
-              atoms = decomposeDuration(cappedDur, false, 3);
-            }
+            const atoms = rhythmAtoms(sp.startTick + onset, sp.startTick + end, groups, false);
 
             let atomTick = onset;
             for (let ai = 0; ai < atoms.length; ai++) {
@@ -1071,18 +994,8 @@ export function engraveTrack(
               const heads: EngravedNotehead[] = [];
               for (const sl of chordSlices) {
                 const na = sl.attrs;
-                const headPlayStart =
-                  isFirst && isLast
-                    ? sl.playStart
-                    : isFirst
-                      ? sl.playStart
-                      : sp.startTick + atomTick;
-                const headPlayEnd =
-                  isFirst && isLast
-                    ? Math.max(sl.playStart + 24, sl.playEnd)
-                    : isLast
-                      ? Math.max(sp.startTick + atomTick + 24, sl.playEnd)
-                      : sp.startTick + atomTick + atom.ticks;
+                const headPlayStart = isFirst ? sl.playStart : Math.max(sl.playStart,sp.startTick+atomTick);
+                const headPlayEnd = isLast ? sl.playEnd : Math.min(sl.playEnd,sp.startTick+atomTick+atom.ticks);
                 if (staff === "drums") {
                   const dm = mapDrumPitch(sl.displayPitch);
                   heads.push({
@@ -1226,8 +1139,9 @@ export function engraveTrack(
                 durationType: atom.type,
                 dotted: atom.dotted,
                 triplet: atom.triplet,
-                tupletCount: explicitTuplet ?? (atom.triplet ? 3 : undefined),
-                tupletDir: firstAttrs?.ntupletDir,
+                group: atom.group,
+                tupletCount: atom.group?.count,
+                tupletDir: atom.group?.dir,
                 voiceIndex: voiceCfg.idx,
                 hideStem,
                 beamMode: firstAttrs?.beamMode,
@@ -1243,28 +1157,7 @@ export function engraveTrack(
             curTick = Math.max(curTick, atomTick);
           }
 
-          if (voiceShowRests && curTick < sp.lengthTicks - 12) {
-            let rTick = curTick;
-            for (const atom of decomposeDuration(
-              sp.lengthTicks - curTick,
-              true,
-              4,
-            )) {
-              items.push({
-                kind: "rest",
-                tickInMeasure: rTick,
-                absTick: sp.startTick + rTick,
-                durationTicks: atom.ticks,
-                durationType: atom.type,
-                dotted: atom.dotted,
-                wholeBar: false,
-                voiceIndex: voiceCfg.idx,
-                staffPosOffset: restShift,
-                x: contentStartX + (rTick / sp.lengthTicks) * contentW,
-              });
-              rTick += atom.ticks;
-            }
-          }
+          if (curTick < sp.lengthTicks) addRests(curTick,sp.lengthTicks);
 
           // Compute beat-aware slanted beam groups per voice
           const isCompound = sp.denominator === 8 && sp.numerator % 3 === 0;
@@ -1290,49 +1183,28 @@ export function engraveTrack(
           );
           beams.push(...voiceBeams);
 
-          // Collect explicit N-tuplet brackets (2..15) for this voice
-          let runStart = -1;
-          let runCount = 0;
-          let runDir: 1 | -1 = 1;
-          const flushTuplet = (endIdx: number) => {
-            if (runStart >= 0 && endIdx >= runStart && runCount >= 2) {
-              // Skip bracket if the entire tuplet already shares one beam (beam renders the number)
-              const startChord = items[runStart] as EngravedChord;
-              const endChord = items[endIdx] as EngravedChord;
-              const sameBeam =
-                startChord.beamGroupId >= 0 &&
-                startChord.beamGroupId === endChord.beamGroupId;
-              if (!sameBeam) {
-                tuplets.push({
-                  count: runCount,
-                  startItemIdx: runStart,
-                  endItemIdx: endIdx,
-                  dir: runDir,
-                });
+          // A bracket covers the whole group, including any initial or
+          // intervening rest. Put the number on the beam only if shared.
+          for (let idx = voiceStartItemIdx; idx < items.length;) {
+            const first = items[idx];
+            const group = first.group;
+            if (!group) { idx++; continue; }
+            let last = idx;
+            while (last+1 < items.length && items[last+1].group === group) last++;
+            const run = items.slice(idx,last+1);
+            const chord = run.find((it): it is EngravedChord => it.kind === "chord");
+            const beam = chord && chord.beamGroupId >= 0 ? beams[chord.beamGroupId] : undefined;
+            if (group.dir !== "hide") {
+              const dir = group.dir === "up" ? 1 : group.dir === "down" ? -1 : chord?.stemDir ?? 1;
+              if (beam && beam.itemIndices.length === run.length && dir === beam.stemDir &&
+                  run.every(it => it.kind === "chord" && it.beamGroupId === beam.id)) {
+                beam.tupletCount = group.count;
+              } else {
+                tuplets.push({count:group.count, startItemIdx:idx, endItemIdx:last,dir});
               }
             }
-            runStart = -1;
-            runCount = 0;
-          };
-          for (let idx = voiceStartItemIdx; idx < items.length; idx++) {
-            const it = items[idx];
-            if (it.kind === "chord" && it.tupletCount && it.tupletCount >= 2) {
-              if (runStart < 0 || it.tupletCount !== runCount) {
-                flushTuplet(idx - 1);
-                runStart = idx;
-                runCount = it.tupletCount;
-                runDir =
-                  it.tupletDir === "up"
-                    ? 1
-                    : it.tupletDir === "down"
-                      ? -1
-                      : it.stemDir;
-              }
-            } else {
-              flushTuplet(idx - 1);
-            }
+            idx=last+1;
           }
-          flushTuplet(items.length - 1);
         }
       }
 
@@ -1436,7 +1308,7 @@ export function engraveTrack(
     resolvedMode,
     staffIds,
     signs,
-    displayGrid: grid,
+    displayGrids,
     keyFifths,
     measures,
     totalWidth: cursorX,
@@ -1473,14 +1345,10 @@ function computeBeamGroups(
       forcedStemDir ?? (staff === "drums" ? 1 : avg < 4 ? 1 : -1);
 
     let maxBeam = 1;
-    let tupletCount: number | undefined;
     for (const c of chords) {
       c.stemDir = stemDir;
       c.beamGroupId = id;
       maxBeam = Math.max(maxBeam, beamLevelForDuration(c.durationType));
-      if (c.tupletCount && c.tupletCount >= 2) {
-        tupletCount = c.tupletCount;
-      }
     }
 
     const first = chords[0];
@@ -1505,14 +1373,14 @@ function computeBeamGroups(
       const t = (c.x - first.x) / dx;
       const beamHere = startPos + (endPos - startPos) * t;
       if (stemDir === 1) {
-        const needed = c.notes[c.notes.length - 1].staffPos + 5.2;
+        const needed = c.notes[c.notes.length - 1].staffPos + 5.2 + Math.max(0, maxBeam-2)*1.25;
         if (beamHere < needed) {
           const lift = needed - beamHere;
           startPos += lift;
           endPos += lift;
         }
       } else {
-        const needed = c.notes[0].staffPos - 5.2;
+        const needed = c.notes[0].staffPos - 5.2 - Math.max(0, maxBeam-2)*1.25;
         if (beamHere > needed) {
           const drop = beamHere - needed;
           startPos -= drop;
@@ -1528,7 +1396,6 @@ function computeBeamGroups(
       beamCount: maxBeam,
       startStaffPos: startPos,
       endStaffPos: endPos,
-      tupletCount,
     });
     current = [];
   };
@@ -1546,13 +1413,18 @@ function computeBeamGroups(
       const beat = Math.floor(it.tickInMeasure / beamSpanTicks);
       if (
         current.length > 0 &&
-        beat !== currentBeat &&
+        (beat !== currentBeat || items[current[0]].group !== it.group) &&
         it.beamMode !== "beamOn"
       ) {
         flush();
       }
       current.push(i);
       currentBeat = beat;
+    } else if (it.kind === "rest" && it.group &&
+        current.length && items[current[0]].group === it.group &&
+        items[i+1]?.kind === "chord" && items[i+1].group === it.group) {
+      // A rest inside a beamable tuplet keeps its bracket (N_TUPLET #2).
+      continue;
     } else {
       flush();
       currentBeat = -1;

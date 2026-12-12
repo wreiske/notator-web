@@ -679,7 +679,7 @@ export function ScoreLayoutDialog({
                       ["upperMinor", "Upper minor"],
                       ["lowerMinor", "Lower minor"],
                       ["interpretation", "Interpretation"],
-                      ["showRests", "Show Rests"],
+                      ["showRests", "Rest correction"],
                       ["noOverlap", "No Overlap"],
                     ] as const
                   ).map(([k, label]) => (
@@ -937,7 +937,7 @@ export function ScoreLayoutDialog({
                     }`}
                   >
                     <span>
-                      #{ev.index} {midiPitchName(ev.data1)}
+                      #{ev.index} {ev.data1 === 0 || ev.data1 === 127 ? "Rest" : midiPitchName(ev.data1)}
                     </span>
                     <span className="text-[9px] opacity-80">t:{ev.tick}</span>
                   </button>
