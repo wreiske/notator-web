@@ -11,6 +11,7 @@
 //! Build with `--features wasm` for the browser bindings in [`wasm`].
 
 pub mod adaptive;
+pub mod arrange;
 pub mod batch;
 pub mod disk;
 pub mod edit;

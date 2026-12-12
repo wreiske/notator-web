@@ -35,7 +35,7 @@ pub struct Library {
     pub unit: u8,
     pub packets: usize,
     pub complete_playback: bool,
-    pub last_load: u32,
+    pub last_load: i32,
     pub incomplete: usize,
     pub conflicts: usize,
     pub invalid: usize,
@@ -48,7 +48,7 @@ pub struct Library {
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "wasm", derive(Serialize), serde(rename_all = "camelCase"))]
 pub struct ToneLoad {
-    pub file_tick: u32,
+    pub file_tick: i32,
     pub slot: u16,
     pub port: u8,
     pub unit: u8,
@@ -521,10 +521,10 @@ impl Image {
             },
         }
     }
-    fn add(&mut self, w: &Write, tick: Option<u32>) {
+    fn add(&mut self, w: &Write, tick: Option<i32>) {
         self.info.packets += 1;
         if let Some(t) = tick {
-            self.info.last_load = self.info.last_load.max(t);
+            self.info.last_load = if self.info.packets == 1 { t } else { self.info.last_load.max(t) };
         } else {
             self.info.complete_playback = false;
         }

@@ -23,6 +23,7 @@ export const sondocument_addMidiMixerEvent: (a: number, b: number, c: number, d:
 export const sondocument_addSymbol: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => [number, number, number];
 export const sondocument_addSysexHandshake: (a: number, b: number, c: number, d: number, e: any) => [number, number, number];
 export const sondocument_addSysexPacket: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number];
+export const sondocument_applyArrangement: (a: number, b: number, c: number, d: any) => [number, number, number];
 export const sondocument_applyEventEdit: (a: number, b: number, c: number, d: number, e: number, f: number, g: any) => [number, number, number];
 export const sondocument_applyHyperEdit: (a: number, b: number, c: number, d: number, e: number, f: number, g: any) => [number, number, number];
 export const sondocument_applyPianoRoll: (a: number, b: number, c: number, d: number, e: number, f: number, g: any) => [number, number, number, number];
@@ -30,6 +31,7 @@ export const sondocument_arrToPatt: (a: number, b: any) => [number, number, numb
 export const sondocument_arrangeCopy: (a: number, b: any) => [number, number, number];
 export const sondocument_arrangeEntries: (a: number) => [number, number, number];
 export const sondocument_arrangeTransposeDisabledMask: (a: number, b: number) => number;
+export const sondocument_arrangementSnapshot: (a: number) => [number, number, number];
 export const sondocument_audioTrigger: (a: number, b: number) => number;
 export const sondocument_batchEdit: (a: number, b: number, c: number, d: any, e: number, f: number) => [number, number, number];
 export const sondocument_changeMeter: (a: number, b: number, c: number, d: number) => number;
@@ -222,6 +224,7 @@ export const sondocument_transformEdit: (a: number, b: number, c: number, d: any
 export const sondocument_transformHistory: (a: number) => [number, number, number];
 export const sondocument_transformMulti: (a: number, b: number, c: number, d: number, e: any) => [number, number, number];
 export const sondocument_transformTempoEvents: (a: number, b: number, c: number, d: number, e: number, f: any) => [number, number, number];
+export const sondocument_undoArrangement: (a: number, b: number, c: number) => [number, number];
 export const sondocument_undoTrack: (a: number) => number;
 export const sondocument_undoTransform: (a: number) => number;
 export const sondocument_universalMap: (a: number, b: number) => [number, number, number];

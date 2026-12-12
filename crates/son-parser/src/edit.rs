@@ -624,14 +624,14 @@ pub fn new_arrange_event(e: &ArrangeEntry) -> Event {
 }
 
 /// An arrangement entry as an editor shows it: positions in view ticks.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "wasm", derive(Serialize, Deserialize))]
 #[cfg_attr(feature = "wasm", serde(rename_all = "camelCase"))]
 pub struct ArrangeEdit {
     /// Pattern number, 0 = stop.
     pub pattern: u8,
-    /// Start in view ticks.
-    pub tick: u32,
+    /// Start in view ticks. A 384 PPQ song can start a pattern on a half tick.
+    pub tick: f64,
     /// 0 = a .. 3 = d.
     pub chain: u8,
     pub transpose: i8,
@@ -641,47 +641,42 @@ pub struct ArrangeEdit {
     /// `None` preserves the existing entry's bytes (or default `0x80D2` in 16-track / `0` in 32-track).
     #[cfg_attr(feature = "wasm", serde(default))]
     pub mute_mask_hi: Option<u16>,
-    /// Ticks of the pattern played before its bar 1 (0 = none).
-    pub upbeat_ticks: u32,
+    /// Positive plays a pickup, negative cuts into the pattern, zero starts at bar 1.
+    pub upbeat_ticks: f64,
     pub name: String,
 }
 
 impl ArrangeEdit {
     pub fn from_entry(img: &SonImage, e: &ArrangeEntry) -> Self {
-        let sc = img.ticks_per_quarter() / 192;
+        let sc = f64::from(img.ticks_per_quarter() / 192);
         ArrangeEdit {
             pattern: e.pattern,
-            tick: to_view_tick(img, e.position),
+            tick: (f64::from(e.position) - f64::from(TICK_ORIGIN)) / sc,
             chain: e.chain,
             transpose: e.transpose,
             mute_mask: e.mute_mask,
             mute_mask_hi: Some(e.mute_mask_hi),
-            upbeat_ticks: TICK_ORIGIN.saturating_sub(e.upbeat) / sc,
+            upbeat_ticks: (f64::from(TICK_ORIGIN) - f64::from(e.upbeat)) / sc,
             name: e.name.trim_end().to_string(),
         }
     }
 
-    /// The stored entry this edit describes. Fields the editor did not
-    /// change are taken from `old` untouched, so values the editor's units
-    /// cannot express (odd 1/1536 positions, unusual upbeats) survive.
+    /// Reuse the raw entry when a field is unchanged. New values on this
+    /// low-level path are limited to the file's 20-bit range. Interactive
+    /// callers use `arrange::apply` to reject invalid values before writing.
     pub fn to_entry(&self, img: &SonImage, old: Option<&ArrangeEntry>) -> ArrangeEntry {
-        let sc = img.ticks_per_quarter() / 192;
-        let shown = old.map(|o| ArrangeEdit::from_entry(img, o));
-        let keep = |same: fn(&ArrangeEdit, &ArrangeEdit) -> bool| shown.as_ref().is_some_and(|s| same(s, self));
-        let old_or = |f: fn(&ArrangeEntry) -> u32, new: u32, same: bool| match old {
-            Some(o) if same => f(o),
-            _ => new,
+        let sc = f64::from(img.ticks_per_quarter() / 192);
+        let raw = |tick: f64, prior: Option<u32>| {
+            let pos = f64::from(TICK_ORIGIN) + tick * sc;
+            prior.filter(|&p| f64::from(p) == pos)
+                .unwrap_or_else(|| pos.round().clamp(0.0, 0x000F_FFFE as f64) as u32)
         };
         ArrangeEntry {
             pattern: self.pattern.min(99),
-            position: old_or(|o| o.position, to_raw_position(img, self.tick), keep(|a, b| a.tick == b.tick)),
+            position: raw(self.tick, old.map(|o| o.position)),
             transpose: self.transpose.clamp(-63, 64),
             chain: self.chain & 3,
-            upbeat: old_or(
-                |o| o.upbeat,
-                TICK_ORIGIN.saturating_sub(self.upbeat_ticks * sc),
-                keep(|a, b| a.upbeat_ticks == b.upbeat_ticks),
-            ),
+            upbeat: raw(-self.upbeat_ticks, old.map(|o| o.upbeat)),
             mute_mask: self.mute_mask,
             mute_mask_hi: self.mute_mask_hi.unwrap_or_else(|| {
                 old.map(|o| o.mute_mask_hi).unwrap_or_else(|| {
@@ -693,7 +688,7 @@ impl ArrangeEdit {
                 })
             }),
             name: match old {
-                Some(o) if keep(|a, b| a.name == b.name) => o.name.clone(),
+                Some(o) if o.name.trim_end() == self.name => o.name.clone(),
                 _ => self.name.clone(),
             },
             event_index: old.map_or(0, |o| o.event_index),

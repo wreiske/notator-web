@@ -859,7 +859,7 @@ export class PlaybackEngine {
     let res: LocateChaseResult | null = null;
     try {
       res = this.locateChaseProvider(
-        Math.max(0, this.quantizeTick(targetTick)),
+        this.isUsingArrangement() ? this.quantizeTick(targetTick) : Math.max(0, this.quantizeTick(targetTick)),
         this.isUsingArrangement(),
         pattern,
       );
@@ -1700,7 +1700,8 @@ export class PlaybackEngine {
   seekSongTick(songTick: number): void {
     if (!this.song) return;
     this.externalResume = false;
-    const clamped = Math.max(0, this.quantizeTick(songTick));
+    const first = this.isUsingArrangement() ? Math.min(0, this.song.startTick ?? 0) : 0;
+    const clamped = Math.max(first, this.quantizeTick(songTick));
 
     if (!this.isUsingArrangement()) {
       this.seekTo(clamped);
@@ -1710,7 +1711,7 @@ export class PlaybackEngine {
     const targetIdx = this.rowAt(clamped);
     const row = this.song.arrangement[targetIdx];
     // The first row can start part way into a bar. Keep its clock lead-in
-    // negative only in row-relative coordinates, never in song time.
+    // even when the first launch falls inside a pickup before bar 1.
     const rel = Math.max(this.rowStart(targetIdx), clamped - row.tickPosition);
     const wasPlaying = this.state === "playing";
     this.stopScheduler();
@@ -1725,7 +1726,7 @@ export class PlaybackEngine {
       this.state = "playing";
       if (this.midiClockEnabled && this.midiClockTransport) {
         this.midiClockTransport.sendSpp(
-          Math.floor((this.currentEntryTickPosition + relClamped) / 48),
+          Math.max(0, Math.floor((this.currentEntryTickPosition + relClamped) / 48)),
         );
       }
       this.emitPosition(relClamped);
@@ -1841,7 +1842,7 @@ export class PlaybackEngine {
     const startTarget =
       this.cycleEnabled && this.rightLocator > this.leftLocator
         ? this.classicTiming?.start ?? this.leftLocator
-        : 0;
+        : this.isUsingArrangement() ? Math.min(0, this.song.startTick ?? 0) : 0;
 
     if (this.isUsingArrangement()) {
       this.state = "stopped";
@@ -1860,7 +1861,7 @@ export class PlaybackEngine {
       // A song may begin with its first row at a later bar. The ST
       // locates the actual start position and sends Continue there.
       const start = this.getSongTick();
-      if (start === 0) {
+      if (start <= 0) {
         if (this.classicTiming && this.leftLocator > 0) this.midiClockTransport.sendSpp(0);
         this.midiClockTransport.sendRealtime(0xfa); // MIDI Start
       } else {
@@ -1902,7 +1903,7 @@ export class PlaybackEngine {
 
     this.state = "playing";
     if (this.midiClockEnabled && this.midiClockTransport) {
-      if (chaseTick === 0) {
+      if (chaseTick <= 0) {
         this.midiClockTransport.sendRealtime(0xfa); // MIDI Start
       } else {
         this.midiClockTransport.sendSpp(Math.floor(chaseTick / 48));
@@ -2690,7 +2691,8 @@ export class PlaybackEngine {
       this.song?.stopTick === span.base + end && until >= end;
     const cut = !linear && until >= end && this.classicTiming?.release === span.base + end;
     const lastPulse = terminal || nextRow || cut ? span.base + end : absEnd;
-    let pulse = Math.ceil(absStart / 8) * 8;
+    // START may sound a pickup before bar one. F8 begins at zero.
+    let pulse = Math.max(0, Math.ceil(absStart / 8) * 8);
     // The ST sends a due F8 before processing events at that tick,
     // including the pulse at an explicit terminal P_PATT 0.
     const clocksThrough = (limit: number) => {

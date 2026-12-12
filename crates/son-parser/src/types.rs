@@ -61,10 +61,12 @@ pub struct SongData {
     /// Bar boundary where START begins in Arrange mode. A partial bar
     /// before the first P_PATT is heard as silence with clock and click.
     pub start_tick: u32,
+    /// Signed file position of START, including any silence before a pickup.
+    pub start_file_tick: i32,
     /// An explicit P_PATT 0 ends playback at this view tick. Otherwise
     /// the last visible row is an estimate of a useful listening window.
     pub stop_tick: Option<u32>,
-    pub stop_file_tick: Option<u32>,
+    pub stop_file_tick: Option<i32>,
     /// Chains replaced on the stopping tick do not get the final interrupt.
     pub stop_mask: u8,
     pub ticks_per_beat: u16,
@@ -246,10 +248,8 @@ pub struct ChainPlay {
     pub pattern: u8,
     /// Song tick of the entry that started this chain. Other chains may
     /// split it into several rows without restarting the playing tracks.
-    #[cfg_attr(feature = "wasm", serde(skip))]
     pub start_tick: u32,
-    #[cfg_attr(feature = "wasm", serde(skip))]
-    pub(crate) start_file_tick: u32,
+    pub start_file_tick: i32,
     /// Pattern tick that falls on the start of the row: 0 if the pattern
     /// starts with this row, positive if the chain has been playing it since
     /// an earlier row, negative while an upbeat is still running.
@@ -280,7 +280,9 @@ pub struct ArrangementEntry {
     pub tick_position: u32,
     pub length_ticks: u32,
     /// Unrounded row start and duration in 192 or 384 PPQN file ticks.
-    pub file_tick_position: u32,
+    /// The older whole-tick fields clamp before bar 1. Use this signed
+    /// value for playback and editing.
+    pub file_tick_position: i32,
     pub file_length_ticks: u32,
     pub name: String,
     pub columns: ArrangementColumns,
@@ -288,8 +290,20 @@ pub struct ArrangementEntry {
     pub chains: Vec<ChainPlay>,
 }
 
+/// Only records delayed by an earlier interrupt need to be reconsidered
+/// if a cut starts inside a busy group. Include silent or filtered records.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Deferred {
+    pub written: i32,
+    pub due: i32,
+    pub immediate: bool,
+    pub output: Option<usize>,
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct PlaybackTiming {
+    pub delayed: Vec<Deferred>,
+    pub delayed_lead: Vec<Deferred>,
     pub main: Vec<i32>,
     pub lead_in: Vec<i32>,
     pub loop_len: i32,

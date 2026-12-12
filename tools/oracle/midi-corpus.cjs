@@ -361,7 +361,7 @@ async function compare(jobs) {
         const end =
           stop ??
           (clocks.length
-            ? start + clocks.length * 8
+            ? Math.max(0, start) + clocks.length * 8
             : Math.floor(clock.tick(clock.seconds(start) + meta.seconds)) + 1);
         const trace = [];
         const browser = await playback(doc, song, start, end, trace);
@@ -434,7 +434,9 @@ async function compare(jobs) {
           "Scheduled message count",
         );
         const baseline =
-          clocks[0] ?? messages[0]?.time - browser.messages[0]?.time;
+          clocks.length
+            ? clocks[0] - (start < 0 ? browser.clocks[0] : 0)
+            : messages[0]?.time - browser.messages[0]?.time;
         const hash = createHash("sha256");
         for (const [i, m] of messages.entries()) {
           const actual = browser.messages[i];
@@ -459,7 +461,10 @@ async function compare(jobs) {
             clockless.push(deviation);
             continue;
           }
-          const beat = (actual.tick - start) / 8,
+          // There is no ST F8 during a pickup. Those messages still
+          // participate in every byte and launch-relative comparison.
+          if (actual.tick < 0) continue;
+          const beat = (actual.tick - Math.max(0, start)) / 8,
             j = Math.floor(beat);
           assert.ok(j >= 0 && j < clocks.length, "Missing F8 position");
           const pulse =

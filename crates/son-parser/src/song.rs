@@ -333,7 +333,7 @@ pub struct Note {
 /// One arrangement entry (slot 3): a lead record and three extension records.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ArrangeEntry {
-    /// Pattern number; 0 is the "stop" entry that ends a chain.
+    /// Pattern number. A zero on any chain stops the song.
     pub pattern: u8,
     /// Raw start position in ticks (origin [`TICK_ORIGIN`]).
     pub position: u32,

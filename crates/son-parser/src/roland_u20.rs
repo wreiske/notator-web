@@ -27,7 +27,7 @@ pub struct Library {
     /// 1–32 as shown on the instrument.
     pub unit: u8,
     pub complete_playback: bool,
-    pub last_load: u32,
+    pub last_load: i32,
     pub incomplete: usize,
     pub conflicts: usize,
     pub setup: Option<Control>,
@@ -332,14 +332,14 @@ fn record(a: usize) -> Option<(Region, usize, usize)> {
 struct Image {
     blocks: BTreeMap<Region, Vec<u8>>,
     conflict: bool,
-    last_load: u32,
+    last_load: Option<i32>,
     absent: bool,
 }
 
 impl Image {
-    fn add(&mut self, w: &Write, tick: Option<u32>) {
+    fn add(&mut self, w: &Write, tick: Option<i32>) {
         self.absent |= tick.is_none();
-        self.last_load = self.last_load.max(tick.unwrap_or(0));
+        self.last_load = self.last_load.max(tick);
         for (i, &nibble) in w.data.iter().enumerate() {
             let Some((id, offset, size)) = record(w.address + i) else {
                 continue;
@@ -361,7 +361,7 @@ impl Image {
             slot,
             port,
             unit,
-            last_load: self.last_load,
+            last_load: self.last_load.unwrap_or(0),
             complete_playback: !self.absent && !self.conflict,
             ..Library::default()
         };

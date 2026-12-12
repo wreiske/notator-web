@@ -47,6 +47,10 @@ export class SonDocument {
      * Insert a SysEx packet (`0xF0..0xF7` or unframed payload, >= 2 data bytes) at `viewTick`.
      */
     addSysexPacket(pattern: number, track: number, view_tick: number, bytes: Uint8Array): number;
+    /**
+     * Apply one gesture against the original entry indices before sorting.
+     */
+    applyArrangement(revision: string, writes: any): any;
     applyEventEdit(pattern: number, track: number, source_slot: number, revision: string, edit: any): number;
     applyHyperEdit(pattern: number, track: number, set: number, revision: string, edit: any): boolean;
     applyPianoRoll(pattern: number, track: number, source: number, revision: string, notes: any): Uint32Array;
@@ -67,6 +71,10 @@ export class SonDocument {
      * Read 16-bit Disable Arrange Transpose channel mask for MIDI `port` (`0..=5` = A..F).
      */
     arrangeTransposeDisabledMask(port: number): number;
+    /**
+     * Physical arrangement entries, edit revision and Undo ownership.
+     */
+    arrangementSnapshot(): any;
     audioTrigger(ms: number): number;
     /**
      * Review changes to the physical track, then apply with the matching revision.
@@ -824,6 +832,7 @@ export class SonDocument {
      * Transform `P_USER 1` tempo events on a track (or `pattern == 0xFFFF` for Slot 5) (`C:0x33040`).
      */
     transformTempoEvents(pattern: number, track: number, start_view_tick: number, end_view_tick: number, op: any): number;
+    undoArrangement(revision: string): void;
     /**
      * Notator 3.21 Track Undo (`0x8E`): swaps Undo slot 2 back into the track
      * recorded in header word `0x24`. Returns the restored slot, or -1 if none.
@@ -939,6 +948,7 @@ export interface InitOutput {
     readonly sondocument_addSymbol: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => [number, number, number];
     readonly sondocument_addSysexHandshake: (a: number, b: number, c: number, d: number, e: any) => [number, number, number];
     readonly sondocument_addSysexPacket: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number];
+    readonly sondocument_applyArrangement: (a: number, b: number, c: number, d: any) => [number, number, number];
     readonly sondocument_applyEventEdit: (a: number, b: number, c: number, d: number, e: number, f: number, g: any) => [number, number, number];
     readonly sondocument_applyHyperEdit: (a: number, b: number, c: number, d: number, e: number, f: number, g: any) => [number, number, number];
     readonly sondocument_applyPianoRoll: (a: number, b: number, c: number, d: number, e: number, f: number, g: any) => [number, number, number, number];
@@ -946,6 +956,7 @@ export interface InitOutput {
     readonly sondocument_arrangeCopy: (a: number, b: any) => [number, number, number];
     readonly sondocument_arrangeEntries: (a: number) => [number, number, number];
     readonly sondocument_arrangeTransposeDisabledMask: (a: number, b: number) => number;
+    readonly sondocument_arrangementSnapshot: (a: number) => [number, number, number];
     readonly sondocument_audioTrigger: (a: number, b: number) => number;
     readonly sondocument_batchEdit: (a: number, b: number, c: number, d: any, e: number, f: number) => [number, number, number];
     readonly sondocument_changeMeter: (a: number, b: number, c: number, d: number) => number;
@@ -1138,6 +1149,7 @@ export interface InitOutput {
     readonly sondocument_transformHistory: (a: number) => [number, number, number];
     readonly sondocument_transformMulti: (a: number, b: number, c: number, d: number, e: any) => [number, number, number];
     readonly sondocument_transformTempoEvents: (a: number, b: number, c: number, d: number, e: number, f: any) => [number, number, number];
+    readonly sondocument_undoArrangement: (a: number, b: number, c: number) => [number, number];
     readonly sondocument_undoTrack: (a: number) => number;
     readonly sondocument_undoTransform: (a: number) => number;
     readonly sondocument_universalMap: (a: number, b: number) => [number, number, number];

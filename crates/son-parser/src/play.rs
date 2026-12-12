@@ -373,6 +373,17 @@ pub fn locate_chase_file(
     active_pattern: u8,
     silent: bool,
 ) -> ChaseResult {
+    locate_chase_raw(img, target_file_tick.saturating_add(TICK_ORIGIN), arrange_mode, active_pattern, silent)
+}
+
+/// Chase a raw source position, including locations before bar one.
+pub fn locate_chase_raw(
+    img: &SonImage,
+    position: u32,
+    arrange_mode: bool,
+    active_pattern: u8,
+    silent: bool,
+) -> ChaseResult {
     let mut st = ChaseState {
         pc: [None; 96],
         cc7: [None; 96],
@@ -389,9 +400,7 @@ pub fn locate_chase_file(
     let true_volume = options & 0x40 != 0;
 
     // `N:0x16e88..0x16ea6`: saturating origin, clamped `<= 0x0FFFF0` (no even mask!).
-    let target_raw = target_file_tick
-        .saturating_add(TICK_ORIGIN)
-        .min(0x000F_FFF0);
+    let target_raw = position.min(0x000F_FFF0);
 
     if arrange_mode {
         // N:0x16fae..0x1701e: keep ONLY the final active P_PATT < target_raw per chain 0..=3.

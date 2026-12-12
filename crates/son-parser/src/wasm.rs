@@ -950,6 +950,27 @@ impl SonDocument {
 
     // ── Arrangement ─────────────────────────────────────────────────────
 
+    /// Physical arrangement entries, edit revision and Undo ownership.
+    #[wasm_bindgen(js_name = arrangementSnapshot)]
+    pub fn arrangement_snapshot(&self) -> Result<JsValue, JsError> {
+        to_js(&crate::arrange::snapshot(&self.image))
+    }
+
+    /// Apply one gesture against the original entry indices before sorting.
+    #[wasm_bindgen(js_name = applyArrangement)]
+    pub fn apply_arrangement(&mut self, revision: &str, writes: JsValue) -> Result<JsValue, JsError> {
+        let result = crate::arrange::apply(&mut self.image, revision, from_js(writes)?).map_err(err)?;
+        self.song = None;
+        to_js(&result)
+    }
+
+    #[wasm_bindgen(js_name = undoArrangement)]
+    pub fn undo_arrangement(&mut self, revision: &str) -> Result<(), JsError> {
+        crate::arrange::undo(&mut self.image, revision).map_err(err)?;
+        self.song = None;
+        Ok(())
+    }
+
     /// Add an arrangement entry (see `arrangeEntries` for the shape).
     /// Returns its index in `arrangeEntries`.
     #[wasm_bindgen(js_name = insertArrangeEntry)]
@@ -1772,8 +1793,8 @@ impl SonDocument {
         active_pattern: u8,
         silent: bool,
     ) -> Result<JsValue, JsError> {
-        let target = self.raw_time(target_view_tick).saturating_sub(TICK_ORIGIN);
-        let res = play::locate_chase_file(&self.image, target, arrange_mode, active_pattern, silent);
+        let target = self.raw_time(target_view_tick);
+        let res = play::locate_chase_raw(&self.image, target, arrange_mode, active_pattern, silent);
         to_js(&res)
     }
 

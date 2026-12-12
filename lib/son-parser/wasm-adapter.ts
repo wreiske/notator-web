@@ -11,6 +11,8 @@
 import type {
   AdaptiveGrooveSet,
   ArrangeEntryEdit,
+  ArrangementSnapshot,
+  ArrangementWrite,
   ArrToPattOptions,
   BulkDumpStep,
   ChannelConfig,
@@ -241,6 +243,9 @@ export interface SonDocument extends PlaySource {
   pasteTrack(pattern: number, track: number): boolean;
   /** The arrangement as stored: all chains mixed, in file order. */
   arrangeEntries(): ArrangeEntryEdit[];
+  arrangementSnapshot(): ArrangementSnapshot;
+  applyArrangement(revision: string, writes: ArrangementWrite[]): (number | undefined)[];
+  undoArrangement(revision: string): void;
   insertArrangeEntry(entry: ArrangeEntryEdit): number;
   updateArrangeEntry(index: number, entry: ArrangeEntryEdit): number;
   deleteArrangeEntry(index: number): boolean;
@@ -737,13 +742,15 @@ function wrapDoc(doc: InstanceType<WasmModule["SonDocument"]>, mod: WasmModule):
         if (t.leftHalfTick) t.leftLocator += 0.5;
         if (t.rightHalfTick) t.rightLocator += 0.5;
         if (t.countInHalfTick) t.countInTicks += 0.5;
-        if (song.stopFileTick != null) song.stopTick = song.stopFileTick / scale;
-        for (const row of song.arrangement) {
-          if (row.fileTickPosition !== undefined) row.tickPosition = row.fileTickPosition / scale;
-          if (row.fileLengthTicks !== undefined) row.lengthTicks = row.fileLengthTicks / scale;
-          for (const c of row.chains) {
-            if (c.offsetFileTicks !== undefined) c.offsetTicks = c.offsetFileTicks / scale;
-          }
+      }
+      if (song.startFileTick != null) song.startTick = song.startFileTick / scale;
+      if (song.stopFileTick != null) song.stopTick = song.stopFileTick / scale;
+      for (const row of song.arrangement) {
+        if (row.fileTickPosition !== undefined) row.tickPosition = row.fileTickPosition / scale;
+        if (row.fileLengthTicks !== undefined) row.lengthTicks = row.fileLengthTicks / scale;
+        for (const c of row.chains) {
+          if (c.offsetFileTicks !== undefined) c.offsetTicks = c.offsetFileTicks / scale;
+          if (c.startFileTick !== undefined) c.startTick = c.startFileTick / scale;
         }
       }
       return song;
@@ -842,6 +849,9 @@ function wrapDoc(doc: InstanceType<WasmModule["SonDocument"]>, mod: WasmModule):
       doc.copyTrackToClipboard(pattern, track),
     pasteTrack: (pattern, track) => doc.pasteTrack(pattern, track),
     arrangeEntries: () => doc.arrangeEntries() as ArrangeEntryEdit[],
+    arrangementSnapshot: () => doc.arrangementSnapshot() as ArrangementSnapshot,
+    applyArrangement: (revision, writes) => doc.applyArrangement(revision, writes),
+    undoArrangement: (revision) => doc.undoArrangement(revision),
     insertArrangeEntry: (entry) => doc.insertArrangeEntry(entry),
     updateArrangeEntry: (index, entry) => doc.updateArrangeEntry(index, entry),
     deleteArrangeEntry: (index) => doc.deleteArrangeEntry(index),

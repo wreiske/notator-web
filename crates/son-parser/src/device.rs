@@ -29,7 +29,7 @@ pub enum Change {
 #[derive(Clone, Debug)]
 #[cfg_attr(feature = "wasm", derive(Serialize), serde(rename_all = "camelCase"))]
 pub struct Marker {
-    pub file_tick: u32,
+    pub file_tick: i32,
     pub port: u8,
     pub slot: u16,
     pub change: Change,

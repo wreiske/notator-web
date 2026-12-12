@@ -93,7 +93,7 @@ fn default_track_header(channel: u8, name: &[u8; 8]) -> [u8; TRACK_HEADER_LEN] {
 
 /// Default bar-1 Pattern 1 Arrange event (`C:0x2145c`), given the owning Slot 3's
 /// header bytes `0x2A..0x2C` which `trap #8 0x21`'s `bcc` off-by-one leaves in `ext[2][4..6]`.
-fn default_arrange_event(hdr_tail: [u8; 2]) -> Event {
+pub(crate) fn default_arrange_event(hdr_tail: [u8; 2]) -> Event {
     Event {
         lead: [0x01, 0x30, 0x1E, 0x00, 0x7E, 0x00],
         ext: vec![

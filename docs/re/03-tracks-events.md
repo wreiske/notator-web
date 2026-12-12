@@ -234,7 +234,7 @@ Entries of all four chains live in the same list, sorted by position.
 
 | Rec | Bytes | Meaning | Evidence | Conf. |
 |---|---|---|---|---|
-| 0 (lead) | byte0 | pattern number (0 = "stop" entry that ends a chain) | N:16a7e, C:2145c | CONFIRMED |
+| 0 (lead) | byte0 | pattern number (0 stops playback on all chains) | N:16a7e, N:16a92, C:2145c | CONFIRMED |
 | | byte1 hi nibble | status 3 (P_PATT) | | CONFIRMED |
 | | low 20 bits | start position in ticks + 0x1E00 (bar positions are derived through the signature map, not stored) | N:16a7e | CONFIRMED |
 | | byte4>>1 | transpose + 0x3F (corpus -8..+7, 0 in 1378) | N:16ada | CONFIRMED |

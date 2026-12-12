@@ -140,6 +140,9 @@ export interface ChainPlay {
   chain: number;
   /** Pattern number */
   pattern: number;
+  /** Start of the physical entry even if another chain splits its playback row. */
+  startTick?: number;
+  startFileTick?: number;
   /**
    * Pattern tick that falls on the start of the row: 0 if the pattern starts
    * with this row, positive if the chain has been playing it since an earlier
@@ -190,6 +193,7 @@ export interface SongData {
   arrangement: ArrangementEntry[];
   /** 3.21 START locates the bar containing the first Arrange entry. */
   startTick?: number;
+  startFileTick?: number;
   /** Explicit P_PATT 0. Missing when the last chain runs until manual Stop. */
   stopTick?: number | null;
   /** Chains replaced at the first P_PATT 0 in this song. */
@@ -500,10 +504,25 @@ export interface ArrangeEntryEdit {
   muteMask: number;
   /** Tracks 17-32 mute mask in 32-track mode */
   muteMaskHi?: number;
-  /** Ticks of the pattern played before its bar 1 */
+  /** Positive for a pickup, negative for a cut. Supports half ticks at 384 PPQ. */
   upbeatTicks: number;
   name: string;
 }
+
+export interface ArrangementSnapshot {
+  revision: string;
+  entries: ArrangeEntryEdit[];
+  fileTickScale: number;
+  tracks32: boolean;
+  canUndo: boolean;
+}
+
+/** An index always addresses the snapshot before the gesture started. */
+export type ArrangementWrite =
+  | { index: number; entry: ArrangeEntryEdit; copy?: false }
+  | { index?: undefined; entry: ArrangeEntryEdit; before?: number; copy?: false }
+  | { index: number; entry: ArrangeEntryEdit; copy: true }
+  | { index: number; entry?: undefined; copy?: false };
 
 /** A time signature and where it starts. */
 export interface SignatureChange {

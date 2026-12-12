@@ -77,6 +77,7 @@ async function verify(doc) {
   const pattern =
     song.arrangeMode && song.arrangement.length ? 0 : song.activePatternIndex;
   const scale = song.fileTickScale || 1;
+  const pickup = pattern ? 0 : Math.max(0, -start * scale);
   const { ports, conductor, ppqn } = readMidi(
     doc.exportPortsMidi("Check", pattern),
   );
@@ -86,7 +87,7 @@ async function verify(doc) {
     assert.deepEqual(
       conductor,
       tempo.map((c) => ({
-        tick: Math.max(0, c.fileTick),
+        tick: Math.max(0, c.fileTick + pickup),
         us: Math.round(60000000 / c.bpm),
       })),
     );
@@ -121,7 +122,7 @@ async function verify(doc) {
     lane.sort((a, b) => a.time - b.time);
     for (const [i, m] of lane.entries()) {
       const t = Math.round(
-        clock.tick(m.time / 1000 + clock.seconds(start)) * scale,
+        clock.tick(m.time / 1000 + clock.seconds(start)) * scale + pickup,
       );
       const e = ports[port][i];
       if (

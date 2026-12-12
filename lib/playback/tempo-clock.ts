@@ -60,7 +60,15 @@ export class TempoClock {
     private readonly atariScale = 0,
   ) {
     const zero = { tick: 0, seconds: 0, bpm, rate: this.rate(bpm) };
-    this.points = this.integrate(zero, changes);
+    const first = Math.min(changes[0]?.tick ?? 0, 0);
+    if (first < 0) {
+      // Integrate pickups forwards and keep the public origin at bar 1.
+      this.points = this.integrate({ ...zero, tick: first }, changes, 0);
+      const atZero = advance(locate(this.points, "tick", 0), 0).seconds;
+      for (const point of this.points) point.seconds -= atZero;
+    } else {
+      this.points = this.integrate(zero, changes);
+    }
     if (tail && tail.length > 0 && tail.start >= 0) {
       this.anchors.push(
         advance(locate(this.points, "tick", tail.start), tail.start),
@@ -74,11 +82,11 @@ export class TempoClock {
       : (bpm * this.ticksPerBeat) / 60;
   }
 
-  private integrate(first: Point, changes: TempoChange[]) {
+  private integrate(first: Point, changes: TempoChange[], origin = first.tick) {
     const points = [{ ...first }];
     for (const change of changes) {
       const prev = points[points.length - 1];
-      const tick = first.tick + change.tick;
+      const tick = origin + change.tick;
       if (tick < prev.tick || !(change.bpm > 0)) continue;
       const rate = this.rate(change.bpm);
       if (tick === prev.tick) {

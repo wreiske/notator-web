@@ -14,6 +14,9 @@ struct Window {
     transpose: i8,
     continues: bool,
     final_pass: bool,
+    // From START on a negative bar boundary the Atari begins processing
+    // at the following interrupt. There is no such gap at bar one.
+    skip_launch: bool,
 }
 
 impl Window {
@@ -108,6 +111,49 @@ impl PlayTrack {
     }
 }
 
+/// Locate on stored ticks, then restart the interrupt queue. Otherwise
+/// a PC or dump written before a cut can leak into the new pattern. There
+/// is nothing to allocate for a launch outside a busy interval.
+#[derive(Default)]
+struct Launch {
+    first: usize,
+    ticks: Vec<i32>,
+}
+
+impl Launch {
+    fn at(queue: &[Deferred], cut: i64) -> Self {
+        let mut result = Self::default();
+        let i = queue.partition_point(|e| i64::from(e.due) < cut);
+        if queue.get(i).is_none_or(|e| i64::from(e.written) >= cut) {
+            return result;
+        }
+        let mut previous = cut as i32 - 1;
+        let mut old = queue[i].due;
+        for item in &queue[i..] {
+            // The first record which did not have to wait is absent from
+            // this sparse queue. A gap means the backlog already cleared.
+            if item.written > old {
+                break;
+            }
+            old = item.due;
+            if i64::from(item.written) >= cut {
+                previous = item.written.max(previous + i32::from(!item.immediate));
+                if previous == old { break; }
+            }
+            if let Some(index) = item.output {
+                if result.ticks.is_empty() { result.first = index; }
+                if result.first + result.ticks.len() != index { break; }
+                result.ticks.push(previous);
+            }
+        }
+        result
+    }
+
+    fn due(&self, index: usize, normal: i32) -> i32 {
+        self.ticks.get(index.wrapping_sub(self.first)).copied().unwrap_or(normal)
+    }
+}
+
 struct Voice<'a> {
     w: Window,
     source: &'a Track,
@@ -151,6 +197,9 @@ impl Voice<'_> {
 
     fn event(&mut self, event: &TrackEvent, channel: u8, time: i64) {
         self.advance(time);
+        if self.w.skip_launch && time == -self.w.prior {
+            return;
+        }
         if self.muted
             || (time < 0 && !matches!(event, TrackEvent::NoteOn(_) | TrackEvent::NoteOff(_)))
         {
@@ -188,6 +237,9 @@ impl Voice<'_> {
         let limit = w.len + i64::from(w.final_pass);
         let lp = pos.loop_len as i64;
         let offset = w.offset(track);
+        let cut = offset - w.prior + i64::from(w.skip_launch);
+        let main = Launch::at(&pos.delayed, cut);
+        let lead = Launch::at(&pos.delayed_lead, cut);
         let edge = pos.loop_edge as i64;
         // When the flag falls on a window boundary, its releases belong
         // to the new window, interleaved with the other tracks there.
@@ -210,7 +262,7 @@ impl Voice<'_> {
             };
             for (idx, &tick) in pos.lead_in.iter().enumerate() {
                 let t = if cycle == 0 {
-                    base + tick as i64
+                    base + i64::from(lead.due(idx, tick))
                 } else {
                     let repeat = pos.repeated_lead[idx];
                     if repeat < 0 {
@@ -225,6 +277,7 @@ impl Voice<'_> {
             let ticks = if cycle == 0 { &pos.main } else { &pos.repeated };
             let first = ticks.partition_point(|&tick| (tick as i64) + base < from);
             for (idx, &tick) in ticks.iter().enumerate().skip(first) {
+                let tick = if cycle == 0 { main.due(idx, tick) } else { tick };
                 let t = base + tick as i64;
                 if t >= limit || (lp > 0 && tick as i64 >= edge) {
                     break;
@@ -301,7 +354,7 @@ impl Bank<'_> {
         });
     }
 
-    fn tempo(&self, start: u32, out: &mut Vec<TempoChange>) {
+    fn tempo(&self, start: i32, out: &mut Vec<TempoChange>) {
         self.visit(|_, track, lane| {
             if track.params.muted {
                 return;
@@ -324,7 +377,7 @@ fn row_banks(song: &SongData, row: usize, mut visit: impl FnMut(Bank<'_>)) {
         return;
     };
     let scale = song.file_tick_scale.max(1) as i64;
-    let end = entry.file_tick_position + entry.file_length_ticks;
+    let end = entry.file_tick_position + entry.file_length_ticks as i32;
     for c in &entry.chains {
         let next = song
             .arrangement
@@ -353,6 +406,7 @@ fn row_banks(song: &SongData, row: usize, mut visit: impl FnMut(Bank<'_>)) {
                     len: entry.file_length_ticks as i64,
                     prior: entry.file_tick_position.saturating_sub(c.start_file_tick) as i64,
                     offset: c.offset_file_ticks as i64,
+                    skip_launch: c.start_file_tick < 0 && c.start_file_tick == song.start_file_tick,
                     final_pass: song.stop_file_tick == Some(end) && song.stop_mask & (1 << c.chain) == 0,
                     transpose: c.transpose,
                     continues: next.is_some_and(|c| !upper || c.upper_active),
@@ -381,6 +435,7 @@ fn pattern_banks(song: &SongData, index: usize, mut visit: impl FnMut(Bank<'_>))
         transpose: 0,
         continues: false,
         final_pass: false,
+        skip_launch: false,
     };
     visit(Bank {
         pattern,
@@ -514,6 +569,7 @@ pub(crate) fn recording_track(
             transpose,
             continues: false,
             final_pass: false,
+            skip_launch: false,
         },
     }
     .play(&mut out);
@@ -528,7 +584,7 @@ pub fn pattern_tracks(song: &SongData, pattern: usize) -> Vec<PlayTrack> {
 }
 
 pub fn tempo_map(song: &SongData) -> Vec<TempoChange> {
-    let mut map = vec![TempoChange::new(0, song.file_tick_scale as u32, song.tempo)];
+    let mut map = vec![TempoChange::new(song.start_file_tick.min(0), song.file_tick_scale as u32, song.tempo)];
     for (row, entry) in song.arrangement.iter().enumerate() {
         row_banks(song, row, |b| b.tempo(entry.file_tick_position, &mut map));
     }
@@ -551,7 +607,7 @@ pub(crate) fn setup_timeline(
 ) -> bool {
     let mut complete = true;
     let mut remaining = 131_072usize;
-    let mut append = |base: u32, bank: Bank<'_>| {
+    let mut append = |base: i32, bank: Bank<'_>| {
         if remaining == 0 { return; }
         bank.visit(|_, track, lane| {
             let Some(events) = index.get(&track.slot) else { return };
@@ -567,7 +623,7 @@ pub(crate) fn setup_timeline(
                 if !(0..bank.w.len).contains(&rel) || lane.at(rel) { continue; }
                 if out.len() == 4096 { complete = false; return; }
                 out.push(crate::device::Marker {
-                    file_tick: base.saturating_add(rel as u32),
+                    file_tick: base + rel as i32,
                     port: track.params.port,
                     slot: track.slot,
                     change: change.clone(),

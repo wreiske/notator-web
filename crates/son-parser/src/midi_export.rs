@@ -393,7 +393,7 @@ pub fn export_ports_to_midi(song: &SongData, name: &str, pattern: Option<usize>)
         }
         // The chain that reaches a stop marker releases keys first.
         lane.sort_by_key(|e| {
-            let last = pattern.is_none() && song.stop_file_tick == Some(e.abs_tick)
+            let last = pattern.is_none() && song.stop_file_tick == Some(e.abs_tick as i32 - pickup_ticks(song) as i32)
                 && e.chain >= 0 && song.stop_mask & (1 << e.chain) == 0;
             (e.abs_tick, last)
         });
@@ -412,6 +412,12 @@ struct FlatTrack {
     events: Vec<FlatEvent>,
 }
 
+// SMF delta times are unsigned. Move an arrangement with a pickup
+// forward by its complete START lead-in, including the conductor track.
+fn pickup_ticks(song: &SongData) -> u32 {
+    (-song.start_file_tick).max(0) as u32
+}
+
 /// Follow row, bank and slot order. Preserve ties at row boundaries.
 fn visit_tracks(
     song: &SongData,
@@ -426,7 +432,7 @@ fn visit_tracks(
     }
     for (i, entry) in song.arrangement.iter().enumerate() {
         for played in crate::play::row_tracks(song, i) {
-            visit(played, entry.file_tick_position);
+            visit(played, (entry.file_tick_position + pickup_ticks(song) as i32).max(0) as u32);
         }
     }
 }
@@ -498,12 +504,14 @@ fn build_conductor_track(song: &SongData, song_name: &str, pattern: Option<usize
     name_event.extend_from_slice(name_bytes);
     events.push((0, name_event));
 
+    let pickup = if pattern.is_none() { pickup_ticks(song) } else { 0 };
     // Time signature meta-events (FF 58 04), one per signature change.
     for sig in &song.signatures {
         // dd is the power of two of the denominator; triplet-based beat
         // lengths have none and are written as the next finer one.
         let dd = (sig.denominator.max(1) as f32).log2().ceil() as u8;
-        events.push((sig.tick * scale, vec![0xFF, 0x58, 0x04, sig.numerator.min(255) as u8, dd, 24, 8]));
+        let tick = if sig.tick == 0 { 0 } else { sig.tick * scale + pickup };
+        events.push((tick, vec![0xFF, 0x58, 0x04, sig.numerator.min(255) as u8, dd, 24, 8]));
     }
 
     // A single-track export is local to its pattern. Its timing is
@@ -519,7 +527,7 @@ fn build_conductor_track(song: &SongData, song_name: &str, pattern: Option<usize
         tempo(0, song.tempo);
     } else {
         for tc in map {
-            tempo(tc.file_tick.max(0) as u32, tc.bpm);
+            tempo((tc.file_tick + pickup as i32).max(0) as u32, tc.bpm);
         }
     }
 

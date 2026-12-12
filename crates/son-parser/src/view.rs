@@ -187,9 +187,11 @@ pub(crate) fn view_track(img: &SonImage, slot: u16, t: &TrackBlock) -> Track {
         last: loop_edge - loop_len,
         ticks: Vec::new(),
     });
-    let (lead_in, lead_in_channels, early) = played_events(&p, &lead_in_with_ch, repeat.as_mut());
+    let mut delayed_lead = Vec::new();
+    let mut delayed = Vec::new();
+    let (lead_in, lead_in_channels, early) = played_events(&p, &lead_in_with_ch, repeat.as_mut(), &mut delayed_lead);
     let repeated_lead = repeat.as_mut().map(|r| std::mem::take(&mut r.ticks)).unwrap_or_default();
-    let (played, played_channels, main) = played_events(&p, &main_with_ch, repeat.as_mut());
+    let (played, played_channels, main) = played_events(&p, &main_with_ch, repeat.as_mut(), &mut delayed);
     let repeated = repeat.map(|r| r.ticks).unwrap_or_default();
     // N:0x17b62: port_off = (trk_hdr[0x03] & 0xE0) >> 3 -> song_hdr[0x042 + port_off].
     let off_mask = img.param_u16(crate::song::P_ARR_TRANSPOSE_OFF + 4 * (p.port as usize).min(5));
@@ -219,7 +221,7 @@ pub(crate) fn view_track(img: &SonImage, slot: u16, t: &TrackBlock) -> Track {
         // value in quarter notes.
         loop_ticks: loop_ticks(img, source),
         timing: PlaybackTiming {
-            main, lead_in: early, loop_len, loop_edge, repeated, repeated_lead,
+            main, lead_in: early, delayed, delayed_lead, loop_len, loop_edge, repeated, repeated_lead,
             mutes: source.events.iter().filter_map(|ev| {
                 if ev.status() != 7 || !matches!(ev.data1(), 3 | 4) || !(1..=16).contains(&ev.data2()) {
                     return None;
@@ -330,6 +332,7 @@ fn played_events(
     p: &crate::song::TrackParams,
     events: &[Pending],
     mut repeat: Option<&mut LoopPass>,
+    delayed: &mut Vec<Deferred>,
 ) -> (Vec<TrackEvent>, Vec<u8>, Vec<i32>) {
     let filtered = |bit: u8| p.event_filter >> bit & 1 != 0;
     let in_range = |key: u8| p.highest_note == 0 || (p.lowest_note..=p.highest_note).contains(&key);
@@ -339,6 +342,12 @@ fn played_events(
     let mut previous = i32::MIN;
     for event in events {
         previous = event.due(previous);
+        let waiting = (previous > event.tick).then(|| {
+            delayed.push(Deferred {
+                written: event.tick, due: previous, immediate: event.immediate, output: None,
+            });
+            delayed.len() - 1
+        });
         let wrapped = event.tick >= -crate::play::WRAP_KEEP;
         if let Some(pass) = &mut repeat {
             if wrapped {
@@ -380,6 +389,9 @@ fn played_events(
             },
         };
         if keep {
+            if let Some(i) = waiting {
+                delayed[i].output = Some(out.len());
+            }
             out.push(ev);
             channels.push(out_ch);
             ticks.push(previous);
@@ -493,7 +505,7 @@ pub fn build_song_data(img: &SonImage) -> SongData {
         .fold(0u8, |mask, e| mask | (1 << (e.chain & 3)));
     #[derive(Clone, Copy, Default)]
     struct ChainStart {
-        tick: u32,
+        tick: i32,
         bar_one: i64,
         mute_mask: u16,
         mute_mask_hi: u16,
@@ -503,7 +515,7 @@ pub fn build_song_data(img: &SonImage) -> SongData {
     // In 32-track mode, tracks whether chain c (0..=2) currently owns bank c+1 (`N:0x16b5e`).
     let mut upper_active = [false; 4];
     #[allow(clippy::type_complexity)]
-    let mut rows: Vec<(u32, [u8; 4], String, [ChainStart; 4], [bool; 4], bool)> = Vec::new();
+    let mut rows: Vec<(i32, [u8; 4], String, [ChainStart; 4], [bool; 4], bool)> = Vec::new();
     for &pos in &positions {
         let mut name = String::new();
         let mut is_stop = false;
@@ -516,7 +528,7 @@ pub fn build_song_data(img: &SonImage) -> SongData {
                 current[c] = e.pattern;
                 // The pattern position `upbeat` plays at the entry's position.
                 let upbeat = TICK_ORIGIN as i64 - e.upbeat as i64;
-                let tick = pos.saturating_sub(TICK_ORIGIN);
+                let tick = pos as i32 - TICK_ORIGIN as i32;
                 started[c] = ChainStart {
                     tick,
                     bar_one: tick as i64 + upbeat,
@@ -546,7 +558,7 @@ pub fn build_song_data(img: &SonImage) -> SongData {
             current = [0; 4];
             upper_active = [false; 4];
         }
-        rows.push((pos.saturating_sub(TICK_ORIGIN), current, name, started, upper_active, is_stop));
+        rows.push((pos as i32 - TICK_ORIGIN as i32, current, name, started, upper_active, is_stop));
     }
     let mut arrangement = Vec::new();
     for (i, (tick, cols, name, started, upper, is_stop)) in rows.iter().enumerate() {
@@ -561,7 +573,7 @@ pub fn build_song_data(img: &SonImage) -> SongData {
             .map(|c| ChainPlay {
                 chain: c as u8,
                 pattern: cols[c],
-                start_tick: started[c].tick / sc,
+                start_tick: started[c].tick.max(0) as u32 / sc,
                 start_file_tick: started[c].tick,
                 offset_ticks: ((*tick as i64 - started[c].bar_one) / sc as i64) as i32,
                 offset_file_ticks: (*tick as i64 - started[c].bar_one) as i32,
@@ -572,7 +584,7 @@ pub fn build_song_data(img: &SonImage) -> SongData {
             })
             .collect();
         let file_length_ticks = match rows.get(i + 1) {
-            Some(next) => next.0 - tick,
+            Some(next) => (next.0 - tick) as u32,
             // Last row: until the longest pattern still sounding has ended.
             None => chains
                 .iter()
@@ -604,9 +616,9 @@ pub fn build_song_data(img: &SonImage) -> SongData {
         }
         arrangement.push(ArrangementEntry {
             pattern_index,
-            bar: crate::edit::bar_at(&signatures, *tick / sc).0 + 1,
+            bar: if *tick < 0 { 0 } else { crate::edit::bar_at(&signatures, *tick as u32 / sc).0 + 1 },
             length: length_ticks.div_ceil(bar),
-            tick_position: *tick / sc,
+            tick_position: (*tick).max(0) as u32 / sc,
             file_tick_position: *tick,
             file_length_ticks,
             length_ticks,
@@ -654,6 +666,16 @@ pub fn build_song_data(img: &SonImage) -> SongData {
     // (`C:0x38a4a`); `trk_hdr + 0x10` is ALWAYS stored and played in file ticks.
     let tracks = patterns[active].tracks.clone();
     let total_ticks = patterns[active].total_ticks;
+    // START is on the bar line at or before the first launch. In
+    // particular a one-tick pickup starts a full bar before pulse zero.
+    let start_file_tick = arrangement.first().map_or(0, |r| {
+        if r.file_tick_position < 0 {
+            let width = (signatures.first().map_or(bar, |s| s.bar_ticks).max(1) * sc) as i32;
+            r.file_tick_position.div_euclid(width) * width
+        } else {
+            ((r.tick_position - crate::edit::bar_at(&signatures, r.tick_position).1) * sc) as i32
+        }
+    });
     let mut song = SongData {
         human_touch_sync: crate::tempo::read_tempo_interpreter(img).is_some_and(|c|c.human_touch_sync),
         reference: crate::timecode::Reference::read(img),
@@ -665,12 +687,11 @@ pub fn build_song_data(img: &SonImage) -> SongData {
         tracks,
         patterns,
         active_pattern_index: active,
-        start_tick: arrangement.first().map_or(0, |r| {
-            r.tick_position - crate::edit::bar_at(&signatures, r.tick_position).1
-        }),
+        start_tick: start_file_tick.max(0) as u32 / sc,
+        start_file_tick,
         arrangement,
         stop_tick: stop.map(|pos| to_view_tick(img, pos)),
-        stop_file_tick: stop.map(|pos| pos.saturating_sub(TICK_ORIGIN)),
+        stop_file_tick: stop.map(|pos| pos as i32 - TICK_ORIGIN as i32),
         stop_mask,
         ticks_per_beat: VIEW_TPQ as u16,
         ticks_per_measure: bar as u16,
