@@ -349,6 +349,9 @@
    the same undo history. The keyboard itself is deliberately pannable. */
 .event-return { display: none; }
 .matrix-toolbar { flex-wrap: wrap; }
+@media not all and (any-pointer: fine) {
+  .matrix-repeat { display: none; }
+}
 /* Keep the grid under the pointer when a drag adds velocity and length
    or moves between a short key name and a longer drum label. */
 .matrix-readout {

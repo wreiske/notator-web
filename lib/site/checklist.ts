@@ -143,6 +143,11 @@ export const checklist: Area[] = [
         "matrix-and-the-graphic-event-list",
       ),
       compared(
+        "Matrix right-button repeat",
+        "36 more holds matched every saved event byte through five repeats. Enable Right-button repeat, hold the mouse still and release on the preview you want. Esc cancels.",
+        "matrix-and-the-graphic-event-list",
+      ),
+      compared(
         "Single event commands",
         "196 saves checked Q, Shift + Q, insertion and deletion, including chords.",
         "single-events-in-the-list-and-matrix",
@@ -249,7 +254,7 @@ export const checklist: Area[] = [
       ),
       partial(
         "Original mouse and keyboard behavior",
-        "Some commands have dedicated buttons. Holding the right button on one Matrix position does not continually create and remove a note. OS shortcuts can also take priority.",
+        "Matrix repeats use a steady delay. Atari redraw speed affected their timing. Some commands have dedicated buttons and operating system shortcuts can take priority.",
         report + "#editing",
       ),
       unknown(

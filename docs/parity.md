@@ -27,7 +27,7 @@ A **Recovered** badge marks a track with a readable start and a damaged ending. 
 
 | Capture | Reference |
 | --- | --- |
-| [Matrix and graphic rows](../tools/oracle/321.md#matrix-and-the-graphic-event-list) | 295 gestures including off-grid boundaries, chord lengths, zoom, sampling and both tick resolutions |
+| [Matrix and graphic rows](../tools/oracle/321.md#matrix-and-the-graphic-event-list) | 331 gestures including 36 stationary right-button holds, off-grid boundaries, chord lengths, zoom, sampling and both tick resolutions |
 | [Cue and Catch](../tools/oracle/321.md#cue-and-catch) | Eight Atari interactions and a separate comparison against 417,566 scheduled attacks on editable tracks |
 | [Insert Mode, Pickup Clock and comments](../tools/oracle/321.md#insert-mode-pickup-clock-and-comments) | 296 saves including the stored loop interval and complete event stream |
 | [Single events](../tools/oracle/321.md#single-events-in-the-list-and-matrix) | 196 Q, Shift+Q, Insert, Shift+Insert and deletion saves, including chords and both resolutions |
@@ -70,7 +70,9 @@ In the event list, **Q** quantizes the current event to Snap and advances. Snap 
 
 **Shift+Esc** or the comment button attaches a searchable label to a MIDI event. Show the original MIDI fields through **Display** or **Shift+C** outside Matrix. Program comments also appear in [MIDI Map](device-setup.md#program-comments).
 
-Within a gesture, Rust checks source identity and revision before committing to the track. Edits to an occurrence of a linked or looping note stay on its source. The web editor uses explicit controls for some Atari mouse gestures. For example a held right button in Matrix does not repeatedly create and erase a stationary note.
+Within a gesture, Rust checks source identity and revision before committing to the track. Edits to an occurrence of a linked or looping note stay on its source.
+
+In Matrix, enable **Right-button repeat** to alternate between placing and lifting a note while holding the mouse still. On an existing note, the first press lifts it. The next action puts it at the snapped pointer position with its sampled length, velocity and channel. Move to another cell to continue drawing, release to commit once or press **Esc** to cancel. Repeat starts off and only applies to a mouse. The browser uses a steady delay. The Atari's interval varies with the cost of redrawing the editor.
 
 ## Groove
 

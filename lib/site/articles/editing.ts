@@ -93,7 +93,7 @@ export const editingGuides: Guide[] = [
     description:
       "Inspect exact ticks, add a program comment, cue a note and switch to the Matrix grid. Know when a timing edit shifts the rest of the track.",
     keywords:
-      "E K event list event editor Matrix command tick cue catch comment snap MIDI In Pickup Clock insert mode",
+      "E K event list event editor Matrix command tick cue catch comment snap MIDI In Pickup Clock insert mode right mouse button repeat hold lift",
     action: alexa,
     parts: [
       {
@@ -117,6 +117,7 @@ export const editingGuides: Guide[] = [
       {
         title: "Work by shape in Matrix",
         body: "Press **K** inside the event list. In Matrix you can see the notes against pitch and time. Use **Velocity** and drag vertically to alter the strength of a note. Check the edited record in the list afterward.",
+        note: "With a mouse, turn on **Right-button repeat** to alternate between placing and lifting a note. Hold still and watch the preview. A lifted note returns at the snapped pointer position. Release to apply the whole gesture once, or press **Esc** to cancel. For single taps use **Draw** or **Erase**.",
         table: [
           ["In Matrix", "Action"],
           ["Z / Shift + Z", "Zoom out / in"],

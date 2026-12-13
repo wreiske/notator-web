@@ -32,10 +32,12 @@ import {
   matrixDrag,
   matrixLines,
   matrixPoint,
+  matrixRepeat,
   matrixSource,
   matrixStep,
   matrixZoom,
   paintNotes,
+  rightButtonPoints,
   stampDefaults,
   stroke,
   type Attack,
@@ -104,6 +106,12 @@ interface Gesture {
   points: MatrixPoint[];
   current?: MatrixStroke;
   auditioned?: number;
+  hold?: { point: MatrixPoint; timer: number };
+}
+function stopRepeat(drag: Gesture | null) {
+  if (!drag?.hold) return;
+  window.clearTimeout(drag.hold.timer);
+  drag.hold = undefined;
 }
 const clampTop = (n: number) =>
   Math.max(FIRST_TICK, Math.min(LAST_TICK, Math.round(n)));
@@ -370,6 +378,7 @@ export function EventMatrix({
   );
   const [tool, setTool] = useState<Tool>("select");
   const [velocity, setVelocity] = useState(false);
+  const [repeat, setRepeat] = useState(false);
   const [preview, setPreview] = useState<MatrixStroke>();
   const [hover, setHover] = useState<MatrixPoint>();
   const gesture = useRef<Gesture | null>(null);
@@ -455,12 +464,31 @@ export function EventMatrix({
         el.scrollLeft = x - el.clientWidth / 2;
     }
   }
+  function cancel() {
+    stopRepeat(gesture.current);
+    gesture.current = null;
+    pan.current = null;
+    setPreview(undefined);
+    setHover(undefined);
+  }
+  useLayoutEffect(() => {
+    const hide = () => {
+      if (document.hidden) cancel();
+    };
+    window.addEventListener("blur", cancel);
+    document.addEventListener("visibilitychange", hide);
+    return () => {
+      window.removeEventListener("blur", cancel);
+      document.removeEventListener("visibilitychange", hide);
+      stopRepeat(gesture.current);
+    };
+  }, []);
+
   // A selection in the table can be many pages from the visible Matrix.
   // Manual navigation should remain independent until the selection changes.
   const synchronize = useEffectEvent(() => {
     if (gesture.current && gesture.current.revision !== revision) {
-      gesture.current = null;
-      setPreview(undefined);
+      cancel();
     }
     if (focus >= 0 && !gesture.current) reveal(at, focused?.key);
   });
@@ -470,6 +498,21 @@ export function EventMatrix({
   useLayoutEffect(() => {
     synchronize();
   }, [focus, revision]);
+
+  function hold(drag: Gesture, at: MatrixPoint, replace: boolean) {
+    let repeats = 0;
+    const tick = () => {
+      if (gesture.current !== drag || !drag.hold) return;
+      drag.points = rightButtonPoints(at, drag.source, replace, ++repeats);
+      drag.current = paintNotes(drag.points, drag.template, drag.source, true);
+      setPreview(drag.current);
+      const note = drag.current.notes[0];
+      drag.auditioned = note?.key;
+      if (note) audition?.(note.key, note.velocity);
+      drag.hold.timer = window.setTimeout(tick, matrixRepeat.interval);
+    };
+    drag.hold = { point: at, timer: window.setTimeout(tick, matrixRepeat.delay) };
+  }
 
   function start(e: PointerEvent<SVGSVGElement>) {
     if (gesture.current || pan.current || !e.isPrimary || ![0, 2].includes(e.button)) return;
@@ -531,9 +574,10 @@ export function EventMatrix({
     if (mode === "erase" && note)
       drag.current = { ...stroke(), erase: [note.index] };
     if (mode === "draw") {
-      if (!lift || e.ctrlKey || e.metaKey) {
-        const p = point(x, y);
-        drag.points.push(p);
+      const p = point(x, y);
+      const replace = e.ctrlKey || e.metaKey;
+      drag.points = rightButtonPoints(p, drag.source, replace);
+      if (drag.points.length) {
         drag.auditioned = p.key;
         audition?.(p.key, (lift || template).velocity);
       }
@@ -543,6 +587,7 @@ export function EventMatrix({
         drag.source,
         drag.toggle,
       );
+      if (repeat && drag.toggle && e.pointerType === "mouse") hold(drag, p, replace);
     }
     setPreview(drag.current);
   }
@@ -563,6 +608,12 @@ export function EventMatrix({
       return;
     }
     if (e.pointerId !== drag.pointer || drag.revision !== revision) return;
+    if (drag.hold) {
+      const start = drag.hold.point;
+      if (x >= 0 && x < keys * 8 && y >= 0 && y < rows &&
+          start.key === p.key && start.fileTick === p.fileTick) return;
+      stopRepeat(drag);
+    }
     const dx = x - drag.x,
       dy = y - drag.y;
     if (drag.mode === "select" && drag.source) {
@@ -613,6 +664,7 @@ export function EventMatrix({
     if (pan.current?.id === e.pointerId) pan.current = null;
     const drag = gesture.current;
     if (!drag || drag.pointer !== e.pointerId) return;
+    stopRepeat(drag);
     gesture.current = null;
     setPreview(undefined);
     setHover(undefined);
@@ -759,7 +811,9 @@ export function EventMatrix({
         </button>
         </div>
         <span className="matrix-readout ml-auto pr-1 text-notator-cyan tabular-nums">
-          {preview?.erase.length && !last
+          {preview && !preview.erase.length && !last
+            ? "No change"
+            : preview?.erase.length && !last
             ? `Erase ${preview.erase.length}`
             : readout
               ? describe(readout)
@@ -783,6 +837,12 @@ export function EventMatrix({
           onPointerUp={(e) => finish(e, true)}
           onPointerCancel={(e) => finish(e, false)}
           onLostPointerCapture={(e) => finish(e, false)}
+          onKeyDown={(e) => {
+            if (e.key !== "Escape" || !gesture.current) return;
+            e.preventDefault();
+            e.stopPropagation();
+            cancel();
+          }}
         >
           <MatrixGrid first={first} lines={lines} step={step} top={top} />
           {readout && readout.key >= first && readout.key < first + keys && (
@@ -825,9 +885,20 @@ export function EventMatrix({
         </svg>
       </div>
       <div className="flex flex-wrap items-center gap-x-3 border-t border-notator-border px-3 py-1 text-[10px] text-notator-text-muted">
+        <label className="matrix-repeat flex cursor-pointer items-center gap-1 py-1 text-notator-text"
+          title="Hold the right mouse button still to alternate between placing and lifting a note.">
+          <input type="checkbox" checked={repeat}
+            onChange={(e) => {
+              cancel();
+              setRepeat(e.target.checked);
+            }} />
+          Right-button repeat
+        </label>
         <span>
           {tool === "pan"
             ? "Drag to move through pitches and time."
+            : repeat
+            ? "Hold the right button still to place and lift. Release to keep the preview. Esc cancels."
             : tool === "draw"
             ? "Drag to draw notes. Select a note first to use its velocity, length and channel."
             : tool === "erase"

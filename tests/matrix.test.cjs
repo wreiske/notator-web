@@ -13,8 +13,9 @@ const expected = require("./fixtures/matrix321.json");
 const { EventListEditor } = require("../components/tracks/EventListEditor.tsx");
 const g = require("../lib/notator/event-graphics.ts");
 
-test("295 Atari Matrix and graphic gestures match every event byte", async () => {
-  assert.equal(Object.keys(cases).length, 295);
+test("331 Atari Matrix and graphic gestures match every event byte", async () => {
+  assert.equal(Object.keys(cases).length, 331);
+  assert.equal(Object.values(cases).filter((p) => p.held).length, 36);
   assert.deepEqual(Object.keys(expected), Object.keys(cases));
   for (const [name, p] of Object.entries(cases)) {
     const bytes = await actual(p);

@@ -158,6 +158,24 @@ export function stroke(...notes: MatrixNote[]): MatrixStroke {
   return { kind: "matrix", notes, erase: [] };
 }
 
+// C:36b1e–36bc6 counts mouse polls between actions. The actual delay
+// depends on the time to redraw the editor. Use a steady browser cadence
+// within the measured range and never replay a backlog after a slow frame.
+export const matrixRepeat = { delay: 660, interval: 330 } as const;
+
+/** A stationary right press alternates between lifting and depositing.
+ * Keep at most one point, even after a long hold. Movement can continue
+ * the same stroke from the visible state. */
+export function rightButtonPoints(
+  point: MatrixPoint,
+  lift: Attack | undefined,
+  replace: boolean,
+  repeats = 0,
+): MatrixPoint[] {
+  const depositFirst = !lift || replace;
+  return depositFirst !== (repeats % 2 === 1) ? [point] : [];
+}
+
 /** Right click lifts an existing note. A drag deposits it again. The last
  * sampled note supplies length, velocity and channel when drawing in space. */
 export function paintNotes(

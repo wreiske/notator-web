@@ -284,6 +284,19 @@ for (const off of [
     { beam: 1, off },
   );
 }
+// Non-boundary samples from six holds, through five repeats. Redraw
+// work varies with resolution and selection. Count dispatches instead of
+// assuming that GEM processes each mouse sample at a fixed interval.
+for (const name of ["draw280", "erase", "eraseSecond", "sample", "hiDraw", "hiFine"]) {
+  const frames = name === "sample"
+    ? [23, 46, 72, 96, 120, 144]
+    : cases[name].hi
+      ? [32, 60, 88, 110, 139, 166]
+      : [32, 58, 80, 106, 131, 153];
+  for (const [repeats, held] of frames.entries()) {
+    cases["hold_" + name + "_" + held] = { ...cases[name], repeats, held };
+  }
+}
 async function source(p) {
   const d = await openSonDocument(await base(p));
   try {
@@ -315,9 +328,8 @@ function actions(p) {
     script.push(p.z > 0 ? "24,336 l L @52" : "24,336 r R @52");
   script.push(first.join(","));
   if (p.control) script.push("d29");
-  // Release within the first right-button press. A long hold starts
-  // auto-repeat, which alternately places and erases the same note.
-  const dwell = p.right ? "@12" : "@36";
+  // The gesture adapter already waits four frames after button down.
+  const dwell = p.right ? "@" + ((p.held ?? 16) - 4) : "@36";
   script.push(p.right ? "r" : "l", dwell);
   for (const pt of moves) script.push(pt.join(","), dwell);
   script.push(p.right ? "R" : "L");
@@ -358,10 +370,11 @@ function gesture(p, snapshot) {
   }
   if (p.right) {
     const lift = p.index === null ? undefined : source;
-    const samples = lift && !p.control ? moves : p.points;
-    const points = samples.map(([cx, cy]) =>
-      g.matrixPoint(36, 0, cx - 65, cy - 228, zoom, snap),
-    );
+    const position = ([cx, cy]) => g.matrixPoint(36, 0, cx - 65, cy - 228, zoom, snap);
+    const points = [
+      ...g.rightButtonPoints(position([x, y]), lift, !!p.control, p.repeats),
+      ...moves.map(position),
+    ];
     const picked =
       p.pick != null
         ? g.matrixSource(events, p.pick)
