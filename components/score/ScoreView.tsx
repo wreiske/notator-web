@@ -41,7 +41,7 @@ import { CLEFS, cancelledFifths, changeWidth, staffAt, type StaffChange } from "
 import { StaffGrip, type ChangeStaff } from "./StaffControls";
 import { ScoreLineControls, type EditFormat } from "./ScoreLineControls";
 import { STAFF_EMPTY, staffDrawing, staffLayout } from "@/lib/score/staff-layout";
-import { PRINT_METRICS, printedKeyStrokes, printSignWidth, type PrintSurface } from "@/lib/score/print-spacing";
+import { PRINT_METRICS, printedAccidental, printedKeyStrokes, printSignWidth, type PrintSurface } from "@/lib/score/print-spacing";
 import { LABEL_WIDTH, paginateScore, printedBarNumber, type ScoreSystem, type PaperSize } from "@/lib/score/pages";
 import { snapDisplay, snapTuplet } from "@/lib/score/rhythm";
 import { layoutCaptions, printerTier } from "@/lib/score/typography";
@@ -1324,6 +1324,14 @@ export function ScoreView({
                                     head.chordOffset *
                                       (chord.stemDir === 1 ? 8.5 : -8.5);
                                   const hy = sBottomY - head.staffPos * STEP_PX;
+                                  const columns = 1 + (head.accidentalDistance ?? 0);
+                                  const mark = head.accidental && metrics
+                                    ? printedAccidental(head.accidental,columns,layout.spec)
+                                    : null;
+                                  const markX = metrics && mark
+                                    ? hx - stemOffset + (mark.x + mark.pen/2)/(metrics.scale * factor) +
+                                      (head.accidental === "sharp" ? 2.3 : 2.5)
+                                    : hx - 12 - (columns - 1) * 12;
                                   const isSel = selectedNoteId === head.id;
                                   const sc = head.miniature ? 0.72 : 1;
                                   const headColor = "currentColor";
@@ -1334,10 +1342,10 @@ export function ScoreView({
                                       {head.accidental && (
                                         <AccidentalGlyph
                                           kind={head.accidental}
-                                          x={hx - 12 - (hi % 2) * 7 - (head.accidentalDistance ?? 0) * 3}
+                                          x={markX - (hi % 2) * 7}
                                           y={hy}
                                           color={headColor}
-                                          courtesy={head.courtesyAccidental}
+                                          courtesy={!metrics && head.courtesyAccidental}
                                         />
                                       )}
 

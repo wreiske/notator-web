@@ -4,7 +4,7 @@ const assert = require("node:assert/strict");
 const sharp = require("sharp");
 const { createElement } = require("react");
 const { renderToStaticMarkup } = require("react-dom/server");
-const { keys, song, layout, surface } = require("./staff321.cjs");
+const { keys, notes, song, layout, surface } = require("./staff321.cjs");
 const { sheets, digest } = require("./format321.cjs");
 const { ScoreView } = require("../../components/score/ScoreView.tsx");
 const { packMonochrome } = require("../../lib/score/img.ts");
@@ -73,7 +73,7 @@ async function render(p) {
 
 async function main() {
   const totals = { pages: 0, signs: 0, stems: 0, bars: 0 };
-  for (const [name, p] of Object.entries(keys)) {
+  for (const [name, p] of Object.entries({ ...keys, ...notes })) {
     const rows = await layout(p);
     assert.equal(digest(JSON.stringify(rows)), references[name], name);
     const bitmap = await render(p);
@@ -95,8 +95,9 @@ async function main() {
         vertical(kind, x, y - Math.floor(row.step * 0.8), row.step, 0.85);
         totals.signs++;
       }
-      for (const x of row.stems) {
-        vertical("stem", x, row.y, 3 * row.step, 0.9);
+      for (const [i, x] of row.stems.entries()) {
+        const top = row.attacks ? row.attacks[i] - 3.5 * row.step : row.y;
+        vertical("stem", x, top, 3 * row.step, 0.9);
         totals.stems++;
       }
       for (const x of row.bars) {

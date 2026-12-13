@@ -1,4 +1,8 @@
-import type { EngravedTrackScore, TickAnchor } from "./engraver";
+import type {
+  AccidentalKind,
+  EngravedTrackScore,
+  TickAnchor,
+} from "./engraver";
 import {
   cancelledFifths,
   changeWidth,
@@ -21,6 +25,7 @@ export const PRINT_METRICS = {
     scale: 6 / 9,
     clef: 28,
     keyStep: 7,
+    accidental: 9,
     margin: 1,
     pen: 1,
   },
@@ -29,6 +34,7 @@ export const PRINT_METRICS = {
     scale: 12 / 9,
     clef: 61,
     keyStep: 14,
+    accidental: 18,
     margin: 2,
     pen: 2,
   },
@@ -37,6 +43,7 @@ export const PRINT_METRICS = {
     scale: 20 / 9,
     clef: 94,
     keyStep: 22,
+    accidental: 29,
     margin: 3,
     pen: 3,
   },
@@ -46,11 +53,15 @@ export interface PrintMetrics {
   scale: number;
   clef: number;
   keyStep: number;
+  accidental: number;
   pen: number;
   margin: number;
 }
 
-export type SignMetrics = Pick<PrintMetrics, "unit" | "clef" | "keyStep">;
+export type SignMetrics = Pick<
+  PrintMetrics,
+  "unit" | "clef" | "keyStep" | "accidental"
+>;
 
 /** F:27146..27246. An opening key is fixed before justification.
  * Later changes reserve one extra column, plus a separator between
@@ -102,6 +113,34 @@ export function printedKeyStrokes(
   };
 }
 
+/** Left stem of a note accidental, in printer dots relative to the
+ * left edge of the head. The note and signature fonts have different
+ * bearings. A courtesy request forces a sign in the same column. */
+export function printedAccidental(
+  kind: NonNullable<AccidentalKind>,
+  columns: number,
+  metrics: SignMetrics,
+) {
+  const width = metrics.accidental;
+  const bearing =
+    width === 29
+      ? kind === "sharp"
+        ? 5
+        : kind === "natural"
+          ? 9
+          : 8
+      : width === 18
+        ? kind === "sharp"
+          ? 2
+          : kind === "natural"
+            ? 3
+            : 5
+        : width === 9
+          ? 2
+          : 1;
+  return { x: bearing - columns * width, pen: width === 29 ? 2 : 1 };
+}
+
 /** F:27356..2742e, in 192-tick units. The 68000 uses the signed low word
  * of the distance product and a signed long shift after multiplication. */
 export function minimumDistance(ticks: number, distance: number, unit: number) {
@@ -111,7 +150,7 @@ export function minimumDistance(ticks: number, distance: number, unit: number) {
 }
 
 interface Column {
-  accidentals: boolean;
+  accidental: number;
   attack: boolean;
   openTie: boolean;
   space: number;
@@ -140,7 +179,7 @@ export function printBar(
     let c = columns.get(tick);
     if (!c) {
       c = {
-        accidentals: false,
+        accidental: 0,
         attack: false,
         openTie: false,
         space: 0,
@@ -180,11 +219,16 @@ export function printBar(
         const tick = item.tickInMeasure;
         if (tick < 0 || tick >= length) continue;
         const c = column(tick);
-        if (
-          item.kind === "chord" &&
-          item.notes.some((n) => n.accidental != null)
-        )
-          c.accidentals = true;
+        if (item.kind === "chord") {
+          for (const note of item.notes) {
+            if (note.accidental == null) continue;
+            const count = 1 + (note.accidentalDistance ?? 0);
+            c.accidental = Math.max(
+              c.accidental,
+              count * (parts?.[i] ?? metrics).accidental,
+            );
+          }
+        }
         c.attack = true;
         if (
           item.kind === "chord" &&
@@ -211,7 +255,9 @@ export function printBar(
   let x = unit;
   for (const [i, tick] of ticks.entries()) {
     const c = columns.get(tick)!;
-    x += c.space + (c.accidentals ? unit : 0);
+    // The first accidental needs its own column. At later beats the
+    // length-dependent advance may already leave enough space.
+    x += c.space + (i === 0 ? c.accidental : 0);
     anchors.push({ tick, x: x + unit / 2 });
     const interval = (ticks[i + 1] ?? length) - tick;
     const minimum = minimumDistance(interval, distance, unit);
@@ -221,6 +267,7 @@ export function printBar(
       const tie = c.openTie ? Math.ceil(unit / 2) : 0;
       x += Math.max(c.attack ? 2 * unit : unit, minimum + tie);
     } else {
+      const next = columns.get(ticks[i + 1]);
       x +=
         // Minimum spacing follows the largest staff, but the advance
         // uses the last staff size even if its note is held or absent.
@@ -229,7 +276,7 @@ export function printBar(
           minimum,
           ticks.length === 1
             ? Math.ceil(unit / 2)
-            : unit + (columns.get(ticks[i + 1])?.signs ?? 0),
+            : unit + (next?.signs ?? 0) + (next?.accidental ?? 0),
         );
     }
   }

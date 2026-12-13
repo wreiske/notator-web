@@ -8,7 +8,10 @@ const { printer, sheets, digest } = require("./format321.cjs");
 const { newSonDocument } = require("../../lib/son-parser/wasm-adapter.ts");
 const { plan } = require("./gesture321.cjs");
 const { legacyInkWidth } = require("../../lib/score/img.ts");
-const { printedKeyStrokes } = require("../../lib/score/print-spacing.ts");
+const {
+  printedAccidental,
+  printedKeyStrokes,
+} = require("../../lib/score/print-spacing.ts");
 const { cancelledFifths } = require("../../lib/score/notation.ts");
 const {
   tickInMeasureToX,
@@ -225,7 +228,51 @@ for (const dpi of [72, 180, 300]) {
     };
   }
 }
-Object.assign(cases, later, edges, keys);
+const notes = {};
+for (const dpi of [72, 180, 300]) {
+  const options = {
+    repeat: [66],
+    alternate: [65, 66],
+    cancel: [66, 65],
+    restore: [66, 66, 65, 65],
+    last: [65, 65, 65, 66],
+    third: [65, 65, 66, 65],
+    semitone: [65, 66, 67, 66],
+    pivot: [66, 67, 65, 67],
+    eflat: [67, 68, 67, 68],
+  };
+  const p = {
+    dpi,
+    width: { 72: 448, 180: 896, 300: 1400 }[dpi],
+    height: { 72: 176, 180: 352, 300: 550 }[dpi],
+    fixed: 2,
+    bars: 2,
+  };
+  for (const [key, seq] of Object.entries(options))
+    notes["acc" + dpi + key] = { ...p, seq };
+  for (const k of [-3, -2, -1, 1, 2, 3, 4])
+    notes["acc" + dpi + "s" + (7 + k)] = {
+      ...p,
+      seq: [65, 66, 66, 65],
+      fifths: k,
+    };
+  for (const acc of [0, 1, 2, 3])
+    for (const courtesy of [true, false])
+      notes["acc" + dpi + "d" + acc + "c" + +courtesy] = {
+        ...p,
+        seq: [66],
+        acc,
+        courtesy,
+      };
+  for (const [key, seq] of Object.entries({
+    call: [65],
+    flat: [68],
+    second: [65, 66],
+    natural: [65, 67],
+  }))
+    notes["acc" + dpi + "force" + key] = { ...p, seq, courtesy: true };
+}
+Object.assign(cases, later, edges, keys, notes);
 function surface(p) {
   const [width, height] = {
     72: [448, 712],
@@ -263,7 +310,9 @@ async function song(p, native = false) {
             (count === 3 ? 192 : 0);
           const k = p.at != null && start >= p.at ? p.endKey : p.fifths;
           // Follow F4 in the current key, including F flat and F sharp.
-          const key = (k > 0 ? 66 : k === -7 ? 64 : 65) + 2 * i;
+          const key = p.seq
+            ? p.seq[n % p.seq.length]
+            : (k > 0 ? 66 : k === -7 ? 64 : 65) + 2 * i;
           return { start, end: start + delta, key, velocity: 80 };
         }),
       );
@@ -271,6 +320,14 @@ async function song(p, native = false) {
         d.addSymbol(1, i, 82, 0, p.fifths + 7, 0, null, 0, 0);
       if (p.at != null)
         d.addSymbol(1, i, 82, p.at, p.endKey + 7, 0, null, 0, 0);
+      if (p.acc != null || p.courtesy) {
+        const first = d.trackScoreMetadata(1, i).notes[0];
+        d.setNoteAttributes(1, i, first.eventIndex, {
+          ...first.attrs,
+          accidentalDistance: p.acc ?? 0,
+          courtesyFlag: !!p.courtesy,
+        });
+      }
       const s = d.trackStaffStyle(1, i);
       d.setTrackStaffStyle(1, i, {
         ...s,
@@ -393,6 +450,8 @@ async function layout(p) {
           const bars = t.measures
             .filter((m) => !m.openEnd)
             .map((m) => Math.round(s.x + (m.x + m.width) * s.scale));
+          const attacks = [],
+            signs = [];
           const stems =
             t.staffStyle?.raw25 & 64
               ? []
@@ -405,14 +464,35 @@ async function layout(p) {
                     .map((it) => {
                       const left =
                         s.x + (m.x + it.x) * s.scale - g.metrics.unit / 2;
+                      if (p.seq) {
+                        assert.equal(it.notes.length, 1);
+                        const n = it.notes[0];
+                        const head = y + ((8 - n.staffPos) * part.step) / 2;
+                        attacks.push(head);
+                        if (n.accidental) {
+                          const mark = printedAccidental(
+                            n.accidental,
+                            1 + (n.accidentalDistance ?? 0),
+                            part,
+                          );
+                          signs.push({
+                            kind: n.accidental,
+                            x: Math.round(left) + mark.x,
+                            y: head,
+                          });
+                        }
+                      }
                       return Math.round(left) + (part.unit & ~1);
                     }),
                 );
           return {
             y,
             step: part.step,
-            ...(p.fifths != null
-              ? { accidentals: signatureMarks(s, t, part, id, y) }
+            ...(p.seq ? { attacks } : {}),
+            ...(p.fifths != null || p.seq
+              ? {
+                  accidentals: [...signatureMarks(s, t, part, id, y), ...signs],
+                }
               : {}),
             ...(p.checkEdge
               ? { inkWidth: legacyInkWidth(p.width, p.dpi) }
@@ -471,7 +551,16 @@ function check(path, p, rows) {
   // dots there. Read the rules and verticals after the clef, including
   // for a miniature part sharing the same horizontal space.
   const safe = Math.max(...rows.map((r) => r.step)) * 3;
-  for (const { y, step, x, right, bars, stems, accidentals = [] } of rows) {
+  for (const {
+    y,
+    step,
+    x,
+    right,
+    bars,
+    stems,
+    attacks,
+    accidentals = [],
+  } of rows) {
     // Check the uninterrupted part of the left stem of each glyph.
     // Both verticals in a sharp can also reach the stem detector.
     const glyphs = new Set();
@@ -486,8 +575,8 @@ function check(path, p, rows) {
           ink(mark.x, mark.y + i),
           `Missing ${mark.kind} at ${mark.x},${mark.y + i}`,
         );
+      glyphs.add(mark.x);
       if (mark.kind === "sharp") {
-        glyphs.add(mark.x);
         glyphs.add(mark.x + { 72: 3, 180: 7, 300: 9 }[p.dpi]);
       }
     }
@@ -501,9 +590,23 @@ function check(path, p, rows) {
       )
         if (!ink(a, r)) throw Error("Missing staff line at " + [a, r]);
     }
-    const all = columns(x, y, 3 * step).filter(
-      (a) => a === x || (a > x + safe && !glyphs.has(a)),
-    );
+    // E sharp through A flat span an extra 1.5 steps. Check each
+    // entire stem above its head and also count all ink columns in
+    // the interval common to every pitch.
+    if (attacks)
+      for (const [i, head] of attacks.entries()) {
+        const top = head - 3.5 * step;
+        for (let j = 0; j <= 3 * step; j++)
+          assert.ok(
+            ink(stems[i], top + j),
+            `Missing stem at ${stems[i]},${top + j}`,
+          );
+      }
+    const all = columns(
+      x,
+      y + (attacks ? step / 2 : 0),
+      (attacks ? 2 : 3) * step,
+    ).filter((a) => a === x || (a > x + safe && !glyphs.has(a)));
     // Only a one-dot pen on a flush right edge loses a complete line.
     const visible = bars.filter((b) => b < available);
     // On two extremely narrow sheets the last stem lies outside
@@ -563,6 +666,7 @@ module.exports = {
   later,
   edges,
   keys,
+  notes,
   song,
   surface,
   reference,
