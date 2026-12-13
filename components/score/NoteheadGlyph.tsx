@@ -64,6 +64,10 @@ export function NoteheadGlyph({
     case "slash":
       return <path d="M-4.8 1.2 4.8 -2.8V-0.4L-4.8 3Z" fill={solid} />;
     case "wideSlash":
+      if (printerStep) {
+        const h = printerStep >= 12 ? 11.25 : 9;
+        return <path d={`M-4.8 0L4.8 -${h}V0L-4.8 ${h}Z`} fill={solid} />;
+      }
       return <path d="M-4.5 1.5 4.5 -6.5V-1.5L-4.5 6.5Z" fill={solid} />;
     case "shaded":
       return (
@@ -72,6 +76,24 @@ export function NoteheadGlyph({
         </g>
       );
     default:
+      if (printerStep && (whole || open)) {
+        // Leave the staff line visible through the counter. Half notes
+        // slope upwards, whole notes have an upright outer contour.
+        const wide = printerStep >= 12;
+        return (
+          <path
+            fill={solid}
+            fillRule="evenodd"
+            stroke="none"
+            transform={`translate(0 ${4.5 / printerStep})`}
+            d={
+              whole && wide
+                ? "M-6 0C-6 -5.8 6 -5.8 6 0S-6 5.8 -6 0ZM-2.4 0C-3.5 -4.95 1 -4.95 2.4 0S-1 4.95 -2.4 0Z"
+                : "M-4.8 1.2C-4.8 -4.7 4.8 -6.8 4.8 -1.2S-4.8 6.8 -4.8 1.2ZM-3.65 1.4C-3.65 -1.3 3.65 -4.7 3.65 -1.4S-3.65 4.7 -3.65 1.4Z"
+            }
+          />
+        );
+      }
       if (printerStep && !open && !whole) {
         // The printer centers solid heads half a dot below their staff
         // position. A shear preserves the thickness between staff lines.

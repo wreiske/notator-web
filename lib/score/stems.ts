@@ -83,3 +83,22 @@ export function ledgerColumns(
     return [0, 1] as const;
   return [home, home] as const;
 }
+
+/** In 3.21 Miniature Size keeps the column's left edge and uses the next
+ * smaller available note font. On the two smallest staves the size is
+ * already at its limit. The stem keeps the staff's normal pen width. */
+export function miniatureMetrics(step: number) {
+  switch (step) {
+    case 20:
+      return { step: 12, width: 16 / 25, height: 12 / 20 };
+    case 12:
+      return { step: 6, width: 8 / 16, height: 6 / 12 };
+    case 6:
+      return { step: 4, width: 6 / 8, height: 4 / 6 };
+    case 4:
+    case 2:
+      return { step, width: 1, height: 1 };
+    default:
+      return { step: 0, width: 0.72, height: 0.72 };
+  }
+}

@@ -42,7 +42,7 @@ import { StaffGrip, type ChangeStaff } from "./StaffControls";
 import { ScoreLineControls, type EditFormat } from "./ScoreLineControls";
 import { STAFF_EMPTY, staffDrawing, staffLayout } from "@/lib/score/staff-layout";
 import { beamLine } from "@/lib/score/beams";
-import { augmentationDot, ledgerColumns, ledgerWidth, unbeamedStem } from "@/lib/score/stems";
+import { augmentationDot, ledgerColumns, ledgerWidth, miniatureMetrics, unbeamedStem } from "@/lib/score/stems";
 import { tieSide } from "@/lib/score/spans";
 import { BeamNumber, TupletBracket } from "./TupletSign";
 import { NoteTie } from "./NoteTie";
@@ -377,10 +377,11 @@ function AccidentalGlyph({
 }
 
 function FlagGlyph({
-  x, tipY, stemDir, count, color, step, offset,
+  x, tipY, stemDir, count, color, step, offset, size,
 }: {
   x: number;
   tipY: number;
+  size: number;
   stemDir: 1 | -1;
   count: number;
   color: string;
@@ -396,7 +397,7 @@ function FlagGlyph({
       ? "M0 0Q.19 .61 .48 .94C.92 1.29 1.3 1.93 .76 2.58L.7 2.54C1.08 1.94 .99 1.42 .39 1.15Q.12 1 0 .88Z"
       : "M0 0Q.19 .56 .48 .92C.99 1.31 1.25 2.06 .83 2.5L.77 2.47C1.06 1.96 1.01 1.47 .33 1.18Q.1 1.07 0 .97Z";
   return (
-    <g fill={color} transform={`translate(${x} ${tipY}) scale(${LINE_GAP} ${LINE_GAP * stemDir})`}>
+    <g fill={color} transform={`translate(${x} ${tipY}) scale(${size} ${size * stemDir})`}>
       {Array.from({ length: count }, (_, i) => (
         <path key={i} d={path} transform={`translate(0 ${i+offset})`} />
       ))}
@@ -720,9 +721,16 @@ export function ScoreView({
           const stemOffset = metrics ? layout.spec.unit / (2 * metrics.scale * factor) : 4.6;
           const printStep = metrics ? layout.spec.step : 0;
           const dot = printStep ? LINE_GAP / printStep : 0;
+          const stemShift = (dir: 1 | -1) => printStep === 20 ? (dir === -1 ? dot : 0) : dot / 2;
+          const mini = miniatureMetrics(printStep);
+          const smallStack = (chord:EngravedChord) => chord.notes.every(h=>h.miniature);
+          const stemAtHead = (chord:EngravedChord) => {
+            const width = smallStack(chord) ? mini.width : 1;
+            const right = chord.hasSeconds || chord.stemDir > 0;
+            return (right ? 2 * width - 1 : -1) * stemOffset + stemShift(chord.stemDir);
+          };
           const augmentation = printStep ? augmentationDot(printStep) : null;
           const halfLedger = printStep ? ledgerWidth(printStep) * dot / 2 : 8.5;
-          const stemShift = (dir: 1 | -1) => printStep === 20 ? (dir === -1 ? dot : 0) : dot / 2;
           const captions=system || factor!==1 ? layoutCaptions(score,options.typography,tier):layout.captions;
           const isGrand = score.resolvedMode === "grand";
           const firstTopY = staffTopOffsets[score.staffIds[0]];
@@ -894,7 +902,7 @@ export function ScoreView({
                             const first = chords[0];
                             const last = chords[chords.length - 1];
                             const stemAt = (chord: EngravedChord) =>
-                              mx + chord.x + (chord.hasSeconds ? 1 : beam.stemDir) * stemOffset + stemShift(beam.stemDir);
+                              mx + chord.x + stemAtHead(chord);
                             // A down stem can be one column to the right.
                             // Keep the original line through the unshifted
                             // anchors, then project each stroke onto it.
@@ -1040,8 +1048,10 @@ export function ScoreView({
                             const lowHead = chord.notes[0];
                             const highHead =
                               chord.notes[chord.notes.length - 1];
-                            const stemX =
-                              cx + (chord.hasSeconds ? 1 : chord.stemDir) * stemOffset + stemShift(chord.stemDir);
+                            const isSmall = smallStack(chord);
+                            const headStep = isSmall ? mini.step : printStep;
+                            const headScale = isSmall ? mini.height : 1;
+                            const stemX = cx + stemAtHead(chord);
                             const stemStartY =
                               sBottomY -
                               (chord.stemDir === 1
@@ -1050,9 +1060,9 @@ export function ScoreView({
                                 STEP_PX;
                             const stem = unbeamedStem(
                               chord.stemDir === 1 ? highHead.staffPos : lowHead.staffPos,
-                              chord.stemDir, flagCount, printStep,
+                              chord.stemDir, flagCount, headStep,
                             );
-                            const stemHeight = 2 * stem.height;
+                            const stemHeight = 2 * stem.height * headScale;
                             const stemEndY =
                               sBottomY -
                               (chord.stemDir === 1
@@ -1122,7 +1132,8 @@ export function ScoreView({
                                         x={stemX}
                                         tipY={stemEndY + dot / 2}
                                         offset={stem.flagOffset}
-                                        step={printStep}
+                                        step={headStep}
+                                        size={LINE_GAP * headScale}
                                         stemDir={chord.stemDir}
                                         count={flagCount}
                                         color={pal.ink}
@@ -1150,10 +1161,13 @@ export function ScoreView({
                                 ))}
                                 {/* Individual noteheads */}
                                 {chord.notes.map((head, hi) => {
-                                  const hx =
-                                    cx +
-                                    (head.xOffsetPx ?? 0) +
-                                    head.chordOffset * 2 * stemOffset;
+                                  const sc = head.miniature ? mini.width : 1;
+                                  // In mixed stacks keep the side next to the
+                                  // full-sized stem attached.
+                                  const miniatureSide = !isSmall && chord.stemDir > 0 ? 1 : -1;
+                                  const hx = cx + (head.xOffsetPx ?? 0) +
+                                    miniatureSide * (1 - sc) * stemOffset +
+                                    head.chordOffset * 2 * stemOffset * (isSmall ? mini.width : 1);
                                   const hy = sBottomY - head.staffPos * STEP_PX;
                                   const columns = 1 + (head.accidentalDistance ?? 0);
                                   const mark = head.accidental && metrics
@@ -1163,7 +1177,6 @@ export function ScoreView({
                                     ? hx - stemOffset + mark.x/(metrics.scale * factor)
                                     : hx - 12 - (columns - 1) * 12;
                                   const isSel = selectedNoteId === head.id;
-                                  const sc = head.miniature ? 0.72 : 1;
                                   const headColor = "currentColor";
                                   const side = tieSide(hi, chord.notes.length, chord.stemDir, head.tieDir);
                                   const shape = (
@@ -1180,15 +1193,15 @@ export function ScoreView({
                                         />
                                       )}
 
-                                      <g transform={`translate(${hx}, ${hy}) scale(${sc * (metrics ? stemOffset / 4.8 : 1)} ${sc})`} data-head={head.headStyle}>
+                                      <g transform={`translate(${hx}, ${hy}) scale(${sc * (metrics ? stemOffset / 4.8 : 1)} ${head.miniature ? mini.height : 1})`} data-head={head.headStyle}>
                                         <title>{`${score.drumMap?.names[head.sourcePitch]?.trim() || midiNoteName(head.pitch)} · vel ${head.velocity} · tick ${chord.absTick}`}</title>
-                                        <NoteheadGlyph
+                                        {(!output || head.headStyle !== "shaded") && <NoteheadGlyph
                                           style={head.headStyle}
                                           open={isOpen}
-                                          printerStep={metrics ? layout.spec.step : undefined}
+                                          printerStep={metrics ? (head.miniature ? mini.step : printStep) : undefined}
                                           whole={chord.durationType === "whole"}
                                           background={pal.bg}
-                                        />
+                                        />}
                                       </g>
 
                                       {/* Augmentation dot */}

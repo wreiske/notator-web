@@ -16,7 +16,7 @@ export const NOTEHEADS = [
   ["circledX", "Circled cross"],
   ["openInverted", "Open inverted triangle"],
   ["inverted", "Filled inverted triangle"],
-  ["shaded", "Shaded"],
+  ["shaded", "Shaded (hidden in print)"],
 ] as const;
 export type NoteheadStyle = (typeof NOTEHEADS)[number][0];
 

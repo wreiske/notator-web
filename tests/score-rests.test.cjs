@@ -255,3 +255,61 @@ test("short explicit groups use rounded windows and retain their silent slots", 
     /data-accidental="doubleFlat"/,
   );
 });
+
+const { entries: heads } = require("../tools/oracle/heads321.cjs");
+const { miniatureMetrics } = require("../lib/score/stems.ts");
+const { NOTEHEADS } = require("../lib/score/notation.ts");
+test("3.21 miniature heads share the left column edge and stop at the smallest size", async () => {
+  for (const [step, smaller, width] of [
+    [20, 12, 16 / 25],
+    [12, 6, 8 / 16],
+    [6, 4, 6 / 8],
+    [4, 4, 1],
+    [2, 2, 1],
+  ]) {
+    assert.deepEqual(miniatureMetrics(step), {
+      step: smaller,
+      width,
+      height: smaller / step,
+    });
+  }
+  for (const voice of ["low", "high"]) {
+    const [big, tiny] = await Promise.all(
+      [0, 1].map(async (size) => {
+        const { markup } = await render(heads["varhead180_0_" + voice + size]);
+        const list = Array.from(
+          markup.matchAll(
+            /<g transform="translate\(([^,]+), [^)]+\) scale\(([^ ]+) ([^)]+)\)" data-head="([^"]+)"/g,
+          ),
+        );
+        assert.deepEqual(
+          list.map((m) => m[4]),
+          NOTEHEADS.map(([style]) => style),
+        );
+        return list.map(([, x, sx, sy]) => [+x - 4.8 * Number(sx), +sx, +sy]);
+      }),
+    );
+    for (let i = 0; i < big.length; i++) {
+      assert.ok(Math.abs(tiny[i][0] - big[i][0]) < 1e-6);
+      assert.equal(tiny[i][1], big[i][1] / 2);
+      assert.equal(tiny[i][2], 0.5);
+    }
+  }
+});
+test("the shaded editing marker leaves a bare stem or an empty whole note on paper", async () => {
+  const { markup } = await render(heads.mini180_0_upnone);
+  assert.match(markup, /data-head="shaded"><title>[^<]+<\/title><\/g>/);
+  const whole = await render(heads.mini180_0_upblank);
+  assert.match(whole.markup, /data-head="shaded"><title>[^<]+<\/title><\/g>/);
+  assert.equal(
+    (markup.match(/<line /g) ?? []).length,
+    (whole.markup.match(/<line /g) ?? []).length + 1,
+  );
+  for (const dur of [384, 768]) {
+    const printed = await render(heads["oval180_0_high" + dur]);
+    assert.match(
+      printed.markup,
+      /data-head="normal"><title>[^<]+<\/title><path [^>]*fill-rule="evenodd"/,
+    );
+  }
+});
