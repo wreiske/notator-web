@@ -28,7 +28,8 @@ test("DEADNITE identifies labeled program selects without inventing SysEx or GM 
   assert.deepEqual(setup.devices.map(d => [d.displayName, d.source, d.channels, d.messageCount]), [
     ["Alesis HR-16", "name", [8], 1], ["Roland U-20", "name", [10], 1], ["Kawai K1", "name", [15], 2],
   ]);
-  assert.equal(setup.channels.length, 16);
+  assert.equal(setup.channels.length, 96);
+  assert.ok(setup.channels.slice(16).every(ch => !ch.programs.length && !ch.profile));
   assert.deepEqual(setup.channels[8].programs, [8]);
   assert.equal(setup.channels[8].drum, true);
   assert.equal(setup.channels[8].confidence, "medium");
@@ -245,7 +246,7 @@ test("HR-16 pads map only unique notes on the setup port and manual overrides wi
   assert.equal(suggestions[8].profile.triggers.length,16);
   assert.equal(suggestions[8].profile.triggers[0].gm,36);
   assert.equal(suggestions[8].profile.triggers[3].gm,undefined,"shared pad key");
-  const config={programs:Array(16).fill(0)};
+  const config={channels:Array.from({length:16},(_,i)=>i),programs:Array(16).fill(0)};
   const map=autoMap(songMap(config),suggestions,config);
   assert.equal(map.profiles[0].port,3);
   assert.equal(setSound(map,8,36,config).profiles.length,0);

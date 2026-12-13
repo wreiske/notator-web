@@ -8,11 +8,21 @@ Channels and program values in the API are zero-based. Evidence displays channel
 - **SysEx** means a recognized message header. Unsupported formats can establish a manufacturer only. **Both** combines SysEx with a matching labeled PC.
 - **High** indicates a decoded rhythm assignment or bank-zero GS part. **Medium** covers instrument-family approximations, GS defaults, labeled HR-16 selections and muted or filtered setup backups. **Low** describes patch information without a reliable GM assignment. Conflicting assignments retain their evidence and lose their static suggestion.
 
+## Port assignments
+
+In **MIDI Map**, choose **A** through **F** to review the channels on one output. The numbers beside the letters count active assignments, including program-only parts. **Auto Map all** scans the song and skips manual choices. Use **↶** to release one choice, or **Reset all** to restore the original programs, mixer defaults and GM drum channels. **Apply** uses the new settings for the session.
+
+For example, a kick on A1 can play a drum kit while B1 plays bass and C1 plays brass. The opening suggestion preserves explicit programs, including piano 0. A program that selects a drum machine pattern can identify percussion. For external GM playback and studio MIDI export, the kit goes to channel 10 on port A. A melody on A10 may move to a free channel on A. B10 stays independent. If no channel is available, the automatic opening suggestion skips the melody and the detailed editor warns before applying it.
+
+To hear independent sounds on hardware, select separate MIDI outputs or different destination channels. If two ports send to the same device on the same channel, the device receives one stream of patch and mixer changes. MIDI Map and playback warn about this overlap. The local player keeps six separate mixers. Ordered port export and the source song keep the original messages.
+
+Rust and WebAssembly return 96 source entries for each of the four playback arrays. Index a source as `port * 16 + channel`, both zero-based. Each destination is a channel in 0–15 on that source port. Legacy 16-entry export maps still apply to every port.
+
 ## Program comments
 
 The event list decodes attached program names from the song. **MIDI Map → Device setup** shows these next to the original program numbers. In **E**, click the comment icon next to a program change to add a name. The label stays with the MIDI message in a saved song.
 
-**Auto Map** can use a clear comment such as “Slap Bass” on a single program feeding notes on the same output. Unknown or conflicting names, different ports, muted setup tracks and changing programs require review. A decoded patch takes priority. The opening prompt continues to preserve explicit MIDI programs. Use the full map editor to review suggestions before applying them.
+**Auto Map** can use a clear comment such as “Slap Bass” on a single program feeding notes on the same output. Unknown or conflicting names, muted setup tracks and changing programs require review. A decoded patch takes priority. The opening prompt continues to preserve explicit MIDI programs. Use the full map editor to review suggestions before applying them.
 
 ## What DEADNITE contains
 
@@ -25,7 +35,7 @@ Open **MIDI Map → Load a local sound bank** and choose a `.SON` backup, a Stan
 1. A single, unambiguous setup label and program can suggest a starting slot, port and channel. Review the suggested slot in the bank. Its program number alone cannot identify the original voices.
 2. Preview the sound in the built-in synth. For an HR-16, **Hear pads** auditions the trigger assignments. **Preview** plays the drum machine pattern itself, with the tempo from its own memory.
 3. Select the destination port and channel. Choose **Stage** and then **Apply**. A fixed local bank can coexist with a different part on the same channel of another port. The listening patch ends when the song is closed or reset.
-4. A local patch leaves the MIDI routing and existing GM export choices intact. If you also change the GM route, program or mixer, that separate choice affects MIDI. Use **Reset** and **Apply** for the original assignments.
+4. A local patch leaves the MIDI routing and existing GM export choices intact. If you also change the GM route, program or mixer, that separate choice affects MIDI. Use **Reset all** and **Apply** for the original assignments.
 
 A change confined to local patches keeps the clock running. Notes already scheduled through the audio buffer finish under the previous sound. The next unscheduled attack uses the new patch. A note released after a change still finds the original voice even if a drum kit has taken its place.
 

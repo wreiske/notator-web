@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { SongData } from "@/lib/son-parser/types";
+import { sourceLabel } from "@/lib/midi/source";
 import { GM_INSTRUMENTS, GM_FAMILIES } from "@/lib/midi/gm-instruments";
 import { SoundCanvasPanel } from "./SoundCanvasPanel";
 import { U20BankPanel } from "./U20BankPanel";
@@ -21,6 +22,8 @@ import {
   localDevice,
   localVoice,
   mappedChannels,
+  profileSource,
+  sharedPatchWarning,
   routeChannels,
   setSound,
   stageLocalParts,
@@ -35,6 +38,8 @@ interface ChannelMapEditorProps {
   song: SongData;
   exportHr16?: import("./Hr16BankPanel").Hr16Export;
   current: ChannelMap | null;
+  initialPort?: number;
+  outputIds?: (string | null)[];
   review?: { plan: OpeningMap; mode: OpenMapMode };
   startWithSuggestions: boolean;
   sharedSource?: boolean;
@@ -53,6 +58,8 @@ export function ChannelMapEditor({
   song,
   exportHr16,
   current,
+  initialPort,
+  outputIds = [],
   review,
   startWithSuggestions,
   sharedSource,
@@ -87,21 +94,43 @@ export function ChannelMapEditor({
     [draft, suggestions],
   );
   const { config, drums, overrides, manual } = map;
-  const channels = suggestions
-    .map((_, index) => index)
-    .filter(
+  const active = suggestions.flatMap((s, ch) =>
+    s.used || overrides.has(ch) || !!localVoice(map, ch) || s.hasProgramChange
+      ? [ch]
+      : [],
+  );
+  const ports = Array.from({ length: suggestions.length / 16 }, (_, i) => i);
+  const [port, setPort] = useState(() => {
+    if (
+      initialPort !== undefined &&
+      active.some((ch) => ch >> 4 === initialPort)
+    )
+      return initialPort;
+    return (active[0] ?? 0) >> 4;
+  });
+  const channels = all
+    ? Array.from({ length: 16 }, (_, i) => port * 16 + i)
+    : active.filter((ch) => ch >> 4 === port);
+  const conflicts = [...new Set(outputIds)].flatMap((id) => {
+    if (!id) return [];
+    const sources = active.filter(
       (ch) =>
-        all ||
-        suggestions[ch].used ||
-        overrides.has(ch) ||
-        !!localVoice(map, ch) ||
-        suggestions[ch].hasProgramChange,
+        outputIds[ch >> 4] === id &&
+        (suggestions[ch].used || suggestions[ch].hasProgramChange),
     );
-  const matches = mappedChannels(map).filter(ch => !manual.has(ch)).length;
+    const warning = sharedPatchWarning(config, sources);
+    return warning ? [warning] : [];
+  });
+  const matches = mappedChannels(map).filter((ch) => !manual.has(ch)).length;
   const replacing = suggestions.filter(
     (s, ch) => s.hasProgramChange && overrides.has(ch),
   ).length;
-  const noSpare = !drums.has(GM_KIT) && config.channels[GM_KIT] === GM_KIT;
+  const noSpare = ports.flatMap((p) => {
+    const ch = 16 * p + GM_KIT;
+    return !drums.has(ch) && config.channels[ch] === GM_KIT
+      ? [sourceLabel(ch, suggestions.length)]
+      : [];
+  });
 
   useEffect(
     () => () => {
@@ -119,7 +148,11 @@ export function ChannelMapEditor({
     setLoading(ch);
     setError("");
     const synth = (preview.current ??= new SynthFallback());
-    const profile = choice ?? (map.useProfiles ? map.profiles.find(p => p.channel === ch) : undefined);
+    const profile =
+      choice ??
+      (map.useProfiles
+        ? map.profiles.find((p) => profileSource(map, p) === ch)
+        : undefined);
     const local = localVoice(map, ch);
     const kit = local?.drum ?? drums.has(ch);
     const program = local?.gm ?? config.programs[ch];
@@ -136,47 +169,65 @@ export function ChannelMapEditor({
         // split outside middle C or a nonstandard drum kit may be silent
         // at the usual GM demonstration pitches.
         const valid = (n: number) => !mix || (n >= mix.low && n <= mix.high);
-        const pads = (profile.triggers ?? []).filter(k => k.receive !== false && k.level !== 0 && valid(k.note));
+        const pads = (profile.triggers ?? []).filter(
+          (k) => k.receive !== false && k.level !== 0 && valid(k.note),
+        );
         const low = Math.max(mix?.low ?? 0, -(mix?.shift ?? 0));
         const high = Math.min(mix?.high ?? 127, 127 - (mix?.shift ?? 0));
-        const selected = key !== undefined ? pads.filter(k => k.note === key)
-          : [...pads].sort((a,b) => {
-              const rank = (n:number) => [36,42,38,46].indexOf(n);
-              return (rank(a.note) < 0 ? 4 : rank(a.note)) - (rank(b.note) < 0 ? 4 : rank(b.note));
-            }).slice(0,4);
+        const selected =
+          key !== undefined
+            ? pads.filter((k) => k.note === key)
+            : [...pads]
+                .sort((a, b) => {
+                  const rank = (n: number) => [36, 42, 38, 46].indexOf(n);
+                  return (
+                    (rank(a.note) < 0 ? 4 : rank(a.note)) -
+                    (rank(b.note) < 0 ? 4 : rank(b.note))
+                  );
+                })
+                .slice(0, 4);
         const rhythm = !gs || gs.rhythm;
-        const keys = rhythm ? selected.map(k => k.note)
-          : [...new Set((gs.gm >= 32 && gs.gm <= 39 ? [40,47] : [60,67])
-              .map(n => Math.max(low, Math.min(high, n))))].filter(n=>n<=high);
+        const keys = rhythm
+          ? selected.map((k) => k.note)
+          : [
+              ...new Set(
+                (gs.gm >= 32 && gs.gm <= 39 ? [40, 47] : [60, 67]).map((n) =>
+                  Math.max(low, Math.min(high, n)),
+                ),
+              ),
+            ].filter((n) => n <= high);
         if (!keys.length || mix?.level === 0) {
           setError("No audible keys in this part’s saved range and level.");
           return;
         }
         await synth.preloadForSong(
-          rhythm ? selected.flatMap(k=>k.sampleProgram ?? []) : [gs.gm],
-          selected.flatMap(k=>k.gm ?? []),
+          rhythm ? selected.flatMap((k) => k.sampleProgram ?? []) : [gs.gm],
+          selected.flatMap((k) => k.gm ?? []),
         );
         if (id !== previewId.current) return;
-        synth.setProfiles([{...profile, channel:0, port:0}]);
+        synth.setProfiles([{ ...profile, channel: 0, port: 0 }]);
         synth.setChannelMix(0, mix?.level ?? 100, mix?.pan || 64);
         const now = synth.getAudioContext()!.currentTime;
-        keys.forEach((n,i) => {
-          const start = now + 0.025 + i*(rhythm ? 0.28 : 0.48);
+        keys.forEach((n, i) => {
+          const start = now + 0.025 + i * (rhythm ? 0.28 : 0.48);
           synth.noteOn(0, n, 98, start);
-          synth.noteOff(0, n, start+(rhythm ? 0.22 : 0.44));
+          synth.noteOff(0, n, start + (rhythm ? 0.22 : 0.44));
         });
         return;
       }
       if (profile?.layers?.length) {
         const layers = profile.layers;
         await synth.preloadForSong(
-          layers.filter(l => l.drumKey === undefined).map(l => l.gm),
-          layers.flatMap(l => l.drumKey === undefined ? [] : [l.drumKey]),
+          layers.filter((l) => l.drumKey === undefined).map((l) => l.gm),
+          layers.flatMap((l) => (l.drumKey === undefined ? [] : [l.drumKey])),
         );
         if (id !== previewId.current) return;
         synth.setProfiles([{ ...profile, channel: 0, port: 0 }]);
         const now = synth.getAudioContext()!.currentTime;
-        for (const { note, velocity, offset, duration } of auditionLayers(layers,key)) {
+        for (const { note, velocity, offset, duration } of auditionLayers(
+          layers,
+          key,
+        )) {
           const start = now + 0.03 + offset;
           synth.noteOn(0, note, velocity, start);
           synth.noteOff(0, note, start + duration);
@@ -209,8 +260,12 @@ export function ChannelMapEditor({
   }
 
   const bankActions = {
-    listen: (p: RoutedProfile, note?: number) => void listen(p.channel, p, note),
-    stage: (parts: RoutedProfile[]) => update(stageLocalParts(map, parts)),
+    listen: (p: RoutedProfile, note?: number) =>
+      void listen(profileSource(map, p), p, note),
+    stage: (parts: RoutedProfile[]) => {
+      update(stageLocalParts(map, parts));
+      if (parts.length) setPort(profileSource(map, parts[0]) >> 4);
+    },
   };
 
   function mix(ch: number, key: "volumes" | "pans", value: number) {
@@ -253,7 +308,7 @@ export function ChannelMapEditor({
             title="Restore the file’s programs, default mix and channel 10 drums"
             id="channel-map-reset"
           >
-            Reset
+            Reset all
           </button>
           <button
             type="button"
@@ -284,7 +339,7 @@ export function ChannelMapEditor({
             setScanned(true);
           }}
         >
-          Auto Map
+          Auto Map all
         </button>
         <div
           className="order-last basis-full font-sans text-xs text-notator-text-muted sm:order-none sm:flex-1"
@@ -322,14 +377,27 @@ export function ChannelMapEditor({
           <span>
             <b>Use device settings in the built-in synth</b>
             <span className="mt-0.5 block text-notator-text-muted">
-              Apply saved part levels, pan, key ranges and drum triggers to {map.profiles.length} {map.profiles.length === 1 ? "part" : "parts"}. Manual mix adjustments take priority. Original notes stay in the file.
+              Apply saved part levels, pan, key ranges and drum triggers to{" "}
+              {map.profiles.length}{" "}
+              {map.profiles.length === 1 ? "part" : "parts"}. Manual mix
+              adjustments take priority. Original notes stay in the file.
             </span>
           </span>
         </label>
       )}
-      <DeviceSetupPanel setup={setup} exportHr16={exportHr16} source={song} actions={bankActions}>
+      <DeviceSetupPanel
+        setup={setup}
+        exportHr16={exportHr16}
+        source={song}
+        actions={bankActions}
+      >
         {setup.gs?.map((library, i) => (
-          <SoundCanvasPanel key={i} library={library} source={song.soundCanvas} {...bankActions} />
+          <SoundCanvasPanel
+            key={i}
+            library={library}
+            source={song.soundCanvas}
+            {...bankActions}
+          />
         ))}
         {setup.u20?.map((library, i) => (
           <U20BankPanel key={i} library={library} {...bankActions} />
@@ -339,47 +407,108 @@ export function ChannelMapEditor({
         ))}
       </DeviceSetupPanel>
       <CompanionBank setup={setup} source={song} {...bankActions} />
-      <div role="group" aria-label="MIDI channel assignments">
-        <div className="map-grid map-heading" aria-hidden="true">
-          <span>CH</span>
-          <span>Track names</span>
-          <span>GM instrument</span>
-          <span>Drums</span>
-          <span>Volume</span>
-          <span>Pan</span>
-          <span />
+      {ports.length > 1 && (
+        <div className="border-y border-notator-border bg-notator-bg px-3 py-2">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+            <span className="font-sans text-xs font-medium text-notator-text-muted">
+              Output port
+            </span>
+            <div
+              role="group"
+              aria-label="Output port"
+              className="grid flex-1 grid-cols-6 gap-1 min-w-[238px]"
+            >
+              {ports.map((p) => {
+                const label = "ABCDEF"[p];
+                const count = active.filter((ch) => ch >> 4 === p).length;
+                return (
+                  <button
+                    key={p}
+                    type="button"
+                    aria-pressed={port === p}
+                    id={`channel-map-port-${label}`}
+                    aria-label={`Port ${label}, ${count} active channels`}
+                    className="inline-flex min-h-9 items-center justify-center gap-1 rounded-md border border-notator-border font-mono text-xs text-notator-text-muted hover:bg-notator-surface-hover aria-pressed:border-notator-cyan aria-pressed:bg-notator-cyan/10 aria-pressed:text-notator-cyan"
+                    onClick={() => {
+                      update(map);
+                      setPort(p);
+                    }}
+                  >
+                    <b>{label}</b>
+                    <span className="font-sans text-[10px] tabular-nums">
+                      {count || "–"}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+          {conflicts.map((text) => (
+            <p className="pt-2 font-sans text-xs text-notator-amber" key={text}>
+              {text}
+            </p>
+          ))}
         </div>
+      )}
+      <div role="group" aria-label="MIDI channel assignments">
+        {!channels.length && (
+          <p className="px-3 py-5 text-center font-sans text-xs text-notator-text-muted">
+            No active channels on port {"ABCDEF"[port]}.{" "}
+            <button
+              type="button"
+              className="text-notator-cyan underline underline-offset-2"
+              onClick={() => setAll(true)}
+            >
+              Show all 16
+            </button>
+          </p>
+        )}
+        {!!channels.length && (
+          <div className="map-grid map-heading" aria-hidden="true">
+            <span>CH</span>
+            <span>Track names</span>
+            <span>GM instrument</span>
+            <span>Drums</span>
+            <span>Volume</span>
+            <span>Pan</span>
+            <span />
+          </div>
+        )}
         {channels.map((ch) => {
           const s = suggestions[ch];
           const local = localVoice(map, ch);
           const kit = local?.drum ?? drums.has(ch);
           const pinned = !!local || overrides.has(ch);
-          const src = ch + 1;
+          const src = sourceLabel(ch, suggestions.length);
           const dest = config.channels[ch] + 1;
           const name =
             s.names.join(", ") ||
             setup.channels[ch].devices.join(", ") ||
-            (!s.used && portInstrument(song, 0, ch)) ||
+            (!s.used && portInstrument(song, port, ch & 15)) ||
             (s.hasProgramChange
               ? "Program only"
               : s.used
                 ? "Unnamed"
                 : "Unused");
-          const label = local?.name ?? (kit
-            ? "Standard Kit"
-            : GM_INSTRUMENTS[config.programs[ch]]);
+          const label =
+            local?.name ??
+            (kit ? "Standard Kit" : GM_INSTRUMENTS[config.programs[ch]]);
           const mutedHint = pinned && !manual.has(ch) && s.fromMuted;
-          const state = local ? localDevice(map, ch) + (kit ? "" : " · " + local.name) : pinned
-            ? manual.has(ch)
-              ? "Manual"
-              : mutedHint
-                ? "From muted track"
-                : s.fromSetup
-                  ? "Setup"
-                  : s.fromComment ? "Comment" : "Auto"
-            : s.conflict
-              ? "Mixed"
-              : "";
+          const state = local
+            ? localDevice(map, ch) + (kit ? "" : " · " + local.name)
+            : pinned
+              ? manual.has(ch)
+                ? "Manual"
+                : mutedHint
+                  ? "From muted track"
+                  : s.fromSetup
+                    ? "Setup"
+                    : s.fromComment
+                      ? "Comment"
+                      : "Auto"
+              : s.conflict
+                ? "Mixed"
+                : "";
           return (
             <div
               key={ch}
@@ -394,7 +523,7 @@ export function ChannelMapEditor({
                 title={`Source ${src}, GM output ${dest}`}
               >
                 {src}
-                {src !== dest && (
+                {(ch & 15) + 1 !== dest && (
                   <span className="text-notator-amber">→{dest}</span>
                 )}
               </span>
@@ -511,16 +640,18 @@ export function ChannelMapEditor({
             {replacing === 1 ? "channel" : "channels"}{" "}
             {suggestions
               .flatMap((s, i) =>
-                s.hasProgramChange && overrides.has(i) ? [i + 1] : [],
+                s.hasProgramChange && overrides.has(i)
+                  ? [sourceLabel(i, suggestions.length)]
+                  : [],
               )
               .join(", ")}
             . Use ↶ to restore them.
           </p>
         )}
-        {noSpare && (
+        {noSpare.length > 0 && (
           <p className="text-notator-amber">
-            No free GM channel for melodic channel 10. It will still play drums
-            on external GM devices and in MIDI exports.
+            No free GM channel for {noSpare.join(", ")}. These parts will play
+            drums on external GM devices and in MIDI exports.
           </p>
         )}
         <p>

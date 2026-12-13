@@ -194,7 +194,8 @@ test("K1 companion files use a temporary document, validate checksums and never 
   );
   assert.equal(localVoice(map, 0, 0), undefined);
   assert.equal(localVoice(map, 0, 2).name, "Dance");
-  assert.ok(map.manual.has(0));
+  assert.ok(map.manual.has(32));
+  assert.ok(!map.manual.has(0));
   assert.equal(map.overrides.size, 0);
   assert.deepEqual(d.toBytes(), bytes);
   file[20] ^= 1;

@@ -203,8 +203,8 @@ export class SonDocument {
     exportMappedMidi(name: string, config: any, program_overrides: Uint8Array): Uint8Array;
     /**
      * Export the whole song as a Standard MIDI File. `programs`, `volumes`
-     * and `pans` (16 entries each, may be empty) override the per-channel
-     * defaults.
+     * and `pans` override the per-source defaults. Accept 96 entries,
+     * legacy 16-entry maps shared across all ports or empty slices.
      */
     exportMidi(name: string, programs: Uint8Array, volumes: Uint8Array, pans: Uint8Array): Uint8Array;
     /**

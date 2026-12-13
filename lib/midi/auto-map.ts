@@ -1,3 +1,4 @@
+import { sourceIndex } from "./source";
 import type { SongData, TrackEvent } from "@/lib/son-parser/types";
 import { isLocalProfile, type RoutedProfile } from "./device-profile";
 import { analyzeDeviceSetup } from "./device-setup";
@@ -312,7 +313,7 @@ export function suggestChannelMap(
   song: SongData,
   setup = analyzeDeviceSetup(song),
 ): ChannelSuggestion[] {
-  const channels = Array.from({ length: 16 }, () => ({
+  const channels = Array.from({ length: setup.channels.length }, () => ({
     labels: new Map<string, Label>(),
     comments: new Map<number, Map<string, string>>(),
     ports: new Set<number>(),
@@ -340,10 +341,15 @@ export function suggestChannelMap(
       ) => {
         for (let i = 0; i < events.length; i++) {
           const event = events[i];
-          const channel = channels[routing?.[i] ?? track.channel];
+          const bytes = event.type === "hardware" && event.message.kind === "rmg"
+            ? event.message.bytes : undefined;
+          const pc = bytes?.length === 2 && (bytes[0] & 0xf0) === 0xc0;
+          const ch = pc ? bytes[0] & 15 : routing?.[i] ?? track.channel;
+          const channel = channels[sourceIndex(ch, port, channels.length)];
           if (!channel) continue;
           // Rust also collects initial programs from setup-only patterns and
           // lead-ins. A written change to GM program zero is still explicit.
+          if (pc) channel.hasProgramChange = true;
           if (event.type === "program_change") {
             channel.hasProgramChange = true;
             const text = event.comment?.trim();
@@ -380,12 +386,12 @@ export function suggestChannelMap(
   return channels.map(({ labels, comments, ports, used, hasProgramChange }, index) => {
     const named = decide(
       used ? [...labels.values()] : [],
-      [...ports].map(port => portInstrument(song, port, index)).filter(Boolean),
+      [...ports].map(port => portInstrument(song, port, index & 15)).filter(Boolean),
     );
     if (used && !named.names.length) {
       // Keep unrecognized labels visible on unnamed parts without
       // inventing a GM program or borrowing a name from another output.
-      named.names = [...new Set([...ports].map(p => portInstrument(song, p, index)).filter(Boolean))];
+      named.names = [...new Set([...ports].map(p => portInstrument(song, p, index & 15)).filter(Boolean))];
     }
     const part = setup.channels[index];
     const result = { ...named, used, hasProgramChange };

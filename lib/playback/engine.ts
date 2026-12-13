@@ -31,7 +31,8 @@ import type {
 } from "@/lib/son-parser/types";
 import { MidiPerformance, templateMessage } from "@/lib/midi/performance";
 import type { DumpCommand } from "@/lib/midi/bulk-transfer";
-import { GM_KIT } from "@/lib/midi/channel-map";
+import { drumDefaults, GM_KIT, sharedPatchWarning } from "@/lib/midi/channel-map";
+import { MIDI_SOURCES, sourceIndex } from "@/lib/midi/source";
 import { TempoClock } from "./tempo-clock";
 import { scrubNotes } from "./scrub";
 import {
@@ -1106,7 +1107,7 @@ export class PlaybackEngine {
     this.tempo = this.baseSongTempo;
 
     if (song.channelConfig) {
-      this.applyChannelConfig(song.channelConfig, new Set([GM_KIT]));
+      this.applyChannelConfig(song.channelConfig, drumDefaults(song.channelConfig));
     }
 
     this.classicCycle = !!song.transport?.cycle;
@@ -3307,12 +3308,9 @@ export class PlaybackEngine {
     port: number = 0,
     slot?: number,
   ): void {
-    if (event.type === "program_change" && this.programOverrides.has(channel))
-      return;
-    if (
-      event.type === "control_change" &&
-      this.skipProgram(channel, 0xb0, event.controller)
-    )
+    const source = this.midiSource(channel, port);
+    if (this.programOverrides.has(source) && (event.type === "program_change" ||
+        (event.type === "control_change" && (event.controller === 0 || event.controller === 32))))
       return;
     if (event.type === "hardware") {
       if (!this.allowSongSysEx) return;
@@ -3341,7 +3339,7 @@ export class PlaybackEngine {
     const out = this.resolveOutput(port);
     if (out) {
       // Track state remains keyed by the source, including synthetic note-offs.
-      channel = this.channelConfig?.channels[channel] ?? channel;
+      channel = this.channelConfig?.channels[source] ?? channel;
       const timestamp =
         whenSecs === undefined ? undefined : this.midiTime(whenSecs);
 
@@ -3629,34 +3627,35 @@ export class PlaybackEngine {
 
   /** Route channel messages only. System common, realtime and SysEx have
    * no channel nibble and must stay byte-identical. */
-  routeMidiBytes(bytes: number[]): number[] {
+  routeMidiBytes(bytes: number[], port = 0): number[] {
     const status = bytes[0];
     if (status < 0x80 || status >= 0xf0 || !this.channelConfig) return bytes;
     const ch = status & 0xf;
-    const destination = this.channelConfig.channels[ch] ?? ch;
+    const destination = this.channelConfig.channels[this.midiSource(ch, port)] ?? ch;
     return destination === ch
       ? bytes
       : [(status & 0xf0) | destination, ...bytes.slice(1)];
   }
 
-  private skipProgram(ch: number, kind: number, controller?: number): boolean {
-    return (
-      this.programOverrides.has(ch) &&
-      (kind === 0xc0 ||
-        (kind === 0xb0 && (controller === 0 || controller === 32)))
-    );
+  private midiSource(channel: number, port: number) {
+    return sourceIndex(channel, port, this.channelConfig?.programs.length ?? 16);
   }
 
-  /** Two Notator ports may share a device. Only change its own patches. */
+  /** Distinct outputs keep independent assignments. A shared physical
+   * output only has 16 channels and must be initialized once per channel. */
   private mappedOutputs() {
-    const devices = new Map<string, { out: MidiOutput; mask: number }>();
+    const devices = new Map<string, { out: MidiOutput; sources: Set<number> }>();
     for (const [port, mask] of this.portChannels.entries()) {
       if (!mask) continue;
       const out = this.resolveOutput(port);
       if (!out) continue;
-      const device = devices.get(out.id);
-      if (device) device.mask |= mask;
-      else devices.set(out.id, { out, mask });
+      let device = devices.get(out.id);
+      if (!device) {
+        device = { out, sources: new Set() };
+        devices.set(out.id, device);
+      }
+      for (let ch = 0; ch < 16; ch++)
+        if (mask & (1 << ch)) device.sources.add(this.midiSource(ch, port));
     }
     return devices.values();
   }
@@ -3666,10 +3665,12 @@ export class PlaybackEngine {
     const config = this.channelConfig;
     if (!config || !this.hardwareSetup.size) return;
     const drums = this.synth.getDrumChannels();
-    for (const { out, mask } of this.mappedOutputs()) {
+    for (const { out, sources } of this.mappedOutputs()) {
+      const warning = sharedPatchWarning(config, sources);
+      if (warning) this.callbacks.onDeviceNotice?.(warning);
       const sent = new Set<number>();
-      for (const source of this.hardwareSetup) {
-        if (!(mask & (1 << source))) continue;
+      for (const source of sources) {
+        if (!this.hardwareSetup.has(source)) continue;
         const ch = config.channels[source] ?? source;
         if (sent.has(ch)) continue;
         sent.add(ch);
@@ -3716,34 +3717,30 @@ export class PlaybackEngine {
     this.channelConfig = config;
     this.programOverrides = new Set(overrides);
     this.hardwareSetup = new Set(overrides);
-    this.synth.setDrumChannels(new Set(drumChannels));
+    this.synth.setDrumChannels(new Set(drumChannels), config.programs.length === MIDI_SOURCES);
     const changed = this.synth.setProfiles(profiles, playing && localOnly);
 
-    for (let ch = 0; ch < 16; ch++) {
-      const vol = config.volumes[ch] ?? 100;
-      const pan = config.pans[ch] ?? 64;
-      for (let port = 0; port < 6; port++) {
+    const original = this.song?.channelConfig;
+    for (let port = 0; port < 6; port++) {
+      for (let ch = 0; ch < 16; ch++) {
         const lane = synthLane(ch, port);
+        const src = this.midiSource(ch, port);
+        const vol = config.volumes[src] ?? 100;
+        const pan = config.pans[src] ?? 64;
         const profile = profiles.find(p => p.channel === ch && p.port === port);
-        if (!drumChannels.has(ch) && !isLocalProfile(profile) &&
-            (!previous || (!localOnly && (overrides.has(ch) || previousOverrides.has(ch))) || changed.has(lane))) {
-          this.synth.programChange(lane, config.programs[ch] ?? 0);
+        if (!drumChannels.has(src) && !isLocalProfile(profile) &&
+            (!previous || (!localOnly && (overrides.has(src) || previousOverrides.has(src))) || changed.has(lane))) {
+          this.synth.programChange(lane, config.programs[src] ?? 0);
         }
-        if (!previous || previous.volumes[ch] !== vol || previous.pans[ch] !== pan ||
-            changed.has(lane)) {
+        if (!previous || previous.volumes[src] !== vol || previous.pans[src] !== pan || changed.has(lane)) {
           const mix = profile?.mix;
-          const original = this.song?.channelConfig;
           this.synth.setChannelMix(lane,
-            mix && vol === original?.volumes[ch] ? mix.level : vol,
-            mix?.pan && pan === original?.pans[ch] ? mix.pan : pan,
+            mix && vol === original?.volumes[src] ? mix.level : vol,
+            mix?.pan && pan === original?.pans[src] ? mix.pan : pan,
           );
         }
-      }
-      if (
-        vol !== this.song?.channelConfig?.volumes[ch] ||
-        pan !== this.song?.channelConfig?.pans[ch]
-      ) {
-        this.hardwareSetup.add(ch);
+        if (vol !== original?.volumes[src] || pan !== original?.pans[src])
+          this.hardwareSetup.add(src);
       }
     }
     if (previous) {
@@ -3751,9 +3748,8 @@ export class PlaybackEngine {
       if (localOnly) return;
       // Reset explicitly released assignments on devices that remember
       // their last patch even after receiving All Notes Off.
-      for (const { out, mask } of this.mappedOutputs()) {
-        for (let src = 0; src < 16; src++) {
-          if (!(mask & (1 << src))) continue;
+      for (const { out, sources } of this.mappedOutputs()) {
+        for (const src of sources) {
           const dest = config.channels[src];
           if (
             previousOverrides.has(src) &&
@@ -3809,11 +3805,18 @@ export class PlaybackEngine {
               (events === track.leadIn
                 ? track.leadInChannels?.[idx]
                 : track.playedChannels?.[idx]) ?? track.channel;
-            this.portChannels[port] |= 1 << channel;
+            if (event.type === "hardware") {
+              if (event.message.kind === "rmg") {
+                const status = event.message.bytes[0];
+                if (status >= 0x80 && status < 0xf0) this.portChannels[port] |= 1 << (status & 15);
+              }
+            } else if (event.type !== "sysex") {
+              this.portChannels[port] |= 1 << channel;
+            }
             if (
               event.type === "program_change" &&
               !this.synth.isDrumLane(synthLane(channel, port)) &&
-              !this.programOverrides.has(channel)
+              !this.programOverrides.has(this.midiSource(channel, port))
             )
               programs.add(event.program & 0x7f);
             if (event.type === "note_on" && this.synth.isDrumLane(synthLane(channel, port))) {

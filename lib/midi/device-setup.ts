@@ -1,3 +1,4 @@
+import { MIDI_SOURCES, sourceIndex, sourceLabel } from "./source";
 import type { SongData, SysExEvent, TrackEvent } from "@/lib/son-parser/types";
 import { gsVoices, type GsLibrary } from "./sound-canvas";
 import { hrLibraries, hrSlot, type Hr16Library } from "./hr16";
@@ -12,7 +13,7 @@ export type DeviceEvidence = {
   source: "sysex" | "name" | "both";
   messageCount: number;
   sysexCount: number;
-  /** Zero-based channels. A device ID alone never creates a channel. */
+  /** Zero-based sources (port * 16 + channel). A device ID alone never creates a channel. */
   channels: number[];
   evidence: string[];
 };
@@ -54,7 +55,7 @@ export function bankHint(setup:DeviceSetup,name:string):BankHint|undefined{
   const matches=setup.namedPrograms?.[name];
   if(matches?.length!==1) return;
   const [hint]=matches;
-  const ch=setup.channels[hint.channel];
+  const ch=setup.channels[sourceIndex(hint.channel, hint.port, setup.channels.length)];
   if(ch?.devices.length===1 && ch.programs.length===1) return hint;
 }
 
@@ -96,7 +97,8 @@ const MAX_TOTAL_BYTES = 2 * 1024 * 1024;
  * part can produce a suggestion. No SysEx bytes leave this function.
  */
 export function analyzeDeviceSetup(song: SongData): DeviceSetup {
-  const channels: DeviceChannel[] = Array.from({ length: 16 }, () => ({
+  const count = song.channelConfig?.programs.length === MIDI_SOURCES ? MIDI_SOURCES : 16;
+  const channels: DeviceChannel[] = Array.from({ length: count }, () => ({
     devices: [], programs: [], patchName: null, program: null, drum: false, confidence: null, evidence: [],
   }));
   const devices = new Map<string, DeviceEvidence>();
@@ -121,9 +123,10 @@ export function analyzeDeviceSetup(song: SongData): DeviceSetup {
 
   function part(device: DeviceEvidence, voice: DevicePart, port: number, origin: string, source: "name" | "sysex", muted: boolean) {
     const { channel, gm, patch, detail } = voice;
-    const ch = channels[channel];
+    const index = sourceIndex(channel, port, count);
+    const ch = channels[index];
     if (!ch) return;
-    add(device.channels, channel);
+    add(device.channels, index, count);
     add(ch.devices, device.displayName);
     add(ch.evidence, `${origin} · ${patch} · ${detail}`, 8);
     if (!ch.patchName || (source === "sysex" && ch.confidence === "low")) ch.patchName = patch;
@@ -131,20 +134,20 @@ export function analyzeDeviceSetup(song: SongData): DeviceSetup {
     // Muted dump tracks often hold deliberate backups. Keep their patch
     // suggestions available for review, but ignore muted PC-only hints.
     if (muted && source === "name") return;
-    ports[channel].add(port);
+    ports[index].add(port);
     if (gm === undefined) {
       // A layered, unrecognized part makes any static override ambiguous.
-      if (source === "sysex") conflicts.add(channel);
+      if (source === "sysex") conflicts.add(index);
       return;
     }
     if (voice.profile) {
       const next = { ...voice.profile, channel, port };
-      if (ch.profile && JSON.stringify(ch.profile) !== JSON.stringify(next)) conflicts.add(channel);
+      if (ch.profile && JSON.stringify(ch.profile) !== JSON.stringify(next)) conflicts.add(index);
       ch.profile = next;
     }
     if (source === "sysex") ch.backup = (ch.backup ?? true) && muted;
     const prior = ch.drum ? "drum" : ch.program;
-    if (prior !== null && prior !== gm) conflicts.add(channel);
+    if (prior !== null && prior !== gm) conflicts.add(index);
     ch.program = gm === "drum" ? null : gm;
     ch.drum = gm === "drum";
     if (ch.confidence !== "high") ch.confidence = muted ? "medium" : (voice.confidence ?? "medium");
@@ -176,7 +179,7 @@ export function analyzeDeviceSetup(song: SongData): DeviceSetup {
       const hint = deviceLabel(label);
       const muted = !!track.params?.muted;
       const filtered = !!((track.params?.eventFilter ?? 0) & 0x80);
-      const port = track.params?.port ?? 0;
+      const port = track.params?.port ?? track.trackConfig?.midiPort ?? 0;
       const origin = [`P${pattern.index} T${track.trackIndex + 1}`, row, label].filter(Boolean).join(" · ") +
         (muted ? " (muted)" : "");
       const packets: SysExEvent["data"][] = [];
@@ -203,7 +206,7 @@ export function analyzeDeviceSetup(song: SongData): DeviceSetup {
                 raw[0] >= 0xc0 && raw[0] <= 0xcf)) continue;
             const program = event.type === "program_change" ? event.program : raw![1];
             const channel = raw ? raw[0] & 15 : outputs?.[index] ?? track.channel;
-            const ch = channels[channel];
+            const ch = channels[sourceIndex(channel, port, count)];
             if (!ch || !Number.isInteger(program) || program < 0 || program > 127) continue;
             programCount++;
             add(ch.programs, program, 128);
@@ -261,7 +264,7 @@ export function analyzeDeviceSetup(song: SongData): DeviceSetup {
   const hr16 = hrLibraries(song.hr16);
   for (const message of song.hr16?.warnings ?? []) warn(message);
   for (const lib of hr16) {
-    const ch = channels[lib.memory.channel - 1];
+    const ch = channels[sourceIndex(lib.memory.channel - 1, lib.port, count)];
     if (!ch?.profile || !lib.kit || lib.selected === undefined ||
         ch.profile.name !== HR16 || lib.port !== ch.profile.port ||
         !lib.kit.every((pad, i) => ch.profile?.triggers?.[i]?.note === pad.note)) continue;
@@ -289,7 +292,7 @@ export function analyzeDeviceSetup(song: SongData): DeviceSetup {
       ch.drum = false;
       ch.confidence = "low";
       delete ch.profile;
-      warn(`Channel ${channel + 1} has multiple assignments. Check the setup manually.`);
+      warn(`Channel ${sourceLabel(channel, count)} has multiple assignments. Check the setup manually.`);
     }
   });
   const list = [...devices.values()];

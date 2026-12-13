@@ -108,9 +108,12 @@ pub struct SongData {
     pub warnings: Vec<String>,
 }
 
-/// Per-channel playback defaults. The `.SON` header has no such table; the
-/// programs are taken from the first Program event on each channel and the
-/// rest are General MIDI defaults.
+/// Number of source addresses on ports A through F.
+pub const MIDI_SOURCES: usize = 6 * 16;
+
+/// Independent defaults for each output, indexed by port * 16 + channel.
+/// Destinations remain 0..15 on that port. The .SON header has no such
+/// table. Initial patches come from each source's first Program event.
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "wasm", derive(Serialize, serde::Deserialize))]
 pub struct ChannelConfig {
@@ -118,6 +121,14 @@ pub struct ChannelConfig {
     pub programs: Vec<u8>,
     pub volumes: Vec<u8>,
     pub pans: Vec<u8>,
+}
+
+impl ChannelConfig {
+    pub(crate) fn source(&self, port: u8, channel: u8) -> usize {
+        // Accept legacy 16-channel maps shared across all six ports.
+        let base = if self.channels.len() == MIDI_SOURCES { usize::from(port.min(5)) * 16 } else { 0 };
+        base + usize::from(channel & 15)
+    }
 }
 
 /// Transport settings shown in the UI.

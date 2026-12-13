@@ -27,9 +27,10 @@ export function suggestOpeningMap(song: SongData): OpeningMap | null {
     const current = original.programs[ch];
     const part = setup.channels[ch];
     if (s.used && !s.conflict && !s.backup && isLocalProfile(s.profile)) return s;
+    const onDrums = (ch & 15) === GM_KIT;
     const differs = s.drum
-      ? ch !== GM_KIT
-      : s.program !== null && (ch === GM_KIT || s.program !== current);
+      ? !onDrums
+      : s.program !== null && (onDrums || s.program !== current);
 
     // Even piano (program zero) can be intentional. An identified drum
     // machine's pattern number, e.g. HR-16 08, is not a GM instrument.
@@ -55,8 +56,10 @@ export function suggestOpeningMap(song: SongData): OpeningMap | null {
   let map = autoMap(songMap(original), candidates, original);
   // External GM gear always treats channel 10 as drums. Only offer a
   // melody there when routing found a safe destination for it.
-  if (!map.drums.has(GM_KIT) && map.config.channels[GM_KIT] === GM_KIT) {
-    map = setSound(map, GM_KIT, "original", original);
+  for (let kit = GM_KIT; kit < original.programs.length; kit += 16) {
+    if (!map.drums.has(kit) && map.config.channels[kit] === GM_KIT) {
+      map = setSound(map, kit, "original", original);
+    }
   }
   if (!mappedChannels(map).length) return null;
   return { map, setup, suggestions };

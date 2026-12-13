@@ -1,3 +1,4 @@
+import { sourceLabel } from "@/lib/midi/source";
 import { Hr16BankPanel, type Hr16Export } from "./Hr16BankPanel";
 import type { BankActions } from "./BankAudition";
 import type { SongData } from "@/lib/son-parser/types";
@@ -148,7 +149,7 @@ export function DeviceSetupPanel({ setup, exportHr16, source, actions, children 
                     " SysEx" +
                     (d.source === "both" ? " + label" : "")}
                 {d.channels.length > 0
-                  ? " · Ch " + d.channels.map((i) => i + 1).join(", ")
+                  ? " · Ch " + d.channels.map((i) => sourceLabel(i, channels.length)).join(", ")
                   : ""}
               </p>
               {d.evidence.length > 0 && (
@@ -188,7 +189,7 @@ export function DeviceSetupPanel({ setup, exportHr16, source, actions, children 
           return (
             <details key={i} className="border-t border-notator-border pt-1.5">
               <summary className="cursor-pointer">
-                <b className="mr-2 font-mono text-notator-accent">Ch {i + 1}</b>
+                <b className="mr-2 font-mono text-notator-accent">Ch {sourceLabel(i, channels.length)}</b>
                 {ch.devices.join(", ")} {ch.patchName || "Program change"}
                 {ch.programs.length > 0
                   ? " · PC " +

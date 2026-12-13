@@ -17,6 +17,7 @@ const assert = require("node:assert/strict");
 require("../../tests/register.cjs");
 const { wire } = require("./midi-reference.cjs");
 const { PlaybackEngine } = require("../../lib/playback/engine.ts");
+const { drumDefaults } = require("../../lib/midi/channel-map.ts");
 const { suggestOpeningMap } = require("../../lib/midi/opening-map.ts");
 const { TempoClock } = require("../../lib/playback/tempo-clock.ts");
 const {
@@ -382,7 +383,7 @@ async function compare(jobs) {
               (engine) =>
                 engine.applyChannelConfig(
                   song.channelConfig,
-                  new Set([9]),
+                  drumDefaults(song.channelConfig),
                   new Set(),
                   profiles,
                 ),

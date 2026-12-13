@@ -58,7 +58,7 @@ test("DEADNITE keeps separate synth channels, mixes and drum samples after seeki
   const { engine, synth, song, doc, bytes } = await deadnite(t);
   const drums = synth.preloadForSong.mock.calls.flatMap(call => call.arguments[1] ?? []);
   for (const key of [36, 38, 42, 49]) assert.ok(drums.includes(key), `missing drum ${key}`);
-  assert.deepEqual(synth.getDrumChannels(), new Set([8, 9]));
+  assert.deepEqual(synth.getDrumChannels(), new Set([8, 9, 25, 41, 57, 73, 89]));
   const mixes = synth.setChannelMix.mock.calls.map(call => call.arguments);
   assert.ok(has(mixes, 8, 115, 55));
   assert.ok(!has(mixes, 9, 115, 55));
@@ -261,4 +261,133 @@ test("switching a listening bank keeps DEADNITE running and sends nothing to the
   changed.volumes[8]--;
   engine.applyChannelConfig(changed,synth.getDrumChannels(),engine.programOverrides);
   assert.ok(sent.length>before);
+});
+
+const { newSonDocument } = require("../lib/son-parser/wasm-adapter.ts");
+const { suggestOpeningMap } = require("../lib/midi/opening-map.ts");
+const { bankHint } = require("../lib/midi/device-setup.ts");
+
+async function sixParts() {
+  const d = await newSonDocument();
+  for (const [port, name] of [
+    "kick",
+    "bass",
+    "brass",
+    "piano",
+    "HR-16",
+    "organ",
+  ].entries()) {
+    d.setTrackNotes(1, port, [
+      { key: 36 + port, start: 12, end: 32, velocity: 94 },
+    ]);
+    if (port === 3 || port === 4)
+      d.insertEvent(1, port, 12, 0, port === 4 ? 8 : 0, 0, 1);
+    d.setTrackParams(1, port, {
+      ...d.songData().patterns[1].tracks[port].params,
+      channel: 1,
+      port,
+    });
+    d.renameTrack(1, port, name);
+  }
+  return d;
+}
+
+test("Auto Map keeps six song parts on channel one independent through start, live MIDI, chase and release", async (t) => {
+  const d = await sixParts();
+  t.after(() => d.close());
+  const bytes = d.toBytes();
+  const song = d.playerSong();
+  const { map, setup: devices } = suggestOpeningMap(song);
+  const config = structuredClone(map.config);
+  assert.deepEqual([...map.overrides], [0, 16, 32, 64, 80]);
+  assert.deepEqual(bankHint(devices, "Alesis HR-16"), {
+    port: 4,
+    channel: 0,
+    program: 8,
+  });
+  assert.deepEqual(devices.channels[48].programs, [0]);
+  assert.deepEqual(devices.channels[0].programs, []);
+  assert.equal(config.programs[16], 33);
+  assert.equal(config.programs[32], 61);
+  assert.equal(config.programs[80], 16);
+  assert.deepEqual(
+    [...map.drums].filter((ch) => ch % 16 === 0),
+    [0, 64],
+  );
+  config.volumes[16] = 47;
+  config.pans[32] = 19;
+  const { engine, synth } = setup(t);
+  engine.loadSong(song, d);
+  engine.applyChannelConfig(config, map.drums, map.overrides, map.profiles);
+  assert.equal(synth.isDrumLane(0), true);
+  assert.equal(synth.isDrumLane(16), false);
+  assert.equal(synth.isDrumLane(64), true);
+  assert.equal(synth.isDrumLane(80), false);
+  assert.equal(synth.channelAt(16, 0).volume, 47);
+  assert.equal(synth.channelAt(0, 0).volume, 100);
+  const mix = synth.setChannelMix.mock.calls.map((call) => call.arguments);
+  assert.ok(has(mix, 32, 100, 19) && !has(mix, 0, 100, 19));
+  const programs = synth.programChange.mock.calls.map((call) => call.arguments);
+  assert.ok(
+    has(programs, 16, 33) && has(programs, 32, 61) && has(programs, 80, 16),
+  );
+  assert.deepEqual(engine.routeMidiBytes([0x90, 36, 80], 0), [0x99, 36, 80]);
+  assert.deepEqual(engine.routeMidiBytes([0x90, 36, 80], 1), [0x90, 36, 80]);
+  assert.deepEqual(
+    engine.routeMidiBytes([0xf0, 125, 1, 0xf7], 4),
+    [0xf0, 125, 1, 0xf7],
+  );
+  const messages = Array.from({ length: 6 }, () => []);
+  engine.setPortOutputResolver((p) => ({
+    id: "ABCDEF"[p],
+    send: (b) => messages[p].push([...b]),
+  }));
+  engine.setLocateChaseProvider((tick) => ({
+    messages: tick
+      ? messages.flatMap((_, port) =>
+          [
+            [0xc0, 51 + port],
+            [0xb0, 0, 31 + port],
+            [0xb0, 1, 45 + port],
+          ].map((bytes) => ({ port, bytes })),
+        )
+      : [],
+  }));
+  await engine.start();
+  engine.seekSongTick(80);
+  for (const [p, m] of messages.entries()) {
+    const ch = p === 0 || p === 4 ? 9 : 0;
+    assert.ok(
+      has(m, 0x90 | ch, 36 + p, 94) && has(m, 0x90 | ch, 36 + p, 0),
+      `notes on port ${p}`,
+    );
+    assert.ok(has(m, 0xb0 | ch, 1, 45 + p));
+    assert.equal(has(m, 0xc0 | ch, 51 + p), p === 3);
+    assert.equal(has(m, 0xb0 | ch, 0, 31 + p), p === 3);
+    assert.equal(has(m, 0xb0 | ch, 7, 47), p === 1);
+    assert.equal(has(m, 0xb0 | ch, 10, 19), p === 2);
+    for (const [part, program] of [
+      [1, 33],
+      [2, 61],
+      [5, 16],
+    ])
+      assert.equal(
+        has(m, 0xc0 | ch, program),
+        p === part,
+        `patch ${program} on ${p}`,
+      );
+    assert.ok(engine.liveMessage([0xc0, 75], p));
+    assert.equal(has(m, 0xc0 | ch, 75), p === 3);
+  }
+  engine.stop();
+  messages.forEach((m) => (m.length = 0));
+  const reset = songMap(song.channelConfig);
+  engine.applyChannelConfig(reset.config, reset.drums);
+  for (const [p, m] of messages.entries()) {
+    assert.equal(has(m, 0xb0, 7, 100), p === 1);
+    assert.equal(has(m, 0xb0, 10, 64), p === 2);
+    assert.equal(has(m, 0xc0, 8), p === 4);
+    if (p === 3) assert.equal(m.length, 0);
+  }
+  assert.deepEqual(d.toBytes(), bytes);
 });

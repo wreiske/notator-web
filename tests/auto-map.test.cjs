@@ -32,8 +32,9 @@ test("DEADNITE uses the whole arrangement, including its original channel 9 drum
   const data = doc.songData();
   assert.equal(data.activePatternIndex, 16);
   const map = suggestChannelMap(data);
-  assert.equal(map.length, 16);
-  assert.deepEqual(map.map(s => s.program), [
+  assert.equal(map.length, 96);
+  assert.ok(map.slice(16).every(s => !s.used && s.program === null && !s.drum));
+  assert.deepEqual(map.slice(0,16).map(s => s.program), [
     33, 61, null, 0, 52, 16, null, 0, null, null, null, null, null, null, null, null,
   ]);
   assert.deepEqual(map.flatMap((s, i) => s.drum ? [i] : []), [8]);

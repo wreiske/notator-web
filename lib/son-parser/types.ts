@@ -35,7 +35,8 @@ export interface TrackGroupMapping {
  * from the first Program event on each channel, the rest are GM defaults.
  */
 export interface ChannelConfig {
-  /** Source channel to GM output, zero-based. Remaining arrays use the source index. */
+  /** 96 source addresses (16 * port + channel). The output on that
+   * port remains 0..15. Older players shared 16 sources across all ports. */
   channels: number[];
   programs: number[];
   volumes: number[];

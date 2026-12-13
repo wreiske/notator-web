@@ -1,5 +1,6 @@
 "use client";
 
+import { sourceIndex } from "@/lib/midi/source";
 import {
   useEffect,
   useImperativeHandle,
@@ -69,6 +70,7 @@ export interface FaderPlayback extends Pick<
   track: number;
   paused?: boolean;
   programOverrides?: ReadonlySet<number>;
+  sourceCount?: number;
   undo: () => void;
   songTick: () => number;
 }
@@ -331,7 +333,7 @@ export function LiveFaders({
         // memory on snapshot recall or on a control drag.
         if (!bytes || bytes[0] === 0xf0) muted = true;
         else if (
-          playback?.programOverrides?.has(bytes[0] & 15) &&
+          playback?.programOverrides?.has(sourceIndex(bytes[0] & 15, port, playback.sourceCount ?? 16)) &&
           (bytes[0] >> 4 === 12 ||
             (bytes[0] >> 4 === 11 && [0, 32].includes(bytes[1])))
         )

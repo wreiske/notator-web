@@ -4,6 +4,7 @@ import { isLocalProfile } from "@/lib/midi/device-profile";
 import { ArrowRight } from "lucide-react";
 import { useState } from "react";
 import { NativeDialog } from "@/components/ui/NativeDialog";
+import { sourceLabel } from "@/lib/midi/source";
 import { GM_KIT, localDevice, localVoice, mappedChannels } from "@/lib/midi/channel-map";
 import { getInstrumentName } from "@/lib/midi/gm-instruments";
 import type { OpeningMap, OpenMapMode } from "@/lib/midi/opening-map";
@@ -91,7 +92,7 @@ export function AutoMapPrompt({
             const label =
               (s.fromSetup && setup.channels[ch].devices[0]) || s.names[0];
             const from =
-              ch === GM_KIT
+              (ch & 15) === GM_KIT
                 ? "Standard Kit"
                 : getInstrumentName(originalPrograms[ch]);
             const local = localVoice(map, ch);
@@ -108,7 +109,7 @@ export function AutoMapPrompt({
                   title={s.names.join(", ")}
                 >
                   <span className="mr-2 font-mono text-notator-text-dim">
-                    Ch {ch + 1}
+                    Ch {sourceLabel(ch, originalPrograms.length)}
                   </span>
                   {label}
                 </span>

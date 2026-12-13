@@ -138,6 +138,7 @@ import { UserMenu } from "@/components/auth/UserMenu";
 import { PublishModal } from "@/components/songs/PublishModal";
 import { getInstrumentName } from "@/lib/midi/gm-instruments";
 import { portInstrument } from "@/lib/midi/auto-map";
+import { sourceIndex } from "@/lib/midi/source";
 import { GM_KIT, localVoice, mappedChannels, type ChannelMap } from "@/lib/midi/channel-map";
 import {
   readOpenMapMode,
@@ -2879,7 +2880,7 @@ function PlayerContent() {
     const tracks = song?.tracks ?? [];
     return channelMap ? tracks.map(track => ({
       ...track, isDrum: localVoice(channelMap, track.channel, track.params?.port ?? 0)?.drum
-        ?? channelMap.drums.has(track.channel),
+        ?? channelMap.drums.has(sourceIndex(track.channel, track.params?.port ?? 0, channelMap.config.programs.length)),
     })) : tracks;
   }, [song?.tracks, channelMap]);
   const soundLabels = useMemo(() => {
@@ -2888,11 +2889,13 @@ function PlayerContent() {
       Array.from({ length: 16 }, (_, ch) => {
         const local = channelMap && localVoice(channelMap, ch, port);
         if (local) return local.name;
-        const drum = channelMap ? channelMap.drums.has(ch) : ch === GM_KIT;
+        const config = channelMap?.config ?? song.channelConfig;
+        const source = sourceIndex(ch, port, config.programs.length);
+        const drum = channelMap ? channelMap.drums.has(source) : ch === GM_KIT;
         const name = portInstrument(song, port, ch);
-        if (name && !channelMap?.overrides.has(ch)) return name;
+        if (name && !channelMap?.overrides.has(source)) return name;
         if (drum) return "Standard Kit";
-        return getInstrumentName((channelMap?.config ?? song.channelConfig).programs[ch]);
+        return getInstrumentName(config.programs[source]);
       }));
   }, [song, channelMap]);
 
@@ -3101,6 +3104,9 @@ function PlayerContent() {
 
   // Selected track summary
   const selectedTrack: Track | null = song?.tracks[selectedTrackIndex] ?? null;
+  const selectedDestination = channelMap && selectedTrack
+    ? channelMap.config.channels[sourceIndex(selectedTrack.channel, selectedTrack.params.port ?? 0, channelMap.config.channels.length)]
+    : undefined;
   const selectedTrackTarget = trackInputTarget(
     song,
     activePatternIndex,
@@ -3837,9 +3843,9 @@ function PlayerContent() {
                     {selectedTrack.params.channel === 0
                       ? "* (orig)"
                       : (selectedTrack.channel % 16) + 1}
-                    {channelMap && selectedTrack.params.channel !== 0 &&
-                      channelMap.config.channels[selectedTrack.channel] !== selectedTrack.channel &&
-                      ` → GM ${channelMap.config.channels[selectedTrack.channel] + 1}`}
+                    {selectedDestination !== undefined && selectedTrack.params.channel !== 0 &&
+                      selectedDestination !== selectedTrack.channel &&
+                      ` → GM ${selectedDestination + 1}`}
                     <span className="ml-1 text-[9px] text-notator-text-dim">
                       ✎
                     </span>
@@ -4362,6 +4368,11 @@ function PlayerContent() {
       ) : channelMapDialog && (
         <ChannelMapEditor
           song={song}
+          initialPort={selectedTrack?.params.port}
+          outputIds={midi.portOutputIds.map(override => {
+            const id = override ?? midi.selectedOutputId;
+            return midi.outputs.some(out => out.id === id && out.state === "connected") ? id : null;
+          })}
           exportHr16={(index, slot, sequence, number) => {
             const doc = docRef.current;
             if (!doc) throw new Error("Reopen the song before exporting a kit.");
@@ -4605,6 +4616,7 @@ function PlayerContent() {
             start: handleStart, cont: handleCont, stop: handleStop,
             paused: playbackState === "paused",
             programOverrides: channelMap?.overrides,
+            sourceCount: channelMap?.config.channels.length,
             undo: handleUndoTrack,
             songTick: () => engineRef.current?.getSongTick() ?? display.snapshot().song,
             selectChain: chain => setRmgHyperDialog(prev => prev && ({

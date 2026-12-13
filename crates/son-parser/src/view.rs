@@ -684,22 +684,28 @@ pub fn build_through(img: &SonImage, last: u16) -> SongData {
     // Slot 5 is an SMPTE reference. On internal Start it must never
     // override the tempo events in the active patterns (N:1420a).
     let tempo_map = Vec::new();
-    // First Program event per channel gives the initial program.
-    let mut programs = vec![0u8; 16];
-    let mut seen = [false; 16];
-    for pat in &patterns {
-        for tr in &pat.tracks {
-            // Setup events are often stored just before bar 1.
-            let setup = tr.lead_in.iter().zip(&tr.lead_in_channels);
-            let main = tr.played.iter().zip(&tr.played_channels);
-            for (ev, &channel) in setup.chain(main) {
-                if let TrackEvent::ProgramChange(p) = ev {
-                    let ch = channel as usize & 15;
-                    if !seen[ch] {
-                        seen[ch] = true;
-                        programs[ch] = p.program;
-                    }
+    // A1 and B1 may address completely different instruments. Use the
+    // effective channel of each event, including original-channel tracks
+    // and the status nibble inside a realtime MIDI generator template.
+    let mut programs = vec![0; MIDI_SOURCES];
+    let mut seen = [false; MIDI_SOURCES];
+    for tr in patterns.iter().flat_map(|p| &p.tracks) {
+        let base = usize::from(tr.params.port.min(5)) * 16;
+        let setup = tr.lead_in.iter().zip(&tr.lead_in_channels);
+        let main = tr.played.iter().zip(&tr.played_channels);
+        for (ev, &channel) in setup.chain(main) {
+            let (ch, patch) = match ev {
+                TrackEvent::ProgramChange(p) => (channel, p.program),
+                TrackEvent::Hardware(HardwareEvent { message: HardwareMessage::Rmg { bytes }, .. }) => {
+                    let [status @ 0xc0..=0xcf, value @ 0..=127] = bytes.as_slice() else { continue };
+                    (*status, *value)
                 }
+                _ => continue,
+            };
+            let src = base + usize::from(ch & 15);
+            if !seen[src] {
+                seen[src] = true;
+                programs[src] = patch;
             }
         }
     }
@@ -755,10 +761,10 @@ pub fn build_through(img: &SonImage, last: u16) -> SongData {
             .collect(),
         tempo: img.tempo_bpm(),
         channel_config: ChannelConfig {
-            channels: (0..16).collect(),
+            channels: (0..16).cycle().take(MIDI_SOURCES).collect(),
             programs,
-            volumes: vec![100; 16],
-            pans: vec![64; 16],
+            volumes: vec![100; MIDI_SOURCES],
+            pans: vec![64; MIDI_SOURCES],
         },
         header_config: HeaderConfig {
             loop_enabled: transport.cycle,

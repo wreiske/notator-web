@@ -88,9 +88,47 @@ for (const hi of [false, true])
     assert.deepEqual(doc.toBytes(), before);
   });
 
-test("studio export routes RMG and pins patches independently of the track channel on all ports", async (t) => {
+test("studio export keeps a different mix, patch and destination on each port", async (t) => {
   const doc = await deviceSong(t, true);
-  const map = structuredClone(doc.songData().channelConfig);
+  const before = doc.toBytes();
+  const map = doc.songData().channelConfig;
+  const pins = [];
+  for (let p = 0; p < 6; p++) {
+    // The RMG template sends a program to A1 only, even though the
+    // containing track's channel is A2.
+    const i = p * 16;
+    assert.equal(map.programs[i], p === 0 ? 99 : 0);
+    map.programs[i + 1] = 46 + p;
+    map.volumes[i + 1] = 10 * p;
+    map.channels[i + 1] = p + 2;
+    pins.push(i + 1);
+  }
+  map.channels[19] = 8; // CC11 from the B4 template
+  const { ports } = readMidi(doc.exportMidi("Independent", map, pins));
+  for (const [p, events] of ports.entries()) {
+    assert.deepEqual(
+      events.slice(0, 2).map((e) => e.bytes),
+      [
+        [0xc2 + p, 46 + p],
+        [0xb2 + p, 7, 10 * p],
+      ],
+    );
+    assert.ok(
+      events.some((e) => e.bytes[0] === 0x92 + p && e.bytes[1] === 61 + p),
+    );
+    assert.ok(
+      events.some((e) => (e.bytes[0] & 15) === 2 + p && e.tick === 360),
+    );
+  }
+  assert.deepEqual(ports[0][3].bytes, [0xc0, 99]);
+  assert.deepEqual(ports[1][3].bytes, [0xb8, 11, 58]);
+  assert.deepEqual(doc.toBytes(), before);
+});
+
+test("legacy 16-channel maps still apply to every port, including RMG", async (t) => {
+  const doc = await deviceSong(t, true);
+  const map = doc.songData().channelConfig;
+  for (const values of Object.values(map)) values.length = 16;
   map.programs[1] = 46;
   map.volumes[1] = 0;
   map.channels[1] = 5;

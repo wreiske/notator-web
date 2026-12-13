@@ -472,8 +472,8 @@ impl SonDocument {
     }
 
     /// Export the whole song as a Standard MIDI File. `programs`, `volumes`
-    /// and `pans` (16 entries each, may be empty) override the per-channel
-    /// defaults.
+    /// and `pans` override the per-source defaults. Accept 96 entries,
+    /// legacy 16-entry maps shared across all ports or empty slices.
     #[wasm_bindgen(js_name = exportMidi)]
     pub fn export_midi(&mut self, name: &str, programs: &[u8], volumes: &[u8], pans: &[u8]) -> Vec<u8> {
         let mut song = self.song().clone();
@@ -482,7 +482,8 @@ impl SonDocument {
             (&mut song.channel_config.volumes, volumes),
             (&mut song.channel_config.pans, pans),
         ] {
-            for (d, s) in dst.iter_mut().zip(src) {
+            let count = if src.len() == 16 { dst.len() } else { src.len() };
+            for (d, s) in dst.iter_mut().zip(src.iter().cycle().take(count)) {
                 *d = (*s).min(127);
             }
         }

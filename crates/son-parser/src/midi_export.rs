@@ -252,21 +252,22 @@ pub fn export_mapped_song_to_midi(
     config: &ChannelConfig,
     program_overrides: &[u8],
 ) -> Result<Vec<u8>, &'static str> {
-    if [&config.channels, &config.programs, &config.volumes, &config.pans]
-        .iter()
-        .any(|v| v.len() != 16)
-        || config.channels.iter().chain(program_overrides).any(|&ch| ch >= 16)
+    let len = config.channels.len();
+    if !matches!(len, 16 | MIDI_SOURCES)
+        || [&config.programs, &config.volumes, &config.pans].iter().any(|v| v.len() != len)
+        || config.channels.iter().any(|&ch| ch >= 16)
+        || program_overrides.iter().any(|&source| usize::from(source) >= len)
     {
-        return Err("Expected a 16-channel MIDI map with channel indices from 0 to 15");
+        return Err("Expected 16 or 96 MIDI sources with destinations from 0 to 15");
     }
-    let mut pinned = [false; 16];
+    let mut pinned = [false; MIDI_SOURCES];
     for &source in program_overrides {
         pinned[source as usize] = true;
     }
     Ok(export_smf(song, song_name, Some((config, pinned))))
 }
 
-fn export_smf(song: &SongData, song_name: &str, map: Option<(&ChannelConfig, [bool; 16])>) -> Vec<u8> {
+fn export_smf(song: &SongData, song_name: &str, map: Option<(&ChannelConfig, [bool; MIDI_SOURCES])>) -> Vec<u8> {
     let mut flat_tracks = flatten_arrangement(song);
     let pattern = song.arrangement.is_empty().then_some(song.active_pattern_index);
     let mut track_chunks = vec![build_conductor_track(song, song_name, pattern)];
@@ -297,12 +298,12 @@ fn export_smf(song: &SongData, song_name: &str, map: Option<(&ChannelConfig, [bo
 fn apply_gm_map(
     tracks: &mut [FlatTrack],
     config: &ChannelConfig,
-    pinned: &[bool; 16],
+    pinned: &[bool; MIDI_SOURCES],
 ) -> Vec<Vec<u8>> {
     let mut ports = [[None; 16]; 6];
     for track in tracks {
         track.events.retain_mut(|flat| {
-            let source = flat.channel as usize;
+            let source = config.source(track.port, flat.channel);
             let dest = config.channels[source];
             // Pin the entire patch, including both bank-select bytes. As in
             // playback, keep other controller automation and unpinned banks.
@@ -572,7 +573,7 @@ fn build_midi_track(
     let mut data = midi_track_name(track_name);
     output_port(&mut data, port);
     if let Some(config) = defaults {
-        let idx = channel as usize;
+        let idx = config.source(port, channel);
         if let Some(&program) = config.programs.get(idx).filter(|&&p| p > 0) {
             data.extend_from_slice(&[0, 0xC0 | channel, program & 0x7F]);
         }
@@ -915,6 +916,71 @@ mod tests {
         assert_eq!(&track_bytes(&midi, 3)[..4], &[48, 0x99, 36, 96]);
         mix.channels[8] = 16;
         assert!(export_mapped_song_to_midi(&song, "Kit", &mix, &[8]).is_err());
+    }
+
+    #[test]
+    fn six_port_gm_edits_keep_setup_routing_and_bank_selects_independent() {
+        let mut img = crate::file_ops::new_song();
+        img.track_mut(crate::image::SLOT_ARRANGE).unwrap().events.clear();
+        for port in 0..6u8 {
+            let slot = track_slot(1, port.into());
+            img.create_track(slot);
+            let tr = img.track_mut(slot).unwrap();
+            tr.header[3] = port << 5; // use original event channels
+            tr.events.extend([
+                Event::new(0xb, 0, TICK_ORIGIN, 16 + port, 15, 0x10),
+                Event::new(0xc, 44 + port, TICK_ORIGIN + 4, 0, 15, 0x10),
+                Event::new(9, 60 + port, TICK_ORIGIN + 8, 92, 15, 0x10),
+                Event::new(8, 60 + port, TICK_ORIGIN + 24, 0, 15, 0x10),
+            ]);
+        }
+        let song = crate::view::build_song_data(&img);
+        let original = export_song_to_midi(&song, "Ports");
+        let mut mix = song.channel_config.clone();
+        assert_eq!(mix.programs.len(), MIDI_SOURCES);
+        for (port, voices) in mix.programs.chunks(16).enumerate() {
+            assert_eq!(voices[15], 44 + port as u8);
+            assert_eq!(&voices[..15], &[0; 15]);
+        }
+        mix.channels[31] = 9;
+        mix.channels[95] = 3;
+        mix.programs[95] = 86;
+        mix.pans[95] = 0;
+        mix.volumes[31] = 80;
+        let midi = export_mapped_song_to_midi(&song, "Ports", &mix, &[31, 95]).unwrap();
+        for port in 0..6u8 {
+            let i = usize::from(port);
+            let setup = track_bytes(&midi, 1 + i);
+            let track = track_bytes(&midi, 7 + i);
+            let prefix: &[u8] = if port > 0 { &[0, 0xff, 0x21, 1, port] } else { &[] };
+            assert!(setup.starts_with(prefix) && track.starts_with(prefix));
+            let setup = &setup[prefix.len()..];
+            let track = &track[prefix.len()..];
+            let dest = mix.channels[i * 16 + 15];
+            if port == 1 {
+                assert_eq!(setup, [0, 0xb9, 7, 80, 0, 0xb9, 10, 64, 0, 0xff, 0x2f, 0]);
+            } else if port == 5 {
+                assert_eq!(setup, [0, 0xc3, 86, 0, 0xb3, 7, 100, 0, 0xb3, 10, 0, 0, 0xff, 0x2f, 0]);
+            } else {
+                assert_eq!(&setup[..3], &[0, 0xcf, 44 + port]);
+                assert_eq!(&track[..7], &[0, 0xbf, 0, 16 + port, 4, 0xcf, 44 + port]);
+            }
+            let tick = if dest == 15 { 4 } else { 8 };
+            assert_eq!(&track[track.len()-12..], &[
+                tick, 0x90 | dest, 60 + port, 92, 16, 0x80 | dest, 60 + port, 0, 0, 0xff, 0x2f, 0,
+            ]);
+        }
+        assert_eq!(export_song_to_midi(&song, "Ports"), original);
+        assert!(export_mapped_song_to_midi(&song, "Bad lane", &mix, &[96]).is_err());
+        mix.volumes.pop();
+        assert!(export_mapped_song_to_midi(&song, "Short", &mix, &[]).is_err());
+        for a in [&mut mix.channels, &mut mix.volumes, &mut mix.pans, &mut mix.programs] {
+            a.truncate(16);
+        }
+        mix.channels[15] = 5;
+        let legacy = export_mapped_song_to_midi(&song, "Shared", &mix, &[15]).unwrap();
+        assert_eq!(&track_bytes(&legacy, 12)[5..9], &[8, 0x95, 65, 92]);
+        assert!(export_mapped_song_to_midi(&song, "Bad lane", &mix, &[16]).is_err());
     }
 
     #[test]

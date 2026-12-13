@@ -198,6 +198,7 @@ export class SynthFallback {
   private loading = new Map<number, Promise<void>>();
   private retryAfter = new Map<number, number>();
   private drumChannels = new Set([9]);
+  private portDrums = false;
 
   // Keep the playing state separate from changes queued ahead of the playhead.
   private channels = Array.from({ length: 16 * PORTS }, () => [
@@ -455,7 +456,7 @@ export class SynthFallback {
     if (profile?.gs) return !!profile.gs.rhythm;
     if (profile?.layers) return false;
     const bank = profile?.m1;
-    return bank?.voices[bank.initial]?.drum ?? this.drumChannels.has(ch & 15);
+    return bank?.voices[bank.initial]?.drum ?? this.drumChannels.has(this.portDrums ? ch : ch & 15);
   }
 
   private defaultGsPad(program: number, note: number): DrumTrigger | undefined {
@@ -510,7 +511,8 @@ export class SynthFallback {
     void this.loadPreset(bank?.voices[number]?.gm ?? number);
   }
 
-  setDrumChannels(channels: Set<number>): void {
+  setDrumChannels(channels: Set<number>, perPort = false): void {
+    this.portDrums = perPort;
     this.drumChannels = new Set(channels);
   }
 
