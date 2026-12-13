@@ -356,7 +356,7 @@ export function paginateScore(
   const endPad = dpi ? 0 : 6;
   const target = (available / nominal - labels - endPad) * metrics.scale;
   const bars = ms.map((_, i) =>
-    printBar(scores, i, minDistance, metrics, dpi ? staffs.parts : undefined),
+    printBar(scores, i, minDistance, metrics, dpi ? staffs.parts : undefined, dpi),
   );
   const pages: ScorePage[] = [];
   let top = 0,

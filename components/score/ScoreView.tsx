@@ -48,7 +48,7 @@ import { snapDisplay, snapTuplet } from "@/lib/score/rhythm";
 import { layoutCaptions, printerTier } from "@/lib/score/typography";
 import { spellingKey } from "@/lib/score/pitch";
 import { ScoreSymbol, ScoreSpan, Barline, symbolPadding } from "./ScoreSymbol";
-import { ScoreText } from "./ScoreText";
+import { PrintedText, ScoreText } from "./ScoreText";
 import { nameOfMark, placeSigns } from "@/lib/score/articulation";
 import { NoteMarkGlyph } from "./NoteMarkGlyph";
 import { NoteheadGlyph } from "./NoteheadGlyph";
@@ -1356,6 +1356,7 @@ export function ScoreView({
                                         <NoteheadGlyph
                                           style={head.headStyle}
                                           open={isOpen}
+                                          printerStep={metrics ? layout.spec.step : undefined}
                                           whole={chord.durationType === "whole"}
                                           background={pal.bg}
                                         />
@@ -1488,13 +1489,17 @@ export function ScoreView({
                         }}><title>Link barlines to the part above. Shift applies to all parts.</title></rect>}
                     {measure.symbols.map(sym=>{
                       const caption = captions.labels.get(sym.instance);
+                      const printer=dpi&&metrics?{dpi,step:layout.spec.step,unit:layout.spec.unit,column:geometry.metrics.unit}:undefined;
+                      const color=sym.subtype===59 ? pal.chord:sym.subtype===61 ? pal.lyric:pal.symbol;
+                      if(caption && printer) return <PrintedText key={sym.instance} caption={caption} sym={sym}
+                        x={mx+sym.xInMeasure} top={markY(sym)} grid={printer} color={color} onClick={clickMark(sym)}/>;
                       if(caption) return <ScoreText key={sym.instance} caption={caption}
                         left={labels} top={firstTopY} bottom={lastBottomY}
-                        color={sym.subtype===59 ? pal.chord:sym.subtype===61 ? pal.lyric:pal.symbol}
+                        color={color}
                         onClick={clickMark(sym)}/>;
                       const center=sym.subtype===68 || sym.subtype===69;
                       return <ScoreSymbol key={sym.instance} sym={sym} x={mx+(center?(measure.contentStartX+measure.width-10)/2:sym.xInMeasure)}
-                        printer={dpi&&metrics?{dpi,step:layout.spec.step,unit:layout.spec.unit,column:geometry.metrics.unit}:undefined}
+                        printer={printer}
                         onFret={editableGrids && sym.subtype === 58 ? grid=>actions.current.onFingering?.(sym,score.trackSlot,grid) : undefined}
                         y={markY(sym)} color={pal.symbol} onClick={clickMark(sym)}/>;
                     })}

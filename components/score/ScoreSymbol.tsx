@@ -1,47 +1,68 @@
 import { musicGlyph } from "./MusicGlyph";
-import { markRect, type MarkGrid } from "@/lib/score/mark-layout";
+import {
+  markRect,
+  compoundMark,
+  type CompoundMark,
+  type MarkGrid,
+} from "@/lib/score/mark-layout";
+import { ChordTitle, numerals } from "./PrinterLetters";
 import { useId } from "react";
 import { spanInk, spanStrokes } from "@/lib/score/spans";
 import { printerStrip } from "@/lib/score/img";
-import type { MouseEvent, ReactNode } from "react";
+import type { MouseEvent } from "react";
 import type { EngravedSymbol, EngravedTrackScore } from "@/lib/score/engraver";
 import { placeSigns } from "@/lib/score/articulation";
 import { emptyGrid, setFret, stringName, strings } from "@/lib/score/guitar";
-import { chordFields, LINES, MARKINGS } from "@/lib/score/symbols";
+import { chordFields, LINES, MARKINGS, TEMPO_UNITS } from "@/lib/score/symbols";
 
 const step = 4.5;
 const staff = 8 * step;
 const dot = (x: number, y: number, r = 1.7) => (
   <circle cx={x} cy={y} r={r} fill="currentColor" stroke="none" />
 );
-function tempo(value: number, kind: number) {
+
+type MarkOf<K extends CompoundMark["kind"]> = Extract<
+  CompoundMark,
+  { kind: K }
+>;
+function tempo(value: number, kind: number, m: MarkOf<"tempo">) {
+  const { pitch, head, k } = m;
+  // Normal note width, one blank, equals and another blank. Reserve
+  // tens even for single digit tempos. A dot doesn't move the figures.
+  const text = String(value).padStart(2, " ");
+  const flag = kind === 4 || kind === 5;
+  const stem = 3 * pitch;
+  const pen = pitch === 20 ? 2 : 1;
+  const half = kind === 2 || kind === 3;
   return (
-    <g>
-      <ellipse
-        rx={5}
-        ry={3.5}
-        transform="rotate(-20)"
-        fill={kind & 2 ? "none" : "currentColor"}
+    <g fill="currentColor" stroke="none">
+      <path
+        transform={`translate(0 0.5) scale(${head / 16} ${(pitch - 1) / 11})`}
+        fillRule="evenodd"
+        d={
+          "M0 0C1 -6 15 -8 16 -3S7 7 2 5Q-1 4 0 0Z" +
+          (half ? "M2 2C2 -1 14 -6 14 -3S2 6 2 2Z" : "")
+        }
       />
-      <path d="M4 -1V-19" />
-      {kind >= 4 && (
+      <rect x={head} y={-stem} width={pen} height={stem + 1} />
+      {flag && (
         <path
-          d="M4 -20 C5 -13 15 -12 10 -4 C11 -11 5 -10 4 -14Z"
-          fill="currentColor"
+          transform={`translate(${head} ${-stem - (pitch === 12 ? 7 : pitch === 6 ? 3 : 5)}) scale(${pitch / 12})`}
+          d="M0 0C3 8 19 16 9 30C15 14 5 15 0 9Z"
         />
       )}
-      {kind % 2 !== 0 && dot(9, 0, 1.4)}
-      <text
-        x={14}
-        y={4}
-        fontSize={14}
-        fontFamily="serif"
-        fontWeight={600}
-        fill="currentColor"
-        stroke="none"
-      >
-        = {value}
-      </text>
+      {kind % 2 === 1 && dot(head + Math.floor(head / 2) + 0.5, 0.5, pitch / 6)}
+      <g transform={`translate(${2 * head} ${1 - 12 * k}) scale(${k})`}>
+        <path d="M1 2h6v2H1ZM1 6h6v2H1Z" />
+        {Array.from(text, (digit, i) => (
+          <path
+            key={i}
+            fillRule="evenodd"
+            transform={`translate(${16 + i * 8} 0)`}
+            d={numerals[digit]}
+          />
+        ))}
+      </g>
     </g>
   );
 }
@@ -49,16 +70,22 @@ function tempo(value: number, kind: number) {
 // The nut and five frets are six units apart. Keep coordinate conversion
 // local to the grid so a zoomed score and a scaled page hit the same slot.
 type FretEdit = (next: number[]) => void;
-function guitar(s: EngravedSymbol, onFret?: FretEdit) {
+function guitar(
+  s: EngravedSymbol,
+  m: MarkOf<"guitar">,
+  printer: boolean,
+  onFret?: FretEdit,
+) {
   const grid = s.fingering ?? emptyGrid;
-  const { root, above, below } = chordFields(s.text, s.value, s.chordRoot);
-  const rootWidth = Math.min(25, 8 * root.length);
-  const quality = Math.min(28, Math.max(above.length, below.length) * 5);
-  const start = -(rootWidth + quality) / 2;
+  const chord = chordFields(s.text, s.value, s.chordRoot);
+  const { k, open, title } = m;
+  const strip = open / k - 15;
   const edit = (event: MouseEvent<SVGRectElement>) => {
     const matrix = event.currentTarget.getScreenCTM();
     if (!matrix || !onFret) return;
-    const p = new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse());
+    const p = new DOMPoint(event.clientX, event.clientY).matrixTransform(
+      matrix.inverse(),
+    );
     const string = Math.floor((p.x + 18) / 6);
     const fret = p.y < -15 ? 0 : 1 + Math.floor((p.y + 15) / 6);
     if (string < 0 || string >= 6 || fret > 5) return;
@@ -66,56 +93,180 @@ function guitar(s: EngravedSymbol, onFret?: FretEdit) {
     onFret(setFret(grid, string, fret));
   };
   return (
-    <g strokeWidth={0.8}>
-      <g fontFamily="sans-serif" stroke="none" fill="currentColor">
-        <text x={start} y={-27} fontSize={12} fontWeight="bold" textLength={rootWidth} lengthAdjust="spacingAndGlyphs">{root}</text>
-        {above && <text x={start+rootWidth} y={-33} fontSize={8} textLength={Math.min(28,above.length*5)} lengthAdjust="spacingAndGlyphs">{above}</text>}
-        {below && <text x={start+rootWidth} y={-25} fontSize={8} textLength={Math.min(28,below.length*5)} lengthAdjust="spacingAndGlyphs">{below}</text>}
+    <g>
+      <ChordTitle
+        chord={chord}
+        top={title}
+        k={k}
+        step={m.step}
+        printer={printer}
+      />
+      <g
+        transform={`translate(${15 * k + 0.5} ${15 * k + 0.5}) scale(${k})`}
+        strokeWidth={1 / k}
+        strokeLinecap="square"
+      >
+        {grid.map((v, i) => (
+          <g
+            key={i}
+            transform={`translate(${i * 6 - 15} 0)`}
+            data-string={i}
+            data-finger={v}
+          >
+            <path d="M0 -15V21" />
+            {v === 1 ? (
+              <circle cy={strip} r={2} strokeWidth={1.42} />
+            ) : v === 2 ? (
+              <path
+                transform={`translate(0 ${strip})`}
+                d="M-2 -2L2 2M2 -2L-2 2"
+                strokeWidth={1.1}
+                strokeLinecap="round"
+              />
+            ) : v >= 3 ? (
+              dot(0, (v - 3) * 6 - 12 + 1 / k, k === 1 ? 2.45 : 2.68)
+            ) : null}
+          </g>
+        ))}
+        {[0, 1, 2, 3, 4, 5].map((i) => (
+          <path key={i} d={`M-15 ${i * 6 - 15 + 1 / k}H15`} />
+        ))}
+        <path d="M-15 -15H15" />
+        {onFret && (
+          <rect
+            x={-18}
+            y={strip - 3}
+            width={36}
+            height={18 - strip}
+            fill="transparent"
+            stroke="none"
+            cursor="crosshair"
+            onClick={edit}
+          >
+            <title>
+              Click a fret to toggle it. Click above the nut to cycle open,
+              muted or blank. Select the chord name to edit the whole grid.
+            </title>
+          </rect>
+        )}
       </g>
-      {grid.map((v,i) => (
-        <g key={i} transform={`translate(${i*6-15} 0)`} data-string={i} data-finger={v}>
-          <line y1={-15} y2={19} />
-          {v===1 ? <circle cy={-20} r={2.1} strokeWidth={1.1} /> :
-            v===2 ? <path d="M-2 -22l4 4m0 -4l-4 4" strokeWidth={1.2} /> :
-            v>=3 ? dot(0, (v-3)*6-12, 2.55) : null}
-        </g>
-      ))}
-      {Array.from({length:6},(_,i)=>(
-        <line key={i} x1={-15} x2={15} y1={i*6-15} y2={i*6-15} strokeWidth={i?0.8:2}/>
-      ))}
-      {onFret && <rect x={-18} y={-24} width={36} height={39} fill="transparent" stroke="none" cursor="crosshair" onClick={edit}>
-        <title>Click a fret to toggle it. Click above the nut to cycle open, muted or blank. Select the chord name to edit the whole grid.</title>
-      </rect>}
     </g>
   );
 }
 
 function guitarName(s: EngravedSymbol) {
   const { root, above, below } = chordFields(s.text, s.value, s.chordRoot);
-  return root + above + below + " guitar grid, " + (s.fingering ?? emptyGrid)
-    .map((v, i) => strings[i] + " " + stringName(v)).join(", ");
+  return (
+    root +
+    above +
+    below +
+    " guitar grid, " +
+    (s.fingering ?? emptyGrid)
+      .map((v, i) => strings[i] + " " + stringName(v))
+      .join(", ")
+  );
 }
 
 /** A P_USER 75 is graphic only and never creates a sounding note. */
-function graphicNote(s: EngravedSymbol) {
-  const y = -(s.staffPos ?? 4) * step + staff / 2;
-  const lines = Math.min(
-    18,
-    Math.floor((Math.abs(y) - staff / 2) / (step * 2)),
-  );
+function graphicNote(s: EngravedSymbol, m: MarkOf<"grace">) {
+  const { head: h, rise, tail, ledger, right, step } = m;
+  const pen = step === 20 ? 2 : 1;
+  const ledge = Math.max(1, Math.floor(h / 4));
+  const half =
+    h === 2 ? 1 : h === 6 ? (step === 4 ? 1.9 : 2.4) : h === 8 ? 2.8 : 5.6;
+  const sign = s.alteration ?? 0;
+  const shift = h === 16 ? -19 : h === 8 ? -8 : h === 6 ? -7 : -3;
   return (
-    <g transform={`translate(-7 ${y})`}>
-      {Array.from({ length: Math.max(0, lines) }, (_, i) => {
-        const dy = Math.sign(y) * (staff / 2 + (i + 1) * step * 2) - y;
-        return <path key={i} d={`M-7 ${dy}H7`} />;
-      })}
-      {s.alteration !== 0 && (
-        <text x={-12} y={3} fontSize={12} fill="currentColor" stroke="none">
-          {s.alteration === -1 ? "♭" : "♯"}
-        </text>
+    <g strokeWidth={pen}>
+      {ledger.map((y, i) => (
+        <path key={i} d={`M${-ledge + 0.5} ${y + 0.5}H${h + ledge + 0.5}`} />
+      ))}
+      {sign < 0 ? (
+        <path
+          transform={`translate(${h === 16 ? -12 : shift * 0.8 + 0.5} 0) scale(${half / 3})`}
+          strokeWidth={1.3}
+          fill="currentColor"
+          fillRule="evenodd"
+          d="M0 -9V5 Q9 -5 3 -4 Q1 -4 0 -2 M1 2V0 Q4 -5 4 -1 Q3 1 1 2Z"
+        />
+      ) : (
+        sign > 0 && (
+          <path
+            transform={`translate(${shift + 0.5} 0) scale(${Math.abs(shift) / 9} ${half / 3})`}
+            strokeWidth={1.25}
+            d="M2 -8V10 M6 -10V8 M0 -2L8 -5M0 -1L8 -4M0 4L8 1M0 5L8 2"
+          />
+        )
       )}
-      <ellipse rx={4} ry={2.5} fill="currentColor" transform="rotate(-20)" />
-      <path d="M3 0V-19L8 -15Q12 -12 8 -7 M-1 -6L8 -14 M2 5 Q7 10 13 5" />
+      <ellipse
+        cx={h / 2 + 0.5}
+        cy={0.5}
+        rx={h / 2 + (h >= 16 ? 0 : 0.55)}
+        ry={half}
+        transform={`rotate(-17 ${h / 2} 0)`}
+        fill="currentColor"
+        stroke="none"
+      />
+      <g transform={`translate(${h + pen / 2} 0)`}>
+        <rect
+          x={-pen / 2}
+          width={pen}
+          y={-rise}
+          height={rise}
+          fill="currentColor"
+          stroke="none"
+        />
+        <g
+          transform={`translate(0 ${-rise + pen / 2}) scale(${h / 8} ${rise / 21})`}
+          strokeWidth={1}
+        >
+          <path fill="currentColor" d="M0 2C0 5 9 8 4 14C8 7 1 8 0 5Z" />
+          <path d="M-4 11L4 3" />
+        </g>
+        <path
+          d={`M1 ${tail * 0.7}Q${(right - h) / 2} ${tail * 1.2} ${right - h - pen} ${tail * 0.7}`}
+        />
+      </g>
+    </g>
+  );
+}
+
+function arpeggio(m: MarkOf<"arpeggio">) {
+  const { width, step, repeats, left } = m;
+  // Each staff space adds one wave, drawn with a fine upstroke.
+  if (step === 2)
+    return (
+      <path
+        fill="currentColor"
+        stroke="none"
+        d={"M2 0" + "h1v1h1v1h-1v-1h-1v1".repeat(repeats) + "Z"}
+      />
+    );
+  const pen = step === 20 ? 2 : 1;
+  const tip = Math.floor((width - pen) / 2);
+  const edge =
+    step >= 12 ? `h${pen}v1h-${pen}Zm1 1h${pen}v1h-${pen}Z` : "h1v1h-1Z";
+  // The broad descending stroke curls back into the next thin lead.
+  // Keep the entire run in two paths, including for long arpeggios.
+  const wave =
+    step === 6
+      ? "l.67 .4l-.68 .6l-.32 -.32l.66 -.43Z"
+      : "c0.27 0.18 0.67 0.27 0.67 0.42c0 0.23 -0.76 0.36 -0.56 0.58c-0.2 -0.07 -0.44 -0.2 -0.44 -0.3c0 -0.16 0.79 -0.36 0.33 -0.7Z";
+  return (
+    <g transform={`translate(${left} 0)`} fill="currentColor" stroke="none">
+      <path
+        transform={`scale(${width} ${step})`}
+        shapeRendering={step === 6 ? "crispEdges" : undefined}
+        d={Array.from({ length: repeats }, (_, i) => `M.33 ${i}${wave}`).join(
+          "",
+        )}
+      />
+      <path
+        d={Array.from(
+          { length: repeats + 1 },
+          (_, i) => `M${tip} ${i * step}${edge}`,
+        ).join("")}
+      />
     </g>
   );
 }
@@ -170,59 +321,95 @@ export function ScoreSymbol({
   onClick: Click;
 }) {
   const v = s.value;
-  const frame=markRect(s,x,printer);
-  if(frame){
-    const glyph=musicGlyph(s.subtype,v);
-    if(!glyph)return null;
-    const [dx,dy,w,h]=glyph.viewBox.split(" ").map(Number);
-    const description=MARKINGS[s.subtype]?.[v]||s.kind;
-    return <g
-      role="img" aria-label={description} data-mark={s.subtype} data-variant={v}
-      transform={`translate(${frame.x} ${frame.y+y})`}
-      color={color} fill="currentColor" stroke="none" onClick={onClick}>
-      <title>{description}</title>
-      <rect x={Math.min(0,(frame.width-16)/2)} y={Math.min(0,(frame.height-16)/2)}
-        width={Math.max(frame.width,16)} height={Math.max(frame.height,16)} fill="transparent"/>
-      <g transform={`scale(${frame.width/w} ${frame.height/h}) translate(${-dx} ${-dy})`}>{glyph.body}</g>
-    </g>;
-  }
-  let body: ReactNode;
-  switch (s.subtype) {
-    case 58:
-      body = guitar(s, onFret);
-      break;
-    case 68:
-    case 69:
-      body = barMark(s);
-      break;
-    case 73:
-      body = (
-        <path
-          d={"M0 0" + "l-2 3 4 3 -2 3".repeat(Math.max(1, Math.min(32, v)))}
-          strokeWidth={1.6}
+  const frame = markRect(s, x, printer);
+  if (frame) {
+    const glyph = musicGlyph(s.subtype, v);
+    if (!glyph) return null;
+    const [dx, dy, w, h] = glyph.viewBox.split(" ").map(Number);
+    const description = MARKINGS[s.subtype]?.[v] || s.kind;
+    return (
+      <g
+        role="img"
+        aria-label={description}
+        data-mark={s.subtype}
+        data-variant={v}
+        transform={`translate(${frame.x} ${frame.y + y})`}
+        color={color}
+        fill="currentColor"
+        stroke="none"
+        onClick={onClick}
+      >
+        <title>{description}</title>
+        <rect
+          x={Math.min(0, (frame.width - 16) / 2)}
+          y={Math.min(0, (frame.height - 16) / 2)}
+          width={Math.max(frame.width, 16)}
+          height={Math.max(frame.height, 16)}
+          fill="transparent"
         />
-      );
-      break;
-    case 74:
-      body = tempo(v, s.parameters?.[2] ?? 0);
-      break;
-    case 75:
-      body = graphicNote(s);
-      break;
-    default:
-      return null;
+        <g
+          transform={`scale(${frame.width / w} ${frame.height / h}) translate(${-dx} ${-dy})`}
+        >
+          {glyph.body}
+        </g>
+      </g>
+    );
   }
-  if (!body) return null;
-  const dx = (s.xOffset ?? 0) * step;
-  const dy=s.yOffset?s.yOffset*step:s.subtype===58?-13*step:s.subtype===74?-35:0;
-  const description = s.subtype === 58 ? guitarName(s) : MARKINGS[s.subtype]?.[v] || s.kind;
+
+  const mark = compoundMark(s, x, printer);
+  if (mark) {
+    const body =
+      mark.kind === "guitar"
+        ? guitar(s, mark, !!printer, onFret)
+        : mark.kind === "grace"
+          ? graphicNote(s, mark)
+          : mark.kind === "tempo"
+            ? tempo(v, s.parameters?.[2] ?? 0, mark)
+            : arpeggio(mark);
+    const description =
+      s.subtype === 58
+        ? guitarName(s)
+        : s.subtype === 74
+          ? `${TEMPO_UNITS[s.parameters?.[2] ?? 0] ?? "Beat"} = ${v}`
+          : s.kind;
+    const w = mark.right - mark.left,
+      h = mark.bottom - mark.top;
+    const min = mark.scale * 16;
+    return (
+      <g
+        role="img"
+        aria-label={description}
+        data-mark={s.subtype}
+        data-variant={v}
+        transform={`translate(${mark.x / mark.scale} ${y + mark.y / mark.scale}) scale(${1 / mark.scale})`}
+        color={color}
+        stroke="currentColor"
+        strokeLinecap="round"
+        fill="none"
+        onClick={onClick}
+      >
+        <title>{description}</title>
+        <rect
+          x={mark.left + Math.min(0, (w - min) / 2)}
+          y={mark.top + Math.min(0, (h - min) / 2)}
+          width={Math.max(min, w)}
+          height={Math.max(min, h)}
+          stroke="none"
+          fill="transparent"
+        />
+        {body}
+      </g>
+    );
+  }
+  if (s.subtype !== 68 && s.subtype !== 69) return null;
+  const description = s.kind;
   return (
     <g
       role="img"
       aria-label={description}
       data-mark={s.subtype}
       data-variant={v}
-      transform={`translate(${x + dx} ${y + staff / 2 + dy})`}
+      transform={`translate(${x} ${y + staff / 2})`}
       color={color}
       stroke="currentColor"
       strokeWidth={1.3}
@@ -232,34 +419,17 @@ export function ScoreSymbol({
     >
       <title>{description}</title>
       <rect
-        x={s.subtype === 58 ? -18 : -10}
-        y={s.subtype === 58 ? -42 : -10}
-        width={s.subtype === 58 ? 36 : 20}
-        height={s.subtype === 58 ? 62 : 20}
+        x={-10}
+        y={-10}
+        width={20}
+        height={20}
         stroke="none"
         fill="transparent"
       />
-      {body}
+      {barMark(s)}
     </g>
   );
 }
-
-// Upright numerals for small raster repeat labels. Each cell is eight
-// columns wide. Keep non-numeric labels as editable Unicode strings.
-const numerals: Record<string, string> = {
-  "0": "M1 2h1V0h4v2h1v8H6v2H2v-2H1ZM3 2v8h2V2Z",
-  "1": "M3 0h2v10h2v2H1v-2h2V4H2V2h1Z",
-  "2": "M1 0h6v6H5v2H3v2h4v2H1V6h2V4h2V2H1Z",
-  "3": "M1 0h6v5H6v1h1v6H1v-2h4V7H3V5h2V2H1Z",
-  "4": "M1 0h2v6h2V0h2v12H5V8H1Z",
-  "5": "M1 0h6v2H3v2h4v8H1v-2h4V6H1Z",
-  "6": "M1 0h6v2H3v2h4v8H1ZM3 6v4h2V6Z",
-  "7": "M1 0h6v6H6v2H5v4H3V7h1V5h1V2H1Z",
-  "8": "M1 0h6v12H1ZM3 2v3h2V2ZM3 7v3h2V7Z",
-  "9": "M1 0h6v12H1v-2h4V8H1ZM3 2v4h2V2Z",
-  ".": "M3 8h2v4H3Z",
-  " ": "",
-};
 
 type SpanPrinter = {
   step: number;
@@ -507,21 +677,21 @@ export function symbolPadding(score: EngravedTrackScore) {
   for (const m of score.measures)
     for (const s of m.symbols) {
       if ([56, 59, 60, 61].includes(s.subtype) || s.subtype >= 80) continue;
-      const glyph=markRect(s);
+      const glyph = markRect(s);
       if (glyph) {
-        const head=6-glyph.y;
-        const tail=glyph.y+glyph.height-staff+6;
-        const grand=score.resolvedMode==="grand";
-        if(grand&&s.channel===1)lowerHead=Math.max(lowerHead,head);
-        else above=Math.max(above,head);
-        if(grand&&s.channel!==1)upperTail=Math.max(upperTail,tail);
-        else below=Math.max(below,tail);
+        const head = 6 - glyph.y;
+        const tail = glyph.y + glyph.height - staff + 6;
+        const grand = score.resolvedMode === "grand";
+        if (grand && s.channel === 1) lowerHead = Math.max(lowerHead, head);
+        else above = Math.max(above, head);
+        if (grand && s.channel !== 1) upperTail = Math.max(upperTail, tail);
+        else below = Math.max(below, tail);
         continue;
       }
-      if (s.subtype === 58) {
-        const center = staff / 2 + (s.yOffset || -13) * step;
-        const top = 45 - center;
-        const bottom = 23 + center - staff;
+      const sign = compoundMark(s);
+      if (sign) {
+        const top = 6 - (sign.y + sign.top) / sign.scale;
+        const bottom = (sign.y + sign.bottom) / sign.scale - staff + 6;
         const grand = score.resolvedMode === "grand";
         if (grand && s.channel === 1) lowerHead = Math.max(lowerHead, top);
         else above = Math.max(above, top);
@@ -562,9 +732,9 @@ export function symbolPadding(score: EngravedTrackScore) {
         continue;
       }
       const y = (s.yOffset ?? 0) * step;
-      const h = s.subtype === 73 ? 9 * Math.min(32, s.value) : 0;
+
       above = Math.max(above, 8 - y);
-      below = Math.max(below, h + y + 6);
+      below = Math.max(below, y + 6);
     }
   for (const m of score.measures) {
     for (const id of score.staffIds) {

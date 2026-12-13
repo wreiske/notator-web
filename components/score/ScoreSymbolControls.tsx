@@ -107,6 +107,8 @@ export function defaultMark(subtype: number): NewScoreSymbol {
     s.yOffset = -3;
     s.y2Offset = 0;
   }
+  if (subtype === 59 || subtype === 60) s.yOffset = -10;
+  if (subtype === 61) s.yOffset = 12;
   if (subtype === 62) s.yOffset = 10;
   if (subtype === 65) s.yOffset = 14;
   if (subtype === 58) {
@@ -339,8 +341,6 @@ function MarkFields({
     70: "Before",
     71: "After",
     72: "Width",
-    60: "Size",
-    61: "Size",
   };
   return (
     <>
@@ -371,6 +371,33 @@ function MarkFields({
           value={value}
           set={(value) => update({ value })}
         />
+      ) : s === 60 || s === 61 ? (
+        <fieldset className="col-span-full">
+          <legend className="mb-1 text-xs font-semibold">Text effects</legend>
+          <div className="flex flex-wrap gap-1">
+            {(
+              [
+                [1, "Bold"],
+                [2, "Light"],
+                [4, "Italic"],
+                [8, "Underline"],
+                [16, "Outline"],
+                [64, "Box"],
+                [128, "Small"],
+              ] as const
+            ).map(([bit, label]) => (
+              <button
+                className="notator-btn rounded px-2 py-1 text-xs aria-pressed:border-notator-accent aria-pressed:bg-notator-accent/15 aria-pressed:text-notator-accent"
+                key={bit}
+                type="button"
+                aria-pressed={!!(value & bit)}
+                onClick={() => update({ value: value ^ bit })}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </fieldset>
       ) : s === 75 && !editing ? null : (
         <NumberBox
           label={simpleLabel[s] ?? "Value"}

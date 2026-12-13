@@ -35,7 +35,7 @@ export function GuitarFields({
           <button
             key={y}
             type="button"
-            aria-pressed={(mark.yOffset || -13) === y}
+            aria-pressed={(mark.yOffset ?? -13) === y}
             className="notator-btn rounded px-1 py-1 text-[11px] aria-pressed:border-notator-accent aria-pressed:text-notator-accent"
             onClick={() => update({ yOffset: y })}
           >

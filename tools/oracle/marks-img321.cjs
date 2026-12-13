@@ -218,5 +218,5 @@ async function main() {
     }
   }
 }
-module.exports = { pages, measure };
+module.exports = { pages, bitmap, measure };
 if (require.main === module) void main();

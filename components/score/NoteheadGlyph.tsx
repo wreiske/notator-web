@@ -6,11 +6,13 @@ export function NoteheadGlyph({
   background,
   open,
   whole = false,
+  printerStep,
 }: {
   style: NoteheadStyle;
   background: string;
   open: boolean;
   whole?: boolean;
+  printerStep?: number;
 }) {
   const solid = "currentColor";
   const hollow = style.startsWith("open");
@@ -70,6 +72,19 @@ export function NoteheadGlyph({
         </g>
       );
     default:
+      if (printerStep && !open && !whole) {
+        // The printer centers solid heads half a dot below their staff
+        // position. A shear preserves the thickness between staff lines.
+        return (
+          <ellipse
+            rx={printerStep <= 6 ? 4.65 : 4.72}
+            ry={4.5 - 4.45 / printerStep}
+            transform={`translate(0 ${4.5 / printerStep}) skewX(-16)`}
+            fill={solid}
+            stroke="none"
+          />
+        );
+      }
       return (
         <ellipse
           rx={whole ? 5.8 : 5}

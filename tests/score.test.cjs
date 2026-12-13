@@ -1753,3 +1753,51 @@ test("part replacements print only on their own downbeat, including overlapping 
   assert.equal(track(doc).symbols.length,5);
   assert.deepEqual(doc.toBytes(),before);
 });
+
+test("text effects keep the other bits, font, channel and performance through edit and reopen", async (t) => {
+  const doc = await newSonDocument();
+  t.after(() => doc.close());
+  doc.setTrackNotes(1, 0, notes(24));
+  const original = track(doc).played;
+  for (const [type, value] of [
+    [60, 0xa0],
+    [61, 0x20],
+  ]) {
+    assert.ok(
+      doc.placeScoreSymbol(1, 0, {
+        ...defaultMark(type),
+        value,
+        tick: 192,
+        channel: 1,
+        fontStyle: 5,
+        text: "Some words",
+      }) >= 0,
+    );
+    const sym = track(doc).symbols.find((s) => s.subtype === type);
+    const draft = symbolDraft(sym, 1);
+    draft.value ^= 0x4d;
+    assert.equal(
+      doc.editScoreSymbol(1, 0, symbolPatch(sym, draft, 1)),
+      sym.index,
+    );
+  }
+  const saved = await openSonDocument(doc.toBytes());
+  t.after(() => saved.close());
+  const tr = track(saved);
+  for (const [subtype, expected] of [
+    [60, 0xed],
+    [61, 0x6d],
+  ]) {
+    const sym = tr.symbols.find((s) => s.subtype === subtype);
+    assert.equal(sym.value, expected);
+    assert.equal(sym.fontStyle, 5);
+    assert.equal(sym.channel, 1);
+    assert.equal(sym.text, "Some words");
+    assert.equal(sym.yOffset, subtype === 60 ? -10 : 12);
+  }
+  const xml = scoreXml(saved);
+  assert.match(xml, /font-style="italic"/);
+  assert.match(xml, /text-decoration="underline"/);
+  assert.match(xml, /font-weight="700"/);
+  assert.deepEqual(tr.played, original);
+});

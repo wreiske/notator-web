@@ -150,6 +150,8 @@ export function minimumDistance(ticks: number, distance: number, unit: number) {
 }
 
 interface Column {
+  left: number;
+  right: number;
   accidental: number;
   attack: boolean;
   openTie: boolean;
@@ -170,6 +172,7 @@ export function printBar(
   distance: number,
   metrics: PrintMetrics,
   parts?: SignMetrics[],
+  dpi?: ImgPrinter["dpi"],
 ): PrintBar {
   const { unit, scale } = metrics;
   const advance = parts?.at(-1)?.unit ?? unit;
@@ -179,6 +182,8 @@ export function printBar(
     let c = columns.get(tick);
     if (!c) {
       c = {
+        left: 0,
+        right: 0,
         accidental: 0,
         attack: false,
         openTie: false,
@@ -194,6 +199,24 @@ export function printBar(
   for (const [i, score] of scores.entries()) {
     const m = score.measures[index];
     tail = Math.max(tail, (m.tailSpace ?? 0) * scale);
+    // F:27350 receives a pair of side bearings for each lyric. A
+    // syllable reserves half the run plus half a cell on either side.
+    // Signed horizontal offsets take space from one side and give it
+    // to the other. Text and chord symbols do not change the columns.
+    if (dpi)
+      for (const s of m.symbols ?? []) {
+        if (s.subtype !== 61 || !s.text) continue;
+        const tick = s.tick - m.startTick;
+        if (tick < 0 || tick >= length) continue;
+        const c = column(tick);
+        const cell = s.value & 128 ? 6 : dpi === 72 ? 8 : 16;
+        const extent = ((Array.from(s.text).length + 1) * cell) / 2;
+        const dx = Math.trunc(
+          ((s.xOffset ?? 0) * (parts?.[i] ?? metrics).unit) / 4,
+        );
+        c.left = Math.max(c.left, extent - dx);
+        c.right = Math.max(c.right, extent + dx);
+      }
     for (const [tick, width] of m.signWidths) {
       if (tick < 0 || tick >= length) continue;
       const c = column(tick);
@@ -257,7 +280,7 @@ export function printBar(
     const c = columns.get(tick)!;
     // The first accidental needs its own column. At later beats the
     // length-dependent advance may already leave enough space.
-    x += c.space + (i === 0 ? c.accidental : 0);
+    x += c.space + (i === 0 ? Math.max(c.accidental, c.left - unit) : 0);
     anchors.push({ tick, x: x + unit / 2 });
     const interval = (ticks[i + 1] ?? length) - tick;
     const minimum = minimumDistance(interval, distance, unit);
@@ -268,15 +291,17 @@ export function printBar(
       x += Math.max(c.attack ? 2 * unit : unit, minimum + tie);
     } else {
       const next = columns.get(ticks[i + 1]);
+      const before = Math.max(
+        unit + (next?.signs ?? 0) + (next?.accidental ?? 0),
+        next?.left ?? 0,
+      );
+      const after = Math.max(advance, c.right);
       x +=
         // Minimum spacing follows the largest staff, but the advance
         // uses the last staff size even if its note is held or absent.
-        advance +
         Math.max(
-          minimum,
-          ticks.length === 1
-            ? Math.ceil(unit / 2)
-            : unit + (next?.signs ?? 0) + (next?.accidental ?? 0),
+          advance + minimum,
+          after + (ticks.length === 1 ? Math.ceil(unit / 2) : before),
         );
     }
   }

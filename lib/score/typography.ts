@@ -19,6 +19,8 @@ export interface Glyph {
 }
 export interface ScoreCaption {
   chord?: ReturnType<typeof chordFields>;
+  native?: { width: number; scale: number };
+  effects?: number;
   text: string;
   size: number;
   family: string;
@@ -126,10 +128,20 @@ export function captionFont(
     glyphs.push({ x, path: g.path });
     x += g.advance;
   }
-  return { ...result, scale, glyphs, width: Math.max(1, x * scale) };
+  return {
+    ...result,
+    scale,
+    glyphs,
+    native: { width: x * ratio, scale: ratio },
+    width: Math.max(1, x * scale),
+  };
 }
 
-export function chordLabel(text: string | null, value: number, chordRoot?: string) {
+export function chordLabel(
+  text: string | null,
+  value: number,
+  chordRoot?: string,
+) {
   const { root, above, below } = chordFields(text, value, chordRoot);
   return root + above + below;
 }
@@ -148,15 +160,26 @@ export function layoutCaptions(
   const pending = score.measures.flatMap((m) =>
     m.symbols.flatMap((s) => {
       if (s.subtype < 59 || s.subtype > 61) return [];
-      const text = s.subtype === 59 ? chordLabel(s.text, s.value, s.chordRoot) : s.text;
+      const text =
+        s.subtype === 59 ? chordLabel(s.text, s.value, s.chordRoot) : s.text;
       if (!text?.trim()) return [];
-      const f = captionFont(
+      const font = captionFont(
         text,
         s.fontStyle ?? 0,
         s.subtype,
         typography,
         tier,
       );
+      const effects = s.subtype === 59 ? 0 : s.value;
+      const f =
+        effects & 128
+          ? {
+              ...font,
+              size: font.size * 0.75,
+              width: font.width * 0.75,
+              scale: font.scale * 0.75,
+            }
+          : font;
       const dx = (s.xOffsetPx ?? 0) * 3,
         dy = (s.yOffsetPx ?? 0) * 3;
       const lower = dy > 0 || (!dy && s.subtype === 61);
@@ -175,7 +198,11 @@ export function layoutCaptions(
           index: s.instance,
           caption: {
             ...f,
-            chord: s.subtype === 59 ? chordFields(s.text, s.value, s.chordRoot) : undefined,
+            effects,
+            chord:
+              s.subtype === 59
+                ? chordFields(s.text, s.value, s.chordRoot)
+                : undefined,
             text,
             x,
             y,
