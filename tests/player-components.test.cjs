@@ -234,6 +234,28 @@ test("named transport controls distinguish stepping a beat from jumping a bar", 
   assert.deepEqual(moves, [["bar", -1], ["beat", -1], ["beat", 1], ["bar", 1]]);
 });
 
+test("the Punch Cycle picker warns about the original part and locks during recording", async (t) => {
+  const { TransportControlsPanel } = require("../components/transport/TransportControlsPanel.tsx");
+  const changes = [];
+  const panel = (punch, recordingActive = false) => h(TransportControlsPanel, {
+    getSongTick: () => 0, leftLocator: 0, rightLocator: 768, playbackState: "stopped",
+    punchActive: punch, recordArmed: !punch, cycleEnabled: true, recordingActive,
+    cycleReplace: punch, onChangeCycleReplace: change => changes.push(change),
+  });
+  const render = await mount(t, panel(true));
+  const punch = () => $('select[aria-label="Punch Cycle mode"]');
+  assert.equal(punch().value, "replace");
+  assert.match(document.body.textContent, /even in silence/);
+  await setValue(punch(), "overdub");
+  assert.deepEqual(changes, [false]);
+  await render(panel(true,true));
+  assert.equal(punch().disabled,true);
+  await render(panel(false));
+  assert.equal(punch(), null);
+  assert.equal($('select[aria-label="Record Cycle mode"]').value, "overdub");
+  assert.doesNotMatch(document.body.textContent, /even in silence/);
+});
+
 test("full score owns focus, respects nested tools and gives focus back on Escape", async (t) => {
   const { ScoreEditorModal } = require("../components/score/ScoreEditorModal.tsx");
   // Exercise the nested dialog without rendering a print root or a canvas.

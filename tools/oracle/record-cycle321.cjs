@@ -95,7 +95,61 @@ for (const scale of [1, 2])
     }
   }
 
-async function source({ scale, channel, replace, events, keyboard }) {
+const punchCases = {};
+const punchStart = [
+  ...note(360, 61, 5, 39),
+  ...note(507, 62, 6, 39),
+  ...note(620, 63, 7, 39),
+];
+const punchEnds = {
+  middle: note(768 + 430, 64, 8),
+  early: note(768 + 125, 65, 10),
+  late: note(768 + 562, 65, 10),
+  silent: [],
+  gap: note(1536 + 430, 64, 8),
+  cc: [[768 + 430, 0xb3, 7, 45], ...note(768 + 560, 66, 2)],
+  program: [[768 + 430, 0xc3, 21], ...note(768 + 560, 66, 2)],
+  press: [[768 + 430, 0xd3, 21], ...note(768 + 560, 66, 2)],
+  bend: [[768 + 430, 0xe3, 0, 69], ...note(768 + 560, 66, 2)],
+  poly: [[768 + 430, 0xa3, 60, 23], ...note(768 + 560, 66, 2)],
+  third: [...note(768 + 430, 64, 8), ...note(1536 + 558, 67, 10)],
+  otherFlag: note(768 + 430, 64, 8),
+  settled: note(768 + 488, 64, 8),
+};
+for (const scale of [1, 2])
+  for (const channel of ["fixed", "original"])
+    for (const replace of [true, false])
+      for (const [name, end] of Object.entries(punchEnds)) {
+        const key = [
+          "punch",
+          replace ? "cut" : "add",
+          name,
+          channel,
+          scale,
+        ].join("_");
+        const start =
+          name === "settled"
+            ? [...note(430, 61, 5, 32), ...punchStart.slice(2)]
+            : punchStart;
+        punchCases[key] = {
+          name,
+          scale,
+          channel,
+          events: [...start, ...end],
+          replace,
+          punch: true,
+        };
+      }
+
+async function source({
+  scale,
+  channel,
+  replace,
+  events,
+  keyboard,
+  punch,
+  name,
+}) {
   const doc = await openSonDocument(
     await generate(scale === 2, channel, 36, 65),
   );
@@ -105,10 +159,19 @@ async function source({ scale, channel, replace, events, keyboard }) {
       cycle: true,
       rightLocator: 768,
     });
+    if (punch)
+      doc.setTrackNotes(1, 0, [
+        { start: 32, end: 116, key: 70, velocity: 90 },
+        { start: 470, end: 520, key: 71, velocity: 80 },
+        { start: 920, end: 976, key: 72, velocity: 70 },
+      ]);
     const song = Buffer.from(doc.toBytes());
     // Re-open Flags after the click to capture the actual check mark,
     // then dismiss on track 1 before opening the input stream.
-    const toggle = replace ? "354,26 @35 l L @75 356,8 @45 " : "";
+    const toggle =
+      ((punch ? name === "otherFlag" : replace)
+        ? "354,26 @35 l L @75 356,8 @45 "
+        : "") + (punch && !replace ? "354,42 @35 l L @75 356,8 @45 " : "");
     let gestures = plan({
       actions: "354,8 @45 " + toggle + "c 300,108 @32 l L @55",
     });
@@ -120,15 +183,20 @@ async function source({ scale, channel, replace, events, keyboard }) {
     // Active Sensing filler supplies gaps between MIDI events. The
     // actual captured sample times, including wraps, drive comparison.
     const stop = Math.floor(events.at(-1)[0] / 768) * 768 + 708;
+    const remote = (t, key, len = 38) => [
+      [t, 0x90, key, 95],
+      [t + len, 0x80, key, 33],
+    ];
     const messages = [
-      [0, 0x90, 37, 95],
-      [96, 0x80, 37, 33],
+      ...(punch
+        ? [...remote(0, 36), ...remote(116, 39), ...remote(240, 42)]
+        : remote(0, 37, 96)),
       ...events.slice().sort((a, b) => a[0] - b[0]),
     ];
     if (!keyboard)
       messages.push(
         [Math.max(stop, 768 + 708), 0x90, 38, 95],
-        [Math.max(stop, 768 + 708) + 40, 0x80, 38, 33],
+        [Math.max(stop, 768 + 708) + (punch ? 120 : 40), 0x80, 38, 33],
       );
     const parts = [f(1000)];
     let index = 0;
@@ -169,7 +237,10 @@ async function record(dir, spec) {
       "--seconds",
       "9",
     ],
-    { timeout: 45000 },
+    {
+      timeout: 45000,
+      env: spec.punch ? { ...process.env, ORACLE_PUNCH: "1" } : process.env,
+    },
   );
 }
 
@@ -185,17 +256,34 @@ async function replay(dir, spec) {
     );
     const messages = wire(join(dir, "input.txt")).messages;
     const stop = messages.length - (spec.keyboard ? 0 : 2);
-    assert.deepEqual(messages[0].bytes, [0x90, 37, 95]);
+    assert.deepEqual(messages[0].bytes, [0x90, spec.punch ? 36 : 37, 95]);
+    if (spec.punch) {
+      assert.deepEqual(messages[2].bytes, [0x90, 39, 95]);
+      assert.deepEqual(messages[4].bytes, [0x90, 42, 95]);
+    }
     if (!spec.keyboard) assert.deepEqual(messages[stop].bytes, [0x90, 38, 95]);
     let i = 0,
       wraps = 0;
     const attack = ([s, , v]) => s >> 4 === 9 && v > 0;
     const attacks = [];
-    let scheduled = [];
-    doc.recordStart("fresh", 1, 0);
+    // The first source note plays before Drop. The second is in
+    // the open gate. The third lies beyond the right locator.
+    let scheduled = spec.punch
+      ? [{ tick: 32, bytes: [spec.channel === "fixed" ? 0x96 : 0x90, 70, 90] }]
+      : [];
+    doc.recordStart(spec.punch ? "punch" : "fresh", 1, 0);
     doc.recordCycleReplace(spec.replace);
+    const openings = actions.filter(([kind]) => kind === "open");
+    const closings = actions.filter(([kind]) => kind === "shut");
+    if (spec.punch) {
+      assert.equal(openings.length, 1);
+      // Stop may exit before the next N:15fe0 poll sees a closed
+      // gate. The final N:145ce then closes the recording itself.
+      assert(closings.length <= 1);
+    }
     for (const [kind, tick] of actions) {
       if (kind === "release") continue;
+      if (kind === "open") doc.recordPunchIn(tick / spec.scale);
       // Compare the actual MIDI OUT stream as well as the saved block.
       // The fixtures avoid attacks coincident with the cut.
       while (scheduled.length && scheduled[0].tick * spec.scale < tick)
@@ -225,7 +313,7 @@ async function replay(dir, spec) {
           ) ?? [];
       }
       if (kind !== "midi") continue;
-      if (i === 0) doc.recordPunchIn(tick / spec.scale);
+      if (!spec.punch && i === 0) doc.recordPunchIn(tick / spec.scale);
       if (i === stop) {
         // The wire reaches N:1829a before the Key Remote decoder.
         // In the app, transport keys are instead consumed upstream.
@@ -235,10 +323,14 @@ async function replay(dir, spec) {
           messages[i].bytes,
         );
         assert.equal(remote.control, "keyRemote");
-        doc.recordPunchOut(tick / spec.scale);
+        const end = spec.punch
+          ? (closings[0] ?? actions.findLast(([k]) => k === "close"))[1]
+          : tick;
+        assert(end >= tick);
+        doc.recordPunchOut(end / spec.scale);
         break;
       }
-      if (i >= 2) {
+      if (i >= (spec.punch ? 6 : 2)) {
         const result = doc.recordIngestMidi(
           0,
           tick / spec.scale,
@@ -305,6 +397,14 @@ function compare(spec, { actual, ref, actions, attacks, wireAttacks }, counts) {
     counts.unmonitored++;
   } else assert.deepEqual(attacks, wireAttacks);
   counts.attacks += wireAttacks.length;
+  if (spec.punch) {
+    const midi = actions.filter(([k]) => k === "midi");
+    const gate = actions.find(([k]) => k === "open")[1];
+    const delay = (gate - midi[4][1]) / spec.scale;
+    counts.minGate = Math.min(counts.minGate ?? Infinity, delay);
+    counts.maxGate = Math.max(counts.maxGate ?? 0, delay);
+    if (gate > midi[6][1]) counts.beforeGate = (counts.beforeGate ?? 0) + 1;
+  }
   counts.tracks++;
   if (actual.equals(ref)) counts.exact++;
   if (!spec.replace || !["held", "same", "heldPair"].includes(spec.name)) {
@@ -362,7 +462,9 @@ function compare(spec, { actual, ref, actions, attacks, wireAttacks }, counts) {
 
 async function main() {
   const [root, action, ...names] = process.argv.slice(2);
-  const keys = names.length ? names : Object.keys(cases);
+  const all = names[0] === "punch" ? punchCases : cases;
+  if (all === punchCases) names.shift();
+  const keys = names.length ? names : Object.keys(all);
   if (action === "list") {
     console.log(keys.join("\n"));
     return;
@@ -379,12 +481,12 @@ async function main() {
     maxReleaseLag: 0,
   };
   for (const key of keys) {
-    assert(Object.hasOwn(cases, key), key);
+    assert(Object.hasOwn(all, key), key);
     const dir = join(resolve(root), key);
-    if (action === "record") await record(dir, cases[key]);
+    if (action === "record") await record(dir, all[key]);
     else {
       try {
-        compare(cases[key], await replay(dir, cases[key]), counts);
+        compare(all[key], await replay(dir, all[key]), counts);
       } catch (e) {
         console.error(key);
         throw e;
@@ -394,4 +496,4 @@ async function main() {
   if (action === "compare") console.log(counts);
 }
 if (require.main === module) void main();
-module.exports = { source, cases, replay };
+module.exports = { source, cases, punchCases, replay };

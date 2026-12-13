@@ -202,6 +202,11 @@ def record_trace(init, root):
         runtime = address + 0x5f94
         init.write(f'b pc = ${runtime:x} && VBL > {START_FRAME} :trace :file {marker} :noinit\n')
 
+    if os.getenv('ORACLE_PUNCH'):
+        # The screen polls the remote command asynchronously. Record
+        # the interrupt that observes the new Punch state (D0).
+        runtime = 0x15fe0 + 0x5f94
+        init.write(f'b pc = ${runtime:x} && VBL > {START_FRAME} :trace :file {marker} :noinit\n')
 
     if 'ORACLE_QUANTIZE_MODE' in os.environ:
         # C:1a68c compares the clock with the previous display sample.
@@ -217,10 +222,15 @@ def record_trace(init, root):
 
 def record_ticks(log, target):
     actions = []
-    pc = None
+    pc = gate_tick = None
     for line in log.read_text(errors='replace').splitlines():
         if m := re.search(r'pc = \$(\w+) && VBL > 2600 :trace', line):
             pc = int(m[1], 16) - 0x5f94
+        elif pc == 0x15fe0 and line.startswith('0002013E:'):
+            gate_tick = int(''.join(line.split()[1:5]), 16) - 7680
+        elif pc == 0x15fe0 and line.startswith('  D0 ') and gate_tick is not None:
+            actions.append(['open' if int(line.split()[1], 16) & 0xffff else 'shut', gate_tick])
+            pc = gate_tick = None
         elif line.startswith('  D0 ') and pc == 0x1a68c + 0x130ba - 0x5f94:
             actions.append(['display', (int(line.split()[5], 16) & 0xfffff) - 7680])
             pc = None

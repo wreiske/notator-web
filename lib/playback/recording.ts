@@ -57,7 +57,7 @@ export function recordingBackend(host: Host): RecordingBackend {
         window.release,
         window.transpose,
       );
-      doc.recordCycleReplace(mode !== "tempo" && !!window.replace);
+      doc.recordCycleReplace(mode !== "tempo" && (window.replace ?? mode === "punch"));
       owner = doc;
       onCycleCut = window.onCycleCut;
       clip = undefined;

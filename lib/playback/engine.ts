@@ -422,6 +422,7 @@ export class PlaybackEngine {
   private recordingNow: boolean = false;
   private take: ActiveTake | null = null;
   private cycleReplace = false;
+  private punchCycleReplace = true;
   private recordingLayers = -1;
   private openRecordedNotes: Map<number, { start: number; velocity: number }[]> =
     new Map();
@@ -1585,8 +1586,11 @@ export class PlaybackEngine {
 
   // ─── Live Recording (RECORD / PUNCH / DROP / AUTODROP) ──────────────
 
-  setCycleReplace(replace: boolean) {
-    if (!this.take) this.cycleReplace = replace;
+  /** N:1663e chooses an independent Flags setting for an armed Punch. */
+  setCycleReplace(replace: boolean, mode: "record" | "punch" = "record") {
+    if (this.take) return;
+    if (mode === "punch") this.punchCycleReplace = replace;
+    else this.cycleReplace = replace;
   }
 
   /** The low nibble is the layer index. The remaining bits are occupied
@@ -1876,7 +1880,7 @@ export class PlaybackEngine {
       left: this.leftLocator + offset,
       release: (this.cycleEnd ?? this.rightLocator) + offset,
       transpose: this.getArrangeTranspose(),
-      replace: this.cycleReplace && mode !== "punch",
+      replace: mode === "punch" ? this.punchCycleReplace : this.cycleReplace,
       onCycleCut: () => {
         if (this.take === take) this.cutRecordingPass();
       },

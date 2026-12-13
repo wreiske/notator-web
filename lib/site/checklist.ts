@@ -208,6 +208,16 @@ export const checklist: Area[] = [
         "layer-undo-and-cycle-replace",
       ),
       compared(
+        "Punch Cycle Overdub",
+        "Punch has its own Cycle setting. All 104 saved tracks and 738 note attacks matched at the measured Punch positions in each of two runs.",
+        "punch-cycle-overdub",
+      ),
+      partial(
+        "Remote Drop timing",
+        "3.21 could take long enough to open Punch that the first note was heard but missed from the take. The browser opens the range as it receives Drop.",
+        "punch-cycle-overdub",
+      ),
+      compared(
         "Track processing",
         "The mix, range, grid and normalization checks compared 31,792 tracks across 127 songs. A separate score attribute suite compared another 7,425 tracks.",
         "track-processing",

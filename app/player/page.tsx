@@ -258,6 +258,7 @@ function PlayerContent() {
   const [bufferEnabled, setBufferEnabled] = useState(true);
   const [bufferState, setBufferState] = useState<BufferState>("empty");
   const [cycleReplace, setCycleReplace] = useState(false);
+  const [punchCycleReplace, setPunchCycleReplace] = useState(true);
   const [recordMode, setRecordMode] = useState<RecordMode>("overdub");
   const [countInBars, setCountInBars] = useState(0);
   const [countInBeatsRemaining, setCountInBeatsRemaining] = useState(0);
@@ -3972,10 +3973,11 @@ function PlayerContent() {
                 onKeep: keepBuffer,
               }}
               onDeleteLayer={handleDeleteLayer}
-              cycleReplace={cycleReplace}
+              cycleReplace={punchActive ? punchCycleReplace : cycleReplace}
               onChangeCycleReplace={replace => {
-                engineRef.current?.setCycleReplace(replace);
-                setCycleReplace(replace);
+                engineRef.current?.setCycleReplace(replace, punchActive ? "punch" : "record");
+                if (punchActive) setPunchCycleReplace(replace);
+                else setCycleReplace(replace);
               }}
               countInBars={countInBars}
               countInBeatsRemaining={countInBeatsRemaining}

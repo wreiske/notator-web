@@ -324,6 +324,49 @@ test("automatic punch masks queued notes only within its range and clips the hel
   );
 });
 
+for (const auto of [false, true]) {
+  for (const replace of [true, false]) {
+    test(`Punch Cycle ${replace ? "Replace" : "Overdub"} via ${auto ? "Autodrop" : "Drop"} has its own setting`, async (t) => {
+      const { d, backend } = await setup(t);
+      d.setArrangeMode(false);
+      d.setTrackNotes(1, 0, [
+        { start: 186, end: 215, key: 70, velocity: 82 },
+        { start: 480, end: 507, key: 71, velocity: 84 },
+      ]);
+      d.setTransport({ ...d.songData().transport, cycle: true, autodrop: auto,
+        leftLocator: 0, rightLocator: 384, countInTicks: 0, playClick: false, midiClick: false });
+      const { engine, pump, output } = player(t, [[]]);
+      engine.loadSong(d.songData(), livePlaybackSource(() => d));
+      engine.setClassicCycle(false);
+      engine.setRecordingBackend(backend);
+      if (!replace) engine.setCycleReplace(false, "punch");
+      engine.setCycleReplace(!replace);
+      engine.setPunchActive(true);
+      await engine.start();
+      for (let i = 1; i <= 62; i++) {
+        pump(i / 32);
+        if (i === 3 && !auto) assert.equal(engine.toggleDrop(), true);
+        if (i === 6) engine.recordIncomingMidi([0x95, 61, 87]);
+        if (i === 8) engine.recordIncomingMidi([0x85, 61, 40]);
+        if (i === 21) engine.recordIncomingMidi([0x96, 62, 87]);
+        if (i === 23) engine.recordIncomingMidi([0x86, 62, 40]);
+        if (i === 44) engine.recordIncomingMidi([0x98, 64, 85]);
+        if (i === 46) engine.recordIncomingMidi([0x88, 64, 40]);
+        if (i === 47) {
+          assert.equal(backend.layerState() >= 0, !replace);
+          engine.setCycleReplace(!replace, "punch");
+        }
+      }
+      engine.stop();
+      assert.deepEqual(output.filter(e => e[0] === "on").map(e => e[1]), replace ? [61] : [61,62]);
+      const notes = () => d.pianoRoll(1,0).notes.map(n => n.key);
+      assert.deepEqual(notes(), replace ? [61,64,71] : [61,64,62,71]);
+      assert.equal(d.undoTrack(), 32);
+      assert.deepEqual(notes(), [70,71]);
+    });
+  }
+}
+
 test("Undo while recording advances backwards even on a silent layer, leaving Slot 2 intact", async (t) => {
   const { d, backend: b, outputs } = await setup(t);
   d.setArrangeMode(false);

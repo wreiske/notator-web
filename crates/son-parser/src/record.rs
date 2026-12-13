@@ -669,8 +669,9 @@ pub struct RecordSession {
     /// Cycle Overdub tags events with the current pass, modulo sixteen,
     /// when playback is forced to one output channel (N:14746..14770).
     pub cycle_layer: u8,
-    /// Record Cycle Overdub is on by default. With it off the first
-    /// two-data-byte channel input after a wrap cuts the previous pass.
+    /// The 3.21 defaults are Record Cycle Overdub on, Punch Cycle
+    /// Overdub off (N:1663e). With Overdub off the first two-data-byte
+    /// channel input after a wrap cuts the previous pass.
     pub cycle_replace: bool,
     /// Between the rewind and that cut, short channel messages remain
     /// provisional. A new pass or a normal Stop commits them instead.
@@ -742,7 +743,7 @@ impl RecordSession {
             autodrop,
             cycle,
             cycle_layer: 0,
-            cycle_replace: false,
+            cycle_replace: mode == RecordMode::PunchReplace,
             before_cut: None,
             layer_mask: 0,
             editing: false,

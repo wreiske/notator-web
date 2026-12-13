@@ -169,6 +169,16 @@ export const editingGuides: Guide[] = [
         note: "Moving a controller, bending pitch or sending polyphonic key pressure can also start the cut. Program changes and channel pressure alone won’t cut the phrase. Play them after your first note to keep them with the new ending. Replacement keeps the recorded channels, so there’s no layer picker.",
       },
       {
+        title: "Replace a section with Punch",
+        body: "Use a copy of a populated track. **Punch** replaces the original inside the recording range, even if you play nothing. You can use **Undo** after Stop to get the previous take back.",
+        steps: [
+          "Set your locators. Turn on **Cycle** to repeat the phrase and arm **Punch**.",
+          "Choose **On each Punch pass**. **Replace from input** lets you redo the ending. **Add a layer** keeps the previous pass of your new take. The Record selector keeps its own setting.",
+          "Start playback and use **Drop** to punch in and out. For a fixed range, turn on **Autodrop** before you start. Check that the recording indicator is on before playing the first note.",
+        ],
+        note: "On the Atari a remote Drop can take a moment to engage, especially at high resolution. The web player responds immediately.",
+      },
+      {
         title: "Catch an unplanned idea",
         body: "Enable **Buffer recording** before playing around during playback. Play a controller or use Shift with the note keys. Pick an empty destination and choose **Keep take** or **Shift + Enter** before Stop or the next loop. The local buffer holds the latest 16,384 events and excludes device dumps. Stopping or disabling the buffer clears it.",
       },

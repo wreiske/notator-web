@@ -386,11 +386,11 @@ export function TransportControlsPanel({
               </select>
             )}
           </div>
-          {cycleEnabled && !punchActive && recordMode !== "tempo" && onChangeCycleReplace && (
+          {cycleEnabled && (punchActive || recordMode !== "tempo") && onChangeCycleReplace && (
             <label className="block space-y-1 text-[10px] text-notator-text-dim">
-              <span>On each pass</span>
+              <span>{punchActive ? "On each Punch pass" : "On each Record pass"}</span>
               <select
-                aria-label="Record Cycle mode"
+                aria-label={punchActive ? "Punch Cycle mode" : "Record Cycle mode"}
                 disabled={recordingActive}
                 className="w-full rounded border border-notator-border bg-notator-bg p-1 text-[10px] font-medium text-notator-text"
                 value={cycleReplace ? "replace" : "overdub"}
@@ -399,18 +399,24 @@ export function TransportControlsPanel({
                 <option value="overdub">Add a layer</option>
                 <option value="replace">Replace from input</option>
               </select>
+              {punchActive && (
+                <span className="block leading-snug">
+                  Punch replaces the original track inside the open range, even in silence.
+                  This setting controls later passes of the new take.
+                </span>
+              )}
               {cycleReplace && (
                 <span className="block leading-snug">
-                  A note, controller, pitch bend or poly pressure replaces the rest of the pass.
-                  Silence keeps it. Input channels are preserved.
+                  A note, controller, pitch bend or poly pressure replaces the rest of the take.
+                  {!punchActive && " Silence keeps it. Input channels are preserved."}
                 </span>
               )}
             </label>
           )}
-          {cycleEnabled && (!cycleReplace || punchActive) && recordingActive && recordMode !== "tempo" && onDeleteLayer &&
+          {cycleEnabled && !cycleReplace && recordingActive && (punchActive || recordMode !== "tempo") && onDeleteLayer &&
             <CycleLayers state={recordingLayers} onDelete={onDeleteLayer} />}
           <p className="text-[10px] leading-snug text-notator-text-dim">
-            {recordMode === "tempo" ? "Tempo only on this track" : "MIDI or keys A–K"} · Stop or Drop saves the take.
+            {!punchActive && recordMode === "tempo" ? "Tempo only on this track" : "MIDI or keys A–K"} · Stop or Drop saves the take.
           </p>
         </div>
       )}
