@@ -147,7 +147,7 @@ fn is_symbol(ev: &Event) -> bool {
 /// (`0x20..=0x7E`), the 14 European Atari ST bytes (`0x05..0x1F`), and all other
 /// Atari ST `0x80..=0xFF` bytes via the 2-byte `[0x0A, b & 0x7F]` escape, fitting
 /// within `MAX_TEXT` (80) encoded bytes.
-fn valid_text(text: &str) -> bool {
+pub(crate) fn valid_text(text: &str) -> bool {
     crate::options::encode_score_text_7bit(text).is_some_and(|b| b.len() <= MAX_TEXT)
 }
 
@@ -166,7 +166,7 @@ pub fn chord_text(text: &str) -> String {
 /// `C:0x21700`): 80-byte space-padded buffer, backwards scan for last non-space `d3`,
 /// `if d3 > 0 && buf[d3 - 1] == 0x0A { d3 += 1 }`, `num_recs = d3 / 6 + 1`, with
 /// `count = 6` on all records except the last (`1 + last_non_space`, or `1` if all spaces).
-fn text_records(text: &str) -> Vec<Record> {
+pub(crate) fn text_records(text: &str) -> Vec<Record> {
     let Some(enc) = crate::options::encode_score_text_7bit(text) else {
         return Vec::new();
     };

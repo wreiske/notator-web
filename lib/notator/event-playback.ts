@@ -15,6 +15,7 @@ export interface EventWindow {
 }
 export interface EventTimeline {
   windows: EventWindow[];
+  arranged?: boolean;
   scale: number;
   loop: number;
   opened: number;
@@ -99,6 +100,7 @@ export function eventTimeline(
     loop,
     edge: timing?.edge ?? loop,
     opened: opened * scale,
+    ...(arranged ? { arranged } : {}),
     ...(conflict ? { choices: versions, chain: -1 } : {}),
   };
 }
@@ -120,6 +122,19 @@ function at(windows: EventWindow[], tick: number) {
   }
   const frame = windows[lo - 1];
   if (frame && tick < frame.end) return frame;
+}
+
+/** The global column is relative to the chosen occurrence at song time.
+ * Preserve file ticks for editing, even during a repeated or delayed pass.
+ * In a gap, use the instance opened in E, as for Cue. */
+export function eventGlobalOffset(t: EventTimeline, songTick: number) {
+  if (!t.arranged) return 0;
+  const now = songTick * t.scale;
+  const playing = at(t.windows, now);
+  const frame = playing ?? at(t.windows, t.opened) ?? t.windows[0];
+  if (!frame) return 0;
+  const source = (playing ? now : t.opened) - frame.zero;
+  return frame.zero + cycle(t, Math.max(0, source)) * t.loop;
 }
 
 /** The selected track may be absent now. Do not follow another pattern's cursor. */

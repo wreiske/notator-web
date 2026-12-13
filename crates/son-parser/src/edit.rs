@@ -28,6 +28,9 @@ pub struct EventInfo {
     /// Absolute tempo in 1/10000 BPM, signed relative BPM, or command value.
     pub command_value: Option<i32>,
     pub movable: bool,
+    /// This P_FLAG can be positioned independently in E.
+    #[cfg_attr(feature = "wasm", serde(skip_serializing_if = "std::ops::Not::not"))]
+    pub loop_marker: bool,
     /// Status nibble: 8 note off, 9 note, 0xA poly pressure, 0xB control,
     /// 0xC program, 0xD channel pressure, 0xE pitch wheel, 0xF SysEx,
     /// 7 P_USER (pseudo event), 4 P_FLAG (loop marker).
@@ -41,6 +44,9 @@ pub struct EventInfo {
     pub ext_records: usize,
     /// Text carried by a text-like pseudo event.
     pub text: Option<String>,
+    /// Attached event comment, separate from score text.
+    #[cfg_attr(feature = "wasm", serde(skip_serializing_if = "Option::is_none"))]
+    pub comment: Option<String>,
     /// False for events whose fields must not be edited through
     /// [`update_event`] (loop markers and events with undecoded extensions).
     pub editable: bool,
@@ -137,6 +143,36 @@ pub(crate) fn event_text(ev: &Event) -> Option<String> {
     if ev.status() != 7 || !(matches!(ev.data1(), 58..=61) || label) || ev.ext.len() < 2 {
         return None;
     }
+    Some(extension_text(ev))
+}
+
+/// E stores a neutral two-byte attribute field on plain MIDI messages,
+/// followed by the same packed Atari text records as score labels. A note
+/// can already have its own notation in the first record.
+pub(crate) fn comment_layout(ev: &Event) -> bool {
+    if !matches!(ev.status(), 8..=14) || ev.ext.len() > 15 {
+        return false;
+    }
+    if !ev.ext.is_empty() {
+        let (data, count) = ev.ext_payload(0);
+        if !(2..=6).contains(&count) || (ev.status() > 9 && data != [0; 6]) {
+            return false;
+        }
+    }
+    (1..ev.ext.len()).all(|i| {
+        let (bytes, n) = ev.ext_payload(i);
+        let last = i + 1 == ev.ext.len();
+        (1..=6).contains(&n) && (last || n == 6)
+            && (i - 1) * 6 + n as usize <= 80
+            && bytes[2] < 128 && bytes[3] < 128
+    })
+}
+
+pub(crate) fn event_comment(ev: &Event) -> Option<String> {
+    (ev.ext.len() > 1 && comment_layout(ev)).then(|| extension_text(ev))
+}
+
+fn extension_text(ev: &Event) -> String {
     let mut raw = Vec::with_capacity((ev.ext.len() - 1) * 6);
     let mut trailing_after_count: Option<u8> = None;
     for i in 1..ev.ext.len() {
@@ -158,7 +194,7 @@ pub(crate) fn event_text(ev: &Event) -> Option<String> {
         }
     }
     let s = crate::options::decode_score_text_7bit(&raw);
-    Some(s.trim_end().to_string())
+    s.trim_end().to_string()
 }
 
 /// All events of a track block, in file order.
@@ -179,6 +215,7 @@ pub(crate) fn track_events(img: &SonImage, t: &TrackBlock) -> Vec<EventInfo> {
             partner: links[index],
             command_value: crate::event_editor::command_value(ev),
             movable: crate::event_editor::movable(ev),
+            loop_marker: is_loop_marker(ev),
             status: ev.status(),
             kind: kind_name(ev),
             data1: ev.data1(),
@@ -186,6 +223,7 @@ pub(crate) fn track_events(img: &SonImage, t: &TrackBlock) -> Vec<EventInfo> {
             channel: ev.channel(),
             ext_records: ev.ext.len(),
             text: event_text(ev),
+            comment: event_comment(ev),
             editable: ev.status() >= 8 || (ev.status() == 7 && ev.ext.is_empty()),
             note: matches!(ev.status(), 8 | 9),
         })
@@ -551,7 +589,7 @@ pub fn place_notation_note(
 
 // ── Track loop, copy ────────────────────────────────────────────────────
 
-fn is_loop_marker(ev: &Event) -> bool {
+pub(crate) fn is_loop_marker(ev: &Event) -> bool {
     ev.status() == 4 && ev.data1() == 0 && (ev.lead[5] >> 1) & 7 == 0
 }
 

@@ -2335,7 +2335,7 @@ function PlayerContent() {
       if (!doc || !eventList) throw new Error("This track has closed.");
       const { pattern, track, snapshot: before } = eventList;
       stepPortRef.current?.close();
-      const change = watchTrackEdit(doc, pattern, track);
+      const change = edit.kind === "comment" ? () => "notation" as const : watchTrackEdit(doc, pattern, track);
       const index = doc.applyEventEdit(pattern, track, before, edit);
       const snapshot = doc.eventSnapshot(pattern, track);
       if (snapshot.revision !== before.revision) {

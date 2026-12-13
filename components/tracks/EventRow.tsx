@@ -1,13 +1,18 @@
 "use client";
 import { memo, type RefObject } from "react";
-import { Trash2 } from "lucide-react";
+import { MessageSquarePlus, Trash2 } from "lucide-react";
 import type {
   EventEdit,
   EventInfo,
   EventSnapshot,
   SignatureChange,
 } from "@/lib/son-parser/types";
-import { eventPosition, FIRST_TICK, LAST_TICK } from "@/lib/notator/event-list";
+import {
+  commentable,
+  eventPosition,
+  FIRST_TICK,
+  LAST_TICK,
+} from "@/lib/notator/event-list";
 import { fastSource } from "@/lib/notator/fast-events";
 import { midiEditable } from "@/lib/notator/midi-entry";
 import { CommitNumberInput } from "@/components/ui/CommitInput";
@@ -20,6 +25,7 @@ export interface EventRowCommands {
   toggle: (indices: number[], include: boolean) => void;
   chooseCell: (event: EventInfo, target: EventTarget) => void;
   fast: (index: number) => void;
+  comment: (event: EventInfo) => void;
 }
 interface Props {
   actions: RefObject<EventRowCommands | null>;
@@ -30,6 +36,10 @@ interface Props {
   focused: boolean;
   selected: boolean;
   graphic: boolean;
+  comments: boolean;
+  allowComment: boolean;
+  globalOffset: number;
+  insertMode: boolean;
   snap: number;
   learn: boolean;
   learningIndex?: number;
@@ -48,6 +58,10 @@ export const EventRow = memo(function EventRow({
   focused,
   selected,
   graphic,
+  comments,
+  allowComment,
+  globalOffset,
+  insertMode,
   snap,
   learn,
   learningIndex,
@@ -88,15 +102,22 @@ export const EventRow = memo(function EventRow({
         </td>
       )}
       <td className="whitespace-nowrap px-2 text-notator-text-dim">
-        {eventPosition(e.fileTick, scale, signatures)}
+        {eventPosition(e.fileTick + globalOffset, scale, signatures)}
       </td>
-      <td className="px-2">
+      <td
+        className={insertMode ? "bg-notator-amber/10 px-2" : "px-2"}
+        title={
+          insertMode
+            ? "Insert mode moves this and every later record"
+            : undefined
+        }
+      >
         <CommitNumberInput
           width={76}
           min={FIRST_TICK}
           max={LAST_TICK}
           value={e.fileTick}
-          disabled={!e.movable}
+          disabled={!e.movable && !e.loopMarker}
           ariaLabel={`Event ${e.index} file tick`}
           onCommit={(value) =>
             edit({
@@ -147,13 +168,39 @@ export const EventRow = memo(function EventRow({
           e.kind
         )}
       </td>
-      <EventFields
-        event={e}
-        partner={e.partner == null ? undefined : events[e.partner]}
-        drumNames={drumNames}
-        onEdit={edit}
-      />
-      <td className="px-2 text-right">
+      {comments && e.comment && !learn ? (
+        <td className="px-2" colSpan={4}>
+          <button
+            type="button"
+            disabled={!allowComment}
+            className="block max-w-[24em] truncate text-left text-notator-cyan underline decoration-dotted underline-offset-2"
+            title={e.comment}
+            onClick={() => actions.current?.comment(e)}
+          >
+            {e.comment}
+          </button>
+        </td>
+      ) : (
+        <EventFields
+          event={e}
+          partner={e.partner == null ? undefined : events[e.partner]}
+          drumNames={drumNames}
+          onEdit={edit}
+        />
+      )}
+      <td className="whitespace-nowrap px-2 text-right">
+        {commentable(e) && (
+          <button
+            type="button"
+            aria-label={`${e.comment ? "Edit" : "Add"} comment on event ${e.index}`}
+            title={e.comment || "Add comment · Shift+Esc"}
+            disabled={!allowComment}
+            className={`rounded p-1.5 hover:enabled:text-notator-cyan disabled:opacity-25 ${e.comment ? "text-notator-cyan" : "text-notator-text-muted"}`}
+            onClick={() => actions.current?.comment(e)}
+          >
+            <MessageSquarePlus size={13} />
+          </button>
+        )}
         <button
           type="button"
           title={

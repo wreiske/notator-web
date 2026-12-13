@@ -4,7 +4,7 @@ import { analyzeDeviceSetup } from "./device-setup";
 import { GM_INSTRUMENTS } from "./gm-instruments";
 
 export type ChannelSuggestion = {
-  /** Note-bearing track labels, with the strongest matches first. */
+  /** Track labels and matching program comments, strongest matches first. */
   names: string[];
   /** Zero-based General MIDI program. Zero is a positive piano match. */
   program: number | null;
@@ -13,6 +13,7 @@ export type ChannelSuggestion = {
   /** The only recognized track labels were muted throughout the song. */
   fromMuted: boolean;
   fromSetup?: boolean;
+  fromComment?: boolean;
   profile?: RoutedProfile;
   backup?: boolean;
   hasProgramChange: boolean;
@@ -249,6 +250,7 @@ export function suggestChannelMap(
 ): ChannelSuggestion[] {
   const channels = Array.from({ length: 16 }, () => ({
     labels: new Map<string, Label>(),
+    comments: new Map<number, Map<string, string>>(),
     ports: new Set<number>(),
     used: false,
     hasProgramChange: false,
@@ -265,6 +267,7 @@ export function suggestChannelMap(
       const audible = !track.params?.muted && !(mask & (1 << track.trackIndex));
       const name = track.name.trim();
       const key = name.toLowerCase();
+      const port = track.params?.port ?? track.trackConfig?.midiPort ?? 0;
 
       const collect = (
         events: TrackEvent[],
@@ -277,14 +280,23 @@ export function suggestChannelMap(
           if (!channel) continue;
           // Rust also collects initial programs from setup-only patterns and
           // lead-ins. A written change to GM program zero is still explicit.
-          if (event.type === "program_change") channel.hasProgramChange = true;
+          if (event.type === "program_change") {
+            channel.hasProgramChange = true;
+            const text = event.comment?.trim();
+            if (text && audible && inSong && (leadIn || !track.loopTicks || event.tick < track.loopTicks)) {
+              const byName = channel.comments.get(port) ?? new Map<string, string>();
+              // Retain an overflow entry to disable inference on truncation.
+              if (byName.size <= 32) byName.set(text.toLowerCase(), text);
+              channel.comments.set(port, byName);
+            }
+          }
           if (!inSong || event.type !== "note_on" || event.velocity <= 0)
             continue;
           if (!leadIn && track.loopTicks > 0 && event.tick >= track.loopTicks)
             continue;
           if (audible) {
             channel.used = true;
-            channel.ports.add(track.params?.port ?? track.trackConfig?.midiPort ?? 0);
+            channel.ports.add(port);
           }
           if (!name) continue;
           let label = channel.labels.get(key);
@@ -301,7 +313,7 @@ export function suggestChannelMap(
     }
   }
 
-  return channels.map(({ labels, ports, used, hasProgramChange }, index) => {
+  return channels.map(({ labels, comments, ports, used, hasProgramChange }, index) => {
     const named = decide(
       used ? [...labels.values()] : [],
       used ? song.instrumentNames[index]?.trim() : "",
@@ -320,7 +332,24 @@ export function suggestChannelMap(
     if (part.programs.length > 1 && !part.drum) {
       return { ...result, program: null, drum: false, conflict: true };
     }
-    if (!part.drum && part.program === null) return result;
+    if (!part.drum && part.program === null) {
+      // A human label on the sole program of one output can clarify a
+      // generic part. Do not infer across ports, program sequences or
+      // conflicting patches. The opening prompt still preserves explicit PCs.
+      const hints = ports.size === 1 && part.programs.length === 1
+        ? comments.get([...ports][0]) : undefined;
+      if (!hints?.size || hints.size > 32) return result;
+      const programLabels = Array.from(hints.values(), (name) => ({
+        name, notes: 1, sounds: sounds(name),
+      }));
+      if (!programLabels.some(label => label.sounds.length)) return result;
+      const byComment = decide(programLabels, "");
+      const combined = decide([...labels.values(), ...programLabels], "");
+      // Do not let an annotation count as a second independent drum track.
+      if (byComment.conflict || (combined.drum && !named.drum && (named.conflict || named.program !== null) && !named.fromMuted))
+        return { ...result, names: combined.names, program: null, drum: false, conflict: true };
+      return { ...result, ...combined, fromComment: !combined.conflict };
+    }
     // A single source-channel override would also affect the same channel
     // on any other output. Only infer a setup for its actual destination.
     if (part.profile && (ports.size > 1 || !ports.has(part.profile.port))) {

@@ -130,7 +130,7 @@ fn view_events_with_channels(img: &SonImage, t: &TrackBlock, part: Part) -> Vec<
             tick: ev.position() as i32 - TICK_ORIGIN as i32,
             immediate: matches!(ev.status(), 3 | 7) || (ev.status() == 9 && ev.data2() != 0),
         };
-        let e = match ev.status() {
+        let mut e = match ev.status() {
             kind @ 8..=14 => TrackEvent::channel_message(tick, kind, ev.data1(), ev.data2()),
             0xF => {
                 let Some((packet, n)) = crate::sysex::transmission(&t.events[index..], tick) else { continue };
@@ -145,6 +145,9 @@ fn view_events_with_channels(img: &SonImage, t: &TrackBlock, part: Part) -> Vec<
                 TrackEvent::Hardware(HardwareEvent { tick, message })
             }
         };
+        if let TrackEvent::ProgramChange(p) = &mut e {
+            p.comment = crate::edit::event_comment(ev);
+        }
         record.payload = Some(e);
         out.push(record);
     }

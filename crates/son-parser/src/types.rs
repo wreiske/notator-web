@@ -383,7 +383,7 @@ impl TrackEvent {
             9 => TrackEvent::NoteOn(NoteOnEvent { tick, note: a, velocity: b }),
             0xA => TrackEvent::Aftertouch(AftertouchEvent { tick, note: a, pressure: b }),
             0xB => TrackEvent::ControlChange(ControlChangeEvent { tick, controller: a, value: b }),
-            0xC => TrackEvent::ProgramChange(ProgramChangeEvent { tick, program: a }),
+            0xC => TrackEvent::ProgramChange(ProgramChangeEvent { tick, program: a, comment: None }),
             0xD => TrackEvent::ChannelPressure(ChannelPressureEvent { tick, pressure: a }),
             0xE => TrackEvent::PitchWheel(PitchWheelEvent {
                 tick,
@@ -487,6 +487,8 @@ pub struct ControlChangeEvent {
 pub struct ProgramChangeEvent {
     pub tick: u32,
     pub program: u8,
+    #[cfg_attr(feature = "wasm", serde(skip_serializing_if = "Option::is_none"))]
+    pub comment: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]

@@ -28,6 +28,7 @@ A **Recovered** badge marks a track with a readable start and a damaged ending. 
 | --- | --- |
 | [Matrix and graphic rows](../tools/oracle/321.md#matrix-and-the-graphic-event-list) | 295 gestures including off-grid boundaries, chord lengths, zoom, sampling and both tick resolutions |
 | [Cue and Catch](../tools/oracle/321.md#cue-and-catch) | Eight Atari interactions and a separate comparison against 417,566 scheduled attacks on editable tracks |
+| [Insert Mode, Pickup Clock and comments](../tools/oracle/321.md#insert-mode-pickup-clock-and-comments) | 296 saves including the stored loop interval and complete event stream |
 | [Single events](../tools/oracle/321.md#single-events-in-the-list-and-matrix) | 196 Q, Shift+Q, Insert, Shift+Insert and deletion saves, including chords and both resolutions |
 | [Hyper Edit](../tools/oracle/321.md#hyper-edit) | 120 gestures and instrument operations |
 | [Step Input](../tools/oracle/321.md#midi-step-input) | 40 cases and 328 saved records |
@@ -39,6 +40,10 @@ A **Recovered** badge marks a track with a readable start and a damaged ending. 
 **Cue** or **Backslash** plays from the highlighted event. Drag across Cue to audition notes locally. Hold the right button and drag up or down for a temporary tempo. **L** toggles Catch. **O** solos the open track and **M** mutes it. If two chains play the same pattern, use the chain selector to choose which occurrence to follow.
 
 In the event list, **Q** quantizes the current event to Snap and advances. Snap initially follows the file's display format. **Shift+Q** restores the offset stored in the file. Use **Undo** for an exact reversal since some offsets exceed the available bits. **Insert** adds a controller, **Shift+Insert** adds a note and **Delete** marks events for **Space** to remove. Closing cancels unconfirmed marks.
+
+**Insert mode** (Shift+I) moves the rest of the source track along with a change to the selected file tick, including hidden records and note releases. **Pickup clock** (keypad /) uses the current pass of the monitored chain. **Display** can show positions relative to the song and any combination of MIDI event types. File ticks stay relative to the track.
+
+**Shift+Esc** or the comment button attaches a searchable label to a MIDI event. Show the original MIDI fields through **Display** or **Shift+C** outside Matrix. Program comments also appear in [MIDI Map](device-setup.md#program-comments).
 
 Within a gesture, Rust checks source identity and revision before committing to the track. Edits to an occurrence of a linked or looping note stay on its source. The web editor uses explicit controls for some Atari mouse gestures. For example a held right button in Matrix does not repeatedly create and erase a stationary note.
 

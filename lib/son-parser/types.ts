@@ -289,6 +289,7 @@ export interface ProgramChangeEvent {
   type: "program_change";
   tick: number;
   program: number;
+  comment?: string;
 }
 export interface ChannelPressureEvent {
   type: "channel_pressure";
@@ -443,6 +444,7 @@ export interface EventInfo {
   partner?: number | null;
   commandValue?: number | null;
   movable: boolean;
+  loopMarker?: boolean;
   /** Status nibble: 8/9 note, 10 poly pressure, 11 control, 12 program,
    *  13 channel pressure, 14 pitch wheel, 15 SysEx, 7 pseudo event, 4 loop */
   status: number;
@@ -452,6 +454,7 @@ export interface EventInfo {
   channel: number;
   extRecords: number;
   text: string | null;
+  comment?: string;
   editable: boolean;
   /** Note-on or note-off: only a note-on's velocity is editable here */
   note: boolean;
@@ -495,6 +498,8 @@ export interface MatrixNote {
   channel: number;
 }
 export type EventEdit =
+  | { kind: "comment"; index: number; text: string }
+  | { kind: "ripple"; index: number; value: number }
   | { kind: "quantize"; index: number; division: number; restore: boolean }
   | { kind: "quickInsert"; index?: number; note: boolean }
   | { kind: "matrix"; notes: MatrixNote[]; erase: number[] }

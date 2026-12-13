@@ -12,6 +12,7 @@ import {
 } from "react";
 import { fastKey, fastSummary, fastSource } from "@/lib/notator/fast-events";
 import type { BeamPreview } from "./EventBeam";
+import { EventComment, EventDisplay } from "./EventOptions";
 import { EventRow, type EventRowCommands } from "./EventRow";
 import { EventMatrix, type MatrixControl } from "./EventMatrix";
 import { attack, matrixSnap } from "@/lib/notator/event-graphics";
@@ -22,6 +23,8 @@ import {
   type EventPlayback,
 } from "./EventTransport";
 import {
+  eventGlobalOffset,
+  eventSourceTick,
   eventQueues,
   catchRow,
   followEvent,
@@ -34,6 +37,7 @@ import {
   type MidiLearnHost,
 } from "@/lib/notator/midi-entry";
 import {
+  SlidersHorizontal,
   ChevronLeft,
   ChevronRight,
   Copy,
@@ -53,6 +57,8 @@ import type {
 } from "@/lib/son-parser/types";
 import {
   eventPosition,
+  commentable,
+  type EventFilter,
   afterTimingEdit,
   canTimeEvent,
   filterEvents,
@@ -111,13 +117,30 @@ export function EventListEditor({
   const { events, fileTickScale: scale } = snapshot;
   const [matrix, setMatrix] = useState(initialMatrix);
   const [graphic, setGraphic] = useState(true);
+  const [insertMode, setInsertMode] = useState(false);
+  const [comments, setComments] = useState(true);
+  const [comment, setComment] = useState<{
+    event: EventInfo;
+    revision: string;
+  }>();
+  const [options, setOptions] = useState(false);
+  const [global, setGlobal] = useState(false);
+  const globalView = global && !!playback?.timeline.arranged;
+  const globalOffset = useSyncExternalStore(
+    globalView ? playback.display.subscribe : idle,
+    () =>
+      globalView
+        ? eventGlobalOffset(playback.timeline, playback.display.snapshot().song)
+        : 0,
+    () => 0,
+  );
   const [releases, setReleases] = useState(false);
   const [beam, setBeam] = useState<BeamPreview>();
   const [grid, setGrid] = useState(snapshot.formatDivision ?? 16);
   const snap = grid ? (768 * scale) / grid : 1;
   const controls = useRef<MatrixControl>(null);
   const [query, setQuery] = useState("");
-  const [filter, setFilter] = useState<Filter>("All");
+  const [filter, setFilter] = useState<EventFilter>("All");
   const [channel, setChannel] = useState(-1);
   const [selected, setSelected] = useState<Set<number>>(() => new Set());
   const [deleting, setDeleting] = useState(false);
@@ -152,8 +175,19 @@ export function EventListEditor({
         scale,
         signatures,
         drumNames,
+        globalOffset,
       ).filter((e) => releases || !e.note || attack(e) || e.partner == null),
-    [events, filter, query, channel, scale, signatures, drumNames, releases],
+    [
+      events,
+      filter,
+      query,
+      channel,
+      scale,
+      signatures,
+      drumNames,
+      releases,
+      globalOffset,
+    ],
   );
   const pages = Math.max(1, Math.ceil(shown.length / PAGE));
   const positions = useMemo(
@@ -285,7 +319,11 @@ export function EventListEditor({
     setChannel(-1);
     reset();
   };
-  function edit(command: EventEdit) {
+  function edit(input: EventEdit) {
+    const command: EventEdit =
+      insertMode && input.kind === "set" && input.field === "fileTick"
+        ? { kind: "ripple", index: input.index, value: input.value }
+        : input;
     setReview(null);
     if (command.kind !== "midiInput") setCursorEntry(null);
     try {
@@ -301,6 +339,7 @@ export function EventListEditor({
       setDeleting(false);
       setFocus(index);
       const moved =
+        command.kind === "ripple" ||
         command.kind === "matrix" ||
         command.kind === "quickInsert" ||
         command.kind === "quantize" ||
@@ -317,6 +356,7 @@ export function EventListEditor({
           scale,
           signatures,
           drumNames,
+          globalOffset,
         ).filter((e) => releases || !e.note || attack(e) || e.partner == null);
         const target = next.events[index];
         const destination =
@@ -421,6 +461,31 @@ export function EventListEditor({
   const focused = rows.includes(events[focus]) ? events[focus] : undefined;
   const singleEdit = !learn && !inserting && !stepActive && !selection.length;
   const canTime = singleEdit && canTimeEvent(focused);
+  const canPickup =
+    !!playback && singleEdit && (focused?.movable || focused?.loopMarker);
+  function pickup() {
+    if (!canPickup || !focused) return;
+    const value = eventSourceTick(
+      playback.timeline,
+      playback.display.snapshot().song,
+    );
+    if (value == null) {
+      setError("Move the playhead into this pattern to pick up its clock.");
+      return;
+    }
+    edit({
+      kind: "set",
+      index: focused.index,
+      field: "fileTick",
+      value: Math.round(value),
+    });
+  }
+  function openComment(event?: EventInfo) {
+    if (!event || !singleEdit || !commentable(event)) return;
+    setReview(null);
+    setFocus(event.index);
+    setComment({ event, revision: snapshot.revision });
+  }
   function quantize(restore: boolean) {
     if (!canTime || (!grid && !restore)) return;
     edit({ kind: "quantize", index: focus, division: grid, restore });
@@ -479,6 +544,20 @@ export function EventListEditor({
       const transport =
         single && playback && !learn && !inserting && eventTransportKey(e.code);
       if (transport) act(transport);
+      else if (single && e.code === "NumpadDivide" && canPickup) pickup();
+      else if (!mod && e.shiftKey && !e.repeat && e.code === "Escape")
+        openComment(focused);
+      else if (
+        !mod &&
+        e.shiftKey &&
+        !e.repeat &&
+        e.code === "KeyI" &&
+        !learn &&
+        !inserting
+      )
+        setInsertMode(!insertMode);
+      else if (!mod && e.shiftKey && !e.repeat && e.code === "KeyC" && !matrix)
+        setComments(!comments);
       else if (single && e.code === "KeyE") onClose();
       else if (single && e.code === "KeyJ" && onHyper) onHyper();
       else if (single && e.code === "KeyK" && !learn && !inserting)
@@ -580,6 +659,7 @@ export function EventListEditor({
   useLayoutEffect(() => {
     commands.current = {
       edit,
+      comment: openComment,
       arm,
       toggle,
       chooseCell,
@@ -823,6 +903,12 @@ export function EventListEditor({
             checked={releases}
             onChange={(e) => {
               setReleases(e.target.checked);
+              if (typeof filter !== "string") {
+                const next = new Set(filter);
+                if (e.target.checked) next.add("Note off");
+                else next.delete("Note off");
+                setFilter(next.size ? next : "All");
+              }
               reset();
             }}
           />
@@ -849,12 +935,13 @@ export function EventListEditor({
         <select
           aria-label="Event type filter"
           className={select}
-          value={filter}
+          value={typeof filter === "string" ? filter : "custom"}
           onChange={(e) => {
             setFilter(e.target.value as Filter);
             reset();
           }}
         >
+          {typeof filter !== "string" && <option value="custom">Custom</option>}
           {filters.map((f) => (
             <option key={f} value={f}>
               {f === "All" ? "All events" : f}
@@ -877,6 +964,19 @@ export function EventListEditor({
             </option>
           ))}
         </select>
+        <button
+          type="button"
+          className={button}
+          onClick={() => {
+            freeze();
+            setOptions(true);
+          }}
+          title="Display individual MIDI types, comments and positions"
+          aria-haspopup="dialog"
+        >
+          <SlidersHorizontal size={13} />
+          Display
+        </button>
         <span className="tabular-nums text-notator-text-dim">
           {shown.length.toLocaleString()} shown
         </span>
@@ -944,9 +1044,38 @@ export function EventListEditor({
           >
             Dequant · ⇧Q
           </button>
-          <span className="text-notator-text-muted ml-1 hidden text-[10px] tabular-nums lg:inline">
+          <button
+            type="button"
+            className={
+              button +
+              " aria-pressed:border-notator-amber aria-pressed:bg-notator-amber/10 aria-pressed:text-notator-amber"
+            }
+            aria-keyshortcuts="Shift+I"
+            aria-pressed={insertMode}
+            disabled={stepActive}
+            onClick={() => setInsertMode(!insertMode)}
+            title="Move every later event with this one when changing its file tick, dragging its timing bar or using Pickup Clock. Shift+I"
+          >
+            Insert mode
+          </button>
+          {playback && (
+            <button
+              type="button"
+              className={button}
+              disabled={!canPickup}
+              onClick={pickup}
+              title="Move this event to the current playhead · Numpad /"
+            >
+              Pickup clock
+            </button>
+          )}
+          <span className="text-notator-text-muted ml-1 hidden text-[10px] tabular-nums xl:inline">
             {focused
-              ? eventPosition(focused.fileTick, scale, signatures)
+              ? eventPosition(
+                  focused.fileTick + globalOffset,
+                  scale,
+                  signatures,
+                )
               : "Select an event"}
           </span>
           {playback && !stepActive && (
@@ -1118,8 +1247,8 @@ export function EventListEditor({
                 <th className="w-40 px-1 py-2 font-medium">Within bar</th>
               )}
               {[
-                "Position",
-                "File tick",
+                globalView ? "Song position" : "Position",
+                insertMode ? "Tick → all" : "File tick",
                 "Event",
                 "Ch",
                 "Key / No.",
@@ -1145,6 +1274,10 @@ export function EventListEditor({
                 focused={focus === e.index}
                 selected={selected.has(e.index)}
                 graphic={graphic}
+                comments={comments}
+                allowComment={singleEdit}
+                globalOffset={globalOffset}
+                insertMode={insertMode}
                 snap={snap}
                 learn={learn}
                 learningIndex={entry?.event.index}
@@ -1196,6 +1329,45 @@ export function EventListEditor({
             stepHost && !stepHost.blocked ? stepHost.audition : undefined
           }
           edit={edit}
+        />
+      )}
+      {comment && (
+        <EventComment
+          event={comment.event}
+          position={eventPosition(
+            comment.event.fileTick + globalOffset,
+            scale,
+            signatures,
+          )}
+          close={() => setComment(undefined)}
+          save={(text) => {
+            if (snapshot.revision !== comment.revision)
+              throw new Error(
+                "This event has changed. Reopen it to edit its comment.",
+              );
+            const { index } = comment.event;
+            onApply({ kind: "comment", index, text });
+            setError("");
+            setComments(true);
+            setComment(undefined);
+            setFocus(index);
+          }}
+        />
+      )}
+      {options && (
+        <EventDisplay
+          events={events}
+          arranged={!!playback?.timeline.arranged}
+          value={{ global, filter, comments, releases }}
+          close={() => setOptions(false)}
+          save={(next) => {
+            setFilter(next.filter);
+            setReleases(next.releases);
+            setComments(next.comments);
+            setGlobal(next.global);
+            setOptions(false);
+            if (releases !== next.releases || filter !== next.filter) reset();
+          }}
         />
       )}
     </NativeDialog>

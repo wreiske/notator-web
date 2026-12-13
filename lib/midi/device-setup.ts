@@ -193,7 +193,8 @@ export function analyzeDeviceSetup(song: SongData): DeviceSetup {
             if (!ch || !Number.isInteger(program) || program < 0 || program > 127) continue;
             programCount++;
             add(ch.programs, program, 128);
-            const detail = `${origin} · ch ${channel + 1} · PC ${program}`;
+            const label = event.type === "program_change" ? event.comment?.trim() : undefined;
+            const detail = `${origin} · ch ${channel + 1} · PC ${program}` + (label ? " · " + label : "");
             if (!hint) {
               add(ch.evidence, detail, 8);
               continue;

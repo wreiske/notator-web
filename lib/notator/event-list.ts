@@ -137,29 +137,65 @@ export function canTimeEvent(row?: EventInfo) {
   return !!row?.movable && ((row.status === 9 && row.data2 > 0) || (row.status >= 10 && row.status <= 14));
 }
 
+/** E display switches affect the list only. Data hidden here still plays
+ * and keeps its place in an Insert Mode operation. */
+export const eventTypes = [
+  "Note on", "Note off", "Control", "Program", "Poly pressure", "Channel pressure",
+  "Pitch bend", "Commands", "Score", "SysEx", "Loop", "Other",
+] as const;
+export type EventType = typeof eventTypes[number];
+export type EventFilter = Filter | ReadonlySet<EventType>;
+
+export function eventType(e: EventInfo): EventType {
+  switch (e.status) {
+    case 8: return "Note off";
+    case 9: return e.data2 > 0 ? "Note on" : "Note off";
+    case 10: return "Poly pressure";
+    case 11: return "Control";
+    case 12: return "Program";
+    case 13: return "Channel pressure";
+    case 14: return "Pitch bend";
+    case 15: return "SysEx";
+    case 4: return "Loop";
+    default: {
+      const f = category(e);
+      return f === "Score" || f === "Commands" ? f : "Other";
+    }
+  }
+}
+
+export function commentable(e?: EventInfo) {
+  return !!e && e.status >= 8 && e.status <= 14
+    && (e.extRecords <= 1 || e.comment != null);
+}
+
 export function filterEvents(
   events: EventInfo[],
-  filter: Filter,
+  filter: EventFilter,
   search: string,
   channel: number,
   scale: number,
   signatures: SignatureChange[],
   drumNames?: string[],
+  globalOffset = 0,
 ) {
   const words = search.toLowerCase().trim().split(/\s+/).filter(Boolean);
   return events.filter((e) => {
-    if (filter !== "All" && category(e) !== filter) return false;
+    if (typeof filter === "string") {
+      if (filter !== "All" && category(e) !== filter) return false;
+    } else if (!filter.has(eventType(e))) return false;
     if (channel >= 0 && (!hasChannel(e) || e.channel !== channel)) return false;
     if (!words.length) return true;
     const haystack = [
       e.kind,
       eventLabel(e, drumNames),
       e.text,
+      e.comment,
       e.data1,
       e.data2,
       e.fileTick,
       e.commandValue,
-      eventPosition(e.fileTick, scale, signatures),
+      eventPosition(e.fileTick + globalOffset, scale, signatures),
       hasChannel(e) ? "ch" + (e.channel + 1) : "",
     ]
       .join(" ")

@@ -29,6 +29,8 @@ You can edit notes while listening. Notes already queued for playback can still 
 
 Press **E** for the event list. **G** shows timing beams alongside the events. Drag a beam to move it or pull a note's lower edge across rows to give them the same duration. Use **Note offs** to reveal paired releases.
 
+In **E**, **Shift+I** switches on Insert Mode. Moving the current event in the list moves the rest of the track too. Use **Pickup clock** or keypad **/** to place an event at the playhead. **Shift+Esc** labels the current MIDI event. **Display** lets you see just the event types you want, view global positions or switch between comments and MIDI values.
+
 Choose **Matrix** on the toolbar or press **K** inside the event list. Pitch runs left to right and time runs down. Select a note and drag on one axis to change pitch or start time, or pull the lower tip to change length. Right-click to place or lift a note. Draw and Erase also work without a second mouse button.
 
 Press **J** for Hyper Edit. On the main page, **K** opens Graphic Arrange. The [editing guide](tools/oracle/321.md#matrix-and-the-graphic-event-list) covers navigation and shortcuts.

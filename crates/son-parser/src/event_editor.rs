@@ -190,6 +190,14 @@ pub enum FastAction {
     )
 )]
 pub enum EventEdit {
+    Comment {
+        index: usize,
+        text: String,
+    },
+    Ripple {
+        index: usize,
+        value: i32,
+    },
     Quantize {
         index: usize,
         division: u16,
@@ -458,6 +466,71 @@ fn quick_insert(
     let mut ids: Vec<_> = (0..track.events.len()).collect();
     crate::quantize::resort_tracking(track, &mut ids);
     ids.iter().position(|&id| id == i).ok_or(INVALID)
+}
+
+fn comment(ev: &mut Event, text: &str) -> EditResult<()> {
+    if !crate::edit::comment_layout(ev) {
+        return Err(READ_ONLY);
+    }
+    if text.chars().any(char::is_control) || !crate::score::valid_text(text) {
+        return Err("Comments must fit 80 encoded Atari bytes.");
+    }
+    let blank = Event::pack_ext([0; 6], 2);
+    if text.trim().is_empty() {
+        if ev.ext.len() > 1 {
+            ev.ext.truncate(usize::from(ev.ext[0] != blank));
+        }
+    } else {
+        ev.ext.resize(1, blank);
+        ev.ext.extend(crate::score::text_records(text));
+    }
+    Ok(())
+}
+
+// E accepts sub-beat loop markers. Only an exact number of quarter
+// notes can also be represented in the legacy two-byte header field.
+fn loop_header(img: &SonImage, target: i64) -> [u8; 2] {
+    let tpq = i64::from(img.ticks_per_quarter());
+    let beats = if target >= 0 && target % tpq == 0 {
+        (target / tpq) as u16
+    } else {
+        u16::MAX
+    };
+    beats.to_be_bytes()
+}
+
+/// E / Shift+I moves the suffix in *record order*, including releases
+/// belonging to earlier notes. It clears quantize memory on the cursor
+/// alone. Do not split a transmission by starting at an arbitrary packet.
+fn move_records(
+    img: &SonImage,
+    t: &mut TrackBlock,
+    index: usize,
+    value: i32,
+    insert_mode: bool,
+) -> EditResult<Option<usize>> {
+    let selected = t.events.get(index).ok_or(STALE)?;
+    if !movable(selected) && !crate::edit::is_loop_marker(selected) {
+        return Err(READ_ONLY);
+    }
+    let delta = i64::from(position(value.into())?) - i64::from(selected.position());
+    if delta == 0 {
+        return Ok(Some(index));
+    }
+    let count = if insert_mode { t.events.len() - index } else { 1 };
+    for ev in &mut t.events[index..index + count] {
+        let target = i64::from(ev.position()) - i64::from(TICK_ORIGIN) + delta;
+        ev.set_position(position(target)?);
+        if crate::edit::is_loop_marker(ev) {
+            t.header[0x12..0x14].copy_from_slice(&loop_header(img, target));
+        }
+    }
+    if matches!(t.events[index].status(), 4 | 8..=14) {
+        crate::quantize::set_quant(&mut t.events[index], 16);
+    }
+    let mut ids: Vec<_> = (0..t.events.len()).collect();
+    crate::functions::resort_tracking(t, false, &mut ids);
+    Ok(ids.iter().position(|&id| id == index))
 }
 
 fn shift(
@@ -743,6 +816,12 @@ pub fn apply(
     }
     let mut t = data.into_owned();
     let selected = match edit {
+        EventEdit::Comment { index, text } => {
+            comment(t.events.get_mut(index).ok_or(STALE)?, &text)?;
+            Some(index)
+        }
+        EventEdit::Ripple { index, value } => move_records(img, &mut t, index, value, true)?,
+
         EventEdit::Quantize {
             index,
             division,
@@ -783,9 +862,12 @@ pub fn apply(
         }
         EventEdit::Set {
             index,
-            field,
+            field: Field::FileTick,
             value,
-        } => set(&mut t, index, field, value)?,
+        } if t.events.get(index).is_some_and(crate::edit::is_loop_marker) => {
+            move_records(img, &mut t, index, value, false)?
+        }
+        EventEdit::Set { index, field, value } => set(&mut t, index, field, value)?,
         EventEdit::Shift {
             indices,
             delta,
@@ -794,7 +876,9 @@ pub fn apply(
         EventEdit::Delete { indices } => shift(&mut t, &indices, None, false)?,
     };
     with_optional_track(img, src, |img, slot| {
-        img.track_mut(slot)?.events = t.events;
+        let dest = img.track_mut(slot)?;
+        dest.header[0x12..0x14].copy_from_slice(&t.header[0x12..0x14]);
+        dest.events = t.events;
         Some(selected)
     })
     .ok_or("Cannot save this track.")

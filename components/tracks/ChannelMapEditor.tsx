@@ -375,7 +375,7 @@ export function ChannelMapEditor({
                 ? "From muted track"
                 : s.fromSetup
                   ? "Setup"
-                  : "Auto"
+                  : s.fromComment ? "Comment" : "Auto"
             : s.conflict
               ? "Mixed"
               : "";

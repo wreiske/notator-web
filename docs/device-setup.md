@@ -8,6 +8,12 @@ Channels and program values in the API are zero-based. Evidence displays channel
 - **SysEx** means a recognized message header. Unsupported formats can establish a manufacturer only. **Both** combines SysEx with a matching labeled PC.
 - **High** indicates a decoded rhythm assignment or bank-zero GS part. **Medium** covers instrument-family approximations, GS defaults, labeled HR-16 selections and muted or filtered setup backups. **Low** describes patch information without a reliable GM assignment. Conflicting assignments retain their evidence and lose their static suggestion.
 
+## Program comments
+
+The event list decodes attached program names from the song. **MIDI Map → Device setup** shows these next to the original program numbers. In **E**, click the comment icon next to a program change to add a name. The label stays with the MIDI message in a saved song.
+
+**Auto Map** can use a clear comment such as “Slap Bass” on a single program feeding notes on the same output. Unknown or conflicting names, different ports, muted setup tracks and changing programs require review. A decoded patch takes priority. The opening prompt continues to preserve explicit MIDI programs. Use the full map editor to review suggestions before applying them.
+
 ## What DEADNITE contains
 
 The checked-in [DEADNITE fixture](../crates/son-parser/tests/fixtures/DEADNITE.SON) has zero SysEx events. Pattern 16 sends PC 8 on channel 9 (HR-16), PC 2 on channel 11 (U-20) and PC 108 on channel 16 (K1). Pattern 12 repeats PC 108. A K1 in normal mode interprets 108 as Multi B-5. The contents of that programmable slot and the U-20's selected sounds require more information. The HR-16 label supports drums, corroborated by the kick and snare tracks on channel 9.
