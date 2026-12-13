@@ -942,7 +942,7 @@ export function EventListEditor({
             type="search"
             aria-label="Search events"
             className={select + " w-full pl-7"}
-            placeholder="Find key, controller, position or text"
+            placeholder="Find events or text"
             value={query}
             onKeyDown={(e) => e.stopPropagation()}
             onChange={(e) => {
@@ -996,7 +996,8 @@ export function EventListEditor({
           <SlidersHorizontal size={13} />
           Display
         </button>
-        <span className="tabular-nums text-notator-text-dim">
+        </div>
+        <span className="event-summary tabular-nums text-notator-text-dim">
           {shown.length.toLocaleString()} shown
         </span>
         {pages > 1 && (
@@ -1024,7 +1025,6 @@ export function EventListEditor({
             </button>
           </div>
         )}
-        </div>
       </div>
       {!learn && !inserting && (
         <div className="event-timing flex shrink-0 items-center gap-1.5 overflow-x-auto border-b border-notator-border bg-notator-surface px-3 py-1.5 text-[11px] whitespace-nowrap">

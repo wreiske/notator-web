@@ -7,6 +7,7 @@ import {
   useCallback,
   useRef,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useMemo,
 } from "react";
@@ -30,6 +31,7 @@ import {
   loopInstances,
   moveNote,
   rollNotes,
+  rollCenterPitch,
   copyNotes,
   sourceTick,
   sourceToEntry,
@@ -304,7 +306,9 @@ export function PianoRollEditor({
   const rulerOverlayRef = useRef<HTMLCanvasElement>(null);
   const cursorRafRef = useRef(0);
   const currentTickRef = useRef(currentTick);
-  currentTickRef.current = currentTick;
+  useLayoutEffect(() => {
+    currentTickRef.current = currentTick;
+  }, [currentTick]);
 
   // ─── Layout constants ─────────────────────────────────────────────
   const NOTE_HEIGHT = 14;
@@ -345,6 +349,12 @@ export function PianoRollEditor({
   );
 
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const centeredTop = useRef<number | null>(null);
+  const centerNotes = useEffectEvent((grid: HTMLElement) => {
+    const pitch = rollCenterPitch(editableNotes, grid.clientHeight / NOTE_HEIGHT);
+    grid.scrollTop = (127.5 - pitch) * NOTE_HEIGHT - grid.clientHeight / 2;
+    centeredTop.current = grid.scrollTop;
+  });
   useLayoutEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog) return;
@@ -359,10 +369,15 @@ export function PianoRollEditor({
     let previousHeight = grid.clientHeight;
     const measure = () => {
       const width = grid.clientWidth;
-      // Keep the same pitches under the centre of the view through rotation,
-      // opening step input and resizing the velocity lane.
+      // Preserve a manually panned register. Otherwise choose the best fit
+      // for the new height, including when opening step input.
       if (previousHeight && grid.clientHeight && previousHeight !== grid.clientHeight) {
-        grid.scrollTop += (previousHeight - grid.clientHeight) / 2;
+        if (centeredTop.current != null && Math.abs(grid.scrollTop - centeredTop.current) < 1) {
+          centerNotes(grid);
+        } else {
+          grid.scrollTop += (previousHeight - grid.clientHeight) / 2;
+          centeredTop.current = null;
+        }
       }
       previousHeight = grid.clientHeight;
       const height = grid.parentElement?.clientHeight ?? 500;
@@ -377,18 +392,6 @@ export function PianoRollEditor({
     measure();
     return () => observer.disconnect();
   }, []);
-
-  // ─── Note range for auto-scroll ───────────────────────────────────
-  const { minNote, maxNote } = useMemo(() => {
-    if (editableNotes.length === 0) return { minNote: 48, maxNote: 84 };
-    let mn = 127,
-      mx = 0;
-    for (const n of editableNotes) {
-      if (n.note < mn) mn = n.note;
-      if (n.note > mx) mx = n.note;
-    }
-    return { minNote: mn, maxNote: mx };
-  }, [editableNotes]);
 
   // Selected note for inspector
   const selectedNote = useMemo(() => {
@@ -1082,13 +1085,7 @@ export function PianoRollEditor({
 
   // Center the notes when entering a view, without scrolling on every edit.
   useLayoutEffect(() => {
-    if (containerRef.current) {
-      const centerNote = Math.floor((minNote + maxNote) / 2);
-      const targetY =
-        noteToY(centerNote) - containerRef.current.clientHeight / 2;
-      containerRef.current.scrollTop = Math.max(0, targetY);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    if (containerRef.current) centerNotes(containerRef.current);
   }, [showSource]);
 
   // Work in timeline pixels so manual scrolling never feeds back into the cursor.
@@ -1583,9 +1580,9 @@ export function PianoRollEditor({
     [selectedIds, pushHistory],
   );
 
-  // ─── Ruler mouse handler ──────────────────────────────────────────
-  const handleRulerMouseDown = useCallback(
-    (e: React.MouseEvent) => {
+  const handleRulerPointerDown = useCallback(
+    (e: React.PointerEvent) => {
+      if (!e.isPrimary || e.button !== 0) return;
       const canvas = rulerCanvasRef.current;
       if (!canvas) return;
       const rect = canvas.getBoundingClientRect();
@@ -2528,7 +2525,7 @@ export function PianoRollEditor({
               >
                 <canvas
                   ref={rulerCanvasRef}
-                  onMouseDown={handleRulerMouseDown}
+                  onPointerDown={handleRulerPointerDown}
                   style={{ cursor: "pointer" }}
                 />
                 <canvas

@@ -345,7 +345,7 @@ export function ScoreEditorModal({
       id={`score-tool-${tool}`}
     >
       <span className="w-4 text-center text-xs">{icon}</span>
-      <span className="truncate">{label}</span>
+      <span className="min-w-0 whitespace-normal text-left">{label}</span>
     </button>
   );
 
@@ -872,9 +872,9 @@ export function ScoreEditorModal({
 
           {/* Bottom hint strip */}
           <div className="safe-pb flex items-center justify-between gap-3 border-t border-notator-border bg-notator-surface px-3 py-1.5 text-[10px] text-notator-text-dim">
-            <span className="min-w-0 truncate">
-              {outputError ? <span role="alert" className="text-red-500">{outputError}</span> : activeTool === "select"
-                ? "Click staff to seek · Select a note, then H / Shift-H to respell · Alt-H for automatic"
+            <span className="min-w-0">
+              {outputError ? <span role="alert" className="text-notator-red">{outputError}</span> : activeTool === "select"
+                ? <>Tap staff to seek<span className="hidden md:inline"> · Select a note, then H / Shift-H to respell · Alt-H for automatic</span></>
                 : activeTool === "erase"
                   ? "Click any notehead or symbol to erase"
                   : activeTool === "rest-quarter"

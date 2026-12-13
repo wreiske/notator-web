@@ -101,7 +101,7 @@ export function Checklist() {
             type="search"
             aria-label="Search the compatibility checklist"
             value={needle}
-            placeholder="Find a feature or instrument"
+            placeholder="Find a feature or device"
             onChange={(e) => change(e.target.value)}
           />
           {needle && (

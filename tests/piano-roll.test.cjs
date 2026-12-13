@@ -17,6 +17,7 @@ const {
   pianoRollTarget,
   resolveNotes,
   rollNotes,
+  rollCenterPitch,
   rollEdits,
   appendTake,
   copyNotes,
@@ -27,6 +28,16 @@ const {
   loopInstances,
   loopHitCount,
 } = require("../lib/notator/piano-roll.ts");
+
+test("an auto-centered grid frames every pitch or favors the busiest register in landscape", () => {
+  const drums = [36, 36, 36, 38, 42, 42, 49].map(note => ({note}));
+  assert.equal(rollCenterPitch(drums, 14), 42.5);
+  assert.equal(rollCenterPitch(drums, 13.8), 42);
+  assert.equal(rollCenterPitch(drums, 7), 39);
+  assert.equal(rollCenterPitch(drums, 0), 36);
+  assert.equal(rollCenterPitch([{note: 127}], 15), 127);
+  assert.equal(rollCenterPitch([], 24), 66);
+});
 
 function targetFor(song, pattern, index, row = -1) {
   const { tracks, totalTicks } = song.patterns[pattern];

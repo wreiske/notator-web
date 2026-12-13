@@ -22,6 +22,34 @@ export interface EditorNote {
   endTick: number;
 }
 
+/** Focus the busiest visible register when a short grid cannot show every
+ * pitch. A single high cymbal or low pickup should not displace the part. */
+export function rollCenterPitch(notes: readonly Pick<EditorNote, "note">[], rows: number) {
+  if (!notes.length) return 66;
+  const hits = new Uint32Array(128);
+  let low = 127, high = 0;
+  for (const { note } of notes) {
+    hits[note]++;
+    low = Math.min(low, note);
+    high = Math.max(high, note);
+  }
+  const midpoint = (low + high) / 2;
+  const span = Math.max(1, Math.floor(rows));
+  if (span > high - low) return midpoint;
+  let count = 0, best = -1, center = midpoint;
+  for (let top = low; top <= high; top++) {
+    count += hits[top];
+    if (top - span >= low) count -= hits[top - span];
+    if (top - low + 1 < span) continue;
+    const candidate = top - (span - 1) / 2;
+    if (count > best || (count === best && Math.abs(candidate - midpoint) < Math.abs(center - midpoint))) {
+      best = count;
+      center = candidate;
+    }
+  }
+  return center;
+}
+
 /** Pin the actual file slot. The compact track list may change every row. */
 export function pianoRollTarget(
   song: SongData,

@@ -31,7 +31,7 @@ export function GuideList({ items }: { items: ReturnType<typeof asCard>[] }) {
             aria-label="Search guides"
             ref={ref}
             value={query}
-            placeholder="Search by task, instrument or file type"
+            placeholder="Search topics or gear"
             onChange={(e) => setQuery(e.target.value)}
           />
           {query && (
