@@ -13,6 +13,7 @@ interface SegmentedControlProps<T extends string> {
   value: T;
   onChange: (value: T) => void;
   ariaLabel: string;
+  orientation?: "horizontal" | "vertical";
   /** Compact pill style (default) or full-width bar tab style (mobile panel switcher) */
   variant?: "pill" | "bar";
   className?: string;
@@ -23,6 +24,7 @@ export function SegmentedControl<T extends string>({
   value,
   onChange,
   ariaLabel,
+  orientation = "horizontal",
   variant = "pill",
   className = "",
 }: SegmentedControlProps<T>) {
@@ -47,8 +49,9 @@ export function SegmentedControl<T extends string>({
   function handleKeyDown(event: KeyboardEvent, index: number) {
     if (event.key === "Tab") event.stopPropagation();
     let next: number;
-    if (event.key === "ArrowRight") next = (index + 1) % options.length;
-    else if (event.key === "ArrowLeft")
+    const vertical = orientation === "vertical";
+    if (event.key === (vertical ? "ArrowDown" : "ArrowRight")) next = (index + 1) % options.length;
+    else if (event.key === (vertical ? "ArrowUp" : "ArrowLeft"))
       next = (index - 1 + options.length) % options.length;
     else if (event.key === "Home") next = 0;
     else if (event.key === "End") next = options.length - 1;
@@ -65,6 +68,7 @@ export function SegmentedControl<T extends string>({
     <div
       ref={listRef}
       role="tablist"
+      aria-orientation={orientation}
       data-variant={variant}
       aria-label={ariaLabel}
       className={`notator-segments no-scrollbar min-w-0 max-w-full flex-nowrap overflow-x-auto ${

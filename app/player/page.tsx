@@ -45,7 +45,7 @@ import { adaptiveIssues, initialTiming, panelTiming, recalledTiming, rememberTim
 import { appendTake, pianoRollTarget, type PianoRollTarget } from "@/lib/notator/piano-roll";
 import { NotationTimeline } from "@/components/tracks/NotationTimeline";
 import { useScoreDock } from "@/components/tracks/useScoreDock";
-import { useDesktopPanes, WorkstationPanel } from "@/components/tracks/WorkstationPanel";
+import { usePanelLayout, WorkstationPanel } from "@/components/tracks/WorkstationPanel";
 import { printScore, type PrintFromLayout } from "@/components/score/score-output";
 import { historyNotice, type TransformTarget } from "@/lib/notator/transform";
 import { processTarget, type ProcessTab } from "@/lib/notator/processing";
@@ -300,7 +300,8 @@ function PlayerContent() {
   const [classicCycle, setClassicCycle] = useState(false);
   const [endingMode, setEndingMode] = useState<EndingMode>("auto");
   const dock = useScoreDock();
-  const desktopPanes = useDesktopPanes();
+  const panelLayout = usePanelLayout();
+  const desktopPanes = panelLayout === "desktop";
 
   // Locator state (song-absolute in Arrange mode, pattern-relative in Pattern mode)
   const [leftLocator, setLeftLocator] = useState(0);
@@ -3416,7 +3417,7 @@ function PlayerContent() {
   //  Col 4: Locators, AUTODROP/CYCLE, DROP/UNDO, PUNCH/REC, STOP/START/CONT
   // ═══════════════════════════════════════════════════════════════
   return (
-    <div className="workstation flex min-h-0 flex-1 flex-col overflow-hidden bg-notator-bg-deep">
+    <div data-layout={panelLayout} className="workstation flex min-h-0 flex-1 flex-col overflow-hidden bg-notator-bg-deep">
       {songPicker}
       <input
         ref={auxFileInputRef}
@@ -3633,11 +3634,12 @@ function PlayerContent() {
 
       <TapeBar input={tape} onOpen={()=>setTempoSyncDialog(tape.listeningToTape()?"tape":"touch")}/>
 
-      {/* Mobile / Tablet panel tabs (< lg) using shared accessible SegmentedControl */}
+      <div className="workspace-frame">
       <div className="lg:hidden">
         <SegmentedControl
           variant="bar"
           ariaLabel="Workstation panels"
+          orientation={panelLayout === "rail" ? "vertical" : "horizontal"}
           value={activePanel}
           onChange={setActivePanel}
           options={[
@@ -4019,6 +4021,7 @@ function PlayerContent() {
         </div>
       )}
       </main>
+      </div>
 
       {/* Status Notice & Error Bar */}
       {statusNotice && (

@@ -317,6 +317,9 @@
     grid-auto-columns: 1fr;
     background: var(--color-notator-bg);
   }
+  .map-banks:has(> details + details):not(:has(> details[open])) {
+    grid-template-columns: 43% 57%;
+  }
   .map-banks:not(:has(> details[open])) #setup-inspector > summary > span:not(.text-notator-amber) { display: none; }
   .map-banks > details + details { border-left: 1px solid var(--color-notator-border); }
   #channel-map-dialog .map-banks > details { padding: 0; }
@@ -332,7 +335,7 @@
 }
 @media (min-width: 620px) and (max-width: 767px) {
   #channel-map-dialog .map-grid {
-    grid-template-columns: 44px minmax(78px, 1fr) minmax(0, 2fr) 38px 86px 86px 34px;
+    grid-template-columns: 44px minmax(78px, 1fr) minmax(0, 2fr) 44px 86px 86px 34px;
     grid-template-areas: "source names patch kit vol pan reset";
     gap: 6px;
     padding-block: 5px;
@@ -359,12 +362,13 @@
   }
   .event-body:has(.event-matrix) .event-return { display: inline; }
   .event-matrix { display: flex; flex-direction: column; flex: 1 0 auto; }
-  .matrix-sheet { display: flex; flex: 1; min-height: 164px; }
-  .matrix-sheet > svg { height: auto; }
+  .matrix-sheet { position: relative; flex: 1; min-height: 164px; }
+  .matrix-sheet > svg { position: absolute; inset: 0 auto auto 0; height: 100%; }
   .matrix-toolbar { gap: 5px; }
   .matrix-modes, .matrix-navigation { flex-basis: 100%; }
   .matrix-navigation button { padding: 0; }
   .matrix-modes button { padding-inline: 3px; }
+  .matrix-modes button:last-child { flex-grow: 1.32; }
   .matrix-modes svg { display: none; }
   .matrix-readout { margin: 0; }
   .matrix-readout:empty { display: block; min-height: 1.5em; }
@@ -375,8 +379,11 @@
   .matrix-navigation span { min-width: 0; }
 }
 @media (min-width: 641px) and (max-height: 520px) {
-  .matrix-sheet { min-height: 136px; }
-  .matrix-toolbar button { padding-inline: 4px; }
-  .matrix-navigation { gap: 2px; }
+  .matrix-sheet { min-height: 132px; }
+  .matrix-toolbar { gap: 4px; }
+  .matrix-toolbar button { padding-inline: 2px; min-width: 29px; }
+  .matrix-navigation { gap: 1px; flex-basis: 316px; }
+  .matrix-modes { gap: 2px; flex-basis: 292px; }
+  .matrix-modes button { flex: 1 0 auto; }
   .matrix-modes button svg { display: none; }
 }

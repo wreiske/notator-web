@@ -278,7 +278,7 @@ const ArrangeWorkspace = memo(function ArrangeWorkspace({
 
       {/* ─── VIEW 1: ARRANGE TABLE ─── */}
       {viewTab === "arrange" ? (
-        <div ref={listRef} className="min-h-24 flex-1 overflow-y-auto overscroll-contain">
+        <div ref={listRef} className="arrange-list min-h-24 flex-1 overflow-y-auto overscroll-contain">
           {arrangement.length > 0 ? (
             <table aria-label="Arrangement" className="w-full table-fixed border-collapse font-mono text-xs">
               <thead className="sticky top-0 z-10 bg-notator-surface-active text-[10px] font-bold uppercase tracking-wide text-notator-text">

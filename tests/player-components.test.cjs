@@ -399,3 +399,31 @@ test("on the piano roll touch pans empty space, ignores secondary touches and dr
   assert.equal(saved[0][0].key, 70);
   assert.equal(saved[0][0].startFileTick, 192);
 });
+
+test("landscape tabs use vertical navigation and keep keyboard focus within the panel switcher", async (t) => {
+  const { SegmentedControl } = require("../components/ui/SegmentedControl.tsx");
+  function Switcher() {
+    const [value, onChange] = useState("Tracks");
+    return h(SegmentedControl, {
+      value,
+      onChange,
+      variant: "bar",
+      orientation: "vertical",
+      ariaLabel: "Workstation panels",
+      options: ["Arrange", "Tracks", "Params", "Controls"].map((label) => ({
+        label,
+        value: label,
+      })),
+    });
+  }
+  await mount(t, h(Switcher));
+  assert.equal($('[role="tablist"]').getAttribute("aria-orientation"), "vertical");
+  await press(button("Tracks"), "ArrowDown");
+  assert.equal(document.activeElement, button("Params"));
+  assert.equal(button("Params").getAttribute("aria-selected"), "true");
+  await press(button("Params"), "ArrowUp");
+  assert.equal(document.activeElement, button("Tracks"));
+  await press(button("Tracks"), "Home");
+  await press(button("Arrange"), "ArrowUp");
+  assert.equal(document.activeElement, button("Controls"));
+});

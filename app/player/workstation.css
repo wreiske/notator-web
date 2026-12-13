@@ -339,3 +339,94 @@
   .command-search { padding-block: 4px; }
   .command-search :is(label, button) { min-height: 36px; }
 }
+
+/* In landscape save a row for music. The tabs become a vertical strip,
+   and transport and timing share the width above the score. */
+.arrange-list { overflow-anchor: none; }
+.workspace-frame { display: contents; }
+.workstation[data-layout="rail"] .workspace-frame {
+  display: flex;
+  flex: 1;
+  min-height: 196px;
+}
+.workstation[data-layout="rail"] .studio-workspace { min-height: 0; }
+.workstation[data-layout="rail"] .studio-panes { min-height: 196px; }
+.workstation[data-layout="rail"] .studio-workspace[data-score-only="true"][data-panel="tracks"] .studio-panes {
+  min-height: 0;
+}
+.workspace-frame [aria-orientation="vertical"] {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  border: none;
+  border-right: 1px solid var(--color-notator-border);
+}
+.workspace-frame [aria-orientation="vertical"] > button {
+  padding: 4px 8px;
+  font-size: 12px;
+  border-bottom: 1px solid var(--color-notator-border);
+  border-left: 3px solid transparent;
+}
+.workspace-frame [aria-orientation="vertical"] > button[aria-selected="true"] {
+  border-left-color: var(--color-notator-accent);
+}
+.workstation[data-layout="rail"] .transport-bar {
+  display: grid;
+  grid-template-columns: minmax(0,1fr) minmax(208px, 35%);
+}
+.workstation[data-layout="rail"] .application-bar { grid-column: 1/-1; }
+.workstation[data-layout="rail"] .timing-strip {
+  padding: 4px 6px;
+  gap: 4px 8px;
+  grid-template-columns: auto minmax(0,1fr);
+}
+.workstation[data-layout="rail"] .meter-controls {
+  grid-column: 1/-1;
+  display: grid;
+  grid-template-columns: 1.55fr 2.5fr 1fr 1fr;
+  gap: 4px;
+}
+.workstation[data-layout="rail"] .meter-controls :is(.song-label,.tempo-field > span,#btn-time-sig > span:first-child),
+.workstation[data-layout="rail"] .time-readouts :is(#song-position-lcd > span:first-child, div:last-child),
+.workstation[data-layout="rail"] .quick-editors :is([title="Toggle MIDI Thru"], #toolbar-matrix-btn, #toolbar-notepad-btn, [title="MIDI Output device"]) {
+  display: none;
+}
+.workstation[data-layout="rail"] .meter-controls :is(button,.tempo-field) {
+  min-height: 32px;
+  padding-inline: 3px;
+}
+.workstation[data-layout="rail"] .tempo-field {
+  min-width: 0;
+  justify-content: space-around;
+}
+.workstation[data-layout="rail"] #tempo-input { min-width: 0; }
+.workstation[data-layout="rail"] .time-readouts { margin: 0; }
+.workstation[data-layout="rail"] #song-position-lcd { padding-inline: 6px; }
+.workstation[data-layout="rail"] #song-position-lcd span { font-size: 12px; }
+.workstation[data-layout="rail"] .song-seek { grid-column: 2; }
+.workstation[data-layout="rail"] .transport-tools {
+  flex-direction: column;
+  padding: 4px 6px 4px 0;
+  gap: 4px;
+  align-items: stretch;
+}
+.workstation[data-layout="rail"] .quick-editors,
+.workstation[data-layout="rail"] .transport-keys { gap: 4px; flex: 1; }
+.workstation[data-layout="rail"] :is(.transport-keys, .quick-editors) button {
+  padding: 3px;
+  flex: 1;
+  min-width: 0;
+  min-height: 32px;
+  font-size: 11px;
+  white-space: nowrap;
+}
+.workstation[data-layout="rail"] .quick-editors #toolbar-score-btn,
+.workstation[data-layout="rail"] .quick-editors #toolbar-piano-roll-btn {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+}
+@media (max-width: 710px) {
+  .workstation[data-layout="rail"] .quick-editors .play-state { display: none; }
+  .workstation[data-layout="rail"] .compact-recording { display: inline; }
+}

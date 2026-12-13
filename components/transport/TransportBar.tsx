@@ -1095,7 +1095,7 @@ export function TransportBar({
           {hasSong ? songName : "Notator Online"}
         </span>
         {hasSong && (recordArmed || recordingActive) && (
-          <span role="status" className="shrink-0 font-bold text-notator-red sm:hidden">
+          <span role="status" className="compact-recording shrink-0 font-bold text-notator-red sm:hidden">
             {recordingActive ? "● REC" : "● ARMED"}
           </span>
         )}
