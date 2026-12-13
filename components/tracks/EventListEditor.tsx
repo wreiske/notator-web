@@ -85,6 +85,7 @@ interface EventListEditorProps {
   onApply: (edit: EventEdit) => { snapshot: EventSnapshot; index: number };
   onReload: () => void;
   onHyper?: () => void;
+  onCommand?: (e: globalThis.KeyboardEvent) => boolean;
   onClose: () => void;
 }
 
@@ -112,6 +113,7 @@ export function EventListEditor({
   onApply,
   onReload,
   onHyper,
+  onCommand,
   onClose,
 }: EventListEditorProps) {
   const { events, fileTickScale: scale } = snapshot;
@@ -534,10 +536,14 @@ export function EventListEditor({
       !(e.target instanceof Element)
     )
       return;
-    if (
-      !e.target.closest("input,select,textarea,[contenteditable]") &&
-      !e.altKey
-    ) {
+    if (e.target.closest("input,select,textarea,[contenteditable]")) return;
+    if (!learn && !inserting && !review && !deleting && !selection.length &&
+        onCommand?.(e.nativeEvent)) {
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
+    if (!e.altKey) {
       const mod = e.metaKey || e.ctrlKey;
       const single = !mod && !e.shiftKey && !e.repeat;
       const up = e.code === "ArrowUp";

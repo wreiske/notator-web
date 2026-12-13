@@ -1,6 +1,10 @@
 "use client";
 
 import "./faders.css";
+import "./key-macros.css";
+import { KeyboardMacrosDialog, type KeyWindow } from "@/components/dialogs/KeyboardMacrosDialog";
+import { useKeyCommands } from "@/components/transport/useKeyCommands";
+import type { MacroPlan } from "@/lib/notator/atari-keys";
 
 import {
   useState,
@@ -315,6 +319,7 @@ function PlayerContent() {
   const [arrangeDialog, setArrangeDialog] = useState<{ selected: number } | null>(null);
   const [showSongSettings, setShowSongSettings] = useState(false);
   const [showScoreEditor, setShowScoreEditor] = useState(false);
+  const [keyWindow, setKeyWindow] = useState<KeyWindow | null>(null);
   const [showNotepad, setShowNotepad] = useState(false);
   const [showFittime, setShowFittime] = useState(false);
   const [processDialog, setProcessDialog] = useState<TransformTarget | null>(null);
@@ -390,7 +395,7 @@ function PlayerContent() {
   // Editors can hold unsaved drafts. Never rebind them to a newer document.
   const editing = !!(loadingFile || showSongPicker || recordingActive || recordArmed || punchActive ||
     stepInputActive || editor !== null || contextMenu || eventList ||
-    arrangeDialog || showSongSettings || showScoreEditor || showNotepad ||
+    arrangeDialog || showSongSettings || showScoreEditor || showNotepad || keyWindow ||
     showFittime || processDialog || mapsDialog || copyDialog || tempoSyncDialog ||
     rmgHyperDialog || showSysexEditor || scoreLayoutDialog || midiOptionsDialog ||
     grooveDesignDialog || showMidiMixer || promptRequest || showPublish || channelMapDialog);
@@ -689,6 +694,7 @@ function PlayerContent() {
       setError(null);
       setTrackClipboard(false);
       setRmgHyperDialog(null);
+      setKeyWindow(null);
       setEventList(null);
       setArrangeDialog(null);
       setPatternLengthOverride(null);
@@ -1720,7 +1726,7 @@ function PlayerContent() {
         } else {
           handleCont();
         }
-      } else if (e.key === "0" || e.code === "Numpad0") {
+      } else if (!e.shiftKey && (e.key === "0" || e.code === "Numpad0")) {
         e.preventDefault();
         handleStart();
       } else if (e.key === "." || e.code === "NumpadDecimal") {
@@ -2505,7 +2511,7 @@ function PlayerContent() {
       if (!track || !doc) return;
       const target = resolveTrackTarget(activePatternIndex, track.trackIndex);
       doc.renameTrack(target.pattern, target.track, newName);
-      refreshFromDocument(activePatternIndex);
+      refreshFromDocument(activePatternIndex, true, "notation");
     },
     [song, activePatternIndex, refreshFromDocument],
   );
@@ -2868,6 +2874,114 @@ function PlayerContent() {
         return getInstrumentName((channelMap?.config ?? song.channelConfig).programs[ch]);
       }));
   }, [song, channelMap]);
+
+  function openEventTools(tab: "rmg" | "hyper") {
+    if (!eventList) return;
+    setRmgHyperDialog({
+      tab, timeline: eventList.timeline,
+      displayedPattern: eventList.pattern - Math.floor(eventList.pinned.trackIndex / 16),
+      displayedTrack: eventList.pinned.trackIndex,
+      pattern: eventList.pattern, track: eventList.track,
+      cursor: (eventSourceTick(eventList.timeline, display.snapshot().song) ?? 0) / eventList.snapshot.fileTickScale,
+    });
+    setEventList(null);
+  }
+
+  const keyboardContext = {
+    slot: eventList?.pinned.trackIndex ?? selectedTrackSlot,
+    tracks: song?.tracks32Mode && activePatternIndex < 99 ? 32 : 16,
+  };
+  function navigate(slot: number) {
+    selectedTrackSlotRef.current = slot;
+    setPreferredTrackSlot(slot);
+  }
+  function requestName(patternName: boolean) {
+    const pattern = activePatternRef.current;
+    const slot = selectedTrackSlotRef.current;
+    const data = songRef.current;
+    const target = trackInputTarget(data, pattern, slot);
+    if (!data || !target) return;
+    if (!patternName && target.source?.recovered) return offerRecovery(target.source);
+    const title = patternName ? "Name pattern " + pattern : "Name track " + (slot + 1);
+    const original = patternName ? data.patterns.find(p => p.index === pattern)?.name : target.source?.name;
+    setPromptRequest({
+      title, message: !patternName && !target.source ? "Saving creates an empty track." : "Up to eight characters.",
+      fields: [{ key: "name", label: "Name", type: "text", maxLength: 8, defaultValue: original ?? "" }],
+      confirmLabel: "Save name",
+      onConfirm: ({name}) => {
+        if (name.trimEnd() === original) return;
+        try {
+          docRef.current?.nameParts([patternName ? {pattern, name}
+            : {pattern: target.pattern, track: target.track, name}]);
+          refreshFromDocument(activePatternRef.current, true, "notation");
+        } catch (error) {
+          showNotice(error instanceof Error ? error.message : "Unable to save this name.");
+        }
+      },
+    });
+  }
+
+  function runKeys(plan: MacroPlan) {
+    const data = songRef.current;
+    const pattern = activePatternRef.current;
+    if (!data || !docRef.current) return;
+    // From Events, the original track may already be off the screen. Use
+    // its pinned timeline for E M and J, just as the Hyper button does.
+    if (eventList && plan.slot === eventList.pinned.trackIndex &&
+        !plan.changes.length && !plan.solo.length && !plan.cycle &&
+        (plan.open === "rmg" || plan.open === "hyper")) {
+      return openEventTools(plan.open);
+    }
+    if (eventList && eventList.pattern !== pattern + Math.floor(eventList.pinned.trackIndex / 16)) {
+      return showNotice("Return to the original pattern before running this shortcut.");
+    }
+    const target = trackInputTarget(data, pattern, plan.slot);
+    if (!target) return showNotice("The destination track is unavailable.");
+    if (plan.open && plan.open !== "rmg" && !target.source)
+      return showNotice("Select a nonempty track to open this window.");
+    if (plan.open && target.source?.recovered)
+      return showNotice("Recover this track before opening its editor.");
+    const solo = plan.solo.map(slot => trackInputTarget(data, pattern, slot)?.source?.slot);
+    if (solo.includes(undefined)) return showNotice("Solo needs a recorded track.");
+    const index = data.tracks.findIndex(t => t.trackIndex === plan.slot);
+    if (plan.open && index < 0 && plan.open !== "rmg")
+      return showNotice("This track is no longer available.");
+    if (plan.changes.length) {
+      const names = [];
+      for (const change of plan.changes) {
+        const item = trackInputTarget(data, pattern, change.slot);
+        if (!item || (!change.pattern && item.source?.recovered))
+          return showNotice("One of the tracks cannot be named.");
+        names.push(change.pattern ? {pattern, name:change.name} :
+          {pattern:item.pattern, track:item.track, name:change.name});
+      }
+      try {
+        docRef.current.nameParts(names);
+        refreshFromDocument(pattern, true, "notation");
+        showNotice(names.length === 1 ? "Named “" + names[0].name + "”." : "Saved " + names.length + " names.");
+      } catch (error) {
+        showNotice(error instanceof Error ? error.message : "Unable to apply the names.");
+        return;
+      }
+    }
+    if (eventList) setEventList(null);
+    navigate(plan.slot);
+    for (const slot of solo) if (slot !== undefined) toggleMix(slot, "solo");
+    if (plan.cycle) handleToggleCycle();
+    if (plan.open === "rmg" || plan.open === "hyper") openRmg(plan.open);
+    else if (plan.open === "events" || plan.open === "matrix") handleOpenEventList(index, plan.open === "matrix");
+    else if (plan.open === "normalize") openProcess("normalize", index);
+  }
+  const keyCommands = useKeyCommands({
+    doc: () => docRef.current,
+    main: !editing && !!song && !showMidiSettings,
+    playingBuffer: listenForTake && playbackState === "playing",
+    context: keyboardContext, run: runKeys, rename: requestName,
+    select: navigate, open: setKeyWindow, toggle: solo => {
+      if (!solo) handleToggleCycle();
+      else if (selectedTrackIndex >= 0) handleToggleSolo(selectedTrackIndex);
+    },
+  });
 
   // Selected track summary
   const selectedTrack: Track | null = song?.tracks[selectedTrackIndex] ?? null;
@@ -3334,6 +3448,7 @@ function PlayerContent() {
         onOpenSongSettings={() => setShowSongSettings(true)}
         onOpenProcessData={(tab) => openProcess(tab ?? "data")}
         onOpenNotepad={() => setShowNotepad(true)}
+        onOpenMacros={editing ? undefined : () => setKeyWindow({events:false,record:false})}
         onOpenFittime={() => setShowFittime(true)}
         onOpenMaps={(tab) => setMapsDialog(tab ?? "universal")}
         onOpenCopyTools={(tab) => setCopyDialog(tab ?? "track")}
@@ -4044,16 +4159,8 @@ function PlayerContent() {
           cursor={eventCursor}
           onApply={editEvents}
           onReload={reloadEvents}
-          onHyper={() => {
-            setRmgHyperDialog({
-              tab: "hyper", timeline: eventList.timeline,
-              displayedPattern: eventList.pattern - Math.floor(eventList.pinned.trackIndex / 16),
-              displayedTrack: eventList.pinned.trackIndex,
-              pattern: eventList.pattern, track: eventList.track,
-              cursor: (eventSourceTick(eventList.timeline, display.snapshot().song) ?? 0) / eventList.snapshot.fileTickScale,
-            });
-            setEventList(null);
-          }}
+          onHyper={() => openEventTools("hyper")}
+          onCommand={keyWindow || recordingActive || recordArmed || punchActive ? undefined : keyCommands.eventCommand}
           onClose={() => setEventList(null)}
         />
       )}
@@ -4341,6 +4448,14 @@ function PlayerContent() {
         />
       )}
 
+      {keyWindow && docRef.current && (
+        <KeyboardMacrosDialog
+          doc={docRef.current} context={keyboardContext} initial={keyWindow}
+          bindings={keyCommands.bindings} onUpgrade={handleUpgradeSon}
+          onChange={() => refreshFromDocument(activePatternRef.current, true, "notation")}
+          onClose={() => setKeyWindow(null)}
+        />
+      )}
       {rmgHyperDialog && docRef.current && (
         <RmgHyperDialog
           open

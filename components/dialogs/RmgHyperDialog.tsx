@@ -58,7 +58,7 @@ const LOAD_FLAG_LABELS: [keyof LoadSetupFlags, string][] = [
   ["scoreFontsAndStyles", "Score Fonts & Font Styles"],
   ["adaptiveGrooves", "Adaptive Grooves"],
   ["notepad", "Song Notepad"],
-  ["extendedSetup", "Extended Setup / Misc Slot 7"],
+  ["extendedSetup", "Keyboard macros and extended setup"],
 ];
 
 function hexBytes(bytes: number[]): string {

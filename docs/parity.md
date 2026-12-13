@@ -31,6 +31,7 @@ A **Recovered** badge marks a track with a readable start and a damaged ending. 
 | [Insert Mode, Pickup Clock and comments](../tools/oracle/321.md#insert-mode-pickup-clock-and-comments) | 296 saves including the stored loop interval and complete event stream |
 | [Single events](../tools/oracle/321.md#single-events-in-the-list-and-matrix) | 196 Q, Shift+Q, Insert, Shift+Insert and deletion saves, including chords and both resolutions |
 | [Hyper Edit](../tools/oracle/321.md#hyper-edit) | 120 gestures and instrument operations |
+| [Keyboard macros](../tools/oracle/321.md#keyboard-macros) | 32 comparisons through the original File menu, including track and pattern names, fresh loads, pointer inspection and both Shift keys |
 | [Realtime MIDI Generator](../tools/oracle/321.md#realtime-midi-generator) | 104 saved tracks, 602 movements, 346 added records and 548 MIDI messages |
 | [Buffer recording](../tools/oracle/321.md#buffer-recording) | 52 Shift+Return saves, including pickup timing, track 17, controller data and separate checks on held-key releases |
 | [Step Input](../tools/oracle/321.md#midi-step-input) | 40 cases and 328 saved records |
@@ -38,6 +39,10 @@ A **Recovered** badge marks a track with a readable start and a damaged ending. 
 | [Fast Transform, Delete and Keep](../tools/oracle/321.md#fast-transform-and-delete--keep) | 89 original saves |
 | [Transform, Delete and TransCOPY](../tools/oracle/321.md#transform-delete-and-transcopy) | 23,844 archive track comparisons |
 | [Realtime Transform](../tools/oracle/321.md#realtime-transform) | 55 monitored and recorded input runs |
+
+Use **Options → Keyboard macros** to inspect stored shortcuts, or press **Alt+Space** to record. Hold right Shift with a letter to choose a trigger. Enter the keys, press **Alt+Space** again and check the preview. Try **Down, O** for the next track and Solo. Choose **Event list** as the starting screen and record **E, M** to open Live faders from Events. Naming commands can initialize an empty track. **Shift+Backspace** and **Shift+N** name the track and pattern directly.
+
+Saving a shortcut writes it to the song. **Save & enable** also enables its reviewed commands for this session on the selected screen. Reopening the song requires enabling it again. During Buffer recording, the note keys keep priority. A shortcut cannot synthesize keyboard or mouse input, call another macro or access files or devices. Unsupported actions remain available for inspection. Across 129 files, 9 had a total of 21 readable macros (64 keys, 168 pointer records and 30 waits). Three held unrecognized data, 57 had empty banks and 60 lacked a complete bank. All 129 reopened and reserialized without changing any bytes.
 
 **Live faders** opens with **M** on the main screen. Select an empty track to choose a destination port, or use an existing track to overdub. Press **Space** to record at the cursor, or play the song first to record in time. **Save take** or **Enter** finishes recording. **Undo** swaps the last take. The source position follows the pattern, its delay and its loops. While the pattern is absent, movements can still be monitored but are left out of the take.
 

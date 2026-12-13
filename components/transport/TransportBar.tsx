@@ -134,6 +134,7 @@ interface TransportBarProps {
   onRenamePattern?: () => void;
   onOpenProcessData?: (tab?: "data" | "attrs") => void;
   onOpenNotepad?: () => void;
+  onOpenMacros?: () => void;
   onOpenFittime?: () => void;
   onOpenMaps?: (tab?: "universal" | "drum") => void;
   onOpenCopyTools?: (
@@ -278,6 +279,7 @@ export function TransportBar({
   onRenamePattern,
   onOpenProcessData,
   onOpenNotepad,
+  onOpenMacros,
   onOpenFittime,
   onOpenMaps,
   onOpenCopyTools,
@@ -736,6 +738,11 @@ export function TransportBar({
         label: "Options",
         items: [
           {
+            label: "Keyboard macros…",
+            onClick: onOpenMacros,
+            disabled: !hasSong || !onOpenMacros,
+          },
+          {
             label: hasNotepad ? "★ Notepad…" : "Notepad…",
             onClick: onOpenNotepad,
             disabled: !hasSong || !onOpenNotepad,
@@ -950,6 +957,7 @@ export function TransportBar({
       onRenamePattern,
       onOpenProcessData,
       onOpenNotepad,
+      onOpenMacros,
       onOpenFittime,
       onOpenMaps,
       onOpenCopyTools,
@@ -1007,6 +1015,13 @@ export function TransportBar({
             ["Space", "Play/Pause (or DROP punch-in/out while recording)"],
             ["E", "Event list and Matrix for the selected track"],
             ["J", "Hyper Edit the selected track"],
+            ["M", "Live faders (RMG)"],
+            ["Alt + Space", "Record a keyboard macro"],
+            ["↑ / ↓", "Select the previous or next track"],
+            ["Pad 1–9 / L Shift + Pad 0–6", "Select track 1–9 or 10–16"],
+            ["Shift + Backspace", "Name or initialize the selected track"],
+            ["Shift + N", "Name the current pattern"],
+            ["O / C", "Toggle Solo or Cycle"],
             ["K", "Edit the arrangement"],
             ["Q / G", "Recall Quantize or Groove on this track"],
             ["V", "Apply dynamics from the current user groove"],
