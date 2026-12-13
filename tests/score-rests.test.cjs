@@ -1,0 +1,183 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { song, surface } = require("../tools/oracle/staff321.cjs");
+const { entries } = require("../tools/oracle/rests321.cjs");
+const { sheets } = require("../tools/oracle/format321.cjs");
+const { tieSide, tieStrokes } = require("../lib/score/spans.ts");
+const { scorePulse, rhythmAtoms } = require("../lib/score/rhythm.ts");
+const { createElement } = require("react");
+const { renderToStaticMarkup } = require("react-dom/server");
+const { ScoreView } = require("../components/score/ScoreView.tsx");
+
+const pulse = (numerator, denominator) => ({
+  startTick: 0,
+  numerator,
+  denominator,
+});
+const common = pulse(4, 4);
+function spell(start, end, rest = false, bar = common, previous = 0) {
+  const atoms = rhythmAtoms(start, end, [], rest, bar, previous);
+  assert.equal(
+    atoms.reduce((sum, e) => sum + e.ticks, 0),
+    end - start,
+  );
+  return atoms.map((a) => a.type + ".".repeat(a.dots ?? 0));
+}
+
+test("3.21 spells rests on their own divisions and preserves the middle of the bar", () => {
+  assert.deepEqual(spell(192, 768, true), ["quarter", "half"]);
+  assert.deepEqual(spell(12, 768, true), [
+    "sixtyfourth",
+    "thirtysecond",
+    "sixteenth",
+    "eighth",
+    "quarter",
+    "half",
+  ]);
+  assert.deepEqual(spell(0, 576, true), ["half", "quarter"]);
+  assert.deepEqual(spell(192, 480), ["quarter", "eighth"]);
+  assert.deepEqual(spell(0, 288), ["quarter."]);
+  assert.deepEqual(spell(0, 1536, false, pulse(8, 4)), ["whole", "whole"]);
+});
+
+test("3.21 compound pulses control tied notes, subsequent rests and dots", () => {
+  for (const n of [3, 6, 9, 12, 15, 18]) {
+    assert.equal(scorePulse(pulse(n, 8)), 288);
+    assert.equal(scorePulse(pulse(n, 16)), 144);
+    for (const d of [2, 4, 6, 12, 24, 32, 48])
+      assert.equal(scorePulse(pulse(n, d)), 192);
+  }
+  assert.equal(scorePulse(pulse(7, 8)), 192);
+  const large = pulse(18, 8);
+  assert.deepEqual(spell(0, 672, false, large), ["half.", "eighth"]);
+  assert.deepEqual(spell(0, 1344, false, large), ["whole.."]);
+  assert.deepEqual(spell(0, 672, false, pulse(18, 16)), ["half.."]);
+  assert.deepEqual(spell(0, 576, true, pulse(6, 8)), [
+    "quarter",
+    "eighth",
+    "quarter",
+    "eighth",
+  ]);
+  assert.deepEqual(spell(1152, 1728, true, pulse(36, 16), 384), [
+    "quarter",
+    "eighth",
+    "eighth",
+    "sixteenth",
+    "eighth",
+    "sixteenth",
+  ]);
+});
+test("3.21 keeps separate sides for chord ties and the 72 dpi tie curve", () => {
+  assert.deepEqual(
+    [0, 1, 2].map((i) => tieSide(i, 3, 1)),
+    [1, 1, -1],
+  );
+  assert.deepEqual(
+    [0, 1, 2].map((i) => tieSide(i, 3, -1)),
+    [1, -1, -1],
+  );
+  assert.equal(tieSide(0, 1, 1, 1), -1);
+  assert.equal(tieSide(0, 1, -1, 2), 1);
+  assert.deepEqual(tieStrokes(0, 12, -1, false), []);
+  const paths = tieStrokes(128, 12, 1, false);
+  assert.deepEqual(
+    paths.map((p) => [p[0], p.at(-1)]),
+    [
+      [
+        [0, 6],
+        [128, 6],
+      ],
+      [
+        [0, 7],
+        [128, 7],
+      ],
+    ],
+  );
+  const [low] = tieStrokes(128, 6, -1, true);
+  assert.deepEqual(low.slice(0, 2), [
+    [1, -4],
+    [2, -5],
+  ]);
+  assert.deepEqual(low.slice(-2), [
+    [126, -5],
+    [127, -4],
+  ]);
+});
+
+async function render(p) {
+  const d = await song(p);
+  try {
+    const imagePage = surface(p);
+    const { parts, meta, pages } = sheets(d, { full: false }, imagePage);
+    const data = d.songData(),
+      totalTicks = p.ticks ?? p.bars * 768;
+    const markup = renderToStaticMarkup(
+      createElement(ScoreView, {
+        tracks: parts,
+        trackMetaBySlot: meta,
+        signatures: data.signatures,
+        options: {
+          staffMode: "auto",
+          graphics: d.globalScoreParams(),
+          displayQuantize: 0,
+          keyFifths: null,
+          written: true,
+          range: { start: 0, end: totalTicks },
+        },
+        printLayout: d.printPageLayout(),
+        totalTicks,
+        ticksPerMeasure: data.ticksPerMeasure,
+        currentTick: 0,
+        isPlaying: false,
+        theme: "atari",
+        output: true,
+        pageMode: true,
+        imagePage,
+      }),
+    );
+    return {
+      markup,
+      measures: pages.flatMap((p) =>
+        p.systems.flatMap((s) => s.scores[0].measures),
+      ),
+    };
+  } finally {
+    d.close();
+  }
+}
+test("an unbroken tie crosses a barline but has two ends across systems", async () => {
+  for (const [key, arcs] of [
+    ["cross180_0_up", 1],
+    ["crossline180_0_up", 2],
+    ["crossline180_0_stack", 6],
+    ["cross72_1_down", 1],
+  ]) {
+    const { markup } = await render(entries[key]);
+    assert.equal(markup.match(/data-tie=/g)?.length, arcs, key);
+  }
+});
+test("partial rests, whole bars, and off-grid releases print without a false tie", async () => {
+  const quarter = await render(entries.rest180_0_quarter);
+  assert.equal(quarter.markup.match(/data-rest="quarter"/g)?.length, 2);
+  assert.match(
+    (await render(entries.rest180_0_whole)).markup,
+    /data-rest="bar"/,
+  );
+  const p = entries.restM1d24;
+  const { measures, markup } = await render({
+    ...p,
+    ticks: 64,
+    bars: 2,
+    fixed: 2,
+  });
+  const first = measures[0].staves.treble.items;
+  assert.equal(first.length, 1);
+  assert.equal(first[0].durationType, "thirtysecond");
+  assert.equal(first[0].durationTicks, 36);
+  assert.equal(first[0].dots, 1);
+  assert.equal(first[0].notes[0].playEndTick, 32);
+  assert.equal(measures[0].lengthTicks, 32);
+  assert.ok(measures[1].staves.treble.items.every((t) => t.kind === "rest"));
+  assert.match(markup, /data-augmentation-dot="1"/);
+  assert.doesNotMatch(markup, /data-tie=/);
+});

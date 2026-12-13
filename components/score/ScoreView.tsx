@@ -32,7 +32,6 @@ import {
   tickInMeasureToX,
   type AccidentalKind,
   type EngravedChord,
-  type EngravedRest,
   type EngravedSymbol,
   type EngravedTrackScore,
   type ScoreOptions,
@@ -44,6 +43,9 @@ import { ScoreLineControls, type EditFormat } from "./ScoreLineControls";
 import { STAFF_EMPTY, staffDrawing, staffLayout } from "@/lib/score/staff-layout";
 import { beamLine } from "@/lib/score/beams";
 import { augmentationDot, ledgerColumns, ledgerWidth, unbeamedStem } from "@/lib/score/stems";
+import { tieSide } from "@/lib/score/spans";
+import { NoteTie } from "./NoteTie";
+import { RestSign } from "./RestSign";
 import { ClefSign } from "./ClefSign";
 import { MeterSign } from "./MeterSign";
 import { PRINT_METRICS, printedAccidental, printedKeyStrokes, type PrintSurface } from "@/lib/score/print-spacing";
@@ -366,62 +368,6 @@ function AccidentalGlyph({
           <path d="M -7 -7 Q -9.5 0, -7 7" />
           <path d="M 7 -7 Q 9.5 0, 7 7" />
         </g>
-      )}
-    </g>
-  );
-}
-
-function RestGlyph({
-  rest,
-  x,
-  bottomLineY,
-  color,
-}: {
-  rest: EngravedRest;
-  x: number;
-  bottomLineY: number;
-  color: string;
-}) {
-  const vShift = -(rest.staffPosOffset ?? 0) * STEP_PX;
-  const line4Y = bottomLineY - 3 * LINE_GAP + vShift; // 4th line from bottom
-  const line3Y = bottomLineY - 2 * LINE_GAP + vShift; // middle line
-
-  return (
-    <g>
-      {rest.durationType === "whole" || rest.wholeBar ? (
-        <rect x={x - 5.5} y={line4Y} width="11" height="4.5" fill={color} />
-      ) : rest.durationType === "half" ? (
-        <rect
-          x={x - 5.5}
-          y={line3Y - 4.5}
-          width="11"
-          height="4.5"
-          fill={color}
-        />
-      ) : rest.durationType === "quarter" ? (
-        <path
-          d={`M ${x - 2} ${line4Y - 2} L ${x + 3.5} ${line4Y + 5} L ${x - 2.5} ${line3Y + 3} L ${x + 3} ${line3Y + 10} C ${x - 1} ${line3Y + 9}, ${x - 3} ${line3Y + 13}, ${x + 1} ${line3Y + 16}`}
-          fill="none"
-          stroke={color}
-          strokeWidth="2.1"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-      ) : (
-        <g>
-          {Array.from({length: beamLevelForDuration(rest.durationType)}, (_, level) => (
-            <g key={level} transform={`translate(${level * -1.7} ${level * 6})`}>
-              <circle cx={x - 2.2} cy={line3Y - 4} r="2.2" fill={color} />
-              <path
-                d={`M ${x - 2} ${line3Y - 3} Q ${x + 1} ${line3Y - 1}, ${x + 3} ${line3Y - 6} l -3.3 12`}
-                fill="none" stroke={color} strokeWidth="1.5"
-              />
-            </g>
-          ))}
-        </g>
-      )}
-      {Array.from({length:rest.dots ?? Number(rest.dotted)},(_,i) =>
-        <circle key={i} cx={x + 9 + i * 6} cy={line3Y - 3} r="1.7" fill={color} />
       )}
     </g>
   );
@@ -1104,11 +1050,14 @@ export function ScoreView({
                                   }}
                                   style={item.sourceEvent != null ? {cursor:"pointer"} : undefined}
                                 >
-                                  <RestGlyph
+                                  <RestSign
                                     rest={item}
-                                    x={mx + item.x}
-                                    bottomLineY={sBottomY}
-                                    color={item.sourceEvent != null ? pal.ink : pal.muted}
+                                    x={mx + (printStep
+                                      ? Math.floor((item.wholeBar ? (measure.contentStartX + measure.width) / 2 : item.x) / dot + 1e-5) * dot
+                                      : item.x)}
+                                    top={sTopY}
+                                    step={printStep}
+                                    color={item.sourceEvent != null || output ? pal.ink : pal.muted}
                                   />
                                 </g>
                               );
@@ -1163,12 +1112,22 @@ export function ScoreView({
                               }
                             }
 
-                            // Find next chord x for intra-measure ties
-                            const nextItem = staffData.items[itemIdx + 1];
-                            const nextTieX =
-                              nextItem && nextItem.kind === "chord"
-                                ? mx + nextItem.x - 5
-                                : isSystemEnd ? mEndX - 2 : mEndX + 10;
+                            // A tie can continue through a rule to the next
+                            // measure. Follow just this voice across the bar.
+                            const bar = score.measures[mIdx+1];
+                            const next = staffData.items[itemIdx+1];
+                            const within = next?.kind==="chord" && next.voiceIndex===chord.voiceIndex ? next : undefined;
+                            const across = !within && chord.notes.some(h=>h.tiedToNext)
+                              ? bar?.staves[staffId]?.items.find((it):it is EngravedChord=>
+                                it.kind==="chord" && it.tickInMeasure===0 && it.voiceIndex===chord.voiceIndex && it.notes.some(h=>h.tiedFromPrev))
+                              : undefined;
+                            const target = within ?? across;
+                            const dotColumn = cx + (chord.hasSeconds ? 2*stemOffset : 0);
+                            const startTie = dotColumn + stemOffset;
+                            const incomingX = metrics && system ? mx + system.leadingDots * dot + stemOffset*2 : mx + 2;
+                            const endTie = target
+                              ? (within ? mx : mEndX) + target.x - stemOffset
+                              : mEndX + (isSystemEnd && metrics ? stemOffset*2 : -1);
 
                             return (
                               <g
@@ -1246,7 +1205,7 @@ export function ScoreView({
                                   const isSel = selectedNoteId === head.id;
                                   const sc = head.miniature ? 0.72 : 1;
                                   const headColor = "currentColor";
-                                  const tieSide = head.tieDir === 1 ? -1 : head.tieDir === 2 ? 1 : chord.stemDir;
+                                  const side = tieSide(hi, chord.notes.length, chord.stemDir, head.tieDir);
                                   const shape = (
                                     <>
                                       {/* Accidental (supports double-sharp, double-flat & courtesy parens) */}
@@ -1274,7 +1233,7 @@ export function ScoreView({
                                       {/* Augmentation dot */}
                                       {Array.from({length:chord.dots ?? Number(chord.dotted)},(_,i) =>
                                         <circle key={i} data-augmentation-dot={i+1}
-                                          cx={hx + (augmentation ? (augmentation.x + i * augmentation.pitch) * dot : 8.5 + i * 6)}
+                                          cx={dotColumn + (head.xOffsetPx ?? 0) + (augmentation ? (augmentation.x + i * augmentation.pitch) * dot : 8.5 + i * 6)}
                                           cy={hy + (augmentation?.y ?? 0) * dot -
                                             (head.staffPos % 2 === 0 ? STEP_PX : 0)}
                                           r={augmentation ? augmentation.radius * dot : 1.7}
@@ -1348,19 +1307,12 @@ export function ScoreView({
                                       }}
                                     >
                                       {shape}
-                                      {head.tiedFromPrev && chord.tickInMeasure === 0 && (
-                                        <path d={`M ${mIdx===0 ? mx+measure.contentStartX-15:mx+8} ${hy+tieSide*4} Q ${hx-10} ${hy+tieSide*8}, ${hx-5} ${hy+tieSide*4}`}
-                                          fill="none" stroke={pal.ink} strokeWidth="1.4" />
-                                      )}
-                                      {/* Curved Bezier Tie to next chord / barline */}
-                                      {head.tiedToNext && (
-                                        <path
-                                          d={`M ${hx + 5} ${hy + tieSide * 4} Q ${(hx + 5 + nextTieX) / 2} ${hy + tieSide * 11}, ${nextTieX} ${hy + tieSide * 4}`}
-                                          fill="none"
-                                          stroke={pal.ink}
-                                          strokeWidth="1.4"
-                                        />
-                                      )}
+                                      {head.tiedFromPrev && chord.tickInMeasure === 0 && !mIdx &&
+                                        <NoteTie x1={incomingX} x2={cx-stemOffset} y={hy}
+                                          side={side} color={pal.ink} step={printStep} lowResolution={dpi===72}/>}
+                                      {head.tiedToNext &&
+                                        <NoteTie x1={startTie} x2={endTie} y={hy}
+                                          side={side} color={pal.ink} step={printStep} lowResolution={dpi===72}/>}
                                     </g>
                                   );
                                 })}

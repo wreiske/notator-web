@@ -22,7 +22,7 @@ import {
   CLEFS, changeWidth, mapNotatorNotehead, staffAt, staffChanges,
   type StaffChange, type NoteheadStyle,
 } from "./notation";
-import { notateRhythm, rhythmAtoms, type TupletSpan } from "./rhythm";
+import { notateRhythm, rhythmAtoms, scorePulse, type TupletSpan } from "./rhythm";
 import type {
   DrumMapData,
   GlobalScoreParams,
@@ -807,6 +807,7 @@ export function engraveTrack(
   }
 
   const slicesByMeasure: MeasureNoteSlice[][] = spans.map(() => []);
+  const displayStep = Math.min(...displayGrids);
   // Quantized attacks are sorted. Only revisit bars crossed by a sustain.
   let firstMeasure = 0;
   for (const note of quantized) {
@@ -838,7 +839,14 @@ export function engraveTrack(
       if (note.start >= barEnd) continue;
 
       const segStart = Math.max(note.start, sp.startTick);
-      const segEnd = Math.min(note.end, barEnd);
+      // A release on an off-grid barline can round a partial cell up.
+      // Keep that written value in this bar, with no phantom continuation
+      // in the next bar. The sounding release and range remain unchanged.
+      const roundedRelease = note.end > barEnd && note.playEnd <= barEnd &&
+        note.end - barEnd <= displayStep / 2 &&
+        barEnd - sp.originTick === 768 * sp.numerator / sp.denominator &&
+        (barEnd - sp.originTick) % displayStep !== 0;
+      const segEnd = roundedRelease ? note.end : Math.min(note.end, barEnd);
       if (segEnd <= segStart) continue;
 
       slicesByMeasure[m].push({
@@ -859,11 +867,12 @@ export function engraveTrack(
         playEnd: note.end > barEnd ? Math.min(barEnd, note.playEnd) : note.playEnd,
         isLoopRepeat: note.isLoopRepeat,
         tiedFromPrev: note.start < sp.startTick,
-        tiedToNext: note.end > barEnd,
+        tiedToNext: note.end > barEnd && !roundedRelease,
         staff,
         voiceIndex,
         attrs: note.attrs,
       });
+      if (roundedRelease) break;
     }
   }
 
@@ -976,7 +985,11 @@ export function engraveTrack(
           const addRests = (from: number, to: number, manual?: MeasureNoteSlice) => {
             if (!manual && !voiceShowRests) return;
             let tick = from;
-            for (const atom of rhythmAtoms(sp.startTick+from, sp.startTick+to, groups, true, sp)) {
+            const before = items.length > voiceStartItemIdx ? items.at(-1) : undefined;
+            const previousColumn = before && !before.group && before.tickInMeasure + before.durationTicks === from
+              ? before.durationTicks / (2 ** ((before.dots ?? 0) + 1) - 1)
+              : 0;
+            for (const atom of rhythmAtoms(sp.startTick+from, sp.startTick+to, groups, true, sp, previousColumn)) {
               items.push({
                 kind: "rest", tickInMeasure: tick, absTick: sp.startTick+tick,
                 durationTicks: atom.ticks, durationType: atom.type, dotted: atom.dotted, dots: atom.dots,
@@ -1006,7 +1019,7 @@ export function engraveTrack(
             const chordSlices = slices.filter(s=>!s.userRest);
             if (!chordSlices.length) continue;
             const rawEnd = Math.max(...chordSlices.map((s) => s.endInBar));
-            const end = staffStyle?.noOverlap === false && !staffStyle.interpretation
+            const end = oi + 1 === onsets.length || (staffStyle?.noOverlap === false && !staffStyle.interpretation)
               ? rawEnd : Math.min(rawEnd, nextOnset);
             // The last explicit mark in a stack controls its stem. Auto
             // heads in a chord leave earlier explicit choices intact.
@@ -1189,8 +1202,7 @@ export function engraveTrack(
           if (curTick < sp.lengthTicks) addRests(curTick,sp.lengthTicks);
 
           // Compute beat-aware slanted beam groups per voice
-          const isCompound = sp.denominator === 8 && sp.numerator % 3 === 0;
-          const beamSpanTicks = isCompound ? 288 : 192;
+          const beamSpanTicks = scorePulse(sp);
           const forcedDir: 1 | -1 | undefined =
             voiceCfg.stemDir === "up"
               ? 1

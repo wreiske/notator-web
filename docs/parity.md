@@ -95,6 +95,8 @@ The [beam comparison](../tools/oracle/321.md#beams-seconds-and-dots) covers 554 
 
 The [clef and meter comparison](../tools/oracle/321.md#clefs-and-time-signatures) uses 408 additional pages. The score draws all eight clefs, numeric signatures, common time and cut time with scalable outlines. Parts of different sizes share one opening meter column. The check measures the shapes independently of the staff lines. It also reports differences on the rest of each page.
 
+The [rest and tie tests](../tools/oracle/321.md#rests-compound-pulses-and-ties) checked 812 more pages. They cover manual rests, dotted rhythms, compound meters, chord ties and notes crossing a system break. On 740 pages all ink fell within eight printer dots of ink on the other sheet. On the other 72 the original also drew a bracket below the last staff when the straight display grid ended on an incomplete triplet boundary. The web score omits that extra mark.
+
 The [slur and line comparison](re/score-image.md#slurs-and-lines) covers 183 marked sheets at three printer resolutions. Isolated marks on 125 sheets matched dot for dot. One short continuation caused wraparound on the original system. The web version keeps it within the width of the phrase.
 
 The [partbox comparison](../tools/oracle/321.md#independent-music-signs) uses 130 sheets for dynamics, accents, directions and ornaments. All 463 visible signs were within two printer dots of their measured bounds. The symbol picker shows the same vector signs as the score. It also keeps named controls for keyboard entry.

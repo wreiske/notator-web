@@ -66,6 +66,57 @@ function slur(
   });
 }
 
+/** F:24FF8..25158. Note ties start one half-space from the head.
+ * The 72 dpi driver steps both ends towards the middle (F:29E62).
+ * The others draw a pair of one-dot slurs, independent of slur weight. */
+export function tieStrokes(
+  width: number,
+  step: number,
+  side: 1 | -1,
+  lowResolution: boolean,
+): Dot[][] {
+  if (width <= 0) return [];
+  const y = (side * step) / 2;
+  if (lowResolution) {
+    const points: Dot[] = [];
+    const end = Math.min(640, width);
+    let left = 0,
+      stride = 1,
+      remaining = end;
+    for (let i = 1; i <= remaining; i++) {
+      left += stride;
+      points.push([left, y + i * side]);
+      remaining -= i * 2;
+      stride = i;
+    }
+    return [
+      [
+        ...points,
+        ...points
+          .slice()
+          .reverse()
+          .map(([x, py]): Dot => [end - x, py]),
+      ],
+    ];
+  }
+  const through = side * Math.min(step * 2, step + Math.trunc(width / 10));
+  return [0, 1].flatMap((pass) =>
+    slur(0, y + pass, width, y + pass, through + pass, 1, 0),
+  );
+}
+
+/** Keep outer voices on opposite sides. In an odd stack the center
+ * tie goes away from the stem, unless the file supplies a direction. */
+export function tieSide(
+  index: number,
+  count: number,
+  stem: 1 | -1,
+  override?: number,
+): 1 | -1 {
+  if (override) return override & 1 ? -1 : 1;
+  return (index + 1) * 2 <= count + (stem === 1 ? 1 : 0) ? 1 : -1;
+}
+
 export function spanStrokes(s: Mark, g: SpanGrid) {
   const kind = (s.parameters?.[5] ?? 0) & 127,
     curve = s.subtype === 64;
@@ -181,7 +232,7 @@ type Bounds = { left: number; right: number; top: number; bottom: number };
 /** Draw only the visible part of a long line. This matters when a symbol
  * starts one tick before a page break and continues for many measures. */
 export function spanInk(
-  { paths, solid }: Strokes,
+  { paths, solid }: Pick<Strokes, "paths" | "solid">,
   clip: Bounds,
   tiles?: { strip: number; advance: number; origin: number },
 ) {

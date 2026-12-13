@@ -181,6 +181,16 @@ function pulseAt(tick: number, grid: number) {
   return a % 3 ? grid : a;
 }
 
+/** F:20312..2035E. A multiple of three in eighths or sixteenths
+ * uses a dotted pulse. Other denominators keep the 192-tick pulse. */
+export function scorePulse(meter?: { numerator: number; denominator: number }) {
+  if (meter && meter.numerator % 3 === 0) {
+    if (meter.denominator === 8) return 288;
+    if (meter.denominator === 16) return 144;
+  }
+  return 192;
+}
+
 /** Quantize for engraving only. The audio/highlight clock and source event
  * identity always refer to the pre-display performance. */
 export function notateRhythm(
@@ -285,8 +295,7 @@ export function notateRhythm(
       while (signature >= 0 && signatures[signature].tick > n.start)
         signature--;
       const meter = signatures[signature];
-      const beat =
-        meter?.denominator === 8 && meter.numerator % 3 === 0 ? 288 : 192;
+      const beat = scorePulse(meter);
       const origin = meter?.tick ?? 0;
       const boundaryTick =
         n.group?.end ??
@@ -341,9 +350,11 @@ export function rhythmAtoms(
     numerator: number;
     denominator: number;
   },
+  previousColumn = 0,
 ): RhythmAtom[] {
   const result: RhythmAtom[] = [];
   let cursor = start;
+  let previous = previousColumn;
   let index = spanIndex(spans, start);
   while (cursor < end) {
     const g = spans[index];
@@ -381,44 +392,71 @@ export function rhythmAtoms(
         cursor = next;
       }
       index++;
+      previous = 0;
       continue;
     }
     const stop = Math.min(end, g?.start ?? Infinity);
-    let left = stop - cursor;
-    // A sustained attack between beats first finishes that beat. The
-    // remaining duration can then use the longer note values. In simple
-    // time 3.21 writes separate rests for the powers of two.
-    const compound = bar?.denominator === 8 && bar.numerator % 3 === 0;
-    const beat = compound ? 288 : 192;
+    const left = stop - cursor;
+    const beat = scorePulse(bar);
     const origin = bar?.originTick ?? bar?.startTick ?? 0;
-    const offset = (((cursor - origin) % beat) + beat) % beat;
-    if (rest && (offset || compound)) {
-      const strong = [192, 96, 48, 24, 12].find((x) => offset % x === 0) ?? 12;
-      left = Math.min(left, strong, beat - offset);
-    } else if (bar) {
-      if (offset) left = Math.min(left, beat - offset);
-      else if (!compound && (cursor - origin) % (2 * beat) && left < 2 * beat)
-        left = Math.min(left, beat); // preserve a stronger midpoint
+    const elapsed = cursor - origin;
+    const offset = ((elapsed % beat) + beat) % beat;
+    const compound = beat !== 192;
+    let limit = left;
+    // F:20D60..20ED4. Choose the columns first. The next column can
+    // become a dot or the start of another tied head.
+    if (
+      compound &&
+      left > beat - offset &&
+      previous > beat &&
+      left >= previous / 2
+    ) {
+      // This applies even if the previous column ended a note and
+      // this one starts its following rest (F:20D74..20DA6).
+      limit = previous / 2;
+    } else if (rest) {
+      // Rests align to the largest available division. At beat two of
+      // 4/4 the available 576 ticks take a quarter then a half rest.
+      const alignment = compound ? offset : elapsed;
+      const strong =
+        [768, 384, 192, 96, 48, 24, 12].find((x) => alignment % x === 0) ?? 12;
+      limit = Math.min(limit, strong, compound ? beat - offset : Infinity);
+    } else if (compound && left > beat - offset) {
+      if (offset) limit = beat - offset;
+      else limit = Math.floor(left / beat) * ((beat * 2) / 3);
+    } else if (bar && offset) {
+      limit = Math.min(limit, 192, beat - offset);
     }
-    const exponent = Math.min(6, Math.max(0, Math.ceil(Math.log2(768 / left))));
-    const whole = 768 >> exponent;
-    let ticks = Math.min(whole, left);
-    let dots = 0;
-    if (!rest) {
-      // Each successive dot halves the preceding addition. The original
-      // displays up to five dots on a half note at 1/64 resolution.
-      for (let add = whole / 2; add >= 12 && ticks + add <= left; add /= 2) {
-        ticks += add;
-        dots++;
-      }
+    const exponent = Math.min(
+      6,
+      Math.max(0, Math.ceil(Math.log2(768 / limit))),
+    );
+    const ticks = Math.min(768 >> exponent, limit);
+    // F:209DE..20A78. At a pulse the previous value must span at
+    // least one pulse. Keep the midpoint of a bar clear of short dots.
+    const length = bar ? (768 * bar.numerator) / bar.denominator : 0;
+    const last = result.at(-1);
+    if (
+      last &&
+      !rest &&
+      ticks * 2 === previous &&
+      (!bar ||
+        ((offset || previous >= beat) &&
+          (elapsed * 2 !== length || ticks * 4 >= length)))
+    ) {
+      last.ticks += ticks;
+      last.dots = (last.dots ?? 0) + 1;
+      last.dotted = true;
+    } else {
+      result.push({
+        ticks,
+        type: NAMES[exponent],
+        dotted: false,
+        dots: 0,
+        triplet: false,
+      });
     }
-    result.push({
-      ticks,
-      type: NAMES[exponent],
-      dotted: dots > 0,
-      dots,
-      triplet: false,
-    });
+    previous = ticks;
     cursor += ticks;
   }
   return result;

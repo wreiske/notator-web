@@ -179,6 +179,7 @@ export function printBar(
   const advance = parts?.at(-1)?.unit ?? unit;
   const columns = new Map<number, Column>();
   const length = scores[0].measures[index].lengthTicks;
+  let writtenEnd = length;
   const column = (tick: number) => {
     let c = columns.get(tick);
     if (!c) {
@@ -249,6 +250,9 @@ export function printBar(
         if (tick < 0 || tick >= length) continue;
         const c = column(tick);
         if (item.kind === "chord") {
+          // A rounded final release can finish a few display ticks
+          // beyond an off-grid barline. Use its full column width.
+          writtenEnd = Math.max(writtenEnd, tick + item.durationTicks);
           if (item.hasSeconds) {
             c.right = Math.max(c.right, 2 * (parts?.[i] ?? metrics).unit);
           }
@@ -291,7 +295,7 @@ export function printBar(
     // length-dependent advance may already leave enough space.
     x += c.space + (i === 0 ? Math.max(c.accidental, c.left - unit) : 0);
     anchors.push({ tick, x: x + unit / 2 });
-    const interval = (ticks[i + 1] ?? length) - tick;
+    const interval = (ticks[i + 1] ?? writtenEnd) - tick;
     const minimum = minimumDistance(interval, distance, unit);
     if (scores[0].measures[index].clippedEnd && i === ticks.length - 1) {
       // An explicit cut inside a measure has no following bar column.
@@ -301,20 +305,20 @@ export function printBar(
     } else {
       const next = columns.get(ticks[i + 1]);
       const before = Math.max(
-        (next?.extension && !next.attack ? 0 : unit) +
+        (next?.extension && !next.attack ? Math.floor(unit / 2) : unit) +
           (next?.signs ?? 0) + (next?.accidental ?? 0),
         next?.left ?? 0,
       );
-      // The extra column in a dotted note has no head. A short
-      // continuation can use its natural spacing without reserving
-      // another full head, unless another part attacks here.
+      // The dot has half a head on the left and no right bearing,
+      // unless another part attacks in the same column.
       const after = Math.max(c.extension && !c.attack ? 0 : advance, c.right);
       x +=
         // Minimum spacing follows the largest staff, but the advance
         // uses the last staff size even if its note is held or absent.
         Math.max(
           advance + minimum,
-          after + (ticks.length === 1 ? Math.ceil(unit / 2) : before),
+          // A single short note still needs room for the flag.
+          after + (ticks.length === 1 && !c.attack ? Math.ceil(unit / 2) : before),
         );
     }
   }

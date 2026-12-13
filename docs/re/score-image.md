@@ -73,6 +73,12 @@ The FTN score routines at 10510, 22F4C–23090, 23096–230EE and 288C4–28938 
 
 In the 1/64 straight grid probes, consecutive binary duration components print as augmentation dots. A half note held for 756 ticks can show five dots. Moving that same end relative to the next attack can change the result under REST or Interpretation. Drawing several tied heads retains one source note and one performed duration. See the [duration comparison](../../tools/oracle/321.md#duration-and-rest-comparison) for the measured scope.
 
+F:20312–2035E uses a 192-tick pulse, except for multiples of three eighths (288) and multiples of three sixteenths (144). This affects automatic beams, rests and Interpretation. F:20D60–20ED4 chooses individual columns. In compound time the first sustained value at a pulse starts with the binary portion of the completed pulses. A column longer than a pulse can take a half-length continuation, including a following rest. Shorter rests align to their own division. After the first quarter of 4/4, the gap to the barline takes a quarter rest followed by a half rest.
+
+F:209DE–20A78 combines a column half as long as its predecessor as a dot, with checks at pulse boundaries and at the center of a bar. In 18/8 a note from the beginning through seven eighths takes a dotted half tied to an eighth. Holding for fourteen eighths gives a double-dotted whole. When a written release rounds a few ticks beyond an off-grid barline, keep the final written value together and retain the performed release for highlighting.
+
+F:24FF8–25158 uses the tie side, the two stem columns and the printer resolution. An unsplit tie crosses the closing rule. At a system break the outgoing and incoming ends are separate. The high-resolution paths use two slur strokes. The 72 dpi output advances in increasing horizontal steps from both ends. The [page measurements](../../tools/oracle/321.md#rests-compound-pulses-and-ties) include single notes and stacks across all twelve driver and size combinations.
+
 ## Editing a part and the full score
 
 The score editor opens in **Written**. It reads the stored notes and signs at their native ticks, including material beyond a track loop. It retains staff transpose. Track transpose, arrange transpose, note filters, delay and loop repetition belong to **Playback**. The lower player score continues to show the performance. A note added in Written keeps the entered pitch and tick, while in Playback a click on a repetition edits the source.
