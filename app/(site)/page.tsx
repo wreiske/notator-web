@@ -16,6 +16,15 @@ import artwork from "@/lib/site/artwork.json";
 
 export const metadata = meta("/");
 
+// Match .nt-machine in site.css. The 52% desktop column sits inside
+// the two page gutters. On phones the illustration uses the whole row.
+const machineSizes = [
+  "(max-width: 510px) 88vw",
+  "(max-width: 760px) min(86.24vw, 465px)",
+  "(max-width: 1160px) 47.32vw",
+  "min(45.032vw, 644.8px)",
+].join(", ");
+
 export default function HomePage() {
   return (
     <>
@@ -51,16 +60,12 @@ export default function HomePage() {
             </p>
           </div>
           <picture className="nt-machine">
-            <source
-              type="image/avif"
-              srcSet={artwork.atari}
-              sizes="(max-width: 760px) min(90vw, 465px), (max-width: 1370px) 48vw, 650px"
-            />
+            <source type="image/avif" srcSet={artwork.atari} sizes={machineSizes} />
             {/* Hand-encoded responsive variants for a static export with no image service. */}
             <img
               src="/studio/atari-960.webp"
               srcSet="/studio/atari-640.webp 640w, /studio/atari-960.webp 960w, /studio/atari-1440.webp 1440w"
-              sizes="(max-width: 760px) min(90vw, 465px), (max-width: 1370px) 48vw, 650px"
+              sizes={machineSizes}
               width={1448}
               height={1086}
               fetchPriority="high"

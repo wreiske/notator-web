@@ -182,7 +182,11 @@ async function page(route) {
           check(d.getElementById(q.id)?.textContent.includes(q.answer), "FAQ answer missing");
       }
     }
-    for (const picture of all(".nt-intro-main picture.nt-spot")) {
+    for (const picture of all("picture.nt-machine, picture.nt-spot")) {
+      const img = picture.querySelector("img");
+      const avif = picture.querySelector('source[type="image/avif"]');
+      check(img?.sizes && img.sizes === avif?.sizes, "artwork sizes disagree");
+      if (!picture.matches(".nt-intro-main picture.nt-spot")) continue;
       const mobile = picture.firstElementChild;
       check(
         mobile?.matches('source[media="(max-width: 580px)"]') &&
@@ -195,7 +199,7 @@ async function page(route) {
       );
     }
     for (const source of all("source[srcset],img[srcset]")) {
-      if (source.matches('.nt-intro-main picture.nt-spot > source:first-child')) continue;
+      if (source.matches(".nt-intro-main picture.nt-spot > source:first-child")) continue;
       const alternatives = source.getAttribute("srcset").split(",");
       const image = source.matches("img") ? source : source.closest("picture")?.querySelector("img");
       for (const variant of alternatives) {
