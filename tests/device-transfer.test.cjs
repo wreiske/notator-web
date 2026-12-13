@@ -382,3 +382,44 @@ test("the player reads mixer and track data from the latest document after repla
   assert.equal(source.mixerBytes({},true,15),null);
   assert.deepEqual(source.rowTracks(0),[]);
 });
+
+function longPacket(size, waits) {
+  return {
+    kind: "packet",
+    bytes: [0xf0, 0x7d, ...new Array(size - 3).fill(1), 0xf7],
+    waits,
+  };
+}
+
+test("a raw byte wait includes the transmission time of earlier packets and fragments", (t) => {
+  const { transfer, sent, errors, advance } = output(t, true);
+  // The first packet occupies 5,232 ms. The next 2,400 bytes before
+  // the wait take another 768 ms. Leave 610 ms to receive each byte.
+  transfer.enqueue([longPacket(16350),longPacket(2404,[[2400,2]]),packet(1)]);
+  assert.deepEqual(sent.map(x=>x.bytes.length),[16350,2400]);
+  advance(6609);
+  assert.deepEqual(errors, []);
+  assert.equal(transfer.receive([0xf8,1]), true);
+  advance(609);
+  assert.equal(transfer.receive([2]), true);
+  assert.deepEqual(sent.map(x=>x.bytes.length),[16350,2400,4,4]);
+  assert.equal(transfer.waiting, false);
+  assert.deepEqual(errors, []);
+});
+
+test("raw EOX waits start their timeout after transmission and reset on cancel", (t) => {
+  const { transfer, sent, errors, advance } = output(t, true);
+  const wait = { kind:"waitEox",timeoutUnits:10 };
+  transfer.enqueue([longPacket(16350),wait,packet(1)]);
+  advance(5301);
+  assert.equal(transfer.waiting,true);
+  advance(2);
+  assert.equal(errors.length,1);
+  assert.equal(sent.length,1);
+  transfer.cancel();
+  transfer.enqueue([longPacket(16350),wait]);
+  transfer.cancel();
+  transfer.enqueue([wait]);
+  advance(71);
+  assert.equal(errors.length,2);
+});

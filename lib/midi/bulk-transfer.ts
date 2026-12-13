@@ -77,6 +77,8 @@ interface Wait {
 
 // N:14492 and N:148c4 use count-down loops on an 8 MHz 68000. Approximate
 // them with monotonic timers. The byte timeout restarts on every input byte.
+// At the ST MIDI port a byte takes ten bit times including framing.
+export const MIDI_BYTE_MS = (10 * 1000) / 31_250;
 const BYTE_TIMEOUT_MS = 610;
 const EOX_UNIT_MS = 7;
 const MAX_QUEUE = 4096;
@@ -89,6 +91,7 @@ export class BulkTransfer {
   private ignore: { from: number; remaining: number; slot?: number } | null =
     null;
   private failed = false;
+  private transmittingUntil = 0;
   private finished?: () => void;
 
   constructor(private readonly sink: Sink) {}
@@ -105,6 +108,7 @@ export class BulkTransfer {
     this.wait = this.ignore = null;
     this.finished = undefined;
     this.queue.length = 0;
+    this.transmittingUntil = 0;
     this.failed = false;
   }
 
@@ -185,6 +189,13 @@ export class BulkTransfer {
             return this.abort(
               "The MIDI output is unavailable. Check the selected port and SysEx permission.",
             );
+          // Raw serial accepts a buffer before the adapter has clocked it
+          // out. A packet (including a fragment) can take several seconds.
+          if (this.sink.raw) {
+            this.transmittingUntil =
+              Math.max(from, this.transmittingUntil) +
+              command.bytes.length * MIDI_BYTE_MS;
+          }
         } catch {
           return this.abort(
             "Could not send the SysEx packet. Check the device connection.",
@@ -201,7 +212,10 @@ export class BulkTransfer {
         const timeout = eox
           ? command.timeoutUnits * EOX_UNIT_MS
           : BYTE_TIMEOUT_MS;
-        this.wait = { from, until: from + timeout, slot, eox, remaining };
+        // Still accept early replies on a duplex adapter. Allow the full
+        // response interval after the last queued byte leaves the wire.
+        const until = Math.max(from, this.transmittingUntil) + timeout;
+        this.wait = { from, until, slot, eox, remaining };
         this.armTimeout(this.wait);
         this.sink.progress?.(
           eox
@@ -254,6 +268,7 @@ export class BulkTransfer {
       }
       if (w.eox ? byte !== 0xf7 : port !== 0) continue;
       consumed = true;
+      this.transmittingUntil = 0;
       if (--w.remaining > 0) {
         w.until = timestamp + BYTE_TIMEOUT_MS;
         this.armTimeout(w);
