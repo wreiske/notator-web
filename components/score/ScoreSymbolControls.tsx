@@ -2,6 +2,8 @@
 
 import { useEffect, useState } from "react";
 import { nextSpelling, spellingChoices, spellingKey } from "@/lib/score/pitch";
+import { musicGlyph } from "./MusicGlyph";
+import { markRect } from "@/lib/score/mark-layout";
 import { GuitarFields } from "./GuitarFields";
 import { emptyGrid } from "@/lib/score/guitar";
 import { NativeDialog } from "@/components/ui/NativeDialog";
@@ -83,6 +85,7 @@ export function defaultMark(subtype: number): NewScoreSymbol {
   const defaults: Record<number, number> = {
     56: 4,
     62: 5,
+    63: 1,
     64: 67,
     65: 4,
     66: 5,
@@ -110,7 +113,7 @@ export function defaultMark(subtype: number): NewScoreSymbol {
     s.fingering = [...emptyGrid];
     s.yOffset = -13;
   }
-  if ([63, 66, 67, 74].includes(subtype)) s.yOffset = -9;
+  if ([63, 66, 67, 74].includes(subtype)) s.yOffset = -3;
   if (subtype === 73) s.xOffset = -2;
   return s;
 }
@@ -177,14 +180,102 @@ function Choice({
       >
         {!options[value] && <option value={value}>Stored {value}</option>}
         {options.map((name, i) =>
-          name ? (
+          name && !(i === 0 && name === options[1] && value !== 0) ? (
             <option key={i} value={i}>
-              {name}
+              {i === 0 && name === options[1] ? name + " (0)" : name}
             </option>
           ) : null,
         )}
       </select>
     </label>
+  );
+}
+
+/** A single tab stop for the visual partbox. The labelled select also
+ * exposes the saved value when it aliases another sign or has no glyph. */
+function MarkButtons({
+  mark,
+  update,
+}: {
+  mark: NewScoreSymbol;
+  update: (patch: Partial<NewScoreSymbol>) => void;
+}) {
+  const { subtype, value } = mark;
+  if (![62, 63, 66, 67].includes(subtype)) return null;
+  const variants = MARKINGS[subtype];
+  const choices = variants.flatMap((name, i) => {
+    if (!i || !name) return [];
+    const drawing = musicGlyph(subtype, i);
+    const size = markRect({ subtype, value: i });
+    return drawing && size ? [{ i, name, drawing, size }] : [];
+  });
+  const selected = choices.find(
+    (c) => c.i === value || (!value && variants[0] === c.name),
+  )?.i;
+  return (
+    <div
+      role="group"
+      aria-label={kinds[subtype] + " symbols"}
+      className="col-span-full grid grid-cols-[repeat(auto-fill,minmax(2.25rem,1fr))] gap-1"
+      onKeyDown={(e) => {
+        const buttons = Array.from(e.currentTarget.querySelectorAll("button"));
+        const i = buttons.indexOf(e.target as HTMLButtonElement);
+        if (i < 0) return;
+        const columns = buttons.filter(
+          (b) => b.offsetTop === buttons[0].offsetTop,
+        ).length;
+        const key: Record<string, number> = {
+          ArrowLeft: i - 1,
+          ArrowRight: i + 1,
+          ArrowUp: i - columns,
+          ArrowDown: i + columns,
+          Home: 0,
+          End: buttons.length - 1,
+        };
+        if (!(e.key in key)) return;
+        e.stopPropagation();
+        e.preventDefault();
+        const next =
+          buttons[Math.max(0, Math.min(buttons.length - 1, key[e.key]))];
+        next.focus();
+        next.click();
+      }}
+    >
+      {choices.map(({ i, name, drawing, size }) => {
+        const pressed = selected === i;
+        const ratio = Math.min(28 / size.width, 23 / size.height, 1.5);
+        return (
+          <button
+            type="button"
+            key={i}
+            title={name}
+            aria-label={name}
+            aria-pressed={pressed}
+            tabIndex={i === (selected ?? choices[0].i) ? 0 : -1}
+            onClick={() => {
+              if (!pressed) update({ value: i });
+            }}
+            className={
+              "flex h-9 items-center justify-center rounded border transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-notator-accent " +
+              (pressed
+                ? "bg-notator-accent/15 border-notator-accent text-notator-accent"
+                : "bg-notator-bg border-notator-border text-notator-text hover:border-notator-accent")
+            }
+          >
+            <svg
+              aria-hidden="true"
+              width={Math.max(3, size.width * ratio)}
+              height={Math.max(2, size.height * ratio)}
+              viewBox={drawing.viewBox}
+              preserveAspectRatio="none"
+              fill="currentColor"
+            >
+              {drawing.body}
+            </svg>
+          </button>
+        );
+      })}
+    </div>
   );
 }
 
@@ -289,6 +380,7 @@ function MarkFields({
           set={(value) => update({ value })}
         />
       )}
+      <MarkButtons mark={mark} update={update} />
       {span && (
         <NumberBox
           label="Length in ticks"

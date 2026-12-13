@@ -801,7 +801,7 @@ test("the 3.21 score palette writes the observed variants, chord fields and sile
   assert.equal(defaultMark(62).value, 5);
   assert.equal(defaultMark(67).value, 1);
   assert.deepEqual(DYNAMICS, [
-    "pppp",
+    "ppp", // Both 0 and 1 print as ppp on all five sizes.
     "ppp",
     "pp",
     "p",
@@ -1736,4 +1736,20 @@ test("pickup triplets, an odd high-resolution tick and the start of bar one stay
   assert.deepEqual([odd.tick, odd.endFileTick], [-1, 0]);
   assert.equal(d.deleteScoreNote(1, 0, odd.eventIndex, 0, 60), false);
   assert.equal(d.deleteScoreNote(1, 0, odd.eventIndex, -1, 60), true);
+});
+
+test("part replacements print only on their own downbeat, including overlapping counts",async(t)=>{
+  const doc=await newSonDocument();
+  t.after(()=>doc.close());
+  doc.setTrackNotes(1,0,notes(16));
+  for(const [tick,subtype,value] of [[192,68,1],[384,69,2],[768,68,2],[1536,69,1],[2304,68,1]]){
+    assert.ok(doc.placeScoreSymbol(1,0,{tick,subtype,value})>=0);
+  }
+  const before=doc.toBytes().slice();
+  const sc=score(doc,0,4);
+  assert.deepEqual(sc.measures.map(m=>[m.barNumber,m.covered,m.symbols.map(s=>s.tick)]),
+    [[1,false,[]],[2,true,[768]],[4,true,[2304]]]);
+  assert.deepEqual(heads(sc).map(h=>h.sourceTick),[0,192,384,576]);
+  assert.equal(track(doc).symbols.length,5);
+  assert.deepEqual(doc.toBytes(),before);
 });

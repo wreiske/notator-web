@@ -1,3 +1,5 @@
+import { musicGlyph } from "./MusicGlyph";
+import { markRect, type MarkGrid } from "@/lib/score/mark-layout";
 import { useId } from "react";
 import { spanInk, spanStrokes } from "@/lib/score/spans";
 import { printerStrip } from "@/lib/score/img";
@@ -5,125 +7,13 @@ import type { MouseEvent, ReactNode } from "react";
 import type { EngravedSymbol, EngravedTrackScore } from "@/lib/score/engraver";
 import { placeSigns } from "@/lib/score/articulation";
 import { emptyGrid, setFret, stringName, strings } from "@/lib/score/guitar";
-import { chordFields, DYNAMICS, LINES, MARKINGS } from "@/lib/score/symbols";
+import { chordFields, LINES, MARKINGS } from "@/lib/score/symbols";
 
 const step = 4.5;
 const staff = 8 * step;
 const dot = (x: number, y: number, r = 1.7) => (
   <circle cx={x} cy={y} r={r} fill="currentColor" stroke="none" />
 );
-const italic = (text: string, size = 17) => (
-  <text
-    y={5}
-    fill="currentColor"
-    stroke="none"
-    fontSize={size}
-    fontFamily="Georgia, serif"
-    textAnchor="middle"
-    fontStyle="italic"
-    fontWeight={700}
-  >
-    {text}
-  </text>
-);
-
-function accent(v: number) {
-  if (v === 0 || v === 19 || v === 23)
-    return dot(0, 0, v === 23 ? 3 : v === 19 ? 1.2 : 1.9);
-  if (v === 1) return <path d="M-7 -4 L7 0 -7 4" />;
-  if (v === 2 || v === 3 || v === 6)
-    return (
-      <path
-        d="M-4 -5 L0 5 4 -5"
-        transform={v === 3 ? "rotate(180)" : undefined}
-        strokeWidth={v === 6 ? 2 : 1.4}
-      />
-    );
-  if (v === 4 || v === 20)
-    return (
-      <path
-        d="M-2.5 -4 L0 4 2.5 -4Z"
-        fill="currentColor"
-        transform={v === 20 ? "scale(.7)" : undefined}
-      />
-    );
-  if (v === 5 || v === 21 || v === 22)
-    return (
-      <path
-        d={v === 5 ? "M-7 0H7" : "M-5 0H5"}
-        strokeWidth={v === 22 ? 2.4 : 1.5}
-      />
-    );
-  if (v === 7) return <path d="M-4 5V-4H4V5 M-4 -2H4" strokeWidth="1.8" />;
-  if (v === 8) return <circle r={3.4} />;
-  if (v >= 9 && v <= 16) return <path d="M-4 0H4 M0 -4V4" />;
-  if (v === 17 || v === 18)
-    return (
-      <g transform={v === 18 ? "rotate(180)" : undefined}>
-        <path d="M-9 2 C-8 -10 8 -10 9 2" strokeWidth={2} />
-        {dot(0, 0)}
-      </g>
-    );
-  if (v === 24) return <rect x={-4} y={-4} width={8} height={8} />;
-  return null;
-}
-
-function direction(v: number) {
-  if (v === 3 || v === 4) return italic(v === 3 ? "D.S." : "D.C.", 14);
-  if (v === 2 || v === 6)
-    return (
-      <g transform={v === 6 ? "scale(1.5)" : undefined}>
-        <path d="M1 -10C-12 -10 10 8 0 10 M-7 9L7 -9" strokeWidth={2} />
-        {dot(-6, -4, 1.4)}
-        {dot(6, 4, 1.4)}
-      </g>
-    );
-  if (v === 0 || v === 1 || v === 5)
-    return (
-      <g transform={v === 5 ? "scale(1.6)" : undefined}>
-        <ellipse rx={6} ry={9} strokeWidth="1.8" />
-        {v === 1 && <ellipse rx={3.5} ry={8} />}
-        <path d="M0 -13V13M-10 0H10" />
-      </g>
-    );
-  return null;
-}
-
-function ornament(v: number) {
-  if (v === 5) return italic("tr", 18);
-  if (v === 3 || v === 4)
-    return (
-      <path
-        d={"M-11 2L-7 -3L-2 2L2 -3L7 2L11 -3" + (v === 4 ? " M0 -7V7" : "")}
-        strokeWidth="1.9"
-      />
-    );
-  if (v <= 2)
-    return (
-      <g transform={v === 1 ? "scale(-1 1)" : undefined}>
-        <path
-          d="M-6 0 C-4 -7 -16 -3 -9 3 C-2 8 5 -11 10 -2 C13 3 7 5 6 1"
-          strokeWidth={1.9}
-        />
-        {v === 2 && <path d="M0 -8V8" />}
-      </g>
-    );
-  if (v >= 6 && v <= 8)
-    return (
-      <>
-        {Array.from({ length: v - 5 }, (_, i) => (
-          <path
-            key={i}
-            d="M-6 2L6 -2"
-            transform={`translate(0 ${i * 5})`}
-            strokeWidth={3}
-          />
-        ))}
-      </>
-    );
-  return null;
-}
-
 function tempo(value: number, kind: number) {
   return (
     <g>
@@ -269,7 +159,9 @@ export function ScoreSymbol({
   color,
   onClick,
   onFret,
+  printer,
 }: {
+  printer?: MarkGrid;
   onFret?: FretEdit;
   sym: EngravedSymbol;
   x: number;
@@ -278,22 +170,26 @@ export function ScoreSymbol({
   onClick: Click;
 }) {
   const v = s.value;
+  const frame=markRect(s,x,printer);
+  if(frame){
+    const glyph=musicGlyph(s.subtype,v);
+    if(!glyph)return null;
+    const [dx,dy,w,h]=glyph.viewBox.split(" ").map(Number);
+    const description=MARKINGS[s.subtype]?.[v]||s.kind;
+    return <g
+      role="img" aria-label={description} data-mark={s.subtype} data-variant={v}
+      transform={`translate(${frame.x} ${frame.y+y})`}
+      color={color} fill="currentColor" stroke="none" onClick={onClick}>
+      <title>{description}</title>
+      <rect x={Math.min(0,(frame.width-16)/2)} y={Math.min(0,(frame.height-16)/2)}
+        width={Math.max(frame.width,16)} height={Math.max(frame.height,16)} fill="transparent"/>
+      <g transform={`scale(${frame.width/w} ${frame.height/h}) translate(${-dx} ${-dy})`}>{glyph.body}</g>
+    </g>;
+  }
   let body: ReactNode;
   switch (s.subtype) {
     case 58:
       body = guitar(s, onFret);
-      break;
-    case 62:
-      body = DYNAMICS[v] ? italic(DYNAMICS[v], 20) : null;
-      break;
-    case 63:
-      body = direction(v);
-      break;
-    case 66:
-      body = ornament(v);
-      break;
-    case 67:
-      body = accent(v);
       break;
     case 68:
     case 69:
@@ -318,14 +214,7 @@ export function ScoreSymbol({
   }
   if (!body) return null;
   const dx = (s.xOffset ?? 0) * step;
-  // A zero offset is the default from older versions of the web editor.
-  const dy = s.yOffset
-    ? s.yOffset * step
-    : s.subtype === 62
-      ? 37
-      : s.subtype === 58 ? -13 * step : [63, 66, 67, 74].includes(s.subtype)
-        ? -35
-        : 0;
+  const dy=s.yOffset?s.yOffset*step:s.subtype===58?-13*step:s.subtype===74?-35:0;
   const description = s.subtype === 58 ? guitarName(s) : MARKINGS[s.subtype]?.[v] || s.kind;
   return (
     <g
@@ -618,6 +507,17 @@ export function symbolPadding(score: EngravedTrackScore) {
   for (const m of score.measures)
     for (const s of m.symbols) {
       if ([56, 59, 60, 61].includes(s.subtype) || s.subtype >= 80) continue;
+      const glyph=markRect(s);
+      if (glyph) {
+        const head=6-glyph.y;
+        const tail=glyph.y+glyph.height-staff+6;
+        const grand=score.resolvedMode==="grand";
+        if(grand&&s.channel===1)lowerHead=Math.max(lowerHead,head);
+        else above=Math.max(above,head);
+        if(grand&&s.channel!==1)upperTail=Math.max(upperTail,tail);
+        else below=Math.max(below,tail);
+        continue;
+      }
       if (s.subtype === 58) {
         const center = staff / 2 + (s.yOffset || -13) * step;
         const top = 45 - center;

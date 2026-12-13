@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  useId,
   useMemo,
   useRef,
   useEffect,
@@ -567,6 +568,7 @@ export function ScoreView({
   const scrollRef = useRef<HTMLDivElement>(null);
   const localSvgRef = useRef<SVGSVGElement | null>(null);
   const svgRef = svgExportRef ?? localSvgRef;
+  const sheetId=useId().replace(/[^a-zA-Z0-9_-]/g,"");
 
   const [selectedNoteId, setSelectedNoteId] = useState<string | null>(null);
   const [hoverGhost, setHoverGhost] = useState<{
@@ -1492,6 +1494,7 @@ export function ScoreView({
                         onClick={clickMark(sym)}/>;
                       const center=sym.subtype===68 || sym.subtype===69;
                       return <ScoreSymbol key={sym.instance} sym={sym} x={mx+(center?(measure.contentStartX+measure.width-10)/2:sym.xInMeasure)}
+                        printer={dpi&&metrics?{dpi,step:layout.spec.step,unit:layout.spec.unit,column:geometry.metrics.unit}:undefined}
                         onFret={editableGrids && sym.subtype === 58 ? grid=>actions.current.onFingering?.(sym,score.trackSlot,grid) : undefined}
                         y={markY(sym)} color={pal.symbol} onClick={clickMark(sym)}/>;
                     })}
@@ -1700,7 +1703,15 @@ export function ScoreView({
                   style={{cursor:isInsertNoteTool||isInsertSymTool?"crosshair":activeTool==="erase"?"not-allowed":"pointer"}}>
                   {!output && onFormat && selectedLine!=null && selectedLine>=sys.firstTick && selectedLine<sys.endTick &&
                     <path d={`M-5,10h3v${totalSvgHeight-20}h-3z`} fill={pal.playhead} pointerEvents="none"/>}
-                  {body(sys)}
+                  {imagePage?.dpi ? <>
+                    <defs>
+                      <clipPath id={`system-${sheetId}-${sys.index}`}>
+                        <rect x={-sys.x/sys.scale} y={-geometry.offset}
+                          width={page.width/sys.scale} height={geometry.dots/sys.scale}/>
+                      </clipPath>
+                    </defs>
+                    <g clipPath={`url(#system-${sheetId}-${sys.index})`}>{body(sys)}</g>
+                  </> : body(sys)}
                 </g>)}
               {align && <text data-page-number={page.number} x={align==="left"?page.left:align==="right"?page.right:(page.left+page.right)/2}
                 y={imagePage?.dpi === 72 ? 12 : imagePage?.dpi ? 25 : 20} fill={pal.muted} fontFamily="Georgia,serif"

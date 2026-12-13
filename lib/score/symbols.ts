@@ -9,7 +9,7 @@ import { signatureAtTick } from "@/lib/notator/format";
 
 // Positions in the 3.21 partbox. Reserved values intentionally stay blank.
 export const DYNAMICS = [
-  "pppp",
+  "ppp",
   "ppp",
   "pp",
   "p",
@@ -25,7 +25,7 @@ export const DYNAMICS = [
 ];
 export const SEGNO = [
   "Coda",
-  "Double coda",
+  "Coda",
   "Segno",
   "D.S.",
   "D.C.",
@@ -34,7 +34,7 @@ export const SEGNO = [
 ];
 export const ORNAMENTS = [
   "Turn",
-  "Inverted turn",
+  "Turn",
   "Barred turn",
   "Mordent",
   "Lower mordent",
@@ -44,7 +44,7 @@ export const ORNAMENTS = [
   "Three strokes",
 ];
 export const ACCENTS = [
-  "Staccato",
+  "",
   "Accent",
   "Inverted marcato",
   "Marcato",
@@ -63,7 +63,7 @@ export const ACCENTS = [
   "",
   "Fermata",
   "Inverted fermata",
-  "Dot",
+  "Staccato dot",
   "Short wedge",
   "Short tenuto",
   "Dash",

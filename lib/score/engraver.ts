@@ -760,7 +760,7 @@ export function engraveTrack(
   const covered=new Set<number>();
   for(let i=0;i<bars.length;i++){
     const bar=bars[i];
-    const mark=replacements.get(bar.startTick);
+    const mark=bar.startTick===bar.originTick ? replacements.get(bar.startTick) : undefined;
     const count=mark?Math.min(bars.length-i,Math.max(1,mark.value)):1;
     const take=options.separateBars?1:count;
     const last=bars[i+take-1];
@@ -1327,6 +1327,11 @@ export function engraveTrack(
     const mapped = mapSymbolToMeasures(sym, measures);
     if (!mapped) continue;
     const m = measures[mapped.measureIndex];
+    // Only a mark which actually replaced the bar belongs here. A raw
+    // event between beats or inside an already condensed part stays in the
+    // file and can still be inspected and moved in the event list.
+    if ((sym.subtype===68 || sym.subtype===69) &&
+        (!m.covered || m.startTick!==sym.tick || replacements.get(sym.tick)!==sym)) continue;
     if (sym.subtype === 56) {
       if(sym.value===4 || sym.value===6)m.hasRepeatStart=true;
       const previous=measures[mapped.measureIndex-(sym.tick===finish?0:1)];

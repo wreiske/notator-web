@@ -73,6 +73,8 @@ The [print comparison](re/score-image.md) reads real GEM images. The rhythm test
 
 The [slur and line comparison](re/score-image.md#slurs-and-lines) covers 183 marked sheets at three printer resolutions. Isolated marks on 125 sheets matched dot for dot. One short continuation caused wraparound on the original system. The web version keeps it within the width of the phrase.
 
+The [partbox comparison](../tools/oracle/321.md#independent-music-signs) uses 130 sheets for dynamics, accents, directions and ornaments. All 463 visible signs were within two printer dots of their measured bounds. The symbol picker shows the same vector signs as the score. It also keeps named controls for keyboard entry.
+
 Use the original printer adaptation and local font files when comparing stored sizes. Preview the page before printing. A modern browser or operating system may scale the print job.
 
 ## Hardware
