@@ -13,6 +13,7 @@ import {
   type StaffGesture,
 } from "@/lib/score/staff-edit";
 import type { TrackStaffStyle } from "@/lib/son-parser/types";
+import { isScoreShortcut } from "./shortcuts";
 
 export type ChangeStaff = (slot: number, gesture: StaffGesture) => void;
 
@@ -60,16 +61,8 @@ export function StaffControls({
     if (
       !control ||
       !style ||
-      e.defaultPrevented ||
-      e.isComposing ||
-      e.repeat ||
-      e.altKey ||
-      e.ctrlKey ||
-      e.metaKey ||
-      (e.shiftKey && control !== "mini") ||
-      document.querySelector("dialog[open]") ||
-      (e.target instanceof HTMLElement &&
-        e.target.closest("input,textarea,select,[contenteditable=true]"))
+      !isScoreShortcut(e) ||
+      (e.shiftKey && control !== "mini")
     )
       return;
     e.preventDefault();

@@ -20,6 +20,30 @@ interface NativeDialogProps {
   onKeyDown?: KeyboardEventHandler<HTMLDialogElement>;
 }
 
+/** Shared focus lifecycle for standard dialogs and full-screen editors. */
+export function useModalDialog(open: boolean) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const dialog = ref.current;
+    if (!open || !dialog) return;
+    const opener = document.activeElement;
+    if (!dialog.open) dialog.showModal();
+    dialog.querySelector<HTMLElement>("[data-dialog-focus]")?.focus();
+    return () => {
+      dialog.close();
+      // Focus can still be inside a closing dialog, or lost during unmount.
+      if (
+        (document.activeElement === document.body || dialog.contains(document.activeElement)) &&
+        opener instanceof HTMLElement &&
+        opener.isConnected
+      ) {
+        opener.focus({ preventScroll: true });
+      }
+    };
+  }, [open]);
+  return ref;
+}
+
 /**
  * Accessible Notator SL 3.21 modal built on native HTML `<dialog>` (`showModal()`).
  * Uses `overscroll-behavior: contain` on `:modal` and `::backdrop`, closes cleanly
@@ -40,29 +64,10 @@ export function NativeDialog({
   describedBy,
   onKeyDown,
 }: NativeDialogProps) {
-  const ref = useRef<HTMLDialogElement>(null);
+  const ref = useModalDialog(open);
   const pressedBackdrop = useRef(false);
   const generatedId = useId();
   const titleId = `${id ?? generatedId}-title`;
-
-  useLayoutEffect(() => {
-    const dialog = ref.current;
-    if (!open || !dialog) return;
-    const opener = document.activeElement;
-    if (!dialog.open) dialog.showModal();
-    dialog.querySelector<HTMLElement>("[data-dialog-focus]")?.focus();
-    return () => {
-      dialog.close();
-      // React can detach the dialog before the browser restores focus.
-      if (
-        document.activeElement === document.body &&
-        opener instanceof HTMLElement &&
-        opener.isConnected
-      ) {
-        opener.focus({ preventScroll: true });
-      }
-    };
-  }, [open]);
 
   if (!open) return null;
 

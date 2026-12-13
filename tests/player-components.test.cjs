@@ -234,6 +234,53 @@ test("named transport controls distinguish stepping a beat from jumping a bar", 
   assert.deepEqual(moves, [["bar", -1], ["beat", -1], ["beat", 1], ["bar", 1]]);
 });
 
+test("full score owns focus, respects nested tools and gives focus back on Escape", async (t) => {
+  const { ScoreEditorModal } = require("../components/score/ScoreEditorModal.tsx");
+  // Exercise the nested dialog without rendering a print root or a canvas.
+  t.mock.method(require("../components/score/score-output.tsx"), "imageSheets", () => {
+    throw Error("No rasterizer in this test");
+  });
+  const cancel = (dialog) => act(() => {
+    assert.equal(dialog.dispatchEvent(new Event("cancel", { cancelable: true })), false);
+  });
+  const opener = h("button", null, "Full Score");
+  const render = await mount(t, h("div", null, opener));
+  const trigger = button("Full Score");
+  trigger.focus();
+  const close = t.mock.fn();
+  const track = { name: "Piano", trackIndex: 0, slot: 0, channel: 0, params: { channel: 1 }, events: [], symbols: [] };
+  await render(h("div", null, opener, h(ScoreEditorModal, {
+    tracks: [track], selectedTrackIndex: 0, selectedTrackSlot: 0, songName: "Demo",
+    totalTicks: 768, ticksPerMeasure: 768, currentTick: 0, isPlaying: false, onClose: close,
+  })));
+  const editor = $("dialog#score-editor-modal[open]");
+  assert(editor.contains(document.activeElement));
+  await press(document.activeElement, "p", { code: "KeyP" });
+  assert.equal($("#score-mode-page").getAttribute("aria-selected"), "true");
+  await press($("#score-track-select"), "p", { code: "KeyP" });
+  assert.equal($("#score-mode-page").getAttribute("aria-selected"), "true");
+  await click($("#score-options-toggle"));
+  $("#btn-export-score-img").focus();
+  await act(async () => $("#btn-export-score-img").click());
+  const image = $("dialog#score-image[open]");
+  await press(image.querySelector("button"), "p", { code: "KeyP" });
+  assert.equal($("#score-mode-page").getAttribute("aria-selected"), "true");
+  await cancel(image);
+  assert(document.activeElement === $("#btn-export-score-img"));
+  assert.equal($("#score-options-toggle").getAttribute("aria-expanded"), "true");
+  await cancel(editor);
+  assert(document.activeElement === $("#score-options-toggle"));
+  assert.equal($("#score-options-toggle").getAttribute("aria-expanded"), "false");
+  await click($("#btn-mobile-score-tools"));
+  await cancel(editor);
+  assert(document.activeElement === $("#btn-mobile-score-tools"));
+  assert.equal(close.mock.callCount(), 0);
+  await cancel(editor);
+  assert.equal(close.mock.callCount(), 1);
+  await render(h("div", null, opener));
+  assert(document.activeElement === trigger);
+});
+
 test("the dock shows the newest track and never leaves a stale part interactive during playback", async (t) => {
   const { NotationTimeline } = require("../components/tracks/NotationTimeline.tsx");
   const openScore = t.mock.fn();

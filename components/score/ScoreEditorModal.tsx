@@ -3,7 +3,7 @@
 import { StepInputBar, type StepHost } from "@/components/tracks/StepInputBar";
 import { ScoreIcon } from "./ClefSign";
 
-import { useState, useCallback, useImperativeHandle, useMemo, useEffect, type Ref } from "react";
+import { useState, useCallback, useImperativeHandle, useMemo, type Ref } from "react";
 import type {
   EditedNote,
   NewScoreSymbol,
@@ -38,7 +38,8 @@ import { useTheme } from "@/components/ui/ThemeSwitcher";
 import { AttachedPalette } from "./NoteMarkGlyph";
 import { ScoreEventPane } from "./ScoreEventPane";
 import { formatNotatorPos, METER_GROUPS, meterWarning } from "@/lib/notator/format";
-import { NativeDialog } from "@/components/ui/NativeDialog";
+import { NativeDialog, useModalDialog } from "@/components/ui/NativeDialog";
+import { isScoreShortcut } from "./shortcuts";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
 
 interface ScoreEditorModalProps {
@@ -200,28 +201,7 @@ export function ScoreEditorModal({
   const [imgJob, setImgJob] = useState<{score:ScoreOutput; name:string} | null>(null);
   const savedRange = useMemo(()=>scoreRange(printLayout,fileTickScale),[printLayout,fileTickScale]);
 
-  // Close on Escape (unless textPrompt is open)
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (!e.defaultPrevented && !e.isComposing && !e.repeat && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey &&
-          !document.querySelector("dialog[open]") && !(e.target instanceof HTMLElement && e.target.closest("input,textarea,select,[contenteditable=true]"))) {
-        if (e.code === "KeyU") {
-          e.preventDefault();
-          setScope(current => current === "single" ? "full" : "single");
-        } else if (e.code === "KeyP") {
-          e.preventDefault();
-          setLayoutMode(current => current === "page" ? "scroll" : "page");
-        }
-      }
-      if (e.key === "Escape" && !textPrompt && !selection && !document.querySelector("dialog[open]") && !e.defaultPrevented && !(e.target instanceof HTMLSelectElement)) {
-        if (showOptions) setShowOptions(false);
-        else if (mobileToolsOpen) setMobileToolsOpen(false);
-        else onClose();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose, textPrompt, selection, showOptions, mobileToolsOpen]);
+  const dialogRef = useModalDialog(true);
 
   const activeTrack = tracks[selectedTrackIndex] ?? null;
   const activeMeta = activeTrack && trackMetaBySlot?.[activeTrack.trackIndex];
@@ -351,12 +331,32 @@ export function ScoreEditorModal({
   );
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex flex-col bg-notator-bg-deep font-mono text-notator-text"
-      role="dialog"
-      aria-modal="true"
+    <dialog
+      ref={dialogRef}
+      className="fixed inset-0 flex h-dvh max-h-none w-full max-w-none flex-col overflow-hidden overscroll-contain border-0 bg-notator-bg-deep p-0 font-mono text-notator-text"
       aria-label="Notator SL 3.21 Music Score Editor"
       id="score-editor-modal"
+      onCancel={(e) => {
+        e.preventDefault();
+        if (e.target !== e.currentTarget) return;
+        if (showOptions) {
+          setShowOptions(false);
+          document.getElementById("score-options-toggle")?.focus();
+        } else if (mobileToolsOpen) {
+          setMobileToolsOpen(false);
+          document.getElementById("btn-mobile-score-tools")?.focus();
+        } else onClose();
+      }}
+      onKeyDown={(e) => {
+        if (e.shiftKey || !isScoreShortcut(e.nativeEvent)) return;
+        if (e.code === "KeyU") {
+          e.preventDefault();
+          setScope(current => current === "single" ? "full" : "single");
+        } else if (e.code === "KeyP") {
+          e.preventDefault();
+          setLayoutMode(current => current === "page" ? "scroll" : "page");
+        }
+      }}
     >
       {imgJob && <ScoreImageDialog {...imgJob} close={()=>setImgJob(null)} />}
       {selection&&<SymbolInspector selection={selection} scale={fileTickScale} onClose={()=>setSelection(null)}/>}
@@ -420,9 +420,9 @@ export function ScoreEditorModal({
       >
         {/* Row 1: Title, Track, Transport & Close */}
         <div className="score-main-tools flex flex-wrap items-center gap-1.5">
-          <span className="shrink-0 font-bold tracking-wider text-notator-accent">
+          <h2 data-dialog-focus tabIndex={-1} className="shrink-0 font-bold tracking-wider text-notator-accent">
             <ScoreIcon /> SCORE
-          </span>
+          </h2>
 
           <select
             value={selectedTrackIndex}
@@ -890,6 +890,6 @@ export function ScoreEditorModal({
           </div>
         </div>
       </div>
-    </div>
+    </dialog>
   );
 }

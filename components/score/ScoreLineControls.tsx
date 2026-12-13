@@ -8,6 +8,7 @@ import type {
 } from "@/lib/son-parser/types";
 import { formatEdit, type FormatAction } from "@/lib/score/line-format";
 import type { ScorePage } from "@/lib/score/pages";
+import { isScoreShortcut } from "./shortcuts";
 
 export type EditFormat = (
   slot: number,
@@ -72,19 +73,7 @@ export function ScoreLineControls({
   const fixPage = useEffectEvent(() => apply("fix"));
   useEffect(() => {
     function key(e: KeyboardEvent) {
-      if (
-        e.defaultPrevented ||
-        e.repeat ||
-        e.isComposing ||
-        e.ctrlKey ||
-        e.metaKey ||
-        e.altKey ||
-        e.shiftKey ||
-        document.querySelector("dialog[open]") ||
-        (e.target instanceof HTMLElement &&
-          e.target.closest("input,textarea,select,[contenteditable=true]"))
-      )
-        return;
+      if (e.shiftKey || !isScoreShortcut(e)) return;
       if (e.code === "KeyF") {
         e.preventDefault();
         fixPage();
