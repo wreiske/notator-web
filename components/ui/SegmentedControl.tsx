@@ -37,14 +37,29 @@ export function SegmentedControl<T extends string>({
   useLayoutEffect(() => {
     const list = listRef.current;
     const tab = list?.children[selected];
-    if (!list || !tab || list.scrollWidth <= list.clientWidth) return;
-    const bounds = list.getBoundingClientRect();
-    const active = tab.getBoundingClientRect();
-    if (active.left < bounds.left)
-      list.scrollLeft += active.left - bounds.left - 3;
-    else if (active.right > bounds.right)
-      list.scrollLeft += active.right - bounds.right + 3;
-  }, [selected]);
+    if (!list || !tab) return;
+    const follow = () => {
+      const vertical = orientation === "vertical";
+      if (vertical ? list.scrollHeight <= list.clientHeight : list.scrollWidth <= list.clientWidth)
+        return;
+      const bounds = list.getBoundingClientRect();
+      const active = tab.getBoundingClientRect();
+      if (vertical) {
+        if (active.top < bounds.top) list.scrollTop += active.top - bounds.top - 3;
+        else if (active.bottom > bounds.bottom) list.scrollTop += active.bottom - bounds.bottom + 3;
+      } else {
+        if (active.left < bounds.left) list.scrollLeft += active.left - bounds.left - 3;
+        else if (active.right > bounds.right) list.scrollLeft += active.right - bounds.right + 3;
+      }
+    };
+    // The initial observer delivery handles the selection itself and lets
+    // the browser lay out newly mounted editors before measuring them.
+    if (typeof ResizeObserver === "undefined") return follow();
+    const observer = new ResizeObserver(follow);
+    observer.observe(list);
+    observer.observe(tab);
+    return () => observer.disconnect();
+  }, [selected, orientation, value]);
 
   function handleKeyDown(event: KeyboardEvent, index: number) {
     if (event.key === "Tab") event.stopPropagation();

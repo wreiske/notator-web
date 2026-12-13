@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useLayoutEffect, useRef } from "react";
 
 /** Scroll only the table's own viewport. A sticky header obscures the first
  * part of it, and the visible area changes when the device rotates, the
@@ -10,7 +10,7 @@ export function useRowCatch(visibleIndex: number) {
   const listRef = useRef<HTMLDivElement>(null);
   const activeRowRef = useRef<HTMLTableRowElement>(null);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const list = listRef.current;
     if (!list || visibleIndex < 0) return;
     const follow = () => {
@@ -23,8 +23,9 @@ export function useRowCatch(visibleIndex: number) {
       if (target.top < visibleTop) list.scrollTop += Math.floor(target.top - visibleTop);
       else if (target.bottom > bottom) list.scrollTop += Math.ceil(target.bottom - bottom);
     };
-    follow();
-    if (typeof ResizeObserver === "undefined") return;
+    // Observe before paint. The initial delivery also handles a selection
+    // change, without forcing synchronous layout during a pattern jump.
+    if (typeof ResizeObserver === "undefined") return follow();
     const observer = new ResizeObserver(follow);
     observer.observe(list);
     // Row height also changes when switching between touch and desktop.

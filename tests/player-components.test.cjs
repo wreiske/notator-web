@@ -390,6 +390,8 @@ test("rotation keeps a later track below the sticky header without scrolling the
   await render(h(TrackList, { ...props, selectedTrackIndex: 1, activeTrackIndices: new Set([0]) }));
   assert.equal(list.scrollTop, 6);
   await click(button("Used only"));
+  assert.equal(list.scrollTop, 6, "a selection change must not force layout before the browser");
+  observers.get(list)();
   assert.equal(list.scrollTop, 340);
   assert.equal(container.scrollTop, 40);
   await render(null);
@@ -543,6 +545,55 @@ test("on the piano roll touch pans empty space, ignores secondary touches and dr
   assert.equal(saved[0].length, 1);
   assert.equal(saved[0][0].key, 70);
   assert.equal(saved[0][0].startFileTick, 192);
+});
+
+test("the selected tab follows the strip after layout, including a change of orientation", async (t) => {
+  const { SegmentedControl } = require("../components/ui/SegmentedControl.tsx");
+  const observers = new Set();
+  globalThis.ResizeObserver = class {
+    constructor(callback) {
+      this.callback = callback;
+    }
+    observe() {
+      observers.add(this.callback);
+    }
+    disconnect() {
+      observers.delete(this.callback);
+    }
+  };
+  t.after(() => {
+    delete globalThis.ResizeObserver;
+  });
+  const view = (value, orientation = "horizontal") =>
+    h(SegmentedControl, {
+      value,
+      orientation,
+      onChange() {},
+      ariaLabel: "Test tabs",
+      options: ["A", "B", "C"].map((label) => ({ label, value: label })),
+    });
+  const render = await mount(t, view("A"));
+  const list = $('[role="tablist"]');
+  Object.defineProperties(list, {
+    clientWidth: { value: 140 },
+    scrollWidth: { value: 250 },
+    clientHeight: { value: 100 },
+    scrollHeight: { value: 155 },
+  });
+  list.getBoundingClientRect = () => ({ left: 0, right: 140, top: 10, bottom: 110 });
+  button("C").getBoundingClientRect = () => ({ left: 150, right: 210, top: 102, bottom: 136 });
+  await render(view("C"));
+  assert.equal(list.scrollLeft, 0);
+  assert.equal(observers.size, 1);
+  observers.forEach((follow) => follow());
+  assert.equal(list.scrollLeft, 73);
+  await render(view("C", "vertical"));
+  assert.equal(list.scrollTop, 0);
+  observers.forEach((follow) => follow());
+  assert.equal(list.scrollTop, 29);
+  assert.equal(list.scrollLeft, 73);
+  await render(null);
+  assert.equal(observers.size, 0);
 });
 
 test("landscape tabs use vertical navigation and keep keyboard focus within the panel switcher", async (t) => {

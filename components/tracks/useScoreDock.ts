@@ -14,7 +14,9 @@ export function useScoreDock() {
   const measure = useCallback((workspace: HTMLElement | null) => {
     if (!workspace) return;
     const update = () => setCompact(workspace.clientHeight < 494);
-    update();
+    // Initial delivery is after layout. Reading clientHeight synchronously
+    // here would lay out every player pane inside the React commit.
+    if (typeof ResizeObserver === "undefined") return update();
     const observer = new ResizeObserver(update);
     observer.observe(workspace);
     return () => observer.disconnect();
