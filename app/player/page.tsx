@@ -226,6 +226,8 @@ function PlayerContent() {
   // Auth / Community / Settings modals
   const [showLogin, setShowLogin] = useState<false | "login" | "share">(false);
   const [showPublish, setShowPublish] = useState(false);
+  const privateSave = useRef<{ open: () => void }>(null);
+  const openPrivateSave = useCallback(() => privateSave.current?.open(), []);
   const [sourceFileId,setSourceFileId]=useState<string>();
   const [cloud, setCloud] = useState<CloudSession | null>(null);
   const cloudRef = useRef<CloudSession | null>(null);
@@ -3478,6 +3480,7 @@ function PlayerContent() {
         onLoadFileClick={handleLoadFileClick}
         onDemoLoad={(path, name) => confirmReplace(() => handleDemoLoad(path, name))}
         onSaveSon={handleSaveSon}
+        onSaveToDrive={!cloud && isAuthenticated ? openPrivateSave : undefined}
         onUpgradeSon={handleUpgradeSon}
         onImportMidi={() => triggerAuxImport("mid", ".mid,.MID,.midi")}
         onExportMidi={handleExportMidi}
@@ -3625,9 +3628,9 @@ function PlayerContent() {
       {cloud ? (
         <CloudBar key={cloud.id} file={cloud} drive={searchParams.get("drive")} engine={engineRef} song={song} busy={editing}
           onCopy={saveCopy} download={handleSaveSon} />
-      ) : isAuthenticated && (
-        <div className="save-copy-bar flex items-center gap-3 border-b border-notator-border bg-notator-panel px-2.5 py-1 font-sans text-[11px]">
-          <SaveCopy name={songFileName} onCopy={saveCopy} />
+      ) : (isAuthenticated || checkingLogin) && (
+        <div aria-busy={checkingLogin} className="save-copy-bar flex items-center gap-3 border-b border-notator-border bg-notator-panel px-2.5 py-1 font-sans text-[11px]">
+          <SaveCopy ref={privateSave} name={songFileName} onCopy={saveCopy} disabled={checkingLogin} />
           <span className="text-notator-text-muted">Save a private copy<span className="hidden sm:inline"> to enable autosave and revision history</span>.</span>
         </div>
       )}

@@ -149,6 +149,61 @@ test("a failed editor download can be dismissed without discarding song changes"
   assert.equal(closed, 1);
 });
 
+test("the landscape and menu save actions reuse the same private copy dialog through rotation", async (t) => {
+  const { SaveCopy } = require("../components/cloud/CloudBar.tsx");
+  const ref = { current: null };
+  const save = () => assert.fail("opening the dialog must not upload a file");
+  const view = (checking) =>
+    h(SaveCopy, { ref, name: "ALEXA.SON", onCopy: save, disabled: checking });
+  const render = await mount(t, view(true));
+  await act(() => ref.current.open());
+  assert.equal($("dialog"), null);
+  await render(view(false));
+  await act(() => ref.current.open());
+  assert.equal($("dialog input").value, "ALEXA");
+  await setValue($("dialog input"), "Edited song");
+  await render(view(false));
+  assert.equal($("dialog input").value, "Edited song");
+  await click(button("Cancel"));
+  await click(button("Save to My Files"));
+  assert.equal(all("dialog").length, 1);
+  assert.equal($("dialog input").value, "ALEXA");
+});
+
+test("the dock shows the newest track and never leaves a stale part interactive during playback", async (t) => {
+  const { NotationTimeline } = require("../components/tracks/NotationTimeline.tsx");
+  const tracks = ["Bass", "Kick"].map((name, trackIndex) => ({
+    name,
+    trackIndex,
+    channel: 0,
+    params: { channel: 1 },
+    events: [],
+    symbols: [],
+  }));
+  const view = (index, playing = false) =>
+    h(NotationTimeline, {
+      tracks,
+      ticksPerMeasure: 768,
+      totalTicks: 768,
+      ticksPerBeat: 192,
+      currentTick: 0,
+      selectedTrackIndex: index,
+      selectedTrackSlot: index,
+      isPlaying: playing,
+    });
+  const render = await mount(t, view(0));
+  assert($('[aria-label="Music score for Bass"]'));
+  await render(view(1));
+  assert($('[aria-label="Music score for Kick"]'));
+  assert.equal($("[inert]"), null);
+  await render(view(0, true));
+  assert($('[aria-label="Music score for Bass"]'));
+  assert.equal($("[inert]"), null);
+  await render(view(2, true));
+  assert.equal($("#notator-score-scroll"), null);
+  assert.match($("#docked-score-panel").textContent, /Track 3 will appear/);
+});
+
 test("the score remembers split and compact preferences separately as its available space changes", async (t) => {
   let resize,
     workspace,

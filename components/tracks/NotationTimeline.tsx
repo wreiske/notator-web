@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useRef, useEffect, useCallback, useMemo } from "react";
+import { useState, useRef, useEffect, useCallback, useDeferredValue, useMemo } from "react";
 import type {
   GlobalScoreParams,
   SignatureChange,
@@ -89,6 +89,16 @@ export function NotationTimeline({
     () => ({ staffMode, displayQuantize, keyFifths: null, fileTickScale, arrangeTranspose, graphics, typography }),
     [staffMode, displayQuantize, fileTickScale, arrangeTranspose, graphics, typography],
   );
+  // A repeated drum part can have thousands of SVG elements. Paint the
+  // selection first when browsing, then engrave one consistent snapshot.
+  // Never defer live pattern changes, the cursor, or the playback engine.
+  const score = useMemo(() => ({
+    tracks: scoreTracks, options: scoreOptions, signatures, totalTicks,
+    ticksPerMeasure, trackMetaBySlot, theme: scoreTheme,
+  }), [scoreTracks, scoreOptions, signatures, totalTicks, ticksPerMeasure, trackMetaBySlot, scoreTheme]);
+  const deferred = useDeferredValue(isPlaying || viewMode !== "score" ? null : score);
+  const visibleScore = !isPlaying && deferred?.tracks.length ? deferred : score;
+  const updating = visibleScore !== score;
   const matrixTicks = Math.max(1, totalTicks || ticksPerMeasure || 768);
   const cursorTick = Math.max(0, Math.min(matrixTicks, currentTick));
 
@@ -360,21 +370,17 @@ export function NotationTimeline({
           Track {selectedTrackSlot + 1} will appear here when it returns.
         </div>
       ) : viewMode === "score" ? (
-        <ScoreView
-          tracks={scoreTracks}
-          signatures={signatures}
-          totalTicks={totalTicks}
-          ticksPerMeasure={ticksPerMeasure}
-          currentTick={currentTick}
-          isPlaying={isPlaying}
-          options={scoreOptions}
-          theme={scoreTheme}
-          zoom={0.95}
-          compact
-          trackMetaBySlot={trackMetaBySlot}
-          onSeek={onSeek}
-          onAuditionNote={onAuditionNote}
-        />
+        <div aria-busy={updating} inert={updating}>
+          <ScoreView
+            {...visibleScore}
+            currentTick={currentTick}
+            isPlaying={isPlaying}
+            zoom={0.95}
+            compact
+            onSeek={onSeek}
+            onAuditionNote={onAuditionNote}
+          />
+        </div>
       ) : (
         <div
           ref={containerRef}

@@ -1,10 +1,13 @@
 "use client";
 
 import {
+  useCallback,
   useEffect,
+  useImperativeHandle,
   useRef,
   useState,
   useSyncExternalStore,
+  type Ref,
   type RefObject,
 } from "react";
 import Link from "next/link";
@@ -37,24 +40,34 @@ export function SaveCopy({
   name,
   onCopy,
   copy = false,
+  ref,
+  disabled = false,
 }: {
   name: string;
   onCopy: (name: string) => Promise<void>;
   copy?: boolean;
+  ref?: Ref<{ open: () => void }>;
+  disabled?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const label = copy ? "Save a copy" : "Save to My Files";
+  // The File menu and the landscape header open the very same dialog.
+  // Keep its filename and submission state mounted across rotation.
+  const show = useCallback(() => {
+    if (disabled) return;
+    setError("");
+    setOpen(true);
+  }, [disabled]);
+  useImperativeHandle(ref, () => ({ open: show }), [show]);
   return (
     <>
       <button
         type="button"
         className={button + " text-notator-green"}
-        onClick={() => {
-          setError("");
-          setOpen(true);
-        }}
+        disabled={disabled}
+        onClick={show}
       >
         {label}
       </button>
@@ -105,7 +118,7 @@ export function SaveCopy({
                 defaultValue={
                   name.replace(/\.son$/i, "") + (copy ? " copy" : "")
                 }
-                className="mt-1 block w-full rounded border border-notator-border-bright bg-notator-bg p-2"
+                className="mt-1 block w-full rounded border border-notator-border-bright bg-notator-bg p-2 text-base sm:text-sm"
               />
             </label>
             <p className="text-notator-text-muted">

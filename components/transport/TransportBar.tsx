@@ -107,6 +107,7 @@ interface TransportBarProps {
   onLoadFileClick?: () => void;
   onDemoLoad?: (path: string, name: string) => void;
   onSaveSon?: () => void;
+  onSaveToDrive?: () => void;
   onUpgradeSon?: () => void;
   onImportMidi?: () => void;
   onExportMidi?: () => void;
@@ -257,6 +258,7 @@ export function TransportBar({
   onLoadFileClick,
   onDemoLoad,
   onSaveSon,
+  onSaveToDrive,
   onUpgradeSon,
   onImportMidi,
   onExportMidi,
@@ -394,6 +396,7 @@ export function TransportBar({
             disabled: !hasSong || !onSaveSon,
             suffix: "⌘S",
           },
+          ...(onSaveToDrive ? [{ label: "Save to My Files…", onClick: onSaveToDrive }] : []),
           {
             label: "Close Song",
             onClick: onCloseSong,
@@ -923,6 +926,7 @@ export function TransportBar({
       onLoadFileClick,
       onDemoLoad,
       onSaveSon,
+      onSaveToDrive,
       onUpgradeSon,
       onImportMidi,
       onExportMidi,
@@ -1101,6 +1105,11 @@ export function TransportBar({
         )}
         {hasSong && (
           <button type="button" onClick={onSaveSon} className="menu-action" title="Save .SON file (Ctrl or ⌘ S)">Save</button>
+        )}
+        {hasSong && onSaveToDrive && (
+          <button type="button" onClick={onSaveToDrive} className="save-in-header">
+            Save to My Files
+          </button>
         )}
         <button type="button" onClick={() => setShortcutsOpen(true)} className="menu-action" aria-label="Keyboard shortcuts" title="Keyboard shortcuts (?)">?</button>
         <ThemeSwitcher compact />

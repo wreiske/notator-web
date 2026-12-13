@@ -379,6 +379,20 @@
   grid-template-columns: minmax(0,1fr) minmax(208px, 35%);
 }
 .workstation[data-layout="rail"] .application-bar { grid-column: 1/-1; }
+.save-in-header { display: none; }
+.workstation[data-layout="rail"] .save-in-header {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  padding-inline: 6px;
+  font: 600 11px var(--font-sans);
+  color: var(--color-notator-green);
+  background: var(--color-notator-surface);
+  border-radius: 5px;
+  border: 1px solid var(--color-notator-border);
+}
+.workstation[data-layout="rail"] .save-copy-bar { display: contents; }
+.workstation[data-layout="rail"] .save-copy-bar > :is(button,span) { display: none; }
 .workstation[data-layout="rail"] .timing-strip {
   padding: 4px 6px;
   gap: 4px 8px;
