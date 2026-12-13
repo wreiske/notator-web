@@ -303,6 +303,18 @@ test("the dock renders nearby bars while retaining the whole loop for scroll, re
   await scroll(width - size);
   assert.equal(bars().at(-1), 96);
   const end = $('[data-bar="96"]').outerHTML;
+  await render(h(ScoreView, { ...props, tracks: [{ ...props.tracks[0] }] }));
+  assert.equal(pane.scrollLeft, width - size, "refreshing the same part preserves manual scroll");
+  const otherPattern = [{ ...props.tracks[0], slot: 32 }];
+  await render(h(ScoreView, { ...props, tracks: otherPattern, totalTicks: 8 * 768 }));
+  assert.equal(pane.scrollLeft, 0, "a new pattern at tick zero starts at the first bar");
+  await scroll(0);
+  await render(h(ScoreView, props));
+  await render(h(ScoreView, { ...props, currentTick: 64 * 768, catchPlayhead: false }));
+  assert.equal(pane.scrollLeft, 0, "a disabled catch never forces the score to scroll");
+  await render(h(ScoreView, { ...props, currentTick: 72 * 768 }));
+  assert.ok(pane.scrollLeft > width / 2, "a paused seek reveals the new playhead position");
+  await scroll(width - size);
   // The browser hasn't delivered any scroll events for these jumps.
   await render(h(ScoreView, { ...props, isPlaying: true, currentTick: 0 }));
   assert(bars().includes(1));

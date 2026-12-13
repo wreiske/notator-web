@@ -583,9 +583,10 @@ export function ScoreView({
     if (engravedTracks.length === 0) return TRACK_LABEL_W + 40;
     return TRACK_LABEL_W + tickToScoreX(engravedTracks[0], currentTick);
   }, [engravedTracks, currentTick]);
+  const isDock = compact && !output && !pageMode && !hyperBar && !svgExportRef && engravedTracks.length > 0;
   const dock = useDockRange(
     scrollRef,
-    compact && !output && !pageMode && !hyperBar && !svgExportRef && engravedTracks.length > 0,
+    isDock,
     totalSvgWidth * zoom,
     isPlaying && catchPlayhead ? playheadX * zoom : undefined,
   );
@@ -602,9 +603,18 @@ export function ScoreView({
     }
   }, [pageMode,pages,output,currentTick]);
 
-  // Auto-scroll score container to follow playhead while playing
+  // While stopped, a switch to a different file slot (including the same
+  // track in a new pattern) or an explicit seek should reveal the playhead.
+  // Keep manual browsing intact across resizes and edits of the same part.
+  const dockSlot = isDock ? tracks[0]?.slot ?? tracks[0]?.trackIndex : undefined;
+  const previousSlot = useRef(dockSlot);
+  const previousTick = useRef(0);
   useEffect(() => {
-    if (!isPlaying || !catchPlayhead || !scrollRef.current) return;
+    const moved = previousSlot.current !== dockSlot || previousTick.current !== currentTick;
+    previousSlot.current = dockSlot;
+    previousTick.current = currentTick;
+    if (!catchPlayhead || !scrollRef.current) return;
+    if (!isPlaying && (!isDock || !moved)) return;
     const container = scrollRef.current;
     if (pageMode) {
       if (activeSystem) {
@@ -622,10 +632,11 @@ export function ScoreView({
     const scaledX = playheadX * zoom;
     const viewLeft = container.scrollLeft;
     const viewW = container.clientWidth;
+    if (!isPlaying && scaledX >= viewLeft && scaledX < viewLeft + viewW) return;
     if (scaledX > viewLeft + viewW * 0.78 || scaledX < viewLeft + 40) {
-      container.scrollLeft = Math.max(0, scaledX - viewW * 0.25);
+      container.scrollLeft = !isPlaying && currentTick === 0 ? 0 : Math.max(0, scaledX - viewW * 0.25);
     }
-  }, [playheadX, isPlaying, catchPlayhead, zoom, pageMode, activeSystem]);
+  }, [playheadX, isPlaying, catchPlayhead, zoom, pageMode, activeSystem, isDock, dockSlot, currentTick]);
 
   const isInsertNoteTool = activeTool.startsWith("note-") || activeTool === "rest-quarter";
   const isInsertSymTool = activeTool.startsWith("sym-");
