@@ -1497,9 +1497,9 @@ export function ScoreView({
                         left={labels} top={firstTopY} bottom={lastBottomY}
                         color={color}
                         onClick={clickMark(sym)}/>;
-                      const center=sym.subtype===68 || sym.subtype===69;
+                      const center=!printer && (sym.subtype===68 || sym.subtype===69);
                       return <ScoreSymbol key={sym.instance} sym={sym} x={mx+(center?(measure.contentStartX+measure.width-10)/2:sym.xInMeasure)}
-                        printer={printer}
+                        printer={printer} barEnd={mEndX}
                         onFret={editableGrids && sym.subtype === 58 ? grid=>actions.current.onFingering?.(sym,score.trackSlot,grid) : undefined}
                         y={markY(sym)} color={pal.symbol} onClick={clickMark(sym)}/>;
                     })}

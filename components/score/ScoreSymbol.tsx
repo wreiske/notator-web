@@ -2,6 +2,7 @@ import { musicGlyph } from "./MusicGlyph";
 import {
   markRect,
   compoundMark,
+  barSign,
   type CompoundMark,
   type MarkGrid,
 } from "@/lib/score/mark-layout";
@@ -271,33 +272,57 @@ function arpeggio(m: MarkOf<"arpeggio">) {
   );
 }
 
-function barMark(s: EngravedSymbol) {
-  if (s.subtype === 68)
+function printedBars(s: EngravedSymbol, frame: ReturnType<typeof barSign>) {
+  const { step, k, title, pen, halfWidth: w, weight } = frame;
+  if (s.subtype === 69) {
+    const label = String(s.value);
+    const left = step === 2 ? -5 : -w;
+    const top = step === 2 ? 1 : step;
+    const base = step === 2 ? 3 : 2 * step - Math.floor(weight / 2);
     return (
-      <g>
-        {dot(-8, -5)}
-        {dot(8, 5)}
-        <path
-          d={s.value === 2 ? "M-10 9L4 -9 M-4 9L10 -9" : "M-7 9L7 -9"}
-          strokeWidth={3.6}
-        />
-      </g>
+      <>
+        <rect x={left} y={top} width={pen} height={3 * step - top} />
+        <rect x={w - pen} y={top} width={pen} height={3 * step - top} />
+        <rect x={left} y={base} width={w - left} height={weight} />
+        <g
+          transform={`translate(${-4 * k * label.length} ${title}) scale(${k})`}
+          fillRule="evenodd"
+        >
+          {Array.from(label, (ch, i) => (
+            <path
+              key={i}
+              transform={`translate(${8 * i} 0)`}
+              d={numerals[ch]}
+            />
+          ))}
+        </g>
+      </>
     );
+  }
+  // The two-dot staff uses the same single slash for both counts.
+  if (step === 2) return <path d="M-4 7L2 1H4L-2 7V8H-4Z" />;
+  const two = s.value === 2;
+  // Dots and slope widths follow the five music fonts. The diagonal
+  // always descends one dot per row between the two inner staff lines.
+  const [offset, stroke, gap, r] =
+    step === 20
+      ? [two ? 32 : 23, two ? 9 : 10, 15, 4]
+      : step === 12
+        ? [two ? 20 : 16, two ? 6 : 7, 10, 2.6]
+        : step === 6
+          ? [two ? 8 : 6, 4, 6, 1.6]
+          : [two ? 6 : 4, 2, 4, 0.62];
+  const height = 2 * step - pen;
+  const slope = `M0 ${height - 1}l${height - 1} ${1 - height}h${stroke}l${1 - height} ${height - 1}v1h${-stroke}Z`;
+  const right = height - 1 + stroke + (two ? gap : 0);
+  const inset =
+    step === 20 ? 7 : step === 12 ? 5.5 : step === 6 ? (two ? 2.5 : 1.5) : 1.5;
   return (
-    <g>
-      <path d="M-22 0H22" strokeWidth={6} />
-      <path d="M-22 -8V8 M22 -8V8" />
-      <text
-        fill="currentColor"
-        textAnchor="middle"
-        stroke="none"
-        fontSize={16}
-        fontFamily="Georgia, serif"
-        fontWeight={700}
-        y={-24}
-      >
-        {s.value}
-      </text>
+    <g transform={`translate(${-offset} ${step + pen})`}>
+      <path d={slope} />
+      {two && <path transform={`translate(${gap} 0)`} d={slope} />}
+      {dot(inset, step * 0.5 - pen + 0.5, r)}
+      {dot(right - inset, step * 1.5 - pen + 0.5, r)}
     </g>
   );
 }
@@ -310,9 +335,11 @@ export function ScoreSymbol({
   color,
   onClick,
   onFret,
+  barEnd,
   printer,
 }: {
   printer?: MarkGrid;
+  barEnd?: number;
   onFret?: FretEdit;
   sym: EngravedSymbol;
   x: number;
@@ -402,31 +429,33 @@ export function ScoreSymbol({
     );
   }
   if (s.subtype !== 68 && s.subtype !== 69) return null;
-  const description = s.kind;
+  const description =
+    s.subtype === 69
+      ? s.value + (s.value === 1 ? " bar rest" : " bars rest")
+      : (MARKINGS[68]?.[s.value] ?? s.kind);
+  const bar = barSign(x, barEnd, printer);
   return (
     <g
       role="img"
       aria-label={description}
       data-mark={s.subtype}
       data-variant={v}
-      transform={`translate(${x} ${y + staff / 2})`}
+      transform={`translate(${bar.x} ${y}) scale(${1 / bar.scale})`}
       color={color}
-      stroke="currentColor"
-      strokeWidth={1.3}
-      strokeLinecap="round"
-      fill="none"
+      fill="currentColor"
+      stroke="none"
+      shapeRendering={printer ? "crispEdges" : undefined}
       onClick={onClick}
     >
       <title>{description}</title>
       <rect
-        x={-10}
-        y={-10}
-        width={20}
-        height={20}
-        stroke="none"
+        x={-bar.halfWidth}
+        width={2 * bar.halfWidth}
+        y={bar.step}
+        height={2 * bar.step}
         fill="transparent"
       />
-      {barMark(s)}
+      {printedBars(s, bar)}
     </g>
   );
 }

@@ -161,3 +161,32 @@ export function compoundMark(
   }
 }
 export type CompoundMark = NonNullable<ReturnType<typeof compoundMark>>;
+
+/** Multirests and slash repeats sit between the first note column and
+ * the closing rule. Calculate after justification since the column
+ * advance is floored separately, even for a single condensed measure. */
+export function barSign(x: number, end?: number, grid?: MarkGrid) {
+  if (!grid || end == null)
+    return {
+      x,
+      scale: 4 / 3,
+      step: 12,
+      k: 2,
+      title: -31,
+      pen: 1,
+      halfWidth: 24,
+      weight: 7,
+    };
+  const { step, unit, dpi } = grid,
+    scale = step / 9;
+  const head = Math.floor(x * scale - grid.column / 2 + 1e-6);
+  const edge = Math.round(end * scale);
+  const center = head + Math.floor((edge - head) / 2) - unit;
+  const k = dpi === 72 ? 1 : 2;
+  const title = dpi === 72 ? -15 : dpi === 180 ? -31 : -33;
+  const pen = step === 20 ? 2 : 1;
+  const halfWidth = Math.min(32, step * 2);
+  const weight =
+    step === 20 ? 13 : step === 12 ? 7 : step === 6 ? 5 : step === 4 ? 3 : 1;
+  return { x: center / scale, scale, step, k, title, pen, halfWidth, weight };
+}

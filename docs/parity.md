@@ -79,6 +79,8 @@ The [partbox comparison](../tools/oracle/321.md#independent-music-signs) uses 13
 
 Use the original printer adaptation and local font files when comparing stored sizes. Preview the page before printing. A modern browser or operating system may scale the print job.
 
+[Repeat signs and multibar rests](../tools/oracle/321.md#repeats-and-multibar-rests) matched the positions of all 294 closing rules and the visible bounds of all 99 signs and 63 counts on 102 pages.
+
 ## Hardware
 
 [Device setup](device-setup.md) distinguishes recorded bytes, matched patches and inferred sounds. The implementation covers selected Korg M1, Kawai K1/K1m, Alesis HR-16/16B, Roland U-20/U-220 and Sound Canvas data. A program number alone cannot identify the contents of a user's rewritable bank. The browser uses General MIDI instruments, layers, splits, rhythm assignments and effects where the data supports them.

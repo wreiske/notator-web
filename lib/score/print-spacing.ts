@@ -196,6 +196,7 @@ export function printBar(
   };
   column(0);
   let tail = 0;
+  let lead = unit;
   for (const [i, score] of scores.entries()) {
     const m = score.measures[index];
     tail = Math.max(tail, (m.tailSpace ?? 0) * scale);
@@ -205,15 +206,18 @@ export function printBar(
     // to the other. Text and chord symbols do not change the columns.
     if (dpi)
       for (const s of m.symbols ?? []) {
+        // A condensed measure starts with a wider left bearing than a
+        // whole-bar rest. This goes into the natural width before stretch.
+        const part = (parts?.[i] ?? metrics).unit;
+        if (s.subtype === 68) lead = Math.max(lead, Math.floor((3 * part) / 2));
+        if (s.subtype === 69) lead = Math.max(lead, 2 * part);
         if (s.subtype !== 61 || !s.text) continue;
         const tick = s.tick - m.startTick;
         if (tick < 0 || tick >= length) continue;
         const c = column(tick);
         const cell = s.value & 128 ? 6 : dpi === 72 ? 8 : 16;
         const extent = ((Array.from(s.text).length + 1) * cell) / 2;
-        const dx = Math.trunc(
-          ((s.xOffset ?? 0) * (parts?.[i] ?? metrics).unit) / 4,
-        );
+        const dx = Math.trunc(((s.xOffset ?? 0) * part) / 4);
         c.left = Math.max(c.left, extent - dx);
         c.right = Math.max(c.right, extent + dx);
       }
@@ -275,7 +279,7 @@ export function printBar(
   }
   const ticks = [...columns.keys()].sort((a, b) => a - b);
   const anchors: TickAnchor[] = [];
-  let x = unit;
+  let x = lead;
   for (const [i, tick] of ticks.entries()) {
     const c = columns.get(tick)!;
     // The first accidental needs its own column. At later beats the

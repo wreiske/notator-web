@@ -178,3 +178,40 @@ test("lyric columns use signed side bearings measured in the 3.21 print pass", (
   assert.deepEqual(display(60, "XXXXXXXX", 0), display(59, "m|7", 0));
   assert.deepEqual(display(61, "X", 0), display(59, "m|7", 0));
 });
+
+test("condensed bars reserve their own first column before justification", () => {
+  const { printBar, PRINT_METRICS } = require("../lib/score/print-spacing.ts");
+  const { barSign } = require("../lib/score/mark-layout.ts");
+  const metrics = { ...PRINT_METRICS[180], unit: 16 };
+  for (const [subtype, left, width] of [
+    [0, 16, 144],
+    [68, 24, 152],
+    [69, 32, 160],
+  ]) {
+    const m = {
+      lengthTicks: 768,
+      startTick: 0,
+      signWidths: new Map(),
+      staves: { treble: { items: [] } },
+      symbols: subtype ? [{ subtype, tick: 0, value: 2 }] : [],
+    };
+    const bar = printBar(
+      [{ staffIds: ["treble"], measures: [m] }],
+      0,
+      50,
+      metrics,
+      [metrics],
+      180,
+    );
+    assert.equal(bar.anchors[0].x - 8, left);
+    assert.equal(bar.width, width);
+  }
+  const grid = { step: 12, dpi: 180, unit: 16, column: 16 };
+  const scale = 4 / 3;
+  for (const edge of [894, 895]) {
+    const rest = barSign((674 + 8) / scale, edge / scale, grid);
+    assert.equal(rest.x * scale, 768);
+    assert.deepEqual([rest.halfWidth, rest.weight, rest.title], [24, 7, -31]);
+  }
+  assert.equal(barSign(90).x, 90);
+});
