@@ -1,0 +1,215 @@
+import { alexa, studio, type Guide } from "../types";
+
+export const editingGuides: Guide[] = [
+  {
+    slug: "arrange-patterns",
+    topic: "Editing & timing",
+    art: "keys",
+    title: "Build a song from patterns and chains",
+    description:
+      "Use Graphic Arrange to repeat a pattern, change the second entry’s mutes and set an ending. Learn which edits affect every occurrence.",
+    keywords:
+      "pattern song chain A B C D graphic arrange verse chorus loop pattern mode arrange entry copy mute upbeat",
+    action: alexa,
+    parts: [
+      {
+        title: "Find the building blocks",
+        body: "A pattern holds the tracks. An Arrange entry tells the player when to use a pattern and which tracks to hear. Several entries can refer to the same pattern. Look at two entries that share a number before editing a note.",
+        steps: [
+          "Open **Edit → Graphic Arrange** or press **K** on the main screen. Press K again to switch to the chronological list.",
+          "Click an entry to read its chain, pattern and start. Press **F2** to name the entry, then **Enter** to commit.",
+          "Click a bar to locate. Use **Catch** to follow playback.",
+        ],
+      },
+      {
+        title: "Create a second verse",
+        body: "Select an entry and choose **Duplicate**. This makes room after it and copies all its settings. To use the same pattern elsewhere, Shift-drag the block. That keeps the pattern and mute settings but resets the transpose, upbeat and name.",
+        steps: [
+          "Set a snap grid, then drag the block to adjust its start. Drag the lower edge for a different length.",
+          "Mute the melody in just the first entry. Let the second play it.",
+          "Start before the boundary and check the change. Use **Undo** if the following entries moved farther than intended.",
+        ],
+      },
+      {
+        title: "Decide what should repeat",
+        body: "If you change the bass notes in the source, every occurrence will play the new bass. For a different ending, copy the pattern to a free number using **Copy → Pattern Copy**. Point the ending entry to that number before changing its notes.",
+        table: [
+          ["For this variation", "Change this"],
+          ["Drop the drums for a verse", "Entry mutes"],
+          ["Lift the final chorus", "Entry transpose"],
+          ["Write a new fill", "A separate pattern copy"],
+        ],
+      },
+      {
+        title: "Set the end of the song",
+        body: "Check the parallel chains before placing a stop. Pattern 0 ends the whole arrangement, including music on the other chains. Play from just before the ending and listen for the final release. Save a .SON copy so the structure stays editable.",
+      },
+    ],
+    related: ["edit-piano-roll", "copy-parts", "export-midi"],
+  },
+  {
+    slug: "edit-piano-roll",
+    topic: "Editing & timing",
+    art: "keys",
+    title: "Edit a looping track in the piano roll",
+    description:
+      "See all repeats of a short kick pattern, find the four notes behind them and change velocity or timing in the full-screen piano roll.",
+    keywords:
+      "double click drill down full screen piano roll four 4 notes kick loop repeats source save velocity note inspector mute solo transpose",
+    action: alexa,
+    parts: [
+      {
+        title: "Open the track",
+        body: "Double-click a populated track or select it and use **Edit → Piano Roll**. Try a kick track that sounds longer than the notes it contains. Press **S** to solo it and **Space** to listen. Press **M** to hear what the rest of the band sounds like without it.",
+        note: "Solo and mute apply to the track. The transport’s Loop button repeats a listening region. A saved track loop controls how the song repeats the notes.",
+      },
+      {
+        title: "Compare Repeats and Source",
+        body: "For a looping track, choose **Repeats** to see the notes across the playing time. Use **Auto fit** to bring the pattern into view. Switch to **Source** to inspect what the file stores.",
+        diagram: "loop",
+        note: "For a four-hit bar played four times, you hear sixteen hits. Moving the second hit in any repeat changes the second hit in all four bars.",
+      },
+      {
+        title: "Shape the part",
+        body: "Select a note to inspect its pitch, channel, velocity and timing in the song’s file ticks. Start with a small adjustment.",
+        steps: [
+          "Move a note left or right with the arrow keys. Up and down change pitch by a semitone. Hold Shift with up or down for an octave.",
+          "Drag a selected note’s velocity bar to soften it. Use **Q** to snap a selection to the grid when needed.",
+          "For a short listening loop, Alt-click the ruler for the start and Shift-click for the end. Press **L** to toggle it.",
+        ],
+      },
+      {
+        title: "Save the right version",
+        body: "Use the roll’s **Save** button to commit its draft. For a local file, save the .SON separately. For a drive song, wait for the cloud confirmation. To change just the final bar, [make an independent pattern](/guides/arrange-patterns) for that bar and edit the new copy.",
+      },
+    ],
+    related: ["arrange-patterns", "quantize-groove", "event-list-matrix"],
+  },
+  {
+    slug: "event-list-matrix",
+    topic: "Editing & timing",
+    art: "score",
+    title: "Edit MIDI events in the list and Matrix",
+    description:
+      "Inspect exact ticks, add a program comment, cue a note and switch to the Matrix grid. Know when a timing edit shifts the rest of the track.",
+    keywords:
+      "E K event list event editor Matrix command tick cue catch comment snap MIDI In Pickup Clock insert mode",
+    action: alexa,
+    parts: [
+      {
+        title: "Locate an event by ear",
+        body: "Select a populated track and press **E**. Each record has a source position. **Display** can show positions relative to the song as well. If two chains use this pattern, choose the occurrence you want to follow.",
+        steps: [
+          "Select a row and use **Cue** or the backslash key to play from it.",
+          "Press **L** to toggle Catch. Turn it off while studying one event.",
+          "Press **G** to show the timing graphic. Use **O** for Solo and **M** for Mute in this editor.",
+        ],
+      },
+      {
+        title: "Correct one timing error",
+        body: "Check the Snap value. **Q** snaps the selected event and advances to the next one. **Shift + Q** recovers the timing offset stored in the file. Use **Undo** after an experiment when you need the exact old position, since the saved offset can have limited range.",
+        note: "Check Insert mode before typing a new tick. With **Shift + I** enabled the rest of the source moves too, including hidden events and releases.",
+      },
+      {
+        title: "Name a patch",
+        body: "Find a Program Change, select the comment button or press **Shift + Esc**, and type the voice name you remember. A clear name like “Slap Bass” can help the [channel map](/guides/auto-map) interpret the patch. Use **Display** or Shift + C outside Matrix to return to the MIDI fields.",
+      },
+      {
+        title: "Work by shape in Matrix",
+        body: "Press **K** inside the event list. In Matrix you can see the notes against pitch and time. Use **Velocity** and drag vertically to alter the strength of a note. Check the edited record in the list afterward.",
+        table: [
+          ["In Matrix", "Action"],
+          ["Z / Shift + Z", "Zoom out / in"],
+          ["C / Shift + C", "Scroll forward / back"],
+          ["Insert / Shift + Insert", "Insert a controller / note"],
+          ["Delete, then Space", "Mark events, then remove them"],
+        ],
+      },
+    ],
+    related: ["edit-piano-roll", "step-input", "transform"],
+  },
+  {
+    slug: "record-midi",
+    topic: "Editing & timing",
+    art: "midi",
+    title: "Record a MIDI take in Notator",
+    description:
+      "Record with a MIDI controller or the computer keyboard. Set a count-in, overdub in Cycle and keep an idea played before you armed Record.",
+    keywords:
+      "keyboard record overdub cycle buffer recording punch autodrop layers count in shift enter computer qwerty fresh",
+    action: studio,
+    parts: [
+      {
+        title: "Set up an empty track",
+        body: "Choose **File → New Song (3.21)** or work on a copy. Select an empty track in the active pattern. Check its output and channel. You can [connect a controller](/guides/connect-midi) or play the computer keys when Record is armed.",
+        steps: [
+          "Choose **OVERDUB** for a first pass. Select the count-in and set the left locator where you want to start.",
+          "Check the track’s Quantize and Groove settings. Turn them off for an uncorrected take.",
+          "Use **Record** or the asterisk key to arm the track. Click outside any text fields.",
+        ],
+      },
+      {
+        title: "Play and check a take",
+        body: "Choose **Start** or press **0**. Play a short phrase after the count-in. The computer keys A W S E D F T G Y H U J K work as a small keyboard. Release the last note and press **Enter** to stop.",
+        steps: [
+          "Disarm Record before using editor shortcuts.",
+          "Rewind and play the same bars. If you hear nothing, check the selected pattern, mutes and destination.",
+          "Open the [piano roll](/guides/edit-piano-roll) to inspect lengths and velocities. Save a copy before experimenting with replacement.",
+        ],
+      },
+      {
+        title: "Build a part in layers",
+        body: "Set left and right locators around a short phrase. Enable **Cycle** and use **Add a layer**. Try kick on the first pass, snare on the next. Use the recording Undo control to step back a layer while recording. Stop to commit the take.",
+        note: "With track timing enabled, the new material is retimed at each wrap and on Stop before merging. Choose Musical Quantize II when you want controller moves to keep their played times.",
+      },
+      {
+        title: "Catch an unplanned idea",
+        body: "Enable **Buffer recording** before playing around during playback. Play a controller or use Shift with the note keys. Pick an empty destination and choose **Keep take** or **Shift + Enter** before Stop or the next loop. The local buffer holds the latest 16,384 events and excludes device dumps. Stopping or disabling the buffer clears it.",
+      },
+    ],
+    related: ["connect-midi", "step-input", "quantize-groove"],
+  },
+  {
+    slug: "step-input",
+    topic: "Editing & timing",
+    art: "keys",
+    title: "Enter notes and chords one step at a time",
+    description:
+      "Use Step Input to write a bass line, chord or rest without playing in tempo. Learn the difference between note length, gate and advance.",
+    keywords:
+      "step input shift K entry notation MIDI step time chord rests keyboard note gate advance",
+    action: studio,
+    parts: [
+      {
+        title: "Choose your editing surface",
+        body: "Stop playback and finish recording. Select a track in the player, score, event list or piano roll. Open **Step Input** or use **Shift + K**. Put the cursor where the first note belongs.",
+        note: "The piano roll holds changes in a draft until **Save**. The player, score and event list write to the selected track. Work on a copy when learning.",
+      },
+      {
+        title: "Set the step and gate",
+        body: "The step controls how far the cursor advances. Gate controls how long the note sounds. Look at the values beside the controls in file ticks.",
+        table: [
+          ["At 192 ticks per quarter", "Gate", "Advance"],
+          ["Quarter, full length", "192", "192"],
+          ["Eighth, full length", "96", "96"],
+          ["Eighth, half length", "48", "96"],
+        ],
+      },
+      {
+        title: "Enter a two-beat exercise",
+        body: "Choose eighth notes. Try a connected MIDI keyboard or the A–K note keys.",
+        steps: [
+          "Play and release a low note. Notice the new cursor position.",
+          "Use **Rest** to leave one silent step. Tab also works with focus on the editor canvas.",
+          "Play two notes together, then let go of both keys. Confirm they share one start time.",
+          "Finish with a single eighth note. Press **Esc** to exit Step Input.",
+        ],
+      },
+      {
+        title: "Review the result",
+        body: "A four-step phrase in eighth notes fills two quarter-note beats. Use Undo to back out the last chord as a unit. If you used the piano roll, save the draft. Play the phrase slowly and check the gate before entering more notes.",
+      },
+    ],
+    related: ["new-song", "event-list-matrix", "edit-score"],
+  },
+];

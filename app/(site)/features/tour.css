@@ -1,0 +1,648 @@
+.nt-tour-head {
+  display: grid;
+  align-items: center;
+  grid-template-columns: minmax(0, 44fr) minmax(0, 56fr);
+  gap: clamp(36px, 5.65vw, 87px);
+  padding-block: clamp(44px, 5.3vw, 78px) clamp(52px, 6.4vw, 100px);
+  border-bottom: var(--nt-rule);
+}
+.nt-tour h1 {
+  font-size: clamp(3.5rem, 6vw, 5.48rem);
+  margin: 21px 0;
+  text-wrap: balance;
+}
+.nt-tour-detail h1 {
+  font-size: clamp(2.63rem, 4.4vw, 4rem);
+  line-height: 1.045;
+  letter-spacing: -0.056em;
+}
+.nt-tour-head h1 + p,
+.nt-tour-notes h2 + p {
+  font-size: clamp(1.08rem, 1.33vw, 1.27rem);
+  max-width: 55ch;
+  line-height: 1.58;
+}
+.nt-tour-head .nt-actions {
+  gap: 20px;
+}
+.nt-tour-head .nt-button {
+  padding-inline: 21px;
+  min-height: 50px;
+}
+.nt-tour-index > div:last-child {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 20px;
+}
+.nt-tour-index > div:last-child > a {
+  display: grid;
+  grid-template-columns: 24% minmax(0, 1fr);
+  align-items: center;
+  gap: clamp(18px, 2.2vw, 36px);
+  padding: clamp(22px, 2.35vw, 38px);
+  border-radius: 15px;
+  border: var(--nt-rule);
+  background: var(--nt-paper);
+}
+.nt-tour-index > div:last-child > a:hover {
+  border-color: var(--nt-ink);
+  box-shadow: 0 4px 0 var(--nt-line);
+}
+.nt-tour-index .nt-spot {
+  width: 100%;
+  transition: transform 0.3s;
+}
+.nt-tour-index a:hover .nt-spot {
+  transform: rotate(-6deg) scale(1.06);
+}
+.nt-tour-index a:hover h3 {
+  color: var(--nt-red);
+}
+.nt-tour-index h3,
+.nt-tour-next,
+.nt-console-head,
+.nt-lane-controls,
+.nt-revert,
+.nt-play-example,
+.nt-console-foot,
+.nt-sample .nt-tag,
+.nt-revision button,
+.nt-history strong {
+  display: flex;
+  align-items: center;
+}
+.nt-tour-index h3,
+.nt-tour-next,
+.nt-console-foot {
+  justify-content: space-between;
+  gap: 13px;
+}
+.nt-tour-index p,
+.nt-tour-notes h3 + p {
+  margin-top: 11px;
+}
+.nt-tour-notes {
+  display: grid;
+  grid-template-columns: minmax(0, 34fr) minmax(0, 59fr);
+  gap: 10%;
+}
+.nt-tour-notes .nt-spot {
+  width: min(58%, 248px);
+  margin: -16px 0 20px -10%;
+}
+.nt-tour-notes > div:first-child {
+  align-self: start;
+}
+.nt-tour-notes section + section {
+  border-top: var(--nt-rule);
+  padding-top: 32px;
+  margin-top: 31px;
+}
+.nt-tour-notes h3 {
+  font-size: clamp(1.43rem, 1.98vw, 1.9rem);
+}
+.nt-tour-notes h3 + p {
+  line-height: 1.66;
+  font-size: 1.065rem;
+}
+.nt-tour-notes .nt-link {
+  margin-top: 14px;
+  color: var(--nt-red);
+}
+.nt-tour-next {
+  border-top: var(--nt-rule);
+  padding: 24px 0 46px;
+  flex-wrap: wrap;
+}
+.nt-tour-next > a:first-child {
+  color: var(--nt-mid);
+}
+.nt-tour-next > a:first-child:hover {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.nt-tour > .nt-end {
+  width: 100%;
+}
+
+.nt-console,
+.nt-sample {
+  border-radius: 18px;
+  box-shadow: 0 4px 0 var(--nt-line);
+  min-width: 0;
+}
+.nt-sample {
+  background: var(--nt-paper);
+  border: var(--nt-rule);
+  padding: clamp(25px, 2.7vw, 42px);
+}
+.nt-sample .nt-tag {
+  gap: 10px;
+  color: var(--nt-mid);
+}
+.nt-sample .nt-tag svg {
+  color: var(--nt-red);
+}
+.nt-sample .nt-chips {
+  gap: 8px;
+}
+.nt-sample .nt-chips button {
+  font-size: 0.94rem;
+  min-width: 64px;
+  border-radius: 8px;
+  padding-inline: 16px;
+  font-weight: 595;
+}
+.nt-sample h2 {
+  font-size: clamp(1.55rem, 2.1vw, 2.1rem);
+  margin-bottom: 12px;
+}
+.nt-choice {
+  padding-top: 25px;
+  margin-top: 26px;
+  border-top: var(--nt-rule);
+}
+.nt-choice .nt-link {
+  color: var(--nt-red);
+  margin-top: 19px;
+}
+.nt-revision,
+.nt-sample figcaption {
+  font-size: 0.965rem;
+  color: var(--nt-mid);
+  margin-top: 22px;
+}
+.nt-revision button {
+  font-weight: 610;
+  text-align: left;
+  gap: 8px;
+  margin-top: 8px;
+  color: var(--nt-red);
+  min-height: 36px;
+}
+.nt-history {
+  margin-top: 20px;
+}
+.nt-history li {
+  min-height: 58px;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 14px;
+  padding-block: 8px;
+  align-items: center;
+  border-bottom: var(--nt-rule);
+  font-size: 0.98rem;
+}
+.nt-history b {
+  font: 500 0.8rem var(--nt-mono);
+  border: var(--nt-rule);
+  border-radius: 6px;
+  padding: 5px;
+}
+.nt-history strong,
+.nt-history button {
+  font-size: 0.88rem;
+  min-height: 38px;
+  gap: 4px;
+  font-weight: 585;
+}
+.nt-history strong {
+  color: var(--nt-mint);
+}
+.nt-history button {
+  color: var(--nt-red);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.nt-history button:hover,
+.nt-revision button:hover {
+  color: var(--nt-ink);
+}
+.nt-page-paper {
+  border-radius: 10px;
+  background: #fff;
+  min-height: 145px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-top: 24px;
+  padding: 18px 6px;
+  border: 1px solid #e2dfd9;
+}
+.nt-page-paper img {
+  width: 100%;
+  height: auto;
+}
+
+.nt-console {
+  --nt-side: 165px;
+  padding: clamp(21px, 2.05vw, 32px);
+  color: #faf6ed;
+  background: #202220;
+  font-size: 0.95rem;
+  border: 1px solid #151714;
+  box-shadow:
+    inset 0 1px #454644,
+    0 4px 0 #141412;
+}
+.nt-site .nt-console button:focus-visible {
+  outline-color: #ff976b;
+}
+.nt-console-head {
+  gap: 17px;
+  line-height: 1.2;
+}
+.nt-console-head strong {
+  font-size: 1.19rem;
+  letter-spacing: -0.03em;
+  font-weight: 600;
+}
+.nt-console-head div span {
+  display: block;
+  font: 500 0.76rem/1.4 var(--nt-mono);
+  color: #bec0b6;
+  margin-top: 4px;
+  letter-spacing: -0.025em;
+}
+.nt-revert {
+  margin-left: auto;
+  gap: 7px;
+  font-size: 0.86rem;
+  color: #e7e3d8;
+  min-height: 38px;
+  justify-content: center;
+  min-width: 35px;
+}
+.nt-revert:disabled {
+  opacity: 0.58;
+  cursor: default;
+}
+.nt-revert:hover:enabled {
+  color: #ff996c;
+}
+.nt-play-example {
+  font-weight: 630;
+  min-height: 44px;
+  background: var(--nt-signal);
+  border-radius: 8px;
+  padding: 0 16px;
+  gap: 8px;
+  color: #191917;
+  justify-content: center;
+}
+.nt-play-example:hover {
+  background: #ff865e;
+}
+.nt-tracks {
+  position: relative;
+  margin: 23px 0 18px;
+}
+.nt-lane {
+  display: grid;
+  grid-template-columns: var(--nt-side) minmax(0, 1fr);
+  align-items: center;
+  min-height: 58px;
+  border-top: 1px solid #43463f;
+}
+.nt-lane:nth-child(4) {
+  border-bottom: 1px solid #43463f;
+}
+.nt-lane-controls {
+  gap: 6px;
+  padding-right: 18px;
+}
+.nt-lane-controls span {
+  margin-right: auto;
+  font-weight: 550;
+}
+.nt-lane-controls button,
+.nt-console-modes button,
+.nt-beats button {
+  border-radius: 6px;
+  background: #383b36;
+  color: #ecebe7;
+  font-size: 0.86rem;
+  font-weight: 600;
+  min-height: 36px;
+}
+.nt-lane-controls button {
+  font: 600 0.85rem var(--nt-mono);
+  width: 36px;
+}
+.nt-lane-controls button:hover,
+.nt-console-modes button:hover,
+.nt-beats button:hover {
+  background: #525650;
+}
+.nt-lane-controls button[aria-pressed="true"]:first-of-type {
+  background: #ff896b;
+  color: #201712;
+}
+.nt-lane-controls button[aria-pressed="true"]:last-of-type {
+  background: #ffcd72;
+  color: #201712;
+}
+.nt-lane > svg,
+.nt-rhythm {
+  background:
+    repeating-linear-gradient(90deg, #ffffff0e 0 1px, transparent 1px 6.25%),
+    repeating-linear-gradient(90deg, #ffffff20 0 1px, transparent 1px 25%), #292c29;
+}
+.nt-lane > svg {
+  display: block;
+  width: 100%;
+  height: 58px;
+  color: #ff8850;
+  border-right: 1px solid #484943;
+}
+.nt-lane:nth-child(2) > svg {
+  color: #9dd7a8;
+}
+.nt-lane:nth-child(3) > svg {
+  color: #a5c8fb;
+}
+.nt-lane:nth-child(4) > svg {
+  color: #f3c975;
+}
+.nt-console-foot,
+.nt-sound-error {
+  color: #c1c2ba;
+  font-size: 0.88rem;
+  line-height: 1.5;
+}
+.nt-sound-error {
+  margin-top: 12px;
+  color: #ff9c71;
+}
+.nt-trace {
+  position: absolute;
+  pointer-events: none;
+  inset: 0;
+  overflow: hidden;
+}
+.nt-tracks .nt-trace {
+  left: var(--nt-side);
+}
+.nt-trace > div {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-left: 2px solid #fff;
+  box-shadow: 0 0 6px #0005;
+}
+.nt-rhythm {
+  height: 93px;
+  position: relative;
+  border-block: 1px solid #42483f;
+  margin: 23px 0;
+}
+.nt-rhythm i {
+  position: absolute;
+  width: 2.8%;
+  bottom: 12px;
+  height: 42%;
+  background: #ffc66a;
+  border-radius: 2px;
+  transition: left 0.23s;
+}
+.nt-rhythm i:nth-child(4n + 1) {
+  height: 74%;
+  background: #ff743b;
+}
+.nt-rhythm i:nth-child(4n + 3) {
+  height: 58%;
+}
+.nt-console-modes,
+.nt-beats,
+.nt-repeats,
+.nt-repeats > div {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+.nt-console-modes button {
+  min-height: 43px;
+}
+.nt-console-modes button[aria-pressed="true"] {
+  background: #f8f2e5;
+  color: #202220;
+}
+.nt-groove-lab .nt-console-foot,
+.nt-loop-lab .nt-console-foot {
+  margin-top: 20px;
+}
+.nt-beats {
+  position: relative;
+  margin: 25px 0;
+}
+.nt-beats button {
+  height: clamp(53px, 6.2vw, 84px);
+  font: 600 1.3rem var(--nt-mono);
+}
+.nt-beats button[aria-pressed="true"],
+.nt-repeats i[data-on="true"] {
+  background: #ff733c;
+  color: #24231f;
+}
+.nt-beats button[aria-pressed="true"]:hover {
+  background: #ff9462;
+}
+.nt-repeats {
+  gap: 14px;
+}
+.nt-repeats > div {
+  gap: 4px;
+}
+.nt-repeats i {
+  height: 18px;
+  border-radius: 2px;
+  background: #50514c;
+}
+@media (prefers-reduced-motion: reduce) {
+  .nt-trace {
+    display: none;
+  }
+}
+@media (max-width: 1120px) {
+  .nt-tour-head {
+    gap: 32px;
+  }
+  .nt-console {
+    --nt-side: 145px;
+    padding: 20px;
+  }
+  .nt-lane-controls {
+    padding-right: 11px;
+    font-size: 0.88rem;
+  }
+  .nt-lane-controls button {
+    width: 31px;
+  }
+  .nt-tour-index > div:last-child > a {
+    grid-template-columns: 1fr;
+    align-content: start;
+  }
+  .nt-tour-index .nt-spot {
+    width: 110px;
+    margin: -10px 0 -14px -9px;
+  }
+}
+@media (max-width: 900px) {
+  .nt-tour-head,
+  .nt-tour-notes {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 36px;
+  }
+  .nt-tour-head h1 {
+    max-width: 18ch;
+  }
+  .nt-tour-head h1 + p {
+    max-width: 60ch;
+  }
+  .nt-tour-notes .nt-spot {
+    width: 145px;
+    margin: -10px 0 5px -12px;
+  }
+  .nt-tour-notes h2 {
+    font-size: 2.25rem;
+  }
+}
+@media (max-width: 700px) {
+  .nt-tour-index > div:last-child {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 15px;
+  }
+  .nt-tour-head {
+    padding-block: 35px 47px;
+    gap: 28px;
+  }
+  .nt-tour h1 {
+    font-size: clamp(2.6rem, 9.4vw, 3.6rem);
+  }
+  .nt-tour-detail h1 {
+    font-size: clamp(2.15rem, 8.3vw, 3.33rem);
+  }
+  .nt-tour-head .nt-actions {
+    margin-top: 23px;
+    gap: 16px;
+  }
+  .nt-tour-head .nt-button,
+  .nt-tour-head .nt-link {
+    font-size: 0.92rem;
+  }
+  .nt-tour-head .nt-button {
+    padding-inline: 14px;
+  }
+  .nt-tour-index > div:last-child > a {
+    gap: 12px;
+  }
+  .nt-tour-index .nt-spot {
+    width: 85px;
+  }
+  .nt-sample {
+    padding: 20px;
+  }
+  .nt-history li {
+    font-size: 0.88rem;
+    gap: 9px;
+  }
+  .nt-sample .nt-chips button {
+    font-size: 0.88rem;
+    padding-inline: 12px;
+    min-width: 0;
+  }
+  .nt-page-paper {
+    min-height: 104px;
+    padding-block: 10px;
+  }
+  .nt-score-sample .nt-page-paper {
+    margin-inline: -12px;
+  }
+}
+@media (max-width: 540px) {
+  .nt-console {
+    padding: 18px 14px;
+    --nt-side: 126px;
+  }
+  .nt-console-head {
+    gap: 12px;
+  }
+  .nt-console-head strong {
+    font-size: 1rem;
+  }
+  .nt-console-head div span {
+    font-size: 0.704rem;
+  }
+  .nt-play-example {
+    font-size: 0.9rem;
+    padding: 0 11px;
+  }
+  .nt-revert {
+    min-width: 30px;
+  }
+  .nt-revert span {
+    display: none;
+  }
+  .nt-lane-controls {
+    gap: 5px;
+    font-size: 0.84rem;
+    padding-right: 8px;
+  }
+  .nt-lane-controls button {
+    width: 30px;
+    min-height: 38px;
+    flex-shrink: 0;
+  }
+  .nt-lane,
+  .nt-lane > svg {
+    min-height: 52px;
+    height: 52px;
+  }
+  .nt-tracks {
+    margin-block: 19px 14px;
+  }
+  .nt-console-foot,
+  .nt-console-modes button {
+    font-size: 0.82rem;
+  }
+  .nt-console-modes {
+    gap: 5px;
+  }
+  .nt-repeats {
+    gap: 9px;
+  }
+  .nt-console-foot {
+    flex-wrap: wrap;
+    gap: 5px 12px;
+  }
+}
+@media (max-width: 370px) {
+  .nt-console {
+    padding-inline: 11px;
+    --nt-side: 120px;
+  }
+  .nt-console-head {
+    gap: 9px;
+  }
+  .nt-console-head div span {
+    font-size: 0.66rem;
+  }
+  .nt-console-modes button {
+    font-size: 0.73rem;
+  }
+  .nt-play-example svg {
+    display: none;
+  }
+  .nt-history li {
+    gap: 6px;
+  }
+}
+@media print {
+  .nt-tour-head {
+    display: block;
+  }
+  .nt-console,
+  .nt-tour-next {
+    display: none;
+  }
+}

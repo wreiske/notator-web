@@ -1,0 +1,108 @@
+.nt-definitions {
+  display: grid;
+  grid-template-columns: minmax(200px, 1fr) 3.45fr;
+  gap: 6%;
+  margin-bottom: 6vw;
+}
+.nt-definitions nav {
+  position: sticky;
+  top: 114px;
+  align-self: start;
+  max-height: calc(100dvh - 145px);
+  overflow: auto;
+  padding: 6px;
+}
+.nt-definitions nav > div {
+  display: flex;
+  gap: 7px;
+  flex-wrap: wrap;
+  margin-top: 15px;
+}
+.nt-definitions nav a {
+  width: 41px;
+  height: 41px;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+  border: var(--nt-rule);
+  font-weight: 560;
+}
+.nt-definitions nav a:hover {
+  background: var(--nt-ink);
+  color: var(--nt-bg);
+}
+.nt-definitions section {
+  margin-bottom: 2em;
+}
+.nt-definitions header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 2px solid var(--nt-ink);
+  padding: 0 0 14px;
+}
+.nt-definitions header h2 {
+  font: italic 510 2.9rem/1 var(--nt-italic);
+  color: var(--nt-red);
+}
+.nt-definitions header a {
+  display: none;
+}
+.nt-definitions dl > div {
+  display: grid;
+  grid-template-columns: 1fr 2.4fr;
+  gap: 6%;
+  padding: 28px 0;
+}
+.nt-definitions dl > div + div {
+  border-top: var(--nt-rule);
+}
+.nt-definitions dt {
+  font-size: 1.32rem;
+  font-weight: 650;
+  letter-spacing: -0.04em;
+  line-height: 1.22;
+}
+.nt-definitions dt a:hover,
+.nt-definitions :target dt {
+  color: var(--nt-red);
+}
+.nt-definitions dd {
+  font-size: 1.07rem;
+  line-height: 1.65;
+}
+.nt-definitions dd .nt-link {
+  margin-top: 13px;
+  font-size: 0.93rem;
+}
+@media (max-width: 870px) {
+  .nt-definitions {
+    display: block;
+    max-width: 680px;
+  }
+  .nt-definitions nav {
+    position: static;
+    padding: 4px 0 35px;
+    overflow: visible;
+    max-height: none;
+  }
+  .nt-definitions header a {
+    display: block;
+    color: var(--nt-mid);
+    font-size: 0.9rem;
+    padding: 8px;
+  }
+}
+@media (max-width: 570px) {
+  .nt-definitions dl > div {
+    display: block;
+    padding: 22px 0;
+  }
+  .nt-definitions dt {
+    margin-bottom: 10px;
+    font-size: 1.25rem;
+  }
+  .nt-definitions dd {
+    font-size: 1rem;
+  }
+}

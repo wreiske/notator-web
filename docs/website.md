@@ -1,0 +1,56 @@
+# Notator Online website
+
+The public website is part of the same Next.js static export as the sequencer. The `app/(site)` route group provides its own header, footer, typography and document scrolling. Keep those styles under `.nt-site` or prefixed with `nt-`. The app keeps its own layout and uses a fixed viewport. Both use the same theme preference, session and sign-in form.
+
+## Editing the site
+
+| Change | Source |
+| --- | --- |
+| A guide or how-to | `lib/site/articles/`, registered in `lib/site/guides.ts` |
+| Feature tour and examples | `lib/site/tour.ts` and `components/site/{Audition,TourDemos}.tsx` |
+| Compatibility rows and evidence links | `lib/site/checklist.ts` |
+| Online comparison, FAQ or glossary | `lib/site/{differences,faq,glossary}.ts` |
+| Demo library | `lib/notator/demos.ts` and `lib/site/demos.ts` |
+| Page descriptions and publication date | `lib/site/meta.ts` |
+| Search, text references and public URL list | `lib/site/discovery.ts` and `lib/site/search.ts` |
+| Crawl controls | `app/robots.ts`, route layouts, `public/_headers` and the API middleware |
+
+Give each guide a stable slug, one topic, a clear action and three related guides. Section titles become fragment links. Text supports bold, inline code and links. The same material supplies the article, search result and plain-text guide. Add natural alternative phrases to `aliases` when the screen name is different from the musician’s words for a task. Check competing searches in both directions, such as importing and exporting MIDI.
+
+Keep the publication date tied to the content, independent of the build clock. Compare the labels in each walkthrough with the current controls. Give each compatibility claim a link to a heading in the [report](parity.md) or its supporting notes. Distinguish emulator comparisons, software-only tests, partial support and unverified behavior. For example, matching the MIDI messages leaves the sound of the physical synth untested.
+
+## Public and private material
+
+The sitemap, search file and text references come from versioned editorial sources. They work without an account, database, remote API or private test corpus.
+
+- [sitemap.xml](https://notator.online/sitemap.xml) lists canonical public URLs. Account, drive, shared and API URLs stay outside this list. The private layouts set `noindex`. Authentication and access checks still belong in the API.
+- [site-search.json](https://notator.online/site-search.json) loads when the visitor opens site search. The query stays in the browser.
+- [llms.txt](https://notator.online/llms.txt) links to the pages. [llms-full.txt](https://notator.online/llms-full.txt) includes the complete guide text, glossary, FAQs and compatibility evidence. Their response headers keep the duplicate text files out of ordinary search results.
+- The community preview requests public listings and counts only when approaching that section. Keep account details, unpublished files, share tokens, local paths and private recordings out of all generated assets.
+- `/player?open=1` opens the existing file picker. `/player?demo=…` accepts a bundled demo ID. A more specific song, file or share takes precedence over the picker.
+
+## Artwork and audio
+
+The homepage has matching AVIF and WebP sizes. Its large illustration is the only high-priority picture. For the smaller illustrations, `scripts/assets/objects.webp` holds six cells, each 512 pixels square. The art script encodes the cells separately for lazy loading and creates the icon and 1200 × 630 social cards with the fonts from the export. It also renders the three score excerpts from `N_TUPLET.SON` using the app’s own score components.
+
+The MP3s are checked-in excerpts of the public demo files. They use the scheduled MIDI performance and the built-in synth at 44.1 kHz in stereo. The three roughly 32-second previews start near 2.58 s (Alexa), 34.82 s (Saving02) and 2.06 s (SavingRC). The latter two use Auto Map. The preview waveform in `lib/site/peaks.json` uses 144 bins per recording.
+
+The interactive mixer uses bars 6–9 of Alexa at 93 BPM. Channel 10 supplies drums, 2 bass, 3 guitar, and 1, 4 and 6 keys. Each stem has 455,226 decoded stereo frames at 44.1 kHz. Preserve their relative levels and common start position when replacing them. The component starts all four on one Web Audio clock. The tests check the visual note positions in `lib/site/mix.json` against the public MIDI sequence and the groove lesson against the Rust timing engine. No private recording is required to build or check the site.
+
+## Verification
+
+Run the following from the repository root with Node 22 and the project dependencies installed.
+
+```sh
+npm run build
+npm run site:check
+node --test tests/site*.test.cjs
+npm run lint
+npm test
+```
+
+After changing titles, visual assets, demo notation or public paths, run `npm run site:art` **after an initial build** to use the exported fonts. Build again to copy the new images into `out` and repeat the checks. For a new top-level route, add an entry to `publicPages`, an entry to the cover list in `scripts/site-cards.cjs` and a link from an existing page. Guide and feature cards use the article data automatically.
+
+The export check parses the actual HTML, structured data and sitemap without loading pages in a browser. It checks labels, canonical URLs, local resources, share cards, internal destinations, private exclusions and discovery files. The Linux desktop build runs these checks and the isolated site tests against its export.
+
+For a visual pass, try a small phone and a wide desktop in both themes. Follow a guide into the player, search by keyboard, change songs during a preview, solo the mixer, try a print preview, and verify navigation back to a bookmarked section. After deployment, check the clean URLs on Cloudflare Pages, including nested guide paths, a missing page, the text files and a byte-range request for preview audio. The [community deployment notes](community.md) cover changes to the service bindings and data model.

@@ -14,6 +14,8 @@
     "start": "next start",
     "lint": "eslint",
     "test": "node --test tests/*.test.cjs",
+    "site:check": "node scripts/check-site.cjs",
+    "site:art": "node scripts/site-scores.cjs && node scripts/site-cards.cjs",
     "electron:dev": "next build && electron .",
     "electron:build": "next build && electron-builder --mac --win --linux --publish never",
     "electron:build:mac": "next build && electron-builder --mac --publish never",
@@ -38,7 +40,11 @@
     "electron-builder": "^26.0.0",
     "eslint": "^9",
     "eslint-config-next": "16.1.6",
+    "fontkit": "^2.0.4",
+    "jsdom": "^26.1.0",
+    "sharp": "^0.34.5",
     "tailwindcss": "4.2.1",
-    "typescript": "^5"
+    "typescript": "^5",
+    "wawoff2": "^2.0.1"
   }
 }

@@ -1,0 +1,247 @@
+import { alexa, pickSong, studio, type Guide } from "../types";
+
+export const midiGuides: Guide[] = [
+  {
+    slug: "connect-midi",
+    aliases: ["MIDI setup", "use MIDI", "connect a keyboard", "set up MIDI"],
+    topic: "MIDI & hardware",
+    art: "midi",
+    title: "Connect a MIDI keyboard or sound module",
+    description:
+      "Play a keyboard through the built-in synth, or send a Notator song to an external instrument. Learn how inputs, ports and channels fit together.",
+    keywords:
+      "Web MIDI USB DIN cable setup interface keyboard thru panic ports Unitor controller external synth no audio",
+    action: studio,
+    parts: [
+      {
+        title: "Choose where the sound comes from",
+        body: "A MIDI cable carries playing instructions. If you choose the built-in synth, listen through the computer. If you choose a sound module, listen to the module’s audio outputs.",
+        diagram: "wire",
+        steps: [
+          "Connect a USB MIDI keyboard or interface. With five-pin cables, connect keyboard **OUT** to interface **IN**. Connect interface **OUT** to module **IN** for playback.",
+          "Open **MIDI → MIDI Settings & 6-Port Routing**. Grant MIDI access if asked. Leave SysEx off for this test.",
+          "If no devices appear, check the operating system first. The browser also needs permission and [Web MIDI support](https://developer.mozilla.org/en-US/docs/Web/API/Web_MIDI_API#browser_compatibility). You can still play songs with the built-in synth.",
+        ],
+      },
+      {
+        title: "Play a few keys",
+        body: "Select the keyboard under **MIDI inputs** for **ST In**. The other two slots represent Unitor inputs. A physical input can occupy one slot at a time.",
+        steps: [
+          "Set **Output Device** to **GM Synth (Built-in)**. Select a pitched track on port A.",
+          "Enable **MIDI THRU**. Play a key and watch for input activity. Release the key and listen for a clean stop.",
+          "If you hear two notes, check for a second route through a keyboard’s local sound or another app. Disable Thru before changing cables.",
+        ],
+      },
+      {
+        title: "Give the module its own output",
+        body: "Select the hardware output for the song’s port. Match the track channel to the receiving part on the module. Test one track, then add the others.",
+        table: [
+          ["Route", "Example destination"],
+          ["A1", "Bass on the first module, channel 1"],
+          ["B1", "Brass on another module, channel 1"],
+          ["C10", "Drums on the built-in synth"],
+        ],
+        note: "When A and B point at the same module, A1 and B1 both change its first channel. Use separate destinations or change one channel.",
+      },
+      {
+        title: "Recover from a stuck note",
+        body: "Stop the transport. Turn off Thru and use **MIDI → All Notes Off (Panic)**. Disconnect any return path that feeds the input back to itself. Reconnect one route at a time. For a first take, follow [Record MIDI](/guides/record-midi).",
+      },
+    ],
+    related: ["midi-thru", "record-midi", "midi-timing"],
+  },
+  {
+    slug: "auto-map",
+    aliases: ["Auto Map", "wrong instruments"],
+    topic: "MIDI & hardware",
+    art: "keys",
+    title: "Fix a song that sounds like all piano",
+    description:
+      "Use Auto Map to find drums, bass and other instruments in a .SON file. Check the evidence, correct one channel and keep your own assignments.",
+    keywords:
+      "General MIDI drum synth GM Auto Map kick snare piano brass organ bass drums wrong instrument channels sounds channel 10 DEADNITE",
+    action: alexa,
+    parts: [
+      {
+        title: "Start with a familiar part",
+        body: "An Atari arrangement may expect the synth rack to be set up before the first note. With no patch selected, several parts may start on piano. Listen to a bass line or solo the kick first.",
+        steps: [
+          "If a suggestion appears on open, choose **Review** to see the proposed instruments. Choose **Keep original** when using the saved hardware setup.",
+          "You can always open **MIDI → MIDI Channel Map** and choose **Auto Map all**.",
+          "Select the port letter, find the channel and compare its track names and stored program with the suggested sound.",
+        ],
+      },
+      {
+        title: "Read the channel map",
+        body: "Each port A–F has 16 channels. The opening suggestion protects explicit programs, even program 0 (piano). Instrument names help when a song leaves the patch up to the musician. A drum machine’s program may select a pattern.",
+        diagram: "routing",
+        table: [
+          ["Evidence in the song", "What to try"],
+          ["Kick and snare on A9 with an HR-16 label", "A drum kit, routed to A10 for GM"],
+          ["Bass on B1", "A bass patch on B1"],
+          ["Strings and piano on A1", "Check for program changes before forcing one sound"],
+          ["Melody on A10", "Move to a free A channel if drums need A10"],
+        ],
+      },
+      {
+        title: "Compare before and after",
+        body: "Pick a different sound for a channel that still sounds wrong. The next **Auto Map all** respects that manual choice. Use the curved arrow to release a single assignment.",
+        steps: [
+          "Check warnings about full ports and shared hardware channels.",
+          "Choose **Apply** and replay the same few bars. Unsolo the part and listen in context.",
+          "Use **Reset all** to return to original programs, mixer defaults and the GM drum channels, then **Apply**.",
+        ],
+        note: "The map is a playback choice. Keep your source .SON. Choose [Export Song as MIDI](/guides/export-midi) for a MIDI file using the applied GM map.",
+      },
+      {
+        title: "Choose a default for future songs",
+        body: "Under **When opening songs**, choose **Ask if sounds differ**, **Auto Map** or **Keep original**. Use the first setting when switching between old General MIDI arrangements and tracks written for a particular rig. If you find a sound bank, [inspect its patches](/guides/sysex-and-banks) before guessing.",
+      },
+    ],
+    related: ["sysex-and-banks", "hr16", "export-midi"],
+  },
+  {
+    slug: "sysex-and-banks",
+    topic: "MIDI & hardware",
+    art: "disk",
+    title: "Read a setup track and load a sound bank",
+    description:
+      "Tell a Program Change from a System Exclusive dump. Inspect stored patches and try a companion .SON, .MID or .SYX bank without sending it to a device.",
+    keywords:
+      "SysEx syx bulk dump setup patch Kawai Roland Korg Alesis banks programs PC 108 sound audition DEADNITE",
+    action: pickSong,
+    parts: [
+      {
+        title: "Check what was actually saved",
+        body: "A Program Change selects a slot. A System Exclusive (SysEx) message may contain the settings for that slot. A track called “Setup” can hold either, both, or just a few controller messages.",
+        steps: [
+          "Open **MIDI → MIDI Channel Map** and expand **Device setup**.",
+          "Read the port, channel and program alongside the evidence. **Name** uses a labeled track. **SysEx** indicates a recognized header. **Both** connects the two.",
+          "Open the event list for the setup track to check the order of messages. Program values here run from 0 to 127. A device ID and a part’s receive channel are different settings.",
+        ],
+      },
+      {
+        title: "Work through a real example",
+        body: "In the [DEADNITE test song](https://github.com/wreiske/notator-web/blob/main/docs/device-setup.md#what-deadnite-contains), pattern 16 names three devices. There are no SysEx events. The numbers tell us which slots were requested, with one strong clue about drums.",
+        table: [
+          ["Track", "Message", "What it tells us"],
+          ["HR-16", "Ch 9 · PC 8", "Kick and snare support a drum kit"],
+          ["U-20", "Ch 11 · PC 2", "The selected patch still needs its bank"],
+          ["K1", "Ch 16 · PC 108", "Multi B-5 in normal mode, with unknown contents"],
+        ],
+      },
+      {
+        title: "Bring a separate backup",
+        body: "Keep the arrangement open. Choose **Load a local sound bank** in MIDI Map. Pick a .SON backup, a Standard MIDI file, or a set of complete .syx files together, up to 2 MB.",
+        steps: [
+          "Open **Browse saved sounds** for the available device. Choose the source bank and destination port.",
+          "Preview a part or drum key where available. Check for missing sounds, splits and channel conflicts.",
+          "Stage the sounds you want and choose **Apply**. Replay the passage. Keep the backup alongside your song so you can load it again.",
+        ],
+        note: "The bank picker reads the file locally. It never transmits the bank. These audition settings do not rewrite the song or clone the original instrument.",
+      },
+      {
+        title: "Keep hardware transfers deliberate",
+        body: "Leave SysEx transmission disabled while investigating an old song. A dump can overwrite user memory. Back up the instrument and confirm its model, device ID and contents before considering a transfer. The player restricts setup transmission to local songs. A drive or shared song can still be inspected.",
+      },
+    ],
+    related: ["hr16", "kawai-k1", "roland-u20"],
+  },
+  {
+    slug: "midi-timing",
+    topic: "Sync & tempo",
+    art: "midi",
+    title: "Sync to MIDI Clock and pace a DIN output",
+    description:
+      "Follow an external clock, read the LOCKED and WAITING indicators, and choose between direct output and cable timing for a vintage MIDI rig.",
+    keywords:
+      "MIDI CLK sync song position pointer tempo master clock slave DIN latency jitter stuck notes playback chase click timing",
+    action: studio,
+    parts: [
+      {
+        title: "Pick one clock source",
+        body: "Use the internal clock to follow the song’s tempo changes. To run the sequencer from a drum machine, set that machine to send MIDI Clock and transport messages.",
+        steps: [
+          "Connect its output to an interface input. In **MIDI Settings & 6-Port Routing**, choose that input as **ST In**.",
+          "Select **MIDI CLK** on the transport. Start the drum machine.",
+          "Check that the displayed tempo follows the source. The player suppresses outgoing clock and transport while following the external source.",
+        ],
+      },
+      {
+        title: "Read the transport",
+        body: "Each incoming pulse advances a twenty-fourth of a quarter note. The tempo estimate spaces events between pulses and leaves the song’s saved tempo alone.",
+        table: [
+          ["State or message", "Expected result"],
+          ["LOCKED", "Tempo follows arriving clock pulses"],
+          ["WAITING", "After half a second without pulses, notes release and position holds"],
+          ["Stop then Continue", "Playback resumes from the held position"],
+          ["Song Position Pointer", "The sequencer locates to the requested position"],
+        ],
+      },
+      {
+        title: "Try an older DIN destination",
+        body: "Return to internal playback and stop. Choose **Flags → MIDI output timing**. **Direct** hands timing to the driver. **DIN cable** spaces song messages at 31,250 bits per second. This can help a vintage destination that struggles with dense bursts.",
+        diagram: "timing",
+        note: "DIN pacing applies when starting internal playback. Thru, manual transfers, the built-in synth, external sync and starts with recording armed use direct timing.",
+      },
+      {
+        title: "Find the bottleneck",
+        body: "Two ports routed to one physical device share its cable. A long setup dump can hold up later clock messages. Compare the same passage with separate outputs, then try Direct if the interface already handles pacing. Stop or use Panic to cancel a pending run.",
+      },
+    ],
+    related: ["connect-midi", "tap-sync", "midi-time-code"],
+  },
+  {
+    slug: "export-midi",
+    aliases: ["SON to MIDI", "export MIDI file"],
+    topic: "MIDI & hardware",
+    art: "disk",
+    title: "Convert a Notator .SON to a MIDI file",
+    description:
+      "Choose the right .MID export for a DAW, a classic setup or a single pattern. Check the tempo map, ports, instrument assignments and first notes.",
+    keywords:
+      "convert SON to MID Standard MIDI File SMF DAW Logic Cubase Ableton Reaper MIDI port 3.21 export multitrack",
+    action: pickSong,
+    parts: [
+      {
+        title: "Keep the original alongside the export",
+        body: "Open a copy of the .SON. Listen through the intro and a pattern change. Note the first sounding bar, tempo and the track that carries the tune. A MIDI file carries musical messages. Keep the .SON for its editable pattern structure and score settings.",
+      },
+      {
+        title: "Choose one of three exports",
+        body: "Open **File**. Pick the command that matches what the receiving program needs. For a modern synth, [check Auto Map](/guides/auto-map) before using the first option.",
+        table: [
+          ["File command", "What you get"],
+          [
+            "Export Song as MIDI (.MID)",
+            "Tracks grouped by source slot with the applied GM channel map and mixer defaults",
+          ],
+          [
+            "Export Original MIDI by Port",
+            "An ordered pass through the arrangement or selected pattern, one data track per used port",
+          ],
+          [
+            "Export Pattern 3.21 MIDI",
+            "A single pattern using the original sequencer’s export rules",
+          ],
+        ],
+      },
+      {
+        title: "Retain the hardware performance",
+        body: "The port export preserves original channels, program changes, complete SysEx, evaluated RMG messages, tempo map and the 192 or 384 tick division. It leaves out metronome, transport, proprietary mixer faders, interactive waits and audition mutes.",
+        note: "A .MID with embedded SysEx may reprogram an instrument. Check the destination’s import and playback settings before routing it to hardware.",
+      },
+      {
+        title: "Check the result in your DAW",
+        body: "Start with software instruments. Import into a fresh project.",
+        steps: [
+          "Choose to follow the file’s tempo map when the DAW offers that option.",
+          "Check the first note and a later bar against the original. Keep any space for a setup passage.",
+          "If two parts change one another’s patches, check whether the DAW merged the ports. Route the imported tracks to separate instruments.",
+          "Listen to the drum notes and check the kit. A local approximation of a vintage sound bank does not travel with the MIDI file.",
+        ],
+      },
+    ],
+    related: ["auto-map", "import-midi", "son-file-format"],
+  },
+];

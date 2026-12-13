@@ -58,6 +58,7 @@ export const onRequest: PagesFunction<Env> = async (context) => {
   const headers = result.headers;
   headers.set("Cache-Control", "private, no-store");
   headers.set("X-Content-Type-Options", "nosniff");
+  headers.set("X-Robots-Tag", "noindex, nofollow");
   headers.append("Vary", "Origin");
   if (origin && allowed) {
     headers.set("Access-Control-Allow-Origin", origin);

@@ -1,0 +1,169 @@
+import { type Action, type Guide } from "../types";
+
+const example: Action = ["Open the score example", "/player?demo=example"];
+
+export const scoreGuides: Guide[] = [
+  {
+    slug: "edit-score",
+    topic: "Scores",
+    art: "score",
+    title: "Read and edit a Notator score",
+    description:
+      "Open the full score editor, follow a part across patterns, enter a note and compare the written music with the performance.",
+    keywords:
+      "notation sheet music insert note score editor pitch clef notes rests sharp flat staff part split events follow",
+    action: example,
+    parts: [
+      {
+        title: "Follow one part",
+        body: "Open the score example and select a populated track. The lower score follows your track slot across patterns. For a larger view choose **Edit → Music Score Editor**. On a small screen, open **Tools** for the entry palette.",
+        steps: [
+          "Use the active track selector to choose the part you want to work on.",
+          "Choose **Scroll** and enable **Catch** to follow the playing position. Stop on the first phrase.",
+          "Turn on **Split Events** to see the MIDI records above the score.",
+        ],
+      },
+      {
+        title: "Choose what to read",
+        body: "Under **Show**, choose **Written** for the stored events. Switch to **Playback** to include track loops, delay, transpose and note filters. A short written part may fill several bars when performed.",
+        diagram: "score",
+        note: "Display quantize changes how rhythm is shown. To move the played notes, use the separate [track timing tools](/guides/quantize-groove).",
+      },
+      {
+        title: "Enter and correct a note",
+        body: "Work on a copy in Written view. Choose a voice when the staff offers more than one.",
+        steps: [
+          "Select a value under **Insert Notes**. Toggle **Dotted** if needed. Tap the staff where the note belongs.",
+          "Return to **Select / Seek**. Select a note and try **H** or **Shift + H** for a different spelling. **Alt + H** returns to automatic spelling.",
+          "Use the quarter rest tool to place an explicit rest. Move vertically to set its height. Return to Select before navigating.",
+        ],
+      },
+      {
+        title: "Check the whole phrase",
+        body: "Listen from the preceding bar. Watch the highlighted record, then switch to **Page** and check spacing. For connected voices, review [staff style and tuplets](/guides/polyphonic-score). Save the song to retain the notation along with the notes.",
+      },
+    ],
+    related: ["polyphonic-score", "note-signs", "print-score"],
+  },
+  {
+    slug: "polyphonic-score",
+    topic: "Scores",
+    art: "score",
+    title: "Separate voices and write tuplets",
+    description:
+      "Use the polyphonic and tuplet examples to lay out independent lines, choose a display grid and correct the written grouping of a phrase.",
+    keywords:
+      "triplet n-tuplet quintuplet stem voices score polyphony chord independent rests beaming 4 staff style",
+    action: ["Open Polyphony", "/player?demo=polyphon"],
+    parts: [
+      {
+        title: "Trace the voices to their channels",
+        body: "Open the Polyphony demo. Select a music track, open **Music Score Editor** and turn on **Split Events**. Compare the channels of a long held note and the short notes sounding above it. In a polyphonic staff the channel can identify the voice.",
+      },
+      {
+        title: "Set up the staff",
+        body: "Open **Layout / Staff**. In the staff style settings, find **Polyphonic voices**. Match up to four voices to the original MIDI channels. Check the rest settings on each line before choosing **Apply Staff Style**.",
+        steps: [
+          "Read the part in Written view with the original **Track format**.",
+          "Choose the intended entry voice before inserting another note. Check its channel in the split list.",
+          "If a note appears on the wrong line, inspect that note’s channel and staff assignment first.",
+        ],
+      },
+      {
+        title: "Compare straight and triplet values",
+        body: "Save any changes before opening the [N-Tuplet demo](/player?demo=tuplets). Compare a straight eighth-note display grid with **Q 1/8 + 1/12**. The second grid gives the layout engine both straight and triplet positions to work with. Listen for the same performance after switching the display.",
+      },
+      {
+        title: "Adjust an individual group",
+        body: "In **Layout / Staff**, select the note in the single-note attributes panel. Check **N-Tuplet**, its count, span and direction. Save note attributes and inspect the result in Page view.",
+        note: "Check where the beam breaks and whether an explicit rest belongs in the group. A display problem is easiest to fix while the performed timing is still intact.",
+      },
+    ],
+    related: ["edit-score", "step-input", "print-score"],
+  },
+  {
+    slug: "drum-score",
+    topic: "Scores",
+    art: "score",
+    title: "Turn a drum track into readable percussion",
+    description:
+      "Map kick, snare and hi-hat triggers to positions, noteheads and voices on a percussion staff while retaining the original MIDI pitches.",
+    keywords:
+      "percussion score map drums cymbal cross notehead staff snare notation drum map slot 7",
+    action: ["Open Drum Map", "/player?demo=drummap"],
+    parts: [
+      {
+        title: "Identify the actual keys",
+        body: "Start with the Drum Map demo or your own kit. Select the percussion track. Use **E** to check the incoming note numbers and play an isolated hit. A custom drum machine may use different trigger notes from a General MIDI kit.",
+      },
+      {
+        title: "Set the score mapping",
+        body: "Open **Options → Drum Map**. If the song lacks a Slot 7 setup, save a separate copy before upgrading. Filter by the note or drum name and look at the row for the trigger you identified.",
+        table: [
+          ["Field", "What to set"],
+          ["In Note", "Find the original trigger here"],
+          ["Name", "A short label up to four characters"],
+          ["Head", "A readable shape, such as a cross for the hat"],
+          ["Voice", "The rhythmic line the hit belongs to"],
+          ["Display", "Where this trigger should appear on the staff"],
+        ],
+      },
+      {
+        title: "Check a bar with two voices",
+        body: "Save your map changes. Open **Edit → Music Score Editor**. Select **Percussion** for the staff. Inspect a beat where kick and hat sound together. If they compete for the same space, check the display positions, voices and stems.",
+      },
+      {
+        title: "Test the round trip",
+        body: "Choose the intended drum key in the score editor before placing a new hit. Check its original pitch in Split Events and listen to the bar. If the written position is right but the kit sounds wrong, inspect the [instrument map](/guides/auto-map). The display pitch and the sound assignment do different jobs.",
+      },
+    ],
+    related: ["hyper-edit", "hr16", "print-score"],
+  },
+  {
+    slug: "print-score",
+    topic: "Scores",
+    art: "score",
+    title: "Print sheet music or export a score",
+    description:
+      "Prepare A4 or US Letter pages, save a PDF from the print dialog, export vector SVG or make a monochrome Atari GEM .IMG.",
+    keywords:
+      "print score sheet music export PDF page layout engraving printer GEM IMG SVG fonts GDOS zoom margins",
+    action: example,
+    parts: [
+      {
+        title: "Decide which version to print",
+        body: "Open **Edit → Music Score Editor**. **Written** shows the saved part. **Playback** includes looped and transformed material. Use **Page** for sheets and **Scroll** for a continuous view. Select the intended part and check the opening clef, key and time signature.",
+      },
+      {
+        title: "Prepare the pages",
+        body: "Choose **A4** or **US Letter** to match your printer. When a saved range is available, compare it with **All bars** so an old print selection does not cut off the ending.",
+        steps: [
+          "Open **Layout / Staff** to check margins, staff style and fonts.",
+          "Look at the most crowded system, a tie across a line break and the last bar. Check the space for lyrics or chord names.",
+          "When matching an archival print, use the original printer adaptation and local GDOS fonts if available. Missing faces can change letter shapes.",
+        ],
+      },
+      {
+        title: "Choose the output",
+        body: "Keep the editable .SON with the exported sheet. The three output controls serve different purposes.",
+        table: [
+          ["Control", "Output"],
+          ["Print", "Browser print dialog. Choose a printer or Save as PDF where available."],
+          [
+            "SVG",
+            "A single vector file containing all pages in Page mode, or the scrolling score.",
+          ],
+          [
+            "IMG",
+            "Monochrome Atari GEM image. Choose page size and resolution, then save a page or all pages as a ZIP.",
+          ],
+        ],
+      },
+      {
+        title: "Check the physical size",
+        body: "Inspect the print preview before making a full set. Browser margins, headers and scaling can move the music. Check the page size and compare one test sheet at actual size. If a mark appears clipped in the preview, return to the score layout and adjust the spacing first.",
+      },
+    ],
+    related: ["edit-score", "chords-and-lyrics", "drum-score"],
+  },
+];

@@ -889,6 +889,10 @@ export function TransportBar({
             onClick: () => setShortcutsOpen(true),
           },
           {
+            label: "Guides & tutorials ↗",
+            href: "https://notator.online/guides",
+          },
+          {
             label: "GitHub Repository ↗",
             href: "https://github.com/wreiske/notator-web",
           },

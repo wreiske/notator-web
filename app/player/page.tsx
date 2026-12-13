@@ -1,6 +1,7 @@
 "use client";
 
 import "./faders.css";
+import { Launch } from "@/components/site/Launch";
 import "./key-macros.css";
 import { KeyboardMacrosDialog, type KeyWindow } from "@/components/dialogs/KeyboardMacrosDialog";
 import { SongMemoriesDialog } from "@/components/dialogs/SongMemoriesDialog";
@@ -384,7 +385,12 @@ function PlayerContent() {
 
   // Refs
   const engineRef = useRef<PlaybackEngine | null>(null);
-  const [showSongPicker, setShowSongPicker] = useState(false);
+  // Import guides can open the full picker, including .BON and .ST files.
+  // A specific song, share or library link always takes precedence.
+  const [showSongPicker, setShowSongPicker] = useState(
+    () => searchParams.get("open") === "1" &&
+      !["file", "song", "demo", "shared"].some(key => searchParams.has(key)),
+  );
   const [pickerError, setPickerError] = useState<string | null>(null);
   const auxFileInputRef = useRef<HTMLInputElement>(null);
   const auxImportKindRef = useRef<"mid" | "arr" | "pat" | "seq">("mid");
@@ -4753,15 +4759,7 @@ function PlayerContent() {
 
 export default function PlayerPage() {
   return (
-    <Suspense
-      fallback={
-        <div className="flex min-h-screen items-center justify-center bg-notator-bg-deep">
-          <div className="animate-pulse text-sm text-notator-text-muted">
-            Loading…
-          </div>
-        </div>
-      }
-    >
+    <Suspense fallback={<Launch page="player" />}>
       <PlayerContent />
     </Suspense>
   );

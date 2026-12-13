@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { Launch } from "@/components/site/Launch";
 import { useSearchParams } from "next/navigation";
 import { SongDetail } from "@/components/songs/SongDetail";
 import { Suspense, useEffect, useRef, useState } from "react";
@@ -305,7 +306,7 @@ function CommunityRoute() {
 }
 export default function CommunityPage() {
   return (
-    <Suspense fallback={<p className="p-8">Loading community…</p>}>
+    <Suspense fallback={<Launch page="community" />}>
       <CommunityRoute />
     </Suspense>
   );

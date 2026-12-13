@@ -1,0 +1,223 @@
+.nt-check-filters,
+.nt-badge,
+.nt-register nav a,
+.nt-register section > div {
+  display: flex;
+  align-items: center;
+}
+.nt-check-filters {
+  gap: 9px;
+  margin-top: 21px;
+  flex-wrap: wrap;
+}
+.nt-check-filters button {
+  border: var(--nt-rule);
+  padding: 9px 16px;
+  border-radius: 24px;
+  font-size: 0.91rem;
+  line-height: 1.4;
+  font-weight: 555;
+  min-height: 42px;
+}
+.nt-check-filters button:is([aria-pressed="true"], :hover) {
+  border-color: var(--nt-ink);
+}
+.nt-check-filters button[aria-pressed="true"] {
+  background: var(--nt-ink);
+  color: var(--nt-bg);
+}
+.nt-check-filters button[aria-pressed="true"] span {
+  color: inherit;
+}
+.nt-badge {
+  gap: 8px;
+  line-height: 1.4;
+  font-size: 0.91rem;
+  font-weight: 555;
+}
+.nt-checked {
+  color: var(--nt-mint);
+}
+.nt-tested {
+  color: #285c97;
+}
+[data-theme="dark"] .nt-tested {
+  color: #a5cef6;
+}
+.nt-partial {
+  color: var(--nt-red);
+}
+.nt-open {
+  color: var(--nt-mid);
+}
+.nt-explanation {
+  margin-top: 16px;
+  font-size: 0.95rem;
+}
+.nt-register {
+  display: grid;
+  grid-template-columns: minmax(160px, 19%) minmax(0, 1fr);
+  gap: 7%;
+  border-top: var(--nt-rule);
+  padding-block: 54px;
+}
+.nt-register nav {
+  position: sticky;
+  top: 110px;
+  align-self: start;
+}
+.nt-register nav a,
+.nt-register section > div {
+  justify-content: space-between;
+  gap: 17px;
+}
+.nt-register nav a {
+  font-weight: 570;
+  padding: 11px 0;
+  border-bottom: var(--nt-rule);
+}
+.nt-register nav a:last-child {
+  margin-top: 16px;
+  border: none;
+}
+.nt-register nav span {
+  font: 500 0.83rem var(--nt-mono);
+  color: var(--nt-fade);
+}
+.nt-register :is(nav a:last-child, section > div > a:last-child) {
+  font-weight: 450;
+  font-size: 0.92rem;
+  color: var(--nt-mid);
+}
+.nt-register :is(h3 a, nav a, section > div a):hover {
+  color: var(--nt-red);
+}
+.nt-register section + section {
+  padding-top: 64px;
+}
+.nt-register h2 {
+  font-size: clamp(2.25rem, 3vw, 3.25rem);
+}
+.nt-register h2 + p {
+  font-size: 1.125rem;
+  margin-top: 17px;
+  max-width: 71ch;
+  line-height: 1.64;
+}
+.nt-register ul {
+  margin-block: 28px 20px;
+  border-top: var(--nt-rule);
+}
+.nt-register li {
+  display: grid;
+  grid-template-columns: 158px minmax(0, 1fr);
+  gap: 22px;
+  padding-block: 22px;
+  align-items: start;
+  border-bottom: var(--nt-rule);
+}
+.nt-register li span {
+  margin-top: 2px;
+}
+.nt-register li:target {
+  background: var(--nt-tint);
+  box-shadow:
+    12px 0 var(--nt-tint),
+    -12px 0 var(--nt-tint),
+    -15px 0 var(--nt-signal);
+}
+.nt-result-link {
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  gap: 6px;
+  min-height: 32px;
+  margin-block: -4px;
+}
+.nt-result-link > svg {
+  color: var(--nt-fade);
+  opacity: 0.5;
+}
+.nt-result-link:hover > svg,
+.nt-result-link:focus-visible > svg {
+  opacity: 1;
+  color: var(--nt-red);
+}
+.nt-register li h3 {
+  font-size: 1.1rem;
+  line-height: 1.39;
+  letter-spacing: -0.025em;
+  font-weight: 625;
+}
+.nt-register li h3 svg {
+  display: inline-block;
+  margin-left: 7px;
+  color: var(--nt-fade);
+  vertical-align: baseline;
+}
+.nt-register li p {
+  margin-top: 5px;
+  max-width: 72ch;
+}
+.nt-site .nt-method {
+  border-top: var(--nt-rule);
+}
+@media (max-width: 960px) {
+  .nt-register li {
+    grid-template-columns: 1fr;
+    gap: 9px;
+  }
+  .nt-register {
+    gap: 5%;
+  }
+}
+@media (max-width: 760px) {
+  .nt-register {
+    display: block;
+    padding-block: 25px 45px;
+  }
+  .nt-register nav {
+    position: static;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px 20px;
+    margin-bottom: 34px;
+  }
+  .nt-register nav a {
+    gap: 8px;
+    font-size: 0.99rem;
+  }
+  .nt-register nav a:last-child {
+    display: none;
+  }
+  .nt-register h2 + p {
+    font-size: 1.03rem;
+  }
+  .nt-register section + section {
+    padding-top: 47px;
+  }
+  .nt-register li {
+    padding-block: 18px;
+  }
+  .nt-check-filters button {
+    padding: 8px 12px;
+  }
+  .nt-badge,
+  .nt-check-filters button {
+    font-size: 0.87rem;
+  }
+}
+@media print {
+  .nt-register {
+    display: block;
+    padding: 0;
+  }
+  .nt-register li {
+    break-inside: avoid;
+    padding: 8px 0;
+  }
+  .nt-register nav,
+  .nt-register section > div {
+    display: none;
+  }
+}

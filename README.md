@@ -6,6 +6,8 @@
 
 A browser-based sequencer, score editor and player for **Notator SL 3.21** `.SON` files, built with modern Web Audio and Web MIDI APIs. A tribute to the legendary C-Lab/eMagic Notator sequencer for the Atari ST.
 
+Explore the [interactive studio tour](https://notator.online/features), [guides](https://notator.online/guides), [demo songs](https://notator.online/demos) and [Notator SL compatibility checklist](https://notator.online/compatibility). See [Website maintenance](docs/website.md) for the public pages, artwork, search and export checks.
+
 ## ✨ Features
 
 - Play patterns, loops and four Arrange chains with either Atari ST clock timing or exact BPM. Mute and solo tracks, change tempo, and follow the same track through pattern changes.
@@ -57,14 +59,16 @@ Press **J** for Hyper Edit. On the main page, **K** opens Graphic Arrange. The [
 notator-web/
 ├── app/                           # Next.js App Router
 │   ├── layout.tsx                 # Root layout + metadata
-│   ├── page.tsx                   # Landing page
+│   ├── (site)/                    # Homepage, features, demos, compatibility and guides
 │   ├── player/page.tsx            # Main player view
 │   └── globals.css                # System, dark and light themes
 ├── components/
+│   ├── site/                      # Public navigation, examples and reading tools
 │   ├── ui/FileDropZone.tsx        # Drag-and-drop .SON upload
 │   ├── transport/TransportBar.tsx # Play/stop/pause/tempo controls
 │   └── tracks/TrackList.tsx       # Track display + mute/solo
 ├── lib/
+│   ├── site/                      # Editorial content, search and discovery data
 │   ├── son-parser/
 │   │   ├── wasm-adapter.ts        # openSonDocument(): load, edit, save via WASM
 │   │   └── types.ts               # SongData view types
@@ -77,6 +81,8 @@ notator-web/
 ├── migrations/                    # D1 migrations in application order
 ├── public/
 │   ├── demos/                     # Bundled .SON demo files
+│   ├── listen/                    # Preview and mixer audio from public demos
+│   ├── studio/                    # Responsive illustrations, scores and social cards
 │   └── webaudiofont/              # Vendored WebAudioFont player
 ├── tools/
 │   ├── oracle/                    # Local Atari regression harnesses

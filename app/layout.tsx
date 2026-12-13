@@ -17,36 +17,11 @@ const geistMono = Geist_Mono({
 
 export const metadata: Metadata = {
   metadataBase: new URL("https://notator.online"),
-  title: "Notator Online — Atari ST MIDI Sequencer Community",
-  description:
-    "Play, share, and archive Notator SL .SON files with the Atari ST community. Upload your songs, discover music, and connect with fellow Notator users.",
-  keywords: [
-    "Notator",
-    "Notator SL",
-    "Creator",
-    "Atari ST",
-    "MIDI sequencer",
-    "Web MIDI",
-    ".SON files",
-    "music",
-    "retro",
-    "community",
-    "archive",
-  ],
-  openGraph: {
-    title: "Notator Online — Atari ST MIDI Sequencer Community",
-    description:
-      "Play, share, and archive Notator SL .SON files with the Atari ST community.",
-    url: "https://notator.online",
-    siteName: "Notator Online",
-    type: "website",
-  },
-  twitter: {
-    card: "summary",
-    title: "Notator Online — Atari ST MIDI Sequencer Community",
-    description:
-      "Play, share, and archive Notator SL .SON files with the Atari ST community.",
-  },
+  title: "Notator Online",
+  applicationName: "Notator Online",
+  description: "A web sequencer, editor and private library for Atari ST Notator SL and Creator songs.",
+  referrer: "strict-origin-when-cross-origin",
+  icons: {apple: "/studio/mark.png"},
 };
 
 export default function RootLayout({
@@ -75,7 +50,7 @@ export default function RootLayout({
         className={`${geistSans.variable} ${geistMono.variable} antialiased flex flex-col h-[100dvh] overflow-hidden`}
       >
         <TitleBar />
-        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+        <div className="notator-frame flex min-h-0 flex-1 flex-col overflow-y-auto">
           <Providers>{children}</Providers>
         </div>
       </body>

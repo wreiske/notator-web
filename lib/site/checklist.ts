@@ -1,0 +1,525 @@
+import { slugify } from "./types";
+import { evidence, report, source } from "./meta";
+
+export const statusNames = {
+  checked: "Compared",
+  tested: "Software tested",
+  partial: "Partial",
+  open: "Unverified",
+} as const;
+export const statusMeaning = {
+  checked:
+    "Compared with Notator SL 3.21 running on an emulated Atari ST. Each result covers the cases described.",
+  tested:
+    "Checked with files, simulated inputs or rendered audio. The check covers this implementation.",
+  partial: "An identified difference, constraint or approximation matters here.",
+  open: "The available evidence cannot establish this behavior.",
+} as const;
+export type Status = keyof typeof statusNames;
+export type Criterion = { name: string; detail: string; status: Status; reference: string };
+export const checkId = ({ name }: Criterion) => "check-" + slugify(name);
+export type Area = {
+  id: string;
+  title: string;
+  description: string;
+  guide: string;
+  rows: Criterion[];
+};
+const docs = source + "/blob/main/docs";
+const bank = docs + "/device-setup.md#";
+const result = (name: string, detail: string, status: Status, reference: string): Criterion => ({
+  name,
+  detail,
+  status,
+  reference: reference.startsWith("https:") ? reference : evidence + "#" + reference,
+});
+const compared = (name: string, detail: string, link: string) =>
+  result(name, detail, "checked", link);
+const tested = (name: string, detail: string, link: string) => result(name, detail, "tested", link);
+const partial = (name: string, detail: string, link: string) =>
+  result(name, detail, "partial", link);
+const unknown = (name: string, detail: string, link: string) => result(name, detail, "open", link);
+const timing = report + "#groove";
+export const checklist: Area[] = [
+  {
+    id: "playback",
+    title: "Playback",
+    guide: "playback-timing",
+    description:
+      "The original program and the web player sent the same musical messages in the same order in both 129-song runs. Timing and the sounds produced by a synth are separate measurements.",
+    rows: [
+      compared(
+        "Arrangement playback",
+        "The first pass compared 919,430 MIDI messages including 381,404 note attacks and 563 SysEx messages. Startup positioning and extra sustain clearing were counted separately.",
+        report + "#playback",
+      ),
+      compared(
+        "Independent second capture",
+        "The second pass matched its own 919,399 messages, with 381,389 attacks. Manual cutoffs account for the difference between runs.",
+        report + "#playback",
+      ),
+      compared(
+        "MIDI Clock output",
+        "The captures contained 1,130,821 and 1,130,652 clock pulses respectively. The tests compare pulse counts separately from musical content.",
+        report + "#playback",
+      ),
+      compared(
+        "Atari clock rate",
+        "In the first pass the largest measured difference from the second beat to the final clock was 2.041 ms. This compares elapsed intervals.",
+        "clock-rate-and-cable-time",
+      ),
+      compared(
+        "Clock on and off events",
+        "Four captures checked switches at a pulse boundary and the clock on a pattern 0 stop tick.",
+        "midi-clock-switches",
+      ),
+      compared(
+        "MIDI Clock input",
+        "Incoming transport and note sequences were checked at both 192 and 384 ticks per quarter note. Physical interface jitter is separate.",
+        "midi-clock-input",
+      ),
+      compared(
+        "Cycle and locators",
+        "23 saved Cycle cases include held notes, different locator phases and the boundary at a song stop.",
+        "saved-cycle-playback",
+      ),
+      compared(
+        "Tempo loops",
+        "Reference captures include open-ended tempo changes. The comparison covers the recorded part of each loop.",
+        "open-tempo-loops",
+      ),
+      compared(
+        "Paced MIDI output",
+        "DIN cable mode retained message order in two modeled cable runs. The 99th percentile start differences were 4.640 and 4.893 ms.",
+        "optional-din-output-timing",
+      ),
+      tested(
+        "Busy and hidden tabs",
+        "Simulated late callbacks reproduced scheduled note times over 145 files, including 405,299 attacks per pass. A suspended tab behaves differently.",
+        "browser-synth-timing",
+      ),
+      tested(
+        "Live note changes",
+        "The next unscheduled tick reconciles held notes on edited and linked tracks. Messages already queued can still play once.",
+        "editing-during-playback",
+      ),
+      tested(
+        "MIDI export by port",
+        "An independent file reader checked 888,040 messages against a finite player pass. Separate generated tests exercise all six ports.",
+        "ordered-standard-midi-file-export",
+      ),
+      partial(
+        "Startup and long dumps",
+        "First-byte timing can diverge when a long setup occupies the cable. The same message order does not guarantee identical wall-clock playback.",
+        "clock-rate-and-cable-time",
+      ),
+      unknown(
+        "Indefinite playback",
+        "62 runs reached Stop and 67 were stopped manually in each pass. An entire unbounded performance cannot be inferred from that excerpt.",
+        report + "#playback",
+      ),
+      unknown(
+        "End-to-end audio latency",
+        "The captures stop at MIDI or scheduled audio. Physical interface, wireless audio, device buffering and browser suspension need listening tests on the actual rig.",
+        report + "#playback",
+      ),
+    ],
+  },
+  {
+    id: "editing",
+    title: "Editing",
+    guide: "edit-piano-roll",
+    description:
+      "Saved event data is the main point of comparison. The web editors also provide direct controls for operations that used two mouse buttons on the Atari.",
+    rows: [
+      compared(
+        "Event list round trips",
+        "Eight normalized saves at the two file resolutions cover pickups, note pairs, tempo, transport and channel data.",
+        "event-list-round-trips",
+      ),
+      compared(
+        "Matrix and timing beams",
+        "295 gestures covered off-grid boundaries, zoom, sampling and chord lengths at both resolutions.",
+        "matrix-and-the-graphic-event-list",
+      ),
+      compared(
+        "Single event commands",
+        "196 saves checked Q, Shift + Q, insertion and deletion, including chords.",
+        "single-events-in-the-list-and-matrix",
+      ),
+      compared(
+        "Insert mode, Pickup Clock and comments",
+        "296 saves checked the loop interval and complete event stream after edits.",
+        "insert-mode-pickup-clock-and-comments",
+      ),
+      compared(
+        "Cue and Catch",
+        "Eight original interactions plus a separate check of 417,566 scheduled attacks on editable tracks.",
+        "cue-and-catch",
+      ),
+      compared(
+        "Graphic Arrange",
+        "22 saved results cover operations on arrangement entries. Chain identity, pickups and mute editing are covered by the editor notes.",
+        "graphic-arrange",
+      ),
+      compared(
+        "Hyper Edit",
+        "120 instrument operations and gestures were checked against saved event data.",
+        "hyper-edit",
+      ),
+      compared(
+        "Step Input",
+        "40 cases checked 328 saved records. The piano roll holds an editable draft until Save.",
+        "midi-step-input",
+      ),
+      compared(
+        "MIDI In event fields",
+        "33 captures checked edits made to individual event fields from an incoming MIDI device.",
+        "midi-in-in-the-event-list",
+      ),
+      compared(
+        "Buffer recording",
+        "52 saved takes include pickups, controllers, the second track bank and held-key releases.",
+        "buffer-recording",
+      ),
+      compared(
+        "Layer Undo",
+        "A three-pass take checks the saved channel of each layer when Undo is used before or after a wrap.",
+        "layer-undo-and-cycle-replace",
+      ),
+      tested(
+        "Record Cycle Replace",
+        "The manual defines replacement from the first input of a new pass. Software tests cover silent passes and held notes. A separate Atari capture is still needed.",
+        "layer-undo-and-cycle-replace",
+      ),
+      compared(
+        "Track processing",
+        "The mix, range, grid and normalization checks compared 31,792 tracks across 127 songs. A separate score attribute suite compared another 7,425 tracks.",
+        "track-processing",
+      ),
+      compared(
+        "Key Remote and recording",
+        "24 cases at two resolutions and two basic notes matched track headers and 88 saved event values. Timing varied by up to two file ticks.",
+        "key-remote-and-recording",
+      ),
+      compared(
+        "Meter and count-in",
+        "226 saves include all nine denominator codes, both resolutions and 408 signature records.",
+        "opening-meter-and-count-in",
+      ),
+      compared(
+        "Locators, mute groups and pattern selection",
+        "142 saves include both track banks and stopped and playing takes, with Arrange enabled or disabled.",
+        "locator-memories-and-mute-groups",
+      ),
+      compared(
+        "Transform, Delete and TransCOPY",
+        "23,844 archive track comparisons check event processing against the original.",
+        "transform-delete-and-transcopy",
+      ),
+      compared(
+        "Fast Transform, Delete and Keep",
+        "89 original saves cover quick event operations in the editor.",
+        "fast-transform-and-delete--keep",
+      ),
+      compared(
+        "Realtime Transform",
+        "55 monitored and recorded input cases checked 195 outgoing messages and 207 stored records.",
+        "realtime-transform",
+      ),
+      compared(
+        "RMG live faders",
+        "120 saved tracks, 638 movements, 382 added records and 548 MIDI messages were compared.",
+        "realtime-midi-generator",
+      ),
+      compared(
+        "Keyboard macros",
+        "32 checks cover names, fresh loads, pointer inspection and Shift triggers. Only reviewed commands can be enabled for the session.",
+        "keyboard-macros",
+      ),
+      tested(
+        "Looping and linked notes",
+        "The horizontal piano roll shows repeats and edits their shared source. The editor checks the source and revision before applying the change.",
+        report + "#editing",
+      ),
+      tested(
+        "Disk images and track recovery",
+        "The local reader checks uncompressed FAT12 .ST images. Recoverable tracks use a separate copy and stop at the first unsupported record.",
+        report + "#editing",
+      ),
+      partial(
+        "Original mouse and keyboard behavior",
+        "Some commands have dedicated buttons. Holding the right button on one Matrix position does not continually create and remove a note. OS shortcuts can also take priority.",
+        report + "#editing",
+      ),
+      unknown(
+        "All gesture combinations",
+        "The capture set is finite. Untested combinations of input equipment, keyboard layout and editor state can still differ.",
+        report + "#editing",
+      ),
+    ],
+  },
+  {
+    id: "groove",
+    title: "Groove",
+    guide: "quantize-groove",
+    description:
+      "The timing sweep used 7,425 tracks from 122 eligible songs. Its 876,150 comparisons repeat the same tracks under 118 settings. They measure saved data.",
+    rows: [
+      compared(
+        "Adaptive Groove",
+        "Eight settings produced 59,400 matching track images. The templates come from each song’s material.",
+        timing,
+      ),
+      compared(
+        "Preset grooves",
+        "18 groove choices produced 133,650 matching track images.",
+        timing,
+      ),
+      compared(
+        "Quantize modes and grids",
+        "Six modes on ten grids produced 445,500 matching track images.",
+        timing,
+      ),
+      compared(
+        "User grooves",
+        "16 template slots produced 118,800 matching track images. This includes edits to the template track.",
+        timing,
+      ),
+      compared(
+        "Dynamic",
+        "16 velocity template slots produced another 118,800 matching track images.",
+        timing,
+      ),
+      compared(
+        "Reapplying stored timing",
+        "369 saved Adaptive edits across 12 files and 72 saved groove selections across three files matched their original results.",
+        "applying-commands-to-a-whole-collection",
+      ),
+      compared(
+        "Main screen timing commands",
+        "272 input sequences covered repeated Quantize, Groove, Dynamic and Fix commands, plus modifiers on muted and linked tracks.",
+        "main-screen-timing-commands",
+      ),
+      compared(
+        "Recording with timing correction",
+        "272 tracks and 1,722 saved events matched byte for byte. 1,029 repeat-playback messages matched in content and order, within 1.472 file ticks.",
+        "recording-with-quantize-and-groove",
+      ),
+      compared(
+        "Synthetic and demo edits",
+        "A separate suite exercises the timing routines with 1,912 synthetic edits and 606 edits to demo songs.",
+        "known-timing-inputs",
+      ),
+      partial(
+        "Malformed template loops",
+        "One comment stopped the original from saving. Its comparison used a separate note template and retained the target comments. The web reader guards against the stalled walk.",
+        timing,
+      ),
+      unknown(
+        "Earlier performances",
+        "A quantized file can have limited or overwritten offsets. The stored data cannot always recover the musician’s original timing or editing history.",
+        timing,
+      ),
+    ],
+  },
+  {
+    id: "score",
+    title: "Score",
+    guide: "edit-score",
+    description:
+      "Page checks compare printed Atari GEM images with the web score. Some measure the bounds of individual signs, others inspect entire sheets. Matching a position is different from reproducing each dot.",
+    rows: [
+      compared(
+        "Rhythm and dots",
+        "1,832 printed bars covered 4,783 noteheads and 2,070 dots at different display resolutions.",
+        "printed-rhythm-and-inherited-display-formats",
+      ),
+      compared(
+        "Staff spacing and systems",
+        "598 pages covered 1,132 staves, 1,713 closing barline positions and 6,817 stem positions.",
+        "staff-and-continuation-positions",
+      ),
+      compared(
+        "Polyphonic voices",
+        "Four probes checked assignment by original channel, piano split behavior and what plays when voices are displayed separately.",
+        "polyphonic-voices",
+      ),
+      compared(
+        "Percussion staves",
+        "Mapped percussion tests check display keys, voices, clef selection and beam slope.",
+        "mapped-percussion",
+      ),
+      compared(
+        "Unbeamed stems",
+        "Tests cover five staff spacings, large leaps, ledger lines and lengths down to a 64th note.",
+        "unbeamed-stems-and-full-page-comparisons",
+      ),
+      compared(
+        "Beams, seconds and dots",
+        "554 printed pages covered stacked chords, slope, displaced heads, dotted rhythms and manual changes.",
+        "beams-seconds-and-dots",
+      ),
+      compared(
+        "Clefs and time signatures",
+        "408 pages covered eight clefs, numeric signatures, common and cut time, and mixed staff sizes.",
+        "clefs-and-time-signatures",
+      ),
+      compared(
+        "Rests and ties",
+        "812 pages covered explicit rests, compound pulses, chord ties and system breaks. On 740, every ink mark was within eight printer dots of its counterpart.",
+        "rests-compound-pulses-and-ties",
+      ),
+      compared(
+        "Tuplets and accidental signs",
+        "470 pages of written or inferred groups plus 132 pages of key signatures and accidentals were measured. Groups include 2 to 15 notes.",
+        "tuplet-groups-and-accidentals",
+      ),
+      compared(
+        "Notehead styles",
+        "264 pages checked all 14 styles and both stem directions, including miniature and hidden printed heads.",
+        "ordinary-miniature-and-hidden-heads",
+      ),
+      compared(
+        "Slurs and lines",
+        "183 marked sheets were checked at three resolutions. Isolated marks on 125 sheets matched dot for dot.",
+        "slurs-and-lines",
+      ),
+      compared(
+        "Dynamics, ornaments and directions",
+        "All 463 visible independent signs on 130 sheets were within two printer dots of their measured bounds.",
+        "independent-music-signs",
+      ),
+      compared(
+        "Chords, guitar grids, lyrics and text",
+        "156 sheets covered 564 visible marks including grace notes and tempo. 433 matched all four edges exactly. The remainder were within two dots.",
+        "compound-signs-and-lyric-spacing",
+      ),
+      compared(
+        "Repeat signs and multibar rests",
+        "102 pages covered 294 closing rules, 99 signs and 63 counts.",
+        "repeats-and-multibar-rests",
+      ),
+      compared(
+        "Note signs and MIDI Meaning",
+        "36 saved takes matched the complete recorded events. They cover accents, gates, fermatas, handgrips and velocity choices.",
+        "note-signs-and-midi-meaning",
+      ),
+      partial(
+        "Very narrow page layouts",
+        "The original repeated notes on two narrow layouts. The browser advances through the music once. One short slur continuation also stays inside the phrase.",
+        report + "#score",
+      ),
+      partial(
+        "Bracket placement",
+        "On 72 rest and tie pages the Atari drew an extra bracket below the last staff. Whole-page results differ even when the notes agree.",
+        "rests-compound-pulses-and-ties",
+      ),
+      partial(
+        "GDOS fonts and printed size",
+        "Local fonts, original print adaptations and browser scaling affect the result. The project has no pixel identity claim for every page.",
+        report + "#score",
+      ),
+    ],
+  },
+  {
+    id: "hardware",
+    title: "Hardware",
+    guide: "connect-midi",
+    description:
+      "MIDI messages, stored settings and rendered audio can be checked independently. Physical interfaces, programmable instruments, tape and original ROM sounds need separate verification.",
+    rows: [
+      compared(
+        "Port and channel names",
+        "All 96 stored labels across ports A–F were checked against the original.",
+        "midi-port-labels",
+      ),
+      tested(
+        "Three inputs and six outputs",
+        "Assign ST In and two Unitor inputs independently, and direct each logical output to hardware or the local synth. Identical destinations share a MIDI channel.",
+        bank + "playback-and-live-connections",
+      ),
+      tested(
+        "Program and setup inspection",
+        "Program comments, labeled tracks and decoded SysEx supply different levels of evidence. Conflicting setups can require a manual choice.",
+        bank + "program-comments",
+      ),
+      tested(
+        "Alesis HR-16 and HR-16B",
+        "Read memory, inspect pad assignments, play stored patterns or songs and save MIDI. Replacement ROMs and front-panel settings can change the result.",
+        bank + "alesis-hr-16-and-hr-16b-memory",
+      ),
+      tested(
+        "Kawai K1 and K1m",
+        "The reference bank produced playable approximations for 64 Singles and 32 Multis. Tests exercise splits, layers, percussion and note handling.",
+        bank + "kawai-k1-and-k1m",
+      ),
+      tested(
+        "Roland U-20 and U-220",
+        "DT1 tests cover temporary and stored patches, timbres, rhythm setups and card references. A bank write alone cannot select a patch.",
+        bank + "roland-u-20-and-u-220",
+      ),
+      tested(
+        "Roland GS and Sound Canvas",
+        "Selected SC-55 layouts, parts, drum maps, tone selections, receive flags, level, pitch and effect sends are covered. Offline renders check the signal.",
+        "offline-sound-canvas-listening-checks",
+      ),
+      tested(
+        "Korg M1",
+        "Read program and combination banks, global settings and sounds in full dumps. The original M1 sequencer section stays in the file.",
+        bank + "korg-m1-banks",
+      ),
+      tested(
+        "Separate local banks",
+        "A companion .SON, MIDI or complete .SYX backup can supply sounds for a listening session without transmitting the bank or editing the song.",
+        bank + "using-another-file-as-a-sound-bank",
+      ),
+      compared(
+        "Tap Sync and screen recording",
+        "22 interpreter captures checked 120 inputs and 51 saved tempo commands at matched timer positions.",
+        "tap-sync-and-screen-recording",
+      ),
+      tested(
+        "Sync Reference and MIDI Time Code",
+        "Rust indexes reference points and decodes MTC. A test uses 801 points at 25 fps and generated input to follow nine arrangement entries.",
+        "sync-reference-fittime-and-midi-time-code",
+      ),
+      tested(
+        "Tape sync and LTC",
+        "Independent signal tests checked both directions at four standards and three sample rates, including minute and midnight boundaries.",
+        "tape-sync-and-ltc-stripes",
+      ),
+      compared(
+        "Human Touch bridge",
+        "Eight emulator captures yielded 368 expected bridge messages through tick 189. The measurement point is before the Unitor hardware check.",
+        "human-touch",
+      ),
+      tested(
+        "SysEx replies and waits",
+        "Scripted streams exercise byte waits, timeouts, complete messages and replies. The bank picker itself sends no data.",
+        bank + "playback-and-live-connections",
+      ),
+      partial(
+        "Transfers with mid-packet waits",
+        "Standard Web MIDI needs complete messages. Certain split transfers require a compatible raw serial adapter, read and write access and a local song.",
+        bank + "playback-and-live-connections",
+      ),
+      partial(
+        "MIDI mixer hardware",
+        "The mixer uses port A and its own pitch-bend messages, bypassing GM remapping and the internal synth. Its target hardware matters.",
+        bank + "playback-and-live-connections",
+      ),
+      partial(
+        "Original instrument tone",
+        "General MIDI and browser effects approximate the saved intent. A backup may omit original samples, card contents, filter settings or a programmable patch.",
+        report + "#hardware",
+      ),
+      unknown(
+        "Physical studio validation",
+        "Real synth replies, electrical signals, interface delays, tape decks and external gates have not been measured across every supported setup.",
+        report + "#hardware",
+      ),
+    ],
+  },
+];
+export const checkCount = checklist.reduce((sum, area) => sum + area.rows.length, 0);
