@@ -12,11 +12,36 @@ if (new URLSearchParams(window.location.search).get("vitals") === "1") {
       const options = { reportAllChanges: true, generateTarget: () => "" };
       onLCP(report, options);
       onCLS(report, options);
-      onINP((metric) => {
-        const { inputDelay, processingDuration, presentationDelay } = metric.attribution;
-        const phases = [inputDelay, processingDuration, presentationDelay].map(Math.round);
-        report(metric, ` · waiting / processing / presentation ${phases.join(" / ")} ms`);
-      }, { ...options, durationThreshold: 16 });
+      onINP(
+        (metric) => {
+          if (!metric.entries.length) return;
+          const timing = metric.attribution;
+          const phases = [timing.inputDelay, timing.processingDuration, timing.presentationDelay];
+          const handlers = timing.processedEventEntries.reduce(
+            (sum, event) => sum + (event.processingEnd - event.processingStart),
+            0,
+          );
+          // Processing can also include work *between* events. Report only
+          // durations, never the underlying entries, scripts or DOM targets.
+          const work = [
+            timing.totalScriptDuration,
+            timing.totalStyleAndLayoutDuration,
+            timing.totalPaintDuration,
+            timing.totalUnattributedDuration,
+          ];
+          report(
+            metric,
+            [
+              ` · waiting / processing / presentation ${phases.map(Math.round).join(" / ")} ms`,
+              ` · handlers ${Math.round(handlers)} ms`,
+              timing.longAnimationFrameEntries.length
+                ? ` · script / layout / paint / other ${work.map((n) => Math.round(n ?? 0)).join(" / ")} ms`
+                : "",
+            ].join(""),
+          );
+        },
+        { ...options, durationThreshold: 16, includeProcessedEventEntries: true },
+      );
     })
     .catch(() => console.warn("[Notator vitals] Unable to start diagnostics."));
 }
