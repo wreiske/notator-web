@@ -160,6 +160,10 @@ export const scoreGuides: Guide[] = [
         ],
       },
       {
+        title: "Match an old print with an extra 3",
+        body: "On some one-bar parts the Atari printed an extra triplet bracket below the music. To reproduce it, open **IMG** and choose a Notator 3.21 or song printer. **Match the 3.21 end bracket** appears on eligible parts with one bar per line and a straight 1/64 display. Check the preview against your paper copy. The switch affects only this image.",
+      },
+      {
         title: "Check the physical size",
         body: "Inspect the print preview before making a full set. Browser margins, headers and scaling can move the music. Check the page size and compare one test sheet at actual size. If a mark appears clipped in the preview, return to the score layout and adjust the spacing first.",
       },

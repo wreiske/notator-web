@@ -15,6 +15,8 @@ export type PrintSurface = {
   width: number;
   height: number;
   dpi?: ImgPrinter["dpi"];
+  /** Reproduce 3.21's stray end bracket on eligible IMG pages only. */
+  legacyEndBracket?: boolean;
 };
 
 // One unit is the minimum extra column size used by the selected printer.

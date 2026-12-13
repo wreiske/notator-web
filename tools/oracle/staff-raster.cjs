@@ -10,7 +10,7 @@ const { ScoreView } = require("../../components/score/ScoreView.tsx");
 const { packMonochrome } = require("../../lib/score/img.ts");
 const references = require("../../tests/staff321.json");
 
-async function render(p) {
+async function render(p, { legacyEndBracket = false } = {}) {
   const d = await song(p);
   try {
     const img = surface(p);
@@ -40,7 +40,7 @@ async function render(p) {
         theme: "atari",
         output: true,
         pageMode: true,
-        imagePage: img,
+        imagePage: { ...img, legacyEndBracket },
       }),
     );
     const artwork = markup.match(

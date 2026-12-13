@@ -1064,6 +1064,11 @@ export function ScoreView({
                           })}
 
                           {/* Bracketed N-Tuplets (unbeamed or mixed-duration tuplets 2..15) */}
+                          {system?.legacyEndBracket && imagePage?.legacyEndBracket && (
+                            <TupletBracket {...system.legacyEndBracket} items={[]} beams={[]}
+                              count={3} dir={-1} top={sTopY} step={printStep}
+                              lowResolution={dpi===72} color={pal.ink}/>
+                          )}
                           {(staffData.tuplets ?? []).map((tup, ti) => {
                             const sIt = staffData.items[tup.startItemIdx];
                             const eIt = staffData.items[tup.endItemIdx];
@@ -1597,6 +1602,7 @@ export function ScoreView({
           const heading=printLayout?.flag3efBit6 ? engravedTracks[0].trackName : songTitle || "Notator Score";
           return (
             <svg key={index} data-score-page={index+1}
+              data-legacy-end-bracket={page.systems[0]?.legacyEndBracket ? "available" : undefined}
               xmlns="http://www.w3.org/2000/svg" viewBox={`0 0 ${page.width} ${page.height}`}
               width={page.width} height={page.height} aria-label={`Score page ${page.number}`}
               ref={index===0 ? svgRef:undefined}

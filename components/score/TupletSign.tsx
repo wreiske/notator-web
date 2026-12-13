@@ -140,7 +140,7 @@ export function TupletBracket({
   return (
     <g data-tuplet={label.count} pointerEvents="none">
       <path
-        d={`M${left + offset} ${y + hook}V${y + offset}H${x - inset} M${x + inset} ${y + offset}H${right + offset}V${y + hook}`}
+        d={`M${left + offset} ${y + hook + offset}V${y + offset}H${x - inset} M${x + inset} ${y + offset}H${right + offset}V${y + hook + offset}`}
         fill="none"
         stroke={label.color}
         strokeWidth={pixel}

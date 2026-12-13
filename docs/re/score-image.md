@@ -79,6 +79,18 @@ F:209DE–20A78 combines a column half as long as its predecessor as a dot, with
 
 F:24FF8–25158 uses the tie side, the two stem columns and the printer resolution. An unsplit tie crosses the closing rule. At a system break the outgoing and incoming ends are separate. The high-resolution paths use two slur strokes. The 72 dpi output advances in increasing horizontal steps from both ends. The [page measurements](../../tools/oracle/321.md#rests-compound-pulses-and-ties) include single notes and stacks across all twelve driver and size combinations.
 
+### The extra 3 at the end of a part
+
+Use **IMG** with a 3.21 printer or a song printer. For an eligible image, **Match the 3.21 end bracket** adds the stray bracket and number seen on some original printouts. Leave it off to read the musical groups alone. The setting belongs to this export and resets when the printer changes. It never writes notes or display events.
+
+The [printed rest comparisons](../../tools/oracle/321.md#rests-compound-pulses-and-ties) start in a fresh editor. The measured case is one fixed bar starting at zero on a single normal-size staff with a straight 1/64 display. The bar ends between grid positions, as in 1/6 at tick 128. Opening the score, previewing and printing all use the same implicit triplet state.
+
+- At `F:2607e–260de` a length indivisible by three enters the implicit group logic. A pulse-aligned start stores the current horizontal position at `+0x2a` and clears the flag at `+0xc9`. Two unaligned passes can complete the group.
+- At a 12-tick display step the first aligned whole-bar silence after the music starts three bars in. The editor walks intervening columns and subsequent blank bars across its 576-pixel pane. The last aligned silence leaves a screen position behind. A long bar can leave zero here.
+- The extra column in the preview and then the printer has a whole-bar duration but starts past the rule. In 1/6 it starts at 132. At `F:26232–26384` the left edge is still 566 from the screen. On a 1,144-dot sheet at 180 dpi the right edge is 1,183. Centering the 3 before clipping puts it at 874.
+
+The reconstruction is scoped to the opening part and display step above. Other grids, longer scores and a different history of screen redraws can change the mark. The comparison found additional spacing differences on multi-bar and mixed-grid examples.
+
 ### Tuplets
 
 F:2212E–22164 takes onsets strictly before the current column plus half the rounded step, dropping the fractional tick from that half. This can move the cutoff earlier than a nearest fractional grid. For a group of 14 over 48 ticks the column at 21 already excludes tick 22. It appears at 24. The source attack keeps its file tick.

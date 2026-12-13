@@ -111,6 +111,30 @@ for (const [n, d] of [
   }
 }
 
+// Additional controls for the end mark. Keep them separate so earlier
+// captures of the 812-page suite remain directly comparable.
+function endMarks() {
+  const p = entries.restM1d6;
+  const low = { dpi: 72, width: 672, height: 1024 };
+  return {
+    small: { ...p, ...low },
+    large: { ...p, dpi: 300, width: 1544, height: 2100 },
+    multi: { ...p, events: [note(0, 36), note(48, 84), note(96, 116)] },
+    stacc: { ...p, events: [note(12, 24)] },
+    quarter: entries.restN2d6,
+    narrow: { ...p, width: 680 },
+    simple: { ...p, fixed: 0 },
+    short: { ...entries.restM1d48, ...low },
+    short2: { ...entries.restM1d24, ...low },
+    rest: { ...p, staff: { ...p.staff, showRests: true } },
+    m2: { ...p, events: [note(0, 24), note(128, 224)], bars: 2, ticks: 256, fixed: 2 },
+    m3: { ...p, events: [note(0, 24), note(128, 224), note(256, 320)], bars: 3, ticks: 384, fixed: 3 },
+    q32: { ...p, staff: { ...p.staff, displayQuantize: 12 } },
+    q16: { ...p, staff: { ...p.staff, displayQuantize: 10 } },
+    qdef: { ...p, staff: { ...p.staff, displayQuantize: 0 } },
+  };
+}
+
 function suite(key, p) {
   if (/^(tie|cross)/.test(key)) return "Ties";
   if (/^(pulse|long)/.test(key)) return "Compound and long bars";
@@ -122,45 +146,54 @@ function suite(key, p) {
 async function main() {
   const [dir, mode, ...names] = process.argv.slice(2);
   assert(dir && ["record", "compare"].includes(mode));
-  Object.assign(cases, entries);
+  const control = names[0] === "end-marks";
+  if (control) names.shift();
+  const probes = control ? endMarks() : entries;
+  Object.assign(cases, probes);
   const groups = new Map();
-  const staff = [];
-  for (const key of names.length ? names : Object.keys(entries)) {
-    const p = entries[key];
+  const clean = [];
+  for (const key of names.length ? names : Object.keys(probes)) {
+    const p = probes[key];
     assert(p, "Unknown printed duration test " + key);
     const path = await reference(dir, key, mode === "record");
     if (mode === "record") continue;
-    const category = suite(key, p);
+    const other = control && (p.bars !== 1 || p.staff.displayQuantize != null);
+    const category = other ? "Other grids and line lengths" :
+      control ? "End bracket controls" : suite(key, p);
     let result;
-    if (category === "Triplet denominators") {
-      // The last column can add a stray 3 below the score in 3.21.
-      // Keep the complete comparison and also measure the area through
-      // the bottom flag of a 64th rest (five spaces past the top).
+    if (control || category === "Triplet denominators") {
+      // Check both normal output and the optional historical printer mark.
       const size = surface(p);
       const a = bitmap(path, size);
-      const b = await require("./staff-raster.cjs").render(p);
+      const { render } = require("./staff-raster.cjs");
+      const b = await render(p);
+      const legacy = await render(p, { legacyEndBracket: true });
       const measure = (x, y) => ({
         wanted: distance(x, y, size.width),
         drawn: distance(y, x, size.width),
       });
-      result = measure(a, b);
-      const n = (size.width / 8) * (p.gaps[0] * 2 + 5 * 12);
-      const region = measure(a.subarray(0, n), b.subarray(0, n));
-      staff.push(region);
-      assert.equal(summarize([region]).distance9, 0, key);
-      assert.equal(result.drawn[9], 0, key);
+      result = measure(a, legacy);
+      const normal = measure(a, b);
+      if (!control) clean.push(normal);
+      const step = { 72: 6, 180: 12, 300: 20 }[size.dpi];
+      const n = (size.width / 8) * (Math.floor(p.gaps[0] * step / 6) + 5 * step);
+      assert.deepEqual(b.subarray(0, n), legacy.subarray(0, n), key);
+      if (other) assert.deepEqual(b, legacy, key);
+      else {
+        assert.equal(normal.drawn[9], 0, key);
+        assert.equal(normal.wanted[9] > 0, p.fixed === 1 && p.ticks % 3 !== 0, key);
+      }
     } else result = await compare(path, p);
     if (!groups.has(category)) groups.set(category, []);
     groups.get(category).push(result);
     const stats = summarize([result]);
     if (process.env.SON_PRINT_DETAILS) console.log(key, stats);
-    if (category !== "Triplet denominators" || p.ticks % 3 === 0)
-      assert.equal(stats.distance9, 0, key);
+    if (!other) assert.equal(stats.distance5, 0, key);
   }
   for (const [category, pages] of groups)
     console.log(category, summarize(pages));
-  if (staff.length)
-    console.log("Triplet denominators through the staff", summarize(staff));
+  if (clean.length)
+    console.log("Triplet denominators without the extra mark", summarize(clean));
 }
 if (require.main === module) void main();
 module.exports = { entries };

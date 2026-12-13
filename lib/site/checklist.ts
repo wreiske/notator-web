@@ -367,7 +367,7 @@ export const checklist: Area[] = [
       ),
       compared(
         "Rests and ties",
-        "812 pages covered explicit rests, compound pulses, chord ties and system breaks. On 740, every ink mark was within eight printer dots of its counterpart.",
+        "With the optional 3.21 print mark, all 812 pages had matching ink within four printer dots in both directions. The checks cover rests, compound pulses, chord ties and system breaks.",
         "rests-compound-pulses-and-ties",
       ),
       compared(
@@ -410,9 +410,14 @@ export const checklist: Area[] = [
         "The original repeated notes on two narrow layouts. The browser advances through the music once. One short slur continuation also stays inside the phrase.",
         report + "#score",
       ),
+      compared(
+        "Single-bar end brackets",
+        "On 72 pages the Atari printed an extra 3 below the staff. IMG can reproduce it on a fixed one-bar part with a straight 1/64 display. The option starts off.",
+        "rests-compound-pulses-and-ties",
+      ),
       partial(
-        "Bracket placement",
-        "On 72 rest and tie pages the Atari drew an extra bracket below the last staff. Whole-page results differ even when the notes agree.",
+        "Other end brackets and spacing",
+        "Longer parts and other display grids can change both column spacing and the extra mark. The opening single-bar comparison does not cover those cases.",
         "rests-compound-pulses-and-ties",
       ),
       partial(

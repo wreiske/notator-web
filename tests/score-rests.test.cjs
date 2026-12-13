@@ -104,7 +104,7 @@ test("3.21 keeps separate sides for chord ties and the 72 dpi tie curve", () => 
   ]);
 });
 
-async function render(p) {
+async function render(p, legacyEndBracket = false) {
   const d = await song(p);
   try {
     const imagePage = surface(p);
@@ -132,11 +132,12 @@ async function render(p) {
         theme: "atari",
         output: true,
         pageMode: true,
-        imagePage,
+        imagePage: { ...imagePage, legacyEndBracket },
       }),
     );
     return {
       markup,
+      bracket: pages[0].systems[0].legacyEndBracket,
       measures: pages.flatMap((p) =>
         p.systems.flatMap((s) => s.scores[0].measures),
       ),
@@ -145,6 +146,42 @@ async function render(p) {
     d.close();
   }
 }
+test("a 3.21 end bracket is an optional printer mark, never a musical triplet", async () => {
+  const p = entries.restM1d6;
+  const normal = await render(p);
+  assert.match(normal.markup, /data-legacy-end-bracket="available"/);
+  assert.doesNotMatch(normal.markup, /data-tuplet=/);
+  const original = await render(p, true);
+  assert.equal(original.markup.match(/data-tuplet="3"/g)?.length, 1);
+  assert.deepEqual(original.measures, normal.measures);
+  for (const other of [
+    entries.restM3d6, entries.restM1d4, { ...p, fixed: 0 },
+    { ...p, staff: { ...p.staff, displayQuantize: 12 } },
+    { ...p, flags: [1] }, { ...p, ticks: 120 },
+    { ...p, bars: 2, fixed: 2, ticks: 256 },
+  ]) {
+    const { markup, bracket } = await render(other, true);
+    assert.equal(bracket, undefined);
+    assert.doesNotMatch(markup, /data-legacy-end-bracket/);
+  }
+});
+test("the end bracket retains the screen start but centers across the entire printer span", async () => {
+  for (const [p, left, right] of [
+    [entries.restM1d48, 573, 1168],
+    [entries.restM1d24, 570, 1170],
+    [entries.restM1d12, 574, 1174],
+    [entries.restM1d6, 566, 1183],
+    [entries.restN2d6, 0, 1197],
+    [entries.restM7d6, 0, 1222],
+    [{ ...entries.restM1d6, width: 680 }, 566, 719],
+    [{ ...entries.restM1d48, dpi: 72, width: 672, height: 1024 }, 573, 684],
+  ]) {
+    const { bracket } = await render(p, true);
+    const scale = (p.dpi === 72 ? 6 : 12) / 9;
+    assert.equal(Math.round(bracket.left * scale), left);
+    assert.equal(Math.round(bracket.right * scale), right);
+  }
+});
 test("an unbroken tie crosses a barline but has two ends across systems", async () => {
   for (const [key, arcs] of [
     ["cross180_0_up", 1],

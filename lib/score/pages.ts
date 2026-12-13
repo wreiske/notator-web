@@ -6,6 +6,7 @@ import {
   type EngravedTrackScore,
 } from "./engraver";
 import {
+  minimumDistance,
   printBar,
   printSignWidth,
   type SignMetrics,
@@ -37,6 +38,8 @@ export interface ScoreSystem {
   /** First position after the system clefs and keys, in printer dots. */
   leadingDots: number;
   final: boolean;
+  /** Optional non-musical print mark, relative to the system in SVG units. */
+  legacyEndBracket?: { left: number; right: number };
 }
 
 export interface ScorePage {
@@ -251,6 +254,53 @@ function barPrefix(
     }
   }
   return { prefix, fixedWidth };
+}
+
+/** F:2607e–26384. On a fresh part print, an off-grid whole rest just beyond
+ * the last fixed bar advances the implicit triplet twice (preview, print).
+ * Its start is still in screen pixels. Model only the opening single-staff
+ * layout we can reconstruct, without adding a tuplet to the music. */
+function legacyEndBracket(
+  scores: EngravedTrackScore[],
+  distance: number,
+  metrics: PrintMetrics,
+) {
+  const [part] = scores;
+  const [bar] = part.measures;
+  const ticks = bar.lengthTicks;
+  const grid = 12; // Straight 1/64 display at 192 ticks per quarter.
+  if (
+    scores.length !== 1 || part.staffIds.length !== 1 ||
+    part.measures.length !== 1 || bar.startTick !== 0 || bar.clippedEnd ||
+    !ticks || ticks % 3 === 0 || (3 * ticks) % grid !== 0 ||
+    part.displayGrids.length !== 1 || part.displayGrids[0] !== grid ||
+    ((part.staffStyle?.raw25 ?? 0) & 3) || part.singleLine
+  ) return;
+  const items = bar.staves[part.staffIds[0]].items;
+  if (!items.length || items.some((i) => i.group || (i.kind === "rest" && i.wholeBar))) return;
+
+  // The editor starts 64 pixels into the 640-pixel screen. Its first
+  // fully aligned blank bar starts at 3 * ticks. Until then, silence is
+  // walked one grid column at a time. A final dot has no right bearing.
+  const screen = PRINT_METRICS[72];
+  const u = screen.unit;
+  const prefix = barPrefix(scores, bar, true, "score", screen).prefix;
+  const first = printBar(scores, 0, distance, screen);
+  const gap = minimumDistance(grid, distance, u);
+  const cells = (3 * ticks) / grid;
+  const remaining = cells - Math.ceil(ticks / grid);
+  const secondRule = Math.ceil((2 * ticks) / grid) + 1 < cells ? gap : 0;
+  const x = prefix + first.width + (items.at(-1)?.dots ? u : gap) +
+    remaining * Math.max(2 * u, u + gap) + secondRule;
+  const blank = Math.max(3 * u, 2 * u + minimumDistance(ticks, distance, u));
+  const last = Math.floor((640 - 64 - 1 - x) / blank);
+  const left = last < 0 ? 0 : x + last * blank + Math.floor((blank + u) / 2);
+
+  // The other endpoint uses the actual printer's pitch. Center the
+  // number on the unclipped span, even if the right hook is off paper.
+  const { unit, scale } = metrics;
+  const rest = Math.floor((unit + minimumDistance(ticks, distance, unit)) / 2);
+  return { left: left / scale, right: part.totalWidth + (rest + unit) / scale };
 }
 
 function placeBar(
@@ -503,6 +553,9 @@ export function paginateScore(
       endTick: last.startTick + last.lengthTicks,
       labels,
       leadingDots: row.leadingDots,
+      legacyEndBracket: dpi && !line && final && fixed === 1
+        ? legacyEndBracket(printed, minDistance, metrics)
+        : undefined,
       scale,
       x: left,
       y: top,

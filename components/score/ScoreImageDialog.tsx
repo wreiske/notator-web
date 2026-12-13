@@ -34,6 +34,7 @@ export function ScoreImageDialog({ score, name, close }: Props) {
   const paper = score.paper ?? "a4";
   const [mode, setMode] = useState<ImgMode>(loaded ? "loaded" : "paper");
   const [dpi, setDpi] = useState<ImgPrinter["dpi"]>(180);
+  const [legacyEndBracket, setLegacyEndBracket] = useState(false);
   const [job, setJob] = useState<{
     profile: ImageProfile;
     sheets: SVGSVGElement[];
@@ -54,7 +55,8 @@ export function ScoreImageDialog({ score, name, close }: Props) {
       if (disposed) return;
       try {
         const profile = imageProfile(mode, paper, dpi, loaded);
-        setJob({ profile, sheets: imageSheets(score, profile.page) });
+        const sheets = imageSheets(score, { ...profile.page, legacyEndBracket });
+        setJob({ profile, sheets });
       } catch (error) {
         setError(message(error));
       }
@@ -62,7 +64,7 @@ export function ScoreImageDialog({ score, name, close }: Props) {
     return () => {
       disposed = true;
     };
-  }, [score, mode, paper, dpi, loaded]);
+  }, [score, mode, paper, dpi, loaded, legacyEndBracket]);
 
   useEffect(() => {
     if (!job || !canvas.current) return;
@@ -86,6 +88,7 @@ export function ScoreImageDialog({ score, name, close }: Props) {
   }
   function reset() {
     setJob(undefined);
+    setLegacyEndBracket(false);
     showPage(0);
   }
 
@@ -212,6 +215,25 @@ export function ScoreImageDialog({ score, name, close }: Props) {
                 </option>
               ))}
             </select>
+          </label>
+        )}
+        {job?.sheets[0]?.hasAttribute("data-legacy-end-bracket") && (
+          <label className="flex w-full items-start gap-2 text-sm">
+            <input
+              type="checkbox"
+              className="mt-1"
+              checked={legacyEndBracket}
+              onChange={(e) => {
+                showPage(0);
+                setLegacyEndBracket(e.target.checked);
+              }}
+            />
+            <span>
+              Match the 3.21 end bracket
+              <span className="block text-xs text-notator-text-muted">
+                The Atari printed an extra 3 below this part. This mark only affects the image.
+              </span>
+            </span>
           </label>
         )}
       </fieldset>

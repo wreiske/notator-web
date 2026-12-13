@@ -99,7 +99,9 @@ The [beam comparison](../tools/oracle/321.md#beams-seconds-and-dots) covers 554 
 
 The [clef and meter comparison](../tools/oracle/321.md#clefs-and-time-signatures) uses 408 additional pages. The score draws all eight clefs, numeric signatures, common time and cut time with scalable outlines. Parts of different sizes share one opening meter column. The check measures the shapes independently of the staff lines. It also reports differences on the rest of each page.
 
-The [rest and tie tests](../tools/oracle/321.md#rests-compound-pulses-and-ties) checked 812 more pages. They cover manual rests, dotted rhythms, compound meters, chord ties and notes crossing a system break. On 740 pages all ink fell within eight printer dots of ink on the other sheet. On the other 72 the original also drew a bracket below the last staff when the straight display grid ended on an incomplete triplet boundary. The web score omits that extra mark.
+The [rest and tie tests](../tools/oracle/321.md#rests-compound-pulses-and-ties) checked 812 more pages. They cover manual rests, dotted rhythms, compound meters, chord ties and notes crossing a system break. With the optional 3.21 print mark, every ink dot on all 812 pages was within four printer dots of ink on the other sheet, in both directions.
+
+To match an old printout, choose **IMG → Match the 3.21 end bracket** on [eligible parts](re/score-image.md#the-extra-3-at-the-end-of-a-part). On 72 pages the original printed an extra 3 and bracket below a single bar. The option starts off. It leaves the score, song data and playback alone. Longer parts, different display grids and previous editor positions can produce other results.
 
 The [tuplet and accidental comparison](../tools/oracle/321.md#tuplet-groups-and-accidentals) covers 470 pages of explicit and inferred groups, plus 132 pages of key signatures and signs. The score retains authored rests, interrupts beams at gaps and keeps the performed attack separate from its written column. The tests include groups of 2 to 15, miniature staves, vocal mode and hidden or repositioned numbers.
 
