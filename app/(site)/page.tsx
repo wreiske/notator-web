@@ -61,15 +61,14 @@ export default function HomePage() {
           </div>
           <picture className="nt-machine">
             <source type="image/avif" srcSet={artwork.atari} sizes={machineSizes} />
-            {/* Hand-encoded responsive variants for a static export with no image service. */}
             <img
-              src="/studio/atari-960.webp"
-              srcSet="/studio/atari-640.webp 640w, /studio/atari-960.webp 960w, /studio/atari-1440.webp 1440w"
+              src={artwork.atariWebp.src}
+              srcSet={artwork.atariWebp.srcSet}
               sizes={machineSizes}
-              width={1448}
-              height={1086}
+              width={1440}
+              height={1080}
               fetchPriority="high"
-              alt="Illustrated Atari ST with a multitrack arrangement on its monitor, a MIDI cable and a floppy disk."
+              alt="Atari 1040ST with a floppy disk and MIDI cable. Its monitor shows Notator 3.21 with a musical score below the arrangement."
             />
           </picture>
           {/* Recolor the isolated notes and stars in the transparent margins
@@ -79,13 +78,13 @@ export default function HomePage() {
               <filter id="studio-accents" primitiveUnits="objectBoundingBox" colorInterpolationFilters="sRGB">
                 <feFlood floodColor="#f3e4c6" result="paper" />
                 <feComposite in="paper" in2="SourceAlpha" operator="in"
-                  x=".07" y=".29" width=".077" height=".115" result="left-note" />
+                  x=".07" y=".29" width=".071" height=".12" result="left-note" />
                 <feComposite in="paper" in2="SourceAlpha" operator="in"
-                  x=".12" y=".20" width=".035" height=".078" result="upper-star" />
+                  x=".115" y=".20" width=".031" height=".075" result="upper-star" />
                 <feComposite in="paper" in2="SourceAlpha" operator="in"
-                  x=".13" y=".40" width=".04" height=".062" result="lower-star" />
+                  x=".12" y=".393" width=".032" height=".073" result="lower-star" />
                 <feComposite in="paper" in2="SourceAlpha" operator="in"
-                  x=".866" y=".22" width=".114" height=".24" result="right-notes" />
+                  x=".874" y=".22" width=".106" height=".24" result="right-notes" />
                 <feMerge>
                   <feMergeNode in="SourceGraphic" />
                   <feMergeNode in="left-note" />

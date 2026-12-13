@@ -1,4 +1,4 @@
-// Rebuild static social metadata artwork after a production build.
+// Rebuild responsive illustrations and social artwork after a production build.
 // Reuse the exported fonts so rendering needs no font service or local installation.
 require("../tests/register.cjs");
 const fs = require("node:fs");
@@ -19,16 +19,33 @@ const arts = ["disk", "keys", "score", "midi", "cloud", "listen"];
 
 // /studio has a one-day cache lifetime. A changed encoding needs a new
 // cache key at both the edge and the browser, even after a successful deploy.
+function versioned(file) {
+  const bytes = fs.readFileSync("public" + file);
+  const version = createHash("sha256").update(bytes).digest("hex").slice(0, 10);
+  return `${file}?v=${version}`;
+}
+
 async function avifSet(master, widths, route, effort) {
   const variants = [];
   for (const width of widths) {
     const file = route(width);
-    const bytes = await master.clone().resize(width).avif({ quality: 49, effort }).toBuffer();
-    fs.writeFileSync("public" + file, bytes);
-    const version = createHash("sha256").update(bytes).digest("hex").slice(0, 10);
-    variants.push(`${file}?v=${version} ${width}w`);
+    await master.clone().resize(width).avif({ quality: 49, effort }).toFile("public" + file);
+    variants.push(`${versioned(file)} ${width}w`);
   }
   return variants.join(", ");
+}
+
+// The largest WebP is the master. Keep browsers without AVIF and the
+// social card in sync when the illustration is replaced.
+async function machineFallback(master) {
+  const file = (width) => `/studio/atari-${width}.webp`;
+  for (const width of [640, 960]) {
+    await master.clone().resize(width).webp({ quality: 87, effort: 6 }).toFile("public" + file(width));
+  }
+  return {
+    src: versioned(file(960)),
+    srcSet: [640, 960, 1440].map((w) => `${versioned(file(w))} ${w}w`).join(", "),
+  };
 }
 
 async function fonts() {
@@ -168,13 +185,15 @@ async function render() {
     lettering(label, "PLAY     EDIT     SHARE", 817, 576, 21, 0.05);
   const artwork = {};
   fs.mkdirSync("public/studio/art", { recursive: true });
+  const machine = sharp("public/studio/atari-1440.webp");
   const sources = {
     atari: await avifSet(
-      sharp("public/studio/atari-1440.webp"),
+      machine,
       [640, 768, 960, 1120, 1440],
       (width) => `/studio/atari-${width}.avif`,
       8,
     ),
+    atariWebp: await machineFallback(machine),
   };
   for (const [i, name] of arts.entries()) {
     const cell = sharp("scripts/assets/objects.webp").extract({
@@ -196,7 +215,7 @@ async function render() {
       .toFile("public/studio/art/" + name + ".webp");
   }
   fs.writeFileSync("lib/site/artwork.json", JSON.stringify(sources, null, 2) + "\n");
-  const atari = await sharp("public/studio/atari-960.webp").resize(553).png().toBuffer();
+  const atari = await machine.resize(553).png().toBuffer();
   const hero =
     lettering(bold, "Your Atari ST", 62, 305, 92, -0.064) +
     lettering(bold, "studio,", 62, 402, 92, -0.064) +

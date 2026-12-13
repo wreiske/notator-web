@@ -186,6 +186,12 @@ async function page(route) {
       const img = picture.querySelector("img");
       const avif = picture.querySelector('source[type="image/avif"]');
       check(img?.sizes && img.sizes === avif?.sizes, "artwork sizes disagree");
+      if (picture.matches(".nt-machine")) {
+        check(
+          img?.srcset.split(",").some((v) => v.trim().split(/\s+/)[0] === img.getAttribute("src")),
+          "hero fallback URL should be one of the WebP variants",
+        );
+      }
       if (!picture.matches(".nt-intro-main picture.nt-spot")) continue;
       const mobile = picture.firstElementChild;
       check(
@@ -209,7 +215,7 @@ async function page(route) {
           url.startsWith("/studio/") && file.startsWith("/studio/") && existsSync("out" + file),
           "missing image variant " + url,
         );
-        if (file.endsWith(".avif")) {
+        if (file.endsWith(".avif") || source.closest(".nt-machine")) {
           const version = createHash("sha256").update(readFileSync("out" + file)).digest("hex").slice(0, 10);
           check(searchParams.get("v") === version, "stale image URL, rerun site:art for " + file);
         }
