@@ -120,6 +120,7 @@ export interface RecordingWindow {
   release: number;
   transpose: number;
   replace: boolean;
+  onCycleCut?: () => void;
   audible: (slot: number) => boolean;
 }
 
@@ -1876,6 +1877,9 @@ export class PlaybackEngine {
       release: (this.cycleEnd ?? this.rightLocator) + offset,
       transpose: this.getArrangeTranspose(),
       replace: this.cycleReplace && mode !== "punch",
+      onCycleCut: () => {
+        if (this.take === take) this.cutRecordingPass();
+      },
       audible: slot => this.isTrackAudible(slot),
     });
     if (target === false) {
@@ -2787,6 +2791,34 @@ export class PlaybackEngine {
     // An input near the right edge can arrive after queuing the next
     // downbeat. Only replace events still ahead of the queue.
     if (this.take.changed && this.spans.at(-1) === span) this.refreshLayer(span);
+  }
+
+  /** N:18330 rewinds the take's playback pointer as soon as the first
+   * replacement input arrives. Silence only the prior take, never the
+   * destination track or the new live input. */
+  private cutRecordingPass() {
+    // A timestamped input can advance a wrap before the scheduler shifts
+    // the span. Leave any already finished lap alone.
+    let first = 0;
+    for (let i = 1; i < this.spans.length; i++) {
+      if (this.spans[i].recordedWrap) first = i;
+    }
+    let future = false;
+    for (const span of this.spans.slice(first)) {
+      if (span.transition === "cycle" && !span.recordedWrap) future = true;
+      if (future) {
+        if (span.transition === "cycle") this.refreshLayer(span);
+        continue;
+      }
+      const i = span.tracks.findIndex(t => t.layer);
+      if (i < 0) continue;
+      const [layer] = span.tracks.splice(i, 1);
+      // A driver may already own the next attack. Its release must
+      // follow it even if the physical input arrived a few ms earlier.
+      const last = layer.events[layer.nextEventIndex - 1];
+      const now = this.now();
+      this.releaseTrack(layer, last ? Math.max(now, this.timeAt(span, last.tick)) : now, true);
+    }
   }
 
   private refreshLayer(span: Span, timing?: CycleUpdate) {

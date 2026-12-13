@@ -197,9 +197,14 @@ export const checklist: Area[] = [
         "A three-pass take checks the saved channel of each layer when Undo is used before or after a wrap.",
         "layer-undo-and-cycle-replace",
       ),
-      tested(
+      compared(
         "Record Cycle Replace",
-        "The manual defines replacement from the first input of a new pass. Software tests cover silent passes and held notes. A separate Atari capture is still needed.",
+        "Two runs of 132 takes each covered both resolutions, silent passes and two ways to stop. All 120 tracks without a held-key cut matched byte for byte in both runs.",
+        "layer-undo-and-cycle-replace",
+      ),
+      partial(
+        "Held notes at a Cycle cut",
+        "3.21 can add a late or duplicate release. In 14 of 20 repeats with two keys held on a fixed output, it also skipped the next live attack. The player keeps that attack and closes the old notes at the cut.",
         "layer-undo-and-cycle-replace",
       ),
       compared(

@@ -19,6 +19,7 @@ interface Host {
 export function recordingBackend(host: Host): RecordingBackend {
   let owner: SonDocument | null = null;
   let clip: ((position: number) => void) | undefined;
+  let onCycleCut: (() => void) | undefined;
   const current = () => (owner && owner === host.doc() ? owner : null);
   const send = (packets?: ThruOutput[]) => packets?.forEach(host.output);
   return {
@@ -58,6 +59,7 @@ export function recordingBackend(host: Host): RecordingBackend {
       );
       doc.recordCycleReplace(mode !== "tempo" && !!window.replace);
       owner = doc;
+      onCycleCut = window.onCycleCut;
       clip = undefined;
       if (
         take === "punch" &&
@@ -97,8 +99,11 @@ export function recordingBackend(host: Host): RecordingBackend {
       return doc.recordGroupRecall(tick, key, index, revision);
     },
     mute: (tick, slot, muted) => current()?.recordMute(tick, slot, muted) ?? false,
-    ingestMidi: (viewTick, bytes, port = 0) =>
-      current()?.recordIngestMidi(port, viewTick, bytes).thru,
+    ingestMidi(viewTick, bytes, port = 0) {
+      const result = current()?.recordIngestMidi(port, viewTick, bytes);
+      if (result?.cycleCut) onCycleCut?.();
+      return result?.thru;
+    },
     punchIn(viewTick) {
       if (!current()) return;
       clip?.(viewTick);
@@ -114,6 +119,7 @@ export function recordingBackend(host: Host): RecordingBackend {
     commit(pattern) {
       const doc = current();
       owner = null;
+      onCycleCut = undefined;
       clip = undefined;
       if (!doc) return 0;
       const result = doc.recordCommit();
@@ -135,6 +141,7 @@ export function recordingBackend(host: Host): RecordingBackend {
     cancel() {
       current()?.recordCancel();
       owner = null;
+      onCycleCut = undefined;
       clip = undefined;
     },
   };

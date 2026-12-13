@@ -1,0 +1,397 @@
+// Toggle the 3.21 Flags menu with the Atari mouse. Drive the recorder
+// from a synthetic MIDI file and compare the saved track with Rust.
+const assert = require("node:assert/strict");
+const { execFileSync } = require("node:child_process");
+const fs = require("node:fs");
+const { join, resolve } = require("node:path");
+const { wire } = require("./midi-reference.cjs");
+const { openSonDocument } = require("./midi-corpus.cjs");
+const { block } = require("./buffer321.cjs");
+const { plan } = require("./gesture321.cjs");
+const { generate, f } = require("./remote321.cjs");
+
+const on = (at, k, c) => [at, 0x90 | c, k, 87];
+const off = (at, k, c) => [at, 0x80 | c, k, 59];
+const note = (at, k, c, len = 56) => [on(at, k, c), off(at + len, k, c)];
+const first = [...note(196, 61, 5), ...note(390, 62, 6), ...note(560, 63, 7)];
+const next = note(768 + 330, 64, 8);
+const patterns = {
+  tail: [...first, ...next],
+  held: [...note(196, 61, 5, 256), ...note(540, 63, 7), ...next],
+  silent: first,
+  gap: [...first, ...note(1536 + 330, 64, 8)],
+  early: [...first, ...note(768 + 136, 65, 10)],
+  late: [...first, ...note(768 + 665, 65, 10, 26)],
+  cc: [...first, [768 + 330, 0xb3, 7, 45], ...note(768 + 466, 66, 2)],
+  program: [...first, [768 + 330, 0xc3, 21], ...note(768 + 466, 66, 2)],
+  release: [...first, off(768 + 330, 67, 11), ...note(768 + 466, 66, 2)],
+  same: [...note(196, 61, 5, 256), ...note(540, 63, 5), ...next],
+  press: [...first, [768 + 330, 0xd5, 38], ...note(768 + 466, 66, 2)],
+  bend: [...first, [768 + 330, 0xe5, 0, 69], ...note(768 + 466, 66, 2)],
+  poly: [...first, [768 + 330, 0xa4, 45, 69], ...note(768 + 466, 66, 2)],
+  programOnly: [...first, [768 + 330, 0xc3, 21]],
+  pressureOnly: [...first, [768 + 330, 0xd5, 39]],
+  stream: [...first, [768 + 330, 0xc3, 21], [768 + 432, 0xd4, 44]],
+  firstProgram: [
+    [196, 0xc3, 21],
+    ...note(392, 66, 8),
+    ...note(768 + 510, 73, 5),
+  ],
+  lastProgram: [...first, ...next, [768 + 432, 0xc3, 21]],
+  afterSilent: [...first, [768 + 330, 0xc3, 21], ...note(1536 + 466, 66, 2)],
+  shortThenCC: [...first, [768 + 330, 0xc3, 21], [768 + 466, 0xb6, 14, 60]],
+  zero: [...first, [768 + 330, 0x97, 60, 0], ...note(768 + 466, 66, 2)],
+  heldPair: [
+    ...note(196, 61, 5, 256),
+    ...note(265, 66, 4, 138),
+    ...note(540, 63, 7),
+    ...next,
+  ],
+  crossing: [
+    ...note(200, 61, 5),
+    on(510, 65, 11),
+    off(768 + 151, 65, 11),
+    ...note(768 + 291, 67, 7),
+  ],
+  three: [
+    ...first,
+    ...next,
+    ...note(768 + 500, 66, 2),
+    ...note(1536 + 455, 67, 13),
+  ],
+};
+const cases = {};
+for (const scale of [1, 2])
+  for (const channel of ["fixed", "original"]) {
+    for (const [name, events] of Object.entries(patterns)) {
+      cases[[name, channel, scale].join("_")] = {
+        name,
+        scale,
+        channel,
+        events,
+        replace: true,
+      };
+      if (
+        ["programOnly", "pressureOnly", "stream", "tail", "silent"].includes(
+          name,
+        )
+      )
+        cases[["key", name, channel, scale].join("_")] = {
+          name,
+          scale,
+          channel,
+          events,
+          replace: true,
+          keyboard: true,
+        };
+      if (["tail", "held", "silent", "cc"].includes(name))
+        cases[["add", name, channel, scale].join("_")] = {
+          name,
+          scale,
+          channel,
+          events,
+          replace: false,
+        };
+    }
+  }
+
+async function source({ scale, channel, replace, events, keyboard }) {
+  const doc = await openSonDocument(
+    await generate(scale === 2, channel, 36, 65),
+  );
+  try {
+    doc.setTransport({
+      ...doc.songData().transport,
+      cycle: true,
+      rightLocator: 768,
+    });
+    const song = Buffer.from(doc.toBytes());
+    // Re-open Flags after the click to capture the actual check mark,
+    // then dismiss on track 1 before opening the input stream.
+    const toggle = replace ? "354,26 @35 l L @75 356,8 @45 " : "";
+    let gestures = plan({
+      actions: "354,8 @45 " + toggle + "c 300,108 @32 l L @55",
+    });
+    if (keyboard)
+      gestures = JSON.stringify([
+        ...JSON.parse(gestures),
+        [296, "keypress 114"],
+      ]);
+    // Active Sensing filler supplies gaps between MIDI events. The
+    // actual captured sample times, including wraps, drive comparison.
+    const stop = Math.floor(events.at(-1)[0] / 768) * 768 + 708;
+    const messages = [
+      [0, 0x90, 37, 95],
+      [96, 0x80, 37, 33],
+      ...events.slice().sort((a, b) => a[0] - b[0]),
+    ];
+    if (!keyboard)
+      messages.push(
+        [Math.max(stop, 768 + 708), 0x90, 38, 95],
+        [Math.max(stop, 768 + 708) + 40, 0x80, 38, 33],
+      );
+    const parts = [f(1000)];
+    let index = 0;
+    for (const [tick, ...message] of messages) {
+      const pos = Math.round((tick * 3125) / 384);
+      assert(pos >= index);
+      parts.push(f(pos - index), Buffer.from(message));
+      index = pos + message.length;
+    }
+    parts.push(f(620));
+    return { song, gestures, input: Buffer.concat(parts) };
+  } finally {
+    doc.close();
+  }
+}
+async function record(dir, spec) {
+  const { song, gestures, input } = await source(spec);
+  for (const [suffix, data] of [
+    ["SON", song],
+    ["json", gestures],
+    ["bin", input],
+  ])
+    fs.writeFileSync(dir + "." + suffix, data, { flag: "wx" });
+  execFileSync(
+    "python3",
+    [
+      "-B",
+      join(__dirname, "midi321.py"),
+      dir + ".SON",
+      "--work",
+      dir,
+      "--input",
+      dir + ".bin",
+      "--editor",
+      dir + ".json",
+      "--save-result",
+      "--record-ticks",
+      "--seconds",
+      "9",
+    ],
+    { timeout: 45000 },
+  );
+}
+
+async function replay(dir, spec) {
+  const { song, gestures, input } = await source(spec);
+  assert.deepEqual(fs.readFileSync(dir + ".SON"), song);
+  assert.deepEqual(fs.readFileSync(dir + ".bin"), input);
+  assert.equal(fs.readFileSync(dir + ".json", "utf8"), gestures);
+  const doc = await openSonDocument(song);
+  try {
+    const actions = JSON.parse(
+      fs.readFileSync(join(dir, "record.json"), "utf8"),
+    );
+    const messages = wire(join(dir, "input.txt")).messages;
+    const stop = messages.length - (spec.keyboard ? 0 : 2);
+    assert.deepEqual(messages[0].bytes, [0x90, 37, 95]);
+    if (!spec.keyboard) assert.deepEqual(messages[stop].bytes, [0x90, 38, 95]);
+    let i = 0,
+      wraps = 0;
+    const attack = ([s, , v]) => s >> 4 === 9 && v > 0;
+    const attacks = [];
+    let scheduled = [];
+    doc.recordStart("fresh", 1, 0);
+    doc.recordCycleReplace(spec.replace);
+    for (const [kind, tick] of actions) {
+      if (kind === "release") continue;
+      // Compare the actual MIDI OUT stream as well as the saved block.
+      // The fixtures avoid attacks coincident with the cut.
+      while (scheduled.length && scheduled[0].tick * spec.scale < tick)
+        attacks.push(scheduled.shift().bytes);
+      if (spec.keyboard && kind === "close" && tick !== 752 * spec.scale - 1) {
+        doc.recordPunchOut(tick / spec.scale);
+        break;
+      }
+      if (kind === "close" && i <= stop) {
+        doc.recordCycleWrap();
+        wraps++;
+        const pass = doc.recordPreview(0, 768);
+        scheduled =
+          pass?.events.flatMap((event, j) =>
+            event.type === "note_on" && event.velocity > 0
+              ? [
+                  {
+                    tick: event.tick,
+                    bytes: [
+                      0x90 | (pass.eventChannels?.[j] ?? pass.channel),
+                      event.note,
+                      event.velocity,
+                    ],
+                  },
+                ]
+              : [],
+          ) ?? [];
+      }
+      if (kind !== "midi") continue;
+      if (i === 0) doc.recordPunchIn(tick / spec.scale);
+      if (i === stop) {
+        // The wire reaches N:1829a before the Key Remote decoder.
+        // In the app, transport keys are instead consumed upstream.
+        const remote = doc.recordIngestMidi(
+          0,
+          tick / spec.scale,
+          messages[i].bytes,
+        );
+        assert.equal(remote.control, "keyRemote");
+        doc.recordPunchOut(tick / spec.scale);
+        break;
+      }
+      if (i >= 2) {
+        const result = doc.recordIngestMidi(
+          0,
+          tick / spec.scale,
+          messages[i].bytes,
+        );
+        if (result.cycleCut) scheduled = [];
+        for (const { bytes } of result.thru)
+          if (attack(bytes)) attacks.push(bytes);
+      } else doc.thruProcessMidi(1, 0, 0, messages[i].bytes);
+      i++;
+    }
+    assert.equal(i, stop);
+    assert.equal(wraps, Math.max(1, Math.floor(spec.events.at(-1)[0] / 768)));
+    const layers = doc.recordLayerState();
+    assert.equal(layers >= 0, !spec.replace && spec.channel === "fixed");
+    doc.recordCommit();
+    const actual = block(Buffer.from(doc.toBytes()), 32);
+    const ref = block(fs.readFileSync(join(dir, "result.SON")), 32);
+    assert(ref.length > 44);
+    const wireAttacks = wire(join(dir, "midi.txt"))
+      .messages.map((m) => m.bytes)
+      .filter(attack);
+    return { actual, ref, actions, attacks, wireAttacks };
+  } finally {
+    doc.close();
+  }
+}
+// A fixed channel on the ST can leave a held key with two releases.
+// Account for the exact records generated by N:14d30 and the subsequent
+// orphan repair separately, without normalizing either file.
+function heldReleases(track) {
+  const other = [track.subarray(0, 44)],
+    offs = [],
+    attacks = new Map();
+  for (let p = 44; p < track.length; p += 6) {
+    const key = track[p],
+      channel = track[p + 5] & 15;
+    const tick = (track.readUInt32BE(p) & 0xfffff) - 7680;
+    if (track[p + 1] >> 4 === 9) {
+      if (track[p + 4] >> 1 === 0 && [61, 66].includes(key)) {
+        offs.push([key, channel, tick]);
+        continue;
+      }
+      attacks.set(key, { tick, channel });
+    }
+    other.push(track.subarray(p, p + 6));
+  }
+  return { other: Buffer.concat(other), offs, attacks };
+}
+
+function compare(spec, { actual, ref, actions, attacks, wireAttacks }, counts) {
+  const collision =
+    spec.replace &&
+    spec.name === "heldPair" &&
+    spec.channel === "fixed" &&
+    spec.scale === 1 &&
+    wireAttacks.length === 5;
+  if (collision) {
+    // In one timing of this cut, 3.21 stores but does not monitor the
+    // incoming attack, and even saves the Key Remote Stop release.
+    assert.equal(attacks.length, 6);
+    assert.deepEqual(attacks.at(-1), [0x96, 64, 87]);
+    assert.deepEqual(attacks.slice(0, -1), wireAttacks);
+    counts.unmonitored++;
+  } else assert.deepEqual(attacks, wireAttacks);
+  counts.attacks += wireAttacks.length;
+  counts.tracks++;
+  if (actual.equals(ref)) counts.exact++;
+  if (!spec.replace || !["held", "same", "heldPair"].includes(spec.name)) {
+    assert.deepEqual(actual, ref);
+    return;
+  }
+  counts.held++;
+  const browser = heldReleases(actual);
+  const atari = heldReleases(ref);
+  const cut = atari.attacks.get(64).tick;
+  if (collision) {
+    const flagged = Buffer.from(browser.other);
+    const newAttack = 44 + 2 * 6;
+    assert.equal(flagged[newAttack], 64);
+    flagged[newAttack + 5] |= 0x10;
+    const remoteOff = Buffer.from([38, 0x80, 0, 0, 0x43, 0x10]);
+    const [kind, tick] = actions.at(-1);
+    assert.equal(kind, "midi");
+    remoteOff.writeUInt32BE(0x26800000 + 7680 + tick, 0);
+    assert.deepEqual(Buffer.concat([flagged, remoteOff]), atari.other);
+  } else assert.deepEqual(browser.other, atari.other);
+  const keys = spec.name === "heldPair" ? [61, 66] : [61];
+  const stale = spec.channel === "fixed" && spec.name !== "same";
+  assert.deepEqual(
+    browser.offs.sort(),
+    keys.map((k) => [k, atari.attacks.get(k).channel, cut]),
+  );
+  const repairs = atari.offs.filter((o) => o[2] < cut);
+  assert.deepEqual(
+    repairs,
+    stale
+      ? keys.map((k) => {
+          const a = atari.attacks.get(k);
+          return [k, a.channel, a.tick + 48 * spec.scale];
+        })
+      : [],
+  );
+  counts.extraReleases += repairs.length;
+  const releases = atari.offs.filter((o) => o[2] >= cut);
+  assert.deepEqual(
+    releases.map(([key, ch]) => [key, ch]).sort(),
+    keys.map((k) => [k, stale ? 7 : atari.attacks.get(k).channel]),
+  );
+  const samples = actions
+    .filter(([k]) => k === "release")
+    .map(([, tick]) => tick);
+  if (collision) assert.deepEqual(samples, [cut, cut]);
+  assert.deepEqual(
+    releases.map((o) => o[2]),
+    samples,
+  );
+  for (const tick of samples)
+    counts.maxReleaseLag = Math.max(counts.maxReleaseLag, tick - cut);
+}
+
+async function main() {
+  const [root, action, ...names] = process.argv.slice(2);
+  const keys = names.length ? names : Object.keys(cases);
+  if (action === "list") {
+    console.log(keys.join("\n"));
+    return;
+  }
+  assert(root && ["record", "compare"].includes(action));
+  fs.mkdirSync(root, { recursive: true });
+  const counts = {
+    tracks: 0,
+    exact: 0,
+    attacks: 0,
+    unmonitored: 0,
+    held: 0,
+    extraReleases: 0,
+    maxReleaseLag: 0,
+  };
+  for (const key of keys) {
+    assert(Object.hasOwn(cases, key), key);
+    const dir = join(resolve(root), key);
+    if (action === "record") await record(dir, cases[key]);
+    else {
+      try {
+        compare(cases[key], await replay(dir, cases[key]), counts);
+      } catch (e) {
+        console.error(key);
+        throw e;
+      }
+    }
+  }
+  if (action === "compare") console.log(counts);
+}
+if (require.main === module) void main();
+module.exports = { source, cases, replay };

@@ -399,10 +399,15 @@ export function TransportControlsPanel({
                 <option value="overdub">Add a layer</option>
                 <option value="replace">Replace from input</option>
               </select>
-              {cycleReplace && <span className="block leading-snug">New input replaces the rest of the pass. Silence keeps it.</span>}
+              {cycleReplace && (
+                <span className="block leading-snug">
+                  A note, controller, pitch bend or poly pressure replaces the rest of the pass.
+                  Silence keeps it. Input channels are preserved.
+                </span>
+              )}
             </label>
           )}
-          {cycleEnabled && recordingActive && recordMode !== "tempo" && onDeleteLayer &&
+          {cycleEnabled && (!cycleReplace || punchActive) && recordingActive && recordMode !== "tempo" && onDeleteLayer &&
             <CycleLayers state={recordingLayers} onDelete={onDeleteLayer} />}
           <p className="text-[10px] leading-snug text-notator-text-dim">
             {recordMode === "tempo" ? "Tempo only on this track" : "MIDI or keys A–K"} · Stop or Drop saves the take.

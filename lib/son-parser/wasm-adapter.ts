@@ -717,6 +717,7 @@ export interface SonDocument extends PlaySource {
 // tagged control action. The player iterates a list for both live and record.
 function thruResult(result: {
   recordable: boolean;
+  cycleCut?: boolean;
   thru?: ThruOutput;
   extraThru?: ThruOutput[];
   transformed?: number[][];
@@ -725,7 +726,11 @@ function thruResult(result: {
   const { recordable, control } = result;
   const thru = result.thru ? [result.thru] : [];
   if (result.extraThru) thru.push(...result.extraThru);
-  const messages = result.transformed ? { recordable, thru, transformed: result.transformed } : { recordable, thru };
+  const messages = {
+    recordable, thru,
+    ...(result.transformed && { transformed: result.transformed }),
+    ...(result.cycleCut && { cycleCut: true }),
+  };
   if (!control) return { ...messages, control: null };
   if ("dropControl" in control)
     return { ...messages, control: "dropControl", controlValue: control.dropControl.value };

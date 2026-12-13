@@ -127,6 +127,8 @@ pub enum ControlAction {
 pub struct ThruProcessResult {
     /// True if the event passed input filters and was NOT intercepted as a remote control.
     pub recordable: bool,
+    /// The running take just replaced the unplayed tail of its previous pass.
+    pub cycle_cut: bool,
     /// Live MIDI Thru output to send (if Thru is active and filters pass).
     pub thru: Option<ThruOutput>,
     /// TransCOPY and automatic releases, in send order after the first output.
@@ -664,13 +666,15 @@ pub struct RecordSession {
     pub punch_active: bool,
     pub autodrop: bool,
     pub cycle: bool,
-    /// Cycle takes tag events with the current pass, modulo sixteen, when
-    /// playback is already forced to one output channel (N:14746..14770).
+    /// Cycle Overdub tags events with the current pass, modulo sixteen,
+    /// when playback is forced to one output channel (N:14746..14770).
     pub cycle_layer: u8,
-    /// Record-cycle Overdub is on by default. With it off a new
-    /// performance keeps the prefix before the first input of that pass.
+    /// Record Cycle Overdub is on by default. With it off the first
+    /// two-data-byte channel input after a wrap cuts the previous pass.
     pub cycle_replace: bool,
-    layer_started: bool,
+    /// Between the rewind and that cut, short channel messages remain
+    /// provisional. A new pass or a normal Stop commits them instead.
+    before_cut: Option<Vec<Event>>,
     layer_mask: u16,
     /// Hosts using a pinned source track supply local ticks and expect
     /// Undo even when dropping in silence or creating a track.
@@ -739,7 +743,7 @@ impl RecordSession {
             cycle,
             cycle_layer: 0,
             cycle_replace: false,
-            layer_started: false,
+            before_cut: None,
             layer_mask: 0,
             editing: false,
             arrange_transpose: 0,
@@ -787,17 +791,11 @@ impl RecordSession {
         }
     }
 
-    /// Fixed output channels free the channel nibble for layer numbers.
-    /// A track set to Original needs it for playback. SysEx has no layer.
+    /// N:14758 skips the layer rewrite when Record Cycle Overdub is
+    /// unchecked. Original-channel tracks always keep the input channel.
     pub fn cycle_layers(&self) -> Option<(u8, u16)> {
-        (self.cycle && self.track_forced_ch != 0 && self.mode != RecordMode::TempoTrack)
+        (self.cycle && !self.cycle_replace && self.track_forced_ch != 0 && self.mode != RecordMode::TempoTrack)
             .then_some((self.cycle_layer, self.layer_mask))
-    }
-
-    fn update_layer_mask(&mut self) {
-        self.layer_mask = self.slot1_events.iter()
-            .filter(|e| (8..=14).contains(&e.status()))
-            .fold(0, |mask, e| mask | (1 << e.channel()));
     }
 
     /// Undo consumes the current layer, even when it is empty. Selecting
@@ -811,9 +809,6 @@ impl RecordSession {
         }
         if selected.is_none() {
             self.cycle_layer = current.wrapping_sub(1) & 15;
-        }
-        if layer == current {
-            self.layer_started = false;
         }
         self.slot1_events.retain(|e| e.channel() != layer || !(8..=14).contains(&e.status()));
         self.layer_mask &= !(1 << layer);
@@ -838,7 +833,9 @@ impl RecordSession {
         let mut held = [0u128; 16];
         self.slot1_events.retain(|e| {
             if e.position() >= tick {
-                return e.position() >= self.locators.right_stored;
+                // The cursor rewind also discards the synthetic release
+                // at the right locator if its attack was in the cut.
+                return false;
             }
             if matches!(e.status(), 8 | 9) {
                 let bits = &mut held[e.channel() as usize];
@@ -854,7 +851,12 @@ impl RecordSession {
                 keys &= keys - 1;
             }
         }
-        self.update_layer_mask();
+    }
+
+    fn keep_short_messages(&mut self) {
+        if let Some(messages) = self.before_cut.take() {
+            self.slot1_events.extend(messages);
+        }
     }
 
     /// Track a NoteOn/NoteOff dispatched by the target track's playback voice (`N:0x19ffc`)
@@ -898,6 +900,22 @@ impl RecordSession {
         if !self.punch_active || self.mode == RecordMode::TempoTrack {
             result.recordable = false;
         } else {
+            // N:166ac..166c2 arms replacement at the wrap. N:181f2,
+            // 1829a..182d8 and 18330..1836e rewind the record pointer
+            // on the first data byte of a three-byte channel message.
+            // PC and channel pressure alone never move that pointer.
+            // A Key Remote command sent through the raw input can do
+            // so too. The browser consumes its transport keys upstream.
+            let cut = match msg.bytes.as_slice() {
+                [0x80..=0xaf | 0xe0..=0xef, _, _, ..] => true,
+                [0xb0..=0xbf, cc, _, ..] => *cc < 122,
+                _ => false,
+            };
+            if self.before_cut.is_some() && cut && (result.recordable || result.control.is_some()) {
+                self.before_cut = None;
+                self.replace_from(msg.tick);
+                result.cycle_cut = true;
+            }
             for ev in events {
                 self.store_live(ev);
             }
@@ -906,17 +924,15 @@ impl RecordSession {
     }
 
     fn store_live(&mut self, mut ev: Event) {
-        // N:14760 uses the layer counter, *not* the track's output channel.
-        // Channel "Original" needs the input channel to reproduce the take.
-        if self.cycle && (8..=14).contains(&ev.status()) {
-            if self.cycle_replace && !self.layer_started && !self.slot1_events.is_empty() {
-                self.replace_from(ev.position());
+        if matches!(ev.status(), 12 | 13) {
+            if let Some(short) = &mut self.before_cut {
+                short.push(ev);
+                return;
             }
-            self.layer_started = true;
-            if self.cycle_layers().is_some() {
-                ev.set_channel(self.cycle_layer);
-                self.layer_mask |= 1 << self.cycle_layer;
-            }
+        }
+        if (8..=14).contains(&ev.status()) && self.cycle_layers().is_some() {
+            ev.set_channel(self.cycle_layer);
+            self.layer_mask |= 1 << self.cycle_layer;
         }
         // Track held live notes for boundary closing (`N:0x145ca(0)`).
         if matches!(ev.status(), 8 | 9) {
@@ -1022,6 +1038,7 @@ impl RecordSession {
     /// MIDI NoteOff and a synthetic Slot 1 NoteOff at `raw_tick`.
     pub fn on_punch_out(&mut self, raw_tick: u32) -> Vec<ThruOutput> {
         let tick = raw_tick.min(MAX_EVENT_TICK);
+        self.keep_short_messages();
         self.punch_active = false;
         if let Some(in_tick) = self.punch_open_tick.take() {
             if tick > in_tick {
@@ -1053,10 +1070,13 @@ impl RecordSession {
     /// plays at the input ticks. Processing Slot 1 at each rewind would
     /// re-quantize both the audible pass and its stored displacement.
     pub fn on_cycle_wrap(&mut self, img: &SonImage) -> (u32, Vec<ThruOutput>) {
+        self.keep_short_messages();
         let offs = self.close_held_live_notes(self.locators.right_stored);
         self.rewind_pending = true;
         self.cycle_layer = (self.cycle_layer + 1) & 15;
-        self.layer_started = false;
+        if self.cycle && self.cycle_replace {
+            self.before_cut = Some(Vec::new());
+        }
         if self.punch_active && self.mode == RecordMode::PunchReplace {
             if let Some(in_tick) = self.punch_open_tick.take() {
                 let end = self.locators.right_stored;
@@ -1242,12 +1262,14 @@ impl RecordSession {
     /// real Slot 1 buffer, current live notes, undo history or song cache.
     /// Called during lookahead, before the physical Cycle interrupt.
     pub fn preview(&self, img: &SonImage, from: u32, through: u32) -> Option<crate::play::PlayTrack> {
-        if !self.cycle || self.target_slot < SLOT_FIRST_TRACK || self.slot1_events.is_empty()
+        if !self.cycle || self.target_slot < SLOT_FIRST_TRACK
+            || (self.slot1_events.is_empty() && self.before_cut.as_ref().is_none_or(Vec::is_empty))
             || from >= through || through > MAX_EVENT_TICK
         {
             return None;
         }
         let mut scratch = self.clone();
+        scratch.keep_short_messages();
         scratch.close_held_live_notes(self.locators.right_stored);
         let track = scratch.collect_take(img);
         crate::play::recording_track(
@@ -1257,6 +1279,7 @@ impl RecordSession {
 
     /// Commit recorded Slot 1 take to `img` (`C:0x2d672` + `C:0x3062e`).
     pub fn commit(mut self, img: &mut SonImage) -> RecordCommitResult {
+        self.keep_short_messages();
         // Close any still-open punch range or held live notes.
         let last_tick = self
             .slot1_events

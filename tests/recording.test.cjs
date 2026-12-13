@@ -368,6 +368,8 @@ test("Cycle Replace keeps an empty pass, preserves the prefix, and clips its hel
   const { d, backend: b } = await setup(t);
   d.setArrangeMode(false);
   b.start("fresh", 1, { ...window, cycle: true, replace: true });
+  assert.equal(b.layerState(), -1);
+  assert.throws(() => b.deleteLayer(), /numbered layers/);
   b.punchIn(0);
   b.ingestMidi(43, [0x95, 64, 100]);
   b.ingestMidi(130, [0x85, 64, 34]);
@@ -385,10 +387,52 @@ test("Cycle Replace keeps an empty pass, preserves the prefix, and clips its hel
   assert.deepEqual(
     notes.map((n) => [n.key, n.startFileTick, n.endFileTick, n.channel]),
     [
-      [64, 86, 199, 0],
-      [72, 199, 456, 2],
+      [64, 86, 199, 5],
+      [72, 199, 456, 9],
     ],
   );
+});
+
+test("Cycle Replace keeps one-byte channel data on Stop or wrap until a new note or controller cuts the pass", async (t) => {
+  const { d, backend: b } = await setup(t);
+  d.setArrangeMode(false);
+  let cuts = 0;
+  b.start("fresh", 1, { ...window, cycle: true, replace: true, onCycleCut: () => cuts++ });
+  b.punchIn(0);
+  b.ingestMidi(30, [0xc4, 10]);
+  b.ingestMidi(184, [0x95, 64, 87]);
+  b.ingestMidi(235, [0x85, 64, 59]);
+  b.ingestMidi(600, [0xb6, 7, 59]);
+  b.cycleWrap();
+  b.ingestMidi(90, [0xd9, 88]);
+  b.cycleWrap();
+  b.ingestMidi(120, [0xc3, 63]);
+  assert.equal(cuts, 0);
+  b.ingestMidi(360, [0xb8, 7, 45]);
+  b.ingestMidi(405, [0xc3, 14]);
+  b.ingestMidi(408, [0xe1, 64, 0]);
+  assert.equal(cuts, 1);
+  b.cycleWrap();
+  b.ingestMidi(100, [0xc2, 21]);
+  b.punchOut(140);
+  b.commit(1);
+  assert.deepEqual(d.eventSnapshot(1, 0).events.map((e) => [e.fileTick, e.channel, e.data1]), [
+    [60, 4, 10], [180, 9, 88], [200, 2, 21], [368, 5, 64], [470, 5, 64],
+    [720, 8, 7], [810, 3, 14], [816, 1, 64],
+  ]);
+});
+
+test("replacing a note across the locator also erases its automatic release", async (t) => {
+  const { d, backend: b } = await setup(t);
+  d.setArrangeMode(false);
+  b.start("fresh", 1, { ...window, cycle: true, replace: true });
+  b.punchIn(0);
+  b.ingestMidi(615, [0x95, 63, 87]);
+  b.cycleWrap();
+  b.ingestMidi(72, [0x85, 63, 59]);
+  b.punchOut(114);
+  b.commit(1);
+  assert.deepEqual(d.eventSnapshot(1, 0).events.map((e) => [e.fileTick, e.channel, e.data1]), [[144, 5, 63]]);
 });
 
 test("Cycle layer selection is unavailable when recorded events need their original channels", async (t) => {
@@ -561,6 +605,52 @@ test("changing Cycle timing honors the latched deadline without replaying dispat
   updateCycleCursor(cursor([100], 1), sorted, "retime");
   assert.equal(sorted.nextEventIndex, 4);
 });
+
+for (const keyboard of [false, true]) {
+  test(`Cycle Replace cuts the audible pass and preserves the backing track with ${keyboard ? "keys" : "MIDI"}`, async (t) => {
+    const { d, backend } = await setup(t);
+    d.setArrangeMode(false);
+    d.setTrackNotes(1, 0, [{ start: 0, end: 336, key: 57, velocity: 75 }]);
+    d.setTransport({ ...d.songData().transport, cycle: true, leftLocator: 0,
+      rightLocator: 384, countInTicks: 0, playClick: false, midiClick: false });
+    const { engine, pump, output } = player(t, [[]]);
+    engine.loadSong(d.songData(), livePlaybackSource(() => d));
+    engine.setClassicCycle(false);
+    engine.setRecordingBackend(backend);
+    engine.setRecordMode("overdub");
+    engine.setCycleReplace(true);
+    engine.setRecordArmed(true);
+    await engine.start();
+    // Include the last backing release in the scheduler's lookahead,
+    // before it starts projecting the fourth lap at 96.
+    for (let i = 1; i <= 89; i++) {
+      pump(i / 32);
+      if (i === 5) engine.recordIncomingMidi([0x95, 61, 89]);
+      if (i === 18) engine.recordIncomingMidi([0x85, 61, 42]);
+      if (i === 23) engine.recordIncomingMidi([0x95, 65, 89]);
+      if (i === 26) engine.recordIncomingMidi([0x85, 65, 42]);
+      if (i === 42) {
+        if (keyboard) engine.recordIncomingNoteOn(67, 90);
+        else engine.recordIncomingMidi([0x98, 67, 90]);
+      }
+      if (i === 45) {
+        if (keyboard) engine.recordIncomingNoteOff(67);
+        else engine.recordIncomingMidi([0x88, 67, 70]);
+      }
+    }
+    engine.stop();
+    const times = (action, key) => output
+      .filter(([type, note]) => type === action && key === note)
+      .map(([, , at]) => Math.round(at * 32));
+    assert.deepEqual(times("on", 57), [0, 32, 64]);
+    assert.deepEqual(times("off", 57), [28, 60, 92]);
+    assert.deepEqual(times("on", 61), [37, 69]);
+    assert.deepEqual(times("off", 61), [42, 74]);
+    assert.deepEqual(times("on", 65), []);
+    assert.deepEqual(times("on", 67), [74]);
+    assert.deepEqual(d.pianoRoll(1, 0).notes.map((n) => n.key), [57, 61, 67]);
+  });
+}
 
 test("the scheduler retimes a live overdub without retriggering it or cutting the backing track", async (t) => {
   const { d, backend } = await setup(t);

@@ -137,7 +137,7 @@ export const editingGuides: Guide[] = [
     description:
       "Record with a MIDI controller or the computer keyboard. Set a count-in, overdub in Cycle and keep an idea played before you armed Record.",
     keywords:
-      "keyboard record overdub cycle buffer recording punch autodrop layers count in shift enter computer qwerty fresh",
+      "keyboard record overdub cycle replace from input buffer recording punch autodrop layers count in shift enter computer qwerty fresh",
     action: studio,
     parts: [
       {
@@ -162,6 +162,11 @@ export const editingGuides: Guide[] = [
         title: "Build a part in layers",
         body: "Set left and right locators around a short phrase. Enable **Cycle** and use **Add a layer**. Try kick on the first pass, snare on the next. Use the recording Undo control to step back a layer while recording. Stop to commit the take.",
         note: "With track timing enabled, the new material is retimed at each wrap and on Stop before merging. Choose Musical Quantize II when you want controller moves to keep their played times.",
+      },
+      {
+        title: "Keep the opening and replay the ending",
+        body: "With **Cycle** on, choose **Replace from input** before recording. Play a phrase and let it loop. Wait through the part you like, then play the new ending. The first note you play or release cuts the old take from that point. Stay silent for a full pass to hear it again. Stop to keep the take.",
+        note: "Moving a controller, bending pitch or sending polyphonic key pressure can also start the cut. Program changes and channel pressure alone won’t cut the phrase. Play them after your first note to keep them with the new ending. Replacement keeps the recorded channels, so there’s no layer picker.",
       },
       {
         title: "Catch an unplanned idea",

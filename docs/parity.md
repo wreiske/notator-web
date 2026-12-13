@@ -40,6 +40,7 @@ A **Recovered** badge marks a track with a readable start and a damaged ending. 
 | [Recording with Quantize and Groove](../tools/oracle/321.md#recording-with-quantize-and-groove) | 272 saved tracks and 1,722 events matched byte for byte. The 1,029 MIDI messages checked during repeats matched in order and content, with less than 1.472 file ticks of timing error. |
 | [Buffer recording](../tools/oracle/321.md#buffer-recording) | 52 Shift+Return saves, including pickup timing, track 17, controller data and separate checks on held-key releases |
 | [Step Input](../tools/oracle/321.md#midi-step-input) | 40 cases and 328 saved records |
+| [Record Cycle Replace](../tools/oracle/321.md#layer-undo-and-cycle-replace) | Two runs of 132 takes including Overdub controls. 120 and 121 byte-identical tracks. The ST sent 748 then 747 matching attacks. Its held-key releases and one missing live attack are covered separately. |
 | [MIDI In](../tools/oracle/321.md#midi-in-in-the-event-list) | 33 captures of MIDI edits to event fields |
 | [Fast Transform, Delete and Keep](../tools/oracle/321.md#fast-transform-and-delete--keep) | 89 original saves |
 | [Transform, Delete and TransCOPY](../tools/oracle/321.md#transform-delete-and-transcopy) | 23,844 archive track comparisons |
@@ -48,6 +49,8 @@ A **Recovered** badge marks a track with a readable start and a damaged ending. 
 Open **Song memories** below the locators. **F3–F10** recall both positions and jump to the left one without switching Cycle. **Alt+F1–F10** recall the selected chain’s Arrange mutes. Hold **Shift** to store instead. The panel provides the same controls if your computer reserves a key. **Groups** above the Arrange mute buttons uses that same chain. Track Hide, local mute and solo are separate.
 
 During MIDI recording, the original writes changes on tracks 1–15 as timed events. The complete group is saved in the Arrange entry when the take is committed. A cancelled take leaves both unchanged. If the arrangement changes during recording, the current entry takes precedence and the MIDI events are kept. Changes begin at the first tick the player has not already sent to the audio or MIDI output.
+
+In **Cycle**, choose **Replace from input** to redo an ending. After a wrap, the first note, note release, ordinary controller, pitch bend or polyphonic pressure message cuts the unplayed part of the take. A silent lap keeps it. Input channels survive even on a fixed output. **Add a layer** uses those channel bits for layer numbers on fixed outputs. A held note closes on its recorded channel at the cut in the browser. Already sent MIDI cannot be recalled.
 
 Type a pattern number from **1–99** on the number row. The second digit has a one-second window. With Arrange on, this lets you inspect another pattern while the arrangement plays. With Arrange off, you hear that pattern through the selected row’s mutes. A standalone **0** keeps its Start shortcut. Opening an empty pattern does not allocate tracks or write a cloud revision.
 
