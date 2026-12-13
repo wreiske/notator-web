@@ -113,6 +113,20 @@ In a synthetic 180 dpi part, a bar of sixteen sixteenth notes on a 352-dot sheet
 
 A deliberate exception applies to unusually narrow pages. On a 216-dot sheet the original printed the first three sixteenths, then printed the same three again in a full beat. On a 128-dot sheet even a single quarter note could repeat without advancing the bar. The web layout advances by a shorter subdivision or one column in those cases. The [printer checks](../../tools/oracle/321.md#staff-and-continuation-positions) keep these safety cases separate.
 
+### Unbeamed notes
+
+Stem height starts at seven half-spaces. For notes farther from the middle line, a stem pointing toward it reaches at least that line. This was measured with ascending runs from MIDI 40 to 93. The innermost flag uses a fixed shoulder for each staff size. Each added flag extends the group by one space. These measurements count the two endpoints of the stem, including the center of an upward F4 head.
+
+| Dots between lines | Quarter or eighth | 16th | 32nd | 64th | Ledger width |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 2 | 8 | 9 | 11 | 13 | 5 |
+| 4 | 15 | 17 | 21 | 25 | 9 |
+| 6 | 22 | 27 | 33 | 39 | 13 |
+| 12 | 43 | 55 | 67 | 79 | 25 |
+| 20 | 71 | 85 | 105 | 125 | 38 |
+
+On the largest staff, downward groups of two or more flags have one less dot at the tip. Ledger rules use the same thickness as staff lines. See the [full-page comparison](../../tools/oracle/321.md#unbeamed-stems-and-full-page-comparisons) for the test inputs and the narrow-page exception.
+
 ## Slurs and lines
 
 Both the editor and the printer use the left edge of a head as the horizontal anchor. Horizontal offsets are quarter head widths. The initial offset rounds down and the end offset divides toward zero. Vertical offsets run down from the top staff line in half spaces. A zero offset puts the point on the line. The last byte of a slur encodes a rise from that point, positive upwards, also in half spaces. Curvature sets the height through which to bend the curve. Its neutral value is 64 for a level slur.

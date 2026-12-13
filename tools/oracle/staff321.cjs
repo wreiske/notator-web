@@ -332,7 +332,10 @@ async function song(p, native = false) {
       }
       if (i === 0 && p.marks)
         for (const mark of p.marks)
-          assert(d.placeScoreSymbol(1, i, mark, true) >= 0, "Invalid test symbol");
+          assert(
+            d.placeScoreSymbol(1, i, mark, true) >= 0,
+            "Invalid test symbol",
+          );
       const s = d.trackStaffStyle(1, i);
       d.setTrackStaffStyle(1, i, {
         ...s,
@@ -360,7 +363,7 @@ async function reference(dir, name, record) {
     "25 @95 " +
     (p.page > 1 ? "440,42 " + "l L @65 ".repeat(p.page - 1) + "c " : "") +
     "25 @" +
-    (p.dpi === 300 ? "2350" : "1350") +
+    ((p.dpi === 300 ? 2350 : 1350) + (p.extraVbl ?? 0)) +
     " c 28 @80 18 @88";
   const files = [
     [".SON", Buffer.from(d.toBytes())],
@@ -385,7 +388,11 @@ async function reference(dir, name, record) {
         "--work",
         path,
         "--seconds",
-        String((p.dpi === 300 ? 32 : 18) + (p.page > 1 ? 6 : 0)),
+        String(
+          (p.dpi === 300 ? 32 : 18) +
+            (p.page > 1 ? 6 : 0) +
+            Math.ceil((p.extraVbl ?? 0) / 60),
+        ),
         "--print-img",
         "--save-result",
       ],

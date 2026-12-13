@@ -14,8 +14,8 @@ async function render(p) {
   const d = await song(p);
   try {
     const img = surface(p);
-    const { parts, meta } = sheets(d, { full: false }, img);
-    const totalTicks = p.bars * 768;
+    const { parts, meta } = sheets(d, { full: !p.width }, img);
+    const totalTicks = (p.bars ?? 2) * 768;
     const markup = renderToStaticMarkup(
       createElement(ScoreView, {
         tracks: parts,
@@ -27,7 +27,9 @@ async function render(p) {
           displayQuantize: 0,
           keyFifths: null,
           written: true,
-          range: { start: 0, end: totalTicks },
+          separateBars: !p.width,
+          fullScore: !p.width,
+          range: { start: p.start ?? 0, end: totalTicks },
         },
         printLayout: d.printPageLayout(),
         totalTicks,
@@ -43,7 +45,7 @@ async function render(p) {
     const artwork = markup.match(
       /<svg\b[^>]*data-score-page[^>]*>[\s\S]*?<\/svg>/g,
     );
-    assert.equal(artwork?.length, 1);
+    assert.ok(artwork?.length >= (p.page ?? 1), "Missing score page");
     const { width, height, dpi } = img;
     const frame =
       '<svg xmlns="http://www.w3.org/2000/svg" width="' +
@@ -55,7 +57,7 @@ async function render(p) {
       " " +
       height +
       '">';
-    const xml = artwork[0].replace(/^<svg[^>]*>/, frame);
+    const xml = artwork[(p.page ?? 1) - 1].replace(/^<svg[^>]*>/, frame);
     const { data, info } = await sharp(Buffer.from(xml))
       .ensureAlpha()
       .raw()
