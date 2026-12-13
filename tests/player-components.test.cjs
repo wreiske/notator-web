@@ -268,12 +268,24 @@ test("full score owns focus, respects nested tools and gives focus back on Escap
   await cancel(image);
   assert(document.activeElement === $("#btn-export-score-img"));
   assert.equal($("#score-options-toggle").getAttribute("aria-expanded"), "true");
-  await cancel(editor);
+  const dismissOptions = new window.KeyboardEvent("keydown", {
+    key: "Escape", bubbles: true, cancelable: true,
+  });
+  await act(() => {
+    assert.equal(document.activeElement.dispatchEvent(dismissOptions), false);
+  });
   assert(document.activeElement === $("#score-options-toggle"));
   assert.equal($("#score-options-toggle").getAttribute("aria-expanded"), "false");
   await click($("#btn-mobile-score-tools"));
   await cancel(editor);
   assert(document.activeElement === $("#btn-mobile-score-tools"));
+  // Some platform Back requests close the surface even after preventDefault.
+  await act(() => {
+    editor.close();
+    editor.dispatchEvent(new Event("close"));
+  });
+  assert(editor.open);
+  await press(document.activeElement, "Escape", { repeat: true });
   assert.equal(close.mock.callCount(), 0);
   await cancel(editor);
   assert.equal(close.mock.callCount(), 1);
@@ -693,6 +705,7 @@ test("matrix hand and empty-space touch drags navigate without painting notes", 
 test("on the piano roll touch pans empty space, ignores secondary touches and draws only with the pencil", async (t) => {
   const { PianoRollEditor } = require("../components/tracks/PianoRollEditor.tsx");
   const saved = [];
+  const close = t.mock.fn();
   const track = {
     name: "Kick",
     trackIndex: 0,
@@ -725,7 +738,7 @@ test("on the piano roll touch pans empty space, ignores secondary touches and dr
       isPlaying: false,
       loopEnabled: false,
       onSave: (notes) => saved.push(notes),
-      onClose: () => {},
+      onClose: close,
     }),
   );
   const canvas = $('canvas[aria-label="Note grid"]');
@@ -746,6 +759,15 @@ test("on the piano roll touch pans empty space, ignores secondary touches and dr
   await point(canvas, "pointerdown", 132, 670, { isPrimary: false });
   await point(canvas, "pointerdown", 92, 800);
   await point(canvas, "pointerup", 92, 800);
+  await click(button("Inspector"));
+  await press(button("Inspector"), "Escape");
+  assert.equal(button("Inspector").getAttribute("aria-expanded"), "false");
+  assert(document.activeElement === canvas);
+  assert(button("Delete (1)"));
+  await press(canvas, "Escape");
+  assert(button("Delete (0)"));
+  assert.equal(close.mock.callCount(), 0);
+  assert($("dialog#piano-roll-editor[open]"));
   await click(button("Save"));
   assert.equal(saved[0].length, 1);
   assert.equal(saved[0][0].key, 70);

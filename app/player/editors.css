@@ -3,6 +3,7 @@
 .notator-piano-roll-overlay {
   padding-bottom: env(safe-area-inset-bottom);
 }
+:is(.notator-piano-roll-overlay, #score-editor-modal):not([open]) { display: none; }
 .pr-body canvas { user-select: none; }
 .pr-tools { flex-shrink: 0; }
 .notator-piano-roll-sidebar .notator-btn { min-height: 28px; }

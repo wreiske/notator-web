@@ -38,7 +38,7 @@ import { useTheme } from "@/components/ui/ThemeSwitcher";
 import { AttachedPalette } from "./NoteMarkGlyph";
 import { ScoreEventPane } from "./ScoreEventPane";
 import { formatNotatorPos, METER_GROUPS, meterWarning } from "@/lib/notator/format";
-import { NativeDialog, useModalDialog } from "@/components/ui/NativeDialog";
+import { NativeDialog, useEditorDialog } from "@/components/ui/NativeDialog";
 import { isScoreShortcut } from "./shortcuts";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
 
@@ -201,7 +201,26 @@ export function ScoreEditorModal({
   const [imgJob, setImgJob] = useState<{score:ScoreOutput; name:string} | null>(null);
   const savedRange = useMemo(()=>scoreRange(printLayout,fileTickScale),[printLayout,fileTickScale]);
 
-  const dialogRef = useModalDialog(true);
+  const dialog = useEditorDialog(() => {
+    if (showOptions || mobileToolsOpen) {
+      const toggle = document.getElementById(showOptions ? "score-options-toggle" : "btn-mobile-score-tools");
+      setShowOptions(false);
+      setMobileToolsOpen(false);
+      toggle?.focus();
+      // A rotation can leave an expanded panel with its toggle hidden.
+      if (toggle === document.activeElement) return;
+    }
+    onClose();
+  }, (e) => {
+    if (e.shiftKey || !isScoreShortcut(e.nativeEvent)) return;
+    if (e.code === "KeyU") {
+      e.preventDefault();
+      setScope(current => current === "single" ? "full" : "single");
+    } else if (e.code === "KeyP") {
+      e.preventDefault();
+      setLayoutMode(current => current === "page" ? "scroll" : "page");
+    }
+  });
 
   const activeTrack = tracks[selectedTrackIndex] ?? null;
   const activeMeta = activeTrack && trackMetaBySlot?.[activeTrack.trackIndex];
@@ -332,31 +351,10 @@ export function ScoreEditorModal({
 
   return (
     <dialog
-      ref={dialogRef}
+      {...dialog}
       className="fixed inset-0 flex h-dvh max-h-none w-full max-w-none flex-col overflow-hidden overscroll-contain border-0 bg-notator-bg-deep p-0 font-mono text-notator-text"
       aria-label="Notator SL 3.21 Music Score Editor"
       id="score-editor-modal"
-      onCancel={(e) => {
-        e.preventDefault();
-        if (e.target !== e.currentTarget) return;
-        if (showOptions) {
-          setShowOptions(false);
-          document.getElementById("score-options-toggle")?.focus();
-        } else if (mobileToolsOpen) {
-          setMobileToolsOpen(false);
-          document.getElementById("btn-mobile-score-tools")?.focus();
-        } else onClose();
-      }}
-      onKeyDown={(e) => {
-        if (e.shiftKey || !isScoreShortcut(e.nativeEvent)) return;
-        if (e.code === "KeyU") {
-          e.preventDefault();
-          setScope(current => current === "single" ? "full" : "single");
-        } else if (e.code === "KeyP") {
-          e.preventDefault();
-          setLayoutMode(current => current === "page" ? "scroll" : "page");
-        }
-      }}
     >
       {imgJob && <ScoreImageDialog {...imgJob} close={()=>setImgJob(null)} />}
       {selection&&<SymbolInspector selection={selection} scale={fileTickScale} onClose={()=>setSelection(null)}/>}
@@ -415,14 +413,16 @@ export function ScoreEditorModal({
       {/* Top Toolbar — compact 2-row layout on mobile, single row on desktop */}
       <div
         role="toolbar"
+        data-dialog-focus
+        tabIndex={-1}
         aria-label="Score editor controls"
         className="score-toolbar flex flex-col gap-1 border-b border-notator-border-bright bg-notator-surface px-2.5 py-1.5 text-[10px]"
       >
         {/* Row 1: Title, Track, Transport & Close */}
         <div className="score-main-tools flex flex-wrap items-center gap-1.5">
-          <h2 data-dialog-focus tabIndex={-1} className="shrink-0 font-bold tracking-wider text-notator-accent">
+          <span className="shrink-0 font-bold tracking-wider text-notator-accent">
             <ScoreIcon /> SCORE
-          </h2>
+          </span>
 
           <select
             value={selectedTrackIndex}

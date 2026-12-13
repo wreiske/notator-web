@@ -1,7 +1,14 @@
 "use client";
 
 import { X } from "lucide-react";
-import { useId, useLayoutEffect, useRef, type KeyboardEventHandler, type ReactNode } from "react";
+import {
+  useId,
+  useLayoutEffect,
+  useRef,
+  type KeyboardEventHandler,
+  type ReactNode,
+  type SyntheticEvent,
+} from "react";
 
 interface NativeDialogProps {
   open: boolean;
@@ -21,14 +28,14 @@ interface NativeDialogProps {
 }
 
 /** Shared focus lifecycle for standard dialogs and full-screen editors. */
-export function useModalDialog(open: boolean) {
+function useModalDialog(open: boolean, preventScroll = false) {
   const ref = useRef<HTMLDialogElement>(null);
   useLayoutEffect(() => {
     const dialog = ref.current;
     if (!open || !dialog) return;
     const opener = document.activeElement;
     if (!dialog.open) dialog.showModal();
-    dialog.querySelector<HTMLElement>("[data-dialog-focus]")?.focus();
+    dialog.querySelector<HTMLElement>("[data-dialog-focus]")?.focus({ preventScroll });
     return () => {
       dialog.close();
       // Focus can still be inside a closing dialog, or lost during unmount.
@@ -40,8 +47,46 @@ export function useModalDialog(open: boolean) {
         opener.focus({ preventScroll: true });
       }
     };
-  }, [open]);
+  }, [open, preventScroll]);
   return ref;
+}
+
+/**
+ * Editors can dismiss a drawer or a selection while remaining modal.
+ * Repeated close requests can produce a non-cancelable native cancel event.
+ * Handle Escape before the browser closes the dialog, and keep native cancel
+ * for platform actions such as Back.
+ */
+export function useEditorDialog(
+  dismiss: () => void,
+  shortcut?: KeyboardEventHandler<HTMLDialogElement>,
+) {
+  const ref = useModalDialog(true, true);
+  const onKeyDown: KeyboardEventHandler<HTMLDialogElement> = (e) => {
+    if (
+      e.defaultPrevented ||
+      e.nativeEvent.isComposing ||
+      !(e.target instanceof Element) ||
+      e.target.closest("dialog") !== e.currentTarget
+    ) return;
+    if (e.key !== "Escape") return shortcut?.(e);
+    e.preventDefault();
+    e.stopPropagation();
+    if (!e.repeat) dismiss();
+  };
+  function onCancel(e: SyntheticEvent<HTMLDialogElement>) {
+    if (e.target !== e.currentTarget) return;
+    e.preventDefault();
+    e.stopPropagation();
+    dismiss();
+  }
+  function onClose(e: SyntheticEvent<HTMLDialogElement>) {
+    // A non-cancelable Back can close the native dialog after dismissing
+    // a panel. Only a still-mounted editor should reclaim the top layer.
+    const dialog = e.currentTarget;
+    if (e.target === dialog && dialog.isConnected && !dialog.open) dialog.showModal();
+  }
+  return { ref, onKeyDown, onCancel, onClose };
 }
 
 /**

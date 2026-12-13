@@ -1,6 +1,7 @@
 "use client";
 
 import { StepInputBar, type StepHost } from "@/components/tracks/StepInputBar";
+import { useEditorDialog } from "@/components/ui/NativeDialog";
 
 import {
   useState,
@@ -348,20 +349,21 @@ export function PianoRollEditor({
     GUTTER_WIDTH + (extent / ticksPerBeat) * pixelsPerBeat + 6,
   );
 
-  const dialogRef = useRef<HTMLDialogElement>(null);
+  const dialog = useEditorDialog(() => {
+    if (mobileInspector) {
+      setMobileInspector(false);
+      canvasRef.current?.focus({ preventScroll: true });
+    } else if (selectedIds.size) {
+      setSelectedIds(new Set());
+      canvasRef.current?.focus({ preventScroll: true });
+    } else onClose();
+  });
   const centeredTop = useRef<number | null>(null);
   const centerNotes = useEffectEvent((grid: HTMLElement) => {
     const pitch = rollCenterPitch(editableNotes, grid.clientHeight / NOTE_HEIGHT);
     grid.scrollTop = (127.5 - pitch) * NOTE_HEIGHT - grid.clientHeight / 2;
     centeredTop.current = grid.scrollTop;
   });
-  useLayoutEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog) return;
-    dialog.showModal();
-    canvasRef.current?.focus({ preventScroll: true });
-    return () => dialog.close();
-  }, []);
 
   useLayoutEffect(() => {
     const grid = containerRef.current;
@@ -1873,14 +1875,8 @@ export function PianoRollEditor({
   // ═══════════════════════════════════════════════════════════════════
   return (
     <dialog
-      ref={dialogRef}
+      {...dialog}
       className="notator-piano-roll-overlay"
-      onCancel={(e) => {
-        e.preventDefault();
-        if (mobileInspector) setMobileInspector(false);
-        else if (selectedIds.size) setSelectedIds(new Set());
-        else onClose();
-      }}
       aria-label={`Piano Roll Editor — ${track.name || `Track ${track.trackIndex + 1}`}`}
       id="piano-roll-editor"
     >
@@ -2554,6 +2550,7 @@ export function PianoRollEditor({
               >
                 <canvas
                   ref={canvasRef}
+                  data-dialog-focus
                   tabIndex={0}
                   aria-label="Note grid"
                   className="touch-none outline-none"
