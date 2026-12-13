@@ -3278,6 +3278,13 @@ impl SonDocument {
         to_js(&out)
     }
 
+    /// Local 3.21 transmission estimate. Does not open a port or change the song.
+    #[wasm_bindgen(js_name = sysexTiming)]
+    pub fn sysex_timing(&self, pattern: u16, track: u16) -> Result<JsValue, JsError> {
+        let slot = self.slot(pattern, track)?;
+        to_js(&self.image.track(slot).map(|t| sysex::setup_timing(&self.image, t)))
+    }
+
     // ── Loop 12: Batch Score Engraver Metadata, Groove Design & MIDI Mixer ──
 
     #[wasm_bindgen(js_name = deleteScoreNote)]

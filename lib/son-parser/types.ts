@@ -1428,6 +1428,19 @@ export interface SysExStream {
   bytes: number[];
 }
 
+/** One track, header tempo and the ST's built-in port. DIN time is the
+ * minimum wire time. Lag uses raw file ticks, not the 192 PPQN view. */
+export interface SysExTiming {
+  bytes: number;
+  dinMs: number;
+  bpm: number;
+  ppqn: number;
+  lagLimit: number;
+  peakLag?: number;
+  risk: "low" | "nearLimit" | "likely" | "waitForReply";
+  songPosition?: number;
+}
+
 // ── Loop 12: Batch Score Metadata, Groove Design & MIDI Mixer ──
 
 export type NoteMarkKind = "accent" | "gate" | "fermata" | "hand" | "spelling";

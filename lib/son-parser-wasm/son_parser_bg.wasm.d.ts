@@ -234,6 +234,7 @@ export const sondocument_stepInputMidi: (a: number, b: number, c: number, d: num
 export const sondocument_stepInputProject: (a: number, b: number, c: number) => [number, number, number];
 export const sondocument_stepInputState: (a: number) => [number, number, number];
 export const sondocument_swapTracks: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
+export const sondocument_sysexTiming: (a: number, b: number, c: number) => [number, number, number];
 export const sondocument_tapStepConfig: (a: number, b: number) => [number, number, number];
 export const sondocument_tapTempo: (a: number, b: number, c: number, d: number) => [number, number, number];
 export const sondocument_tapTempoReset: (a: number) => void;

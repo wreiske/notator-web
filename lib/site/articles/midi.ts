@@ -141,6 +141,16 @@ export const midiGuides: Guide[] = [
         note: "The bank picker reads the file locally. It never transmits the bank. These audition settings do not rewrite the song or clone the original instrument.",
       },
       {
+        title: "Check whether a setup could delay the first notes",
+        body: "Select the track and open **MIDI → SysEx Bulk Dump Editor**. The estimate above the packets counts the bytes that travel over the cable. You can inspect a shared song with MIDI disabled.",
+        steps: [
+          "Read the minimum DIN time. An 8,192-byte bank takes about 2.62 seconds, even before gaps or replies.",
+          "Look for a 3.21 warning. At 120 BPM and 384 ticks per quarter note, that bank made the original sequencer jump to MIDI song position 19. The web player keeps the notes, so they can arrive late.",
+          "Leave enough time between the setup and the first notes. If the instrument needs to reply, allow extra time. Test a copy before changing the original.",
+        ],
+        note: "The estimate uses one track at the saved tempo. Other tracks, tempo changes and the instrument itself can change the result. Opening the editor sends nothing.",
+      },
+      {
         title: "Keep hardware transfers deliberate",
         body: "Leave SysEx transmission disabled while investigating an old song. A dump can overwrite user memory. Back up the instrument and confirm its model, device ID and contents before considering a transfer. The player restricts setup transmission to local songs. A drive or shared song can still be inspected.",
       },
@@ -186,7 +196,8 @@ export const midiGuides: Guide[] = [
       },
       {
         title: "Find the bottleneck",
-        body: "Two ports routed to one physical device share its cable. A long setup dump can hold up later clock messages. Compare the same passage with separate outputs, then try Direct if the interface already handles pacing. Stop or use Panic to cancel a pending run.",
+        body: "Two ports routed to one physical device share its cable. A long setup dump can hold up later clock messages. [Check the setup time](/guides/sysex-and-banks) before the first notes. Compare the same passage with separate outputs, then try Direct if the interface already handles pacing. Stop or use Panic to cancel a pending run.",
+        note: "With **Flags → Internal clock** set to **Atari ST**, DIN cable mode also estimates the startup delay and the time 3.21 spent processing overdue ticks. It keeps complete messages even if the Atari would have skipped notes.",
       },
     ],
     related: ["connect-midi", "tap-sync", "midi-time-code"],

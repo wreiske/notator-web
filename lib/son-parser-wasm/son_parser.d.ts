@@ -832,6 +832,10 @@ export class SonDocument {
      */
     swapTracks(src_pattern: number, src_track: number, dst_pattern: number, dst_track: number): boolean;
     /**
+     * Local 3.21 transmission estimate. Does not open a port or change the song.
+     */
+    sysexTiming(pattern: number, track: number): any;
+    /**
      * Compute the Atari dialog's three dependent parameters together.
      * The finest step is one file tick, even in 1536 mode.
      */
@@ -1232,6 +1236,7 @@ export interface InitOutput {
     readonly sondocument_stepInputProject: (a: number, b: number, c: number) => [number, number, number];
     readonly sondocument_stepInputState: (a: number) => [number, number, number];
     readonly sondocument_swapTracks: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
+    readonly sondocument_sysexTiming: (a: number, b: number, c: number) => [number, number, number];
     readonly sondocument_tapStepConfig: (a: number, b: number) => [number, number, number];
     readonly sondocument_tapTempo: (a: number, b: number, c: number, d: number) => [number, number, number];
     readonly sondocument_tapTempoReset: (a: number) => void;

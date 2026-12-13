@@ -35,7 +35,7 @@ import { MIDI_BYTE_MS, type DumpCommand } from "@/lib/midi/bulk-transfer";
 import { drumDefaults, GM_KIT, sharedPatchWarning } from "@/lib/midi/channel-map";
 import { MIDI_SOURCES, sourceIndex } from "@/lib/midi/source";
 import { TempoClock, stDoubleStep } from "./tempo-clock";
-import { MidiWire, stStartTiming, type PendingAttack } from "./midi-wire";
+import { MidiWire, ST_DUMP_BYTE_MS, stStartTiming, type PendingAttack } from "./midi-wire";
 import { scrubNotes } from "./scrub";
 import {
   MidiPulseClock, PULSE_TICKS, type ClockState, type ExternalRun, type PulseWindow, type TimecodeRun,
@@ -930,7 +930,7 @@ export class PlaybackEngine {
     if (!connected) return;
     const timing = start && this.atariTiming
       ? this.launchTiming()
-      : { hold: 0, offset: 0 };
+      : { hold: 0, offset: 0, dumpByteMs: this.atariTiming ? ST_DUMP_BYTE_MS : undefined };
     this.wire = new MidiWire(performance.now(), timing,
       (attack) => this.pendingAttacks.push(attack));
   }

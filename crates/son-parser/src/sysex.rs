@@ -198,6 +198,109 @@ pub fn reassemble_sysex_streams(t: &TrackBlock) -> Vec<(u32, Vec<u8>)> {
     transmissions(t).map(|(_, msg, _)| (msg.tick, msg.data)).collect()
 }
 
+/// N:15bc8..15bf0 compares the live and processed clocks in *file*
+/// ticks, including at 384 PPQN. This is independent of the separate
+/// blocked-interrupt watchdog at N:15bbe.
+pub const RELOCATE_LAG: u32 = 0x600;
+
+/// N:11ba2..11bc4 wraps at 512 and leaves one byte free. Long F0..F7
+/// intervals in the 3.21 monochrome STE traces average 0.32064 ms/byte.
+const TX_CAPACITY: usize = 511;
+const ST_BYTE_MS: f64 = 0.32064;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "wasm", derive(Serialize))]
+#[cfg_attr(feature = "wasm", serde(rename_all = "camelCase"))]
+pub enum SetupRisk {
+    Low,
+    NearLimit,
+    Likely,
+    WaitForReply,
+}
+
+/// Read-only estimate for an isolated track played from the pattern
+/// start on the built-in MIDI port. No driver or hardware is involved.
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "wasm", derive(Serialize))]
+#[cfg_attr(feature = "wasm", serde(rename_all = "camelCase"))]
+pub struct SetupTiming {
+    pub bytes: usize,
+    pub din_ms: f64,
+    pub bpm: f64,
+    pub ppqn: u32,
+    pub lag_limit: u32,
+    pub peak_lag: Option<u32>,
+    pub risk: SetupRisk,
+    /// Estimated MIDI Song Position in sixteenths for a single opening
+    /// dump well beyond the limit. Never used to seek during playback.
+    pub song_position: Option<u16>,
+}
+
+/// 3.21 Timer A, N:17276..172da. Return file ticks per second and the
+/// estimated lead of the timer when the initial track scan starts. Keep
+/// in sync with atariTickRate and stStartTiming in lib/playback.
+fn setup_clock(bpm100: u16, ppqn: u32) -> (f64, f64) {
+    let twice = ppqn == 384 && bpm100 <= crate::tempo::BPM100_1536_DUAL_STEP;
+    let multiplier = if twice { 2 } else { 1 };
+    let increment = u32::from(bpm100) * multiplier * 0x3aaa / 10_000;
+    let carries_per_sec = (2_457_600.0 / (16.0 * 110.0)) * (f64::from(increment) / 65536.0);
+    let rate = carries_per_sec * f64::from(ppqn / 192 / multiplier);
+    let interval = 1000.0 / carries_per_sec;
+    let carries = (10.35 / interval).floor();
+    let offset = (carries * interval - 0.2).max(0.0);
+    (rate, 13.6 + 0.19 * carries + 2.95 - offset)
+}
+
+/// Count framed bytes after joining P_USER 126 continuations. DIN time
+/// is a lower bound (ten bits at 31,250 bps). Simulate queue occupancy
+/// at header tempo, allowing a gap to drain earlier packets. The lag
+/// estimate excludes other tracks, tempo edits, loops and device delays.
+pub fn setup_timing(img: &SonImage, track: &TrackBlock) -> SetupTiming {
+    use crate::tempo::{BPM100_MAX, BPM100_MIN};
+    let bpm100 = ((img.tempo_bpm() * 100.0 + 1e-8) as u16).clamp(BPM100_MIN, BPM100_MAX);
+    let ppqn = img.ticks_per_quarter();
+    let (rate, launch_ms) = setup_clock(bpm100, ppqn);
+    let waits = track.events.iter().any(|ev| match decode_sysex_handshake(ev) {
+        Some(SysExHandshake::WaitEox { .. }) => true,
+        Some(SysExHandshake::WaitBytesContinue { count } | SysExHandshake::WaitBytesRestart { count }) => count > 0,
+        _ => false,
+    });
+    let mut bytes = 0;
+    let mut peak = 0;
+    let mut ready_ms = launch_ms;
+    let mut opening_only = false;
+    for (index, (_, stream, _)) in transmissions(track).enumerate() {
+        opening_only = index == 0 && stream.tick == TICK_ORIGIN;
+        bytes += stream.data.len();
+        let when = f64::from(stream.tick.saturating_sub(TICK_ORIGIN)) * 1000.0 / rate;
+        ready_ms = ready_ms.max(when) + stream.data.len() as f64 * ST_BYTE_MS;
+        let blocked_ms = (ready_ms - when - TX_CAPACITY as f64 * ST_BYTE_MS).max(0.0);
+        peak = peak.max((blocked_ms * rate / 1000.0) as u32);
+    }
+    // The exact branch is deterministic, but the timer phase at F7 is
+    // not. Show a margin around it rather than promising an exact jump.
+    let risk = if waits {
+        SetupRisk::WaitForReply
+    } else if peak.abs_diff(RELOCATE_LAG) <= 8 {
+        SetupRisk::NearLimit
+    } else if peak >= RELOCATE_LAG {
+        SetupRisk::Likely
+    } else {
+        SetupRisk::Low
+    };
+    let position = peak / (ppqn / 4);
+    SetupTiming {
+        bytes,
+        din_ms: bytes as f64 * 0.32,
+        bpm: f64::from(bpm100) / 100.0,
+        ppqn,
+        lag_limit: RELOCATE_LAG,
+        peak_lag: (!waits).then_some(peak),
+        risk,
+        song_position: (opening_only && risk == SetupRisk::Likely && position < 0x4000).then_some(position as u16),
+    }
+}
+
 /// Exact Notator SL 3.21 MIDI Manufacturer ID lookup table (`C:0x2a022`, `C:0x44c6a..0x44f7b`,
 /// plus special-case `0x51` Fostex at `C:0x2a032`).
 pub fn notator_manufacturer_name(id: u8) -> Option<&'static str> {

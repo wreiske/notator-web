@@ -2,6 +2,30 @@ import { MIDI_BYTE_MS } from "@/lib/midi/bulk-transfer";
 import type { MidiOutput } from "@/lib/midi/web-midi";
 import { atariTickRate, stDoubleStep } from "./tempo-clock";
 
+// Intervals between F0 and F7 in long, uninterrupted 3.21 transfers.
+// The model reserves a little more time than the ideal DIN byte time.
+export const ST_DUMP_BYTE_MS = 0.32064;
+const ST_QUEUE_BYTES = 511; // N:11ba2..11bc4 leaves one slot free.
+const ST_LAG_TICKS = 0x600; // N:15be0
+// The effective head start of the scan at F7 is about 116.5 ms.
+// Part of the 511-byte tail is spent servicing transmit interrupts.
+const ST_TX_WORK_MS = ST_QUEUE_BYTES * ST_DUMP_BYTE_MS - 116.5;
+
+// While the last 511 bytes drain, N:15e14 can already be walking the
+// overdue ticks. At high PPQN this walk sometimes outlasts the actual
+// wire backlog. Approximate the work from the isolated setup321 traces
+// (milliseconds per file tick, track event and F8, including interrupts).
+function scanCosts(bpm: number, fileScale: number) {
+  const ticksPerMs = (atariTickRate(bpm, fileScale) * fileScale) / 1000;
+  const carries = ticksPerMs / (stDoubleStep(bpm, fileScale) ? 2 : 1);
+  return {
+    ticksPerMs,
+    perMs: ticksPerMs * (0.085 + 0.006 * carries),
+    event: 1.06 + 0.14 * carries,
+    clock: 0.11 + 0.14 * carries,
+  };
+}
+
 /** Milliseconds from Start to the first dispatch and the subsequent
  * clock's origin. 3.21 continues to take interrupts during START. At
  * N:175c6 the running tick is restored, then N:15e14 drains overdue
@@ -20,7 +44,8 @@ export function stStartTiming(
   const release = 13.6 + 0.19 * carries;
   // A tempo event at the start takes effect while draining this first
   // batch. The pending ticks accumulated at the tempo in the header.
-  const change = release + 3;
+  const dataDelay = 2.95;
+  const change = release + dataDelay;
   const phase =
     change - ((change - reset) * rate) / atariTickRate(opening, fileScale);
   // Never backdate a packet. A large tempo drop may already have used
@@ -28,6 +53,9 @@ export function stStartTiming(
   return {
     hold: Math.min(85, release - Math.min(0, phase)),
     offset: Math.max(0, phase),
+    dataDelay,
+    dumpByteMs: ST_DUMP_BYTE_MS,
+    scan: scanCosts(opening, fileScale),
   };
 }
 
@@ -48,11 +76,18 @@ type Packet = {
 };
 type Cable = {
   ready: number;
+  scan?: { origin: number; queued: number };
   bytes: number;
   packets: Packet[];
   unsorted: boolean;
 };
-type Launch = { hold: number; offset: number };
+type Launch = {
+  hold: number;
+  offset: number;
+  dataDelay?: number;
+  dumpByteMs?: number;
+  scan?: ReturnType<typeof scanCosts>;
+};
 
 // Web MIDI needs complete packets including every status byte. Pace
 // by the physical destination's id even if multiple logical ports share
@@ -166,6 +201,8 @@ export class MidiWire {
    * Leave delayed notes in local memory during long setup dumps. */
   flush(now: number) {
     if (this.closed) return;
+    const firstData =
+      this.start + this.timing.hold + (this.timing.dataDelay ?? 0);
     for (const cable of this.cables.values()) {
       if (cable.unsorted) {
         cable.packets.sort((a, b) => a.at - b.at);
@@ -173,7 +210,34 @@ export class MidiWire {
       }
       let count = 0;
       for (const p of cable.packets) {
-        const at = Math.max(now, cable.ready, p.at + this.timing.offset);
+        const costs = this.timing.scan;
+        const target = p.at + this.timing.offset;
+        let scan = 0;
+        if (cable.scan && costs) {
+          const queued =
+            cable.scan.queued + (p.at - cable.scan.origin) * costs.perMs;
+          const pending = queued + ST_TX_WORK_MS;
+          // End the estimate once caught up, on another transfer or
+          // when the original would relocate. Never seek or drop data.
+          if (
+            pending <= target ||
+            (queued - target) * costs.ticksPerMs >= ST_LAG_TICKS ||
+            (p.dump && p.size > 0)
+          ) {
+            cable.scan = undefined;
+          } else {
+            scan = pending;
+          }
+        }
+        // N:15e6a sends the click, N:15e9c emits F8, then the track
+        // walk begins. Only track data waits for the opening scan.
+        const at = Math.max(
+          now,
+          cable.ready,
+          target,
+          scan,
+          p.slot !== undefined || p.dump ? firstData : 0,
+        );
         if (at > now + 150 || this.closed || this.fault) break;
         try {
           if (p.send(at) === false) {
@@ -188,7 +252,24 @@ export class MidiWire {
         }
         count++;
         cable.bytes -= p.size;
-        cable.ready = at + p.size * MIDI_BYTE_MS;
+        const byteMs = p.dump
+          ? (this.timing.dumpByteMs ?? MIDI_BYTE_MS)
+          : MIDI_BYTE_MS;
+        cable.ready = at + p.size * byteMs;
+        if (
+          costs &&
+          p.dump &&
+          p.size > ST_QUEUE_BYTES &&
+          p.at <= this.start + this.timing.hold
+        ) {
+          // Only opening transfers have a known initial tempo and phase.
+          cable.scan = {
+            origin: p.at,
+            queued: cable.ready - ST_QUEUE_BYTES * ST_DUMP_BYTE_MS,
+          };
+        } else if (cable.scan && costs && p.size) {
+          cable.scan.queued += p.size === 1 ? costs.clock : costs.event;
+        }
       }
       if (count) cable.packets.splice(0, count);
     }

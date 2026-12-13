@@ -93,6 +93,35 @@ def tap_inputs(log, target):
     target.write_text(json.dumps(taps) + '\n')
 
 
+# N:148ac has just enqueued the final F7. Distinguish the lag branch
+# from the interrupt watchdog and the separate note-off relocation.
+SETUP = {0x148ac: 'queued', 0x15be8: 'lag', 0x15c06: 'watchdog',
+         0x14bc2: 'release', 0x15c7c: 'locate'}
+
+
+def setup_trace(init, root):
+    marker = root / 'setup.ini'
+    marker.write_text('m $2013e-$2014a\n')
+    for address in SETUP:
+        runtime = address + 0x5f94
+        init.write(f'b pc = ${runtime:x} && VBL > {START_FRAME} :trace :file {marker} :noinit\n')
+
+
+def setup_positions(log, target):
+    reports = []
+    branch = None
+    for line in log.read_bytes().splitlines():
+        pc = re.search(rb'pc = \$([0-9a-f]+)', line, re.I)
+        if pc:
+            branch = SETUP.get(int(pc[1], 16) - 0x5f94)
+        elif branch and line.startswith(b'0002013E:'):
+            values = line.split()
+            live = int(b''.join(values[1:5]), 16)
+            processed = int(b''.join(values[9:13]), 16)
+            reports.append(dict(branch=branch, live=live - 7680, processed=processed - 7680))
+    target.write_text(json.dumps(reports) + '\n')
+
+
 # Trace the software calls before the Unitor presence check. Both click
 # and clock enter 10fc4 after shifting the line mask. 11006 sees the
 # combined release and explicit P_USER 23 gates in the same layout.
@@ -256,6 +285,9 @@ def instrument(hatari, work, options):
             touch = bool(os.getenv('ORACLE_TOUCH'))
             record = bool(os.getenv('ORACLE_RECORD'))
             faders = bool(os.getenv('ORACLE_FADERS'))
+            setup = bool(os.getenv('ORACLE_SETUP'))
+            if setup:
+                setup_trace(init, root)
             if faders:
                 fader_trace(init, root)
             if record:
@@ -287,7 +319,7 @@ def instrument(hatari, work, options):
             server.settimeout(10)
             log = root / 'debug'
             with log.open('wb') as debug:
-                process = subprocess.Popen(cmd, stderr=debug if taps or touch or record or faders else None)
+                process = subprocess.Popen(cmd, stderr=debug if taps or touch or record or faders or setup else None)
             try:
                 conn, _ = server.accept()
                 with conn:
@@ -317,6 +349,8 @@ def instrument(hatari, work, options):
             image = drive / 'PROBE.IMG'
             if image.is_file() and not image.is_symlink():
                 (work / 'PROBE.IMG').write_bytes(image.read_bytes())
+        if setup:
+            setup_positions(log, work / 'setup.json')
         if touch:
             touch_writes(log, work / 'touch.json')
         if faders:

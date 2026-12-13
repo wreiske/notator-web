@@ -90,8 +90,13 @@ export const checklist: Area[] = [
       ),
       compared(
         "Paced MIDI output",
-        "DIN cable mode retained message order in two modeled cable runs. The 99th percentile start differences were 4.640 and 4.893 ms.",
+        "DIN cable mode retained message order in two 129-song runs. The 99th percentile message-start differences were 4.406 and 4.659 ms on the modeled link.",
         "optional-din-output-timing",
+      ),
+      compared(
+        "Start and setup timing",
+        "Two sets of 90 starts covered 25 to 250 BPM. In a separate check with 16 setup songs, all 2,368 messages matched in order. Clock timestamps differed by at most 5.3 ms.",
+        "setup-dumps-and-overload",
       ),
       tested(
         "Busy and hidden tabs",
@@ -109,9 +114,9 @@ export const checklist: Area[] = [
         "ordered-standard-midi-file-export",
       ),
       partial(
-        "Startup and long dumps",
-        "First-byte timing can diverge when a long setup occupies the cable. The same message order does not guarantee identical wall-clock playback.",
-        "clock-rate-and-cable-time",
+        "Overload and running status",
+        "3.21 sometimes jumps past notes while sending a long setup. The web player keeps those notes. Complete Web MIDI messages can also take longer than the Atari’s shortened messages.",
+        "setup-dumps-and-overload",
       ),
       unknown(
         "Indefinite playback",
@@ -503,6 +508,11 @@ export const checklist: Area[] = [
         "Human Touch bridge",
         "Eight emulator captures yielded 368 expected bridge messages through tick 189. The measurement point is before the Unitor hardware check.",
         "human-touch",
+      ),
+      compared(
+        "SysEx delay warning",
+        "In two passes over 56 setups close to the limit, the estimated queue delay was within four file ticks of the ST. The editor flags close calls and leaves reply time open.",
+        "setup-dumps-and-overload",
       ),
       tested(
         "SysEx replies and waits",

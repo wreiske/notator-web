@@ -1,0 +1,151 @@
+const {
+  test,
+  assert,
+  h,
+  $,
+  click,
+  button,
+  mount,
+  setValue,
+} = require("./dom.cjs");
+const {
+  SysexEditorDialog,
+} = require("../components/dialogs/SysexEditorDialog.tsx");
+const { cases, input } = require("../tools/oracle/setup321.cjs");
+const {
+  openSonDocument,
+  playback,
+} = require("../tools/oracle/midi-corpus.cjs");
+
+async function open(t, key) {
+  const doc = await openSonDocument(await input(cases[key]));
+  t.after(() => doc.close());
+  return doc;
+}
+
+// First-byte times relative to the first F8 in the 3.21 setup321
+// captures. The clock and transfer must both return to the score grid.
+for (const [key, packets, clocks] of [
+  [
+    "120_2_6625",
+    [
+      [0, 3.016],
+      [1, 2127.222],
+      [28, 2205.191],
+    ],
+    [
+      [100, 2208.431],
+      [190, 3953.879],
+    ],
+  ],
+  [
+    "dense_215_2_3872",
+    [
+      [0, 2.988],
+      [201, 1546.142],
+    ],
+    [
+      [111, 1534.915],
+      [190, 2203.125],
+    ],
+  ],
+  [
+    "empty_250_2_3344",
+    [[0, 3.044]],
+    [
+      [100, 1124.238],
+      [190, 1894.461],
+    ],
+  ],
+]) {
+  test(
+    "3.21 SysEx timing with a late scheduler callback for " + key,
+    async (t) => {
+      const doc = await open(t, key);
+      const song = doc.songData();
+      const direct = await playback(doc, song, 0, 1920, []);
+      const paced = await playback(doc, song, 0, 1920, [], null, direct);
+      const check = (values, landmarks) => {
+        for (const [i, ms] of landmarks) {
+          const delta = Math.abs(values[i] - paced.pulses[0] - ms);
+          assert(
+            delta <= (i === 0 ? 0.2 : 4),
+            `${key} at ${i} differs by ${delta} ms`,
+          );
+        }
+      };
+      check(paced.packets, packets);
+      check(paced.pulses, clocks);
+    },
+  );
+}
+
+test("the original 1536-tick overload is reported without skipping attacks or releases", async (t) => {
+  for (const [tempo, spp] of [
+    [120, 19],
+    [180, 29],
+  ]) {
+    const doc = await open(t, `bank_${tempo}_2`);
+    const before = doc.toBytes();
+    const timing = doc.sysexTiming(1, 0);
+    assert.equal(timing.risk, "likely");
+    assert.equal(timing.songPosition, spp);
+    assert.equal(timing.lagLimit, 1536);
+    assert.equal(doc.sysexTiming(2, 0), undefined);
+    assert.deepEqual(doc.toBytes(), before);
+    const song = doc.songData();
+    const direct = await playback(doc, song, 0, 1920, []);
+    const paced = await playback(doc, song, 0, 1920, [], null, direct);
+    assert.equal(paced.packets.length, 33);
+    assert.equal(paced.pulses.length, 240);
+    assert.equal(direct.messages.filter((m) => m.bytes[2] === 77).length, 16);
+  }
+});
+
+function editor(doc, local = false) {
+  const unexpected = () =>
+    assert.fail("Opening and editing must never send or request MIDI");
+  return h(SysexEditorDialog, {
+    open: true,
+    doc,
+    song: doc.songData(),
+    patternIndex: 1,
+    selectedTrack: 0,
+    local,
+    sysexEnabled: false,
+    onEnableSysex: unexpected,
+    onSendDump: unexpected,
+    onPause: unexpected,
+    onDocumentMutated() {},
+    onClose() {},
+  });
+}
+const summary = () => $('[aria-label="MIDI transfer estimate"]').textContent;
+
+test("the editor estimates a shared setup without enabling output and recalculates after an edit", async (t) => {
+  const doc = await open(t, "bank_120_2");
+  await mount(t, editor(doc));
+  assert.match(summary(), /8,192 bytes · 2.62 s on DIN/);
+  assert.match(summary(), /could skip notes/);
+  assert.match(summary(), /MIDI song position 19/);
+  assert.equal(button("Send sequence"), undefined);
+  assert.equal(button("Send").disabled, true);
+  await click(button("Edit"));
+  await setValue($("#sysex-hex-input"), "F0 7d 01 F7");
+  await click(button("Update Packet"));
+  assert.match(summary(), /4 bytes · 1.3 ms/);
+  assert.doesNotMatch(summary(), /skip notes|timing limit/);
+});
+
+test("a close call and a device handshake do not promise a song position", async (t) => {
+  const doc = await open(t, "144.01_2_5674");
+  const update = await mount(t, editor(doc, true));
+  assert.match(summary(), /Near the Notator 3.21 timing limit/);
+  assert.doesNotMatch(summary(), /MIDI song position/);
+  const other = await open(t, "bank_180_2");
+  other.addSysexHandshake(1, 0, 1, { kind: "waitEox", timeoutUnits: 10 });
+  await update(editor(other, true));
+  assert.match(summary(), /Device replies/);
+  assert.doesNotMatch(summary(), /MIDI song position/);
+  assert.equal(button("Send sequence").disabled, true);
+});

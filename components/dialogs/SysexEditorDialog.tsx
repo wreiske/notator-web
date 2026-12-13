@@ -12,6 +12,7 @@ import type {
   SongData,
   SysExHandshake,
   SysExStream,
+  SysExTiming,
 } from "@/lib/son-parser/types";
 import {
   rolandChecksum,
@@ -55,6 +56,53 @@ function parseHex(str: string): number[] {
     .map((t) => (/^(?:0x)?[0-9a-f]{1,2}$/i.test(t) ? parseInt(t, 16) : NaN));
 }
 
+function TransferEstimate({ timing }: { timing: SysExTiming }) {
+  const { bytes, dinMs, risk, peakLag, lagLimit, songPosition } = timing;
+  if (!bytes) return null;
+  const duration =
+    dinMs >= 1000 ? `${(dinMs / 1000).toFixed(2)} s` : `${dinMs.toFixed(1)} ms`;
+  const warning = risk === "likely" || risk === "nearLimit";
+  return (
+    <section
+      aria-label="MIDI transfer estimate"
+      aria-live="polite"
+      className="space-y-1 border-b border-notator-border px-2.5 py-2 text-[11px] leading-relaxed text-notator-text-muted"
+    >
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 tabular-nums">
+        <strong className="text-notator-text">
+          {bytes.toLocaleString("en-US")} bytes · {duration} on DIN
+        </strong>
+        <span>Minimum for this track, excluding gaps and replies</span>
+      </div>
+      {warning && (
+        <div className="rounded border border-notator-amber/40 bg-notator-amber/10 px-2 py-1.5">
+          <strong className="text-notator-amber">
+            {risk === "likely"
+              ? "Notator 3.21 could skip notes"
+              : "Near the Notator 3.21 timing limit"}
+          </strong>
+          <p className="text-notator-text">
+            At {timing.bpm} BPM and {timing.ppqn} PPQN, this track alone could
+            put the ST about {peakLag?.toLocaleString("en-US")} file ticks
+            behind. Notator can jump ahead at {lagLimit.toLocaleString("en-US")}{" "}
+            ticks.
+            {songPosition !== undefined &&
+              ` The estimated landing point is MIDI song position ${songPosition}.`}{" "}
+            The web player keeps the notes. Allow time for setup before the
+            music starts.
+          </p>
+        </div>
+      )}
+      {risk === "waitForReply" && (
+        <p>
+          Device replies determine the total time. The 3.21 playback delay is
+          unknown.
+        </p>
+      )}
+    </section>
+  );
+}
+
 export function SysexEditorDialog({
   open,
   doc,
@@ -71,6 +119,7 @@ export function SysexEditorDialog({
 }: SysexEditorDialogProps) {
   const [steps, setSteps] = useState<BulkDumpStep[]>([]);
   const [streams, setStreams] = useState<SysExStream[]>([]);
+  const [timing, setTiming] = useState<SysExTiming>();
   const [status, setStatus] = useState<string | null>(null);
 
   const [busy, setBusy] = useState(false);
@@ -150,9 +199,11 @@ export function SysexEditorDialog({
     try {
       setSteps(doc.extractBulkDump(patternIndex, selectedTrack));
       setStreams(doc.reassembleSysexStreams(patternIndex, selectedTrack));
+      setTiming(doc.sysexTiming(patternIndex, selectedTrack));
     } catch {
       setSteps([]);
       setStreams([]);
+      setTiming(undefined);
     }
   };
 
@@ -371,7 +422,7 @@ export function SysexEditorDialog({
         )}
         {/* Bulk dump sequence list */}
         <div className="rounded border border-notator-border bg-notator-bg">
-          <div className="flex items-center justify-between border-b border-notator-border bg-notator-surface px-2.5 py-1.5 text-[10px]">
+          <div className="flex flex-wrap items-center justify-between gap-1.5 border-b border-notator-border bg-notator-surface px-2.5 py-1.5 text-[10px]">
             <span className="font-bold uppercase text-notator-text-dim">
               Bulk Dump Sequence ({steps.length} steps · {streams.length} stream
               {streams.length === 1 ? "" : "s"})
@@ -387,6 +438,7 @@ export function SysexEditorDialog({
               </button>
             )}
           </div>
+          {timing && <TransferEstimate timing={timing} />}
           <div className="max-h-44 overflow-y-auto divide-y divide-notator-border/30">
             {steps.length === 0 ? (
               <div className="p-3 text-center text-[10px] text-notator-text-dim">
@@ -457,7 +509,7 @@ export function SysexEditorDialog({
                       </div>
                     </>
                   ) : (
-                    <div className="flex items-center gap-2 text-[10px] text-notator-amber">
+                    <div className="flex flex-wrap items-center gap-2 text-[10px] text-notator-amber">
                       <span className="font-mono text-[9px] text-notator-text-dim">
                         tick {step.tick}
                       </span>

@@ -82,6 +82,7 @@ import type {
   StepInputState,
   SysExHandshake,
   SysExStream,
+  SysExTiming,
   TapTempoResult,
   TempoChange,
   TempoInterpreterConfig,
@@ -686,6 +687,7 @@ export interface SonDocument extends PlaySource {
     handshake: SysExHandshake,
   ): number;
   reassembleSysexStreams(pattern: number, track: number): SysExStream[];
+  sysexTiming(pattern: number, track: number): SysExTiming | undefined;
 
   // ── Loop 12: Batch Score Metadata, Groove Design & MIDI Mixer ──
   trackScoreMetadata(pattern: number, track: number): TrackScoreMetadata;
@@ -1419,6 +1421,8 @@ function wrapDoc(doc: InstanceType<WasmModule["SonDocument"]>, mod: WasmModule):
       doc.addSysexHandshake(pattern, track, viewTick, handshake),
     reassembleSysexStreams: (pattern, track) =>
       doc.reassembleSysexStreams(pattern, track) as SysExStream[],
+    sysexTiming: (pattern, track) =>
+      doc.sysexTiming(pattern, track) as SysExTiming | undefined,
 
     // Loop 12
     markNotes: (pattern, track, targets, mark) => doc.markNotes(pattern, track, targets, mark),

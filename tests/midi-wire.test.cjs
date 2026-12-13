@@ -33,6 +33,49 @@ function dump(size, tick = 0) {
   };
 }
 const direct = { hold: 0, offset: 0 };
+test("the ST opening scan holds tracks, leaves the MIDI click ahead of F8 and drains a dump independently", () => {
+  const a = device("a"),
+    b = device("b");
+  const timing = stStartTiming(120, 120, 2);
+  const wire = new MidiWire(100, timing, () => {});
+  const first = 100 + timing.hold;
+  const trackA = wire.output(a, 0);
+  wire.output(a).send([153, 33, 89], 100);
+  wire.transport(a.id, 100, 1, (at) => a.send([248], at));
+  trackA.send(dump(2048).data, 100);
+  trackA.send([144, 62, 101], 106);
+  wire.output(b, 1).send([145, 63, 97], 100);
+  assert.equal(wire.flush(100), undefined);
+  near(a.packets[0].time, first);
+  near(a.packets[1].time, first + 0.96);
+  near(a.packets[2].time, first + 2.95);
+  near(b.packets[0].time, first + 2.95);
+  assert.equal(a.packets.length, 3);
+  wire.flush(700);
+  near(a.notes()[1].time, first + 2.95 + 2048 * 0.32064);
+  assert.equal(a.packets.length, 4);
+  // A later packet sent after the queue has drained follows its own time.
+  trackA.send([192, 8], 1300);
+  wire.flush(1300);
+  near(a.packets[4].time, 1300 + timing.offset);
+});
+
+test("a late ST dump still waits for transmission, with a reply gate after F7", () => {
+  const a = device("a");
+  const wire = new MidiWire(0, stStartTiming(150, 120, 2), () => {});
+  const out = wire.output(a, 1);
+  let gate;
+  out.sendDump(dump(1024).data, 0);
+  out.afterSend(0, (ts) => {
+    gate = ts;
+  });
+  wire.flush(200);
+  assert.equal(a.packets[0].time, 200);
+  assert.equal(gate, undefined);
+  wire.flush(450);
+  near(gate, 200 + 1024 * 0.32064);
+});
+
 test("duplicate routes share one cable, clock and packet times keep stable order, different outputs stay independent", () => {
   const a = device("1"),
     b = device("1"),
@@ -118,10 +161,9 @@ test("terminal Stop lets a setup dump drain without losing the final attack, rel
   assert.equal(engine.getState(), "stopped");
 });
 
-for (const op of ["stop", "mute", "panic", "disconnect", "solo"])
-  test(
-    "queued MIDI behind a setup dump can be cancelled by " + op,
-    async (t) => {
+for (const st of [false, true])
+  for (const op of ["stop", "mute", "panic", "disconnect", "solo"])
+    test(`${st ? "Atari" : "Standard"} queued MIDI behind a setup dump can be cancelled by ${op}`, async (t) => {
       const a = device("A"),
         b = device("B");
       const { engine, pump } = setup(
@@ -131,6 +173,7 @@ for (const op of ["stop", "mute", "panic", "disconnect", "solo"])
       );
       engine.setMidiOutput(a);
       engine.setDinTiming(true);
+      engine.setAtariTiming(st);
       await engine.start();
       assert.equal(a.notes().length, 0);
       if (op === "stop") engine.stop();
@@ -141,8 +184,7 @@ for (const op of ["stop", "mute", "panic", "disconnect", "solo"])
       for (let i = 1; i <= 15; i++) pump(i / 10);
       assert.equal(a.notes().length, 0);
       if (op === "disconnect") assert.equal(b.notes().length, 1);
-    },
-  );
+    });
 test("above 144.00 high resolution starts with the 3.21 zero position preamble", async (t) => {
   assert.equal(stDoubleStep(144, 2), false);
   assert.equal(stDoubleStep(144.01, 1), false);

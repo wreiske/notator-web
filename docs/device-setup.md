@@ -135,6 +135,14 @@ Only local songs can transmit setup dumps. Select the output and enable SysEx be
 - P_USER 127 closes the message, waits for ST input bytes and starts a new message.
 - P_USER 126 preserves the split positions inside one message. Zero-byte waits work directly on Web MIDI. The [Web MIDI specification](https://www.w3.org/TR/webmidi/#dom-midioutput-send) requires complete messages, so a nonzero mid-packet wait is blocked before sending the packet. In supported browsers the editor can send that sequence on a dedicated half-duplex or full-duplex raw MIDI adapter with both read and write streams at 31,250 baud. The user explicitly chooses that adapter through [Web Serial](https://developer.mozilla.org/en-US/docs/Web/API/Serial/requestPort) for each transfer. Normal USB MIDI interfaces should use Web MIDI.
 
+### Setup time and the first notes
+
+Select a track and choose **MIDI → SysEx Bulk Dump Editor**. The minimum DIN time covers complete framed messages, including joined P_USER 126 continuations. An 8,192-byte bank takes about 2.62 seconds. A reply, a gap between events or other traffic can increase the time. The display works offline and on shared songs without enabling transmission.
+
+At the saved tempo, the editor estimates how far the built-in ST port could fall behind while playing this track alone from the start of the pattern. The estimate ignores other tracks, loops and tempo changes. A positive reply wait or an EOX wait leaves the delay unknown. For a single opening dump well over the limit, the editor also estimates the destination in MIDI song positions, counted in sixteenths from zero. Close calls carry a warning without a destination.
+
+In [two 3.21 captures](../tools/oracle/321.md#setup-dumps-and-overload) the 8,192-byte bank at 120 BPM and 384 PPQN triggered a jump to position 19. At 192 PPQN the same bank played without that jump. The player keeps the musical events in both cases. Leave time for setup before the first notes if playing through a serial interface.
+
 When stopped, choose **Flags → MIDI output timing → DIN cable** to pace song playback at 31,250 bits per second. **Direct** is the default and leaves timing to the device driver. A–F routes on the same physical device share a cable. Separate devices can transmit simultaneously. A long SysEx packet delays later messages on that output, including clock pulses. Use Direct for devices that handle their own buffering or for USB MIDI without a serial link. Changing the setting does not send any device data or grant permissions.
 
 The player applies this setting when starting internal playback. Thru, manual transfers, the synth, external sync and starts with recording armed keep direct timing. Stop or Panic cancels pending playback. The player waits for the final messages and replies when a song reaches its own end. See the [cable comparison](../tools/oracle/321.md#optional-din-output-timing).
