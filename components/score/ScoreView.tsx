@@ -407,6 +407,56 @@ function FlagGlyph({
 
 // ─── Component ──────────────────────────────────────────────────────────────
 
+// A setup pattern can span hundreds of bars. The compact player needs the
+// full geometry for scrolling, hit testing and playback, but only the nearby
+// measures need DOM nodes. Snap to blocks so scrolling a few pixels or moving
+// the playhead doesn't rebuild the SVG. Keep a full block beyond both edges.
+const DOCK_BLOCK = 640;
+function useDockRange(
+  ref: React.RefObject<HTMLDivElement | null>,
+  enabled: boolean,
+  width: number,
+  cursor?: number,
+) {
+  const [view, setView] = useState(() => ({
+    first: 0,
+    count: Math.ceil((typeof window === "undefined" ? 1440 : window.innerWidth) / DOCK_BLOCK),
+  }));
+  useLayoutEffect(() => {
+    const pane = ref.current;
+    if (!enabled || !pane) return;
+    const update = () => {
+      const count = Math.ceil(pane.clientWidth / DOCK_BLOCK);
+      if (!count) return;
+      const first = Math.floor(Math.max(0, pane.scrollLeft) / DOCK_BLOCK);
+      setView((prev) => prev.first === first && prev.count === count ? prev : { first, count });
+    };
+    pane.addEventListener("scroll", update, { passive: true });
+    const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(update) : null;
+    observer?.observe(pane);
+    if (!observer) window.addEventListener("resize", update);
+    return () => {
+      pane.removeEventListener("scroll", update);
+      observer?.disconnect();
+      if (!observer) window.removeEventListener("resize", update);
+    };
+  }, [enabled, ref]);
+  // A playback jump or a change to a shorter pattern can precede the
+  // browser's scroll event. Cover the destination on that very frame.
+  const { count } = view;
+  const last = Math.max(0, Math.floor(width / DOCK_BLOCK) - count);
+  let first = Math.min(view.first, last);
+  if (cursor !== undefined) {
+    const at = Math.floor(cursor / DOCK_BLOCK);
+    if (at < first || at > first + count)
+      first = Math.min(last, Math.max(0, at - Math.ceil(count / 4)));
+  }
+  return useMemo(() => enabled ? {
+    left: Math.max(0, first - 1) * DOCK_BLOCK,
+    right: (first + count + 2) * DOCK_BLOCK,
+  } : null, [enabled, first, count]);
+}
+
 export function ScoreView({
   tracks,
   signatures,
@@ -528,12 +578,17 @@ export function ScoreView({
     pageMode ? 0 : compact ? 150 : 210,
     trackLayouts.at(-1)?.end ?? 0,
   );
-
   // Playhead X in SVG coordinate space
   const playheadX = useMemo(() => {
     if (engravedTracks.length === 0) return TRACK_LABEL_W + 40;
     return TRACK_LABEL_W + tickToScoreX(engravedTracks[0], currentTick);
   }, [engravedTracks, currentTick]);
+  const dock = useDockRange(
+    scrollRef,
+    compact && !output && !pageMode && !hyperBar && !svgExportRef && engravedTracks.length > 0,
+    totalSvgWidth * zoom,
+    isPlaying && catchPlayhead ? playheadX * zoom : undefined,
+  );
 
   const [selectedLine, setSelectedLine] = useState<number | null>(null);
   const pages = useMemo(() => pageMode
@@ -808,6 +863,14 @@ export function ScoreView({
               {score.measures.map((measure, mIdx) => {
                 const mx = labels + measure.x;
                 const mEndX = mx + measure.width;
+                // Keep neighbouring bars for cross-bar ties. Captions can
+                // extend far outside their owner, so retain all marked bars.
+                if (dock && !measure.symbols.length) {
+                  const start = labels + (score.measures[mIdx-1]?.x ?? measure.x);
+                  const end = mEndX + (score.measures[mIdx+1]?.width ?? 0);
+                  if (end * factor * zoom < dock.left || start * factor * zoom > dock.right)
+                    return null;
+                }
                 const isSystemEnd = mIdx === score.measures.length - 1;
                 const isLastMeasure = isSystemEnd && (!system || system.final);
 
@@ -1396,7 +1459,7 @@ export function ScoreView({
     };
     return pageMode ? pages.flatMap(p=>p.systems.map(render)) : [render()];
   }, [
-    trackLayouts, onStaff, tracks, geometry, pages, pageMode, imagePage, output, options.graphics, options.fileTickScale, options.typography, tier,
+    trackLayouts, onStaff, tracks, geometry, pages, pageMode, imagePage, output, options.graphics, options.fileTickScale, options.typography, tier, dock, zoom,
     pal,
     printLayout,
     selectedNoteId,

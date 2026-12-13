@@ -234,6 +234,95 @@ test("the dock shows the newest track and never leaves a stale part interactive 
   assert.match($("#docked-score-panel").textContent, /Track 3 will appear/);
 });
 
+test("the dock renders nearby bars while retaining the whole loop for scroll, resize and export", async (t) => {
+  const { ScoreView } = require("../components/score/ScoreView.tsx");
+  let resize,
+    observing = false;
+  globalThis.ResizeObserver = class {
+    constructor(fn) {
+      resize = fn;
+    }
+    observe() {
+      observing = true;
+    }
+    disconnect() {
+      observing = false;
+    }
+  };
+  t.after(() => {
+    delete globalThis.ResizeObserver;
+  });
+  const props = {
+    tracks: [
+      {
+        name: "Bass",
+        trackIndex: 0,
+        channel: 0,
+        params: {},
+        symbols: [],
+        loopTicks: 768,
+        events: [
+          { type: "note_on", note: 48, tick: 0, velocity: 96 },
+          { type: "note_off", note: 48, tick: 192, velocity: 0 },
+        ],
+      },
+    ],
+    options: { staffMode: "auto", displayQuantize: 0, keyFifths: null },
+    totalTicks: 96 * 768,
+    ticksPerMeasure: 768,
+    currentTick: 0,
+    isPlaying: false,
+    zoom: 0.95,
+    compact: true,
+  };
+  const render = await mount(t, h(ScoreView, props));
+  const pane = $("#notator-score-scroll");
+  const svg = $("#notator-score-svg");
+  const width = Number(svg.getAttribute("width"));
+  let size = 390;
+  Object.defineProperty(pane, "clientWidth", { get: () => size });
+  const bars = () => all("g[data-bar]").map((n) => Number(n.getAttribute("data-bar")));
+  const scroll = async (x) =>
+    act(() => {
+      pane.scrollLeft = x;
+      pane.dispatchEvent(new Event("scroll"));
+    });
+  await act(() => resize());
+  assert.equal(observing, true);
+  assert.equal(bars()[0], 1);
+  assert.ok(bars().length < 30);
+  const firstBar = $('[data-bar="1"]').outerHTML;
+  const firstCount = bars().length;
+  size = 1780;
+  await act(() => resize());
+  assert.ok(bars().length > firstCount);
+  await scroll(width / 2);
+  assert(!bars().includes(1));
+  assert(bars().includes(50));
+  assert.equal(Number(svg.getAttribute("width")), width);
+  await scroll(width - size);
+  assert.equal(bars().at(-1), 96);
+  const end = $('[data-bar="96"]').outerHTML;
+  // The browser hasn't delivered any scroll events for these jumps.
+  await render(h(ScoreView, { ...props, isPlaying: true, currentTick: 0 }));
+  assert(bars().includes(1));
+  assert($('[data-sounding="true"]'));
+  await render(h(ScoreView, { ...props, isPlaying: true, currentTick: 47 * 768 }));
+  assert(bars().includes(48));
+  assert($('[data-sounding="true"]'));
+  await render(h(ScoreView, { ...props, totalTicks: 4 * 768 }));
+  assert.deepEqual(bars(), [1, 2, 3, 4]);
+  await render(h(ScoreView, props));
+  await scroll(0);
+  assert.equal($('[data-bar="1"]').outerHTML, firstBar);
+  await render(h(ScoreView, { ...props, svgExportRef: { current: null } }));
+  assert.equal(observing, false);
+  assert.equal(bars().length, 96);
+  assert.equal($('[data-bar="96"]').outerHTML, end);
+  await render(h(ScoreView, { ...props, compact: false }));
+  assert.equal(bars().length, 96);
+});
+
 test("the score remembers split and compact preferences separately as its available space changes", async (t) => {
   let resize,
     workspace,
