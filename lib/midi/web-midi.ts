@@ -21,6 +21,13 @@ export interface MidiOutput {
   clear?: () => void;
   sysexEnabled?: boolean;
   send: (data: number[], timestamp?: number) => void | boolean;
+  /** A scheduled DIN transfer may span several playback frames. */
+  sendDump?: (
+    data: number[],
+    timestamp?: number,
+    slot?: number,
+  ) => void | boolean;
+  afterSend?: (at: number, ready: (at: number) => void) => void;
 }
 
 /** Check if Web MIDI API is available */

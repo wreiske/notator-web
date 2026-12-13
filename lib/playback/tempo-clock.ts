@@ -2,6 +2,12 @@ import type { TempoChange } from "@/lib/son-parser/types";
 
 type Point = { tick: number; seconds: number; rate: number; bpm: number };
 
+/** At high resolution N:172da switches from one to two file ticks
+ * per carry above 144.00 BPM. The engine stores whole hundredths. */
+export function stDoubleStep(bpm: number, fileScale: number) {
+  return fileScale > 1 && Math.floor(bpm * 100 + 1e-8) > 14_400;
+}
+
 /** Internal ST Timer A. N:17276 sets /16, 110 and the fixed-point
  * coefficient 0x3aaa. N:172d2 runs a double increment at 384 PPQN
  * through 144 BPM, then advances two file ticks per carry. Use the
@@ -11,7 +17,7 @@ export function atariTickRate(bpm: number, fileScale: number) {
     25_000,
     Math.max(2_500, Math.floor(bpm * 100 + 1e-8)),
   );
-  const ticks = fileScale > 1 && hundredths <= 14_400 ? 2 : 1;
+  const ticks = fileScale > 1 && !stDoubleStep(bpm, fileScale) ? 2 : 1;
   const increment = Math.floor((hundredths * ticks * 0x3aaa) / 10_000);
   return ((2_457_600 / (16 * 110)) * (increment / 65_536)) / ticks;
 }

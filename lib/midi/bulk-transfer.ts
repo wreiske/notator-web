@@ -55,7 +55,8 @@ export function validSysEx(bytes: number[]): boolean {
 type Sink = {
   /** Web MIDI accepts only complete messages. A raw duplex link can pause inside one. */
   raw?: boolean;
-  send(bytes: number[], timestamp?: number): void | boolean;
+  send(bytes: number[], timestamp?: number, slot?: number): void | boolean;
+  afterSend?(at: number, ready: (at: number) => void): void;
   error(reason: string): void;
   progress?(status: string): void;
 };
@@ -184,6 +185,7 @@ export class BulkTransfer {
             this.sink.send(
               command.bytes,
               due === undefined ? undefined : from,
+              slot,
             ) === false
           )
             return this.abort(
@@ -205,6 +207,13 @@ export class BulkTransfer {
         this.ignore = command.count
           ? { from, remaining: command.count, slot }
           : null;
+        const ignore = this.ignore;
+        if (ignore && this.sink.afterSend) {
+          ignore.from = Infinity;
+          this.sink.afterSend(from, (at) => {
+            ignore.from = at;
+          });
+        }
       } else {
         const eox = command.kind === "waitEox";
         const remaining = eox ? 1 : command.count;
@@ -215,8 +224,18 @@ export class BulkTransfer {
         // Still accept early replies on a duplex adapter. Allow the full
         // response interval after the last queued byte leaves the wire.
         const until = Math.max(from, this.transmittingUntil) + timeout;
-        this.wait = { from, until, slot, eox, remaining };
-        this.armTimeout(this.wait);
+        const wait = (this.wait = { from, until, slot, eox, remaining });
+        if (this.sink.afterSend) {
+          // Earlier data may occupy the link for several pump cycles.
+          // The barrier has the same ordering as outgoing MIDI packets.
+          wait.from = Infinity;
+          this.sink.afterSend(from, (at) => {
+            if (this.wait !== wait) return;
+            wait.from = at;
+            wait.until = at + timeout;
+            this.armTimeout(wait);
+          });
+        } else this.armTimeout(wait);
         this.sink.progress?.(
           eox
             ? "Waiting for end of SysEx…"

@@ -1,0 +1,264 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { setup, on, off, track, near } = require("./playback-fixture.cjs");
+const { MidiWire, stStartTiming } = require("../lib/playback/midi-wire.ts");
+const { stDoubleStep } = require("../lib/playback/tempo-clock.ts");
+const { MidiPerformance } = require("../lib/midi/performance.ts");
+
+function device(id) {
+  return {
+    id,
+    name: id,
+    sysexEnabled: true,
+    packets: [],
+    clearCount: 0,
+    send(bytes, time) {
+      this.packets.push({ bytes, time });
+    },
+    clear() {
+      this.clearCount++;
+    },
+    notes() {
+      return this.packets.filter(
+        (p) => p.bytes[0] >> 4 === 9 && p.bytes[2] > 0,
+      );
+    },
+  };
+}
+function dump(size, tick = 0) {
+  return {
+    tick,
+    type: "sysex",
+    data: [240, 125, ...new Array(size - 3).fill(2), 247],
+  };
+}
+const direct = { hold: 0, offset: 0 };
+test("duplicate routes share one cable, clock and packet times keep stable order, different outputs stay independent", () => {
+  const a = device("1"),
+    b = device("1"),
+    c = device("2");
+  const notes = [],
+    cable = new MidiWire(100, direct, (note) => notes.push(note));
+  const first = cable.output(a, 2),
+    second = cable.output(b, 3),
+    other = cable.output(c, 4);
+  first.send([144, 62, 100], 110);
+  second.send([194, 8], 100);
+  second.send([146, 61, 99], 100);
+  cable.transport("1", 100, 1, (t) => a.send([248], t));
+  other.send([148, 55, 70], 100);
+  assert.equal(cable.flush(100), undefined);
+  near(b.packets[0].time, 100);
+  near(b.packets[1].time, 100.64);
+  near(a.packets[0].time, 101.6);
+  near(a.packets[1].time, 110);
+  near(c.packets[0].time, 100);
+  assert.equal(notes.length, 3);
+  assert.equal(notes[0].slot, 3);
+  assert.equal(cable.busy(110), true);
+  assert.equal(cable.busy(111), false);
+  cable.cancel();
+  assert.equal(first.send([142, 61, 0], 211), false);
+});
+
+test("a DIN reply gate follows the actual end of queued data, including traffic from another slot", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let now = 0;
+  t.mock.method(performance, "now", () => now);
+  const errors = [],
+    sender = new MidiPerformance((msg) => errors.push(msg));
+  const raw = device("a"),
+    wire = new MidiWire(0, direct, () => {});
+  const out = wire.output(raw, 1);
+  const queue = (command, slot = 1) => sender.queue(out, command, 0, slot);
+  queue({ kind: "packet", bytes: dump(16350).data });
+  wire.output(raw, 2).send([192, 65], 0);
+  queue({ kind: "waitBytesRestart", count: 2 });
+  queue({ kind: "packet", bytes: dump(5).data });
+  wire.flush(0);
+  assert.equal(raw.packets.length, 1);
+  assert.equal(sender.receive([1, 2], 0, 850), false);
+  now = 5200;
+  t.mock.timers.tick(now);
+  wire.flush(now);
+  near(raw.packets[1].time, 5232);
+  assert.equal(sender.receive([1, 2], 0, 5232.5), false);
+  assert.equal(sender.receive([1, 248, 2], 0, 5233), true);
+  now = 5240;
+  wire.flush(now);
+  assert.equal(raw.packets.length, 3);
+  near(raw.packets[2].time, 5240);
+  assert.deepEqual(errors, []);
+  sender.cancelTransfers();
+});
+
+test("terminal Stop lets a setup dump drain without losing the final attack, release or pulse", async (t) => {
+  const output = device("A");
+  const { engine, pump, clocks } = setup(
+    t,
+    [[track([dump(3000), on(4), off(42)])]],
+    96,
+    { stopTick: 96 },
+  );
+  engine.setMidiOutput(output);
+  engine.setMidiClockEnabled(true);
+  engine.setDinTiming(true);
+  await engine.start();
+  assert.equal(output.packets.filter((p) => p.bytes[0] === 240).length, 1);
+  assert.equal(output.notes().length, 0);
+  for (let i = 1; i <= 8; i++) pump(i / 10);
+  assert.equal(engine.getState(), "playing");
+  pump(0.84);
+  assert.equal(output.notes().length, 1);
+  assert.ok(output.notes()[0].time >= 960);
+  const release = output.packets.find((p) => p.bytes[0] === 128);
+  assert.ok(release.time > output.notes()[0].time);
+  assert.equal(clocks.length, 13);
+  pump(1.04);
+  assert.equal(engine.getState(), "stopped");
+});
+
+for (const op of ["stop", "mute", "panic", "disconnect", "solo"])
+  test(
+    "queued MIDI behind a setup dump can be cancelled by " + op,
+    async (t) => {
+      const a = device("A"),
+        b = device("B");
+      const { engine, pump } = setup(
+        t,
+        [[track([dump(3500)]), track([on(8, 67), off(40, 67)], 1)]],
+        1536,
+      );
+      engine.setMidiOutput(a);
+      engine.setDinTiming(true);
+      await engine.start();
+      assert.equal(a.notes().length, 0);
+      if (op === "stop") engine.stop();
+      if (op === "mute") engine.toggleMute(1);
+      if (op === "panic") engine.panic();
+      if (op === "disconnect") engine.setMidiOutput(b);
+      if (op === "solo") engine.toggleSolo(0);
+      for (let i = 1; i <= 15; i++) pump(i / 10);
+      assert.equal(a.notes().length, 0);
+      if (op === "disconnect") assert.equal(b.notes().length, 1);
+    },
+  );
+test("above 144.00 high resolution starts with the 3.21 zero position preamble", async (t) => {
+  assert.equal(stDoubleStep(144, 2), false);
+  assert.equal(stDoubleStep(144.01, 1), false);
+  assert.equal(stDoubleStep(144.01, 2), true);
+  const { engine } = setup(t, [[track([on(0)])]], 768, {
+    fileTickScale: 2,
+    tempo: 144.01,
+  });
+  const output = device("A"),
+    marks = [];
+  engine.setMidiClockTransport({
+    sendSpp: (pos) => marks.push(["spp", pos]),
+    sendRealtime: (s, t) => marks.push([s, t]),
+  });
+  engine.setMidiOutput(output);
+  engine.setMidiClockEnabled(true);
+  engine.setDinTiming(true);
+  engine.setAtariTiming(true);
+  await engine.start();
+  assert.deepEqual(
+    marks.slice(0, 3).map((m) => m[0]),
+    ["spp", 250, 248],
+  );
+  assert.equal(marks[0][1], 0);
+  near(marks[2][1] - marks[1][1], 0.32);
+  near(marks[2][1], stStartTiming(144.01, 144.01, 2).hold);
+  assert.ok(output.notes()[0].time > marks[2][1]);
+});
+
+test("an EOX reply past the ending unlocks the last packet and keeps the cursor at Stop", async (t) => {
+  const events = [
+    dump(3000),
+    {
+      type: "hardware",
+      tick: 2,
+      message: {
+        kind: "handshake",
+        handshake: { kind: "waitEox", timeoutUnits: 80 },
+      },
+    },
+    dump(40, 4),
+  ];
+  const { engine, pump } = setup(t, [[track(events)]], 48, { stopTick: 48 });
+  const output = device("A");
+  engine.setMidiOutput(output);
+  engine.setDinTiming(true);
+  await engine.start();
+  for (let i = 1; i <= 10; i++) pump(i / 10);
+  assert.equal(engine.getState(), "playing");
+  assert.equal(engine.getSongTick(), 48);
+  assert.equal(engine.receiveDeviceReply([247], 2, 952), false);
+  assert.equal(engine.receiveDeviceReply([247], 2, 1000), true);
+  pump(1.02);
+  assert.deepEqual(
+    output.packets.filter((m) => m.bytes[0] === 240).map((m) => m.bytes.length),
+    [3000, 40],
+  );
+  assert.equal(engine.getState(), "playing");
+  pump(1.05);
+  assert.equal(engine.getState(), "stopped");
+});
+
+test("local permission revocation drops unsent device data on a busy cable", async (t) => {
+  const { engine, pump } = setup(
+    t,
+    [[track([dump(3000), dump(3000, 4)])]],
+    768,
+  );
+  const output = device("A");
+  engine.setMidiOutput(output);
+  engine.setDinTiming(true);
+  await engine.start();
+  engine.setAllowSongSysEx(false);
+  for (let i = 1; i <= 13; i++) pump(i / 10);
+  assert.equal(output.packets.filter((m) => m.bytes[0] === 240).length, 1);
+});
+
+test("live Thru still goes straight to the output and a second cable never waits for A", async (t) => {
+  const a = device("A"),
+    b = device("B");
+  const { engine } = setup(
+    t,
+    [[track([dump(3000)]), { ...track([on(8, 73)], 1), port: 1 }]],
+    1536,
+  );
+  engine.setMidiOutput(a, (p) => (p === 1 ? b : a));
+  engine.setDinTiming(true);
+  await engine.start();
+  near(b.notes()[0].time, 1000 / 48);
+  engine.liveMessage([144, 64, 83], 0);
+  assert.equal(a.notes()[0].time, undefined);
+});
+
+test("DIN is opt-in and leaves the internal synth at its regular time", async (t) => {
+  const { engine, pump, output } = setup(t, [[track([on(0), off(12)])]], 768);
+  engine.setDinTiming(true);
+  engine.setAtariTiming(true);
+  await engine.start();
+  near(output[0][2], 0);
+  pump(0.1);
+  engine.stop();
+  const a = device("A");
+  engine.setMidiOutput(a);
+  engine.setDinTiming(false);
+  await engine.start();
+  near(a.notes()[0].time, 100);
+});
+test("an unavailable port cancels the run and reports which setting to check", async (t) => {
+  const { engine } = setup(t, [[track([on(0)])]]);
+  const a = device("A"),
+    warnings = [];
+  a.send = () => false;
+  engine.setCallbacks({ onDeviceNotice: (text) => warnings.push(text) });
+  engine.setMidiOutput(a);
+  engine.setDinTiming(true);
+  await engine.start();
+  assert.equal(engine.getState(), "stopped");
+  assert.match(warnings[0], /MIDI output/);
+});

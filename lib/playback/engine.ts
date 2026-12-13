@@ -30,10 +30,11 @@ import type {
   TimecodeReading,
 } from "@/lib/son-parser/types";
 import { MidiPerformance, templateMessage } from "@/lib/midi/performance";
-import type { DumpCommand } from "@/lib/midi/bulk-transfer";
+import { MIDI_BYTE_MS, type DumpCommand } from "@/lib/midi/bulk-transfer";
 import { drumDefaults, GM_KIT, sharedPatchWarning } from "@/lib/midi/channel-map";
 import { MIDI_SOURCES, sourceIndex } from "@/lib/midi/source";
-import { TempoClock } from "./tempo-clock";
+import { TempoClock, stDoubleStep } from "./tempo-clock";
+import { MidiWire, stStartTiming, type PendingAttack } from "./midi-wire";
 import { scrubNotes } from "./scrub";
 import {
   MidiPulseClock, PULSE_TICKS, type ClockState, type ExternalRun, type PulseWindow, type TimecodeRun,
@@ -274,12 +275,21 @@ export class PlaybackEngine {
     return this.devices.manualDump(out, commands, status);
   }
 
+  /** MIDI Manager also clears each native port. Stop the player first
+   * so the next timer cannot refill a port after Panic. */
+  panic(): void {
+    this.pause();
+    this.cancelDeviceTransfers();
+    this.synth.panic();
+  }
+
   cancelDeviceTransfers(): void {
     this.devices.cancelTransfers();
+    this.wire?.cancelDumps();
   }
 
   setAllowSongSysEx(allowed: boolean) {
-    if (!allowed) this.devices.cancelTransfers();
+    if (!allowed) this.cancelDeviceTransfers();
     if (!allowed && this.touch) this.setTouchRoute(null);
     this.allowSongSysEx = allowed;
   }
@@ -358,13 +368,10 @@ export class PlaybackEngine {
   private localNotes: PendingNote[] = [];
   private performanceOffsetMs = 0;
   // Web MIDI can clear a port, but cannot retract one track's queued note.
-  private pendingAttacks: {
-    out: MidiOutput;
-    timestamp: number;
-    slot: number;
-    channel: number;
-    note: number;
-  }[] = [];
+  private pendingAttacks: PendingAttack[] = [];
+  private dinEnabled = false;
+  private wire?: MidiWire;
+  private drainEnd?: number;
   private launchId = 0;
   // Right-button CUE has a temporary tempo for one transport launch.
   private cueTempo?: { launch: number; bpm: number };
@@ -876,7 +883,7 @@ export class PlaybackEngine {
   private playClick(accent: boolean, when?: number): void {
     const transport = this.song?.transport;
     const midi = transport?.midiClick && transport.midiTiming;
-    const out = midi && this.resolveOutput(midi.port);
+    const out = midi && this.scheduledOutput(midi.port);
     if (!midi || !out) {
       this.synth.playClick(accent, when);
     } else {
@@ -895,6 +902,60 @@ export class PlaybackEngine {
       return this.portOutputResolver(port);
     }
     return this.midiOutput;
+  }
+
+  /** Internal playback can pace complete Web MIDI packets on a shared
+   * DIN link. Live Thru, external masters and recording bypass this. */
+  setDinTiming(enabled: boolean): void {
+    this.dinEnabled = enabled;
+  }
+
+  private canPaceOutput() {
+    return this.dinEnabled && !this.external && this.syncMode === "internal" &&
+      !this.getRecordArmed() && !this.punchActive && !this.recordingNow && this.editorLength === null &&
+      !this.touch && !this.tapRunning;
+  }
+
+  private launchTiming() {
+    return stStartTiming(this.getTempo(), this.clock.bpm(0, 192) * this.getTempoScale(),
+      this.song?.fileTickScale ?? 1);
+  }
+
+  private openWire(start: boolean): void {
+    if (!this.canPaceOutput() || !this.song) return;
+    let connected = false;
+    for (let i = 0; i < 6; i++) if (this.resolveOutput(i)) connected = true;
+    if (!connected) return;
+    const timing = start && this.atariTiming
+      ? this.launchTiming()
+      : { hold: 0, offset: 0 };
+    this.wire = new MidiWire(performance.now(), timing,
+      (attack) => this.pendingAttacks.push(attack));
+  }
+
+  private scheduledOutput(port: number, slot?: number): MidiOutput | null {
+    const out = this.resolveOutput(port);
+    return out && this.wire ? this.wire.output(out, slot) : out;
+  }
+
+  private scheduleClock(at: number, position?: number) {
+    const clock = this.midiClockTransport;
+    if (!clock) return;
+    const send = (time: number) => position === undefined
+      ? clock.sendRealtime(0xf8, time)
+      : clock.sendSpp(position, time);
+    const port = this.song?.transport?.midiTiming?.clockPort ?? 0;
+    const out = this.wire && this.resolveOutput(port);
+    if (out && this.wire) this.wire.transport(out.id, at, position === undefined ? 1 : 3, send);
+    else send(at);
+  }
+
+  private flushWire(now: number) {
+    const error = this.wire?.flush(now);
+    if (!error) return true;
+    this.stop();
+    (this.callbacks.onDeviceNotice ?? this.callbacks.onError)?.(error);
+    return false;
   }
 
   /** Dispatch Notator Locate Chase state (Program, Volume, CC, Pitch Bend) at targetTick */
@@ -937,7 +998,7 @@ export class PlaybackEngine {
       if (!msg.bytes || msg.bytes.length === 0) continue;
       if (msg.kind === "rmgSwitch") {
         if (this.allowSongSysEx) {
-          this.devices.chaseMixer(msg.bytes, this.resolveOutput(0),
+          this.devices.chaseMixer(msg.bytes, this.scheduledOutput(0),
             when === undefined ? undefined : this.midiTime(when));
         }
         continue;
@@ -2110,6 +2171,7 @@ export class PlaybackEngine {
       }
     }
     this.devices.cancelMuted(slot => audible(slot));
+    this.wire?.mute(audible);
     for (const slot of slots) this.synth.silenceTrack(slot);
     // Send in insertion order at the exact attack time. Clearing the whole
     // port here would drop notes and clock pulses from other tracks.
@@ -2197,15 +2259,23 @@ export class PlaybackEngine {
       // locates the actual start position and sends Continue there.
       const start = this.getSongTick();
       if (start <= 0) {
-        if (this.classicTiming && this.leftLocator > 0) this.midiClockTransport.sendSpp(0);
-        this.midiClockTransport.sendRealtime(0xfa); // MIDI Start
+        // N:15b22 advances two file ticks before N:174d4 masks bit
+        // zero. The result takes the position path even at bar one.
+        const doubleStep = start === 0 && !fromTap && !this.recordArmed &&
+          stDoubleStep(this.getTempo(), this.song.fileTickScale);
+        if (doubleStep || (this.classicTiming && this.leftLocator > 0))
+          this.midiClockTransport.sendSpp(0);
+        const paced = doubleStep && this.atariTiming && this.canPaceOutput() &&
+          this.resolveOutput(this.song.transport?.midiTiming?.clockPort ?? 0);
+        const at = paced ? performance.now() + this.launchTiming().hold - MIDI_BYTE_MS : undefined;
+        this.midiClockTransport.sendRealtime(0xfa, at); // MIDI Start
       } else {
         this.midiClockTransport.sendSpp(Math.floor(start / 48));
         this.midiClockTransport.sendRealtime(0xfb); // MIDI Continue
       }
     }
     this.callbacks.onStateChange?.("playing");
-    this.beginScheduling(this.pausePosition, !fromTap && this.recordArmed && this.countInTicks > 0);
+    this.beginScheduling(this.pausePosition, !fromTap && this.recordArmed && this.countInTicks > 0, startTarget === 0 && !fromTap);
   }
 
   /**
@@ -2428,6 +2498,7 @@ export class PlaybackEngine {
   /** Get current entry-relative playback position in ticks */
   getCurrentTick(): number {
     if (this.state !== "playing") return this.pausePosition;
+    if (this.drainEnd !== undefined) return this.drainEnd;
     const live = this.spans[0];
     return live ? this.tickAt(live, this.now()) : this.pausePosition;
   }
@@ -2524,10 +2595,11 @@ export class PlaybackEngine {
     };
   }
 
-  private beginScheduling(from = 0, withCountIn = false): void {
+  private beginScheduling(from = 0, withCountIn = false, start = false): void {
     this.devices.cancelTransfers();
     this.stopScheduler();
     this.prepareHardware();
+    this.openWire(start && !withCountIn);
     this.reportClock();
     if (this.editorLength===null)
       this.touch?.start(this.touchEnabled ?? !!this.song?.humanTouchSync, performance.now());
@@ -2746,9 +2818,9 @@ export class PlaybackEngine {
     if (timing && this.syncMode !== "midiClock" && this.clockAt(time)) {
       // N:174fe. The two pulses in the pre-roll go out before SPP.
       const ts = this.midiTime(time);
-      this.midiClockTransport?.sendRealtime(0xf8, ts);
-      this.midiClockTransport?.sendRealtime(0xf8, ts);
-      this.midiClockTransport?.sendSpp(timing.rewind / 48, ts);
+      this.scheduleClock(ts);
+      this.scheduleClock(ts);
+      this.scheduleClock(ts, timing.rewind / 48);
     }
     const rows = this.song.arrangement;
     let row = span.row;
@@ -2814,10 +2886,7 @@ export class PlaybackEngine {
     if (transition === "cycle") {
       this.applyLocateChase(timing?.rewind ?? this.leftLocator, time, rows[row]?.patternIndex);
       if (!timing && this.midiClockEnabled) {
-        this.midiClockTransport?.sendSpp(
-          Math.floor(this.leftLocator / 48),
-          this.midiTime(time),
-        );
+        this.scheduleClock(this.midiTime(time), Math.floor(this.leftLocator / 48));
       }
     }
     const next = this.makeSpan(row, from, time, tracks, transition);
@@ -2894,6 +2963,7 @@ export class PlaybackEngine {
     const next = Math.ceil(exact * scale - 1e-7) / scale;
     this.stopScheduler();
     this.silenceAll();
+    this.openWire(false);
     if (tail.row >= 0) {
       const row = this.rowAt(position);
       if (row !== this.currentArrangementIndex) this.loadArrangementEntry(row);
@@ -2925,6 +2995,14 @@ export class PlaybackEngine {
       this.pendingAttacks = this.pendingAttacks.filter(
         (p) => p.timestamp > nowMs,
       );
+    // A long setup dump can last beyond a finite row. Natural Stop
+    // waits for its last scheduled byte. Manual Stop and Panic never do.
+    if (this.drainEnd !== undefined) {
+      if (!this.flushWire(nowMs)) return;
+      if (!this.wire || (!this.wire.busy(nowMs) && !this.devices.waiting)) this.stop(true);
+      else this.schedulerTimer = setTimeout(this.scheduleLoop, this.LOOKAHEAD_MS);
+      return;
+    }
     let due = 0;
     while (due < this.localNotes.length && this.localNotes[due].when <= now) due++;
     if (due) this.localNotes.splice(0, due);
@@ -2978,6 +3056,11 @@ export class PlaybackEngine {
       const next = this.nextSpan(tail, end, loopTo, cycle);
       if (!next) {
         if (this.timeAt(tail, end) <= now) {
+          if (!this.flushWire(nowMs)) return;
+          if (this.wire && (this.wire.busy(nowMs) || this.devices.waiting)) {
+            this.drainEnd = end;
+            break;
+          }
           if (this.editorLength !== null) this.stopEditor();
           else this.stop(true);
           return;
@@ -2987,6 +3070,7 @@ export class PlaybackEngine {
       this.spans.push(next);
     }
 
+    if (!this.flushWire(nowMs)) return;
     while (this.spans.length > 1 && this.spans[1].time <= now + 1e-9) {
       this.spans.shift();
       const live = this.spans[0];
@@ -3009,7 +3093,7 @@ export class PlaybackEngine {
     this.syncRecordingState();
     if (this.state !== "playing" || queue !== this.spans || !this.spans.length)
       return;
-    this.emitPosition(this.tickAt(this.spans[0], now));
+    this.emitPosition(this.drainEnd ?? this.tickAt(this.spans[0], now));
     if (this.external?.ready && nowMs - this.external.lastInputMs >= (this.external.timecode ? 180 : 500)) {
       // An unplugged clock must not leave a held chord sounding. Keep
       // the musical cursor intact so new pulses can resume it in place.
@@ -3054,7 +3138,7 @@ export class PlaybackEngine {
         const when = this.timeAt(span, pulse - span.base);
         if (when < now - 0.01) continue;
         if (this.editorLength===null) this.touch?.clock(this.midiTime(when));
-        if (this.clockAt(when)) this.midiClockTransport?.sendRealtime(0xf8, this.midiTime(when));
+        if (this.clockAt(when)) this.scheduleClock(this.midiTime(when));
       }
     };
     while (this.clockSwitches.length > 1 && this.clockSwitches[1].time <= now)
@@ -3325,18 +3409,18 @@ export class PlaybackEngine {
         // Only complete real-time messages. Do not issue arbitrary
         // status/data fragments or device resets via Web MIDI.
         if (this.syncMode !== "midiClock" && [0xf8, 0xfa, 0xfb, 0xfc].includes(message.value))
-          this.resolveOutput(port)?.send([message.value], time);
+          this.scheduledOutput(port, slot)?.send([message.value], time);
       } else if (message.kind === "mixer") {
-        this.devices.mixer(message.event, this.source, this.resolveOutput(0), time);
+        this.devices.mixer(message.event, this.source, this.scheduledOutput(0, slot), time);
       } else {
-        const out = this.resolveOutput(port);
+        const out = this.scheduledOutput(port, slot);
         if (!out) return;
         if (message.kind === "songSelect") out.send([0xf3, message.song & 127], time);
         if (message.kind === "handshake") this.devices.queue(out, message.handshake, time, slot);
       }
       return;
     }
-    const out = this.resolveOutput(port);
+    const out = this.scheduledOutput(port, slot);
     if (out) {
       // Track state remains keyed by the source, including synthetic note-offs.
       channel = this.channelConfig?.channels[source] ?? channel;
@@ -3347,6 +3431,7 @@ export class PlaybackEngine {
         case "note_on":
           midiNoteOn(out, channel, event.note, event.velocity, timestamp);
           if (
+            !this.wire &&
             timestamp !== undefined &&
             slot !== undefined &&
             event.velocity > 0
@@ -3438,6 +3523,7 @@ export class PlaybackEngine {
 
   /** Silence all active notes across internal synth and all mapped hardware ports */
   private silenceAll(): void {
+    this.closeWire();
     this.devices.reset();
     this.pendingAttacks = [];
     this.localNotes = [];
@@ -3465,7 +3551,14 @@ export class PlaybackEngine {
     }
   }
 
+  private closeWire(): void {
+    this.wire?.cancel();
+    this.wire = undefined;
+    this.drainEnd = undefined;
+  }
+
   private stopScheduler(): void {
+    this.closeWire();
     this.liveUntil = 0;
     this.tapAnchor = undefined;
     this.cancelCountIn();

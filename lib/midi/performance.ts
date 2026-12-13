@@ -77,6 +77,12 @@ export class MidiPerformance {
     this.transfers.clear();
   }
 
+  get waiting() {
+    for (const transfer of this.transfers.values())
+      if (transfer.waiting) return true;
+    return false;
+  }
+
   cancelMuted(audible: (slot: number) => boolean) {
     for (const transfer of this.transfers.values())
       transfer.cancelMuted(audible);
@@ -117,7 +123,11 @@ export class MidiPerformance {
     let transfer = this.transfers.get(out.id);
     if (!transfer) {
       transfer = new BulkTransfer({
-        send: (data, stamp) => out.send(data, stamp),
+        send: (data, stamp, source) =>
+          out.sendDump
+            ? out.sendDump(data, stamp, source)
+            : out.send(data, stamp),
+        afterSend: out.afterSend,
         error: this.warn,
       });
       this.transfers.set(out.id, transfer);

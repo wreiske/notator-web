@@ -174,7 +174,7 @@ if (require.main === module)
     process.exitCode = 1;
   });
 module.exports = { playback, openSonDocument, sequence };
-async function playback(doc, song, start, end, trace, configure) {
+async function playback(doc, song, start, end, trace, configure, pacedLike) {
   let time = 0,
     late = 0,
     step = 0;
@@ -239,6 +239,7 @@ async function playback(doc, song, start, end, trace, configure) {
           trace?.push({ time: ts ?? time, bytes: [b] });
         },
       });
+    if (pacedLike) engine.setDinTiming(true);
     configure?.(engine);
     immediate.length = 0;
     await engine.start();
@@ -252,6 +253,39 @@ async function playback(doc, song, start, end, trace, configure) {
       engine.scheduleLoop();
     }
     if (trace) trace.sort((a, b) => a.time - b.time);
+    if (pacedLike) {
+      // A serial dispatch timestamp is no longer a musical tick. Compare
+      // one-to-one in physical send order against the verified direct run.
+      // Open recordings end at a finite observation cut.
+      const closed = engine.getState() === "stopped";
+      assert.equal(closed, pacedLike.closed, "Cable drain at Stop");
+      assert.equal(late, 0, "Late cable packet");
+      assert.deepEqual(transport, pacedLike.transport);
+      assert.deepEqual(spp, pacedLike.spp);
+      if (!closed) {
+        actual.splice(pacedLike.messages.length);
+        clocks.splice(pacedLike.clocks.length);
+      }
+      assert.equal(
+        actual.length,
+        pacedLike.messages.length,
+        "Cable message count",
+      );
+      assert.equal(clocks.length, pacedLike.clocks.length, "Cable pulse count");
+      for (let i = 0; i < actual.length; i++)
+        assert.deepEqual(
+          actual[i].bytes,
+          pacedLike.messages[i].bytes,
+          "Cable message " + i,
+        );
+      let ready = 0;
+      for (const { time, bytes } of trace) {
+        if (bytes[0] !== 0xf8 && bytes[0] > 0xf0) continue;
+        assert.ok(time >= ready - 1e-6, "Overlapping cable packets");
+        ready = time + bytes.length * 0.32;
+      }
+      return { packets: actual.map((m) => m.time), pulses: clocks };
+    }
     const scale = song.fileTickScale || 1;
     for (const m of actual) {
       const pos = clock.tick(zero + m.time / 1000) * scale;
@@ -337,6 +371,11 @@ async function compare(jobs) {
     clockPulses: 0,
     zeroPositionBeforeStart: 0,
   };
+  const checkCable = !!process.env.NOTATOR_DIN;
+  const cableErrors = [],
+    cableClocks = [],
+    directErrors = [],
+    directClocks = [];
   const relative = [],
     absolute = [],
     setup = [],
@@ -434,10 +473,32 @@ async function compare(jobs) {
           messages.length,
           "Scheduled message count",
         );
-        const baseline =
-          clocks.length
-            ? clocks[0] - (start < 0 ? browser.clocks[0] : 0)
-            : messages[0]?.time - browser.messages[0]?.time;
+        if (checkCable) {
+          const paced = await playback(
+            doc,
+            song,
+            start,
+            end,
+            [],
+            null,
+            browser,
+          );
+          for (const [times, errors, periods] of [
+            [paced, cableErrors, cableClocks],
+            [{ packets, pulses }, directErrors, directClocks],
+          ]) {
+            const reference =
+              (clocks[0] ?? messages[0]?.time) -
+              (times.pulses[0] ?? times.packets[0]);
+            for (const [i, m] of messages.entries())
+              errors.push(Math.abs(m.time - reference - times.packets[i]));
+            for (const [i, t] of clocks.entries())
+              periods.push(Math.abs(t - reference - times.pulses[i]));
+          }
+        }
+        const baseline = clocks.length
+          ? clocks[0] - (start < 0 ? browser.clocks[0] : 0)
+          : messages[0]?.time - browser.messages[0]?.time;
         const hash = createHash("sha256");
         for (const [i, m] of messages.entries()) {
           const actual = browser.messages[i];
@@ -515,6 +576,14 @@ async function compare(jobs) {
         dinClockMs: summarize(serialClocks),
         dinAfterFirstBeatToLastPulseMs: summarize(serialAfterBeat),
         withoutClockMs: summarize(clockless),
+        ...(checkCable
+          ? {
+              directFromFirstPulseMs: summarize(directErrors),
+              cableFromFirstPulseMs: summarize(cableErrors),
+              directClockFromFirstPulseMs: summarize(directClocks),
+              cableClockFromFirstPulseMs: summarize(cableClocks),
+            }
+          : {}),
       },
       null,
       2,
