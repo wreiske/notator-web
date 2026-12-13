@@ -287,6 +287,10 @@ async function song(p, native = false) {
     if (native) printer(d, surface(p));
     if (p.weight != null)
       d.setGlobalScoreParams({ ...d.globalScoreParams(), nibbleA: p.weight });
+    if (p.slope) {
+      const [nibbleB, nibbleC, nibbleD] = p.slope;
+      d.setGlobalScoreParams({ ...d.globalScoreParams(), nibbleB, nibbleC, nibbleD });
+    }
     const bars = p.bars ?? 2;
     d.setPrintPageLayout({
       ...d.printPageLayout(),
@@ -305,7 +309,7 @@ async function song(p, native = false) {
       d.setTrackNotes(
         1,
         i,
-        Array.from({ length: bars * count }, (_, n) => {
+        p.events ?? Array.from({ length: bars * count }, (_, n) => {
           const start =
             Math.floor(n / count) * 768 +
             (n % count) * delta +
@@ -322,6 +326,13 @@ async function song(p, native = false) {
         d.addSymbol(1, i, 82, 0, p.fifths + 7, 0, null, 0, 0);
       if (p.at != null)
         d.addSymbol(1, i, 82, p.at, p.endKey + 7, 0, null, 0, 0);
+      if (p.attributes) {
+        const notes = d.trackScoreMetadata(1, i).notes;
+        for (const [index, attributes] of Object.entries(p.attributes)) {
+          const note = notes[index];
+          d.setNoteAttributes(1, i, note.eventIndex, { ...note.attrs, ...attributes });
+        }
+      }
       if (p.acc != null || p.courtesy) {
         const first = d.trackScoreMetadata(1, i).notes[0];
         d.setNoteAttributes(1, i, first.eventIndex, {

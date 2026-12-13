@@ -154,6 +154,7 @@ interface Column {
   right: number;
   accidental: number;
   attack: boolean;
+  extension: boolean;
   openTie: boolean;
   space: number;
   signs: number;
@@ -186,6 +187,7 @@ export function printBar(
         right: 0,
         accidental: 0,
         attack: false,
+        extension: false,
         openTie: false,
         space: 0,
         signs: 0,
@@ -247,6 +249,9 @@ export function printBar(
         if (tick < 0 || tick >= length) continue;
         const c = column(tick);
         if (item.kind === "chord") {
+          if (item.hasSeconds) {
+            c.right = Math.max(c.right, 2 * (parts?.[i] ?? metrics).unit);
+          }
           for (const note of item.notes) {
             if (note.accidental == null) continue;
             const count = 1 + (note.accidentalDistance ?? 0);
@@ -270,7 +275,7 @@ export function printBar(
           let next = tick;
           for (let i = 0; i < item.dots; i++) {
             next += span;
-            if (next < length) column(next);
+            if (next < length) column(next).extension = true;
             span /= 2;
           }
         }
@@ -296,10 +301,14 @@ export function printBar(
     } else {
       const next = columns.get(ticks[i + 1]);
       const before = Math.max(
-        unit + (next?.signs ?? 0) + (next?.accidental ?? 0),
+        (next?.extension && !next.attack ? 0 : unit) +
+          (next?.signs ?? 0) + (next?.accidental ?? 0),
         next?.left ?? 0,
       );
-      const after = Math.max(advance, c.right);
+      // The extra column in a dotted note has no head. A short
+      // continuation can use its natural spacing without reserving
+      // another full head, unless another part attacks here.
+      const after = Math.max(c.extension && !c.attack ? 0 : advance, c.right);
       x +=
         // Minimum spacing follows the largest staff, but the advance
         // uses the last staff size even if its note is held or absent.

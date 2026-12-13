@@ -14,6 +14,7 @@
  *   Crescendo/Decrescendo/Endings, Trills, Accents, Repeats, Clefs, Keys)
  */
 
+import { beamDirection, beamLine, type BeamSlope } from "./beams";
 import { STAFF_VOCAL } from "./staff-layout";
 import { displayRoot, spellPitch } from "./pitch";
 import { scoreMarks, spacingFor, type ScoreMark } from "./symbols";
@@ -143,6 +144,8 @@ export interface EngravedChord {
   group?: TupletSpan;
   voiceIndex?: number;
   hideStem?: boolean;
+  stemOverride?: StemDirection;
+  hasSeconds?: boolean;
   beamMode?: "auto" | "beamOn" | "breakBeam";
   notes: EngravedNotehead[];
   /** Computed x coordinate within the measure (0..measureWidth) */
@@ -188,6 +191,7 @@ export interface EngravedBeamGroup {
   stemDir: 1 | -1;
   /** Max beam count (1=8th, 2=16th, 3=32nd) */
   beamCount: number;
+  slope: BeamSlope;
   /** Beam line endpoints in staffPos units (0 = bottom line, 8 = top line) */
   startStaffPos: number;
   endStaffPos: number;
@@ -1002,7 +1006,14 @@ export function engraveTrack(
             const rawEnd = Math.max(...chordSlices.map((s) => s.endInBar));
             const end = staffStyle?.noOverlap === false && !staffStyle.interpretation
               ? rawEnd : Math.min(rawEnd, nextOnset);
-            const firstAttrs = chordSlices.find((s) => s.attrs)?.attrs;
+            // The last explicit mark in a stack controls its stem. Auto
+            // heads in a chord leave earlier explicit choices intact.
+            let stemOverride: StemDirection = "auto";
+            let beamMode: EngravedChord["beamMode"] = "auto";
+            for (const { attrs } of chordSlices) {
+              if (attrs?.stemDir && attrs.stemDir !== "auto") stemOverride = attrs.stemDir;
+              if (attrs?.beamMode && attrs.beamMode !== "auto") beamMode = attrs.beamMode;
+            }
             const atoms = rhythmAtoms(sp.startTick + onset, sp.startTick + end, groups, false, sp);
 
             let atomTick = onset;
@@ -1117,21 +1128,15 @@ export function engraveTrack(
                 }
               }
 
-              for (let hi = 1; hi < deduped.length; hi++) {
-                if (
-                  deduped[hi].staffPos - deduped[hi - 1].staffPos <= 1 &&
-                  deduped[hi - 1].chordOffset === 0
-                ) {
-                  deduped[hi].chordOffset = 1;
-                }
-              }
+              const hasSeconds = deduped.some((n, hi) =>
+                hi > 0 && n.staffPos - deduped[hi - 1].staffPos <= 1);
 
               const avgPos =
                 deduped.reduce((s, h) => s + h.staffPos, 0) /
                 Math.max(1, deduped.length);
               const preferredDir: StemDirection =
-                firstAttrs && firstAttrs.stemDir !== "auto"
-                  ? firstAttrs.stemDir
+                stemOverride !== "auto"
+                  ? stemOverride
                   : voiceCfg.stemDir !== "auto"
                     ? voiceCfg.stemDir
                     : multiVoiceInBar
@@ -1164,7 +1169,9 @@ export function engraveTrack(
                 tupletDir: atom.group?.dir,
                 voiceIndex: voiceCfg.idx,
                 hideStem,
-                beamMode: firstAttrs?.beamMode,
+                beamMode,
+                stemOverride,
+                hasSeconds,
                 notes: deduped,
                 x: contentStartX + (atomTick / sp.lengthTicks) * contentW,
                 stemDir,
@@ -1204,6 +1211,22 @@ export function engraveTrack(
             !!((staffStyle?.raw25??0) & STAFF_VOCAL),
           );
           beams.push(...voiceBeams);
+          // The outer head on the stem side determines where a run
+          // of seconds starts. Alternate sides *after* grouping, when
+          // the final stem direction is known.
+          for (let i = voiceStartItemIdx; i < items.length; i++) {
+            const stack = items[i];
+            if (stack.kind !== "chord" || !stack.hasSeconds) continue;
+            const { notes, stemDir } = stack;
+            let previous: EngravedNotehead | undefined;
+            let displaced = false;
+            for (let j = 0; j < notes.length; j++) {
+              const head = notes[stemDir > 0 ? j : notes.length - 1 - j];
+              displaced = !!previous && !displaced && Math.abs(previous.staffPos - head.staffPos) <= 1;
+              head.chordOffset = displaced === (stemDir > 0) ? 1 : 0;
+              previous = head;
+            }
+          }
 
           // A bracket covers the whole group, including any initial or
           // intervening rest. Put the number on the beam only if shared.
@@ -1250,6 +1273,7 @@ export function engraveTrack(
     const tickX = new Map<number, number>();
     let prevX = -Infinity;
     let prevDots = 0;
+    let prevSecond = 0;
     let rightMostX = contentStartX + contentW;
     for (const t of uniqueTicks) {
       const atTick = allMeasureItems.filter((it) => it.tickInMeasure === t);
@@ -1259,7 +1283,7 @@ export function engraveTrack(
           it.kind === "chord" && it.notes.some((n) => n.accidental !== null),
       );
       const space = signWidths.get(t) ?? 0;
-      const minGap = (hasAcc ? 34 : 24) + prevDots * 6 + space;
+      const minGap = (hasAcc ? 34 : 24) + prevDots * 6 + prevSecond + space;
       if (space > 0) x = Math.max(x, contentStartX + space + 8);
       if (prevX > -Infinity && x - prevX < minGap) {
         x = prevX + minGap;
@@ -1267,7 +1291,8 @@ export function engraveTrack(
       tickX.set(t, x);
       prevX = x;
       prevDots = atTick.reduce((n,it)=>Math.max(n,it.dots ?? Number(it.dotted)),0);
-      rightMostX = Math.max(rightMostX, x + 18 + Math.max(0,prevDots-1)*6);
+      prevSecond = atTick.some(it => it.kind === "chord" && it.hasSeconds) ? 9 : 0;
+      rightMostX = Math.max(rightMostX, x + 18 + prevSecond + Math.max(0,prevDots-1)*6);
     }
     if (rightMostX + 12 > maxMeasureWidth) {
       maxMeasureWidth = Math.ceil(rightMostX + 12);
@@ -1404,10 +1429,24 @@ function computeBeamGroups(
     }
     const id = idOffset + groups.length;
     const chords = current.map((idx) => items[idx] as EngravedChord);
-    const allPos = chords.flatMap((c) => c.notes.map((n) => n.staffPos));
-    const avg = allPos.reduce((a, b) => a + b, 0) / Math.max(1, allPos.length);
-    const stemDir: 1 | -1 =
-      forcedStemDir ?? (staff === "drums" ? 1 : avg < 4 ? 1 : -1);
+    let override: StemDirection = "auto";
+    for (const chord of chords) {
+      if (chord.stemOverride && chord.stemOverride !== "auto") override = chord.stemOverride;
+    }
+    // The first stem starts with the direction saved by the group
+    // scan. An interior Hide or Show affects subsequent stems until
+    // the next explicit choice, without changing the beam's direction.
+    let hidden = override === "hide" || (override === "auto" && !!chords[0].hideStem);
+    for (const [index, c] of chords.entries()) {
+      if (index && c.stemOverride && c.stemOverride !== "auto") hidden = c.stemOverride === "hide";
+      c.hideStem = hidden;
+    }
+    if (chords.every(c => c.hideStem)) {
+      current = [];
+      return;
+    }
+    const stemDir = override === "up" ? 1 : override === "down" ? -1 :
+      forcedStemDir ?? (staff === "drums" ? 1 : beamDirection(chords));
 
     let maxBeam = 1;
     for (const c of chords) {
@@ -1416,55 +1455,20 @@ function computeBeamGroups(
       maxBeam = Math.max(maxBeam, beamLevelForDuration(c.durationType));
     }
 
-    const first = chords[0];
-    const last = chords[chords.length - 1];
-    const firstAnchor =
-      stemDir === 1
-        ? first.notes[first.notes.length - 1].staffPos + 6.5
-        : first.notes[0].staffPos - 6.5;
-    const lastAnchor =
-      stemDir === 1
-        ? last.notes[last.notes.length - 1].staffPos + 6.5
-        : last.notes[0].staffPos - 6.5;
-
-    const rawSlope = lastAnchor - firstAnchor;
-    const maxSlope = (graphics?.nibbleD ?? 5) * 0.5;
-    const minSlope = Math.min(maxSlope,(graphics?.nibbleC ?? 1) * 0.5);
-    const factor = (graphics?.nibbleB || 3) * 0.55 / 3;
-    const clampedSlope = Math.sign(rawSlope) *
-      Math.max(minSlope,Math.min(maxSlope,Math.abs(rawSlope) * factor));
-    const mid = (firstAnchor + lastAnchor) / 2;
-    let startPos = mid - clampedSlope / 2;
-    let endPos = mid + clampedSlope / 2;
-
-    const dx = Math.max(1, last.x - first.x);
-    for (const c of chords) {
-      const t = (c.x - first.x) / dx;
-      const beamHere = startPos + (endPos - startPos) * t;
-      if (stemDir === 1) {
-        const needed = c.notes[c.notes.length - 1].staffPos + 5.2 + Math.max(0, maxBeam-2)*1.25;
-        if (beamHere < needed) {
-          const lift = needed - beamHere;
-          startPos += lift;
-          endPos += lift;
-        }
-      } else {
-        const needed = c.notes[0].staffPos - 5.2 - Math.max(0, maxBeam-2)*1.25;
-        if (beamHere > needed) {
-          const drop = beamHere - needed;
-          startPos -= drop;
-          endPos -= drop;
-        }
-      }
-    }
-
+    const slope = {
+      factor: graphics?.nibbleB || 3,
+      minimum: graphics?.nibbleC ?? 1,
+      maximum: graphics?.nibbleD ?? 5,
+    };
+    const line = beamLine(chords, stemDir, maxBeam, slope);
     groups.push({
       id,
       itemIndices: [...current],
       stemDir,
       beamCount: maxBeam,
-      startStaffPos: startPos,
-      endStaffPos: endPos,
+      slope,
+      startStaffPos: 8 - line.top / 6,
+      endStaffPos: 8 - line.end / 6,
     });
     current = [];
   };
@@ -1473,18 +1477,15 @@ function computeBeamGroups(
     const it = items[i];
     if (
       it.kind === "chord" &&
-      !it.hideStem &&
       beamLevelForDuration(it.durationType) > 0
     ) {
-      if (it.beamMode === "breakBeam") {
-        flush();
-      }
+      // Beam On and Break Beam describe the link to the *next*
+      // chord, including a possible link across a beat boundary.
       const beat = Math.floor(it.tickInMeasure / beamSpanTicks);
-      if (
-        current.length > 0 &&
-        (vocal || beat !== currentBeat || items[current[0]].group !== it.group) &&
-        it.beamMode !== "beamOn"
-      ) {
+      const previous = current.length ? items[current[current.length - 1]] as EngravedChord : undefined;
+      if (previous && (previous.beamMode === "breakBeam" ||
+          (previous.beamMode !== "beamOn" &&
+           (vocal || beat !== currentBeat || previous.group !== it.group)))) {
         flush();
       }
       current.push(i);
@@ -1637,6 +1638,7 @@ export function alignEngravedTracks(
     const tickX = new Map<number, number>();
     let prevX = -Infinity;
     let prevDots = 0;
+    let prevSecond = 0;
     let rightMostX = maxStartX + minContentW;
 
     for (const t of uniqueTicks) {
@@ -1647,7 +1649,7 @@ export function alignEngravedTracks(
           it.kind === "chord" && it.notes.some((n) => n.accidental !== null),
       );
       const space = signWidths.get(t) ?? 0;
-      const minGap = (hasAcc ? 34 : 24) + prevDots * 6 + space;
+      const minGap = (hasAcc ? 34 : 24) + prevDots * 6 + prevSecond + space;
       if (space > 0) x = Math.max(x, maxStartX + space + 8);
       if (prevX > -Infinity && x - prevX < minGap) {
         x = prevX + minGap;
@@ -1655,7 +1657,8 @@ export function alignEngravedTracks(
       tickX.set(t, x);
       prevX = x;
       prevDots = atTick.reduce((n,it)=>Math.max(n,it.dots ?? Number(it.dotted)),0);
-      rightMostX = Math.max(rightMostX, x + 18 + Math.max(0,prevDots-1)*6);
+      prevSecond = atTick.some(it => it.kind === "chord" && it.hasSeconds) ? 9 : 0;
+      rightMostX = Math.max(rightMostX, x + 18 + prevSecond + Math.max(0,prevDots-1)*6);
     }
 
     // Hyper Edit's Lock Score replaces optical spacing with a clock

@@ -127,6 +127,12 @@ Stem height starts at seven half-spaces. For notes farther from the middle line,
 
 On the largest staff, downward groups of two or more flags have one less dot at the tip. Ledger rules use the same thickness as staff lines. See the [full-page comparison](../../tools/oracle/321.md#unbeamed-stems-and-full-page-comparisons) for the test inputs and the narrow-page exception.
 
+### Beam groups and adjacent pitches
+
+The beam attribute on a note controls its link to the following chord. An explicit join can cross a beat. The last explicit stem choice sets the initial state of the group, and an interior change can hide or restore subsequent stems. Automatic direction uses the outermost pitches. A tie about the middle line gives downward stems. The head on the side of the beam controls clearance. Successive heads a step apart alternate sides of the stem, starting from the bottom for upward stems and the top for downward stems.
+
+In the 3.21 grouping routine at `F:21aaa..21e70`, the minimum slope is a cutoff on the interval per gap. For a sloping beam, multiply the interval by the factor, limit the result to the maximum times the gap count, then convert quarter steps to printer dots with signed truncation. Test each intermediate head against the line before raising or lowering the group. Additional levels of a sloping beam use an extra printer margin between their strokes. The strokes themselves use the final justified columns at `F:24de8..24f32`. See the [print cases](../../tools/oracle/321.md#beams-seconds-and-dots).
+
 ## Slurs and lines
 
 Both the editor and the printer use the left edge of a head as the horizontal anchor. Horizontal offsets are quarter head widths. The initial offset rounds down and the end offset divides toward zero. Vertical offsets run down from the top staff line in half spaces. A zero offset puts the point on the line. The last byte of a slur encodes a rise from that point, positive upwards, also in half spaces. Curvature sets the height through which to bend the curve. Its neutral value is 64 for a level slur.

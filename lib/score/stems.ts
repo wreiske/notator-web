@@ -44,3 +44,42 @@ export function ledgerWidth(step: number) {
       return 5;
   }
 }
+
+/** Dot centers, radii and repeat distance measured from the center
+ * of a notehead in each 3.21 staff size. Coordinates are printer dots. */
+export function augmentationDot(step: number) {
+  switch (step) {
+    case 20:
+      return { x: 25, y: 0.5, radius: 2.5, pitch: 12 };
+    case 12:
+      return { x: 17, y: 1, radius: 2, pitch: 8 };
+    case 6:
+      return { x: 8, y: 0, radius: 1.1, pitch: 4 };
+    case 4:
+      return { x: 6.5, y: 0.5, radius: 0.55, pitch: 3 };
+    default:
+      return { x: 4.5, y: 0.5, radius: 0.55, pitch: 1 };
+  }
+}
+
+/** Ledger lines start in the normal head column. Extend through the
+ * second column only if an offset head still needs this ledger. */
+export function ledgerColumns(
+  chord: Pick<
+    import("./engraver").EngravedChord,
+    "stemDir" | "hasSeconds" | "notes"
+  >,
+  position: number,
+) {
+  const home = chord.hasSeconds && chord.stemDir === -1 ? 1 : 0;
+  if (
+    chord.hasSeconds &&
+    chord.notes.some(
+      (head) =>
+        head.chordOffset !== home &&
+        (position < 4 ? head.staffPos <= position : head.staffPos >= position),
+    )
+  )
+    return [0, 1] as const;
+  return [home, home] as const;
+}

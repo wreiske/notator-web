@@ -42,7 +42,8 @@ import { CLEFS, cancelledFifths, changeWidth, staffAt, type StaffChange } from "
 import { StaffGrip, type ChangeStaff } from "./StaffControls";
 import { ScoreLineControls, type EditFormat } from "./ScoreLineControls";
 import { STAFF_EMPTY, staffDrawing, staffLayout } from "@/lib/score/staff-layout";
-import { ledgerWidth, unbeamedStem } from "@/lib/score/stems";
+import { beamLine } from "@/lib/score/beams";
+import { augmentationDot, ledgerColumns, ledgerWidth, unbeamedStem } from "@/lib/score/stems";
 import { PRINT_METRICS, printedAccidental, printedKeyStrokes, printSignWidth, type PrintSurface } from "@/lib/score/print-spacing";
 import { LABEL_WIDTH, paginateScore, printedBarNumber, type ScoreSystem, type PaperSize } from "@/lib/score/pages";
 import { snapDisplay, snapTuplet } from "@/lib/score/rhythm";
@@ -834,6 +835,7 @@ export function ScoreView({
           const stemOffset = metrics ? layout.spec.unit / (2 * metrics.scale * factor) : 4.6;
           const printStep = metrics ? layout.spec.step : 0;
           const dot = printStep ? LINE_GAP / printStep : 0;
+          const augmentation = printStep ? augmentationDot(printStep) : null;
           const halfLedger = printStep ? ledgerWidth(printStep) * dot / 2 : 8.5;
           const stemShift = (dir: 1 | -1) => printStep === 20 ? (dir === -1 ? dot : 0) : dot / 2;
           const captions=system || factor!==1 ? layoutCaptions(score,options.typography,tier):layout.captions;
@@ -1026,75 +1028,67 @@ export function ScoreView({
                             );
                             const first = chords[0];
                             const last = chords[chords.length - 1];
-                            const stemXOffset = beam.stemDir * stemOffset + stemShift(beam.stemDir);
-                            const x1 = mx + first.x + stemXOffset;
-                            const x2 = mx + last.x + stemXOffset;
-                            const y1 =
-                              sBottomY - beam.startStaffPos * STEP_PX;
-                            const y2 = sBottomY - beam.endStaffPos * STEP_PX;
-                            const dx = Math.max(1, x2 - x1);
+                            const stemAt = (chord: EngravedChord) =>
+                              mx + chord.x + (chord.hasSeconds ? 1 : beam.stemDir) * stemOffset + stemShift(beam.stemDir);
+                            // A down stem can be one column to the right.
+                            // Keep the original line through the unshifted
+                            // anchors, then project each stroke onto it.
+                            const axis = mx + beam.stemDir * stemOffset + stemShift(beam.stemDir);
+                            const x1 = axis + first.x;
+                            const x2 = axis + last.x;
+                            const visible = chords.filter(c => !c.hideStem);
+                            const line = beamLine(chords, beam.stemDir, beam.beamCount, beam.slope,
+                              printStep || 12, metrics?.margin);
+                            const pixel = dot || LINE_GAP / 12;
+                            const y1 = sTopY + line.top * pixel;
+                            const y2 = sTopY + line.end * pixel;
+                            const dx = Math.max(pixel, x2 - x1);
+                            const yAt = (x:number) => y1 + (y2 - y1) * (x - x1) / dx;
+                            const weight = line.weight * pixel;
+                            const edge = (hairline || 1.2) / 2;
+                            const stroke = (left:number, right:number, level:number, index:number) => {
+                              const offset = (level - 1) * line.spacing * pixel;
+                              const endpoint = (x: number) => {
+                                if (!printStep) return yAt(x) + offset;
+                                const distance = Math.round((x - x1) / dot);
+                                const width = Math.max(1, Math.round(dx / dot));
+                                return y1 + Math.trunc((line.end - line.top) * distance / width) * dot + offset;
+                              };
+                              const a = endpoint(left);
+                              const b = endpoint(right);
+                              return <polygon key={`${level}-${index}`}
+                                points={`${left-edge},${a} ${right+edge},${b} ${right+edge},${b+weight} ${left-edge},${a+weight}`}
+                                fill={pal.ink} />;
+                            };
 
                             return (
                               <g key={beam.id}>
-                                {/* Primary 8th beam */}
-                                <polygon
-                                  points={`${x1},${y1} ${x2},${y2} ${x2},${y2 + 4 * beam.stemDir} ${x1},${y1 + 4 * beam.stemDir}`}
-                                  fill={pal.ink}
-                                />
-                                {/* Draw each beam level once, with a short hook for an isolated flag. */}
-                                {Array.from({ length: beam.beamCount - 1 }, (_, k) =>
-                                  chords.map((c, ci) => {
-                                    const level = k + 2;
-                                    const lvl = beamLevelForDuration(
-                                      c.durationType,
-                                    );
-                                    if (lvl < level) return null;
-                                    const cx = mx + c.x + stemXOffset;
-                                    const nextC = chords[ci + 1];
-                                    const prevC = chords[ci - 1];
-                                    const nextHas =
-                                      nextC &&
-                                      beamLevelForDuration(
-                                        nextC.durationType,
-                                      ) >= level;
-                                    const prevHas =
-                                      prevC &&
-                                      beamLevelForDuration(
-                                        prevC.durationType,
-                                      ) >= level;
-                                    let sx1 = cx;
-                                    let sx2 = cx;
-                                    if (nextHas) {
-                                      sx2 = mx + nextC.x + stemXOffset;
-                                    } else if (!prevHas) {
-                                      sx2 = ci === 0 ? cx + 9 : cx;
-                                      sx1 = ci === 0 ? cx : cx - 9;
-                                    } else {
-                                      return null;
+                                {visible.length > 1 && stroke(stemAt(visible[0]), stemAt(visible[visible.length-1]), 1, 0)}
+                                {/* Join consecutive strokes. Leave one short hook at an isolated flag. */}
+                                {Array.from({ length: beam.beamCount - 1 }, (_, k) => {
+                                  const level = k + 2;
+                                  const spans = [];
+                                  if (visible.length < 2) return null;
+                                  for (let i = 0; i < visible.length; i++) {
+                                    if (beamLevelForDuration(visible[i].durationType) < level) continue;
+                                    const start = i;
+                                    while (i + 1 < visible.length &&
+                                      beamLevelForDuration(visible[i + 1].durationType) >= level) i++;
+                                    let left = stemAt(visible[start]);
+                                    let right = stemAt(visible[i]);
+                                    if (start === i) {
+                                      const hook = 2 * stemOffset;
+                                      if (i === 0) right += hook;
+                                      else left -= hook;
                                     }
-                                    const t1 = (sx1 - x1) / dx;
-                                    const t2 = (sx2 - x1) / dx;
-                                    const by1 =
-                                      y1 +
-                                      (y2 - y1) * t1 +
-                                      (level - 1) * 6.2 * beam.stemDir;
-                                    const by2 =
-                                      y1 +
-                                      (y2 - y1) * t2 +
-                                      (level - 1) * 6.2 * beam.stemDir;
-                                    return (
-                                      <polygon
-                                        key={`sub-${k}-${ci}`}
-                                        points={`${sx1},${by1} ${sx2},${by2} ${sx2},${by2 + 3.2 * beam.stemDir} ${sx1},${by1 + 3.2 * beam.stemDir}`}
-                                        fill={pal.ink}
-                                      />
-                                    );
-                                  }))}
+                                    spans.push(stroke(left, right, level, i));
+                                  }
+                                  return spans;
+                                })}
                                 {/* Stems meeting the slanted beam */}
-                                {chords.map((c, ci) => {
-                                  const cx = mx + c.x + stemXOffset;
-                                  const t = (cx - x1) / dx;
-                                  const beamY = y1 + (y2 - y1) * t;
+                                {visible.map((c, ci) => {
+                                  const cx = stemAt(c);
+                                  const beamY = yAt(cx) + (beam.stemDir < 0 ? weight : 0);
                                   const anchorHead =
                                     beam.stemDir === 1
                                       ? c.notes[0]
@@ -1221,7 +1215,7 @@ export function ScoreView({
                             const highHead =
                               chord.notes[chord.notes.length - 1];
                             const stemX =
-                              cx + chord.stemDir * stemOffset + stemShift(chord.stemDir);
+                              cx + (chord.hasSeconds ? 1 : chord.stemDir) * stemOffset + stemShift(chord.stemDir);
                             const stemStartY =
                               sBottomY -
                               (chord.stemDir === 1
@@ -1266,17 +1260,15 @@ export function ScoreView({
                                 opacity={!system && chord.isLoopRepeat ? 0.78 : 1}
                               >
                                 {/* Ledger lines */}
-                                {ledgers.map((lp) => (
-                                  <line
-                                    key={lp}
-                                    x1={cx + dot / 2 - halfLedger}
-                                    y1={sBottomY - lp * STEP_PX + hairline / 2}
-                                    x2={cx + dot / 2 + halfLedger}
-                                    y2={sBottomY - lp * STEP_PX + hairline / 2}
-                                    stroke={pal.staffLine}
-                                    strokeWidth={hairline || 1.05}
-                                  />
-                                ))}
+                                {ledgers.map((lp) => {
+                                  const [from, to] = ledgerColumns(chord, lp);
+                                  const y = sBottomY - lp * STEP_PX + hairline / 2;
+                                  return <line key={lp}
+                                    x1={cx + from * 2 * stemOffset + dot / 2 - halfLedger} y1={y}
+                                    x2={cx + to * 2 * stemOffset + dot / 2 + halfLedger} y2={y}
+                                    stroke={pal.staffLine} strokeWidth={hairline || 1.05}
+                                  />;
+                                })}
 
                                 {/* Unbeamed stem & flag */}
                                 {hasStem && chord.beamGroupId < 0 && (
@@ -1325,8 +1317,7 @@ export function ScoreView({
                                   const hx =
                                     cx +
                                     (head.xOffsetPx ?? 0) +
-                                    head.chordOffset *
-                                      (chord.stemDir === 1 ? 8.5 : -8.5);
+                                    head.chordOffset * 2 * stemOffset;
                                   const hy = sBottomY - head.staffPos * STEP_PX;
                                   const columns = 1 + (head.accidentalDistance ?? 0);
                                   const mark = head.accidental && metrics
@@ -1367,13 +1358,10 @@ export function ScoreView({
                                       {/* Augmentation dot */}
                                       {Array.from({length:chord.dots ?? Number(chord.dotted)},(_,i) =>
                                         <circle key={i} data-augmentation-dot={i+1}
-                                          cx={hx + (metrics ? 12 : 8.5) + i * 6}
-                                          cy={
-                                            head.staffPos % 2 === 0
-                                              ? hy - 2.5
-                                              : hy
-                                          }
-                                          r="1.7"
+                                          cx={hx + (augmentation ? (augmentation.x + i * augmentation.pitch) * dot : 8.5 + i * 6)}
+                                          cy={hy + (augmentation?.y ?? 0) * dot -
+                                            (head.staffPos % 2 === 0 ? STEP_PX : 0)}
+                                          r={augmentation ? augmentation.radius * dot : 1.7}
                                           fill={headColor}
                                         />
                                       )}

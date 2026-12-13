@@ -592,6 +592,9 @@ export function ScoreLayoutDialog({
                         onChange={e=>setGlobalParams({...globalParams,[field]:Math.max(field==="nibbleB"?1:0,Math.min(15,Number(e.target.value)))})}
                         className="rounded border border-notator-border bg-notator-bg px-1.5 py-1 text-[10px] tabular-nums"/>
                     </label>)}
+                  <p className="col-span-full text-[10px] leading-relaxed text-notator-text-dim">
+                    Beams stay level below the minimum slope. Increase the factor for steeper beams or set the maximum to zero for flat beams.
+                  </p>
 
                 </div>
               )}
@@ -1138,7 +1141,7 @@ export function ScoreLayoutDialog({
                         </select>
                       </label>
                       <label className="flex flex-col gap-0.5 text-[9px] text-notator-text-dim">
-                        Beam Mode
+                        Beam after note
                         <select
                           value={noteAttrs.beamMode}
                           onChange={(e) =>
@@ -1150,8 +1153,8 @@ export function ScoreLayoutDialog({
                           className="rounded border border-notator-border bg-notator-bg px-1.5 py-0.5 text-[10px]"
                         >
                           <option value="auto">Auto</option>
-                          <option value="beamOn">Beam On</option>
-                          <option value="breakBeam">Break Beam</option>
+                          <option value="beamOn">Join next</option>
+                          <option value="breakBeam">Break here</option>
                         </select>
                       </label>
                       <label className="flex flex-col gap-0.5 text-[9px] text-notator-text-dim">
