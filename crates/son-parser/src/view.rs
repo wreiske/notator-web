@@ -766,10 +766,18 @@ pub fn build_song_data(img: &SonImage) -> SongData {
         tracks_32_mode,
         true_program,
         true_volume,
-        undo_slot: if img.block_index(SLOT_UNDO).is_some() {
-            img.param_u16(0x024)
-        } else {
-            0
+        // Undo is a swap. A first write to a vacant track has an empty
+        // Slot 2, and undoing that write leaves an empty destination.
+        undo_slot: {
+            let target = img.param_u16(0x024);
+            if target > SLOT_UNDO && (target as usize) < SLOT_COUNT
+                && (img.block_index(SLOT_UNDO).is_some()
+                    || (target >= SLOT_FIRST_TRACK + TRACKS_PER_PATTERN && img.track(target).is_some()))
+            {
+                target
+            } else {
+                0
+            }
         },
         warnings,
     };

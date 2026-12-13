@@ -96,7 +96,7 @@ pub struct SongData {
     pub true_program: bool,
     /// True when `.SON` header `0x32B` bit 6 (`TRUE Volume` CC7 locate chase) is ON.
     pub true_volume: bool,
-    /// Target track slot stored in header `0x024` when Undo Slot 2 exists, else 0.
+    /// Target for a swap with Undo Slot 2, including an empty previous track.
     pub undo_slot: u16,
     /// Things in this file the library does not handle yet.
     pub warnings: Vec<String>,

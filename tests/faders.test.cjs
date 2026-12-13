@@ -40,7 +40,9 @@ test("RMG • stopped controls keep the final movement in fader order and new ta
   const e = await newSonDocument();
   t.after(() => e.close());
   e.recordFaders(1, 1, stage(e, [move(84)]));
+  assert.equal(e.playerSong().undoSlot, 33);
   assert.equal(e.undoTrack(), 33);
+  assert.equal(e.playerSong().undoSlot, 33);
   assert.equal(block(Buffer.from(e.toBytes())).length, 0);
 });
 

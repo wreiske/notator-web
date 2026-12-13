@@ -219,7 +219,7 @@ export interface SongData {
   signatures: SignatureChange[];
   /** `.SON` header `0x324`: true = ARRANGE ON, false = Pattern mode (`ARRANGE --`) */
   arrangeMode?: boolean;
-  /** File slot currently saved in Notator's Undo slot (slot 2), 0 if none */
+  /** Target of the Slot 2 swap, including an empty prior track. Zero if none. */
   undoSlot?: number;
   /** `.SON` header `0x32B bit 0`: 32 Tracks per Pattern mode */
   tracks32Mode?: boolean;
