@@ -1,4 +1,5 @@
 import { logoPath } from "@/lib/site/brand";
+import artwork from "@/lib/site/artwork.json";
 import type { ReactNode } from "react";
 import Link from "next/link";
 import { ArrowRight, ChevronRight, Play } from "lucide-react";
@@ -11,7 +12,7 @@ export function Illustration({ art, intro = false }: { art: ObjectArt; intro?: b
     <picture className="nt-spot">
       <source
         type="image/avif"
-        srcSet={`${source}-240.avif 240w, ${source}-360.avif 360w, ${source}.avif 480w`}
+        srcSet={artwork[art]}
         sizes={intro ? "(max-width: 580px) 1px, clamp(178px, 19vw, 263px)" : "auto, 220px"}
       />
       {/* The artwork is already sized and encoded at build time. */}

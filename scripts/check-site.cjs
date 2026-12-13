@@ -2,6 +2,7 @@
 // No scripts run and no site, account, external resource or API is accessed.
 require("../tests/register.cjs");
 const { readFileSync, existsSync } = require("node:fs");
+const { createHash } = require("node:crypto");
 const assert = require("node:assert/strict");
 const { gzipSync } = require("node:zlib");
 const { JSDOM } = require("jsdom");
@@ -185,11 +186,16 @@ async function page(route) {
       const alternatives = source.getAttribute("srcset").split(",");
       const image = source.matches("img") ? source : source.closest("picture")?.querySelector("img");
       for (const variant of alternatives) {
-        const [file, descriptor] = variant.trim().split(/\s+/);
+        const [url, descriptor] = variant.trim().split(/\s+/);
+        const { pathname: file, searchParams } = new URL(url, origin);
         check(
-          file.startsWith("/studio/") && existsSync("out" + file),
-          "missing image variant " + file,
+          url.startsWith("/studio/") && file.startsWith("/studio/") && existsSync("out" + file),
+          "missing image variant " + url,
         );
+        if (file.endsWith(".avif")) {
+          const version = createHash("sha256").update(readFileSync("out" + file)).digest("hex").slice(0, 10);
+          check(searchParams.get("v") === version, "stale image URL, rerun site:art for " + file);
+        }
         if (descriptor?.endsWith("w")) {
           const { width, height } = await sharp("out" + file).metadata();
           check(

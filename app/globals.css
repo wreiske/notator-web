@@ -32,19 +32,19 @@
   --color-notator-text-inverse: #0c1322;
 
   /* Accent — the bright blue from buttons/active elements */
-  --color-notator-accent: #88afff;
+  --color-notator-accent: #94b9ff;
   --color-notator-accent-hover: #4c78df;
 
   /* Status colors */
   --color-notator-green: #60dfb2;
-  --color-notator-red: #ff818b;
+  --color-notator-red: #ff99a4;
   --color-notator-amber: #f8c873;
   --color-notator-cyan: #67d9f1;
 
   /* Transport button colors (from the original) */
   --color-notator-btn-start: #60dfb2;
-  --color-notator-btn-cont: #88afff;
-  --color-notator-btn-stop: #ff818b;
+  --color-notator-btn-cont: var(--color-notator-accent);
+  --color-notator-btn-stop: var(--color-notator-red);
   --color-notator-btn-record: #ff4444;
 
   --color-notator-violet: #bda7ff;
@@ -77,12 +77,12 @@
   --color-notator-text-muted: #384d6d;
   --color-notator-text-dim: #52647e;
   --color-notator-text-inverse: #fff;
-  --color-notator-accent: #2f56be;
+  --color-notator-accent: #274bb0;
   --color-notator-accent-hover: #2649ab;
-  --color-notator-green: #067455;
-  --color-notator-red: #bc3046;
-  --color-notator-amber: #965006;
-  --color-notator-cyan: #046983;
+  --color-notator-green: #005e40;
+  --color-notator-red: #9b1c36;
+  --color-notator-amber: #7b4101;
+  --color-notator-cyan: #005970;
   --color-notator-violet: #7340b5;
   --color-notator-btn-start: var(--color-notator-green);
   --color-notator-btn-cont: var(--color-notator-accent);

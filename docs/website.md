@@ -33,7 +33,7 @@ The sitemap, search file and text references come from versioned editorial sourc
 
 The homepage’s large illustration is the only high-priority picture. Keep the 1440 px WebP master. The art script generates AVIF versions at 640, 768, 960, 1120 and 1440 px. WebP fallbacks are available at 640, 960 and 1440 px. For the smaller illustrations, `scripts/assets/objects.webp` holds six cells, each 512 pixels square. The script exports each at 240, 360 and 480 px in AVIF with a 480 px WebP fallback. Keep picture sizes and the rendered widths in sync when changing the layout.
 
-The script also creates the icon and 1200 × 630 social cards with the fonts from the export. It renders the three score excerpts from `N_TUPLET.SON` using the app’s own score components.
+Commit the generated `lib/site/artwork.json` alongside the images. It includes a content hash on each AVIF URL so new encodings take effect even while the browser and CDN cache earlier files. The export check verifies those hashes. The script also creates the icon and 1200 × 630 social cards with the fonts from the export. It renders the three score excerpts from `N_TUPLET.SON` using the app’s own score components.
 
 The MP3s are checked-in excerpts of the public demo files. They use the scheduled MIDI performance and the built-in synth at 44.1 kHz in stereo. The three roughly 32-second previews start near 2.58 s (Alexa), 34.82 s (Saving02) and 2.06 s (SavingRC). The latter two use Auto Map. The preview waveform in `lib/site/peaks.json` uses 144 bins per recording.
 

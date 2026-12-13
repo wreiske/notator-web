@@ -2,6 +2,7 @@
 // Reuse the exported fonts so rendering needs no font service or local installation.
 require("../tests/register.cjs");
 const fs = require("node:fs");
+const { createHash } = require("node:crypto");
 const path = require("node:path");
 const sharp = require("sharp");
 const fontkit = require("fontkit");
@@ -15,6 +16,20 @@ const ink = "#20201e",
   signal = "#ff5923",
   paper = "#faf8f1";
 const arts = ["disk", "keys", "score", "midi", "cloud", "listen"];
+
+// /studio has a one-day cache lifetime. A changed encoding needs a new
+// cache key at both the edge and the browser, even after a successful deploy.
+async function avifSet(master, widths, route, effort) {
+  const variants = [];
+  for (const width of widths) {
+    const file = route(width);
+    const bytes = await master.clone().resize(width).avif({ quality: 49, effort }).toBuffer();
+    fs.writeFileSync("public" + file, bytes);
+    const version = createHash("sha256").update(bytes).digest("hex").slice(0, 10);
+    variants.push(`${file}?v=${version} ${width}w`);
+  }
+  return variants.join(", ");
+}
 
 async function fonts() {
   const dir = "out/_next/static/media";
@@ -153,12 +168,14 @@ async function render() {
     lettering(label, "PLAY     EDIT     SHARE", 817, 576, 21, 0.05);
   const artwork = {};
   fs.mkdirSync("public/studio/art", { recursive: true });
-  for (const width of [640, 768, 960, 1120, 1440]) {
-    await sharp("public/studio/atari-1440.webp")
-      .resize(width)
-      .avif({ quality: 49, effort: 8 })
-      .toFile(`public/studio/atari-${width}.avif`);
-  }
+  const sources = {
+    atari: await avifSet(
+      sharp("public/studio/atari-1440.webp"),
+      [640, 768, 960, 1120, 1440],
+      (width) => `/studio/atari-${width}.avif`,
+      8,
+    ),
+  };
   for (const [i, name] of arts.entries()) {
     const cell = sharp("scripts/assets/objects.webp").extract({
       left: (i % 3) * 512,
@@ -167,20 +184,18 @@ async function render() {
       height: 512,
     });
     artwork[name] = await cell.clone().resize(395).png().toBuffer();
-    for (const width of [240, 360, 480]) {
-      const suffix = width === 480 ? "" : "-" + width;
-      await cell
-        .clone()
-        .resize(width)
-        .avif({ quality: 49, effort: 7 })
-        .toFile(`public/studio/art/${name}${suffix}.avif`);
-    }
+    sources[name] = await avifSet(
+      cell, [240, 360, 480],
+      (width) => `/studio/art/${name}${width === 480 ? "" : "-" + width}.avif`,
+      7,
+    );
     await cell
       .clone()
       .resize(480)
       .webp({ quality: 84, effort: 5 })
       .toFile("public/studio/art/" + name + ".webp");
   }
+  fs.writeFileSync("lib/site/artwork.json", JSON.stringify(sources, null, 2) + "\n");
   const atari = await sharp("public/studio/atari-960.webp").resize(553).png().toBuffer();
   const hero =
     lettering(bold, "Your Atari ST", 62, 305, 92, -0.064) +

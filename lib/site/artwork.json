@@ -1,0 +1,9 @@
+{
+  "atari": "/studio/atari-640.avif?v=ecabb6b5f4 640w, /studio/atari-768.avif?v=be0e54d044 768w, /studio/atari-960.avif?v=ea0d30fc42 960w, /studio/atari-1120.avif?v=dec0b2140b 1120w, /studio/atari-1440.avif?v=c336c476b2 1440w",
+  "disk": "/studio/art/disk-240.avif?v=92b2a0f1a3 240w, /studio/art/disk-360.avif?v=168c8ce746 360w, /studio/art/disk.avif?v=af2e286740 480w",
+  "keys": "/studio/art/keys-240.avif?v=5182971dfc 240w, /studio/art/keys-360.avif?v=18a45eff00 360w, /studio/art/keys.avif?v=6bed696f53 480w",
+  "score": "/studio/art/score-240.avif?v=b126c4bcdb 240w, /studio/art/score-360.avif?v=3e7893bd96 360w, /studio/art/score.avif?v=cd9fa7980e 480w",
+  "midi": "/studio/art/midi-240.avif?v=109f12e3d1 240w, /studio/art/midi-360.avif?v=708db3addf 360w, /studio/art/midi.avif?v=bddef45e7f 480w",
+  "cloud": "/studio/art/cloud-240.avif?v=f7c7bd83f9 240w, /studio/art/cloud-360.avif?v=e95094c6da 360w, /studio/art/cloud.avif?v=fa55a924c9 480w",
+  "listen": "/studio/art/listen-240.avif?v=4e6a47608d 240w, /studio/art/listen-360.avif?v=62243060af 360w, /studio/art/listen.avif?v=18d47ced5a 480w"
+}

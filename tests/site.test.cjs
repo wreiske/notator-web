@@ -29,6 +29,34 @@ function unique(values) {
   }
 }
 
+test("small transport and dock labels retain contrast on tinted surfaces in both themes", () => {
+  // Relative luminance and contrast from WCAG 2.2, Understanding SC 1.4.3.
+  const css = readFileSync("app/globals.css", "utf8");
+  const luminance = (rgb) => {
+    const [r, g, b] = rgb.map((c) => c / 255).map((s) =>
+      s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4,
+    );
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  for (const selector of ["@theme static", ':root[data-theme="light"]']) {
+    const block = css.split(selector)[1].split("}")[0];
+    const colors = Object.fromEntries(
+      [...block.matchAll(/--color-notator-([\w-]+):\s*#([0-9a-f]{6});/gi)].map(([, name, hex]) => [
+        name,
+        hex.match(/../g).map((v) => parseInt(v, 16)),
+      ]),
+    );
+    for (const name of ["accent", "red", "green", "amber", "cyan"]) {
+      const fg = colors[name];
+      // Active states use the label color for up to 25% of the background.
+      const bg = colors.surface.map((v, i) => Math.round(0.75 * v + 0.25 * fg[i]));
+      const [a, b] = [luminance(fg), luminance(bg)].sort((x, y) => y - x);
+      const contrast = (a + 0.05) / (b + 0.05);
+      assert(contrast >= 4.5, `${selector} ${name} has only ${contrast.toFixed(2)}:1 contrast`);
+    }
+  }
+});
+
 test("public editorial routes, links, metadata art and section anchors stay in sync", () => {
   unique(paths);
   unique(guideCards.map((c) => c.path));

@@ -88,8 +88,13 @@
   text-align: left;
 }
 .song-drop > * { pointer-events: none; }
-.song-drop picture { grid-row: 1/3; justify-self: center; }
-.song-drop img { width: 100%; max-width: 134px; height: auto; }
+.song-drop picture {
+  grid-row: 1/3;
+  place-self: center;
+  width: min(100%, 134px);
+  aspect-ratio: 1;
+}
+.song-drop img { display: block; width: 100%; height: auto; }
 .player-start .song-drop:is(:hover,[data-dragging="true"]) {
   border-color: var(--color-notator-accent);
   background: var(--color-notator-surface-active);

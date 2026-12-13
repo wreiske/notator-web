@@ -38,6 +38,7 @@ export function MobileNav({
   const navigation = links.map(({ href, label, Icon, page }) => (
     <Link
       key={href}
+      prefetch={false}
       href={href}
       aria-current={activePage === page ? "page" : undefined}
       onClick={() => setOpen(false)}
@@ -61,6 +62,7 @@ export function MobileNav({
       <div className="mx-auto flex min-h-15 max-w-[71rem] items-center gap-1 sm:gap-3">
         <Link
           href="/"
+          prefetch={false}
           className="mr-auto flex items-center gap-2 text-[15px] font-semibold tracking-tight"
           aria-label="Notator Online home"
         >

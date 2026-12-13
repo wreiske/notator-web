@@ -1,6 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
+import artwork from "@/lib/site/artwork.json";
 
 interface FileDropZoneProps {
   onFileLoad: (buffer: ArrayBuffer, fileName: string) => void;
@@ -59,9 +60,9 @@ export function FileDropZone({ onFileLoad, onError }: FileDropZoneProps) {
         data-dragging={dragging}
       >
         <picture>
-          <source type="image/avif" srcSet="/studio/art/disk-240.avif" />
+          <source type="image/avif" srcSet={artwork.disk} sizes="min(25vw, 134px)" />
           {/* Local, pre-sized artwork shared with the getting started guide. */}
-          <img src="/studio/art/disk.webp" alt="" width={120} height={120} />
+          <img src="/studio/art/disk.webp" alt="" width={134} height={134} />
         </picture>
         <span className="drop-caption">
           <strong>{dragging ? "Drop to open" : "Open a .SON file"}</strong>
