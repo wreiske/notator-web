@@ -182,7 +182,20 @@ async function page(route) {
           check(d.getElementById(q.id)?.textContent.includes(q.answer), "FAQ answer missing");
       }
     }
+    for (const picture of all(".nt-intro-main picture.nt-spot")) {
+      const mobile = picture.firstElementChild;
+      check(
+        mobile?.matches('source[media="(max-width: 580px)"]') &&
+          /^data:image\/gif;base64,[a-z0-9+/=]+$/i.test(mobile.srcset),
+        "hidden intro should make no image request",
+      );
+      check(
+        picture.querySelector('img[loading="eager"][fetchpriority="high"]'),
+        "visible intro loading priority",
+      );
+    }
     for (const source of all("source[srcset],img[srcset]")) {
+      if (source.matches('.nt-intro-main picture.nt-spot > source:first-child')) continue;
       const alternatives = source.getAttribute("srcset").split(",");
       const image = source.matches("img") ? source : source.closest("picture")?.querySelector("img");
       for (const variant of alternatives) {

@@ -7,19 +7,28 @@ import { absolute, brand, origin, source } from "@/lib/site/meta";
 
 export type ObjectArt = "disk" | "keys" | "score" | "midi" | "cloud" | "listen";
 export function Illustration({ art, intro = false }: { art: ObjectArt; intro?: boolean }) {
-  const source = "/studio/art/" + art;
+  const fallback = "/studio/art/" + art + ".webp";
+  const sizes = intro ? "(max-width: 760px) 21.12vw, clamp(178px, 19vw, 263px)" : "auto, 220px";
   return (
     <picture className="nt-spot">
-      <source
-        type="image/avif"
-        srcSet={artwork[art]}
-        sizes={intro ? "(max-width: 580px) 1px, clamp(178px, 19vw, 263px)" : "auto, 220px"}
-      />
-      {/* The artwork is already sized and encoded at build time. */}
+      {/* Match the hidden intro in sections.css. The inline transparent pixel
+          skips the request even during preload and switches back on rotation. */}
+      {intro && (
+        <source
+          media="(max-width: 580px)"
+          srcSet="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"
+        />
+      )}
+      <source type="image/avif" srcSet={artwork[art]} sizes={sizes} />
+      {/* The lazy image itself needs sizes="auto" for its picture sources
+          to select candidates from the rendered width of each card. */}
       <img
         loading={intro ? "eager" : "lazy"}
+        fetchPriority={intro ? "high" : undefined}
         decoding="async"
-        src={source + ".webp"}
+        src={fallback}
+        srcSet={fallback + " 480w"}
+        sizes={sizes}
         width={480}
         height={480}
         alt=""
