@@ -147,6 +147,7 @@ export function staffDrawing(
         x: m.x / factor,
         width: m.width / factor,
         contentStartX: m.contentStartX / factor,
+        meterStartX: m.meterStartX === undefined ? undefined : m.meterStartX / factor,
         staves,
         tickAnchors: m.tickAnchors.map((a) => ({ ...a, x: a.x / factor })),
         symbols: m.symbols.map((s) => ({

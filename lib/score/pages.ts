@@ -124,6 +124,7 @@ function withSignature(
 interface PlacedBar {
   width: number;
   contentStartX: number;
+  meterStartX?: number;
   tickAnchors: TickAnchor[];
 }
 
@@ -301,9 +302,12 @@ function printerLine(
       tick,
       x: ((j > last ? right : at(j) + half) - left) / scale,
     }));
+    // Hold the opening signs fixed across every staff. Later
+    // signatures have a half-column after the preceding rule.
+    const meterStartX = (i === 0 ? rigid : Math.floor(half) + Math.max(0, bar.prefix - unit * 3)) / scale;
     const width = (right - left) / scale;
     left = right;
-    return { contentStartX: tickAnchors[0].x, width, tickAnchors };
+    return { meterStartX, contentStartX: tickAnchors[0].x, width, tickAnchors };
   });
 }
 

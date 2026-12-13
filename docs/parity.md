@@ -93,6 +93,8 @@ The [unbeamed stem tests](../tools/oracle/321.md#unbeamed-stems-and-full-page-co
 
 The [beam comparison](../tools/oracle/321.md#beams-seconds-and-dots) covers 554 printed pages with different resolutions, staff sizes, slope settings, dotted rhythms, stacked chords and manual overrides. The player follows the next-note link stored by the original and moves the displaced heads and their ledger lines together. The comparison includes full sheets and has separate checks for individual beam calculations.
 
+The [clef and meter comparison](../tools/oracle/321.md#clefs-and-time-signatures) uses 408 additional pages. The score draws all eight clefs, numeric signatures, common time and cut time with scalable outlines. Parts of different sizes share one opening meter column. The check measures the shapes independently of the staff lines. It also reports differences on the rest of each page.
+
 The [slur and line comparison](re/score-image.md#slurs-and-lines) covers 183 marked sheets at three printer resolutions. Isolated marks on 125 sheets matched dot for dot. One short continuation caused wraparound on the original system. The web version keeps it within the width of the phrase.
 
 The [partbox comparison](../tools/oracle/321.md#independent-music-signs) uses 130 sheets for dynamics, accents, directions and ornaments. All 463 visible signs were within two printer dots of their measured bounds. The symbol picker shows the same vector signs as the score. It also keeps named controls for keyboard entry.

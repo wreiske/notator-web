@@ -15,12 +15,13 @@ async function render(p) {
   try {
     const img = surface(p);
     const { parts, meta } = sheets(d, { full: !p.width }, img);
-    const totalTicks = (p.bars ?? 2) * 768;
+    const songData = d.songData();
+    const totalTicks = p.ticks ?? (p.bars ?? 2) * 768;
     const markup = renderToStaticMarkup(
       createElement(ScoreView, {
         tracks: parts,
         trackMetaBySlot: meta,
-        signatures: d.songData().signatures,
+        signatures: songData.signatures,
         options: {
           staffMode: "auto",
           graphics: d.globalScoreParams(),
@@ -33,7 +34,7 @@ async function render(p) {
         },
         printLayout: d.printPageLayout(),
         totalTicks,
-        ticksPerMeasure: 768,
+        ticksPerMeasure: songData.ticksPerMeasure,
         currentTick: 0,
         isPlaying: false,
         theme: "atari",

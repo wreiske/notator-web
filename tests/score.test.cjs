@@ -558,7 +558,7 @@ test("static printable SVG emits each measure once, escapes titles, and excludes
   assert.equal([...xml.matchAll(/data-clef=/g)].length, 40);
   assert.match(xml, /&lt;\/title&gt;&lt;img src=x&gt; &amp; #1/);
   assert.doesNotMatch(xml, /<img|data-sounding|↻ LOOP|NaN|Infinity/);
-  assert.match(xml, />C<\/text>/);
+  assert.match(xml, /data-meter="4\/4" aria-label="Common time" role="img"/);
   const scopes = renderToStaticMarkup(
     React.createElement(ScoreView, {
       ...props,
@@ -570,7 +570,7 @@ test("static printable SVG emits each measure once, escapes titles, and excludes
       },
     }),
   );
-  assert.doesNotMatch(scopes, /data-clef=|>C<\/text>|>CH 1</);
+  assert.doesNotMatch(scopes, /data-clef=|data-meter=|>CH 1</);
 });
 
 const { voiceProbe } = require("../tools/oracle/voice-probes.cjs");

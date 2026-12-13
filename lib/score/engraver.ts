@@ -240,6 +240,8 @@ export interface EngravedMeasure {
   covered?: boolean;
   /** X offset inside measure where beat 1 (`tickInMeasure === 0`) begins */
   contentStartX: number;
+  /** Left edge of the shared meter column on a printed system. */
+  meterStartX?: number;
   /** Monotonic piecewise-linear anchors mapping `tickInMeasure -> x` through actual optical note positions */
   tickAnchors: TickAnchor[];
   width: number;

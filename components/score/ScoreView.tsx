@@ -44,7 +44,9 @@ import { ScoreLineControls, type EditFormat } from "./ScoreLineControls";
 import { STAFF_EMPTY, staffDrawing, staffLayout } from "@/lib/score/staff-layout";
 import { beamLine } from "@/lib/score/beams";
 import { augmentationDot, ledgerColumns, ledgerWidth, unbeamedStem } from "@/lib/score/stems";
-import { PRINT_METRICS, printedAccidental, printedKeyStrokes, printSignWidth, type PrintSurface } from "@/lib/score/print-spacing";
+import { ClefSign } from "./ClefSign";
+import { MeterSign } from "./MeterSign";
+import { PRINT_METRICS, printedAccidental, printedKeyStrokes, type PrintSurface } from "@/lib/score/print-spacing";
 import { LABEL_WIDTH, paginateScore, printedBarNumber, type ScoreSystem, type PaperSize } from "@/lib/score/pages";
 import { snapDisplay, snapTuplet } from "@/lib/score/rhythm";
 import { layoutCaptions, printerTier } from "@/lib/score/typography";
@@ -204,59 +206,6 @@ const THEME_PALETTE: Record<
 
 // ─── Vector Music Glyphs (Pure SVG Paths — Zero Font Fallback Issues) ───────
 
-function TrebleClefGlyph({
-  x,
-  bottomLineY,
-  color,
-}: {
-  x: number;
-  bottomLineY: number;
-  color: string;
-}) {
-  // The inner loop wraps the G line. Use an outline for the variations
-  // in pen width so it also survives one-bit printing at 72 dpi.
-  const gLineY = bottomLineY - LINE_GAP;
-  return (
-    <g transform={`translate(${x}, ${gLineY})`} fill={color}>
-      <path d="M 3 -41 C -3 -35 -5 -29 -3 -19 L 4 13
-        C 5.5 21 -2 23 -5 19 C -1 21 1 16 -1 14
-        C -4 11 -9 14 -7 19 C -4 25 7 23 5.4 13
-        L -1.6 -20 C -3 -27 0 -33 4 -35
-        C 8 -26 -4 -19 -10 -10 C -18 2 -7 13 3 10
-        C 16 7 14 -9 3 -9 C -6 -9 -9 2 -1 5
-        C -7 -1 -2 -6 3 -5 C 11 -4 12 7 3 9
-        C -5 11 -13 3 -8 -5 C -3 -13 7 -20 6 -32
-        C 6 -36 4 -39 3 -41 Z" />
-    </g>
-  );
-}
-
-function BassClefGlyph({
-  x,
-  bottomLineY,
-  color,
-}: {
-  x: number;
-  bottomLineY: number;
-  color: string;
-}) {
-  // F3 line is 4th line from bottom: bottomLineY - 3 * LINE_GAP
-  const fLineY = bottomLineY - 3 * LINE_GAP;
-  return (
-    <g transform={`translate(${x}, ${fLineY})`} fill={color} stroke={color}>
-      <circle cx="-4" cy="0" r="3" stroke="none" />
-      <path
-        d="M -4 -1 C -3 -8, 8 -8, 8 1 C 8 9, 1 15, -6 19"
-        fill="none"
-        strokeWidth="2.4"
-        strokeLinecap="round"
-      />
-      <circle cx="13.5" cy="-4" r="1.75" stroke="none" />
-      <circle cx="13.5" cy="4.5" r="1.75" stroke="none" />
-    </g>
-  );
-}
-
 function PercussionClefGlyph({
   x,
   bottomLineY,
@@ -299,7 +248,8 @@ function PianoBraceGlyph({
   );
 }
 
-function StaffSigns({ change, x, bottom, color, drums = false, printed }: {
+function StaffSigns({ change, x, bottom, color, drums = false, printed, clefOrigin, step, dpi }: {
+  clefOrigin:number; step:number; dpi?:number;
   printed?: {origin:number; scale:number; strokes:ReturnType<typeof printedKeyStrokes>};
   change: StaffChange; x: number; bottom: number; color: string; drums?: boolean;
 }) {
@@ -331,22 +281,8 @@ function StaffSigns({ change, x, bottom, color, drums = false, printed }: {
     <g fill={color} data-clef={changeClef ? (drums?"percussion":clef) : undefined} data-key={changeKey ? keyFifths : undefined}>
       {changeClef && (drums
         ? <PercussionClefGlyph x={center} bottomLineY={bottom} color={color} />
-        : def.family === "G"
-          ? <TrebleClefGlyph x={center} bottomLineY={bottom} color={color} />
-          : def.family === "F"
-            ? <BassClefGlyph x={center} bottomLineY={bottom} color={color} />
-            : <g transform={`translate(${center}, ${bottom + def.bottom * STEP_PX})`}>
-                <rect x="-10" y="-17" width="3.8" height="34" />
-                <rect x="-4" y="-17" width="1.5" height="34" />
-                {[1, -1].map(dir => <path key={dir} transform={`scale(1 ${dir})`}
-                  d="M-2 0 1 -6 Q1 -2 4 -2 C10 -2 9 -16 4 -16 Q1 -16 2 -12 C-4 -9 -4 -18 4 -18 C16 -18 14 0 4 0 Q2 0 1 -1Z"
-                />)}
-              </g>
+        : <ClefSign clef={clef} x={clefOrigin} top={bottom-STAFF_HEIGHT} step={step} dpi={dpi} color={color} />
       )}
-      {changeClef && !drums && def.octave !== 0 && <text
-        x={center} y={def.octave === 1 ? bottom - STAFF_HEIGHT - 8 : bottom + 17}
-        textAnchor="middle" fontFamily="serif" fontSize="10" fontWeight="bold"
-      >8</text>}
       {changeKey && !drums && <>
         {Array.from({ length: cancelled }, (_, i) => (
           <AccidentalGlyph key={`cancel-${i}`} kind="natural" x={markX(i,true)}
@@ -951,13 +887,8 @@ export function ScoreView({
                       const changes = score.signs[staffId].filter(c =>
                         c.tick >= measure.startTick && c.tick < measure.startTick + measure.lengthTicks
                       );
-                      const leading = changes[0]?.tick===measure.startTick ? changes[0] : undefined;
-                      const timeSigX = metrics
-                        ? mx + Math.max(5, Math.min(
-                            measure.contentStartX - stemOffset * 3,
-                            ((leading ? printSignWidth(leading,layout.spec,mIdx===0) : 0) + geometry.metrics.unit) / (metrics.scale*factor),
-                          )) - 4
-                        : mx + measure.contentStartX - 24;
+                      const meterColumn = metrics ? measure.meterStartX : undefined;
+                      const meterX = mx + (meterColumn ?? measure.contentStartX - 20);
 
                       return (
                         <g key={staffId}>
@@ -986,6 +917,7 @@ export function ScoreView({
                                 tickInMeasureToX(measure,rel)*scale-geometry.metrics.unit/2),
                             }:undefined;
                             return <StaffSigns key={change.tick} change={change} x={x} printed={printed}
+                              clefOrigin={rel===0 && metrics ? mx : x} step={printStep} dpi={dpi}
                               bottom={sBottomY} color={pal.ink} drums={score.percussionClef} />;
                           })}
 
@@ -993,31 +925,15 @@ export function ScoreView({
                             <StaffGrip slot={score.trackSlot} top={sTopY} x={mx+3}
                               value={isGrand&&staffId==="bass"?score.staffStyle?.lowerGap??32:score.staffStyle?.upperGap??34}
                               lower={isGrand&&staffId==="bass"} apply={changeStaff} color={pal.accent}/>}
-                          {/* Stacked Time Signature */}
-                          {measure.showTimeSig && (
-                            (measure.numerator === 4 && measure.denominator === 4 && options.graphics?.flag0) ||
-                            (measure.numerator === 2 && measure.denominator === 2 && options.graphics?.flag1)
-                            ? <g fill={pal.ink}>
-                              <text x={timeSigX+4} y={sBottomY-8} fontFamily="Georgia,serif" fontSize={30} fontWeight="bold" textAnchor="middle">C</text>
-                              {measure.denominator === 2 && <line x1={timeSigX+4} x2={timeSigX+4} y1={sTopY+1} y2={sBottomY-1} stroke={pal.ink} strokeWidth="1.5"/>}
-                            </g>
-                            :
-                            <g
-                              fill={pal.ink}
-                              fontFamily="Georgia, serif"
-                              fontWeight="700"
-                              fontSize={metrics ? 20 : 17}
-                              fontStyle={metrics ? "italic" : undefined}
-                              textAnchor="middle"
-                            >
-                              <text x={timeSigX + 4} y={sTopY + 15}>
-                                {measure.numerator}
-                              </text>
-                              <text x={timeSigX + 4} y={sTopY + 33}>
-                                {measure.denominator}
-                              </text>
-                            </g>
-                          )}
+                          {measure.showTimeSig && <MeterSign
+                            numerator={measure.numerator} denominator={measure.denominator}
+                            x={meterX} top={sTopY} step={meterColumn === undefined ? 0 : printStep}
+                            color={pal.ink}
+                            common={
+                              (measure.numerator === 4 && measure.denominator === 4 && options.graphics?.flag0) ||
+                              (measure.numerator === 2 && measure.denominator === 2 && options.graphics?.flag1)
+                            }
+                          />}
 
                           {/* EMPTY retains signs, captions and original column spacing. */}
                           {!((score.staffStyle?.raw25??0)&STAFF_EMPTY) && <>

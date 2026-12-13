@@ -291,11 +291,17 @@ async function song(p, native = false) {
       const [nibbleB, nibbleC, nibbleD] = p.slope;
       d.setGlobalScoreParams({ ...d.globalScoreParams(), nibbleB, nibbleC, nibbleD });
     }
+    if (p.meter) assert(d.setTimeSignature(...p.meter));
+    if (p.changes) {
+      for (const args of p.changes) assert(d.changeMeter(...args));
+    }
+    if (p.common)
+      d.setGlobalScoreParams({ ...d.globalScoreParams(), flag0: true, flag1: true });
     const bars = p.bars ?? 2;
     d.setPrintPageLayout({
       ...d.printPageLayout(),
       rangeStart: p.start ?? 0,
-      rangeEnd: bars * 768,
+      rangeEnd: p.ticks ?? bars * 768,
       flag3e8: true,
       flag3e9: false,
       barNumbersOn: false,
@@ -356,6 +362,7 @@ async function song(p, native = false) {
         lowerGap: p.lower ?? s.lowerGap,
         splitEnabled: !!p.lower,
         raw25: p.flags?.[i] ?? 0,
+        ...p.staff,
       });
     }
     return d;

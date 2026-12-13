@@ -203,6 +203,89 @@ test("Printed signs follow the system at the top of the page for every part, ind
     d.setPrintPageLayout({ ...labels, printClef: flag, printSignature: flag });
     const svg = draw();
     assert.equal((svg.match(/ data-clef=/g) ?? []).length, n, flag);
+    assert.equal((svg.match(/ data-meter=/g) ?? []).length, n, flag);
     assert.equal(svg.match(/data-head=/g)?.length, p.bars * 8);
+  }
+});
+
+test("All clefs, cut and common time and two-digit meters render without font substitution", async () => {
+  const { entries } = require("../tools/oracle/clefs321.cjs");
+  for (const name of [
+    ...Array.from({ length: 8 }, (_, i) => "c" + i),
+    "common2",
+    "common4",
+    "n13d16",
+    "n24d48",
+    "change",
+  ]) {
+    const p = entries["clef300_0_" + name],
+      img = surface(p);
+    const d = await song(p);
+    try {
+      const { parts, meta } = sheets(d, { full: false }, img);
+      const data = d.songData(),
+        totalTicks = p.ticks ?? 768;
+      const svg = renderToStaticMarkup(
+        createElement(ScoreView, {
+          tracks: parts,
+          trackMetaBySlot: meta,
+          signatures: data.signatures,
+          options: {
+            graphics: d.globalScoreParams(),
+            range: { start: 0, end: totalTicks },
+            written: true,
+            staffMode: "auto",
+            displayQuantize: 0,
+            keyFifths: null,
+          },
+          printLayout: d.printPageLayout(),
+          totalTicks,
+          ticksPerMeasure: data.ticksPerMeasure,
+          currentTick: 0,
+          isPlaying: false,
+          theme: "atari",
+          output: true,
+          pageMode: true,
+          imagePage: img,
+        }),
+      );
+      assert.deepEqual(
+        Array.from(svg.matchAll(/data-meter="([^"]+)"/g), (m) => m[1]),
+        data.signatures.map((s) => s.numerator + "/" + s.denominator),
+        name,
+      );
+      assert.match(
+        svg,
+        new RegExp(`data-clef="${p.staff?.upperClef ?? 1}"`),
+        name,
+      );
+      assert.doesNotMatch(svg, /NaN|Infinity|Georgia/);
+      if (p.common)
+        assert.match(
+          svg,
+          p.meter[0] === 2
+            ? /aria-label="Cut time"/
+            : /aria-label="Common time"/,
+        );
+    } finally {
+      d.close();
+    }
+  }
+});
+
+test("A shared printed meter column keeps small and large staves aligned", async () => {
+  for (const key of ["pair300_01", "pair300_10", "pair180_23", "pair72_01"]) {
+    const p = cases[key],
+      img = surface(p);
+    const d = await song(p);
+    try {
+      const { pages } = sheets(d, { full: true }, img);
+      const [a, b] = pages[0].systems[0].scores.map((s) => s.measures[0]);
+      assert(a.meterStartX > 0);
+      assert.equal(a.meterStartX, b.meterStartX);
+      assert(a.contentStartX > a.meterStartX);
+    } finally {
+      d.close();
+    }
   }
 });
