@@ -510,3 +510,18 @@
   }
   .workstation[data-layout="rail"] #docked-score-panel #btn-expand-full-score { padding-inline: 4px; }
 }
+@media (max-width: 529px) {
+  .workstation[data-layout="rail"] {
+    .transport-bar { grid-template-columns: minmax(0,1fr) 180px; }
+    .application-bar [aria-label="Keyboard shortcuts"] { display: none; }
+    .meter-controls { grid-template-columns: 1.65fr 2.65fr 1fr 1fr; }
+    .meter-controls .tempo-field { gap: 0; padding-inline: 1px; }
+    .quick-editors #btn-loop { padding-inline: 3px; }
+    .workspace-frame [aria-orientation="vertical"] > button {
+      padding-inline: 4px;
+      font-size: 11px;
+    }
+    #docked-score-panel .notator-segments button { padding-inline: 5px; }
+    #docked-score-panel > div:first-child > div { gap: 3px; }
+  }
+}

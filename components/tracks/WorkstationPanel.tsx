@@ -4,7 +4,7 @@ import { Activity, type ReactNode, useState, useSyncExternalStore } from "react"
 
 // Follow Tailwind's lg breakpoint, including non-default root font sizes.
 const desktop = "(min-width: 64rem)";
-const landscape = "(min-width: 530px) and (max-height: 540px)";
+const landscape = "(min-width: 480px) and (max-height: 540px)";
 function subscribe(notify: () => void) {
   const media = [window.matchMedia(desktop), window.matchMedia(landscape)];
   media.forEach((m) => m.addEventListener("change", notify));
