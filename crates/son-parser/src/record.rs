@@ -629,6 +629,9 @@ pub struct RecordCommitResult {
     pub recorded_events: usize,
     pub total_track_events: usize,
     pub undo_saved: bool,
+    /// Some(false) if a newer Arrange edit prevented committing the masks.
+    #[cfg_attr(feature = "wasm", serde(skip_serializing_if = "Option::is_none"))]
+    pub groups_saved: Option<bool>,
 }
 
 /// Active real-time recording session mirroring Slot 1 + `CREATOR.RSC` commit pipeline.
@@ -637,6 +640,7 @@ pub struct RecordSession {
     pub mode: RecordMode,
     pub target_slot: u16,
     pub slot1_events: Vec<Event>,
+    pub(crate) groups: crate::memories::LiveGroups,
     /// True while punch gate (`N:0x1a084`) is open. Always `true` for Fresh/Overdub/Tempo.
     pub punch_active: bool,
     pub autodrop: bool,
@@ -707,6 +711,7 @@ impl RecordSession {
             mode,
             target_slot: slot,
             slot1_events: Vec::new(),
+            groups: Default::default(),
             punch_active,
             autodrop,
             cycle,
@@ -938,6 +943,20 @@ impl RecordSession {
         true
     }
 
+    /// C:12512..1254e scans bits 0 through 14 in ascending order. Both
+    /// full words still go to P_PATT. Do not record the remaining 17 bits.
+    pub fn capture_mute_group(&mut self, tick: u32, before: u16, after: u16) -> u16 {
+        let first = self.target_slot & !15;
+        let mut written = 0;
+        for n in 0..15 {
+            let bit = 1 << n;
+            if (before ^ after) & bit != 0 && self.capture_mute(tick, first + n, after & bit != 0) {
+                written |= bit;
+            }
+        }
+        written
+    }
+
     /// Screen mutes are 1-based track numbers in the same 16-track bank.
     pub fn capture_mute(&mut self, tick: u32, target: u16, muted: bool) -> bool {
         if !self.punch_active || self.mode == RecordMode::TempoTrack || target < SLOT_FIRST_TRACK
@@ -947,7 +966,7 @@ impl RecordSession {
         }
         self.slot1_events.push(Event::new(
             7, if muted { 3 } else { 4 }, tick.min(MAX_EVENT_TICK),
-            (target % 16) as u8 + 1, 0, 0x10,
+            (target % 16) as u8 + 1, 0, if self.hi_res_1536 { 0x10 } else { 0 },
         ));
         true
     }
@@ -1176,9 +1195,11 @@ impl RecordSession {
                 target_slot: slot,
                 recorded_events: 0,
                 total_track_events: 0,
+                groups_saved: None,
                 undo_saved: false,
             };
         }
+        let groups_saved = self.groups.commit(img);
         let recorded_count = self.slot1_events.len();
 
         // `C:0x2d770..0x2d784`: PunchReplace with 0 new events compacts erased ranges
@@ -1206,6 +1227,7 @@ impl RecordSession {
                 target_slot: slot,
                 recorded_events: 0,
                 total_track_events: img.track(slot).map_or(0, |t| t.events.len()),
+                groups_saved,
                 undo_saved,
             };
         }
@@ -1216,6 +1238,7 @@ impl RecordSession {
                 target_slot: slot,
                 recorded_events: 0,
                 total_track_events: total,
+                groups_saved,
                 undo_saved: false,
             };
         }
@@ -1295,6 +1318,7 @@ impl RecordSession {
             recorded_events: recorded_count,
             total_track_events,
             undo_saved: had_allocated || self.editing,
+            groups_saved,
         }
     }
 }

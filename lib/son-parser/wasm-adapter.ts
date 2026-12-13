@@ -119,6 +119,13 @@ function loadWasm(): Promise<WasmModule> {
   return wasmModule;
 }
 
+export interface LocatorRange { left: number; right: number }
+export interface MuteGroup { low: number; high: number }
+export interface PerformanceMemories {
+  locators: (LocatorRange | undefined)[];
+  groups: MuteGroup[];
+}
+
 /** An open .SON file. Patterns are addressed by number (0-99), tracks 0-15. */
 export interface SonDocument extends PlaySource {
   heldBefore(row: number | undefined, pattern: number, fileTick: number, sourceSlot: number): HeldKey[];
@@ -270,6 +277,11 @@ export interface SonDocument extends PlaySource {
   deleteArrangeEntry(index: number): boolean;
   setTimeSignature(numerator: number, denominator: number): boolean;
   setTransport(transport: Transport): void;
+  inspectPattern(pattern: number): boolean;
+  patternMuteSource(row: number, chain?: number): void;
+  performanceMemories(): PerformanceMemories;
+  locatorMemory(key: number, store: boolean): LocatorRange;
+  muteGroup(key: number, store: boolean, index: number, revision: string): boolean;
   /** Set `.SON` header `0x324` (`ARRANGE ON` vs Pattern mode). */
   setArrangeMode(enabled: boolean): void;
   /** Channel labels on ports A–F. A missing field is unavailable on this file version. */
@@ -457,6 +469,8 @@ export interface SonDocument extends PlaySource {
   recordInPattern(cycle: boolean, left: number, release: number, transpose: number): void;
   recordTrigger(viewTick:number): boolean;
   recordTempo(viewTick: number, bpm: number): boolean;
+  recordGroupRecall(viewTick: number, key: number, index: number, revision: string): number;
+  recordMuteGroup(viewTick: number, before: number, after: number): number;
   recordMute(viewTick: number, slot: number, muted: boolean): boolean;
   recordIngestMidi(
     inputPort: number,
@@ -918,6 +932,21 @@ function wrapDoc(doc: InstanceType<WasmModule["SonDocument"]>, mod: WasmModule):
     updateArrangeEntry: (index, entry) => doc.updateArrangeEntry(index, entry),
     deleteArrangeEntry: (index) => doc.deleteArrangeEntry(index),
     setTimeSignature: (n, d) => doc.setTimeSignature(n, d),
+    inspectPattern: pattern => {
+      if (!Number.isInteger(pattern) || pattern < 0 || pattern > 99) throw Error("Choose a pattern from 0 to 99.");
+      return doc.inspectPattern(pattern);
+    },
+    patternMuteSource: (row, chain) => doc.patternMuteSource(row, chain),
+    performanceMemories: () => doc.performanceMemories() as PerformanceMemories,
+    locatorMemory: (key, store) => {
+      if (!Number.isInteger(key) || key < 3 || key > 10) throw Error("Choose F3 through F10.");
+      return doc.locatorMemory(key, store) as LocatorRange;
+    },
+    muteGroup: (key, store, index, revision) => {
+      if (!Number.isInteger(key) || key < 1 || key > 10) throw Error("Choose F1 through F10.");
+      if (!Number.isInteger(index) || index < 0 || index > 0xffff) throw Error("Select an Arrange entry.");
+      return doc.muteGroup(key, store, index, revision);
+    },
     setTransport: (t) => {
       const left = Math.round(t.leftLocator * scale);
       const right = Math.round(t.rightLocator * scale);
@@ -1109,6 +1138,12 @@ function wrapDoc(doc: InstanceType<WasmModule["SonDocument"]>, mod: WasmModule):
       doc.recordInPattern(cycle, left, release, transpose),
     recordTrigger: tick=>doc.recordTrigger(tick),
     recordTempo: (tick, bpm) => doc.recordTempo(tick, bpm),
+    recordGroupRecall: (tick, key, index, revision) => {
+      if (!Number.isFinite(tick) || !Number.isInteger(key) || key < 1 || key > 10 ||
+          !Number.isInteger(index) || index < 0 || index > 0xffff) throw Error("Check the mute group and Arrange entry.");
+      return doc.recordGroupRecall(tick, key, index, revision);
+    },
+    recordMuteGroup: (tick, before, after) => doc.recordMuteGroup(tick, before, after),
     recordMute: (tick, slot, muted) => doc.recordMute(tick, slot, muted),
     recordIngestMidi: (inputPort, viewTick, bytes) =>
       thruResult(
@@ -1139,8 +1174,9 @@ function wrapDoc(doc: InstanceType<WasmModule["SonDocument"]>, mod: WasmModule):
         noteOffs: ThruOutput[];
       },
     recordCommit: () => {
-      const { targetSlot, recordedEvents, undoSaved } = doc.recordCommit();
-      return { committedSlot: targetSlot, eventsWritten: recordedEvents, undoSaved };
+      const { targetSlot, recordedEvents, undoSaved, groupsSaved } = doc.recordCommit();
+      return { committedSlot: targetSlot, eventsWritten: recordedEvents, undoSaved,
+        ...(groupsSaved === undefined ? {} : { groupsSaved }) };
     },
     recordCancel: () => doc.recordCancel(),
     bufferSize: () => doc.bufferSize(),

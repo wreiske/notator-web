@@ -302,6 +302,10 @@ export class SonDocument {
     insertEvent(pattern: number, track: number, status: number, tick: number, data1: number, data2: number, channel: number): number;
     insertScoreNote(pattern: number, track: number, note: any, transpose: number, written?: boolean | null): boolean;
     /**
+     * Make an unused pattern addressable without writing to the file.
+     */
+    inspectPattern(pattern: number): boolean;
+    /**
      * Read keyboard and pointer commands without executing them.
      */
     keyMacros(): any;
@@ -344,6 +348,7 @@ export class SonDocument {
      * Exact Notator SL 3.21 Locate Chasing (`N:0x16e7c`, `N:0x16c64`, `N:0x19214`).
      */
     locateChase(target_view_tick: number, arrange_mode: boolean, active_pattern: number, silent: boolean): any;
+    locatorMemory(key: number, store: boolean): any;
     /**
      * Attach or remove one sign on the selected source notes in a single undo.
      */
@@ -373,6 +378,7 @@ export class SonDocument {
      * Multi-Track Segment Copy (`0xB3`): returns number of tracks copied.
      */
     multiSegmentCopy(src_pattern: number, dst_pattern: number, exclude_mask: number, opts: any): number;
+    muteGroup(key: number, store: boolean, index: number, revision: string): boolean;
     nameParts(changes: any): void;
     /**
      * Parse `.SON` bytes.
@@ -423,6 +429,10 @@ export class SonDocument {
      */
     pasteTrack(pattern: number, track: number): boolean;
     /**
+     * Like the Arrange cursor, this does not alter serialised song data.
+     */
+    patternMuteSource(row: number, chain?: number | null): void;
+    /**
      * Tempo over time when pattern `pattern` plays on its own.
      */
     patternTempoMap(pattern: number): any;
@@ -434,6 +444,7 @@ export class SonDocument {
      * What pattern `pattern` plays on its own: an array of PlayTrack objects.
      */
     patternTracks(pattern: number): any;
+    performanceMemories(): any;
     /**
      * Editable pairs in exact file ticks, resolving a linked track to its owner.
      */
@@ -502,6 +513,7 @@ export class SonDocument {
     recordCycleWrap(): any;
     recordDeleteLayer(layer?: number | null): any;
     recordFaders(pattern: number, track: number, edit: any): any;
+    recordGroupRecall(view_tick: number, key: number, index: number, revision: string): number;
     /**
      * Pinned web editor. Its timeline is already relative to the target
      * track, even when recording on a continuation row or an upbeat.
@@ -519,6 +531,7 @@ export class SonDocument {
      */
     recordLayerState(): number;
     recordMute(view_tick: number, target_slot: number, muted: boolean): boolean;
+    recordMuteGroup(view_tick: number, before: number, after: number): number;
     /**
      * Notify active recording session of target-track playback notes (`N:0x19ffc`) for punch-in clipping.
      */
@@ -1068,6 +1081,7 @@ export interface InitOutput {
     readonly sondocument_insertArrangeEntry: (a: number, b: any) => [number, number, number];
     readonly sondocument_insertEvent: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number];
     readonly sondocument_insertScoreNote: (a: number, b: number, c: number, d: any, e: number, f: number) => [number, number, number];
+    readonly sondocument_inspectPattern: (a: number, b: number) => [number, number, number];
     readonly sondocument_keyMacros: (a: number) => [number, number, number];
     readonly sondocument_lengthTrack: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
     readonly sondocument_linesToChannels: (a: number, b: number, c: number, d: number) => [number, number, number];
@@ -1079,6 +1093,7 @@ export interface InitOutput {
     readonly sondocument_loadSeq: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
     readonly sondocument_loadSetupFromBytes: (a: number, b: number, c: number, d: any) => [number, number, number];
     readonly sondocument_locateChase: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
+    readonly sondocument_locatorMemory: (a: number, b: number, c: number) => [number, number, number];
     readonly sondocument_markNotes: (a: number, b: number, c: number, d: any, e: any) => [number, number, number];
     readonly sondocument_mergeTracks: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
     readonly sondocument_midiMeaning: (a: number) => [number, number, number];
@@ -1086,6 +1101,7 @@ export interface InitOutput {
     readonly sondocument_moveSymbol: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
     readonly sondocument_moveTrackToPattern: (a: number, b: number, c: number, d: number) => [number, number, number];
     readonly sondocument_multiSegmentCopy: (a: number, b: number, c: number, d: number, e: any) => [number, number, number];
+    readonly sondocument_muteGroup: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number];
     readonly sondocument_nameParts: (a: number, b: any) => [number, number];
     readonly sondocument_new: (a: number, b: number) => [number, number, number];
     readonly sondocument_newArrange: (a: number) => number;
@@ -1099,9 +1115,11 @@ export interface InitOutput {
     readonly sondocument_openRowTracks: (a: number, b: number, c: number) => [number, number, number];
     readonly sondocument_openTempoMap: (a: number, b: number, c: number, d: number) => [number, number, number];
     readonly sondocument_pasteTrack: (a: number, b: number, c: number) => [number, number, number];
+    readonly sondocument_patternMuteSource: (a: number, b: number, c: number) => void;
     readonly sondocument_patternTempoMap: (a: number, b: number) => [number, number, number];
     readonly sondocument_patternTiming: (a: number, b: number, c: number, d: any, e: any, f: number, g: number) => [number, number, number];
     readonly sondocument_patternTracks: (a: number, b: number) => [number, number, number];
+    readonly sondocument_performanceMemories: (a: number) => [number, number, number];
     readonly sondocument_pianoRoll: (a: number, b: number, c: number) => [number, number, number];
     readonly sondocument_placeScoreSymbol: (a: number, b: number, c: number, d: any, e: number) => [number, number, number];
     readonly sondocument_playerUpdate: (a: number, b: number) => [number, number, number];
@@ -1120,11 +1138,13 @@ export interface InitOutput {
     readonly sondocument_recordCycleWrap: (a: number) => [number, number, number];
     readonly sondocument_recordDeleteLayer: (a: number, b: number) => [number, number, number];
     readonly sondocument_recordFaders: (a: number, b: number, c: number, d: any) => [number, number, number];
+    readonly sondocument_recordGroupRecall: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number];
     readonly sondocument_recordInPattern: (a: number, b: number, c: number, d: number, e: number) => [number, number];
     readonly sondocument_recordIngestMidi: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
     readonly sondocument_recordKeys: (a: number, b: number, c: number, d: any, e: any) => [number, number, number];
     readonly sondocument_recordLayerState: (a: number) => number;
     readonly sondocument_recordMute: (a: number, b: number, c: number, d: number) => number;
+    readonly sondocument_recordMuteGroup: (a: number, b: number, c: number, d: number) => number;
     readonly sondocument_recordNotePlayback: (a: number, b: number, c: number, d: number) => void;
     readonly sondocument_recordPreview: (a: number, b: number, c: number) => [number, number, number];
     readonly sondocument_recordPunchIn: (a: number, b: number) => [number, number, number];

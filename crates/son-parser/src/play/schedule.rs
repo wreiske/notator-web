@@ -471,11 +471,19 @@ fn pattern_banks(song: &SongData, index: usize, mut visit: impl FnMut(Bank<'_>))
         final_pass: false,
         skip_launch: false,
     };
+    // With ARRANGE off, even a different PATTERN number plays
+    // through the selected Arrange entry's mute words. The source
+    // survives selecting another pattern with the number keys.
+    let (row, chain) = song.pattern_mute_source;
+    let selected = song.arrangement.get(row).filter(|_| !song.arrange_mode)
+        .and_then(|r| r.chains.iter().find(|c| Some(c.chain) == chain)
+            .or_else(|| r.chains.iter().find(|c| c.start_file_tick == r.file_tick_position))
+            .or_else(|| r.chains.first()));
     visit(Bank {
         pattern,
         chain: -1,
         upper: false,
-        mask: 0,
+        mask: selected.map_or(0, |c| c.mute_mask),
         w,
     });
     if let Some(pattern) = upper {
@@ -483,7 +491,7 @@ fn pattern_banks(song: &SongData, index: usize, mut visit: impl FnMut(Bank<'_>))
             pattern,
             chain: -1,
             upper: true,
-            mask: 0,
+            mask: selected.map_or(0, |c| c.mute_mask_hi),
             w,
         });
     }

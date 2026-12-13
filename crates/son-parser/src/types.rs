@@ -92,6 +92,10 @@ pub struct SongData {
     pub signatures: Vec<crate::edit::SignatureChange>,
     /// True when `.SON` header `0x324` (`ARRANGE` switch) is ON.
     pub arrange_mode: bool,
+    /// Arrange cursor used by Pattern mode. This is runtime selection,
+    /// including the chain from a previous row when still playing.
+    #[cfg_attr(feature = "wasm", serde(skip))]
+    pub pattern_mute_source: (usize, Option<u8>),
     /// True when `.SON` header `0x32B` bit 0 (`32 Track/Pattern`) is ON.
     pub tracks_32_mode: bool,
     /// True when `.SON` header `0x32B` bit 5 (`TRUE Program` locate chase) is ON.

@@ -464,6 +464,12 @@ fn tempo_event_bpm(img: &SonImage, ev: &Event) -> Option<f64> {
 
 /// Build the app-facing song data.
 pub fn build_song_data(img: &SonImage) -> SongData {
+    build_through(img, 1)
+}
+
+/// The UI can inspect an unused pattern without allocating a track, updating
+/// the Undo buffer or changing the song. Preserve the dense pattern indices.
+pub fn build_through(img: &SonImage, last: u16) -> SongData {
     let bar = (img.ticks_per_bar() / scale(img)).max(1);
     let (num, den) = img.time_signature();
     let signatures = img.signatures();
@@ -491,6 +497,7 @@ pub fn build_song_data(img: &SonImage) -> SongData {
         }))
         .max()
         .unwrap_or(1)
+        .max(last)
         .clamp(1, PATTERN_COUNT - 1);
     let mut patterns: Vec<Pattern> = (0..=highest as usize)
         .map(|i| Pattern {
@@ -766,6 +773,7 @@ pub fn build_song_data(img: &SonImage) -> SongData {
         transport,
         signatures,
         arrange_mode,
+        pattern_mute_source: (0, None),
         tracks_32_mode,
         true_program,
         true_volume,

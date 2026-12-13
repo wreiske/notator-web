@@ -17,9 +17,10 @@ Confidence tags:
 - **INFERRED** — accessed by code, meaning deduced from context or partially.
 - **UNKNOWN** — no accessor found in any of the three binaries.
 
-Byte totals (`son_header_stats.py --coverage`): **816 CONFIRMED, 67 INFERRED,
-141 UNKNOWN** of 1024. Of the 141 unknown bytes only two (0x32–0x33) ever vary
-in the corpus; the other 139 are constant in all 117 files.
+Byte totals (`son_header_stats.py --coverage`) are **848 CONFIRMED,
+67 INFERRED, 109 UNKNOWN** of 1024. All 109 remaining unknown bytes
+are constant in the original sample. The word at 0x032 that varied
+in eleven files is Alt+F6.
 
 ## 1. How the header is accessed
 
@@ -84,9 +85,8 @@ New-Song value; AUTOLOAD.SON agrees unless noted.
 | 0x020 | w | **FORMAT** (main-screen "FORMAT 1/…" box, object 21): display/step resolution index 0–9. Tick length = `C:0x43690[idx]` = 192,128,96,64,48,32,24,16,12,8 → 1/4,1/6,1/8,1/12,1/16,1/24,1/32,1/48,1/64,1/96. | 2–6; default 4 (1/16) | `C:0x434c2[20]`, `C:0x135f8`, `C:0x143f4` | CONFIRMED |
 | 0x022 | w | **Count-In length in ticks** (Options → Count-In dialog, `SUP16` tree 9, position-formatted field, max 0x7FFF). Engine subtracts it from the start position (`E:0x15f2e`, `E:0x170d8`). 768 ticks = one 4/4 bar. | 0, 0x180, 0x240, 0x2A0, 0x300(97), 0x360, 0x600(10); default 0x300 | `C:0x4411c`, `C:0x1a4f0`, `E:0x13faa` | CONFIRMED |
 | 0x024 | w | **Undo bookkeeping:** track-slot index whose previous contents sit in the undo buffer (slot 2). The engine swaps pointer-table entries `[this]` ↔ `[2]` on UNDO (`E:0x17086–0x170ac`) and records the slot when recording starts (`E:0x150a6`). | 82 distinct, 0–0x420; AUTOLOAD 0x30 | engine + `C:0x2e2ee–0x2e322` | INFERRED |
-| 0x026 | 12 b | No accessor found. | 0 always | — | UNKNOWN |
-| 0x032 | w | No accessor found. | 0x0000(106), 0xFFFC(11) | corpus only | UNKNOWN |
-| 0x034 | 8 b | No accessor found. | 0 always | — | UNKNOWN |
+| 0x026 | w | No accessor found. | 0 always | — | UNKNOWN |
+| 0x028 | w×10 | **Mute groups for tracks 1–16.** Alt+F1 to Alt+F10 recall, add Shift to store. Bit 0 is track 1. The F6 word at 0x032 is 0xFFFC in eleven files, leaving tracks 1 and 2 on. | Other words all 0 | `C:0x124a0`, `C:0x124f4` | CONFIRMED |
 | 0x03C | w | **Score window vertical offset (primary).** Read into the score module's scroll variable on entry (`F:0x1999a`, `F:0x28574`; values below the minimum are replaced by 50) and written back when the stave is dragged (`F:0x19874`, `F:0x1990e`). | 0(55) 0x32(39) 0x35(9) … 0xC2 | score module only | INFERRED |
 | 0x03E | w | **Score window vertical offset (secondary view)** — sibling of 0x03C, written in the branch taken for "no single stave selected" (`F:0x1989c`), read at `F:0x199aa`. | 0(110), 7–0xC8 | score module only | INFERRED |
 | 0x040 | w | **Notation "Minimum Distance"** (Global Display Parameters dialog, `CR3` tree 15 object 4), 1–2000. Post-load fix-up: 0 → 50 (`C:0x141f2`). | 0 (18 old files), 0x1B–0x4B; default 50 | `C:0x44f8a[0]`, `C:0x2ae8c`, `F:0x2855c` | CONFIRMED |
@@ -104,7 +104,8 @@ New-Song value; AUTOLOAD.SON agrees unless noted.
 | 0x060 | 4 b | No accessor found. | 0 always | — | UNKNOWN |
 | 0x064 | 65 × 9 b | **Channel (instrument) names**: 8 characters + NUL each. Index = `channel + 16·port` for ports A–D (`C:0x13014`: `(b & 0x1F) + ((b & 0x60) >> 1)` of the track channel byte); entry 0 is the name shown for "no channel" and is initialised to `"original"`. Entries 1–16 port A, 17–32 B, 33–48 C, 49–64 D. Defaults: 1–16 from the string at `C:0x43ae9`, 17–64 `"* ExPort"` (or `"* LOG3  "` when the Log3 flag `0x4c770` is set) (`C:0x1449a`, `C:0x145c2`). Ports E/F names are **not** in the header: they live in special track slot 7 at +0x4E8 (8 bytes each). | text | `C:0x13014`, `C:0x1447c`, `F:0x15552` | CONFIRMED |
 | 0x2AD | 55 b | Tail of the "Channel Names" block. *Load System → Channel Names* copies 0x280 bytes starting at 0x64, i.e. 0x064–0x2E3 (`C:0x17cfc`: `moveq #0x64,D0 / move.w #0x280,D2`). Nothing addresses these bytes individually. | 0 always | Load System copy length | INFERRED |
-| 0x2E4 | 64 b | No accessor found (Load System skips 0x138 bytes from 0x2E4 to reach 0x41C). | 0 always | — | UNKNOWN |
+| 0x2E4 | w×10 | **Mute groups for tracks 17–32.** The second word of each group is copied even in 16-track mode. Bit 0 is track 17. | 0 always | `C:0x124b2`, `C:0x124fe` | CONFIRMED |
+| 0x2F8 | 44 b | No accessor found. | 0 always | — | UNKNOWN |
 | 0x324 | b | **ARRANGE mode** on/off (main-screen ARRANGE box, object 8). Engine reads it directly (`E:0x1685a`). | 0(20) 1(97); engine default 0 | `C:0x434c2[16]`, `E:0x13fc6` | CONFIRMED |
 | 0x325 | b | **SYNC mode** (main-screen SYNC box, object 14), signed, table range −1…2; 0 = internal. −1 (0xff) = Tap Sync, 1 = MIDI Clock, 2 = Unitor/SMPTE. See `C:0x439b2` and the 3.21 input probes. | 0(115) 1(2) | `C:0x434c2[18]`, `C:0x11c7c`, `C:0x13a38` | CONFIRMED (field) / INFERRED (enum) |
 | 0x326 | b | **Current pattern number**, 0–99 (number box in the PATTERN title, object 108). Collected from `0x4b8a0` before save (`C:0x1356a`). | 0–99, 22 distinct; default 1 | `C:0x434c2[25]`, `C:0x14400` | CONFIRMED |
@@ -144,9 +145,11 @@ the engine variable `*(0x4b324)` set by `C:0x15902/0x15926`.
 | 0x37C | l×2 | No accessor found. | 0 always | — | UNKNOWN |
 | 0x384 | l | **Song position at save time** (main-screen time and BAR boxes, objects 28/32). `C:0x1355a` copies the engine's current position (block 0x0E +0x10) here; after a load the position is reset to 0x1E00 (`C:0x19b14`) and this field is rewritten. | 0x1E00(76), up to 0x3A722 | `C:0x434c2[23,24]`, `C:0x1e4dc` | CONFIRMED — volatile |
 | 0x388 | l | **Left locator** (object 66). Engine compares it with the play position for cycle/autodrop (`E:0x15ef8`, `E:0x15f78`). Stored pre-roll ticks before the displayed position (default 0x1DF0 = bar 1 − 16; `C:0x16f9e`). | 0x1DE0–0x33BE0; default 0x1DF0 | `C:0x434c2[26]`, `C:0x1440c` | CONFIRMED |
-| 0x38C | l×9 | **Left-locator memories 1–9** (`C:0x123aa`: D1 = 0–8 → `0x388 + 4·(n+1)`; store copies 0x388 in, recall copies out). Defaults for 1–8: `0x1DF0 + n·0xC00` (n = 0–7); the 9th (0x3AC) is never initialised. | 0x3AC always 0 | `C:0x123aa`, `C:0x14430` | CONFIRMED |
+| 0x38C | l×8 | **Saved left locators F3–F10.** Shift stores, unmodified key recalls both values. Defaults to 0x1DF0 + n·0xC00 for n = 0–7. | 8 entries | `C:0x123aa`, `C:0x14430`, `C:0x165e2` | CONFIRMED |
+| 0x3AC | l | Unused gap. No corresponding function key. | 0 always | — | UNKNOWN |
 | 0x3B0 | l | **Right locator** (object 67), stored as end − 1 tick (display adds 1, `C:0x16f82`). | 0x20EF–0x371DF; default 0x29EF | `C:0x434c2[27]`, `C:0x1441c`, `E:0x15ec4` | CONFIRMED |
-| 0x3B4 | l×9 | **Right-locator memories 1–9**, defaults `0x29EF + n·0xC00`; 0x3D4 never initialised. | 0x3D4 always 0 | `C:0x123aa`, `C:0x14450` | CONFIRMED |
+| 0x3B4 | l×8 | **Saved right locators F3–F10.** Defaults to 0x29EF + n·0xC00. Stored inclusive as in the active pair. | 8 entries | `C:0x123aa`, `C:0x14450`, `C:0x165e2` | CONFIRMED |
+| 0x3D4 | l | Unused gap. No corresponding function key. | 0 always | — | UNKNOWN |
 | 0x3D8 | l | **Runtime pointer.** Engine init stores the absolute address `E:0x1a354` (`E:0x13f7a`); CREATOR overwrites it with `*(0x4ba66)` (`C:0x20f96`); the engine pushes it on its own work stack (`E:0x15b3e`). Values are RAM addresses of the saving machine. | 42 distinct, 0x55798–0x185260 | code + corpus | INFERRED — volatile, ignore |
 | 0x3DC | l | **Program-copy serial, long part.** Save copies the long at engine block 0x0E +0x40 (`E:0x1a1da`) (`C:0x196fc–0x1970c`). Validity test `C:0x4009c`: value = n·(n+1) and (n+1) has exactly seven 1-bits in its low 16 bits. Load only checks validity, not equality with the running copy. | DE32 (n=238), 29B7EE (1653), 2C1CCC54 (27204), 31B9BEBC, 4BB0F75C, 6CF44306 — all pass the test | code + corpus | CONFIRMED |
 | 0x3E0 | l | **Print "Left Limit"** (Printer dialog, `CR3` tree 5 object 13), signed position relative to the song start. The dialog works on a 20-byte copy: header 0x3E0–0x3EF + 0x3F4–0x3F7 (`C:0x2b256`). | 0 (116), −192 (1) | `C:0x457a2` | CONFIRMED |
@@ -248,8 +251,6 @@ these fields): 0x3F0 (from 0x006), 0x330–0x36F (groove defaults when
 
 ## 6. Open items
 
-- 0x032 (0xFFFC in 11 files from two program copies) — no accessor in
-  CREATOR.RSC, NOTATOR.PRG or NOTATOR.FTN. `PAR.TAB` was only pattern-scanned.
 - 0x010–0x01B constants (5,5,5,5,0,0xFF) — written once by the engine, never
   read by constant offset; probably leftovers of an earlier format.
 - Parameter-box record 30 binds main-screen object 41 (the AUTODROP box, also

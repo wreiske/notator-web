@@ -177,6 +177,8 @@ pub struct SonDocument {
     /// Last projection sent by playerUpdate. Ordinary readers pay no cache cost.
     displayed: Vec<Vec<crate::types::Track>>,
     display_scale: u8,
+    through_pattern: u16,
+    pattern_mute_source: (usize, Option<u8>),
     /// A copied track (header and events).
     clipboard: Option<TrackBlock>,
     /// Active real-time recording session (Slot 1 buffer).
@@ -283,6 +285,8 @@ impl SonDocument {
             song: None,
             displayed: Vec::new(),
             display_scale: 0,
+            through_pattern: 1,
+            pattern_mute_source: (0, None),
             clipboard: None,
             rec_session: None,
             buffer: Default::default(),
@@ -306,6 +310,8 @@ impl SonDocument {
             song: None,
             displayed: Vec::new(),
             display_scale: 0,
+            through_pattern: 1,
+            pattern_mute_source: (0, None),
             clipboard: None,
             rec_session: None,
             buffer: Default::default(),
@@ -323,7 +329,10 @@ impl SonDocument {
 
     fn song(&mut self) -> &SongData {
         if self.song.is_none() {
-            self.song = Some(view::build_song_data(&self.image));
+            let mut view = view::build_through(&self.image, self.through_pattern);
+            view.pattern_mute_source = self.pattern_mute_source;
+            if let Some(take) = &self.rec_session { take.monitor_mute_groups(&mut view); }
+            self.song = Some(view);
         }
         self.song.as_ref().unwrap()
     }
@@ -1127,6 +1136,47 @@ impl SonDocument {
     pub fn set_time_signature(&mut self, numerator: u16, denominator: u16) -> bool {
         self.song = None;
         self.image.set_time_signature(numerator, denominator)
+    }
+
+    /// Make an unused pattern addressable without writing to the file.
+    #[wasm_bindgen(js_name = inspectPattern)]
+    pub fn inspect_pattern(&mut self, pattern: u16) -> Result<bool, JsError> {
+        if pattern >= PATTERN_COUNT { return Err(err("Choose a pattern from 0 to 99.")); }
+        let upper = self.image.param_u8(edit::P_OPTION_FLAGS) & 1 != 0 && pattern > 0;
+        let last = (pattern + u16::from(upper)).min(PATTERN_COUNT - 1);
+        let visible = self.song().patterns.len() > last as usize;
+        self.through_pattern = self.through_pattern.max(last);
+        if visible { return Ok(false); }
+        self.song = None;
+        Ok(true)
+    }
+
+    /// Like the Arrange cursor, this does not alter serialised song data.
+    #[wasm_bindgen(js_name = patternMuteSource)]
+    pub fn pattern_mute_source(&mut self, row: usize, chain: Option<u8>) {
+        self.pattern_mute_source = (row, chain.filter(|c| *c <= 3));
+        if let Some(song) = &mut self.song {
+            song.pattern_mute_source = self.pattern_mute_source;
+        }
+    }
+
+    #[wasm_bindgen(js_name = performanceMemories)]
+    pub fn performance_memories(&self) -> Result<JsValue, JsError> {
+        to_js(&self.image.performance_memories())
+    }
+
+    #[wasm_bindgen(js_name = locatorMemory)]
+    pub fn locator_memory(&mut self, key: usize, store: bool) -> Result<JsValue, JsError> {
+        let range = self.image.locator_memory(key, store).map_err(err)?;
+        if !store { self.song = None; }
+        to_js(&range)
+    }
+
+    #[wasm_bindgen(js_name = muteGroup)]
+    pub fn mute_group(&mut self, key: usize, store: bool, index: usize, revision: &str) -> Result<bool, JsError> {
+        let changed = self.image.mute_group(key, store, index, revision).map_err(err)?;
+        if changed && !store { self.song = None; }
+        Ok(changed)
     }
 
     /// Set cycle, click, count-in and locators from a Transport object.
@@ -1989,6 +2039,7 @@ impl SonDocument {
         thru.arrange_transpose = arrange_transpose;
         self.buffer.clear();
         self.thru_proc = Some(thru);
+        if self.rec_session.is_some() { self.song = None; }
         self.rec_session = Some(record::RecordSession::start(&self.image, rec_mode, slot));
         Ok(())
     }
@@ -2052,6 +2103,21 @@ impl SonDocument {
         let at = self.raw_time(view_tick);
         let Some(cfg) = tempo::read_tempo_interpreter(&self.image) else {return false};
         self.rec_session.as_mut().is_some_and(|s| s.capture_trigger(at, &cfg))
+    }
+
+    #[wasm_bindgen(js_name = recordGroupRecall)]
+    pub fn record_group_recall(&mut self, view_tick: f64, key: usize, index: usize, revision: &str) -> Result<u16, JsError> {
+        let tick = self.raw_time(view_tick);
+        let take = self.rec_session.as_mut().ok_or_else(|| err("Start a take first."))?;
+        let changed = take.recall_mute_group(&self.image, tick, key, index, revision).map_err(err)?;
+        if let Some(song) = &mut self.song { take.monitor_mute_groups(song); }
+        Ok(changed)
+    }
+
+    #[wasm_bindgen(js_name = recordMuteGroup)]
+    pub fn record_mute_group(&mut self, view_tick: f64, before: u16, after: u16) -> u16 {
+        let tick = self.raw_time(view_tick);
+        self.rec_session.as_mut().map_or(0, |s| s.capture_mute_group(tick, before, after))
     }
 
     #[wasm_bindgen(js_name = recordMute)]
@@ -2158,7 +2224,7 @@ impl SonDocument {
     /// Cancel an active recording session without mutating the song.
     #[wasm_bindgen(js_name = recordCancel)]
     pub fn record_cancel(&mut self) {
-        self.rec_session = None;
+        if self.rec_session.take().is_some() { self.song = None; }
         self.thru_proc = None;
     }
 
