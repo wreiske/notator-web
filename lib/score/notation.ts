@@ -48,6 +48,10 @@ export interface StaffChange extends StaffState {
   changeClef: boolean;
   changeKey: boolean;
   previousKey: number;
+  /** Distinguish actual file symbols, even at tick zero, from defaults
+   * or signs repeated at the start of a staff. */
+  writtenClef?: boolean;
+  writtenKey?: boolean;
 }
 
 /** P_USER 80/81 and 82/83 apply at their own ticks, including mid-bar.
@@ -62,7 +66,7 @@ export function staffChanges(
   firstTick = 0,
 ): StaffChange[] {
   const storedKey = lower ? style?.lowerKey : style?.upperKey;
-  const first = {
+  const first: StaffChange = {
     tick: firstTick,
     clef:
       overrideClef ??
@@ -94,15 +98,19 @@ export function staffChanges(
             changeClef: false,
             changeKey: false,
             previousKey: prev.keyFifths,
+            writtenKey: false,
+            writtenClef: false,
           };
     if (changeClef) {
       cur.clef = sym.value & 7;
       cur.changeClef = true;
+      cur.writtenClef = true;
     }
     if (changeKey) {
       cur.keyFifths = Math.min(14, sym.value & 15) - 7;
       cur.minor = !!(sym.value & 16);
       cur.changeKey = true;
+      cur.writtenKey = true;
     }
     if (cur !== prev) changes.push(cur);
   }

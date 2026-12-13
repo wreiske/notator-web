@@ -1,4 +1,10 @@
 import type { EngravedTrackScore, TickAnchor } from "./engraver";
+import {
+  cancelledFifths,
+  changeWidth,
+  staffAt,
+  type StaffChange,
+} from "./notation";
 import type { ImgPrinter } from "@/lib/son-parser/types";
 
 export type PrintSurface = {
@@ -14,6 +20,7 @@ export const PRINT_METRICS = {
     unit: 8,
     scale: 6 / 9,
     clef: 28,
+    keyStep: 7,
     margin: 1,
     pen: 1,
   },
@@ -21,6 +28,7 @@ export const PRINT_METRICS = {
     unit: 16,
     scale: 12 / 9,
     clef: 61,
+    keyStep: 14,
     margin: 2,
     pen: 2,
   },
@@ -28,6 +36,7 @@ export const PRINT_METRICS = {
     unit: 25,
     scale: 20 / 9,
     clef: 94,
+    keyStep: 22,
     margin: 3,
     pen: 3,
   },
@@ -36,8 +45,61 @@ export interface PrintMetrics {
   unit: number;
   scale: number;
   clef: number;
+  keyStep: number;
   pen: number;
   margin: number;
+}
+
+export type SignMetrics = Pick<PrintMetrics, "unit" | "clef" | "keyStep">;
+
+/** F:27146..27246. An opening key is fixed before justification.
+ * Later changes reserve one extra column, plus a separator between
+ * cancellation naturals and the new signature. */
+export function printSignWidth(
+  change: StaffChange,
+  metrics: SignMetrics,
+  opening: boolean,
+) {
+  const clef = change.changeClef ? metrics.clef : 0;
+  if (!change.changeKey) return clef;
+  const count = Math.abs(change.keyFifths);
+  const natural = cancelledFifths(change);
+  const gap = opening ? 0 : natural && count ? 2 : 1;
+  const key = (count + natural + gap) * metrics.keyStep;
+  return (
+    clef + key + (opening && key && !clef ? Math.floor(metrics.unit / 2) : 0)
+  );
+}
+
+/** First ink column of each vertical stroke, in printer dots. A
+ * signature inside the line is placed back from the following beat,
+ * including a half-step gap after any cancellation naturals. */
+export function printedKeyStrokes(
+  change: StaffChange,
+  metrics: SignMetrics,
+  opening: boolean,
+  noteLeft: number,
+) {
+  const { keyStep: step } = metrics;
+  const count = cancelledFifths(change);
+  const base = opening ? 0 : noteLeft - printSignWidth(change, metrics, false);
+  const start =
+    base +
+    (change.changeClef
+      ? metrics.clef
+      : opening
+        ? Math.floor(metrics.unit / 2)
+        : 0);
+  const sharp = change.keyFifths > 0;
+  // The IMG glyphs have distinct side bearings at each size.
+  const natural = step === 22 ? 2 : step === 14 ? -1 : 0;
+  const bearing = step <= 7 ? 0 : sharp ? -2 : 1;
+  return {
+    step,
+    natural: start + natural,
+    key: start + count * step + (count ? Math.floor(step / 2) : 0) + bearing,
+    pen: step === 22 ? 2 : 1,
+  };
 }
 
 /** F:27356..2742e, in 192-tick units. The 68000 uses the signed low word
@@ -53,6 +115,7 @@ interface Column {
   attack: boolean;
   openTie: boolean;
   space: number;
+  signs: number;
 }
 
 export interface PrintBar {
@@ -66,28 +129,50 @@ export function printBar(
   scores: EngravedTrackScore[],
   index: number,
   distance: number,
-  { unit, scale }: PrintMetrics,
-  advance = unit,
+  metrics: PrintMetrics,
+  parts?: SignMetrics[],
 ): PrintBar {
+  const { unit, scale } = metrics;
+  const advance = parts?.at(-1)?.unit ?? unit;
   const columns = new Map<number, Column>();
   const length = scores[0].measures[index].lengthTicks;
   const column = (tick: number) => {
     let c = columns.get(tick);
     if (!c) {
-      c = { accidentals: false, attack: false, openTie: false, space: 0 };
+      c = {
+        accidentals: false,
+        attack: false,
+        openTie: false,
+        space: 0,
+        signs: 0,
+      };
       columns.set(tick, c);
     }
     return c;
   };
   column(0);
   let tail = 0;
-  for (const score of scores) {
+  for (const [i, score] of scores.entries()) {
     const m = score.measures[index];
     tail = Math.max(tail, (m.tailSpace ?? 0) * scale);
     for (const [tick, width] of m.signWidths) {
       if (tick < 0 || tick >= length) continue;
       const c = column(tick);
-      c.space = Math.max(c.space, width * scale);
+      // On-screen widths include both the sign and any explicit
+      // spacing command at this tick. Only replace the sign part.
+      let screen = 0;
+      if (tick)
+        for (const id of score.staffIds) {
+          const at = m.startTick + tick;
+          const change = staffAt(score.signs[id], at);
+          if (change.tick !== at) continue;
+          screen = Math.max(screen, changeWidth(change));
+          c.signs = Math.max(
+            c.signs,
+            printSignWidth(change, parts?.[i] ?? metrics, false),
+          );
+        }
+      c.space = Math.max(c.space, (width - screen) * scale);
     }
     for (const id of score.staffIds) {
       for (const item of m.staves[id].items) {
@@ -140,7 +225,12 @@ export function printBar(
         // Minimum spacing follows the largest staff, but the advance
         // uses the last staff size even if its note is held or absent.
         advance +
-        Math.max(minimum, ticks.length === 1 ? Math.ceil(unit / 2) : unit);
+        Math.max(
+          minimum,
+          ticks.length === 1
+            ? Math.ceil(unit / 2)
+            : unit + (columns.get(ticks[i + 1])?.signs ?? 0),
+        );
     }
   }
   const width = x + tail;

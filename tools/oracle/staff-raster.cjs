@@ -1,0 +1,111 @@
+// Optional check against the rendered SVG, including the React component and
+// monochrome threshold. Requires sharp, installed with Next on most systems.
+const assert = require("node:assert/strict");
+const sharp = require("sharp");
+const { createElement } = require("react");
+const { renderToStaticMarkup } = require("react-dom/server");
+const { keys, song, layout, surface } = require("./staff321.cjs");
+const { sheets, digest } = require("./format321.cjs");
+const { ScoreView } = require("../../components/score/ScoreView.tsx");
+const { packMonochrome } = require("../../lib/score/img.ts");
+const references = require("../../tests/staff321.json");
+
+async function render(p) {
+  const d = await song(p);
+  try {
+    const img = surface(p);
+    const { parts, meta } = sheets(d, { full: false }, img);
+    const totalTicks = p.bars * 768;
+    const markup = renderToStaticMarkup(
+      createElement(ScoreView, {
+        tracks: parts,
+        trackMetaBySlot: meta,
+        signatures: d.songData().signatures,
+        options: {
+          staffMode: "auto",
+          displayQuantize: 0,
+          keyFifths: null,
+          written: true,
+          range: { start: 0, end: totalTicks },
+        },
+        printLayout: d.printPageLayout(),
+        totalTicks,
+        ticksPerMeasure: 768,
+        currentTick: 0,
+        isPlaying: false,
+        theme: "atari",
+        output: true,
+        pageMode: true,
+        imagePage: img,
+      }),
+    );
+    const artwork = markup.match(
+      /<svg\b[^>]*data-score-page[^>]*>[\s\S]*?<\/svg>/g,
+    );
+    assert.equal(artwork?.length, 1);
+    const { width, height, dpi } = img;
+    const frame =
+      '<svg xmlns="http://www.w3.org/2000/svg" width="' +
+      width +
+      '" height="' +
+      height +
+      '" viewBox="0 0 ' +
+      width +
+      " " +
+      height +
+      '">';
+    const xml = artwork[0].replace(/^<svg[^>]*>/, frame);
+    const { data, info } = await sharp(Buffer.from(xml))
+      .ensureAlpha()
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    assert.equal(info.channels, 4);
+    return packMonochrome(
+      new Uint8ClampedArray(data.buffer, data.byteOffset, data.byteLength),
+      width,
+      dpi,
+      true,
+    );
+  } finally {
+    d.close();
+  }
+}
+
+async function main() {
+  const totals = { pages: 0, signs: 0, stems: 0, bars: 0 };
+  for (const [name, p] of Object.entries(keys)) {
+    const rows = await layout(p);
+    assert.equal(digest(JSON.stringify(rows)), references[name], name);
+    const bitmap = await render(p);
+    const stride = p.width / 8;
+    // A glyph can have rounded ends. Sample the central verticals rather
+    // than requiring every antialiased pixel to match an Atari bitmap.
+    function vertical(kind, x, y, n, fraction) {
+      let dark = 0;
+      for (let j = 0; j < n; j++) {
+        if (bitmap[(y + j) * stride + (x >> 3)] & (128 >> (x & 7))) dark++;
+      }
+      assert.ok(
+        dark >= fraction * n,
+        [name, kind, x, y, dark + "/" + n].join(" "),
+      );
+    }
+    for (const row of rows) {
+      for (const { kind, x, y } of row.accidentals) {
+        vertical(kind, x, y - Math.floor(row.step * 0.8), row.step, 0.85);
+        totals.signs++;
+      }
+      for (const x of row.stems) {
+        vertical("stem", x, row.y, 3 * row.step, 0.9);
+        totals.stems++;
+      }
+      for (const x of row.bars) {
+        vertical("bar", x, row.y, 4 * row.step, 0.92);
+        totals.bars++;
+      }
+    }
+    totals.pages++;
+  }
+  console.log(totals);
+}
+void main();

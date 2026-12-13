@@ -41,7 +41,7 @@ import { CLEFS, cancelledFifths, changeWidth, staffAt, type StaffChange } from "
 import { StaffGrip, type ChangeStaff } from "./StaffControls";
 import { ScoreLineControls, type EditFormat } from "./ScoreLineControls";
 import { STAFF_EMPTY, staffDrawing, staffLayout } from "@/lib/score/staff-layout";
-import { PRINT_METRICS, type PrintSurface } from "@/lib/score/print-spacing";
+import { PRINT_METRICS, printedKeyStrokes, printSignWidth, type PrintSurface } from "@/lib/score/print-spacing";
 import { LABEL_WIDTH, paginateScore, printedBarNumber, type ScoreSystem, type PaperSize } from "@/lib/score/pages";
 import { snapDisplay, snapTuplet } from "@/lib/score/rhythm";
 import { layoutCaptions, printerTier } from "@/lib/score/typography";
@@ -296,7 +296,8 @@ function PianoBraceGlyph({
   );
 }
 
-function StaffSigns({ change, x, bottom, color, drums = false }: {
+function StaffSigns({ change, x, bottom, color, drums = false, printed }: {
+  printed?: {origin:number; scale:number; strokes:ReturnType<typeof printedKeyStrokes>};
   change: StaffChange; x: number; bottom: number; color: string; drums?: boolean;
 }) {
   const { clef, changeClef, changeKey, keyFifths, previousKey } = change;
@@ -304,6 +305,14 @@ function StaffSigns({ change, x, bottom, color, drums = false }: {
   const center = x + 14;
   const keyX = x + (changeClef ? 30 : 0) + 4;
   const cancelled = cancelledFifths(change);
+  const markX = (i: number, natural: boolean) => {
+    if(!printed) return keyX + (i+(natural?0:cancelled))*9;
+    const {origin,scale,strokes}=printed;
+    const left=(natural ? strokes.natural : strokes.key)+i*strokes.step;
+    // Align the SVG's left stem rather than centering a glyph box.
+    const offset=!natural && keyFifths>0 ? 2.3 : 2.5;
+    return origin+(left+strokes.pen/2)/scale+offset;
+  };
   const pos = (key: number, index: number) => {
     const positions = def.family === "F"
       ? key > 0 ? BASS_SHARP_POS : BASS_FLAT_POS
@@ -337,11 +346,11 @@ function StaffSigns({ change, x, bottom, color, drums = false }: {
       >8</text>}
       {changeKey && !drums && <>
         {Array.from({ length: cancelled }, (_, i) => (
-          <AccidentalGlyph key={`cancel-${i}`} kind="natural" x={keyX + i * 9}
+          <AccidentalGlyph key={`cancel-${i}`} kind="natural" x={markX(i,true)}
             y={pos(previousKey, Math.abs(previousKey) - cancelled + i)} color={color} />
         ))}
         {Array.from({ length: Math.abs(keyFifths) }, (_, i) => (
-          <AccidentalGlyph key={i} kind={keyFifths > 0 ? "sharp" : "flat"} x={keyX + (i + cancelled) * 9}
+          <AccidentalGlyph key={i} kind={keyFifths > 0 ? "sharp" : "flat"} x={markX(i,false)}
             y={pos(keyFifths, i)} color={color} />
         ))}
       </>}
@@ -942,11 +951,11 @@ export function ScoreView({
                       const changes = score.signs[staffId].filter(c =>
                         c.tick >= measure.startTick && c.tick < measure.startTick + measure.lengthTicks
                       );
+                      const leading = changes[0]?.tick===measure.startTick ? changes[0] : undefined;
                       const timeSigX = metrics
                         ? mx + Math.max(5, Math.min(
                             measure.contentStartX - stemOffset * 3,
-                            ((changes[0]?.changeClef ? geometry.metrics.clef : 0) + geometry.metrics.unit) / (metrics.scale*factor)
-                              + (changes[0]?.changeKey && changes[0].keyFifths ? 9 * Math.abs(changes[0].keyFifths) + 6 : 0),
+                            ((leading ? printSignWidth(leading,layout.spec,mIdx===0) : 0) + geometry.metrics.unit) / (metrics.scale*factor),
                           )) - 4
                         : mx + measure.contentStartX - 24;
 
@@ -969,7 +978,14 @@ export function ScoreView({
                             const rel = change.tick - measure.startTick;
                             const x = rel === 0 ? mx + (metrics ? 6 : 3) : mx + tickInMeasureToX(measure, rel) - changeWidth(change) - 18;
                             if(score.singleLine)return null;
-                            return <StaffSigns key={change.tick} change={change} x={x}
+                            const scale = metrics ? metrics.scale*factor : 1;
+                            const printed = metrics && change.changeKey ? {
+                              origin:mx,
+                              scale,
+                              strokes:printedKeyStrokes(change,layout.spec,mIdx===0&&rel===0,
+                                tickInMeasureToX(measure,rel)*scale-geometry.metrics.unit/2),
+                            }:undefined;
+                            return <StaffSigns key={change.tick} change={change} x={x} printed={printed}
                               bottom={sBottomY} color={pal.ink} drums={score.percussionClef} />;
                           })}
 

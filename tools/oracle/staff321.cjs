@@ -8,6 +8,13 @@ const { printer, sheets, digest } = require("./format321.cjs");
 const { newSonDocument } = require("../../lib/son-parser/wasm-adapter.ts");
 const { plan } = require("./gesture321.cjs");
 const { legacyInkWidth } = require("../../lib/score/img.ts");
+const { printedKeyStrokes } = require("../../lib/score/print-spacing.ts");
+const { cancelledFifths } = require("../../lib/score/notation.ts");
+const {
+  tickInMeasureToX,
+  TREBLE_SHARP_POS,
+  TREBLE_FLAT_POS,
+} = require("../../lib/score/engraver.ts");
 
 const cases = {},
   narrow = {};
@@ -162,7 +169,63 @@ for (const dpi of [72, 180, 300]) {
       height: dpi === 180 ? 256 : dpi === 72 ? 160 : 388,
     };
 }
-Object.assign(cases, later, edges);
+const keys = {};
+for (const dpi of [72, 180, 300]) {
+  const unit = { 72: 8, 180: 16, 300: 25 }[dpi];
+  const sheet = {
+    dpi,
+    width: { 72: 448, 180: 896, 300: 1400 }[dpi],
+    height: unit * 22,
+    fixed: 2,
+    bars: 2,
+  };
+  for (let k = -7; k <= 7; k++)
+    keys[`key${dpi}s${k + 7}`] = { ...sheet, fifths: k };
+  for (const at of [768, 384])
+    for (const [fifths, endKey] of [
+      [0, 4],
+      [4, 0],
+      [4, 2],
+      [2, 4],
+      [4, -3],
+      [-3, 4],
+      [-3, -1],
+      [-1, -3],
+      [3, 3],
+      [0, 0],
+      [-2, 0],
+    ]) {
+      keys[`km${dpi}t${at}a${fifths + 7}b${endKey + 7}`] = {
+        ...sheet,
+        fifths,
+        at,
+        endKey,
+      };
+    }
+  const taller = { ...sheet, fifths: -3, height: unit * 36 };
+  for (const header of [true, false])
+    for (const clef of [true, false])
+      for (const key of [true, false]) {
+        keys[`ko${dpi}h${+header}c${+clef}k${+key}`] = {
+          ...taller,
+          header,
+          layout: {
+            printClef: clef ? "allStaves" : "none",
+            printKey: key ? "allStaves" : "none",
+          },
+        };
+      }
+  for (const endKey of [-1, 0, -6, -4]) {
+    keys[`kr${dpi}k${7 + endKey}`] = {
+      ...taller,
+      fifths: -4,
+      at: 768,
+      endKey,
+      fixed: 1,
+    };
+  }
+}
+Object.assign(cases, later, edges, keys);
 function surface(p) {
   const [width, height] = {
     72: [448, 712],
@@ -198,12 +261,20 @@ async function song(p, native = false) {
             Math.floor(n / count) * 768 +
             (n % count) * delta +
             (count === 3 ? 192 : 0);
-          return { start, end: start + delta, key: 65 + 2 * i, velocity: 80 };
+          const k = p.at != null && start >= p.at ? p.endKey : p.fifths;
+          // Follow F4 in the current key, including F flat and F sharp.
+          const key = (k > 0 ? 66 : k === -7 ? 64 : 65) + 2 * i;
+          return { start, end: start + delta, key, velocity: 80 };
         }),
       );
+      if (p.fifths != null && !p.header)
+        d.addSymbol(1, i, 82, 0, p.fifths + 7, 0, null, 0, 0);
+      if (p.at != null)
+        d.addSymbol(1, i, 82, p.at, p.endKey + 7, 0, null, 0, 0);
       const s = d.trackStaffStyle(1, i);
       d.setTrackStaffStyle(1, i, {
         ...s,
+        ...(p.header ? { upperKey: p.fifths + 7 } : {}),
         displayQuantize: p.width ? 13 : s.displayQuantize,
         upperGap: p.gaps?.[i] ?? 34,
         lowerGap: p.lower ?? s.lowerGap,
@@ -266,6 +337,45 @@ async function reference(dir, name, record) {
     );
   return join(path, "PROBE.IMG");
 }
+function signatureMarks(s, t, part, id, y) {
+  const result = [];
+  const pos = (k) => (k > 0 ? TREBLE_SHARP_POS : TREBLE_FLAT_POS);
+  for (const ch of t.signs[id]) {
+    if (!ch.changeKey) continue;
+    const m = t.measures.find(
+      (m) => m.startTick <= ch.tick && ch.tick < m.startTick + m.lengthTicks,
+    );
+    const base = s.x + m.x * s.scale;
+    const noteLeft =
+      tickInMeasureToX(m, ch.tick - m.startTick) * s.scale - part.unit / 2;
+    const marks = printedKeyStrokes(
+      ch,
+      part,
+      ch.tick === s.firstTick,
+      noteLeft,
+    );
+    const add = (kind, x, n) =>
+      result.push({
+        kind,
+        x: Math.round(base + x),
+        y: y + ((8 - n) * part.step) / 2,
+      });
+    const count = cancelledFifths(ch);
+    for (let i = 0; i < count; i++)
+      add(
+        "natural",
+        marks.natural + i * marks.step,
+        pos(ch.previousKey)[Math.abs(ch.previousKey) - count + i],
+      );
+    for (let i = 0; i < Math.abs(ch.keyFifths); i++)
+      add(
+        ch.keyFifths > 0 ? "sharp" : "flat",
+        marks.key + i * marks.step,
+        pos(ch.keyFifths)[i],
+      );
+  }
+  return result;
+}
 // These probes use F4 and G4 on treble staves. Three steps of
 // continuous ink identify a stem, four a bar. At the smallest size, or
 // when a zero gap puts one staff directly on another, they can merge.
@@ -301,6 +411,9 @@ async function layout(p) {
           return {
             y,
             step: part.step,
+            ...(p.fifths != null
+              ? { accidentals: signatureMarks(s, t, part, id, y) }
+              : {}),
             ...(p.checkEdge
               ? { inkWidth: legacyInkWidth(p.width, p.dpi) }
               : {}),
@@ -358,7 +471,26 @@ function check(path, p, rows) {
   // dots there. Read the rules and verticals after the clef, including
   // for a miniature part sharing the same horizontal space.
   const safe = Math.max(...rows.map((r) => r.step)) * 3;
-  for (const { y, step, x, right, bars, stems } of rows) {
+  for (const { y, step, x, right, bars, stems, accidentals = [] } of rows) {
+    // Check the uninterrupted part of the left stem of each glyph.
+    // Both verticals in a sharp can also reach the stem detector.
+    const glyphs = new Set();
+    for (const mark of accidentals) {
+      const [lo, hi] = {
+        72: { sharp: [-6, 9], flat: [-9, 5], natural: [-8, 6] },
+        180: { sharp: [-18, 20], flat: [-23, 8], natural: [-19, 12] },
+        300: { sharp: [-30, 32], flat: [-34, 12], natural: [-29, 17] },
+      }[p.dpi][mark.kind];
+      for (let i = lo; i < hi; i++)
+        assert.ok(
+          ink(mark.x, mark.y + i),
+          `Missing ${mark.kind} at ${mark.x},${mark.y + i}`,
+        );
+      if (mark.kind === "sharp") {
+        glyphs.add(mark.x);
+        glyphs.add(mark.x + { 72: 3, 180: 7, 300: 9 }[p.dpi]);
+      }
+    }
     for (let j = 0; j <= 4; j++) {
       const r = y + j * step;
       lines.add(r);
@@ -369,7 +501,9 @@ function check(path, p, rows) {
       )
         if (!ink(a, r)) throw Error("Missing staff line at " + [a, r]);
     }
-    const all = columns(x, y, 3 * step).filter((a) => a === x || a > x + safe);
+    const all = columns(x, y, 3 * step).filter(
+      (a) => a === x || (a > x + safe && !glyphs.has(a)),
+    );
     // Only a one-dot pen on a flush right edge loses a complete line.
     const visible = bars.filter((b) => b < available);
     // On two extremely narrow sheets the last stem lies outside
@@ -428,6 +562,7 @@ module.exports = {
   narrow,
   later,
   edges,
+  keys,
   song,
   surface,
   reference,

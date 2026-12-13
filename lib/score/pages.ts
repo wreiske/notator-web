@@ -7,6 +7,8 @@ import {
 } from "./engraver";
 import {
   printBar,
+  printSignWidth,
+  type SignMetrics,
   PRINT_METRICS,
   type PrintBar,
   type PrintMetrics,
@@ -14,7 +16,7 @@ import {
 } from "./print-spacing";
 import { fitFirstBar, barSection } from "./bar-wrap";
 import { staffLayout } from "./staff-layout";
-import { cancelledFifths, staffAt, type StaffChange } from "./notation";
+import { staffAt, type StaffChange } from "./notation";
 
 export const PAPER = {
   a4: { width: 794, height: 1123, name: "A4" },
@@ -90,16 +92,18 @@ function initialChange(
 ): StaffChange {
   const state = staffAt(changes, tick);
   // Actual changes in the music still apply with header repetition off.
-  const atChange = state.tick === tick && tick > 0;
+  const atChange = state.tick === tick;
   return {
     ...state,
     tick,
-    previousKey: atChange ? state.previousKey : 0,
+    // On a fresh system the signature stands on its own. Cancellation
+    // naturals apply when both keys appear on the same system.
+    previousKey: 0,
     changeKey:
-      (atChange && state.changeKey) ||
+      (atChange && state.writtenKey) ||
       repeat(layout?.printKey ?? "allStaves", start),
     changeClef:
-      (atChange && state.changeClef) ||
+      (atChange && state.writtenClef) ||
       repeat(layout?.printClef ?? "allStaves", start),
   };
 }
@@ -202,7 +206,7 @@ function placeScore(
 
 interface LineMeasure extends PrintBar {
   prefix: number;
-  clef: number;
+  fixedWidth: number;
 }
 
 function barPrefix(
@@ -211,11 +215,12 @@ function barPrefix(
   first: boolean,
   start: SystemStart,
   metrics: PrintMetrics,
+  parts?: SignMetrics[],
   layout?: PrintPageLayout | null,
 ) {
   let prefix = 0,
-    clef = 0;
-  for (const score of scores) {
+    fixedWidth = 0;
+  for (const [i, score] of scores.entries()) {
     const sig = first
       ? withSignature(initial, start, layout)
       : initial.showTimeSig;
@@ -224,17 +229,14 @@ function barPrefix(
         ? initialChange(score.signs[id], initial.startTick, start, layout)
         : staffAt(score.signs[id], initial.startTick);
       const changed = first || change.tick === initial.startTick;
-      const sign = changed && change.changeClef ? metrics.clef : 0;
-      const fifths =
-        changed && change.changeKey
-          ? Math.abs(change.keyFifths) + cancelledFifths(change)
-          : 0;
-      const key = fifths ? (9 * fifths + 6) * metrics.scale : 0;
-      clef = Math.max(clef, sign);
-      prefix = Math.max(prefix, sign + key + (sig ? 3 * metrics.unit : 0));
+      const signs = changed
+        ? printSignWidth(change, parts?.[i] ?? metrics, first)
+        : 0;
+      if (first) fixedWidth = Math.max(fixedWidth, signs);
+      prefix = Math.max(prefix, signs + (sig ? 3 * metrics.unit : 0));
     }
   }
-  return { prefix, clef };
+  return { prefix, fixedWidth };
 }
 
 function placeBar(
@@ -243,7 +245,8 @@ function placeBar(
   metrics: PrintMetrics,
 ): PlacedBar {
   const project = (x: number) =>
-    (bar.clef + (bar.prefix - bar.clef + x) * stretch) / metrics.scale;
+    (bar.fixedWidth + (bar.prefix - bar.fixedWidth + x) * stretch) /
+    metrics.scale;
   const tickAnchors = bar.anchors.map(({ tick, x }) => ({
     tick,
     x: project(x),
@@ -264,7 +267,7 @@ function printerLine(
   natural: number,
   { unit, scale }: PrintMetrics,
 ) {
-  const rigid = row[0].clef;
+  const rigid = row[0].fixedWidth;
   const stretch = (dots: number) =>
     Math.trunc((dots * (extent - rigid)) / (natural - rigid));
   let source = 0,
@@ -340,13 +343,7 @@ export function paginateScore(
   const endPad = dpi ? 0 : 6;
   const target = (available / nominal - labels - endPad) * metrics.scale;
   const bars = ms.map((_, i) =>
-    printBar(
-      scores,
-      i,
-      minDistance,
-      metrics,
-      dpi ? staffs.parts.at(-1)?.unit : undefined,
-    ),
+    printBar(scores, i, minDistance, metrics, dpi ? staffs.parts : undefined),
   );
   const pages: ScorePage[] = [];
   let top = 0,
@@ -364,7 +361,7 @@ export function paginateScore(
       const row: LineMeasure[] = [];
       while (first + row.length < ms.length) {
         const i = first + row.length;
-        const { prefix, clef } = barPrefix(
+        const { prefix, fixedWidth } = barPrefix(
           scores,
           from && !row.length
             ? { ...ms[i], startTick: firstTick, showTimeSig: false }
@@ -372,6 +369,7 @@ export function paginateScore(
           !row.length,
           start,
           metrics,
+          dpi ? staffs.parts : undefined,
           layout,
         );
         let bar = bars[i];
@@ -392,8 +390,8 @@ export function paginateScore(
         if (row.length && (fixed ? row.length >= fixed : next > target + 1e-6))
           break;
         natural = next;
-        rigid += clef;
-        row.push({ ...bar, prefix, clef });
+        rigid += fixedWidth;
+        row.push({ ...bar, prefix, fixedWidth });
         if (continuation) break;
       }
       const after = first + (continuation ? 0 : row.length);
@@ -404,7 +402,7 @@ export function paginateScore(
       // the columns, even below half size. Fall back to scaling the
       // system if any two input positions would coincide or invert.
       const projected =
-        dpi && (!justify || target > row[0].clef)
+        dpi && (!justify || target > row[0].fixedWidth)
           ? printerLine(
               row,
               justify ? Math.round(target) : natural,

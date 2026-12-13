@@ -38,8 +38,8 @@ const column = {
   20: PRINT_METRICS[300],
   12: PRINT_METRICS[180],
   6: PRINT_METRICS[72],
-  4: { unit: 6, clef: 18 },
-  2: { unit: 2, clef: 9 },
+  4: { unit: 6, clef: 18, keyStep: 5 },
+  2: { unit: 2, clef: 9, keyStep: 2 },
 };
 
 export function staffSteps(dpi: PrintSurface["dpi"] = 180) {
@@ -83,6 +83,7 @@ export function staffLayout(
       step,
       unit: column[step].unit,
       clef: column[step].clef,
+      keyStep: column[step].keyStep,
       top,
       lower,
       bottom,
