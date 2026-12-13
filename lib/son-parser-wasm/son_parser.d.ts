@@ -88,6 +88,10 @@ export class SonDocument {
      * Review changes to the physical track, then apply with the matching revision.
      */
     batchEdit(pattern: number, track: number, command: any, revision?: string | null): any;
+    bufferClear(): void;
+    bufferRecover(pattern: number, track: number, release: number, upper: boolean): any;
+    bufferSize(): number;
+    bufferTruncated(): boolean;
     /**
      * Change the meter at a later bar line, or remove it with numerator 0.
      */
@@ -814,7 +818,7 @@ export class SonDocument {
      * Process live MIDI input through Notator's Input Filter & MIDI Thru (`N:0x149dc`)
      * for monitoring while stopped or playing.
      */
-    thruProcessMidi(pattern: number, track: number, input_port: number, bytes: Uint8Array, arrange_transpose: number): any;
+    thruProcessMidi(pattern: number, track: number, input_port: number, bytes: Uint8Array, arrange_transpose: number, buffer_tick?: number | null): any;
     /**
      * Convert view tick -> SMPTE subframes via Slot 5 (`C:0x39b48`), or `-1` if unavailable.
      */
@@ -992,6 +996,10 @@ export interface InitOutput {
     readonly sondocument_arrangementSnapshot: (a: number) => [number, number, number];
     readonly sondocument_audioTrigger: (a: number, b: number) => number;
     readonly sondocument_batchEdit: (a: number, b: number, c: number, d: any, e: number, f: number) => [number, number, number];
+    readonly sondocument_bufferClear: (a: number) => void;
+    readonly sondocument_bufferRecover: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
+    readonly sondocument_bufferSize: (a: number) => number;
+    readonly sondocument_bufferTruncated: (a: number) => number;
     readonly sondocument_changeMeter: (a: number, b: number, c: number, d: number) => number;
     readonly sondocument_clearLtc: (a: number) => void;
     readonly sondocument_clearMtc: (a: number) => void;
@@ -1174,7 +1182,7 @@ export interface InitOutput {
     readonly sondocument_tapTempoReset: (a: number) => void;
     readonly sondocument_tempo: (a: number) => number;
     readonly sondocument_tempoInterpreter: (a: number) => [number, number, number];
-    readonly sondocument_thruProcessMidi: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number, number];
+    readonly sondocument_thruProcessMidi: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => [number, number, number];
     readonly sondocument_tickToSmpte: (a: number, b: number) => number;
     readonly sondocument_timingEdit: (a: number, b: number, c: number, d: any, e: number, f: number) => [number, number, number];
     readonly sondocument_toBytes: (a: number) => [number, number];

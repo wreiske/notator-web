@@ -4,11 +4,13 @@ import { StepInputBar, type StepHost } from "@/components/tracks/StepInputBar";
 
 import { useState } from "react";
 import { CycleLayers } from "./CycleLayers";
+import { BufferRecording, type BufferControl } from "./BufferRecording";
 import type { SignatureChange } from "@/lib/son-parser/types";
 import { formatNotatorPos, parseNotatorPos } from "@/lib/notator/format";
 
 interface TransportControlsPanelProps {
   stepHost?: StepHost;
+  buffer?: BufferControl;
   /** Song-absolute tick in Arrange mode, or pattern tick in Pattern mode */
   getSongTick: () => number;
   signatures?: SignatureChange[];
@@ -164,6 +166,7 @@ export function TransportControlsPanel({
   punchActive,
   recordingActive,
   recordingLayers = -1,
+  buffer,
   onDeleteLayer,
   cycleReplace = false,
   onChangeCycleReplace,
@@ -484,6 +487,9 @@ export function TransportControlsPanel({
           </button>
         </div>
       </div>
+      {buffer && !recordArmed && !punchActive && !recordingActive && (
+        <BufferRecording {...buffer} />
+      )}
     </div>
   );
 }

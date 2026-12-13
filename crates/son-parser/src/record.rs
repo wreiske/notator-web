@@ -8,7 +8,10 @@
 #[cfg(feature = "wasm")]
 use serde::{Deserialize, Serialize};
 
+mod buffer;
 mod realtime;
+
+pub use buffer::{RecordingBuffer, BUFFER_LIMIT};
 
 use crate::edit::{P_AUTODROP, P_COUNT_IN, P_CYCLE, P_LEFT_LOCATOR, P_RIGHT_LOCATOR};
 use crate::functions::{commit_track_unmarked, mark_name, place_loop_marker, resort, undo_track};
@@ -665,6 +668,9 @@ pub struct RecordSession {
     pub bar1_snap_enabled: bool,
     pub hi_res_1536: bool,
     pub arrange_mode: bool,
+    /// Upper-bank tracks 17..32 are owned by the previous pattern's
+    /// Arrange entry even though their events live in the next pattern.
+    pub upper_bank: bool,
     pub track_port: u8,
     pub track_forced_ch: u8,
     pub track_transpose: i8,
@@ -719,6 +725,7 @@ impl RecordSession {
             bar1_snap_enabled: true,
             hi_res_1536: img.ticks_per_quarter() > 192,
             arrange_mode: img.param_u8(0x324) != 0,
+            upper_bank: false,
             track_port,
             track_forced_ch,
             track_transpose,
@@ -1097,7 +1104,10 @@ impl RecordSession {
 
         // 4. Arrange mode offset shift (`C:0x31558` -> `C:0x314a2`).
         if self.arrange_mode && slot >= SLOT_FIRST_TRACK {
-            let pat = ((slot - SLOT_FIRST_TRACK) / TRACKS_PER_PATTERN) as u8;
+            let mut pat = ((slot - SLOT_FIRST_TRACK) / TRACKS_PER_PATTERN) as u8;
+            if self.upper_bank && pat > 1 {
+                pat -= 1;
+            }
             if let Some(first_tick) = take.events.first().map(|e| e.position()) {
                 if let Some(offset) = find_arrange_record_offset(img, pat, first_tick) {
                     for ev in &mut take.events {
@@ -1336,15 +1346,23 @@ fn close_orphan_note_ons(t: &mut TrackBlock, grid_ticks: u32) {
 
 /// Find Arrange row offset for recorded events on `pattern` (`C:0x31558` -> `C:0x314a2`).
 fn find_arrange_record_offset(img: &SonImage, pattern: u8, first_tick: u32) -> Option<i64> {
-    let probe = first_tick.saturating_add(0xC0);
     let entries = img.arrangement();
-    let mut best: Option<i64> = None;
-    for e in entries {
-        if e.pattern == pattern && e.position <= probe {
-            best = Some(e.position as i64 - e.upbeat as i64);
-        }
+    // C:314e8..31540 walks chain A through the probe position inclusive.
+    let offset = |probe| entries.iter().rev()
+        .find(|e| e.chain == 0 && e.pattern == pattern && e.position <= probe)
+        .map(|e| i64::from(e.position) - i64::from(e.upbeat));
+    // C:30690..306bc first reaches forward by exactly 192 *file* ticks.
+    // A zero result, including a matching entry at bar 1, retries one
+    // whole bar after the first event using the signature at that event.
+    let first = offset(first_tick.saturating_add(0xc0));
+    if first.unwrap_or_default() != 0 {
+        return first;
     }
-    best
+    let scale = img.ticks_per_quarter() / 192;
+    let tick = first_tick.saturating_sub(TICK_ORIGIN) / scale;
+    let bar = img.signatures().iter().rev().find(|s| s.tick <= tick)
+        .map_or_else(|| img.ticks_per_bar(), |s| s.bar_ticks * scale);
+    offset(first_tick.saturating_add(bar))
 }
 
 // ── 4. Step-Time Input State Machine (`C:0x1d1ba`, `C:0x1d32c`, `C:0x1fc0e`) ─

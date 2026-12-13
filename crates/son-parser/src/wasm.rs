@@ -181,6 +181,8 @@ pub struct SonDocument {
     clipboard: Option<TrackBlock>,
     /// Active real-time recording session (Slot 1 buffer).
     rec_session: Option<record::RecordSession>,
+    /// Unarmed playback only. Never serialised with the document.
+    buffer: record::RecordingBuffer,
     /// Live MIDI input filter / Thru processor (voice 0x43).
     thru_proc: Option<record::LiveThruProcessor>,
     live_latch: [u8; 3],
@@ -283,6 +285,7 @@ impl SonDocument {
             display_scale: 0,
             clipboard: None,
             rec_session: None,
+            buffer: Default::default(),
             thru_proc: None,
             live_latch: [0; 3],
             step_input: None,
@@ -305,6 +308,7 @@ impl SonDocument {
             display_scale: 0,
             clipboard: None,
             rec_session: None,
+            buffer: Default::default(),
             thru_proc: None,
             live_latch: [0; 3],
             step_input: None,
@@ -1805,6 +1809,7 @@ impl SonDocument {
     pub fn set_hi_res_1536(&mut self, enable: bool) -> bool {
         let ok = options::set_hi_res_1536(&mut self.image, enable);
         if ok {
+            self.buffer.clear();
             self.song = None;
         }
         ok
@@ -1972,6 +1977,7 @@ impl SonDocument {
         let mut thru = record::LiveThruProcessor::from_image_and_track(&self.image, slot);
         thru.channelize = channelize;
         thru.arrange_transpose = arrange_transpose;
+        self.buffer.clear();
         self.thru_proc = Some(thru);
         self.rec_session = Some(record::RecordSession::start(&self.image, rec_mode, slot));
         Ok(())
@@ -2146,6 +2152,33 @@ impl SonDocument {
         self.thru_proc = None;
     }
 
+    #[wasm_bindgen(js_name = bufferSize)]
+    pub fn buffer_size(&self) -> usize { self.buffer.len() }
+
+    #[wasm_bindgen(js_name = bufferTruncated)]
+    pub fn buffer_truncated(&self) -> bool { self.buffer.truncated() }
+
+    #[wasm_bindgen(js_name = bufferClear)]
+    pub fn buffer_clear(&mut self) { self.buffer.clear(); }
+
+    fn buffer_available(&self) -> bool {
+        self.rec_session.is_none() && !self.step_input.as_ref().is_some_and(|st| st.active)
+    }
+
+    #[wasm_bindgen(js_name = bufferRecover)]
+    pub fn buffer_recover(
+        &mut self, pattern: u16, track: u16, release: f64, upper: bool,
+    ) -> Result<JsValue, JsError> {
+        if !self.buffer_available() || !release.is_finite() {
+            return Err(err("Recovery needs ordinary playback without Record or Step Input."));
+        }
+        let slot = self.slot(pattern, track)?;
+        let tick = self.raw_time(release);
+        let take = self.buffer.recover_on_bank(&mut self.image, slot, tick, upper).map_err(err)?;
+        self.song = None;
+        to_js(&take)
+    }
+
     /// Process live MIDI input through Notator's Input Filter & MIDI Thru (`N:0x149dc`)
     /// for monitoring while stopped or playing.
     #[wasm_bindgen(js_name = thruProcessMidi)]
@@ -2156,17 +2189,23 @@ impl SonDocument {
         input_port: u8,
         bytes: &[u8],
         arrange_transpose: i8,
+        buffer_tick: Option<f64>,
     ) -> Result<JsValue, JsError> {
         let slot = self.slot(pattern, track)?;
         let mut proc = record::LiveThruProcessor::from_image_and_track(&self.image, slot);
         proc.arrange_transpose = arrange_transpose;
+        let at = buffer_tick.filter(|t| t.is_finite() && self.buffer_available());
         let msg = record::IncomingMidi {
             input_port,
-            tick: TICK_ORIGIN,
+            tick: at.map_or(TICK_ORIGIN, |tick| self.raw_time(tick)),
             bytes: bytes.to_vec(),
         };
         proc.live_latch = self.live_latch;
-        let (_, result) = proc.process_group(&msg);
+        let result = if at.is_some() {
+            self.buffer.monitor(&msg, &mut proc)
+        } else {
+            proc.process_group(&msg).1
+        };
         self.live_latch = proc.live_latch;
         to_js(&result)
     }
@@ -2180,6 +2219,7 @@ impl SonDocument {
         let mut st = record::StepInputState::from_image(&self.image);
         st.arm(&self.image, slot, file_tick, revision).map_err(err)?;
         st.set_step_duration(96, 100);
+        self.buffer.clear();
         self.step_input = Some(st);
         self.step_input_state()
     }
@@ -2203,6 +2243,9 @@ impl SonDocument {
         gate_percent: u8,
         cursor_view_tick: i32,
     ) -> Result<JsValue, JsError> {
+        if active {
+            self.buffer.clear();
+        }
         if !active || cursor_view_tick >= 0 {
             self.step_input = None;
         }

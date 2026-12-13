@@ -126,6 +126,34 @@ def touch_writes(log, target):
     target.write_text(json.dumps(actions) + '\n')
 
 
+# Trace the unprocessed input clock just before the ST builds each
+# channel record, and any automatic held-key releases. The samples are
+# taken before track sorting, transform, groove and arrange correction.
+def record_trace(init, root):
+    marker = root / 'record.ini'
+    marker.write_text('m $2013e-$20142\nr\n')
+    for address in (0x1827a, 0x14d30, 0x145ce):
+        runtime = address + 0x5f94
+        init.write(f'b pc = ${runtime:x} && VBL > {START_FRAME} :trace :file {marker} :noinit\n')
+
+
+def record_ticks(log, target):
+    actions = []
+    pc = None
+    for line in log.read_text(errors='replace').splitlines():
+        if m := re.search(r'pc = \$(\w+) && VBL > 2600 :trace', line):
+            pc = int(m[1], 16) - 0x5f94
+        elif line.startswith('0002013E:') and pc == 0x145ce:
+            tick = int(''.join(line.split()[1:5]), 16) - 7680
+            actions.append(['close', tick])
+            pc = None
+        elif line.startswith('  D0 ') and pc in (0x1827a, 0x14d30):
+            tick = (int(line.split()[5], 16) & 0xfffff) - 7680
+            actions.append(['midi' if pc == 0x1827a else 'release', tick])
+            pc = None
+    target.write_text(json.dumps(actions) + '\n')
+
+
 def editor_plan(path):
     """((frames from the first MIDI byte, key action), ...) in the test emulator."""
     if not path:
@@ -175,6 +203,9 @@ def instrument(hatari, work, options):
         with boot.open('a') as init:
             taps = bool(os.getenv('ORACLE_TAPS'))
             touch = bool(os.getenv('ORACLE_TOUCH'))
+            record = bool(os.getenv('ORACLE_RECORD'))
+            if record:
+                record_trace(init, root)
             if touch:
                 touch_trace(init, root)
             if taps:
@@ -197,7 +228,7 @@ def instrument(hatari, work, options):
             server.settimeout(10)
             log = root / 'debug'
             with log.open('wb') as debug:
-                process = subprocess.Popen(cmd, stderr=debug if taps or touch else None)
+                process = subprocess.Popen(cmd, stderr=debug if taps or touch or record else None)
             try:
                 conn, _ = server.accept()
                 with conn:
@@ -229,6 +260,8 @@ def instrument(hatari, work, options):
                 (work / 'PROBE.IMG').write_bytes(image.read_bytes())
         if touch:
             touch_writes(log, work / 'touch.json')
+        if record:
+            record_ticks(log, work / 'record.json')
         if taps:
             tap_inputs(log, work / 'taps.json')
         if stream:
@@ -251,6 +284,7 @@ def main():
     parser.add_argument('--input', type=Path, help='Send a raw MIDI stream to the emulated ST instead of pressing Start')
     parser.add_argument('--print-img', action='store_true', help='Keep the generated PROBE.IMG from a scripted printer test')
     parser.add_argument('--taps', action='store_true', help='Capture ST timer values at the tap interpreter')
+    parser.add_argument('--record-ticks', action='store_true', help='Capture file ticks at MIDI input and key release')
     parser.add_argument('--touch', action='store_true', help='Capture virtual Human Touch writes')
     args = parser.parse_args()
     if args.print_img:
@@ -268,6 +302,10 @@ def main():
         os.environ['ORACLE_EDITOR'] = str(args.editor.resolve())
     else:
         os.environ.pop('ORACLE_EDITOR', None)
+    if args.record_ticks:
+        os.environ['ORACLE_RECORD'] = '1'
+    else:
+        os.environ.pop('ORACLE_RECORD', None)
     if args.touch:
         os.environ['ORACLE_TOUCH'] = '1'
     else:

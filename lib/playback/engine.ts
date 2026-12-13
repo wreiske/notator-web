@@ -88,6 +88,8 @@ export interface PlaybackCallbacks {
   onRecordArmsChange?: (record: boolean, punch: boolean) => void;
   /** Called during pre-roll Count-In (beatsRemaining = 4..1, then 0 when done) */
   onCountInChange?: (beatsRemaining: number) => void;
+  /** Discard the unarmed MIDI buffer at an audible discontinuity. */
+  onBufferReset?: () => void;
   /** Called when external MIDI Clock slave updates live master BPM */
   onExternalTempoChange?: (bpm: number) => void;
   onClockStateChange?: (state: ClockState) => void;
@@ -196,6 +198,7 @@ type PendingNote = { track: ScheduledTrack; when: number } & (
 interface Span {
   /** A timestamped MIDI callback may reach the wrap before the UI timer. */
   recordedWrap?: boolean;
+  bufferReset?: boolean;
   pulse?: PulseWindow;
   row: number;
   base: number;
@@ -956,6 +959,7 @@ export class PlaybackEngine {
   /** Toggle ARRANGE ON (Arrange mode) vs ARRANGE -- (Pattern mode) */
   setArrangeMode(enabled: boolean): void {
     if (this.arrangeMode === enabled) return;
+    this.callbacks.onBufferReset?.();
     const wasPlaying = this.state === "playing";
     this.stopScheduler();
     this.silenceAll();
@@ -1027,6 +1031,7 @@ export class PlaybackEngine {
 
   /** Detach before closing the underlying Rust document. */
   unloadSong(): void {
+    this.callbacks.onBufferReset?.();
     this.ignoredTimecode = undefined;
     this.timecodeIssue = undefined;
     this.tapRunning = false;
@@ -1492,6 +1497,7 @@ export class PlaybackEngine {
   }
 
   private publishArms() {
+    if (this.getRecordArmed() || this.punchActive) this.callbacks.onBufferReset?.();
     this.callbacks.onRecordArmsChange?.(this.getRecordArmed(), this.punchActive);
   }
 
@@ -1617,6 +1623,17 @@ export class PlaybackEngine {
       }
     }
     return songTick;
+  }
+
+  /** Only ordinary playback can feed or recover Shift+Return. The
+   * timestamp path also consumes a wrap ahead of the next display frame. */
+  bufferPosition(timestampMs?: number): { pattern: number; tick: number } | undefined {
+    if (!this.song || this.state !== "playing" || this.editorLength !== null ||
+        this.getRecordArmed() || this.punchActive || this.recordingNow || this.countIn)
+      return;
+    const tick = this.inputSongTick(timestampMs);
+    const row = this.isUsingArrangement() ? this.song.arrangement[this.rowAt(tick)] : null;
+    return { pattern: row?.patternIndex ?? this.currentPatternIndex, tick };
   }
 
   private takeTick(timestampMs?: number): number {
@@ -1862,6 +1879,7 @@ export class PlaybackEngine {
   /** Seek to an entry-relative tick inside the current arrangement row or pattern */
   seekTo(tick: number, chase = true): void {
     if (!this.song) return;
+    this.callbacks.onBufferReset?.();
     this.externalResume = false;
     const maxTick = this.editorLength ?? this.playUntil(this.currentArrangementIndex);
     const clampedTick = Math.max(0, Math.min(tick, maxTick));
@@ -1907,6 +1925,7 @@ export class PlaybackEngine {
     }
 
     const targetIdx = this.rowAt(clamped);
+    this.callbacks.onBufferReset?.();
     const row = this.song.arrangement[targetIdx];
     // The first row can start part way into a bar. Keep its clock lead-in
     // even when the first launch falls inside a pickup before bar 1.
@@ -2164,6 +2183,7 @@ export class PlaybackEngine {
 
   /** Pause playback in place */
   pause(): void {
+    this.callbacks.onBufferReset?.();
     const endTake = this.recordingNow ? this.takeTick() : undefined;
     this.launchId++;
     this.cancelCountIn();
@@ -2202,6 +2222,7 @@ export class PlaybackEngine {
    *   (if Cycle is active) or tick 0.
    */
   stop(forceRewind: boolean = false): void {
+    this.callbacks.onBufferReset?.();
     const endTake = this.recordingNow ? this.takeTick() : undefined;
     this.launchId++;
     this.ignoredTimecode = this.external?.timecode;
@@ -2277,6 +2298,7 @@ export class PlaybackEngine {
     )
       return;
 
+    this.callbacks.onBufferReset?.();
     const wasPlaying = this.state === "playing";
     this.stopScheduler();
     this.silenceAll();
@@ -2301,6 +2323,7 @@ export class PlaybackEngine {
     const pattern = this.song.patterns.find((p) => p.index === patternIndex);
     if (!pattern) return;
 
+    this.callbacks.onBufferReset?.();
     const wasPlaying = this.state === "playing";
     this.stopScheduler();
     this.silenceAll();
@@ -2609,6 +2632,10 @@ export class PlaybackEngine {
   }
 
   private advanceRecording(span: Span) {
+    if (!span.bufferReset && (span.transition === "cycle" || span.transition === "loop")) {
+      span.bufferReset = true;
+      this.callbacks.onBufferReset?.();
+    }
     if (span.transition !== "cycle" || span.recordedWrap || !this.recordingNow ||
         !this.backendSessionOpen || !this.take) return;
     span.recordedWrap = true;
@@ -2789,6 +2816,7 @@ export class PlaybackEngine {
       if (period <= 0) { this.stop(true); return; }
       // A stall can finish in the silent pre-roll before the next pass.
       seconds = start + ((seconds - finish) % period) - gap;
+      this.callbacks.onBufferReset?.();
       if (this.backendSessionOpen) this.recordingBackend?.cycleWrap();
     }
 

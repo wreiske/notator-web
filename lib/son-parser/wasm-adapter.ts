@@ -466,12 +466,18 @@ export interface SonDocument extends PlaySource {
   recordCycleWrap(): { rewindViewTick: number; noteOffs: ThruOutput[] };
   recordCommit(): RecordCommitResult;
   recordCancel(): void;
+  bufferSize(): number;
+  bufferTruncated(): boolean;
+  bufferClear(): void;
+  bufferRecover(pattern: number, track: number, release: number, upper?: boolean): RecordCommitResult;
   thruProcessMidi(
     pattern: number,
     track: number,
     inputPort: number,
     bytes: Uint8Array | number[],
     arrangeTranspose?: number,
+    /** Supplying a playback tick opts this performance into Shift+Return. */
+    bufferTick?: number,
   ): ThruProcessResult;
   stepInputArm(pattern: number, track: number, fileTick: number, revision?: string): StepInputState;
   stepInputProject(status: number, velocity: number): [number, number] | undefined;
@@ -1119,12 +1125,20 @@ function wrapDoc(doc: InstanceType<WasmModule["SonDocument"]>, mod: WasmModule):
       return { committedSlot: targetSlot, eventsWritten: recordedEvents, undoSaved };
     },
     recordCancel: () => doc.recordCancel(),
+    bufferSize: () => doc.bufferSize(),
+    bufferTruncated: () => doc.bufferTruncated(),
+    bufferClear: () => doc.bufferClear(),
+    bufferRecover: (pattern, track, release, upper = false) => {
+      const { targetSlot, recordedEvents, undoSaved } = doc.bufferRecover(pattern, track, release, upper);
+      return { committedSlot: targetSlot, eventsWritten: recordedEvents, undoSaved };
+    },
     thruProcessMidi: (
       pattern,
       track,
       inputPort,
       bytes,
       arrangeTranspose = 0,
+      bufferTick,
     ) =>
       thruResult(
         doc.thruProcessMidi(
@@ -1133,6 +1147,7 @@ function wrapDoc(doc: InstanceType<WasmModule["SonDocument"]>, mod: WasmModule):
           inputPort,
           bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes),
           arrangeTranspose,
+          bufferTick,
         ),
       ),
     stepInputArm: (pattern, track, tick, revision = "") =>

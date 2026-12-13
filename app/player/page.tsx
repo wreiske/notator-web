@@ -118,6 +118,7 @@ import { ArrangementEditor } from "@/components/tracks/ArrangementEditor";
 import { SongSettingsDialog } from "@/components/tracks/SongSettingsDialog";
 import { TrackParamsEditor } from "@/components/tracks/TrackParamsEditor";
 import { recordingBackend } from "@/lib/playback/recording";
+import { emptySlots, monitorPerformance, recoverPerformance, type BufferState } from "@/lib/playback/buffer";
 import { tempoTap } from "@/lib/midi/tempo-tap";
 import type { MidiInputMessage } from "@/lib/midi/midi-manager";
 import { keyRemote, type RemoteCommand } from "@/lib/midi/key-remote";
@@ -236,6 +237,8 @@ function PlayerContent() {
   const [punchActive, setPunchActive] = useState(false);
   const [recordingActive, setRecordingActive] = useState(false);
   const [recordingLayers, setRecordingLayers] = useState(-1);
+  const [bufferEnabled, setBufferEnabled] = useState(true);
+  const [bufferState, setBufferState] = useState<BufferState>("empty");
   const [cycleReplace, setCycleReplace] = useState(false);
   const [recordMode, setRecordMode] = useState<RecordMode>("overdub");
   const [countInBars, setCountInBars] = useState(0);
@@ -365,8 +368,18 @@ function PlayerContent() {
   const selectedTrackSlotRef = useRef(0);
   const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const heldQwertyNotesRef = useRef<Map<string, {
-    note: number; ch: number;
+    note: number; ch: number; buffered?: boolean;
   }>>(new Map());
+
+  const clearBuffer = useCallback(() => {
+    docRef.current?.bufferClear();
+    setBufferState("empty");
+    for (const [key, held] of heldQwertyNotesRef.current) {
+      if (!held.buffered) continue;
+      heldQwertyNotesRef.current.delete(key);
+      engineRef.current?.getSynth().noteOff(held.ch, held.note);
+    }
+  }, []);
 
   // Editors can hold unsaved drafts. Never rebind them to a newer document.
   const editing = !!(loadingFile || showSongPicker || recordingActive || recordArmed || punchActive ||
@@ -376,8 +389,14 @@ function PlayerContent() {
     rmgHyperDialog || showSysexEditor || scoreLayoutDialog || midiOptionsDialog ||
     grooveDesignDialog || showMidiMixer || promptRequest || showPublish || channelMapDialog);
   useEffect(() => {
-    cloud?.block(editing);
-  }, [cloud, editing]);
+    // A newer revision must not silently replace a live unsaved riff.
+    cloud?.block(editing || bufferState !== "empty");
+  }, [cloud, editing, bufferState]);
+
+  const listenForTake = bufferEnabled && !editing;
+  useEffect(() => {
+    if (!listenForTake) clearBuffer();
+  }, [listenForTake, clearBuffer]);
 
   useEffect(() => {
     songRef.current = song;
@@ -530,6 +549,7 @@ function PlayerContent() {
       },
       onRecordingStateChange: setRecordingActive,
       onRecordingLayers: setRecordingLayers,
+      onBufferReset: clearBuffer,
       onRecordArmsChange: (record, punch) => {
         setRecordArmed(record);
         setPunchActive(punch);
@@ -588,7 +608,7 @@ function PlayerContent() {
       docRef.current?.close();
       docRef.current = null;
     };
-  }, [refreshFromDocument, showNotice, display]);
+  }, [refreshFromDocument, showNotice, display, clearBuffer]);
 
   useEffect(() => {
     engineRef.current?.setPlaybackBuffer(autoBuffer ? "auto" : "live");
@@ -775,6 +795,7 @@ function PlayerContent() {
           try {
             const data = doc.songData();
             if (!data.patterns.length) throw Error("This revision has no playable patterns.");
+            clearBuffer();
             docRef.current = doc;
             refreshFromDocument(activePatternRef.current, false);
             const t = data.transport;
@@ -807,7 +828,7 @@ function PlayerContent() {
     cloudRef.current = file;
     setCloud(file);
     setSourceFileId(source?.role === "owner" ? source.id : undefined);
-  }, [refreshFromDocument, showNotice]);
+  }, [refreshFromDocument, showNotice, clearBuffer]);
 
   const saveCopy = useCallback(async (filename: string) => {
     const token = getToken();
@@ -1092,6 +1113,23 @@ function PlayerContent() {
     engineRef.current?.stop(false);
     cloudRef.current?.transport("stop");
   }, []);
+  const keepBuffer = useCallback(() => {
+    const engine = engineRef.current;
+    const doc = docRef.current;
+    const data = songRef.current;
+    if (!engine || !doc || !data || !listenForTake) return;
+    const slot = selectedTrackSlotRef.current;
+    try {
+      const result = recoverPerformance(engine, doc, data, slot);
+      handleStop();
+      setPreferredTrackSlot(slot);
+      refreshFromDocument(result.pattern);
+      showNotice(`Kept ${result.eventsWritten} ${result.recent ? "recent " : ""}MIDI events on Track ${slot + 1}. Undo removes this take.`);
+    } catch (err) {
+      showNotice(err instanceof Error ? err.message : "Could not recover the take.");
+    }
+  }, [handleStop, listenForTake, refreshFromDocument, showNotice]);
+
   const handleSeekPattern = useCallback((patTick: number) => {
     engineRef.current?.seekPatternTick(patTick);
     cloudRef.current?.transport("seek");
@@ -1541,6 +1579,13 @@ function PlayerContent() {
       const target = e.target as HTMLElement;
       if (e.defaultPrevented || e.isComposing || target.isContentEditable ||
           target.closest('input, textarea, select, dialog, [role="dialog"], [role="menu"]')) return;
+      if (e.key === "Enter" && e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey) {
+        if (!editing && bufferEnabled) {
+          e.preventDefault();
+          if (!e.repeat) keepBuffer();
+        }
+        return;
+      }
       if ((e.key === "Enter" || e.code === "Space") &&
           target.closest('button, a, [role="button"], [role="tab"]')) return;
       if (e.repeat && !["[", "]"].includes(e.key)) return;
@@ -1590,7 +1635,7 @@ function PlayerContent() {
         openArrange();
         return;
       }
-      if (e.code === "KeyJ" && !recordArmed && !punchActive && docRef.current) {
+      if (e.code === "KeyJ" && !e.shiftKey && !recordArmed && !punchActive && docRef.current) {
         const at = trackInputTarget(songRef.current, activePatternRef.current, selectedTrackSlotRef.current);
         if (at) {
           e.preventDefault();
@@ -1599,8 +1644,9 @@ function PlayerContent() {
         return;
       }
       const lower = e.key.toLowerCase();
+      const buffered = e.shiftKey && listenForTake && playbackState === "playing";
       if (
-        (recordArmed || punchActive) &&
+        (recordArmed || punchActive || buffered) &&
         !e.metaKey &&
         !e.ctrlKey &&
         !e.altKey &&
@@ -1614,13 +1660,20 @@ function PlayerContent() {
         const target = trackInputTarget(songRef.current, activePatternRef.current, selectedTrackSlotRef.current);
         if (!target) return;
         const ch = target.source?.channel ?? 0;
-        const held = { note, ch };
+        if (heldQwertyNotesRef.current.has(lower)) return;
+        // Reading the MIDI timestamp can consume a pending loop reset.
+        // Do that before adding this pass's first key to the held map.
+        if (buffered) {
+          if (engine.getState() !== "playing") return;
+          bufferKey(0x90 | (ch & 15), note, 100, e.timeStamp);
+        }
+        const held = { note, ch, buffered };
         heldQwertyNotesRef.current.set(lower, held);
         engine.initSynth().then((ready) => {
           if (ready && heldQwertyNotesRef.current.get(lower) === held)
             engine.getSynth().noteOn(ch, note, 100);
         });
-        engine.recordIncomingNoteOn(note, 100, ch);
+        if (!buffered) engine.recordIncomingNoteOn(note, 100, ch);
         return;
       }
 
@@ -1670,18 +1723,41 @@ function PlayerContent() {
       if (!engine) return;
       const { note, ch } = held;
       engine.getSynth().noteOff(ch, note);
-      engine.recordIncomingNoteOff(note, ch);
+      if (held.buffered) bufferKey(0x80 | (ch & 15), note, 0, e.timeStamp);
+      else engine.recordIncomingNoteOff(note, ch);
     };
 
+    const bufferKey = (status: number, note: number, velocity: number, at: number) => {
+      const engine = engineRef.current, doc = docRef.current, data = songRef.current;
+      if (engine && doc && data && listenForTake)
+        monitorPerformance(engine, doc, data, activePatternRef.current, selectedTrackSlotRef.current,
+          [status, note, velocity], 0, at, false, true, setBufferState);
+    };
+    const releaseKeys = () => {
+      const engine = engineRef.current;
+      for (const [key, held] of heldQwertyNotesRef.current) {
+        heldQwertyNotesRef.current.delete(key);
+        engine?.getSynth().noteOff(held.ch, held.note);
+        if (held.buffered) bufferKey(0x80 | (held.ch & 15), held.note, 0, performance.now());
+        else engine?.recordIncomingNoteOff(held.note, held.ch);
+      }
+    };
+
+    window.addEventListener("blur", releaseKeys);
     window.addEventListener("keydown", handleKeyDown);
     window.addEventListener("keyup", handleKeyUp);
     return () => {
       window.removeEventListener("keydown", handleKeyDown);
       window.removeEventListener("keyup", handleKeyUp);
+      window.removeEventListener("blur", releaseKeys);
     };
   }, [
     editor,
     editing,
+    keepBuffer,
+    bufferEnabled,
+    listenForTake,
+    playbackState,
     selectedTrackIndex,
     handleOpenEventList,
     handleTimingKey,
@@ -1834,28 +1910,18 @@ function PlayerContent() {
         msg.data, msg.port ?? 0, msg.timestamp, !manager.midiThruEnabled,
       )) return;
 
-      const target = trackInputTarget(songRef.current, activePatternRef.current, selectedTrackSlotRef.current);
-      if (!target) return;
-
-      // 3. Notator Live MIDI Thru routing (3-state ThruMode + input filters)
-      if (doc && !manager.midiThruEnabled) {
+      // 3. A single filter/Transform pass for the monitor and the
+      // unarmed buffer. Raw Thru owns its own output, never replay it.
+      const data = songRef.current;
+      if (doc && data) {
         try {
-          const res = doc.thruProcessMidi(
-            target.pattern,
-            target.track,
-            msg.port ?? 0,
-            msg.data,
-            engine.getArrangeTranspose(),
-          );
-          for (const out of res.thru) {
-            engine.liveMessage(out.bytes, out.port);
-          }
-          if (!res.recordable) return;
+          monitorPerformance(engine, doc, data, activePatternRef.current, selectedTrackSlotRef.current,
+            msg.data, msg.port ?? 0, msg.timestamp, !manager.midiThruEnabled,
+            listenForTake && !stepInputActiveRef.current, setBufferState);
         } catch {
-          // Non-fatal
+          // The target can disappear when a song is closed.
         }
       }
-
     };
     manager.on("midiMessage", handleMidiIn);
     return () => {
@@ -1863,7 +1929,7 @@ function PlayerContent() {
       detach();
     };
   }, [refreshFromDocument, handleToggleCycle, handleCont, handleStart, handleStop, handleStepBars,
-    handleTogglePunch, handleDrop, handleTempoTap, editor, tape, showNotice, stepMonitor]);
+    handleTogglePunch, handleDrop, handleTempoTap, editor, tape, showNotice, stepMonitor, listenForTake]);
 
   // ─── Pattern & Arrangement Actions ──────────────────────────────────
 
@@ -3620,6 +3686,23 @@ function PlayerContent() {
               recordingActive={recordingActive}
               recordMode={recordMode}
               recordingLayers={recordingLayers}
+              buffer={stepInputActive ? undefined : {
+                enabled: bufferEnabled,
+                playing: playbackState === "playing",
+                state: bufferState,
+                slot: selectedTrackSlot,
+                slots: bufferState === "empty" ? [] : emptySlots(song, activePatternIndex),
+                pattern: activePatternIndex,
+                onSelect: slot => {
+                  selectedTrackSlotRef.current = slot;
+                  setPreferredTrackSlot(slot);
+                },
+                onChange: enabled => {
+                  if (!enabled) clearBuffer();
+                  setBufferEnabled(enabled);
+                },
+                onKeep: keepBuffer,
+              }}
               onDeleteLayer={handleDeleteLayer}
               cycleReplace={cycleReplace}
               onChangeCycleReplace={replace => {

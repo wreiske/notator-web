@@ -1004,14 +1004,22 @@ export function TransportBar({
             [". (or Numpad .)", "CONT — Continue from current position / Pause"],
             ["Enter", "STOP — Stop in place (press twice to rewind)"],
             ["Space", "Play/Pause (or DROP punch-in/out while recording)"],
+            ["E", "Event list and Matrix for the selected track"],
             ["J", "Hyper Edit the selected track"],
+            ["K", "Edit the arrangement"],
+            ["Q / G", "Recall Quantize or Groove on this track"],
+            ["V", "Apply dynamics from the current user groove"],
+            ["F", "Fix the track timing"],
+            ["Alt+G / Alt+A", "User Groove or Adaptive Groove"],
             ["*", "RECORD — Arm/disarm track recording"],
             ["/", "PUNCH — Toggle live punch-in recording"],
             ["[ / ]", "Step backward / forward 1 bar"],
             ["Alt+T", "Transform the selected track or a pattern range"],
             ["⌘Z / Ctrl+Z", "Undo or redo a Transform or track edit"],
             ["⌘S / Ctrl+S", "Save .SON file"],
-            ["A W S E D F T G Y H U J K", "Play/Record MIDI notes when Record is armed"],
+            ["A W S E D F T G Y H U J K", "Play MIDI notes with Record armed"],
+            ["Shift + A–K", "Play into the buffer during playback"],
+            ["Shift + Enter", "Keep the buffer on an empty track before Stop"],
           ].map(([key, desc]) => (
             <div
               key={key}

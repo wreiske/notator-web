@@ -31,11 +31,14 @@ A **Recovered** badge marks a track with a readable start and a damaged ending. 
 | [Insert Mode, Pickup Clock and comments](../tools/oracle/321.md#insert-mode-pickup-clock-and-comments) | 296 saves including the stored loop interval and complete event stream |
 | [Single events](../tools/oracle/321.md#single-events-in-the-list-and-matrix) | 196 Q, Shift+Q, Insert, Shift+Insert and deletion saves, including chords and both resolutions |
 | [Hyper Edit](../tools/oracle/321.md#hyper-edit) | 120 gestures and instrument operations |
+| [Buffer recording](../tools/oracle/321.md#buffer-recording) | 52 Shift+Return saves, including pickup timing, track 17, controller data and separate checks on held-key releases |
 | [Step Input](../tools/oracle/321.md#midi-step-input) | 40 cases and 328 saved records |
 | [MIDI In](../tools/oracle/321.md#midi-in-in-the-event-list) | 33 captures of MIDI edits to event fields |
 | [Fast Transform, Delete and Keep](../tools/oracle/321.md#fast-transform-and-delete--keep) | 89 original saves |
 | [Transform, Delete and TransCOPY](../tools/oracle/321.md#transform-delete-and-transcopy) | 23,844 archive track comparisons |
 | [Realtime Transform](../tools/oracle/321.md#realtime-transform) | 55 monitored and recorded input runs |
+
+**Buffer recording** remembers MIDI during playback. Play a controller or use **Shift+A–K**. Pick an empty track in the transport and use **Keep take** or **Shift+Enter** before Stop or the next loop. Undo restores the track. The buffer holds the most recent 16,384 events locally and excludes device dumps. Clear it by stopping or turning off Buffer recording.
 
 **Cue** or **Backslash** plays from the highlighted event. Drag across Cue to audition notes locally. Hold the right button and drag up or down for a temporary tempo. **L** toggles Catch. **O** solos the open track and **M** mutes it. If two chains play the same pattern, use the chain selector to choose which occurrence to follow.
 
