@@ -2,27 +2,10 @@
 // Build each input through the public Rust adapter. No example songs,
 // original fonts or rendered pages are needed in the repository.
 const assert = require("node:assert/strict");
-const { cases, reference, surface } = require("./staff321.cjs");
+const { cases, reference, surface, partProbes } = require("./staff321.cjs");
 const { compare, bitmap, distance, summarize } = require("./sheet-diff.cjs");
 
-const entries = {};
-const note = (start, end, key = 65) => ({ key, start, end, velocity: 80 });
-const add = (name, events, p = {}) => {
-  const dpi = p.dpi ?? 180,
-    size = p.size ?? 0;
-  entries[name] = {
-    dpi,
-    width: { 72: size === 2 ? 1344 : 672, 180: 1144, 300: 1544 }[dpi],
-    height: { 72: size === 2 ? 1600 : 1024, 180: 1700, 300: 2100 }[dpi],
-    flags: [size],
-    gaps: [65],
-    fixed: 1,
-    bars: 1,
-    staff: { showRests: false, interpretation: false },
-    events,
-    ...p,
-  };
-};
+const { entries, add, note } = partProbes();
 for (const i of [
   1, 2, 3, 4, 6, 7, 8, 10, 12, 14, 15, 16, 17, 18, 20, 22, 24, 28, 30, 31, 32,
   34, 36, 40, 44, 46, 47, 48, 52, 54, 56, 58, 60, 61, 62, 63,

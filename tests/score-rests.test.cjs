@@ -181,3 +181,77 @@ test("partial rests, whole bars, and off-grid releases print without a false tie
   assert.match(markup, /data-augmentation-dot="1"/);
   assert.doesNotMatch(markup, /data-tie=/);
 });
+
+const { entries: groups } = require("../tools/oracle/tuplets321.cjs");
+const { bracketLevel } = require("../components/score/TupletSign.tsx");
+const { snapTuplet } = require("../lib/score/rhythm.ts");
+
+test("tuplet spans cross beats but stop beaming at gaps or vocal notes", async () => {
+  const first = async (key) =>
+    (await render(groups["group180_0_" + key])).measures[0].staves.treble;
+  const cross = await first("cross");
+  assert.deepEqual(
+    cross.beams.map((b) => b.itemIndices),
+    [[0, 1, 2, 3, 4]],
+  );
+  assert.equal(cross.beams[0].tupletCount, 5);
+  const rest = await first("rest");
+  assert.deepEqual(
+    rest.beams.map((b) => b.itemIndices),
+    [
+      [0, 1],
+      [3, 4],
+    ],
+  );
+  assert.equal(rest.tuplets.length, 1);
+  assert.deepEqual(rest.tuplets[0], {
+    startItemIdx: 0,
+    endItemIdx: 4,
+    dir: 1,
+    count: 5,
+  });
+  const vocal = await first("vocal");
+  assert.equal(vocal.beams.length, 0);
+  assert.equal(bracketLevel(vocal.items.slice(0, 5), [], 1), 14);
+  assert.doesNotMatch(
+    (await render(groups.group180_0_hidden)).markup,
+    /data-tuplet=/,
+  );
+});
+
+test("display quantization distinguishes mixed and fixed triplets with one interior attack", async () => {
+  for (const code of [2, 5, 8, 11, 14]) {
+    assert.doesNotMatch(
+      (await render(groups["trip" + code + "_missing"])).markup,
+      /data-tuplet=/,
+    );
+    assert.match(
+      (await render(groups["trip" + (code + 1) + "_missing"])).markup,
+      /data-tuplet="3"/,
+    );
+    assert.match(
+      (await render(groups["trip" + code + "_up"])).markup,
+      /data-tuplet="3"/,
+    );
+  }
+});
+
+test("short explicit groups use rounded windows and retain their silent slots", async () => {
+  const { measures, markup } = await render(groups.tup5_14_auto);
+  const { items } = measures[0].staves.treble;
+  const g = items[0].group;
+  assert.equal(g.end, 48);
+  assert.equal(snapTuplet(21, g), 21);
+  assert.equal(snapTuplet(22, g), 24);
+  assert.deepEqual(
+    items.slice(0, 14).map((it) => it.kind),
+    [...Array(8).fill("chord"), ...Array(6).fill("rest")],
+  );
+  assert.equal(items[7].notes[0].sourceTick, 22);
+  assert.equal(items[7].notes[0].playStartTick, 22);
+  assert.match(markup, /data-tuplet="14"/);
+  assert.match(
+    (await render(groups.alter180_0_dflat)).markup,
+    /data-accidental="doubleFlat"/,
+  );
+});

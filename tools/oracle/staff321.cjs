@@ -690,7 +690,30 @@ async function main() {
   else console.log(Object.keys(result).length, "printed staff checks", cmd);
 }
 if (require.main === module) void main();
+// The single-staff comparisons share a page geometry and a 1/64 grid.
+function partProbes() {
+  const entries = {};
+  const note = (start, end, key = 65) => ({ key, start, end, velocity: 80 });
+  const add = (name, events, p = {}) => {
+    const dpi = p.dpi ?? 180,
+      size = p.size ?? 0;
+    entries[name] = {
+      dpi,
+      width: { 72: size === 2 ? 1344 : 672, 180: 1144, 300: 1544 }[dpi],
+      height: { 72: size === 2 ? 1600 : 1024, 180: 1700, 300: 2100 }[dpi],
+      flags: [size],
+      gaps: [65],
+      fixed: 1,
+      bars: 1,
+      staff: { showRests: false, interpretation: false },
+      events,
+      ...p,
+    };
+  };
+  return { entries, add, note };
+}
 module.exports = {
+  partProbes,
   cases,
   narrow,
   later,

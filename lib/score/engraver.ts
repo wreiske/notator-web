@@ -989,7 +989,7 @@ export function engraveTrack(
             const previousColumn = before && !before.group && before.tickInMeasure + before.durationTicks === from
               ? before.durationTicks / (2 ** ((before.dots ?? 0) + 1) - 1)
               : 0;
-            for (const atom of rhythmAtoms(sp.startTick+from, sp.startTick+to, groups, true, sp, previousColumn)) {
+            for (const atom of rhythmAtoms(sp.startTick+from, sp.startTick+to, groups, true, sp, previousColumn, !!manual)) {
               items.push({
                 kind: "rest", tickInMeasure: tick, absTick: sp.startTick+tick,
                 durationTicks: atom.ticks, durationType: atom.type, dotted: atom.dotted, dots: atom.dots,
@@ -1467,6 +1467,12 @@ function computeBeamGroups(
       c.stemDir = stemDir;
       c.beamGroupId = id;
       maxBeam = Math.max(maxBeam, beamLevelForDuration(c.durationType));
+      // F:21850 and F:21AAA. Clearance follows the shortest *actual*
+      // subdivision. A 7 over a sixteenth includes a six-tick column
+      // even though its rounded seven-tick notes need only four beams.
+      if (c.group?.explicit && c.durationTicks > 0) {
+        maxBeam = Math.max(maxBeam, Math.floor(Math.log2(192 / c.durationTicks)));
+      }
     }
 
     const slope = {
@@ -1499,17 +1505,15 @@ function computeBeamGroups(
       const previous = current.length ? items[current[current.length - 1]] as EngravedChord : undefined;
       if (previous && (previous.beamMode === "breakBeam" ||
           (previous.beamMode !== "beamOn" &&
-           (vocal || beat !== currentBeat || previous.group !== it.group)))) {
+           (vocal || previous.group !== it.group ||
+            (beat !== currentBeat && !it.group?.explicit))))) {
         flush();
       }
       current.push(i);
       currentBeat = beat;
-    } else if (it.kind === "rest" && it.group &&
-        current.length && items[current[0]].group === it.group &&
-        items[i+1]?.kind === "chord" && items[i+1].group === it.group) {
-      // A rest inside a beamable tuplet keeps its bracket (N_TUPLET #2).
-      continue;
     } else {
+      // A rest breaks a beam inside a tuplet too. The bracket still
+      // covers the entire interval, including its rests.
       flush();
       currentBeat = -1;
     }

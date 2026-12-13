@@ -79,6 +79,14 @@ F:209DE–20A78 combines a column half as long as its predecessor as a dot, with
 
 F:24FF8–25158 uses the tie side, the two stem columns and the printer resolution. An unsplit tie crosses the closing rule. At a system break the outgoing and incoming ends are separate. The high-resolution paths use two slur strokes. The 72 dpi output advances in increasing horizontal steps from both ends. The [page measurements](../../tools/oracle/321.md#rests-compound-pulses-and-ties) include single notes and stacks across all twelve driver and size combinations.
 
+### Tuplets
+
+F:2212E–22164 takes onsets strictly before the current column plus half the rounded step, dropping the fractional tick from that half. This can move the cutoff earlier than a nearest fractional grid. For a group of 14 over 48 ticks the column at 21 already excludes tick 22. It appears at 24. The source attack keeps its file tick.
+
+An explicit group can carry its beam across a beat. The bracket covers rests even when the beam is interrupted. Automatically filled silence inside an explicit group takes the remaining subdivisions. A user rest can span several of them as one value, as in pattern 7 of N_TUPLET. On a mixed grid the score looks for attacks at both interior divisions before choosing a triplet. A fixed triplet format also groups sparse rhythms.
+
+F:21850 and F:21AAA measure beam clearance from the shortest column. F:25290–252F0 selects the flag count from the rounded subdivision. In seven over a sixteenth, six-tick columns can require more clearance than the seven-tick nominal step. The [printer checks](../../tools/oracle/321.md#tuplet-groups-and-accidentals) cover fast groups, changing pitch, hidden numbers, opposite-side brackets, manual direction, vocal mode and individual accidentals.
+
 ## Editing a part and the full score
 
 The score editor opens in **Written**. It reads the stored notes and signs at their native ticks, including material beyond a track loop. It retains staff transpose. Track transpose, arrange transpose, note filters, delay and loop repetition belong to **Playback**. The lower player score continues to show the performance. A note added in Written keeps the entered pitch and tick, while in Playback a click on a repetition edits the source.

@@ -44,7 +44,9 @@ import { STAFF_EMPTY, staffDrawing, staffLayout } from "@/lib/score/staff-layout
 import { beamLine } from "@/lib/score/beams";
 import { augmentationDot, ledgerColumns, ledgerWidth, unbeamedStem } from "@/lib/score/stems";
 import { tieSide } from "@/lib/score/spans";
+import { BeamNumber, TupletBracket } from "./TupletSign";
 import { NoteTie } from "./NoteTie";
+import { PrintedAccidental } from "./PrintedAccidental";
 import { RestSign } from "./RestSign";
 import { ClefSign } from "./ClefSign";
 import { MeterSign } from "./MeterSign";
@@ -264,9 +266,7 @@ function StaffSigns({ change, x, bottom, color, drums = false, printed, clefOrig
     if(!printed) return keyX + (i+(natural?0:cancelled))*9;
     const {origin,scale,strokes}=printed;
     const left=(natural ? strokes.natural : strokes.key)+i*strokes.step;
-    // Align the SVG's left stem rather than centering a glyph box.
-    const offset=!natural && keyFifths>0 ? 2.3 : 2.5;
-    return origin+(left+strokes.pen/2)/scale+offset;
+    return origin + left/scale;
   };
   const pos = (key: number, index: number) => {
     const positions = def.family === "F"
@@ -287,11 +287,11 @@ function StaffSigns({ change, x, bottom, color, drums = false, printed, clefOrig
       )}
       {changeKey && !drums && <>
         {Array.from({ length: cancelled }, (_, i) => (
-          <AccidentalGlyph key={`cancel-${i}`} kind="natural" x={markX(i,true)}
+          <AccidentalGlyph key={`cancel-${i}`} kind="natural" x={markX(i,true)} step={printed && step}
             y={pos(previousKey, Math.abs(previousKey) - cancelled + i)} color={color} />
         ))}
         {Array.from({ length: Math.abs(keyFifths) }, (_, i) => (
-          <AccidentalGlyph key={i} kind={keyFifths > 0 ? "sharp" : "flat"} x={markX(i,false)}
+          <AccidentalGlyph key={i} kind={keyFifths > 0 ? "sharp" : "flat"} x={markX(i,false)} step={printed && step}
             y={pos(keyFifths, i)} color={color} />
         ))}
       </>}
@@ -305,14 +305,17 @@ function AccidentalGlyph({
   y,
   color,
   courtesy = false,
+  step = 0,
 }: {
   kind: AccidentalKind;
+  step?: number;
   x: number;
   y: number;
   color: string;
   courtesy?: boolean;
 }) {
   if (!kind) return null;
+  if (step) return <PrintedAccidental kind={kind} x={x} y={y} step={step} color={color}/>;
   const body =
     kind === "sharp" ? (
       <g stroke={color} strokeLinecap="round">
@@ -969,23 +972,11 @@ export function ScoreView({
                                     />
                                   );
                                 })}
-                                {/* N-Tuplet number (3, 5, 6, 7...) on beamed tuplet */}
-                                {beam.tupletCount != null && (
-                                  <text
-                                    x={(x1 + x2) / 2}
-                                    y={
-                                      (y1 + y2) / 2 -
-                                      (beam.stemDir === 1 ? 6 : -13)
-                                    }
-                                    textAnchor="middle"
-                                    fontSize="9.5"
-                                    fontWeight="700"
-                                    fontStyle="italic"
-                                    fill={pal.ink}
-                                  >
-                                    {beam.tupletCount}
-                                  </text>
-                                )}
+                                {beam.tupletCount != null && <BeamNumber
+                                  x={mx + (first.x+last.x)/2 + (beam.stemDir === 1 ? stemOffset : 0)}
+                                  y={(y1+y2)/2 + (beam.stemDir < 0 ? weight - (hairline || 1) : 0)}
+                                  dir={beam.stemDir} step={printStep} lowResolution={dpi===72}
+                                  count={beam.tupletCount} color={pal.ink}/>}
                               </g>
                             );
                           })}
@@ -995,41 +986,11 @@ export function ScoreView({
                             const sIt = staffData.items[tup.startItemIdx];
                             const eIt = staffData.items[tup.endItemIdx];
                             if (!sIt || !eIt) return null;
-                            const tx1 = mx + sIt.x - 4;
-                            const tx2 = mx + eIt.x + 6;
-                            const midX = (tx1 + tx2) / 2;
-                            const brY =
-                              tup.dir === 1
-                                ? sTopY - 14
-                                : sBottomY + 18;
-                            const hook = tup.dir === 1 ? 5 : -5;
-                            return (
-                              <g key={`tup-${ti}`}>
-                                <polyline
-                                  points={`${tx1},${brY + hook} ${tx1},${brY} ${midX - 7},${brY}`}
-                                  fill="none"
-                                  stroke={pal.ink}
-                                  strokeWidth="1"
-                                />
-                                <polyline
-                                  points={`${midX + 7},${brY} ${tx2},${brY} ${tx2},${brY + hook}`}
-                                  fill="none"
-                                  stroke={pal.ink}
-                                  strokeWidth="1"
-                                />
-                                <text
-                                  x={midX}
-                                  y={brY + 3.2}
-                                  textAnchor="middle"
-                                  fontSize="9.5"
-                                  fontWeight="700"
-                                  fontStyle="italic"
-                                  fill={pal.ink}
-                                >
-                                  {tup.count}
-                                </text>
-                              </g>
-                            );
+                            return <TupletBracket key={ti}
+                              items={staffData.items.slice(tup.startItemIdx, tup.endItemIdx+1)}
+                              beams={staffData.beams} count={tup.count} dir={tup.dir}
+                              top={sTopY} left={mx+sIt.x-stemOffset} right={mx+eIt.x+stemOffset}
+                              step={printStep} lowResolution={dpi===72} color={pal.ink}/>;
                           })}
 
                           {/* Chords & Rests */}
@@ -1199,8 +1160,7 @@ export function ScoreView({
                                     ? printedAccidental(head.accidental,columns,layout.spec)
                                     : null;
                                   const markX = metrics && mark
-                                    ? hx - stemOffset + (mark.x + mark.pen/2)/(metrics.scale * factor) +
-                                      (head.accidental === "sharp" ? 2.3 : 2.5)
+                                    ? hx - stemOffset + mark.x/(metrics.scale * factor)
                                     : hx - 12 - (columns - 1) * 12;
                                   const isSel = selectedNoteId === head.id;
                                   const sc = head.miniature ? 0.72 : 1;
@@ -1213,6 +1173,7 @@ export function ScoreView({
                                         <AccidentalGlyph
                                           kind={head.accidental}
                                           x={markX - (hi % 2) * 7}
+                                          step={printStep}
                                           y={hy}
                                           color={headColor}
                                           courtesy={!metrics && head.courtesyAccidental}

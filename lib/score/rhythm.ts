@@ -47,11 +47,29 @@ const unit = (g: TupletSpan) => (g.end - g.start) / g.count;
 const boundary = (g: TupletSpan, i: number) =>
   g.start + Math.round(i * unit(g));
 
+// F:2212E..22164. Each printed column takes attacks strictly before
+// its start plus half the rounded subdivision (integer arithmetic).
+// The midpoint can be an earlier tick than ideal fractional division.
+function tupletSlot(tick: number, g: TupletSpan) {
+  if (!g.explicit || unit(g) < 2) {
+    return Math.max(
+      0,
+      Math.min(g.count, Math.round((tick - g.start) / unit(g))),
+    );
+  }
+  const window = Math.floor(Math.round(unit(g)) / 2);
+  let lo = 0,
+    hi = g.count;
+  while (lo < hi) {
+    const i = (lo + hi) >>> 1;
+    if (tick < boundary(g, i) + window) hi = i;
+    else lo = i + 1;
+  }
+  return lo;
+}
+
 export function snapTuplet(tick: number, g: TupletSpan): number {
-  return boundary(
-    g,
-    Math.max(0, Math.min(g.count, Math.round((tick - g.start) / unit(g)))),
-  );
+  return boundary(g, tupletSlot(tick, g));
 }
 
 export function snapDisplay(tick: number, grids: readonly number[]): number {
@@ -125,7 +143,8 @@ function tupletSpans(notes: RawScoreNote[], grids: number[]): TupletSpan[] {
       // also handles performances faster than either display resolution.
       if (
         !fixedGrid &&
-        (step === triplet ? tripleError >= dupleError : conflicts || hits !== 3)
+        (hits !== 3 ||
+          (step === triplet ? tripleError >= dupleError : conflicts))
       )
         return;
       const end = slot + span;
@@ -233,10 +252,7 @@ export function notateRhythm(
               : undefined;
         let start: number, end: number;
         if (group && !group.fixedGrid) {
-          const i = Math.min(
-            group.count - 1,
-            Math.round((n.start - group.start) / unit(group)),
-          );
+          const i = Math.min(group.count - 1, tupletSlot(n.start, group));
           const length = Math.max(
             1,
             Math.round((n.end - n.start) / unit(group)),
@@ -351,6 +367,7 @@ export function rhythmAtoms(
     denominator: number;
   },
   previousColumn = 0,
+  manualRest = false,
 ): RhythmAtom[] {
   const result: RhythmAtom[] = [];
   let cursor = start;
@@ -359,7 +376,12 @@ export function rhythmAtoms(
   while (cursor < end) {
     const g = spans[index];
     if (g && g.start <= cursor) {
-      const nominal = (g.end - g.start) / 2 ** Math.floor(Math.log2(g.count));
+      // F:25290..252F0 chooses the flags after rounding the duration
+      // of a subdivision. For example, 48 / 14 rounds to three ticks.
+      const rounded = Math.max(1, Math.round(unit(g)));
+      const nominal = g.explicit
+        ? 768 / 2 ** Math.floor(Math.log2(768 / rounded))
+        : (g.end - g.start) / 2 ** Math.floor(Math.log2(g.count));
       let slot = Math.max(0, Math.round((cursor - g.start) / unit(g)));
       const finish = Math.min(
         g.count,
@@ -370,7 +392,12 @@ export function rhythmAtoms(
       );
       while (slot < finish && cursor < end) {
         const left = finish - slot;
-        const count = g.fixedGrid ? 1 : 2 ** Math.floor(Math.log2(left));
+        // Gaps in an explicit group use its subdivisions. A placed rest
+        // can occupy multiple subdivisions as one written value.
+        const count =
+          g.fixedGrid || (g.explicit && rest && !manualRest)
+            ? 1
+            : 2 ** Math.floor(Math.log2(left));
         const dotted = count > 1 && left === count * 1.5;
         slot += dotted ? count * 1.5 : count;
         const next = Math.min(end, slot === finish ? g.end : boundary(g, slot));
