@@ -9,6 +9,7 @@
 use serde::{Deserialize, Serialize};
 
 mod buffer;
+pub mod faders;
 mod realtime;
 
 pub use buffer::{RecordingBuffer, BUFFER_LIMIT};

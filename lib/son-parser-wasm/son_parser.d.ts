@@ -230,6 +230,8 @@ export class SonDocument {
      * `Lines -> Extract One Line` (`0x43`): returns destination slot, or -1 if none.
      */
     extractOneLine(pattern: number, track: number, high_priority: boolean): number;
+    faderMessage(movement: any): any;
+    faderTrack(pattern: number, track: number): any;
     /**
      * Fittime Mode 1 (`C:0x2c83c`): recompute `endTick` from `startTick`, `smpteSubframes`, `tempo10000`.
      */
@@ -490,6 +492,7 @@ export class SonDocument {
      */
     recordCycleWrap(): any;
     recordDeleteLayer(layer?: number | null): any;
+    recordFaders(pattern: number, track: number, edit: any): any;
     /**
      * Pinned web editor. Its timeline is already relative to the target
      * track, even when recording on a continuation row or an upbeat.
@@ -1034,6 +1037,8 @@ export interface InitOutput {
     readonly sondocument_extractAllLines: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly sondocument_extractBulkDump: (a: number, b: number, c: number) => [number, number, number];
     readonly sondocument_extractOneLine: (a: number, b: number, c: number, d: number) => [number, number, number];
+    readonly sondocument_faderMessage: (a: number, b: any) => [number, number, number];
+    readonly sondocument_faderTrack: (a: number, b: number, c: number) => [number, number, number];
     readonly sondocument_fittimeComputeEndTick: (a: number, b: any, c: number) => [number, number, number];
     readonly sondocument_fittimeComputeTempo: (a: number, b: any, c: number, d: number) => [number, number, number];
     readonly sondocument_fittimeInsertTempoEvent: (a: number, b: any, c: number, d: number) => [number, number, number];
@@ -1101,6 +1106,7 @@ export interface InitOutput {
     readonly sondocument_recordCycleReplace: (a: number, b: number) => void;
     readonly sondocument_recordCycleWrap: (a: number) => [number, number, number];
     readonly sondocument_recordDeleteLayer: (a: number, b: number) => [number, number, number];
+    readonly sondocument_recordFaders: (a: number, b: number, c: number, d: any) => [number, number, number];
     readonly sondocument_recordInPattern: (a: number, b: number, c: number, d: number, e: number) => [number, number];
     readonly sondocument_recordIngestMidi: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
     readonly sondocument_recordLayerState: (a: number) => number;

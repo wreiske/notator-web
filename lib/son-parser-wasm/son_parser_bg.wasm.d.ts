@@ -74,6 +74,8 @@ export const sondocument_exportTrackMidi: (a: number, b: number, c: number, d: n
 export const sondocument_extractAllLines: (a: number, b: number, c: number, d: number) => [number, number, number, number];
 export const sondocument_extractBulkDump: (a: number, b: number, c: number) => [number, number, number];
 export const sondocument_extractOneLine: (a: number, b: number, c: number, d: number) => [number, number, number];
+export const sondocument_faderMessage: (a: number, b: any) => [number, number, number];
+export const sondocument_faderTrack: (a: number, b: number, c: number) => [number, number, number];
 export const sondocument_fittimeComputeEndTick: (a: number, b: any, c: number) => [number, number, number];
 export const sondocument_fittimeComputeTempo: (a: number, b: any, c: number, d: number) => [number, number, number];
 export const sondocument_fittimeInsertTempoEvent: (a: number, b: any, c: number, d: number) => [number, number, number];
@@ -141,6 +143,7 @@ export const sondocument_recordCommit: (a: number) => [number, number, number];
 export const sondocument_recordCycleReplace: (a: number, b: number) => void;
 export const sondocument_recordCycleWrap: (a: number) => [number, number, number];
 export const sondocument_recordDeleteLayer: (a: number, b: number) => [number, number, number];
+export const sondocument_recordFaders: (a: number, b: number, c: number, d: any) => [number, number, number];
 export const sondocument_recordInPattern: (a: number, b: number, c: number, d: number, e: number) => [number, number];
 export const sondocument_recordIngestMidi: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
 export const sondocument_recordLayerState: (a: number) => number;

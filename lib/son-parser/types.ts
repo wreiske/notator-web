@@ -1218,6 +1218,42 @@ export interface SingleNoteAttributes {
 
 // ── Loop 10: RMG, Hyper Edit, Load Setup & SysEx Editor ──
 
+export interface Fader {
+  /** MIDI status nibble. 7 selects P_USER 5–12. */
+  status: 7 | 10 | 11 | 12 | 13 | 14;
+  channel: number;
+  number: number;
+}
+
+export interface FaderMove {
+  fader: Fader;
+  fileTick: number;
+  value: number;
+}
+
+export interface FaderTrack {
+  revision: string;
+  fileTickScale: number;
+  loopFileTicks: number;
+  port: number;
+  forcedChannel: number;
+  occupied: boolean;
+  moves: FaderMove[];
+}
+
+export interface FaderEdit {
+  revision: string;
+  previewed?: boolean;
+  port: number;
+  moves: FaderMove[];
+  erase: Fader[];
+}
+
+export interface FaderResult {
+  recorded: number;
+  removed: number;
+}
+
 export interface RmgTemplate {
   status: number;
   body: number[];

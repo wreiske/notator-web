@@ -54,6 +54,10 @@ import type {
   RecordCommitResult,
   RefTrackData,
   RefTrackHeader,
+  FaderMove,
+  FaderTrack,
+  FaderEdit,
+  FaderResult,
   RmgConfig,
   RmgTemplate,
   RollNote,
@@ -593,6 +597,9 @@ export interface SonDocument extends PlaySource {
   ): boolean;
 
   // ── Loop 10: RMG, Hyper Edit, Load Setup & SysEx Editor ──
+  faderTrack(pattern: number, track: number): FaderTrack;
+  faderMessage(move: FaderMove): number[] | null;
+  recordFaders(pattern: number, track: number, edit: FaderEdit): FaderResult;
   rmgConfig(): RmgConfig | null;
   setRmgConfig(cfg: RmgConfig): boolean;
   rmgEvaluate(bank: number, channel: number, value: number): number[] | null;
@@ -1275,6 +1282,9 @@ function wrapDoc(doc: InstanceType<WasmModule["SonDocument"]>, mod: WasmModule):
       doc.setSymbolFontStyle(pattern, track, index, fontStyle),
 
     // Loop 10
+    faderTrack: (pattern, track) => doc.faderTrack(pattern, track) as FaderTrack,
+    faderMessage: (move) => doc.faderMessage(move) as number[] | null,
+    recordFaders: (pattern, track, edit) => doc.recordFaders(pattern, track, edit) as FaderResult,
     rmgConfig: () => doc.rmgConfig() as RmgConfig | null,
     setRmgConfig: (cfg) => doc.setRmgConfig(cfg),
     rmgEvaluate: (bank, channel, value) =>

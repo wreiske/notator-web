@@ -2801,6 +2801,32 @@ impl SonDocument {
 
     // ── Loop 10: RMG, MIDI Mixer, Hyper Edit, Load Setup & SysEx Editor ─────
 
+    #[wasm_bindgen(js_name = faderTrack)]
+    pub fn fader_track(&self, pattern: u16, track: u16) -> Result<JsValue, JsError> {
+        let slot = self.slot(pattern, track)?;
+        to_js(&record::faders::fader_track(&self.image, slot).map_err(err)?)
+    }
+
+    #[wasm_bindgen(js_name = faderMessage)]
+    pub fn fader_message(&self, movement: JsValue) -> Result<JsValue, JsError> {
+        let m: record::faders::FaderMove = from_js(movement)?;
+        match m.message(&self.image) {
+            Some(bytes) => to_js(&bytes),
+            None => Ok(JsValue::NULL),
+        }
+    }
+
+    #[wasm_bindgen(js_name = recordFaders)]
+    pub fn record_faders(&mut self, pattern: u16, track: u16, edit: JsValue) -> Result<JsValue, JsError> {
+        if !self.buffer_available() {
+            return Err(err("Finish recording or step input before writing faders."));
+        }
+        let slot = self.slot(pattern, track)?;
+        let result = record::faders::record_faders(&mut self.image, slot, from_js(edit)?).map_err(err)?;
+        if result.recorded + result.removed > 0 { self.song = None; }
+        to_js(&result)
+    }
+
     /// Read RMG configuration (8 banks × 16 templates + 16 snapshots) from Slot 7, or `null`.
     #[wasm_bindgen(js_name = rmgConfig)]
     pub fn rmg_config(&self) -> Result<JsValue, JsError> {

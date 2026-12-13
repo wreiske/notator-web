@@ -309,6 +309,9 @@ impl RmgConfig {
             for (ch, val) in snap.values.iter().take(16).enumerate() {
                 body[off + ch] = match val {
                     Some(v) => v & 0x7F,
+                    // An excluded position can retain earlier low bits.
+                    // Editing a different snapshot must preserve them.
+                    None if body[off + ch] >= 0x80 => body[off + ch],
                     None => 0x80,
                 };
             }

@@ -126,6 +126,34 @@ def touch_writes(log, target):
     target.write_text(json.dumps(actions) + '\n')
 
 
+# C:178c6 still holds the three fader arguments in D0, D1 and D3.
+# Capture before buffer compaction, sorting, naming and merging.
+RMG_WRITE = 0x178c6 + 0x130ba
+
+
+def fader_trace(init, root):
+    marker = root / 'fader.ini'
+    marker.write_text('m $2013e-$20142\nr\n')
+    init.write(f'b pc = ${RMG_WRITE:x} && VBL > {START_FRAME} :trace :file {marker} :noinit\n')
+
+
+def fader_moves(log, target):
+    actions = []
+    pending = False
+    tick = None
+    for line in log.read_text(errors='replace').splitlines():
+        if m := re.search(r'pc = \$(\w+) && VBL > 2600 :trace', line):
+            pending = int(m[1], 16) == RMG_WRITE
+        elif pending and line.startswith('0002013E:'):
+            tick = int(''.join(line.split()[1:5]), 16) - 7680
+        elif pending and tick is not None and line.startswith('  D0 '):
+            data = [int(line.split()[i], 16) & 255 for i in (1, 3, 7)]
+            actions.append([tick, *data])
+            tick = None
+            pending = False
+    target.write_text(json.dumps(actions) + '\n')
+
+
 # Trace the unprocessed input clock just before the ST builds each
 # channel record, and any automatic held-key releases. The samples are
 # taken before track sorting, transform, groove and arrange correction.
@@ -204,6 +232,9 @@ def instrument(hatari, work, options):
             taps = bool(os.getenv('ORACLE_TAPS'))
             touch = bool(os.getenv('ORACLE_TOUCH'))
             record = bool(os.getenv('ORACLE_RECORD'))
+            faders = bool(os.getenv('ORACLE_FADERS'))
+            if faders:
+                fader_trace(init, root)
             if record:
                 record_trace(init, root)
             if touch:
@@ -228,7 +259,7 @@ def instrument(hatari, work, options):
             server.settimeout(10)
             log = root / 'debug'
             with log.open('wb') as debug:
-                process = subprocess.Popen(cmd, stderr=debug if taps or touch or record else None)
+                process = subprocess.Popen(cmd, stderr=debug if taps or touch or record or faders else None)
             try:
                 conn, _ = server.accept()
                 with conn:
@@ -260,6 +291,8 @@ def instrument(hatari, work, options):
                 (work / 'PROBE.IMG').write_bytes(image.read_bytes())
         if touch:
             touch_writes(log, work / 'touch.json')
+        if faders:
+            fader_moves(log, work / 'faders.json')
         if record:
             record_ticks(log, work / 'record.json')
         if taps:
@@ -285,6 +318,7 @@ def main():
     parser.add_argument('--print-img', action='store_true', help='Keep the generated PROBE.IMG from a scripted printer test')
     parser.add_argument('--taps', action='store_true', help='Capture ST timer values at the tap interpreter')
     parser.add_argument('--record-ticks', action='store_true', help='Capture file ticks at MIDI input and key release')
+    parser.add_argument('--faders', action='store_true', help='Capture RMG writes before recording')
     parser.add_argument('--touch', action='store_true', help='Capture virtual Human Touch writes')
     args = parser.parse_args()
     if args.print_img:
@@ -302,6 +336,10 @@ def main():
         os.environ['ORACLE_EDITOR'] = str(args.editor.resolve())
     else:
         os.environ.pop('ORACLE_EDITOR', None)
+    if args.faders:
+        os.environ['ORACLE_FADERS'] = '1'
+    else:
+        os.environ.pop('ORACLE_FADERS', None)
     if args.record_ticks:
         os.environ['ORACLE_RECORD'] = '1'
     else:
