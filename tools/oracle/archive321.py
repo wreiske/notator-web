@@ -11,7 +11,7 @@ from check321 import ROOT, RUST, scratch_dir
 from sequence321 import capture
 
 TOOL = RUST / 'target/debug/examples/archive_timing'
-SWEEPS = {'all-adaptive': 8, 'all-preset': 18, 'all-grid': 60}
+SWEEPS = {'all-adaptive': 8, 'all-preset': 18, 'all-grid': 60, 'all-user': 16, 'all-dynamic': 16}
 
 
 def expand(name):
@@ -57,7 +57,11 @@ def check(root, work, suite, reuse, n):
                                      (0x2ed00, 0x4b92c, [(0x4b856, mode)]))
             fields = [(block + 2*i, params[i:i+8]) for i in range(0, len(params), 8)]
             steps.append((address, [slot, ('a0', block)], [], [*extra, *fields]))
-        elif value < 0 or suite == 'saved-groove':
+        elif suite.split('+')[0] == 'dynamic':
+            # C:10208 encodes the selected slot from two screen fields.
+            # Use the Dynamic command itself, including its Undo copy.
+            steps.append((0x3231e, [], [], [(0x4b89e, [slot % 16, slot // 16 - 1])]))
+        elif value < 0 or suite == 'saved-groove' or suite.split('+')[0] == 'user':
             steps.append((0x323ca, [], [slot, value], []))
         else:
             steps.append((0x30b62, [slot, old, value], [], [(0x4b856, mode)]))
@@ -78,7 +82,7 @@ def main():
     parser.add_argument('--jobs', type=int, default=2)
     parser.add_argument('--only', type=int, nargs='+')
     parser.add_argument('--reuse', action='store_true')
-    parser.add_argument('suites', nargs='+', choices=['off', 'restore', 'reapply', 'saved-groove', *SWEEPS, 'adaptive', 'grid', 'preset', 'normalize', 'process-grid', 'mix', 'range', 'attrs', 'transform', 'delete', 'transcopy'])
+    parser.add_argument('suites', nargs='+', choices=['off', 'restore', 'reapply', 'saved-groove', *SWEEPS, 'user', 'dynamic', 'adaptive', 'grid', 'preset', 'normalize', 'process-grid', 'mix', 'range', 'attrs', 'transform', 'delete', 'transcopy'])
     args = parser.parse_args()
     work = scratch_dir(args.work, 'timing')
     subprocess.run(['cargo', 'build', '--manifest-path', RUST/'Cargo.toml', '--locked',

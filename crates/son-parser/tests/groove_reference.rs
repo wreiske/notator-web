@@ -12,7 +12,7 @@ use son_parser::upgrade::upgrade;
 #[test]
 fn synthetic_groove_edits_match_321() {
     let fixture = include_str!("fixtures/groove321.txt");
-    assert_eq!(fixture.lines().count(), 828);
+    assert_eq!(fixture.lines().count(), 956);
     let mut errors = Vec::new();
     for row in fixture.lines() {
         let fields: Vec<_> = row.split_whitespace().collect();
@@ -120,6 +120,66 @@ fn audition_cancel_apply_and_undo_a_user_template() {
     );
     assert_eq!(undo_track(&mut img), Some(SLOT));
     assert_eq!(img.track(SLOT), Some(&track));
+}
+
+#[test]
+fn zero_length_loop_in_a_score_annotation_cannot_halt_the_walk() {
+    use son_parser::image::{Event, TICK_ORIGIN as T};
+    let mut clean = probe(1, 0, "groove", 1, 0);
+    let mut text = Event::new(7, 60, T, 0, 2, 16);
+    text.ext.push([0xc0, 0, 5, 0, 0x80, 0x80]);
+    let mut marked = clean.clone();
+    marked.track_mut(32).unwrap().events.insert(1, text);
+    let source = marked.track(32).unwrap().clone();
+    assert!(groove_track(&mut clean, SLOT, 1));
+    assert!(groove_track(&mut marked, SLOT, 1));
+    assert_eq!(clean.track(SLOT), marked.track(SLOT));
+    assert_eq!(marked.track(32).unwrap(), &source);
+}
+
+#[test]
+fn dynamic_tracks_velocity_by_source_id_when_the_final_sort_reorders_a_chord() {
+    use son_parser::{
+        functions::undo_track,
+        quantize::read_user_grooves,
+        timing::{timing_edit, TimingEdit},
+    };
+    for amount in [0, 7, 15] {
+        let mut img = probe(1, 19, "dynamic", 1, amount);
+        let source = img.track(SLOT).unwrap().clone();
+        let cmd = TimingEdit::Dynamic {
+            index: 1,
+            template: read_user_grooves(&img)[0],
+        };
+        let p = timing_edit(&mut img, SLOT, &cmd, None).unwrap();
+        assert_eq!(p.changes.is_empty(), amount == 0);
+        for &(id, status, key, ch, before, after, old, new) in &p.changes {
+            let e = &source.events[id];
+            assert_eq!(
+                (status, key, ch, old),
+                (9, e.data1(), e.channel(), e.data2())
+            );
+            assert_eq!(before, after);
+            assert_ne!(old, new);
+        }
+        let actual = timing_edit(&mut img, SLOT, &cmd, Some(&p.revision)).unwrap();
+        assert_eq!(actual.changes, p.changes);
+        let keys = |t: &son_parser::image::TrackBlock| {
+            t.events
+                .iter()
+                .rev()
+                .filter(|e| e.is_note_on())
+                .take(3)
+                .map(|e| e.data1())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(keys(&source), [54, 68, 75]);
+        assert_eq!(keys(img.track(SLOT).unwrap()), [75, 68, 54]);
+        assert_eq!(undo_track(&mut img), Some(SLOT));
+        let mut saved = source;
+        saved.header[0x1d] = b'U'; // Notator labels its native Undo copy.
+        assert_eq!(img.track(SLOT), Some(&saved));
+    }
 }
 
 #[test]

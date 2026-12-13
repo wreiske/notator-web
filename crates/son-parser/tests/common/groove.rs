@@ -112,7 +112,7 @@ pub fn probe(scale: u32, variant: u32, kind: &str, value: i8, arg: u8) -> SonIma
     }
     // A note edited near tick zero can move through the 20-bit boundary.
     // Also probe release position zero, the "no partner" return value.
-    if variant >= 12 {
+    if (12..16).contains(&variant) {
         let (at, q, release) = match variant {
             12 => (0, 17, Some(10)),
             13 => (0, 12, Some(0)),
@@ -125,6 +125,31 @@ pub fn probe(scale: u32, variant: u32, kind: &str, value: i8, arg: u8) -> SonIma
             t.insert_event(Event::new(8, 7, end, 39, 4, 16));
         }
     }
+    if variant >= 16 {
+        // The final in-place sort also runs after Dynamic and a groove
+        // with strength zero. Tie the attacks in descending pitch order.
+        for dt in [0, 47] {
+            for key in [75, 68, 54] {
+                let vel = if dt == 0 { key + 9 } else { 0 };
+                t.events
+                    .push(Event::new(9, key, T + (4400 + dt) * scale, vel, 3, 16));
+            }
+        }
+        if matches!(variant, 18 | 21) {
+            t.insert_event(Event::new(4, 0, T + 480 * scale, 0, 0, 16));
+        }
+        if variant == 19 {
+            // A note display extension immediately after an attack.
+            let tpl = img.track_mut(tpl).unwrap();
+            tpl.events[0].ext.push([0xc0, 0x80, 0, 0, 0x80, 0]);
+        }
+        if variant == 20 {
+            // The same marker after a score control at a positive tick.
+            let mut e = Event::new(7, 60, T + 81 * scale, 0, 2, 16);
+            e.ext.push([0xc0, 0, 5, 0, 0x80, 0x80]);
+            img.track_mut(tpl).unwrap().insert_event(e);
+        }
+    }
     let idx = if kind == "groove" && value > 0 {
         value as usize - 1
     } else {
@@ -132,10 +157,22 @@ pub fn probe(scale: u32, variant: u32, kind: &str, value: i8, arg: u8) -> SonIma
     };
     let user = UserGrooveEntry {
         pattern: 1,
-        track: 0,
+        track: if matches!(variant, 16..=18 | 21) {
+            4
+        } else {
+            0
+        },
         dynamic: if kind == "dynamic" { arg } else { 0 },
-        range: [48, 96, 24, 64, 0, 127][variant as usize % 6],
-        strength: [100, 77, 54, 1, 100, 0][variant as usize % 6],
+        range: if variant >= 16 {
+            96
+        } else {
+            [48, 96, 24, 64, 0, 127][variant as usize % 6]
+        },
+        strength: if (16..23).contains(&variant) {
+            63
+        } else {
+            [100, 77, 54, 1, 100, 0][variant as usize % 6]
+        },
     };
     assert!(write_user_groove(&mut img, idx, &user));
     if kind == "custom" {

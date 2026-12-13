@@ -214,19 +214,26 @@ impl Sim<'_> {
             // them as no grid.
             return self.consume(start, limit);
         };
+        w.start(self.ev);
+        // Adaptive reads candidates directly, so the engine cursor still
+        // holds the first template attack (C:31d3e). C:3bd86 leaves it on
+        // the last record written, usually the paired release. An inline
+        // extension in the template inherits that decoded position.
+        let mut cursor = w.next;
         let mut last = 0;
         let mut prevd = self.run;
         let (mut i, mut ret) = (start, start);
         while let Some(n) = self.next_note(i, limit) {
             let pos = self.pos(n);
             if pos > w.next {
-                w.advance(pos);
+                w.advance(pos, cursor, self.ev);
             }
             let (dp, dn) = ((pos - w.prev).abs(), (w.next - pos).abs());
             let tgt = if dn > dp { (dp <= w.range).then_some(w.prev) } else { (dn <= w.range).then_some(w.next) };
             if let Some(tgt) = tgt {
                 if write {
                     self.set_pos(n, tgt);
+                    cursor = self.pos(self.releases[n].unwrap_or(n));
                 }
                 if tgt != last {
                     last = tgt;
@@ -519,7 +526,7 @@ pub(crate) fn adaptive_tracking(
     let user = (0..16).map(|i| {
         let candidate = (i + 11) as i8;
         (set[..8].contains(&candidate) || set[0x28..0x30].contains(&candidate))
-            .then(|| crate::quantize::UserWalk::new(img, i))
+            .then(|| crate::quantize::UserWalk::new(img, i, slot))
     }).collect();
     let t = img.track_mut(slot)?;
     t.header[8] = 0;

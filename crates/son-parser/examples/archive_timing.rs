@@ -8,13 +8,87 @@ use serde_json::json;
 use son_parser::functions::events::transform_in_place;
 use son_parser::functions::process::{normalize_track, process_note_attributes, ProcessSession};
 use son_parser::image::SonImage;
-use son_parser::quantize::{groove_track, quantize_track, QuantizeMode};
+use son_parser::quantize::{
+    dynamic_track, groove_track, quantize_track, write_user_groove, QuantizeMode, UserGrooveEntry,
+};
 use son_parser::upgrade::upgrade;
 use std::fs;
 use std::path::Path;
 
 fn read(path: &str) -> SonImage {
     SonImage::parse(&fs::read(path).unwrap()).unwrap()
+}
+
+/// Sample real template tracks from the song. Include self-references and
+/// both orders of editing the template and its target. Keep the same table
+/// across passes, rotating all 16 selectors through each note track.
+fn user_table(img: &mut SonImage, slots: &[u16], seed: usize) {
+    let mut sources = vec![];
+    for &s in slots {
+        let Some(t) = img.track(s) else { continue };
+        if !(32..1616).contains(&s) {
+            continue;
+        }
+        let Some(first) = t.events.iter().position(|e| e.is_note_on()) else {
+            continue;
+        };
+        // C:321b4 unpacks every six-byte record. Some text extensions
+        // decode as a loop of length zero, causing division by zero on
+        // the ST. In this case alone, give the ST a separate note-only
+        // template. Keep the full annotated track as a target.
+        let invalid_loop = t.events[first..].iter().any(|e| {
+            e.position() <= son_parser::image::TICK_ORIGIN
+                && ((e.status() == 4 && e.data1() == 0)
+                    || (!e.is_note_on()
+                        && e.ext
+                            .iter()
+                            .any(|r| r[0] & 0x70 == 0x40 && r[1] & 0x7f == 0)))
+        });
+        if invalid_loop {
+            let events = t
+                .events
+                .iter()
+                .filter(|e| e.is_note_on() || e.is_note_off())
+                .cloned()
+                .map(|mut e| {
+                    e.ext.clear();
+                    e
+                })
+                .collect();
+            let copy = (32..1616)
+                .rev()
+                .find(|&k| img.block_index(k).is_none())
+                .expect("No free template track");
+            assert!(img.create_track(copy));
+            img.track_mut(copy).unwrap().events = events;
+            sources.push(copy);
+        } else {
+            sources.push(s);
+        }
+    }
+    if sources.is_empty() {
+        return;
+    }
+    let ranges = [
+        0, 3, 6, 10, 24, 48, 96, 127, 127, 96, 64, 36, 18, 12, -1, -128,
+    ];
+    let strengths = [
+        100, 1, 75, 90, 40, 100, 65, 100, 0, 25, 50, 60, 80, 55, 100, 99,
+    ];
+    for i in 0..16 {
+        let s = sources[(seed + (i * sources.len() / 16)) % sources.len()];
+        assert!(write_user_groove(
+            img,
+            i,
+            &UserGrooveEntry {
+                pattern: (s / 16 - 1) as u8,
+                track: (s % 16) as u8,
+                dynamic: ((i * 7 + seed) % 16) as u8,
+                range: ranges[i],
+                strength: strengths[i],
+            }
+        ));
+    }
 }
 
 fn main() {
@@ -46,6 +120,7 @@ fn main() {
         "adaptive" => 8,
         "grid" => 60,
         "preset" => 18,
+        "user" | "dynamic" => 16,
         _ => 1,
     };
     assert!(offset < cases);
@@ -58,6 +133,9 @@ fn main() {
         .map(|b| b.slot)
         .collect::<Vec<_>>();
     slots.sort();
+    if matches!(suite, "user" | "dynamic") {
+        user_table(&mut img, &slots, seed as usize);
+    }
     let mut plan = vec![];
     let mut attacks = 0;
     let mut params = std::collections::BTreeMap::new();
@@ -90,6 +168,7 @@ fn main() {
                 g
             }
             "preset" => -(1 + (key % 18) as i8),
+            "user" | "dynamic" => 1 + (key % 16) as i8,
             "transform" | "delete" | "transcopy" => {
                 models.insert(slot, sets::model(suite, key, &t.events[0]));
                 0
@@ -123,7 +202,7 @@ fn main() {
                 ),
             );
         }
-        if value < 0 {
+        if value < 0 || matches!(suite, "user" | "dynamic") {
             img.track_mut(slot).unwrap().header[8] = value as u8;
         }
         attacks += n;
@@ -152,7 +231,9 @@ fn main() {
                 process_note_attributes(&mut img, slot, &attrs[&slot]);
             } else if suite == "normalize" {
                 normalize_track(&mut img, slot, None);
-            } else if value < 0 || suite == "saved-groove" {
+            } else if suite == "dynamic" {
+                dynamic_track(&mut img, slot, value as u8).unwrap();
+            } else if value < 0 || matches!(suite, "saved-groove" | "user") {
                 assert!(groove_track(&mut img, slot, value));
             } else {
                 assert!(quantize_track(

@@ -172,7 +172,7 @@ impl TimingEdit {
                 template: entry,
             } => {
                 template(img, *index, entry)?;
-                quantize::dynamic_track(img, slot, *index).is_some()
+                quantize::dynamic_track_tracking(img, slot, *index, ids).is_some()
             }
             Self::Humanize { amount, seed } => {
                 quantize::humanize_track_tracking(img, slot, (*amount).into(), *seed, ids)

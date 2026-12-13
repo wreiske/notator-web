@@ -6,7 +6,7 @@ This report compares the player and its Rust library with Notator SL 3.21 runnin
 | --- | --- | --- |
 | [Playback](#playback) | Both 129-song MIDI passes matched the corresponding Atari capture in order and content. The busy and hidden timer simulations reproduced all scheduled notes in a separate 145-file test. | Real device latency, tab suspension, setup packet delays and songs that run indefinitely |
 | [Editing](#editing) | Saved bytes from Matrix, Graphic, Hyper, Step Input, MIDI In, Transform and other edits were checked against the original program. | Unmeasured gesture combinations, keyboard layouts and live device input |
-| [Groove](#groove) | 638,550 complete track comparisons matched across 86 timing settings. Saved Adaptive and Groove operations also matched. | Recovering an unknown performance or reconstructing the editing history of a changed song |
+| [Groove](#groove) | 876,150 complete track comparisons matched across 118 timing settings. Saved Adaptive and Groove operations also matched. | Recovering an unknown performance or reconstructing the editing history of a changed song |
 | [Score](#score) | Original screens and print output were compared for pitch spelling, rhythm, symbols, spacing, staff positions and breaks. | Exact glyph shapes, every font or printer, pathological layouts and full-page visual identity |
 | [Hardware](#hardware) | File and MIDI checks cover setup dumps, port routing, instrument banks, sync, recording and live transforms. The browser synth was rendered offline. | Physical device behavior, replies, electrical signals, ROM samples and exact hardware timbre |
 
@@ -58,9 +58,11 @@ The [full timing sweep](../tools/oracle/321.md) used the 122 eligible files from
 | Adaptive | 8 | 59,400 |
 | Preset grooves | 18 | 133,650 |
 | Six quantization modes on ten grids | 60 | 445,500 |
-| **Total** | **86** | **638,550** |
+| User groove slots | 16 | 118,800 |
+| Dynamic slots | 16 | 118,800 |
+| **Total** | **118** | **876,150** |
 
-These are repeated operations on the same inputs. Reapplying saved settings also matched 369 Adaptive edits and 72 groove edits on the original program. A separate historical test asks if a song still contains the result of its last recorded Adaptive operation. It reconstructed 1,572 of 1,688 displaced attacks. Edits made after quantizing can change that result even in the original program. The historical ratio does not measure implementation coverage.
+These are repeated operations on the same inputs. The user and Dynamic passes build templates from the music in each file and include edits to the template itself. On one source a comment made 3.21 stop before saving. For that template the comparison uses a separate copy of the notes and keeps the original comments in the target. Rust also handles the [original input](re/06-quantize-groove.md#user-grooves-on-written-parts). Reapplying saved settings also matched 369 Adaptive edits and 72 groove edits on the original program. A separate historical test asks if a song still contains the result of its last recorded Adaptive operation. It reconstructed 1,572 of 1,688 displaced attacks. Edits made after quantizing can change that result even in the original program. The historical ratio does not measure implementation coverage.
 
 ## Score
 

@@ -1018,8 +1018,7 @@ first-note-at-+30 template produced 182 targets on the `x - 1` placeholder.
   depends on the RAM layout and is a "no grid" result for 125 of the 128 corpus images.
 * `tslot` > 0x650, groove numbers 17..117 (`v` = 27..127), and loop length `L <= 0`:
   undefined or garbage reads.
-* Extension records inside the template: they rest on an engine field mapping that was
-  not traced (9.3).
+* [Template extension handling](06-quantize-groove.md#user-grooves-on-written-parts) is covered separately. A score extension that resembles a loop can use the last position unpacked by the engine.
 * The `FUN_2847e` abort poll (C:4b832 / `FUN_42a58(2)`): UI. What the key test means was
   not traced.
 * Whether the UI lets a set hold user-groove values at all (the set editor was not read).

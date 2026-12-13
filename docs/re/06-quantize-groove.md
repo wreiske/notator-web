@@ -622,7 +622,7 @@ checked against data.
 
 ## 6. Not determined
 
-* The exact scoring and tie-breaking of the Adaptive Groove quantize (indices 11..18), 2.8.
+* For scoring and tie-breaking in Adaptive Groove (indices 11..18), see [the later analysis](07-adaptive-groove.md).
 * How C:4b86e gets its run-time value 0x300 (anti-tamper term of 2.3; `T = 0` is taken from
   the corpus, not from the code).
 * The callers of the two automatic re-quantize sites (C:1a666, C:306ce) and therefore the
@@ -661,3 +661,13 @@ including both ends. These observations refine the algorithms above.
   to prevent truncation.
 * In 1/1536, Free scales its endpoints and walks in single file ticks. It can land on odd
   ticks. The grid walk is forward only, including when a subsequent note shifts backward.
+
+### User grooves on written parts
+
+The template reader at C:321d4 advances by one six-byte **record**. It can read the track currently being edited. The first note initializes the cursor. Later steps see edits already applied to the source, including the current attack after dequantization. Dynamic and strength zero both run the closing sort at C:3210a. Notes on the same tick can change order even when their positions stay fixed.
+
+For an extension N:18f48 loads the first two payload bytes as status and first data byte. It leaves the previous decoded position in place. An extension with a masked status of 0x40 and second payload byte zero can look like a loop mark. In one trace a note display extension immediately after the first template attack inherited the current target tick of 96, producing a 96-tick loop. A score symbol between notes instead uses that symbol's tick. On restart the first template attack is decoded again.
+
+At C:3bf12 Adaptive Groove reads candidate positions directly from the source bytes. The last unpacked position remains the first template attack on a trial pass. On a write pass C:3bd86 leaves the cursor on the most recently written event, usually the release. This affects the next extension read by the groove routine.
+
+A zero-length loop triggered a division by zero in 3.21 when the template contained a score annotation at bar one. The Rust implementation skips a nonadvancing annotation and ends the walk for an invalid physical loop. The original file stays intact. See [the comparison procedure](../../tools/oracle/321.md#applying-commands-to-a-whole-collection) for the safe reference input.

@@ -507,6 +507,7 @@ fn convert(
 
 fn apply_to_track(
     img: &SonImage,
+    slot: u16,
     t: &mut TrackBlock,
     sets: &[HyperSet],
     idx: usize,
@@ -518,7 +519,7 @@ fn apply_to_track(
         HyperEdit::Clean { lane } => cleanup(t, set, lane, hi)?,
         HyperEdit::Groove { lane, groove } => {
             let l = command_lane(set, lane)?;
-            if !crate::quantize::groove_instrument(img, t, groove, |e| {
+            if !crate::quantize::groove_instrument(img, slot, t, groove, |e| {
                 l.matches_event(e, set.all_channels)
             }) {
                 return Err(INVALID);
@@ -635,7 +636,7 @@ pub fn apply(
     }
     let mut sets = HyperSet::from_image(img).ok_or(MISSING)?;
     let mut after = data.as_ref().clone();
-    let settings = apply_to_track(img, &mut after, &sets, idx, edit)?;
+    let settings = apply_to_track(img, src, &mut after, &sets, idx, edit)?;
     let changed = after != *data;
     drop(data);
     if changed {

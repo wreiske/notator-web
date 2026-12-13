@@ -440,10 +440,10 @@ impl Grid {
 /// only `next` changes, so the last note is never a target for later notes.
 #[derive(Clone)]
 pub(crate) struct UserWalk {
-    /// Trial and write passes restart the same walk many times. Share the
-    /// immutable notes and loop markers instead of copying the track per pass.
-    tpl: std::rc::Rc<[Event]>,
-    tstart: usize,
+    // Reuse the index for each Adaptive trial. A groove can point at the
+    // track being modified. C:321b4 then reads any edits made so far.
+    tpl: std::rc::Rc<[GroovePoint]>,
+    live: bool,
     tcur: usize,
     base: i64,
     pub(crate) prev: i64,
@@ -454,69 +454,143 @@ pub(crate) struct UserWalk {
     pub(crate) range: i64,
 }
 
+#[derive(Clone, Copy)]
+struct GroovePoint {
+    index: usize,
+    tick: u32,
+    velocity: u8, // zero for a loop
+    extension: bool,
+}
+
 impl UserWalk {
     /// Start the walk for user groove `i` (0-15).
-    pub(crate) fn new(img: &SonImage, i: usize) -> Self {
+    pub(crate) fn new(img: &SonImage, i: usize, target: u16) -> Self {
         let (tslot, _) = user_groove_source(img, i);
-        // An empty, missing or out-of-range template gives no grid (the
-        // program's result for 125 of 128 corpus memory layouts).
-        let tpl = img.track(tslot).into_iter().flat_map(|t| &t.events)
-            .filter(|e| e.is_note_on() || (e.status() == 4 && e.data1() == 0))
-            .map(|e| Event { lead: e.lead, ext: Vec::new() })
-            .collect::<std::rc::Rc<[_]>>();
-        let range = img.param_u8(P_GROOVE_RANGE + i) as i8 as i64;
-        let mut w = UserWalk { tpl, tstart: 0, tcur: 0, base: 0, prev: 0, next: 0xF_FFFE, prev_vel: 0, next_vel: 0, range };
-        if let Some(k) = w.tpl.iter().position(|e| e.is_note_on()) {
-            let (pos, vel) = (w.tpl[k].position() as i64, w.tpl[k].data2() as i64 - 64);
-            (w.prev, w.next, w.prev_vel, w.next_vel, w.tstart, w.tcur) = (pos, pos, vel, vel, k, k);
+        let mut tpl = Vec::new();
+        for (index, e) in img
+            .track(tslot)
+            .into_iter()
+            .flat_map(|t| &t.events)
+            .enumerate()
+        {
+            let mut point = GroovePoint {
+                index,
+                tick: e.position(),
+                velocity: 0,
+                extension: false,
+            };
+            if e.is_note_on() {
+                point.velocity = e.data2();
+                tpl.push(point);
+            } else if tpl.is_empty() {
+                continue;
+            } else if e.status() == 4 && e.data1() == 0 {
+                tpl.push(point);
+                break;
+            }
+            // C:321d6 reads six bytes at a time, including extensions.
+            // N:18f48 unpacks the first two payload bytes as status/data1
+            // and leaves the last decoded position in place.
+            if e.ext
+                .iter()
+                .any(|b| b[0] & 0x70 == 0x40 && b[1] & 0x7f == 0)
+            {
+                tpl.push(GroovePoint {
+                    velocity: 0,
+                    extension: true,
+                    ..point
+                });
+            }
         }
+        let range = img.param_u8(P_GROOVE_RANGE + i) as i8 as i64;
+        // A missing template gives no grid.
+        let mut w = UserWalk {
+            tpl: tpl.into(),
+            live: target == tslot,
+            tcur: 0,
+            base: 0,
+            prev: 0,
+            next: 0xF_FFFE,
+            prev_vel: 0,
+            next_vel: 0,
+            range,
+        };
+        w.start(&[]);
         w
     }
 
+    fn read(&self, p: GroovePoint, events: &[Event]) -> (i64, i64) {
+        let (tick, vel) = if self.live && !events.is_empty() {
+            let e = &events[p.index];
+            (e.position(), e.data2())
+        } else {
+            (p.tick, p.velocity)
+        };
+        (tick as i64, vel as i64 - 64)
+    }
+
+    pub(crate) fn start(&mut self, events: &[Event]) {
+        if let Some(&first) = self.tpl.first() {
+            let (pos, vel) = self.read(first, events);
+            (self.prev, self.next, self.prev_vel, self.next_vel) = (pos, pos, vel, vel);
+        }
+    }
+
     /// Move the grid on until `next` is at or past `p` (C:321b4).
-    pub(crate) fn advance(&mut self, p: i64) {
+    pub(crate) fn advance(&mut self, p: i64, raw: i64, events: &[Event]) {
         if self.tpl.is_empty() {
             return;
         }
         let mut cursor = self.tcur;
+        let mut at_entry = true;
         while p > self.next {
             cursor += 1;
-            let Some(ev) = self.tpl.get(cursor) else {
-                // Terminator: `prev` stays where it is.
+            let Some(&point) = self.tpl.get(cursor) else {
                 self.next = 0xF_FFFF;
                 self.next_vel = 0;
                 break;
             };
-            let mut ev = ev;
-            if ev.status() == 4 {
-                // Loop mark: start the template again one length later.
-                let lp = ev.position() as i64;
+            let (mut pos, mut vel) = self.read(point, events);
+            if point.velocity == 0 {
+                // An extension immediately after the saved cursor uses
+                // the engine's current position, without carry, until
+                // another lead (including a loop restart) is decoded.
+                let lp = if at_entry && point.extension && point.index == self.tpl[self.tcur].index
+                {
+                    raw
+                } else {
+                    pos
+                };
                 let len = lp - TICK_ORIGIN as i64;
                 if len <= 0 {
-                    self.next = 0xF_FFFF; // undefined in the program
+                    // A zero loop may halt the ST. Ignore the misleading
+                    // annotation and continue to the next musical point.
+                    if point.extension {
+                        at_entry = false;
+                        continue;
+                    }
+                    self.next = 0xF_FFFF;
                     break;
                 }
                 self.base += len;
-                cursor = self.tstart;
-                self.tcur = self.tstart;
-                ev = &self.tpl[cursor];
+                cursor = 0;
+                self.tcur = 0;
+                (pos, vel) = self.read(self.tpl[0], events);
                 if p > self.base + lp {
-                    // Far behind: jump to the cycle `p` is in.
                     let x = p - p % len;
                     self.base = x - TICK_ORIGIN as i64;
                     self.prev = x - 1;
                     self.next = x - 1;
                 }
             }
-            if ev.is_note_on() {
-                self.tcur = cursor;
-                let t = ev.position() as i64 + self.base;
-                if t != self.next {
-                    self.prev = self.next;
-                    self.next = t;
-                    self.prev_vel = self.next_vel;
-                    self.next_vel = ev.data2() as i64 - 64;
-                }
+            at_entry = false;
+            self.tcur = cursor;
+            let t = pos + self.base;
+            if t != self.next {
+                self.prev = self.next;
+                self.next = t;
+                self.prev_vel = self.next_vel;
+                self.next_vel = vel;
             }
         }
     }
@@ -634,7 +708,7 @@ pub(crate) fn groove_track_range_tracking(
         }
         return quantize_track_tracking(img, slot, q, quantize_mode, ids);
     }
-    let timing = groove_map(img, groove);
+    let timing = groove_map(img, groove, slot);
     let Some(t) = img.track_mut(slot) else { return false };
     if range_ticks.is_none() {
         t.header[H_QUANTIZE] = QUANTIZE_OFF;
@@ -647,14 +721,14 @@ pub(crate) fn groove_track_range_tracking(
 
 type GrooveMap = (Option<Grid>, Option<UserWalk>, i64, i64);
 
-fn groove_map(img: &SonImage, groove: i8) -> GrooveMap {
+fn groove_map(img: &SonImage, groove: i8, slot: u16) -> GrooveMap {
     let m = (img.ticks_per_quarter() / 192) as i64;
     // Built-in grooves: a fixed cyclic grid. User grooves: the template walk.
     if groove < 0 {
         (Some(Grid::builtin(-groove as usize, m)), None, 0x60, 100)
     } else {
         let i = groove as usize - 1;
-        let w = UserWalk::new(img, i);
+        let w = UserWalk::new(img, i, slot);
         let range = w.range;
         (None, Some(w), range, img.param_u8(P_GROOVE_STRENGTH + i) as i64)
     }
@@ -665,6 +739,7 @@ fn groove_map(img: &SonImage, groove: i8) -> GrooveMap {
 /// QUANTIZE and GROOVE fields unchanged.
 pub(crate) fn groove_instrument(
     img: &SonImage,
+    slot: u16,
     t: &mut TrackBlock,
     groove: i8,
     matches: impl Fn(&Event) -> bool,
@@ -672,7 +747,7 @@ pub(crate) fn groove_instrument(
     if !(-18..=16).contains(&groove) || groove == 0 {
         return false;
     }
-    apply_groove(t, groove_map(img, groove), None, &mut [], matches)
+    apply_groove(t, groove_map(img, groove, slot), None, &mut [], matches)
 }
 
 fn apply_groove(
@@ -683,7 +758,9 @@ fn apply_groove(
     matches: impl Fn(&Event) -> bool,
 ) -> bool {
     if strength == 0 {
-        return true; // the program then leaves the notes exactly as they are
+        // C:3210a still runs the final sort for a zero strength.
+        resort_tracking(t, ids);
+        return true;
     }
     let weak = 100 - strength.min(100);
     let max_carry = (range / 2).clamp(0, 0x30);
@@ -704,7 +781,7 @@ fn apply_groove(
             (Some(g), _) => g.around(p),
             (None, Some(w)) => {
                 if p > w.next {
-                    w.advance(p);
+                    w.advance(p, pos, &t.events);
                 }
                 (w.prev, w.next)
             }
@@ -735,12 +812,21 @@ fn apply_groove(
 /// groove's DYNAMIC amount (0-15, high nibble of header 0x330+n).
 /// Positions are not touched. Returns the number of notes changed.
 pub fn dynamic_track(img: &mut SonImage, slot: u16, groove: u8) -> Option<usize> {
+    dynamic_track_tracking(img, slot, groove, &mut [])
+}
+
+pub(crate) fn dynamic_track_tracking(
+    img: &mut SonImage,
+    slot: u16,
+    groove: u8,
+    ids: &mut [usize],
+) -> Option<usize> {
     if !(1..=16).contains(&groove) {
         return None;
     }
     let i = groove as usize - 1;
     let (_, dyn_amount) = user_groove_source(img, i);
-    let mut w = UserWalk::new(img, i);
+    let mut w = UserWalk::new(img, i, slot);
     // Dynamic is its own undoable command (C:3231e). It re-selects the
     // template and clears plain quantize without re-timing the notes.
     if !crate::functions::snapshot_undo(img, slot) {
@@ -750,18 +836,28 @@ pub fn dynamic_track(img: &mut SonImage, slot: u16, groove: u8) -> Option<usize>
     let t = img.track_mut(slot)?;
     t.header[H_GROOVE] = groove;
     t.header[H_QUANTIZE] = QUANTIZE_OFF;
-    if dyn_amount == 0 {
-        return Some(0);
-    }
+
     // The groove loop with positions left alone (C:31e2e, dyn_only).
     let mut changed = 0;
-    for ev in t.events.iter_mut().filter(|e| e.is_note_on()) {
-        let p = ev.position() as i64;
-        if p > w.next {
-            w.advance(p);
+    if dyn_amount == 0 {
+        resort_tracking(t, ids);
+        return Some(0);
+    }
+    for i in 0..t.events.len() {
+        if !t.events[i].is_note_on() {
+            continue;
         }
+        let p = t.events[i].position() as i64;
+        if p > w.next {
+            w.advance(p, p, &t.events);
+        }
+        let ev = &mut t.events[i];
         let (dp, dn) = ((p - w.prev).abs(), (w.next - p).abs());
-        let (dist, tv) = if dn > dp { (dp, w.prev_vel) } else { (dn, w.next_vel) };
+        let (dist, tv) = if dn > dp {
+            (dp, w.prev_vel)
+        } else {
+            (dn, w.next_vel)
+        };
         if dist < w.range {
             let vel = ((ev.data2() as i64 - 64) * (15 - dyn_amount) + dyn_amount * tv) / 15 + 64;
             let vel = vel.clamp(1, 127) as u8;
@@ -771,5 +867,6 @@ pub fn dynamic_track(img: &mut SonImage, slot: u16, groove: u8) -> Option<usize>
             }
         }
     }
+    resort_tracking(t, ids);
     Some(changed)
 }
