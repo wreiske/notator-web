@@ -93,7 +93,7 @@ const shortcuts = Array.from("ABCDEFGHIJKLMNOPQRSTUVWXYZ", (l) =>
   atariKey("Key" + l, 1)!,
 ).concat(
   [1, 2].flatMap((m) =>
-    Array.from({ length: 10 }, (_, n) => atariKey("F" + (n + 1), m)!),
+    Array.from({ length: 2 }, (_, n) => atariKey("F" + (n + 1), m)!),
   ),
 );
 
@@ -317,7 +317,7 @@ export function KeyboardMacrosDialog({
     const k = readKey(e.nativeEvent, held.current);
     if (capture === "trigger") {
       if (!k || !assignable(k)) {
-        tell("Use right Shift with a letter, or either Shift with F1–F10.");
+        tell("Use right Shift with a letter, or either Shift with F1 or F2.");
         return;
       }
       choose(k);

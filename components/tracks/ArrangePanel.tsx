@@ -20,6 +20,10 @@ import { SegmentedControl } from "@/components/ui/SegmentedControl";
 interface ArrangePanelProps {
   arrangement: ArrangementEntry[];
   rawEntries: ArrangeEntryEdit[];
+  selectedChain?: number;
+  onSelectChain?: (chain: number) => void;
+  onOpenGroups?: () => void;
+  monitorMutes?: boolean;
   patterns: Pattern[];
   signatures?: SignatureChange[];
   ticksPerMeasure: number;
@@ -82,6 +86,10 @@ export function ArrangePanel({ patternTick, fileTickScale = 1, ...props }: Arran
 const ArrangeWorkspace = memo(function ArrangeWorkspace({
   arrangement,
   rawEntries,
+  selectedChain,
+  onSelectChain,
+  onOpenGroups,
+  monitorMutes,
   fileTickScale = 1,
   patterns,
   signatures,
@@ -152,11 +160,14 @@ const ArrangeWorkspace = memo(function ArrangeWorkspace({
   }, [currentArrangementIndex, catchEnabled, viewTab]);
 
   // A playback row can also contain patterns continuing from earlier bars.
-  const [chain, setChain] = useState<number>();
+  const [localChain, setLocalChain] = useState<number>();
+  const chain = onSelectChain ? selectedChain : localChain;
+  const setChain = onSelectChain ?? setLocalChain;
   const selectedRow = arrangement[currentArrangementIndex];
   const entryIndex = launchIndex(rawEntries, selectedRow, chain);
   const entry = rawEntries[entryIndex];
-  const currentMuteMask = entry?.muteMask ?? 0;
+  const monitor = monitorMutes ? selectedRow?.chains?.find(c => c.chain === entry?.chain) : undefined;
+  const currentMuteMask = monitor?.muteMask ?? entry?.muteMask ?? 0;
   const currentMuteMaskHi = entry?.muteMaskHi ?? 0;
   const currentTranspose = entry?.transpose ?? 0;
   const currentUpbeat = entry?.upbeatTicks ?? 0;
@@ -506,7 +517,12 @@ const ArrangeWorkspace = memo(function ArrangeWorkspace({
         <div className="border-t border-notator-border bg-notator-surface/60 px-2 py-1.5 text-[10px]">
           <div className="mb-1 flex items-center justify-between">
             <span className="font-bold uppercase tracking-wider text-notator-text-muted">
-              Mute · {chains[entry.chain]}
+              {onOpenGroups ? (
+                <button type="button" onClick={onOpenGroups} aria-label={`Mute groups for chain ${chains[entry.chain]}`}
+                  className="h-6 rounded text-notator-cyan hover:underline" title="Open mute groups">
+                  Groups · {chains[entry.chain]}
+                </button>
+              ) : <>Mute · {chains[entry.chain]}</>}
             </span>
             <div className="flex items-center gap-1">
               <button
@@ -576,6 +592,7 @@ const ArrangeWorkspace = memo(function ArrangeWorkspace({
                 <button
                   key={i}
                   type="button"
+                  disabled={monitorMutes}
                   aria-pressed={muted}
                   aria-label={`Mute track ${i + 1} at bar ${selectedRow.bar}`}
                   onClick={() => update?.(entryIndex, mask ^ bit)}

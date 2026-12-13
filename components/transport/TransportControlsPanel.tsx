@@ -10,6 +10,7 @@ import { formatNotatorPos, parseNotatorPos } from "@/lib/notator/format";
 
 interface TransportControlsPanelProps {
   stepHost?: StepHost;
+  onOpenMemories?: () => void;
   buffer?: BufferControl;
   /** Song-absolute tick in Arrange mode, or pattern tick in Pattern mode */
   getSongTick: () => number;
@@ -155,6 +156,7 @@ function LocatorBox({
 
 export function TransportControlsPanel({
   stepHost,
+  onOpenMemories,
   getSongTick,
   signatures,
   fileTickScale = 1,
@@ -223,6 +225,15 @@ export function TransportControlsPanel({
         onGoto={() => onGotoLocator(rightLocator)}
         onCommit={onSetRightLocator}
       />
+
+      {onOpenMemories && (
+        <button type="button" onClick={onOpenMemories} aria-haspopup="dialog"
+          className="flex min-h-8 w-full items-center justify-between gap-1 border-b border-notator-border/40 px-2.5 py-1 text-notator-text hover:bg-notator-surface-hover"
+          title="Song memories · F3–F10 locators and Alt+F1–F10 mute groups">
+          <span className="text-[10px] font-semibold">Song memories</span>
+          <span className="text-notator-cyan" aria-hidden>…</span>
+        </button>
+      )}
 
       {/* ── AUTODROP / CYCLE ── */}
       <div className="grid grid-cols-2 border-b border-notator-border/40">

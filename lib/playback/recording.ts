@@ -89,6 +89,11 @@ export function recordingBackend(host: Host): RecordingBackend {
     },
     trigger: tick=>current()?.recordTrigger(tick) ?? false,
     tempo: (tick, bpm) => current()?.recordTempo(tick, bpm) ?? false,
+    recallGroup: (tick, key, index, revision) => {
+      const doc = current();
+      if (!doc) throw Error("The recording has closed.");
+      return doc.recordGroupRecall(tick, key, index, revision);
+    },
     mute: (tick, slot, muted) => current()?.recordMute(tick, slot, muted) ?? false,
     ingestMidi: (viewTick, bytes, port = 0) =>
       current()?.recordIngestMidi(port, viewTick, bytes).thru,
@@ -111,11 +116,15 @@ export function recordingBackend(host: Host): RecordingBackend {
       if (!doc) return 0;
       const result = doc.recordCommit();
       const count = result.eventsWritten;
-      if (count || result.undoSaved) {
+      if (result.groupsSaved === false)
+        host.error("The arrangement changed during the take. Kept the newer mutes and the recorded events.");
+      if (count || result.undoSaved || result.groupsSaved !== undefined) {
         host.refresh(pattern);
         host.notice(
           count
             ? `Recorded ${count} MIDI event${count === 1 ? "" : "s"}. Undo restores the previous take.`
+            : result.groupsSaved ? "Saved the mute group in Arrange."
+            : result.groupsSaved === false ? "The current arrangement was kept."
             : "Cleared events in the punch range. Undo restores them.",
         );
       }

@@ -3,6 +3,9 @@
 import "./faders.css";
 import "./key-macros.css";
 import { KeyboardMacrosDialog, type KeyWindow } from "@/components/dialogs/KeyboardMacrosDialog";
+import { SongMemoriesDialog } from "@/components/dialogs/SongMemoriesDialog";
+import type { MemoryBank, MemoryCommand } from "@/lib/notator/memory-keys";
+import type { PerformanceMemories } from "@/lib/son-parser/wasm-adapter";
 import { useKeyCommands } from "@/components/transport/useKeyCommands";
 import type { MacroPlan } from "@/lib/notator/atari-keys";
 
@@ -212,6 +215,9 @@ function PlayerContent() {
   const [loadingFile, setLoadingFile] = useState(false);
 
   // Document metadata cached on load/refresh
+  const [selectedChain, setSelectedChain] = useState<number>();
+  const [memoryBank, setMemoryBank] = useState<MemoryBank>();
+  const [memories, setMemories] = useState<PerformanceMemories>();
   const [rawArrangement, setRawArrangement] = useState<ArrangementSnapshot | null>(null);
   const [songFlags, setSongFlags] = useState<SongFlags | null>(null);
   const [smpteFps, setSmpteFps] = useState(1);
@@ -393,12 +399,14 @@ function PlayerContent() {
   }, []);
 
   // Editors can hold unsaved drafts. Never rebind them to a newer document.
-  const editing = !!(loadingFile || showSongPicker || recordingActive || recordArmed || punchActive ||
+  const modalEditing = !!(loadingFile || showSongPicker || memoryBank ||
     stepInputActive || editor !== null || contextMenu || eventList ||
     arrangeDialog || showSongSettings || showScoreEditor || showNotepad || keyWindow ||
     showFittime || processDialog || mapsDialog || copyDialog || tempoSyncDialog ||
     rmgHyperDialog || showSysexEditor || scoreLayoutDialog || midiOptionsDialog ||
     grooveDesignDialog || showMidiMixer || promptRequest || showPublish || channelMapDialog);
+  const tracking = recordingActive || recordArmed || punchActive;
+  const editing = modalEditing || tracking;
   useEffect(() => {
     // A newer revision must not silently replace a live unsaved riff.
     cloud?.block(editing || bufferState !== "empty");
@@ -460,6 +468,7 @@ function PlayerContent() {
 
   const syncDocMeta = useCallback((doc: SonDocument) => {
     setRawArrangement(doc.arrangementSnapshot());
+    setMemories(doc.performanceMemories());
     setGroupHistory(doc.transformHistory());
     const flags = doc.songFlags();
     setSongFlags(flags);
@@ -695,6 +704,8 @@ function PlayerContent() {
       setTrackClipboard(false);
       setRmgHyperDialog(null);
       setKeyWindow(null);
+      setSelectedChain(undefined);
+      setMemoryBank(undefined);
       setEventList(null);
       setArrangeDialog(null);
       setPatternLengthOverride(null);
@@ -1209,11 +1220,12 @@ function PlayerContent() {
     const next = !arrangeMode;
     setArrangeMode(next);
     if (docRef.current) {
+      if (!next) docRef.current.patternMuteSource(currentArrangementIndex, selectedChain);
       docRef.current.setArrangeMode(next);
       captureEdit();
     }
     engineRef.current?.setArrangeMode(next);
-  }, [arrangeMode, captureEdit]);
+  }, [arrangeMode, captureEdit, currentArrangementIndex, selectedChain]);
 
   const handleCycleEnding = useCallback(() => {
     const next = endingMode === "auto" ? "untilStop" : endingMode === "untilStop" ? "finite" : "auto";
@@ -1726,7 +1738,8 @@ function PlayerContent() {
         } else {
           handleCont();
         }
-      } else if (!e.shiftKey && (e.key === "0" || e.code === "Numpad0")) {
+      } else if (!e.shiftKey && (e.code === "Numpad0" ||
+          (e.key === "0" && (e.code !== "Digit0" || recordArmed || punchActive)))) {
         e.preventDefault();
         handleStart();
       } else if (e.key === "." || e.code === "NumpadDecimal") {
@@ -1976,12 +1989,13 @@ function PlayerContent() {
       const pattern = song.patterns.find((p) => p.index === patternIndex);
       if (!pattern) return;
       if (engineRef.current?.getArrangeMode()) {
+        docRef.current?.patternMuteSource(currentArrangementIndex, selectedChain);
         docRef.current?.setArrangeMode(false);
         captureEdit();
       }
       engineRef.current?.setCurrentPattern(patternIndex);
     },
-    [song, captureEdit],
+    [song, captureEdit, currentArrangementIndex, selectedChain],
   );
 
   const handleArrangementJump = useCallback((arrangementIndex: number) => {
@@ -2002,12 +2016,19 @@ function PlayerContent() {
   const editArrangement = useCallback((revision: string, writes?: ArrangementWrite[]) => {
     const doc = docRef.current;
     if (!doc) throw Error("The song has closed.");
+    const mutes = writes?.length && writes.every(w => {
+      if (w.copy || w.index == null || !w.entry) return false;
+      const current = rawArrangement?.entries[w.index], value = w.entry;
+      return rawArrangement?.revision === revision && current &&
+        current.pattern === value.pattern && current.tick === value.tick && current.chain === value.chain &&
+        current.name === value.name && current.transpose === value.transpose && current.upbeatTicks === value.upbeatTicks;
+    });
     const indices = writes ? doc.applyArrangement(revision, writes) : [];
     if (!writes) doc.undoArrangement(revision);
     const next = doc.arrangementSnapshot();
-    if (next.revision !== revision) refreshFromDocument(activePatternRef.current);
+    if (next.revision !== revision) refreshFromDocument(activePatternRef.current, true, mutes ? "mutes" : "music");
     return { next, indices };
-  }, [refreshFromDocument]);
+  }, [rawArrangement, refreshFromDocument]);
 
   const editRows = useCallback((make: (entries: ArrangeEntryEdit[]) => ArrangementWrite[]) => {
     if (!rawArrangement) return;
@@ -2972,10 +2993,105 @@ function PlayerContent() {
     else if (plan.open === "events" || plan.open === "matrix") handleOpenEventList(index, plan.open === "matrix");
     else if (plan.open === "normalize") openProcess("normalize", index);
   }
+  // Use the same launch as the Arrange mute strip, even if another
+  // chain started on this row and our pattern began earlier.
+  const memoryRow = song?.arrangement[currentArrangementIndex];
+  const memoryIndex = launchIndex(rawArrangement?.entries ?? [], memoryRow, selectedChain);
+  const memoryEntry = rawArrangement?.entries[memoryIndex];
+  const memoryChain = memoryRow?.chains?.find(c => c.chain === memoryEntry?.chain);
+  const monitorEntry = tracking && memoryChain && memoryEntry
+    ? { ...memoryEntry, muteMask: memoryChain.muteMask }
+    : memoryEntry;
+  const locatorBlock = clockState === "locked" || clockState === "waiting"
+    ? "Switch to the internal clock to jump to a saved range." : undefined;
+  function applyMemory({ bank, key, store }: MemoryCommand) {
+    const d = docRef.current, engine = engineRef.current;
+    if (!d || !engine || !song) throw Error("Open a song first.");
+    if (store && tracking) throw Error("Finish recording before storing memories.");
+    if (bank === "locators") {
+      if (tracking) throw Error("Finish recording before changing locators.");
+      if (!store && locatorBlock) throw Error(locatorBlock);
+      const { left, right } = d.locatorMemory(key, store);
+      if (store) {
+        setMemories(d.performanceMemories());
+        captureEdit();
+        return "Stored both locators in F" + key + ".";
+      }
+      const transport = { ...song.transport, leftLocator: left, rightLocator: right };
+      transportRef.current = transport;
+      setSong(prior => prior ? { ...prior, transport } : prior);
+      setLeftLocator(left);
+      setRightLocator(right);
+      engine.setLocators(left, right, true);
+      cloudRef.current?.transport("seek");
+      if (song.transport.leftLocator !== left || song.transport.rightLocator !== right) captureEdit();
+      return "Recalled F" + key + " and jumped to the left locator.";
+    }
+
+    if (!rawArrangement || !memoryEntry) throw Error("Select a pattern on the Arrange track first.");
+    const name = "Alt+F" + key;
+    const { revision } = rawArrangement;
+    if (tracking) {
+      if (!recordingActive || recordMode === "tempo") throw Error("Start a MIDI take or finish recording first.");
+      const mask = engine.recordGroupRecall(key, memoryIndex, revision);
+      // Read only the monitor. The recording backend owns the single
+      // persistent edit when the player commits the take.
+      const data = d.playerSong();
+      const next = { ...song, arrangement: data.arrangement, tempoMap: data.tempoMap };
+      setSong(next);
+      engine.refreshSong(next, "mutes");
+      return mask ? "Recorded changes from " + name + "." : "No changes on tracks 1–15.";
+    }
+    const changed = d.muteGroup(key, store, memoryIndex, revision);
+    if (changed && store) {
+      setMemories(d.performanceMemories());
+      captureEdit();
+    } else if (changed) {
+      refreshFromDocument(activePatternRef.current, true, "mutes");
+    }
+    return (store ? "Stored " : "Recalled ") + name + " · Pattern " + memoryEntry.pattern + ".";
+  }
+  function inspectPattern(index: number | null) {
+    if (index === null) { handleStart(); return; }
+    const d = docRef.current, engine = engineRef.current;
+    if (!song || !d || !engine) return;
+    let data = song;
+    if (d.inspectPattern(index) || !song.patterns[index]) {
+      data = { ...song, patterns: d.playerSong().patterns };
+      engine.refreshSong(data, "notation");
+      setSong(data);
+    }
+    if (!engine.getArrangeMode()) {
+      if (index !== activePatternIndex) engine.setCurrentPattern(index);
+      return;
+    }
+    // PATTERN can be inspected independently of the playing Arrange row.
+    // A new launch will resume following the actual arrangement.
+    setContextMenu(null);
+    setActivePatternIndex(index);
+    setSong({
+      ...data, activePatternIndex: index, totalTicks: patternTicks(data, index),
+      tracks: buildPatternTracksView(data, index, !!data.tracks32Mode),
+    });
+    display.clear();
+  }
+  const selectMuteChain = useCallback((chain: number) => {
+    setSelectedChain(chain);
+    if (!arrangeMode && songRef.current) {
+      docRef.current?.patternMuteSource(currentArrangementIndex, chain);
+      engineRef.current?.refreshSong(songRef.current, "mutes");
+    }
+  }, [arrangeMode, currentArrangementIndex]);
   const keyCommands = useKeyCommands({
     doc: () => docRef.current,
-    main: !editing && !!song && !showMidiSettings,
+    main: !editing && !!song && !showMidiSettings && !showLogin,
+    liveGroups: !modalEditing && recordingActive && !!song && !showMidiSettings && !showLogin,
+    memory: command => {
+      try { showNotice(applyMemory(command)); }
+      catch (err) { showNotice(err instanceof Error ? err.message : String(err)); }
+    },
     playingBuffer: listenForTake && playbackState === "playing",
+    pattern: inspectPattern,
     context: keyboardContext, run: runKeys, rename: requestName,
     select: navigate, open: setKeyWindow, toggle: solo => {
       if (!solo) handleToggleCycle();
@@ -3072,7 +3188,7 @@ function PlayerContent() {
   const stepScope = editor ? "roll" : eventList ? "events" : showScoreEditor ? "score" : "transport";
   const stepTarget = editor ? { pattern: editor.filePattern, track: editor.fileTrack } : eventList ?? selectedTrackTarget;
   const stepHost: StepHost | undefined = song && stepTarget && !(
-    showSongPicker || showSongSettings || showNotepad || mapsDialog || scoreLayoutDialog ||
+    showSongPicker || memoryBank || showSongSettings || showNotepad || mapsDialog || scoreLayoutDialog ||
     processDialog || arrangeDialog || copyDialog || midiOptionsDialog || grooveDesignDialog ||
     rmgHyperDialog || showSysexEditor || showMidiMixer || showFittime || tempoSyncDialog ||
     promptRequest || showPublish || showLogin || channelMapDialog || loadingFile
@@ -3564,6 +3680,10 @@ function PlayerContent() {
             display={display}
             arrangement={song.arrangement}
             rawEntries={rawArrangement?.entries ?? []}
+            selectedChain={selectedChain}
+            onSelectChain={selectMuteChain}
+            onOpenGroups={() => setMemoryBank("groups")}
+            monitorMutes={tracking}
             patterns={song.patterns}
             signatures={song.signatures}
             ticksPerMeasure={song.ticksPerMeasure}
@@ -3818,6 +3938,7 @@ function PlayerContent() {
           </div>
           <div className="transport-panel min-h-0 flex-1 overflow-y-auto">
             <TransportControlsPanel
+              onOpenMemories={() => setMemoryBank(tracking ? "groups" : "locators")}
               getSongTick={() => engineRef.current?.getSongTick() ?? 0}
               signatures={song.signatures}
               fileTickScale={song.fileTickScale}
@@ -4445,6 +4566,17 @@ function PlayerContent() {
           onTap={() => handleTempoTap()}
           onSeek={handleSeekSong}
           onClose={() => setTempoSyncDialog(null)}
+        />
+      )}
+
+      {memoryBank && memories && (
+        <SongMemoriesDialog
+          initial={memoryBank} memories={memories} entry={monitorEntry}
+          pattern={activePatternIndex}
+          signatures={song.signatures} scale={song.fileTickScale || 1}
+          locators={{left:leftLocator,right:rightLocator}} upper={!!song.tracks32Mode}
+          blocked={locatorBlock} recording={tracking}
+          onUse={applyMemory} onClose={() => setMemoryBank(undefined)}
         />
       )}
 

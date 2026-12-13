@@ -31,6 +31,7 @@ A **Recovered** badge marks a track with a readable start and a damaged ending. 
 | [Insert Mode, Pickup Clock and comments](../tools/oracle/321.md#insert-mode-pickup-clock-and-comments) | 296 saves including the stored loop interval and complete event stream |
 | [Single events](../tools/oracle/321.md#single-events-in-the-list-and-matrix) | 196 Q, Shift+Q, Insert, Shift+Insert and deletion saves, including chords and both resolutions |
 | [Hyper Edit](../tools/oracle/321.md#hyper-edit) | 120 gestures and instrument operations |
+| [Locators, mute groups and pattern numbers](../tools/oracle/321.md#locator-memories-and-mute-groups) | 142 saves including both track banks, stopped and running takes, and pattern selection with Arrange on and off |
 | [Keyboard macros](../tools/oracle/321.md#keyboard-macros) | 32 comparisons through the original File menu, including track and pattern names, fresh loads, pointer inspection and both Shift keys |
 | [Realtime MIDI Generator](../tools/oracle/321.md#realtime-midi-generator) | 104 saved tracks, 602 movements, 346 added records and 548 MIDI messages |
 | [Buffer recording](../tools/oracle/321.md#buffer-recording) | 52 Shift+Return saves, including pickup timing, track 17, controller data and separate checks on held-key releases |
@@ -39,6 +40,12 @@ A **Recovered** badge marks a track with a readable start and a damaged ending. 
 | [Fast Transform, Delete and Keep](../tools/oracle/321.md#fast-transform-and-delete--keep) | 89 original saves |
 | [Transform, Delete and TransCOPY](../tools/oracle/321.md#transform-delete-and-transcopy) | 23,844 archive track comparisons |
 | [Realtime Transform](../tools/oracle/321.md#realtime-transform) | 55 monitored and recorded input runs |
+
+Open **Song memories** below the locators. **F3–F10** recall both positions and jump to the left one without switching Cycle. **Alt+F1–F10** recall the selected chain’s Arrange mutes. Hold **Shift** to store instead. The panel provides the same controls if your computer reserves a key. **Groups** above the Arrange mute buttons uses that same chain. Track Hide, local mute and solo are separate.
+
+During MIDI recording, the original writes changes on tracks 1–15 as timed events. The complete group is saved in the Arrange entry when the take is committed. A cancelled take leaves both unchanged. If the arrangement changes during recording, the current entry takes precedence and the MIDI events are kept. Changes begin at the first tick the player has not already sent to the audio or MIDI output.
+
+Type a pattern number from **1–99** on the number row. The second digit has a one-second window. With Arrange on, this lets you inspect another pattern while the arrangement plays. With Arrange off, you hear that pattern through the selected row’s mutes. A standalone **0** keeps its Start shortcut. Opening an empty pattern does not allocate tracks or write a cloud revision.
 
 Use **Options → Keyboard macros** to inspect stored shortcuts, or press **Alt+Space** to record. Hold right Shift with a letter to choose a trigger. Enter the keys, press **Alt+Space** again and check the preview. Try **Down, O** for the next track and Solo. Choose **Event list** as the starting screen and record **E, M** to open Live faders from Events. Naming commands can initialize an empty track. **Shift+Backspace** and **Shift+N** name the track and pattern directly.
 

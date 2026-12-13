@@ -96,7 +96,7 @@ export interface PlaybackCallbacks {
 }
 
 /** A note edit identifies its physical source slot, including when made on a ghost. */
-export type SongChange = "music" | "notation" | { notes: number | number[] };
+export type SongChange = "music" | "notation" | "mutes" | { notes: number | number[] };
 export type PlaybackBuffer = "auto" | "live";
 /** Manual stop is useful when using Notator as the clock master. */
 export type EndingMode = "auto" | "untilStop" | "finite";
@@ -138,6 +138,7 @@ export interface RecordingBackend {
   ) => boolean | void | { slot: number };
   trigger?: (viewTick:number)=>boolean;
   tempo?: (viewTick: number, bpm: number) => boolean;
+  recallGroup?: (viewTick: number, key: number, index: number, revision: string) => number;
   mute?: (viewTick: number, slot: number, muted: boolean) => boolean;
   ingestMidi: (viewTick: number, bytes: number[], inputPort?: number) => ThruOutput[] | void;
   punchIn: (viewTick: number) => void;
@@ -176,6 +177,8 @@ interface ScheduledTrack {
   /** Track slot in the file; mute and solo belong to the track */
   slot: number;
   chain: number;
+  /** A row mute removed this source. Only queued releases remain. */
+  retiring?: boolean;
   /** Held counts to retain when the first unqueued tick is scheduled. */
   retain?: Map<number, number>;
   /** Identifies the track across arrangement rows: chain, pattern, track */
@@ -200,6 +203,8 @@ interface Span {
   recordedWrap?: boolean;
   bufferReset?: boolean;
   pulse?: PulseWindow;
+  /** A tempo-track mute can replace the timeline beyond a queued span. */
+  priorClock?: TempoClock;
   row: number;
   base: number;
   tracks: ScheduledTrack[];
@@ -1160,8 +1165,15 @@ export class PlaybackEngine {
       return;
     }
     this.scrubRow = undefined;
-    if (typeof change === "object" && this.refreshNotes(song, change.notes)) {
+    if ((change === "mutes" && this.refreshNotes(song)) ||
+        (typeof change === "object" && this.refreshNotes(song, change.notes))) {
       this.preloadSongInstruments();
+      return;
+    }
+    // Do not seek through a live punch, a count-in or a waiting MIDI clock.
+    // The next build from the document will pick up the new masks.
+    if (change === "mutes" && (this.take || this.recordingNow || this.recordArmed || this.external)) {
+      this.song = song;
       return;
     }
     const tick = this.getSongTick();
@@ -1191,9 +1203,10 @@ export class PlaybackEngine {
   /** Keep the audible head and every timestamp already sent. Only the last
    * span can still schedule events. Re-read that row from the edited Rust
    * document, including any simultaneous linked or transposed instances. */
-  private refreshNotes(song: SongData, sourceSlot: number | number[]): boolean {
+  private refreshNotes(song: SongData, sourceSlot?: number | number[]): boolean {
+    const mutes = sourceSlot === undefined;
     const sources = new Set(typeof sourceSlot === "number" ? [sourceSlot] : sourceSlot);
-    if (!sources.size) {
+    if (!mutes && !sources.size) {
       this.song = song;
       return true;
     }
@@ -1202,7 +1215,7 @@ export class PlaybackEngine {
     const source = this.source;
     if (!previous || !source?.heldBefore || sources.has(0) || !tail ||
         this.state !== "playing" || this.editorLength !== null ||
-        this.recordingNow || this.take || this.countIn || this.recordArmed || this.punchActive ||
+        (!mutes && (this.recordingNow || this.take || this.countIn || this.recordArmed || this.punchActive)) ||
         previous.fileTickScale !== song.fileTickScale ||
         previous.tracks32Mode !== song.tracks32Mode ||
         previous.stopTick !== song.stopTick || previous.startTick !== song.startTick) return false;
@@ -1225,10 +1238,11 @@ export class PlaybackEngine {
       const fresh = row < 0
         ? this.patternTracks(pattern!, undefined, from, true)
         : this.entryTracks(entry, undefined, from);
-      if (fresh.length !== tail.tracks.length || fresh.some((track, i) => {
-        const old = tail.tracks[i];
+      const sounding = mutes ? tail.tracks : tail.tracks.filter(t => !t.retiring);
+      if (!mutes && (fresh.length !== sounding.length || fresh.some((track, i) => {
+        const old = sounding[i];
         return old.key !== track.key || old.port !== track.port || old.offset !== track.offset;
-      })) return false;
+      }))) return false;
       this.resetTrackStateFromTick(nextTick, fresh);
 
       // A deleted attack, a shortened duration or a moved release must
@@ -1243,7 +1257,7 @@ export class PlaybackEngine {
       const projected = source.heldBefore(row < 0 ? undefined : row, this.currentPatternIndex,
         Math.max(0, Math.round(nextTick * (song.fileTickScale || 1))), only);
       for (const track of fresh) {
-        if (!slots.has(track.slot)) continue;
+        if (!mutes && !slots.has(track.slot)) continue;
         const device = !!this.resolveOutput(track.port);
         track.retain = new Map();
         for (const [chain, slot, ch, note, voices, bit] of projected) {
@@ -1253,10 +1267,49 @@ export class PlaybackEngine {
       }
       // Pending local notes and row continuations share the active map.
       // Preserve those references for subsequent mute and solo changes.
-      fresh.forEach((track, i) => {
-        const old = tail.tracks[i];
-        Object.assign(old, track, { active: old.active, retain: track.retain ?? old.retain });
-      });
+      const update = (old: ScheduledTrack, track: ScheduledTrack) =>
+        Object.assign(old, track, { retiring: false, active: old.active, retain: track.retain ?? old.retain });
+      if (mutes) {
+        // Muted P_PATT sources can disappear from Rust's projection.
+        // Reconcile by chain + physical slot, never by their new ordinal.
+        const prior = new Map(tail.tracks.filter(t => !t.layer).map(t => [t.key, t]));
+        const next = fresh.map(t => {
+          const old = prior.get(t.key);
+          prior.delete(t.key);
+          return old ? update(old, t) : t;
+        });
+        for (const old of prior.values()) {
+          // One final empty projection releases its keys at the edge of
+          // the queue. Keep that reference for pending synth events.
+          old.retiring = true;
+          old.events = [];
+          old.nextEventIndex = 0;
+          old.retain = new Map();
+          next.push(old);
+        }
+        next.push(...tail.tracks.filter(t => t.layer));
+        tail.tracks.splice(0, tail.tracks.length, ...next);
+
+        // A mute can remove future tempo commands. Only replace that
+        // clock after the last scheduled tick, even across row changes.
+        const hasTempo = (p?: Pattern) => p?.tracks.some(t => t.tempoEvents?.length);
+        const remap = row < 0 ? hasTempo(pattern) ||
+          (song.tracks32Mode && hasTempo(song.patterns[this.currentPatternIndex + 1]))
+          : song.tempoMap?.length || previous.tempoMap?.length;
+        if (remap && !tail.pulse && !this.countIn) {
+          const at = this.timeAt(tail, nextTick);
+          const clock = this.playbackClock(row < 0
+            ? source.patternTempoMap(this.currentPatternIndex) : song.tempoMap ?? [],
+            row < 0 ? pattern : undefined);
+          for (const span of this.spans) span.priorClock ??= this.clock;
+          this.clock = clock;
+          const part = this.makeSpan(row, nextTick, at, tail.tracks, "tempo");
+          part.windowEnd = tail.windowEnd;
+          this.spans.push(part);
+        }
+      } else {
+        fresh.forEach((track, i) => update(sounding[i], track));
+      }
       this.liveUntil = this.now() + 2;
       committed = true;
       return true;
@@ -1286,7 +1339,7 @@ export class PlaybackEngine {
     const position =
       this.currentEntryTickPosition + (tick ?? this.getCurrentTick());
     return (
-      this.clock.bpm(position, this.song?.ticksPerBeat || 192) *
+      (this.spans[0]?.priorClock ?? this.clock).bpm(position, this.song?.ticksPerBeat || 192) *
       (this.baseSongTempo > 0 ? this.getTempo() / this.baseSongTempo : 1)
     );
   }
@@ -1392,11 +1445,12 @@ export class PlaybackEngine {
   }
 
   /** Set Left & Right Locators (song-absolute ticks in Arrange mode, pattern ticks in Pattern mode) */
-  setLocators(leftTick: number, rightTick: number): void {
+  setLocators(leftTick: number, rightTick: number, locate = false): void {
     this.leftLocator = Math.max(0, this.quantizeTick(leftTick));
     this.rightLocator = Math.max(0, this.quantizeTick(rightTick));
     this.updateCycleTiming();
-    this.checkCyclePosition();
+    if (locate) this.seekSongTick(this.leftLocator);
+    else this.checkCyclePosition();
   }
 
   getLocators(): { left: number; right: number } {
@@ -1619,7 +1673,7 @@ export class PlaybackEngine {
       } else if (span.pulse || span.glide) {
         songTick = span.base + this.tickAt(span, time);
       } else {
-        songTick = Math.floor(this.clock.tick((time - span.origin) * span.scale) * scale + 1e-7) / scale;
+        songTick = Math.floor((span.priorClock ?? this.clock).tick((time - span.origin) * span.scale) * scale + 1e-7) / scale;
       }
     }
     return songTick;
@@ -1982,6 +2036,19 @@ export class PlaybackEngine {
       : this.song.ticksPerBeat || 192;
     const target = Math.max(0, this.quantizeTick(cur + deltaBeats * beatTicks));
     this.seekSongTick(target);
+  }
+
+  /** Record group changes at the live take's cursor. Preserve the
+   * selected track, existing solo/mute overrides and the punch gate. */
+  recordGroupRecall(key: number, index: number, revision: string): number {
+    const tick = this.takeTick();
+    const take = this.take;
+    if (!take || take.mode === "tempo" || !this.backendSessionOpen ||
+        !this.recordingBackend?.recallGroup || (take.auto && tick - take.offset >= this.rightLocator))
+      throw Error("Recall a mute group during a MIDI take or after recording.");
+    const changed = this.recordingBackend.recallGroup(tick, key, index, revision);
+    if (changed) take.changed = true;
+    return changed;
   }
 
   /** Toggle mute for the track in file slot `slot` */
@@ -2402,7 +2469,7 @@ export class PlaybackEngine {
 
   private timeAt(span: Span, tick: number): number {
     if (span.pulse) return span.time + (tick - span.pulse.from) * span.pulse.secondsPerTick;
-    const time = span.origin + this.clock.seconds(span.base + tick) / span.scale;
+    const time = span.origin + (span.priorClock ?? this.clock).seconds(span.base + tick) / span.scale;
     if (span.glide && time < span.glide.until) {
       const { target, until } = span.glide;
       return span.time + (time - target) * (until - span.time) / (until - target);
@@ -2429,7 +2496,7 @@ export class PlaybackEngine {
       const { target, until } = span.glide;
       time = target + (time - span.time) * (until - target) / (until - span.time);
     }
-    const ticks = this.clock.tick((time - span.origin) * span.scale);
+    const ticks = (span.priorClock ?? this.clock).tick((time - span.origin) * span.scale);
     return Math.max(this.rowStart(span.row), Math.floor((ticks - span.base) * scale + 1e-7) / scale);
   }
 

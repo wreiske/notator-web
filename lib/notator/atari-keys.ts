@@ -136,7 +136,7 @@ export function assignable(k: AtariKey) {
   return (
     !!code &&
     ((k.modifiers === 1 && /^Key[A-Z]$/.test(code)) ||
-      ((k.modifiers === 1 || k.modifiers === 2) && /^F\d+$/.test(code)))
+      ((k.modifiers === 1 || k.modifiers === 2) && /^F[12]$/.test(code)))
   );
 }
 export type Destination = "events" | "matrix" | "rmg" | "hyper" | "normalize";

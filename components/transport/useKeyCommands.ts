@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { PatternDigits, memoryKey, type MemoryCommand } from "@/lib/notator/memory-keys";
 import { QWERTY_MIDI } from "@/lib/notator/step-input";
 import type { SonDocument } from "@/lib/son-parser/wasm-adapter";
 import type { KeyWindow } from "@/components/dialogs/KeyboardMacrosDialog";
@@ -17,6 +18,9 @@ import {
 interface Options {
   doc: () => SonDocument | null;
   main: boolean;
+  liveGroups?: boolean;
+  pattern?: (index: number | null) => void;
+  memory?: (command: MemoryCommand) => void;
   playingBuffer: boolean;
   context: KeyContext;
   run: (plan: MacroPlan) => void;
@@ -29,6 +33,9 @@ interface Options {
 export function useKeyCommands({
   doc,
   main,
+  liveGroups,
+  pattern,
+  memory,
   playingBuffer,
   context,
   run,
@@ -39,6 +46,7 @@ export function useKeyCommands({
 }: Options) {
   const [bindings] = useState(() => new KeyBindings());
   const shift = useRef(0);
+  const [digits] = useState(() => new PatternDigits());
   useEffect(() => {
     const down = (e: KeyboardEvent) => {
       shift.current = shiftMask(shift.current, e.code, true);
@@ -48,6 +56,7 @@ export function useKeyCommands({
     };
     const clear = () => {
       shift.current = 0;
+      digits.clear();
     };
     window.addEventListener("keydown", down, true);
     window.addEventListener("keyup", up, true);
@@ -57,13 +66,26 @@ export function useKeyCommands({
       window.removeEventListener("keyup", up, true);
       window.removeEventListener("blur", clear);
     };
-  }, []);
+  }, [digits]);
 
   function shortcut(e: KeyboardEvent, events: boolean) {
     if (e.defaultPrevented || e.isComposing || e.ctrlKey || e.metaKey)
       return false;
     const d = doc();
     if (!d) return false;
+    if (main && !events && pattern && !e.altKey && !e.shiftKey && /^Digit[0-9]$/.test(e.code)) {
+      e.preventDefault();
+      if (!e.repeat) pattern(digits.press(Number(e.code[5]), e.timeStamp, d));
+      return true;
+    }
+    digits.clear();
+    const command = memoryKey(e);
+    if (memory && command && (main || events || (liveGroups && command.bank === "groups"))) {
+      e.preventDefault();
+      if (!e.repeat) memory(command);
+      return true;
+    }
+    if (!main && !events) return false;
     if (recordChord(e)) {
       e.preventDefault();
       if (!e.repeat) open({ events, record: true });
@@ -103,7 +125,7 @@ export function useKeyCommands({
     return false;
   }
   useEffect(() => {
-    if (!main) return;
+    if (!main && !liveGroups) return;
     function handle(e: KeyboardEvent) {
       if (
         !(e.target instanceof Element) ||
