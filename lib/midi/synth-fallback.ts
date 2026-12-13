@@ -52,6 +52,13 @@ interface WebAudioFontPlayer {
 const FONT_CDN = "https://surikov.github.io/webaudiofontdata/sound/";
 const DRUM_BANK = 128;
 
+// Give the transport, pointer handlers and audio scheduler a turn between
+// long stretches of synchronous base64/PCM unpacking on older devices.
+function yieldForPlayback(): Promise<void> {
+  const scheduler = (window as Window & { scheduler?: { yield?: () => Promise<void> } }).scheduler;
+  return scheduler?.yield?.() ?? new Promise(resolve => setTimeout(resolve, 0));
+}
+
 function drumKey(note: number): number {
   return DRUM_BANK + Math.max(35, Math.min(81, note));
 }
@@ -1284,23 +1291,31 @@ export class SynthFallback {
     const ctx =
       this.audioContext ??
       (this.decodeContext ??= new OfflineAudioContext(1, 1, 44100));
-    // The vendored adjustPreset returns synchronously for both raw PCM and
-    // compressed samples. Collect its async decodes before exposing the patch.
-    const decodes: Promise<AudioBuffer>[] = [];
-    this.player.adjustPreset(
-      {
-        createBuffer: ctx.createBuffer.bind(ctx),
-        decodeAudioData: (data, success) => {
-          const decoded = ctx.decodeAudioData(data).then((buffer) => {
-            success?.(buffer);
-            return buffer;
-          });
-          decodes.push(decoded);
-          return decoded;
-        },
+    // The vendored player unpacks each zone synchronously before starting
+    // its async decode. Keep those decodes parallel, but publish the preset
+    // only once every zone is ready. Handle failures even while yielding.
+    const decodes: Promise<unknown>[] = [];
+    const decoder: Pick<BaseAudioContext, "createBuffer" | "decodeAudioData"> = {
+      createBuffer: ctx.createBuffer.bind(ctx),
+      decodeAudioData: (data, success) => {
+        const decoded = ctx.decodeAudioData(data).then((buffer) => {
+          success?.(buffer);
+          return buffer;
+        });
+        // The completeness check below also covers failed decodes.
+        decodes.push(decoded.catch(() => undefined));
+        return decoded;
       },
-      preset,
-    );
+    };
+    let sliceStart = performance.now();
+    for (let i = 0; i < preset.zones.length; i++) {
+      if (i > 0 && performance.now() - sliceStart >= 5) {
+        await yieldForPlayback();
+        if (!this.loading.has(id) || !this.player) return;
+        sliceStart = performance.now();
+      }
+      this.player.adjustPreset(decoder, { zones: [preset.zones[i]] });
+    }
     await Promise.all(decodes);
     if (preset.zones.some((zone) => !zone.buffer)) {
       throw new Error("Incomplete SoundFont preset");

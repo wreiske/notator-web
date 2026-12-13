@@ -100,6 +100,44 @@ test("preloading before init waits for a single decode and never replays late no
   assert.equal(sources[1].buffer, piano.zones[0].buffer);
 });
 
+test("large instruments yield between zones while decoding all samples before playback", async t => {
+  const { synth, piano, sources, decodes } = fixture(t);
+  const zone = { ...piano.zones[0], buffer: undefined, file: "AQID" };
+  piano.zones = [{ ...zone }, { ...zone }, { ...zone }];
+  const visits = [];
+  let now = 0;
+  t.mock.method(performance, "now", () => (now += 6));
+  window.scheduler = { async yield() { visits.push(decodes.length); } };
+  const task = synth.preloadForSong([0]);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(visits, [1, 2]);
+  assert.equal(decodes.length, 3);
+  decodes[0]();
+  decodes[2]();
+  await synth.init();
+  synth.noteOn(0, 60, 90, 1.02);
+  assert.equal(sources[0].type, "triangle");
+  decodes[1]();
+  await task;
+  synth.noteOn(0, 61, 90, 1.2);
+  assert.ok(piano.zones.every(z => z.buffer));
+  assert.ok(sources[1].buffer);
+});
+
+test("destroying a player while unpacking does not decode the rest or publish a partial patch", async t => {
+  const { synth, piano, decodes } = fixture(t);
+  const zone = { ...piano.zones[0], buffer: undefined, file: "AQID" };
+  piano.zones = [{ ...zone }, { ...zone }];
+  let now = 0;
+  t.mock.method(performance, "now", () => (now += 6));
+  window.scheduler = { async yield() { synth.destroy(); } };
+  await synth.preloadForSong([0]);
+  assert.equal(decodes.length, 1);
+  decodes[0]();
+  assert.equal(piano.zones[1].buffer, undefined);
+  assert.equal(synth.getAudioContext(), null);
+});
+
 test("mapped drum hits survive one-tick gates and closed hats damp only their own kit", async t => {
   const { synth, sources } = fixture(t);
   synth.setDrumChannels(new Set([8, 9]));
