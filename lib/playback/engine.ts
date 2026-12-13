@@ -3600,19 +3600,29 @@ export class PlaybackEngine {
     profiles: readonly RoutedProfile[] = [],
   ): void {
     const playing = this.state === "playing";
-    const tick = this.getCurrentTick();
-    if (playing) {
+    const previous = this.channelConfig;
+    const previousOverrides = this.programOverrides;
+    // A local bank switch needs no transport seek. In particular, never
+    // clear a real port's queued notes or repeat the player's MIDI chase.
+    const same = <T>(a: ReadonlySet<T>, b: ReadonlySet<T>) =>
+      a.size === b.size && [...a].every(x => b.has(x));
+    const localOnly = !!previous &&
+      same(previousOverrides, overrides) &&
+      same(this.synth.getDrumChannels(), drumChannels) &&
+      (["channels","programs","volumes","pans"] as const).every(k =>
+        config[k].length===previous[k].length && config[k].every((value,i)=>value===previous[k][i]));
+    const restart = playing && !localOnly;
+    const tick = restart ? this.getCurrentTick() : 0;
+    if (restart) {
       this.stopScheduler();
       this.silenceAll();
     }
 
-    const previous = this.channelConfig;
-    const previousOverrides = this.programOverrides;
     this.channelConfig = config;
     this.programOverrides = new Set(overrides);
     this.hardwareSetup = new Set(overrides);
     this.synth.setDrumChannels(new Set(drumChannels));
-    const changed = this.synth.setProfiles(profiles);
+    const changed = this.synth.setProfiles(profiles, playing && localOnly);
 
     for (let ch = 0; ch < 16; ch++) {
       const vol = config.volumes[ch] ?? 100;
@@ -3621,7 +3631,7 @@ export class PlaybackEngine {
         const lane = synthLane(ch, port);
         const profile = profiles.find(p => p.channel === ch && p.port === port);
         if (!drumChannels.has(ch) && !isLocalProfile(profile) &&
-            (!previous || overrides.has(ch) || previousOverrides.has(ch) || changed.has(lane))) {
+            (!previous || (!localOnly && (overrides.has(ch) || previousOverrides.has(ch))) || changed.has(lane))) {
           this.synth.programChange(lane, config.programs[ch] ?? 0);
         }
         if (!previous || previous.volumes[ch] !== vol || previous.pans[ch] !== pan ||
@@ -3643,6 +3653,7 @@ export class PlaybackEngine {
     }
     if (previous) {
       this.preloadSongInstruments();
+      if (localOnly) return;
       // Reset explicitly released assignments on devices that remember
       // their last patch even after receiving All Notes Off.
       for (const { out, mask } of this.mappedOutputs()) {
@@ -3668,7 +3679,7 @@ export class PlaybackEngine {
         }
       }
     }
-    if (playing) {
+    if (restart) {
       this.resetTrackStateFromTick(tick);
       this.applyLocateChase(this.currentEntryTickPosition + tick);
       this.beginScheduling(tick);

@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import {
   hrKit,
+  hrProfile,
   hrSlot,
   hrSongInfo,
   hrSound,
@@ -13,12 +14,25 @@ import { hrPreview, playHrPreview } from "@/lib/midi/hr16-preview";
 import { downloadMidi } from "@/lib/midi/midi-file-export";
 import { SynthFallback } from "@/lib/midi/synth-fallback";
 
+import { BankAudition, type BankActions } from "./BankAudition";
+import type { BankHint } from "@/lib/midi/device-setup";
+import type { SongData } from "@/lib/son-parser/types";
+
 export type Hr16Export = (
   index: number,
   slot: number,
   song: boolean,
   number: number,
-) => Uint8Array;
+) => Uint8Array | Promise<Uint8Array>;
+interface Props {
+  library: Hr16Library;
+  exportMidi?: Hr16Export;
+  source?: SongData;
+  actions?: BankActions;
+  hint?: BankHint;
+  companion?: string;
+}
+
 const button =
   "rounded-md border border-notator-border bg-notator-bg px-2.5 py-1.5 font-semibold hover:border-notator-accent disabled:cursor-not-allowed disabled:opacity-50";
 const percent = (x: number) => String(x * 100) + "%";
@@ -77,14 +91,10 @@ function Rhythm({ pattern }: { pattern: Hr16Pattern }) {
   );
 }
 
-function BankBrowser({
-  library,
-  exportMidi,
-}: {
-  library: Hr16Library;
-  exportMidi?: Hr16Export;
-}) {
-  const { memory: m, selected, song } = library;
+function BankBrowser({ library, exportMidi, source, actions, hint }: Props) {
+  const { memory: m, song } = library;
+  const candidate = m.patterns.find((p) => p.number === hint?.program);
+  const selected = library.selected ?? candidate?.number;
   const [value, setValue] = useState(() =>
     song !== undefined && m.songs.some((s) => s.number === song)
       ? "s" + song
@@ -102,6 +112,7 @@ function BankBrowser({
   const status = useRef<HTMLSpanElement | null>(null);
   const cancel = useRef<(() => void) | null>(null);
   const id = useRef<symbol | null>(null);
+  const saving = useRef<symbol | null>(null);
   const root = useRef<HTMLDivElement | null>(null);
   function stop() {
     id.current = null;
@@ -113,13 +124,16 @@ function BankBrowser({
     if (status.current) status.current.textContent = "";
   }
   useEffect(() => {
-    const inspector = root.current?.closest("#setup-inspector");
+    const inspector = root.current?.closest(
+      "#setup-inspector, #companion-banks",
+    );
     const close = () => {
       if (!inspector?.hasAttribute("open")) stop();
     };
     inspector?.addEventListener("toggle", close);
     return () => {
       inspector?.removeEventListener("toggle", close);
+      saving.current = null;
       id.current = null;
       cancel.current?.();
       audio.current?.destroy();
@@ -140,18 +154,24 @@ function BankBrowser({
   function choose(next: string) {
     stop();
     setError("");
+    saving.current = null;
     setValue(next);
   }
-  function download() {
+  async function download() {
     if (!exportMidi) return;
+    const token = Symbol();
+    saving.current = token;
     try {
       setError("");
-      downloadMidi(
-        exportMidi(library.index, library.slot, !!s, n),
-        "HR16-" + (s ? "song-" : "pattern-") + hrSlot(n) + ".mid",
-      );
+      const bytes = await exportMidi(library.index, library.slot, !!s, n);
+      if (saving.current === token)
+        downloadMidi(
+          bytes,
+          "HR16-" + (s ? "song-" : "pattern-") + hrSlot(n) + ".mid",
+        );
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not export MIDI.");
+      if (saving.current === token)
+        setError(e instanceof Error ? e.message : "Could not export MIDI.");
     }
   }
   async function play(pad?: number) {
@@ -194,6 +214,14 @@ function BankBrowser({
       }
     }
   }
+  const staged =
+    p &&
+    hrProfile(
+      m,
+      p,
+      hint?.port ?? library.port,
+      hint?.channel ?? (m.channel ? m.channel - 1 : 9),
+    );
   const totals = Array<number>(16).fill(0);
   for (const hit of p?.hits ?? []) totals[hit.pad]++;
   return (
@@ -210,7 +238,11 @@ function BankBrowser({
               {m.patterns.map((row) => (
                 <option key={row.number} value={"p" + row.number}>
                   Pattern {hrSlot(row.number)} · {row.hits.length} hits
-                  {row.number === selected ? " · Selected" : ""}
+                  {row.number === library.selected
+                    ? " · Selected"
+                    : row.number === candidate?.number
+                      ? " · Song PC"
+                      : ""}
                 </option>
               ))}
             </optgroup>
@@ -256,6 +288,15 @@ function BankBrowser({
           {info.hits} hits · {Number(info.seconds.toFixed(2))} s · {m.tempo} BPM
           {p ? " · " + p.clocks + " clocks at 96 per beat" : " · One pass"}
         </p>
+      )}
+      {actions && p && (
+        <BankAudition
+          key={p.number}
+          source={source}
+          actions={actions}
+          beforePlay={stop}
+          parts={staged ? [staged] : []}
+        />
       )}
       {error && (
         <p role="alert" className="text-notator-amber">
@@ -380,27 +421,27 @@ function BankBrowser({
   );
 }
 
-export function Hr16BankPanel({
-  library,
-  exportMidi,
-}: {
-  library: Hr16Library;
-  exportMidi?: Hr16Export;
-}) {
+export function Hr16BankPanel(props: Props) {
+  const { library, hint, companion } = props;
   const [open, setOpen] = useState(false);
   const { memory: m, selected, reason, scheduled } = library;
   return (
     <section className="min-w-0 overflow-hidden rounded-lg border border-notator-border bg-notator-panel">
       <div className="space-y-1 p-3">
         <h3 className="text-sm font-semibold">
-          Alesis HR-16{m.version?.startsWith("B") ? "B" : ""} · Port{" "}
+          {companion && companion + " · "}Alesis HR-16
+          {m.version?.startsWith("B") ? "B" : ""} · Port{" "}
           {String.fromCharCode(65 + library.port)} ·{" "}
           {m.channel ? "Ch " + m.channel : "Omni"}
         </h3>
         <p className="text-notator-text-muted">
           {m.patterns.length} patterns · {m.songs.length} songs ·{" "}
-          {scheduled ? "In arrangement" : "Stored setup"} ·{" "}
-          {m.receive ? "Triggers on" : "Triggers off"} ·{" "}
+          {companion
+            ? "Local bank"
+            : scheduled
+              ? "In arrangement"
+              : "Stored setup"}{" "}
+          · {m.receive ? "Triggers on" : "Triggers off"} ·{" "}
           {["MIDI + internal", "Internal", "Tape"][m.clock]} clock
         </p>
         {selected !== undefined && (
@@ -410,7 +451,32 @@ export function Hr16BankPanel({
             {library.inferred ? "Program change" : "SysEx selection"}
           </p>
         )}
-        {reason && <p className="text-notator-amber">{reason}</p>}
+        {hint && (
+          <p className="text-notator-cyan">
+            Song PC {hint.program} · Port {String.fromCharCode(65 + hint.port)}{" "}
+            · Ch {hint.channel + 1}.{" "}
+            {m.patterns.some((p) => p.number === hint.program)
+              ? "Try pattern " +
+                hrSlot(hint.program) +
+                " and check the pad assignments."
+              : "No matching pattern. Select a kit below."}
+          </p>
+        )}
+        {hint &&
+          m.songs.some((s) => s.number === hint.program && s.steps.length) && (
+            <p className="text-notator-amber">
+              That number also selects a drum song in Song mode.
+            </p>
+          )}
+        {companion && (!m.programSelect || m.manual || !m.receive) && (
+          <p className="text-notator-amber">
+            {m.manual && "Manual Voice/Tune/Mix is enabled. "}
+            {!m.programSelect && "Program selection is off. "}
+            {!m.receive && "MIDI triggers are off. "}Preview uses the stored
+            kit.
+          </p>
+        )}
+        {reason && !companion && <p className="text-notator-amber">{reason}</p>}
         {!!m.invalidPatterns.length && (
           <p className="text-notator-amber">
             Skipped damaged patterns {m.invalidPatterns.map(hrSlot).join(", ")}.
@@ -429,7 +495,7 @@ export function Hr16BankPanel({
         <summary className="cursor-pointer px-3 py-2 text-notator-accent">
           Browse kits, patterns and drum songs
         </summary>
-        {open && <BankBrowser library={library} exportMidi={exportMidi} />}
+        {open && <BankBrowser {...props} />}
       </details>
     </section>
   );

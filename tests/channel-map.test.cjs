@@ -72,3 +72,23 @@ test("local-only bank mapping preserves preexisting MIDI destinations", () => {
   assert.deepEqual(result.config.channels,[10,1,2,3,4,5,6,7,8,9,0,11,12,13,14,15]);
   assert.deepEqual([...result.overrides],[]);
 });
+
+test("staging a local kit leaves custom destinations and explicit GM assignments unchanged", () => {
+  const { localVoice, stageLocalParts } = require("../lib/midi/channel-map.ts");
+  const { original, suggestions } = setup();
+  [original.channels[8], original.channels[3]] = [3,8];
+  const kit = { name:"HR-16", channel:8, port:1, hr16Kit:0, triggers:[{note:40,gm:36}] };
+  const originalMap = songMap(original);
+  const first = routeChannels(stageLocalParts(originalMap,[kit]),suggestions);
+  assert.equal(localVoice(first,8,1).drum,true);
+  assert.equal(localVoice(first,8,0),undefined);
+  assert.deepEqual(first.config,original);
+  assert.equal(originalMap.profiles.length,0);
+  const manual = routeChannels(setSound(first,8,39,original),suggestions);
+  const layered = routeChannels(stageLocalParts(manual,[kit,{...kit,port:4}]),suggestions);
+  assert.deepEqual(layered.config,manual.config);
+  assert.deepEqual([...layered.overrides],[8]);
+  assert.equal(layered.profiles.length,2);
+  assert.equal(localVoice(layered,8,1).drum,true);
+  assert.deepEqual(routeChannels(setSound(layered,8,"original",original),suggestions).config,original);
+});

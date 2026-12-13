@@ -42,19 +42,30 @@ export interface VoiceLayer {
   bendDown?: number;
   /** One-way mute target in source keys, distinct from a choke group. */
   muteKey?: number;
+  /** A symmetric drum exclusion group within the selected port and channel. */
+  group?: number;
+  /** Mark the original key of a pitched drum region for audition. */
+  regionRoot?: boolean;
   rhythm?: boolean;
   gate?: boolean;
 }
 
 /** A few representative key presses. Keep each one held through the
  * latest active layer so a delayed source also gets heard in Preview. */
-export function auditionLayers(layers: readonly VoiceLayer[]) {
+export function auditionLayers(layers: readonly VoiceLayer[], keyNumber?: number) {
   const played = new Set<string>();
   const sequence: {note: number; velocity: number; offset: number; duration: number}[] = [];
   let offset = 0;
-  for (const layer of layers) {
+  // A kit's lowest region can span dozens of keys. Try each original
+  // pitch before nearby transpositions of the very same drum.
+  const ordered = keyNumber === undefined && layers.some(l => l.regionRoot)
+    ? [...layers.filter(l => l.regionRoot !== false), ...layers.filter(l => l.regionRoot === false)]
+    : layers;
+  for (const layer of ordered) {
     if (played.size >= 8) break;
-    const note = Math.max(layer.low, Math.min(layer.high, 60));
+    if (layer.level === 0) continue;
+    const note = keyNumber ?? Math.max(layer.low, Math.min(layer.high, 60));
+    if (note < layer.low || note > layer.high) continue;
     const velocity = Math.max(layer.minVelocity, Math.min(layer.maxVelocity, 94));
     const key = note + "/" + velocity;
     if (played.has(key)) continue;
@@ -79,6 +90,8 @@ export interface PartProfile {
   /** Local patch bank. The original MIDI channel and program bytes stay intact. */
   gs?: import("./sound-canvas").GsPlayer;
   m1?: import("./korg-m1").M1Player;
+  /** Explicit browser-only drum assignment. Pattern 00 is valid. */
+  hr16Kit?: number;
   name: string;
   mix?: {
     level: number;
@@ -100,9 +113,10 @@ export type RoutedProfile = PartProfile & { port: number; channel: number };
 export function isLocalProfile(p?: RoutedProfile): p is RoutedProfile & (
   { gs: NonNullable<PartProfile["gs"]> } |
   { m1: NonNullable<PartProfile["m1"]> } |
+  { hr16Kit: number } |
   { layers: VoiceLayer[] }
 ) {
-  return !!(p?.gs || p?.m1 || p?.layers?.length);
+  return !!(p?.gs || p?.m1 || p?.layers?.length || p?.hr16Kit !== undefined);
 }
 
 // Physical pad order in the HR-16 memory image, $CC–$DB. The four

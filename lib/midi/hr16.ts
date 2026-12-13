@@ -1,7 +1,11 @@
 // HR-16 RAM contains voice *numbers*, not samples. These suggestions are
 // for the browser synth only. Pattern playback on the box also depends on
 // its current mode, ROMs and Manual Voice/Tune/Mix switch.
-import { hrPadKeys, type DrumTrigger } from "./device-profile";
+import {
+  hrPadKeys,
+  type DrumTrigger,
+  type RoutedProfile,
+} from "./device-profile";
 
 export type Hr16Pad = {
   voice: number;
@@ -136,6 +140,31 @@ export function hrKit(m: Hr16Memory, p: Hr16Pattern, internalPads = false) {
     };
   });
   return { original, triggers };
+}
+
+/** Stage one fixed trigger map. Unknown and shared keys retain the
+ * player's fallback drum key. A stored pattern never starts a sequence. */
+export function hrProfile(
+  memory: Hr16Memory,
+  pattern: Hr16Pattern,
+  port: number,
+  channel: number,
+): RoutedProfile | undefined {
+  const triggers = hrKit(memory, pattern).triggers.filter(
+    (t) => t.gm !== undefined,
+  );
+  if (!triggers.length) return;
+  const device = memory.version?.startsWith("B") ? "HR-16B" : "HR-16";
+  const kit = "Pattern " + hrSlot(pattern.number);
+  return {
+    port,
+    channel,
+    device,
+    name: device + " · " + kit,
+    kit,
+    hr16Kit: pattern.number,
+    triggers,
+  };
 }
 
 export function hrSongInfo(m: Hr16Memory, s: Hr16Song) {

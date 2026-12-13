@@ -181,3 +181,122 @@ test("M1 drums fill downward until another root, with octave, pitch and choke ma
   assert.equal(at(53).pan, 1);
   assert.equal(at(54), undefined);
 });
+
+test("manual auditions keep M1 dual oscillators, layers and velocity splits on the correct receive channel", () => {
+  const { m1Audition, m1Libraries } = require("../lib/midi/korg-m1.ts");
+  const [lib] = m1Libraries(setup());
+  const [a, b] = lib.combinations[1].parts;
+  lib.global.transpose = 2;
+  lib.global.tune = -6;
+  a.transpose = 3;
+  a.maxVelocity = 60;
+  b.program = 2;
+  b.minVelocity = 61;
+  lib.programs[0] = {
+    ...lib.programs[0],
+    mode: 1,
+    second: 31,
+    secondOctave: -1,
+  };
+  const snap = structuredClone(lib);
+  const one = m1Audition(lib, "program", 0, 5, 12);
+  assert.deepEqual(
+    one.parts[0].layers.map((l) => [l.gm, l.shift, l.cents]),
+    [
+      [81, 2, -6],
+      [48, -10, -6],
+    ],
+  );
+  assert.equal(one.parts[0].layers[0].level, 64);
+  const multi = m1Audition(lib, "combination", 1, 3, 8);
+  assert.equal(multi.multi, true);
+  assert.deepEqual(
+    multi.parts.map((p) => [p.port, p.channel]),
+    [
+      [3, 1],
+      [3, 2],
+    ],
+  );
+  assert.deepEqual(
+    multi.parts.map((p) => p.layers.length),
+    [2, 1],
+  );
+  assert.deepEqual(lib, snap);
+  for (const kind of [1, 2, 3]) {
+    lib.combinations[1].kind = kind;
+    const { parts, multi, warnings } = m1Audition(lib, "combination", 1, 3, 8);
+    assert.deepEqual(warnings, []);
+    assert.equal(multi, false);
+    assert.equal(parts.length, 1);
+    assert.equal(parts[0].channel, 8);
+    assert.deepEqual(
+      parts[0].layers.map((l) => [
+        l.shift,
+        l.cents,
+        l.minVelocity,
+        l.maxVelocity,
+      ]),
+      [
+        [5, -8, 1, 60],
+        [-7, -8, 1, 60],
+        [2, -8, 61, 127],
+      ],
+    );
+  }
+  b.program = 102;
+  const partial = m1Audition(lib, "combination", 1);
+  assert.match(partial.warnings[0], /card/);
+  assert.equal(partial.parts[0].layers.length, 2);
+  lib.card = true;
+  const card = m1Audition(lib, "combination", 1);
+  assert.match(card.warnings[0], /internal/);
+  assert.deepEqual(
+    card.parts[0].layers.map((l) => l.gm),
+    [66],
+  );
+  lib.programs[2].sound = 180;
+  assert.equal(m1Audition(lib, "program", 2).parts.length, 0);
+  assert.equal(m1Audition(lib, "combination", 1).parts.length, 0);
+});
+test("manual drum zones honor source octave, pitch, silent regions, levels and missing cards", () => {
+  const { m1Audition, m1Libraries } = require("../lib/midi/korg-m1.ts");
+  const [lib] = m1Libraries(setup());
+  const zones = lib.global.kits[0];
+  zones.push(
+    { ...zones[0], instrument: 11, key: 27, tune: -3, pan: 10 },
+    { ...zones[0], key: 31, level: -99 },
+    { ...zones[0], key: 33, instrument: 150 },
+  );
+  const direct = m1Audition(lib, "kit", 0);
+  assert.match(direct.warnings[0], /external PCM/);
+  const { auditionLayers } = require("../lib/midi/device-profile.ts");
+  const audition = direct.parts[0].layers;
+  assert.deepEqual(
+    auditionLayers(audition)
+      .slice(0, 2)
+      .map((p) => p.note),
+    [24, 27],
+  );
+  assert.deepEqual(
+    auditionLayers(audition, 25).map((p) => p.note),
+    [25],
+  );
+  assert.deepEqual(auditionLayers(audition, 30), []);
+  const hi = direct.parts[0].layers.at(-1);
+  assert.deepEqual(
+    [hi.low, hi.high, hi.drumKey, hi.group, hi.cents, hi.pan],
+    [27, 27, 42, 1, -30, 127],
+  );
+  const prog = m1Audition(lib, "program", 1);
+  const layers = prog.parts[0].layers;
+  assert.equal(layers.at(-1).low, 39);
+  assert.equal(layers.find((l) => l.low === 36).cents, 50);
+  assert.equal(layers.find((l) => l.low === 35).cents, -50);
+  assert.equal(layers.find((l) => l.low === 36).drumKey, 36);
+  assert.equal(
+    layers.find((l) => l.low === 11),
+    undefined,
+  );
+  delete lib.global;
+  assert.equal(m1Audition(lib, "program", 1).parts.length, 0);
+});

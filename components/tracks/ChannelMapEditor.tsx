@@ -97,7 +97,7 @@ export function ChannelMapEditor({
         !!localVoice(map, ch) ||
         suggestions[ch].hasProgramChange,
     );
-  const matches = mappedChannels(map).length - manual.size;
+  const matches = mappedChannels(map).filter(ch => !manual.has(ch)).length;
   const replacing = suggestions.filter(
     (s, ch) => s.hasProgramChange && overrides.has(ch),
   ).length;
@@ -130,7 +130,7 @@ export function ChannelMapEditor({
       await synth.init();
       if (id !== previewId.current) return;
       synth.resetControllers();
-      if (profile?.gs) {
+      if (profile?.gs || profile?.hr16Kit !== undefined) {
         const { gs, mix } = profile;
         // Listen with an isolated channel and the actual source keys. A
         // split outside middle C or a nonstandard drum kit may be silent
@@ -144,7 +144,8 @@ export function ChannelMapEditor({
               const rank = (n:number) => [36,42,38,46].indexOf(n);
               return (rank(a.note) < 0 ? 4 : rank(a.note)) - (rank(b.note) < 0 ? 4 : rank(b.note));
             }).slice(0,4);
-        const keys = gs.rhythm ? selected.map(k => k.note)
+        const rhythm = !gs || gs.rhythm;
+        const keys = rhythm ? selected.map(k => k.note)
           : [...new Set((gs.gm >= 32 && gs.gm <= 39 ? [40,47] : [60,67])
               .map(n => Math.max(low, Math.min(high, n))))].filter(n=>n<=high);
         if (!keys.length || mix?.level === 0) {
@@ -152,7 +153,7 @@ export function ChannelMapEditor({
           return;
         }
         await synth.preloadForSong(
-          gs.rhythm ? selected.flatMap(k=>k.sampleProgram ?? []) : [gs.gm],
+          rhythm ? selected.flatMap(k=>k.sampleProgram ?? []) : [gs.gm],
           selected.flatMap(k=>k.gm ?? []),
         );
         if (id !== previewId.current) return;
@@ -160,9 +161,9 @@ export function ChannelMapEditor({
         synth.setChannelMix(0, mix?.level ?? 100, mix?.pan || 64);
         const now = synth.getAudioContext()!.currentTime;
         keys.forEach((n,i) => {
-          const start = now + 0.025 + i*(gs.rhythm ? 0.28 : 0.48);
+          const start = now + 0.025 + i*(rhythm ? 0.28 : 0.48);
           synth.noteOn(0, n, 98, start);
-          synth.noteOff(0, n, start+(gs.rhythm ? 0.22 : 0.44));
+          synth.noteOff(0, n, start+(rhythm ? 0.22 : 0.44));
         });
         return;
       }
@@ -175,7 +176,7 @@ export function ChannelMapEditor({
         if (id !== previewId.current) return;
         synth.setProfiles([{ ...profile, channel: 0, port: 0 }]);
         const now = synth.getAudioContext()!.currentTime;
-        for (const { note, velocity, offset, duration } of auditionLayers(layers)) {
+        for (const { note, velocity, offset, duration } of auditionLayers(layers,key)) {
           const start = now + 0.03 + offset;
           synth.noteOn(0, note, velocity, start);
           synth.noteOff(0, note, start + duration);
@@ -209,7 +210,7 @@ export function ChannelMapEditor({
 
   const bankActions = {
     listen: (p: RoutedProfile, note?: number) => void listen(p.channel, p, note),
-    stage: (parts: RoutedProfile[]) => update(stageLocalParts(map, parts, original)),
+    stage: (parts: RoutedProfile[]) => update(stageLocalParts(map, parts)),
   };
 
   function mix(ch: number, key: "volumes" | "pans", value: number) {
@@ -326,7 +327,7 @@ export function ChannelMapEditor({
           </span>
         </label>
       )}
-      <DeviceSetupPanel setup={setup} exportHr16={exportHr16}>
+      <DeviceSetupPanel setup={setup} exportHr16={exportHr16} source={song} actions={bankActions}>
         {setup.gs?.map((library, i) => (
           <SoundCanvasPanel key={i} library={library} source={song.soundCanvas} {...bankActions} />
         ))}
@@ -337,7 +338,7 @@ export function ChannelMapEditor({
           <K1BankPanel key={i} library={library} {...bankActions} />
         ))}
       </DeviceSetupPanel>
-      <CompanionBank setup={setup} {...bankActions} />
+      <CompanionBank setup={setup} source={song} {...bankActions} />
       <div role="group" aria-label="MIDI channel assignments">
         <div className="map-grid map-heading" aria-hidden="true">
           <span>CH</span>
@@ -368,7 +369,7 @@ export function ChannelMapEditor({
             ? "Standard Kit"
             : GM_INSTRUMENTS[config.programs[ch]]);
           const mutedHint = pinned && !manual.has(ch) && s.fromMuted;
-          const state = local ? localDevice(map, ch) + " · " + local.name : pinned
+          const state = local ? localDevice(map, ch) + (kit ? "" : " · " + local.name) : pinned
             ? manual.has(ch)
               ? "Manual"
               : mutedHint
@@ -408,7 +409,7 @@ export function ChannelMapEditor({
                         ? "Suggested from a muted track. Check the sound before applying."
                         : undefined
                     }
-                    className={`shrink-0 text-[10px] ${pinned && !mutedHint ? "text-notator-green" : "text-notator-amber"}`}
+                    className={`min-w-0 truncate text-[10px] ${pinned && !mutedHint ? "text-notator-green" : "text-notator-amber"}`}
                   >
                     {state}
                   </span>

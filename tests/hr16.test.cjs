@@ -281,3 +281,118 @@ test(
     assert.deepEqual(selected, [8, 51, 51, 20]);
   },
 );
+
+test("companion setup files isolate timeline, keep a private export snapshot and leave the listening song intact", async (t) => {
+  const {
+    readSetupFile,
+    readCompanionFiles,
+  } = require("../lib/midi/setup-file.ts");
+  const { bankHint } = require("../lib/midi/device-setup.ts");
+  const { songTriggers } = require("../lib/midi/auto-map.ts");
+  const { hrProfile } = require("../lib/midi/hr16.ts");
+  const {
+    stageLocalParts,
+    localVoice,
+    songMap,
+  } = require("../lib/midi/channel-map.ts");
+  const { doc, m } = await setup(t);
+  const raw = Buffer.from(packet());
+  const original = doc.toBytes();
+  const saved = doc.exportHr16Midi(
+    0,
+    doc.songData().hr16.banks[0].slot,
+    false,
+    8,
+  );
+  const d = await openSonDocument(
+    readFileSync(
+      join(__dirname, "../crates/son-parser/tests/fixtures/DEADNITE.SON"),
+    ),
+  );
+  t.after(() => d.close());
+  const dead = d.songData(),
+    before = d.toBytes(),
+    midi = d.exportMidi("Original");
+  const analysis = analyzeDeviceSetup(dead);
+  const hint = bankHint(analysis, "Alesis HR-16");
+  assert.deepEqual(hint, { channel: 8, port: 0, program: 8 });
+  const summary = songTriggers(dead, 0, 8);
+  const played = summary.map((p) => p.note);
+  assert.equal(summary.find((p) => p.note === 68).name, "hitimbal");
+  assert.ok(summary.find((p) => p.note === 62).family.includes(69));
+  assert.ok(summary.find((p) => p.note === 65).family.includes(49));
+  assert.deepEqual(
+    played,
+    [36, 38, 41, 42, 43, 44, 45, 46, 48, 49, 50, 62, 63, 64, 65, 67, 68],
+  );
+  assert.deepEqual(songTriggers(dead, 4, 8), []);
+  const syx = await readSetupFile(raw);
+  const son = await readCompanionFiles([new File([original], "memory.SoN")]);
+  const smf = await readCompanionFiles([
+    new File([doc.exportMidi("Backup")], "memory.mid"),
+  ]);
+  raw.fill(0);
+  for (const setup of [syx, son, smf]) {
+    const [lib] = setup.hr16;
+    assert.equal(lib.selected, undefined);
+    assert.equal(lib.scheduled, false);
+    assert.deepEqual(lib.memory, m);
+    assert.deepEqual(
+      await setup.exportHr16(lib.index, lib.slot, false, 8),
+      saved,
+    );
+    await assert.rejects(
+      setup.exportHr16(lib.index, lib.slot + 1, false, 8),
+      /unavailable/,
+    );
+    const part = hrProfile(m, m.patterns[0], hint.port, hint.channel);
+    assert.equal(part.hr16Kit, 8);
+    assert.deepEqual(
+      played.filter((key) => !part.triggers.some((t) => t.note === key)),
+      [43, 50, 64],
+    );
+    const map = stageLocalParts(songMap(dead.channelConfig), [part]);
+    assert.equal(localVoice(map, 8, 0).drum, true);
+    assert.equal(localVoice(map, 8, 1), undefined);
+    assert.deepEqual(
+      d.exportMidi("Original", map.config, [...map.overrides]),
+      midi,
+    );
+  }
+  assert.deepEqual(doc.toBytes(), original);
+  assert.deepEqual(d.toBytes(), before);
+  const many = await readCompanionFiles([
+    new File([Buffer.from(packet())], "one.syx"),
+    new File([Buffer.from(packet())], "two.syx"),
+  ]);
+  assert.equal(many.hr16.length, 2);
+  assert.deepEqual(
+    await many.exportHr16(1, many.hr16[1].slot, false, 8),
+    saved,
+  );
+  const duplicate = {
+    ...m,
+    triggers: m.triggers.map((k, i) => (i === 1 ? m.triggers[0] : k)),
+  };
+  assert.ok(
+    !hrProfile(duplicate, m.patterns[0], 0, 0).triggers.some(
+      (p) => p.note === m.triggers[0],
+    ),
+  );
+  assert.equal(
+    hrProfile(
+      { ...m, triggers: m.triggers.map(() => 36) },
+      m.patterns[0],
+      0,
+      0,
+    ),
+    undefined,
+  );
+  await assert.rejects(
+    readCompanionFiles([
+      new File([original], "memory.SON"),
+      new File([raw], "one.syx"),
+    ]),
+    /one SON file/,
+  );
+});

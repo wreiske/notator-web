@@ -1,4 +1,6 @@
 import { Hr16BankPanel, type Hr16Export } from "./Hr16BankPanel";
+import type { BankActions } from "./BankAudition";
+import type { SongData } from "@/lib/son-parser/types";
 import { M1BankPanel } from "./M1BankPanel";
 import type { RoutedProfile } from "@/lib/midi/device-profile";
 import type { DeviceSetup } from "@/lib/midi/device-setup";
@@ -83,8 +85,9 @@ function DeviceSettings({ profile }: { profile: RoutedProfile }) {
   );
 }
 
-export function DeviceSetupPanel({ setup, exportHr16, children }: {
+export function DeviceSetupPanel({ setup, exportHr16, source, actions, children }: {
   setup: DeviceSetup; exportHr16?: Hr16Export; children?: React.ReactNode;
+  source?:SongData; actions?:BankActions;
 }) {
   const { devices, channels, sysexCount, programCount, warnings } = setup;
   if (!sysexCount && !programCount && !warnings.length) return null;
@@ -170,10 +173,10 @@ export function DeviceSetupPanel({ setup, exportHr16, children }: {
         </div>
         {children}
         {setup.hr16?.map((library) => (
-          <Hr16BankPanel key={library.index} library={library} exportMidi={exportHr16} />
+          <Hr16BankPanel key={library.index} library={library} exportMidi={exportHr16} source={source} actions={actions} />
         ))}
         {setup.m1?.map((library, i) => (
-          <M1BankPanel key={i} library={library} />
+          <M1BankPanel key={i} library={library} actions={actions} />
         ))}
         {channels.map((ch, i) => {
           if (!ch.evidence.length) return null;

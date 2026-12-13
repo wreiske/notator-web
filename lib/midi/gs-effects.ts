@@ -265,6 +265,19 @@ export class CanvasEffects {
     const strip = this.strips.get(ch);
     if (!strip) return [];
     this.strips.delete(ch);
+    return this.disconnect(strip);
+  }
+
+  /** A switch during playback lets the previous strip finish its
+   * already scheduled sounds. A new strip can occupy the same lane. */
+  detach(ch: number) {
+    const strip = this.strips.get(ch);
+    if (!strip) return;
+    this.strips.delete(ch);
+    return () => this.disconnect(strip);
+  }
+
+  private disconnect(strip: Strip) {
     const nodes = Array.from(strip.taps.values());
     for (const node of nodes) node.disconnect();
     strip.cutoff?.stop();

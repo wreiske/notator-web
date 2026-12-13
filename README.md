@@ -178,6 +178,8 @@ When a song opens, the player offers **Auto Map** if it finds likely mismatches.
 
 Open **MIDI Map → Device setup** to inspect hardware names, original program changes, SysEx settings and per-channel suggestions. Read the [device mapping notes](docs/device-setup.md) for supported dumps, confidence levels and the DEADNITE example.
 
+**MIDI Map → Load a local sound bank** reads a separate SON, MIDI or SysEx backup on this device. Audition HR-16 kits, M1 combinations, K1, U-20 / U-220 or Sound Canvas parts while the current song stays open. Choose **Stage** and **Apply** to hear the selected parts in the built-in synth.
+
 Open **MIDI Map → Auto Map** to match track names across the song. Tracks sharing a source channel share a sound. For example, DEADNITE's kick, snare, toms and hats use channel 9. The map sends their original notes to GM percussion on channel 10. Mixed or unrecognized names keep the song's settings.
 
 Use **▶** to audition a sound, search the 128 GM instruments by name or number, or toggle **Kit** for drums. Manual selections survive another scan. Use **↶** to restore one channel or **Reset** to restore all channels, then **Apply**. The map controls playback and full-song MIDI export until you close the song. Saving a `.SON` keeps the original assignments.

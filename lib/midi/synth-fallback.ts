@@ -152,6 +152,7 @@ interface Voice {
   sounding?: number;
   layer?: VoiceLayer;
   strike?: number;
+  finishStrip?: () => void;
   tuning?: number;
   drum?: boolean;
   keyBend?: number;
@@ -172,6 +173,7 @@ export class SynthFallback {
   private decodeContext: OfflineAudioContext | null = null;
   private masterGain: GainNode | null = null;
   private effects?: CanvasEffects;
+  private retiring = new Set<() => void>();
   private vibrato = new Map<number,Vibrato>();
   private channelGains: GainNode[] = [];
   private portGains: GainNode[] = [];
@@ -298,7 +300,23 @@ export class SynthFallback {
     }
   }
 
-  setProfiles(profiles: readonly RoutedProfile[]): Set<number> {
+  private letStripRing(ch: number) {
+    const release = this.effects?.detach(ch);
+    if (!release) return;
+    const finish = () => {
+      if (this.retiring.delete(finish)) this.retireTargets(release());
+    };
+    this.retiring.add(finish);
+    let pending = 0;
+    for (const voice of this.voices[ch]) {
+      if (voice.finishStrip) continue;
+      pending++;
+      voice.finishStrip = () => { if (--pending === 0) finish(); };
+    }
+    if (!pending) finish();
+  }
+
+  setProfiles(profiles: readonly RoutedProfile[], keepScheduled = false): Set<number> {
     const changed = new Set<number>();
     const next = new Map(profiles.map(p => [synthLane(p.channel, p.port), p]));
     for (const ch of new Set([...this.profiles.keys(), ...next.keys()])) {
@@ -306,18 +324,24 @@ export class SynthFallback {
       const profile = next.get(ch);
       if (old === profile) continue;
       changed.add(ch);
-      // A fader move must not reselect the opening tone or cut sounding
-      // keys on an unchanged part. Discard pending bends on a replaced one.
-      this.strikes[ch].clear();
+      // Queued attacks belong to the sound in effect at scheduling
+      // time. Their releases must still find them after a bank change.
       this.soloKeys.delete(ch);
-      const now = this.time();
-      for (const voice of this.voices[ch]) this.releaseVoice(voice, now, true);
+      if (keepScheduled) {
+        this.letStripRing(ch);
+      } else {
+        this.strikes[ch].clear();
+        const now = this.time();
+        for (const voice of this.voices[ch]) this.releaseVoice(voice, now, true);
+        this.retireTargets(this.effects?.remove(ch));
+      }
       if (old?.gs || profile?.gs) this.replaceChannel(ch, defaultChannel());
       this.pads.delete(ch);
-      this.retireTargets(this.effects?.remove(ch));
       this.vibrato.get(ch)?.close();
       this.vibrato.delete(ch);
-      for (const [index, panner] of this.padPanners) {
+      // Shared panners are indexed by lane and pan, so new and old
+      // voices can safely use the same node while the first note rings.
+      if (!keepScheduled) for (const [index, panner] of this.padPanners) {
         if ((index >> 7) !== ch) continue;
         panner.disconnect?.();
         this.padPanners.delete(index);
@@ -327,6 +351,9 @@ export class SynthFallback {
       for (const layer of profile.layers ?? []) {
         void this.loadPreset(layer.drumKey === undefined ? layer.gm : drumKey(layer.drumKey));
       }
+      if (profile.hr16Kit !== undefined)
+        for (const pad of profile.triggers ?? [])
+          if (pad.gm !== undefined) void this.loadPreset(drumKey(pad.gm));
       if (profile.triggers)
         this.pads.set(
           ch,
@@ -424,6 +451,7 @@ export class SynthFallback {
 
   isDrumLane(ch: number): boolean {
     const profile = this.profiles.get(ch);
+    if (profile?.hr16Kit !== undefined) return true;
     if (profile?.gs) return !!profile.gs.rhythm;
     if (profile?.layers) return false;
     const bank = profile?.m1;
@@ -775,20 +803,19 @@ export class SynthFallback {
     if (gs) velocity = gsVelocity(gs, velocity);
     if (channelState.soft) velocity = Math.max(1, Math.round(velocity * 0.7));
     const attack: Attack = { ctx, ch, key, velocity, t, slot, state: channelState };
-    let strike: number | undefined;
-    if (profile?.layers || gs || channelState.mono) {
-      strike = ++this.serial;
-      const owner = (slot ?? -1) * 128 + key;
-      const queue = this.strikes[ch].get(owner) ?? [];
-      if (queue.length >= 512) queue.shift();
-      queue.push(strike);
-      this.strikes[ch].set(owner, queue);
-    }
+    // Every strike gets an identity, including a pitch crossing from
+    // an ordinary GM voice to a split, one-shot or muted key.
+    const strike = ++this.serial;
+    const owner = (slot ?? -1) * 128 + key;
+    const queue = this.strikes[ch].get(owner) ?? [];
+    if (queue.length >= 512) queue.shift();
+    queue.push(strike);
+    this.strikes[ch].set(owner, queue);
     if (profile?.layers) {
       for (const layer of profile.layers) {
         if (key < layer.low || key > layer.high || velocity < layer.minVelocity ||
             velocity > layer.maxVelocity || layer.level <= 0) continue;
-        this.startLayer(attack, layer, strike!);
+        this.startLayer(attack, layer, strike);
       }
       return;
     }
@@ -879,7 +906,7 @@ export class SynthFallback {
     const t = pressed + (layer?.delayMs ?? 0) / 1000;
     const pan = layer?.pan ?? pad?.pan;
     const level = layer?.level ?? pad?.level ?? 127;
-    const group = pad?.group;
+    const group = pad?.group ?? layer?.group;
     // A U-series instrument can mute one other source key without
     // requiring the target to mute it back. Shared GM samples are common.
     if (layer?.muteKey !== undefined) {
@@ -981,6 +1008,7 @@ export class SynthFallback {
     voices.add(voice);
     voice.source.onended = () => {
       voices.delete(voice);
+      voice.finishStrip?.();
       if (voice.source.detune) this.vibrato.get(ch)?.disconnect(voice.source.detune);
     };
   }
@@ -1021,8 +1049,8 @@ export class SynthFallback {
   noteOff(channel: number, note: number, when?: number, slot?: number): void {
     const ch = lane(channel);
     // Drum machines often send a release just one tick after the strike.
-    // Play the bounded sample once. Stop, mute and panic still cut the tail.
-    const drum = this.isDrumLane(ch);
+    // Use the voice's original behavior even after a live patch swap.
+    // Stop, mute and panic still cut a one-shot's tail.
     const t = this.time(when);
     const owner = (slot ?? -1) * 128 + (note & 0x7f);
     const queue = this.strikes[ch].get(owner);
@@ -1032,7 +1060,7 @@ export class SynthFallback {
       if (
         voice.strike !== strike ||
         ((voice.layer?.drumKey !== undefined || voice.layer?.rhythm) && !voice.gate) ||
-        (drum && !voice.gate) ||
+        (voice.drum && !voice.gate) ||
         voice.slot !== slot ||
         voice.note !== (note & 0x7f) ||
         voice.state !== "held"
@@ -1163,6 +1191,7 @@ export class SynthFallback {
       this.voices[ch].clear();
     }
     if (this.audioContext) this.player?.cancelQueue(this.audioContext);
+    for (const finish of this.retiring) finish();
     this.retireTargets(this.effects?.clear());
     for(const bus of this.vibrato.values()) bus.close();
     this.vibrato.clear();

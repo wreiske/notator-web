@@ -34,23 +34,29 @@ register(
   "drum",
   "drum drums drumkit gmdrums kit drms drm drumset drumshow perc percs percus percussn percuss percussion",
 );
-register(
-  "drum",
-  "kick kicks kik kck kd bd bdrum bassdr bassdrm bassdrum kickdrm kickdrum snare snares snaredrm snaredr snaredru snr sn sd",
-);
-register(
-  "drum",
-  "hat hats hh hhat chh ohh clhat ophat hihat hihats highhat openhat closedhh",
-);
-register("drum", "tom toms tomtom hitom midtom lowtom lotom floortom");
-register(
-  "drum",
-  "cym cymb cymbal cymbals crash ride splash rim rimshot clap claps handclap cowbell",
-);
-register(
-  "drum",
-  "conga congas bongo bongos shaker shakers maracas tamb tamborie tambour tambourine timbal timbales hitimbal",
-);
+// Specific per-key clues also help distinguish two candidate drum banks.
+// Keep broad terms such as "perc" useful for channel mapping only.
+const drumFamilies = new Map<string, number[]>();
+function drums(keys: number[], names: string) {
+  register("drum", names);
+  for (const name of names.split(" ")) drumFamilies.set(name, keys);
+}
+drums([35,36], "kick kicks kik kck kd bd bdrum bassdr bassdrm bassdrum kickdrm kickdrum");
+drums([38,40], "snare snares snaredrm snaredr snaredru snr sn sd");
+drums([42,44,46], "hat hats hh hhat chh ohh clhat ophat hihat hihats highhat openhat closedhh");
+drums([41,43,45,47,48,50], "tom toms tomtom hitom midtom lowtom lotom floortom");
+drums([49,52,57], "crash");
+drums([51,53,59], "ride");
+drums([55], "splash");
+drums([37], "rim rimshot");
+drums([39], "clap claps handclap");
+drums([56], "cowbell");
+drums([62,63,64], "conga congas");
+drums([60,61], "bongo bongos");
+drums([69,70], "shaker shakers maracas cabasa");
+drums([54], "tamb tamborie tambour tambourine");
+drums([65,66], "timbal timbales hitimbal");
+register("drum","cym cymb cymbal cymbals");
 register(0, "piano pianos pian pno pnoacc pnogliss grandpno grandpiano");
 register(3, "honky honkytonk");
 register(
@@ -173,6 +179,57 @@ function arrangementMutes(song: SongData) {
     }
   }
   return masks;
+}
+
+/** Distinct stored attack keys routed to one drum part. Use the same
+ * filters and arrangement mutes as Auto Map. Repeats do not increase
+ * the count, and alternate patches need a separate review. */
+export function songTriggers(song: SongData, port: number, channel: number) {
+  const notes = new Map<number,Set<string>>();
+  const masks = arrangementMutes(song);
+  const patterns = song.patterns.length
+    ? song.patterns
+    : [{ index: song.activePatternIndex, tracks: song.tracks }];
+  for (const { index, tracks } of patterns) {
+    if (masks.size && !masks.has(index)) continue;
+    const mask = masks.get(index) ?? 0;
+    for (const t of tracks) {
+      if (
+        t.params?.muted ||
+        mask & (1 << t.trackIndex) ||
+        (t.params?.port ?? t.trackConfig?.midiPort ?? 0) !== port
+      )
+        continue;
+      function collect(events: TrackEvent[], routing?: number[], lead = false) {
+        for (const [i, event] of events.entries()) {
+          if (
+            event.type === "note_on" &&
+            event.velocity > 0 &&
+            (routing?.[i] ?? t.channel) === channel &&
+            (lead || !t.loopTicks || event.tick < t.loopTicks)
+          ) {
+            let labels = notes.get(event.note);
+            if (!labels) notes.set(event.note,labels=new Set());
+            const name=t.name.trim();
+            if (name) labels.add(name);
+          }
+        }
+      }
+      collect(t.played ?? t.events, t.playedChannels);
+      if (t.leadIn?.length) collect(t.leadIn, t.leadInChannels, true);
+    }
+  }
+  return Array.from(notes).sort(([a], [b]) => a - b).map(([note,names])=>{
+    const hints = new Map<number[],string>();
+    for(const name of names){
+      const keys=drumFamilies.get(name.toLowerCase().replace(/[^a-z]/g,""));
+      if(keys) hints.set(keys,name);
+    }
+    // A key can play more than one role over the course of a song.
+    // Conflicting names and generic track names carry no vote.
+    const [entry]=hints.size===1?hints: [];
+    return {note, name:entry?.[1], family:entry?.[0]};
+  });
 }
 
 function decide(

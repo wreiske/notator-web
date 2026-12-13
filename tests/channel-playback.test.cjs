@@ -233,3 +233,32 @@ test("a profile and universal volume affect only the intended synth port, never 
   assert.equal(synth.channelAt(24,0).volume,original.volumes[8]);
   assert.equal(synth.drumSample(24,77),77);
 });
+
+test("switching a listening bank keeps DEADNITE running and sends nothing to the actual MIDI port", async t => {
+  const {engine,synth,song}=await deadnite(t);
+  const sent=connectPort(engine);
+  await engine.start();
+  engine.seekSongTick(song.arrangement[1].tickPosition);
+  assert.ok(sent.length>0);
+  const scheduler = engine.schedulerTimer;
+  const spans = engine.spans;
+  const active = engine.scheduledTracks;
+  const notes = synth.noteOn.mock.calls.length;
+  const before=sent.length;
+  const panic=t.mock.method(synth,"panic");
+  const bank={channel:8,port:0,hr16Kit:8,name:"Pattern 08",triggers:[{note:36,gm:35}]};
+  for (const parts of [[bank],[{...bank,hr16Kit:12}],[]]) {
+    engine.applyChannelConfig(structuredClone(engine.channelConfig),synth.getDrumChannels(),
+      new Set(engine.programOverrides),parts);
+    assert.equal(engine.schedulerTimer,scheduler);
+    assert.equal(engine.spans,spans);
+    assert.equal(engine.scheduledTracks,active);
+    assert.equal(synth.noteOn.mock.calls.length,notes);
+    assert.equal(panic.mock.calls.length,0);
+    assert.equal(sent.length,before);
+  }
+  const changed=structuredClone(engine.channelConfig);
+  changed.volumes[8]--;
+  engine.applyChannelConfig(changed,synth.getDrumChannels(),engine.programOverrides);
+  assert.ok(sent.length>before);
+});

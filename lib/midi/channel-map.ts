@@ -32,6 +32,9 @@ export function routeChannels(
   map: ChannelMap,
   suggestions: ChannelSuggestion[],
 ): ChannelMap {
+  // The dialog also runs this after a local preview or mix edit.
+  // No GM overrides means the file's destination table is still in force.
+  if (!map.overrides.size) return map;
   const channels = Array.from({ length: 16 }, (_, i) => i);
   for (const ch of map.drums) channels[ch] = GM_KIT;
   if (!map.drums.has(GM_KIT)) {
@@ -79,7 +82,8 @@ export function setSound(
     if (manualChoice) manual.add(ch);
   }
   const profiles = map.profiles.filter((p) => p.channel !== ch);
-  return { ...map, config: { ...map.config, programs }, drums, overrides, manual, profiles };
+  const channels = overrides.size ? map.config.channels : original.channels;
+  return { ...map, config: { ...map.config, programs, channels }, drums, overrides, manual, profiles };
 }
 
 /** Applied source channels, including local bank translations which do
@@ -98,6 +102,8 @@ export function localDevice(map: ChannelMap, ch: number) {
 export function localVoice(map: ChannelMap, ch:number, port?:number) {
   const profile = map.useProfiles ? map.profiles.find(p => p.channel === ch &&
     (port === undefined || p.port === port) && isLocalProfile(p)) : undefined;
+  if (profile?.hr16Kit !== undefined)
+    return { name: profile.name, gm: 0, drum: true, shift: 0 };
   if (profile?.gs) return {
     name: profile.name, gm: profile.gs.gm,
     drum: !!profile.gs.rhythm, shift: profile.mix?.shift ?? 0,
@@ -126,35 +132,24 @@ export function autoMap(
       if (s.profile) draft.profiles.push(s.profile);
     }
   }
-  // Local banks do not own external MIDI routing. In a local-only
-  // pass preserve any non-identity channel map supplied by the song.
-  if (!draft.overrides.size) {
-    return { ...draft, config: { ...draft.config, channels: original.channels } };
-  }
   return routeChannels(draft, suggestions);
 }
 
-/** Stage a local bank patch. The channel's original MIDI program and
- * destination stay intact, even when the local patch is a split or layer. */
+/** Stage internal voices on their exact port and channel. Preserve even
+ * explicit GM edits, since output and export are independent of local sound. */
 export function stageLocalParts(
   map: ChannelMap,
   profiles: readonly RoutedProfile[],
-  original: ChannelConfig,
 ): ChannelMap {
-  let next = map;
-  for (const profile of profiles) {
-    if (!isLocalProfile(profile)) continue;
+  const local = profiles.filter(isLocalProfile);
+  if (!local.length) return map;
+  const manual = new Set(map.manual);
+  let next = map.profiles;
+  for (const profile of local) {
     const { channel, port } = profile;
-    const otherPorts = next.profiles.filter(p =>
-      p.channel === channel && p.port !== port && isLocalProfile(p),
-    );
-    const base = setSound(next, channel, "original", original);
-    next = {
-      ...base,
-      manual: new Set([...base.manual, channel]),
-      useProfiles: true,
-      profiles: [...base.profiles, ...otherPorts, profile],
-    };
+    manual.add(channel);
+    next = next.filter(p => p.channel !== channel || p.port !== port);
+    next.push(profile);
   }
-  return next;
+  return { ...map, manual, useProfiles: true, profiles: next };
 }

@@ -195,7 +195,7 @@ export function U20BankPanel({
   companion = false,
 }: {
   library: U20Library;
-  hint?: { channel: number; program: number };
+  hint?: { channel: number; program: number; port?:number };
   stage: (profiles: RoutedProfile[]) => void;
   listen: (profile: RoutedProfile) => void;
   companion?: boolean;
@@ -209,7 +209,7 @@ export function U20BankPanel({
       all[0]?.id,
   );
   const [query, setQuery] = useState("");
-  const [output, setOutput] = useState(lib.port);
+  const [output, setOutput] = useState(hint?.port ?? lib.port);
   const [channel, setChannel] = useState<number>();
   const [status, setStatus] = useState("");
   const filtered = all.filter((i) =>

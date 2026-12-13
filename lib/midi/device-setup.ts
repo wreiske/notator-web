@@ -32,7 +32,9 @@ export type DeviceChannel = {
   backup?: boolean;
 };
 
+export type BankHint = {channel:number; port:number; program:number};
 export type DeviceSetup = {
+  namedPrograms?: Record<string,BankHint[]>;
   gs?: GsLibrary[];
   m1?: M1Library[];
   k1?: K1Library[];
@@ -46,7 +48,18 @@ export type DeviceSetup = {
   programCount: number;
 };
 
+/** A matching number makes a useful starting point for a local audition.
+ * It never establishes the contents of a programmable slot. */
+export function bankHint(setup:DeviceSetup,name:string):BankHint|undefined{
+  const matches=setup.namedPrograms?.[name];
+  if(matches?.length!==1) return;
+  const [hint]=matches;
+  const ch=setup.channels[hint.channel];
+  if(ch?.devices.length===1 && ch.programs.length===1) return hint;
+}
+
 function deviceLabel(name: string) {
+  if (/\bm[- ]?1r?\b/i.test(name)) return M1;
   if (/\bhr[- ]?16b?(?!\d)/i.test(name)) return HR16;
   if (/\bu[- ]?2?20\b/i.test(name)) return U20;
   if (/\bk[- ]?1m?\b/i.test(name)) return K1;
@@ -87,6 +100,7 @@ export function analyzeDeviceSetup(song: SongData): DeviceSetup {
     devices: [], programs: [], patchName: null, program: null, drum: false, confidence: null, evidence: [],
   }));
   const devices = new Map<string, DeviceEvidence>();
+  const namedPrograms:Record<string,BankHint[]>={};
   const warnings: string[] = [];
   const warn = (message: string) => add(warnings, message, 6);
   const conflicts = new Set<number>();
@@ -199,6 +213,11 @@ export function analyzeDeviceSetup(song: SongData): DeviceSetup {
               add(ch.evidence, detail, 8);
               continue;
             }
+            if(!muted){
+              const programs=namedPrograms[hint]??=[];
+              if(programs.length<2 && !programs.some(p=>p.channel===channel&&p.port===port&&p.program===program))
+                programs.push({channel,port,program});
+            }
             const voice = describeProgram(hint, channel, program);
             const device = record(hint, "name", `${detail} · ${voice.patch}`);
             part(device, voice, port, detail, "name", muted);
@@ -276,6 +295,6 @@ export function analyzeDeviceSetup(song: SongData): DeviceSetup {
   const list = [...devices.values()];
   for (const device of list) device.channels.sort((a, b) => a - b);
   list.sort((a, b) => (a.channels[0] ?? 16) - (b.channels[0] ?? 16));
-  return { channels, devices: list, sysexCount, masterVolumes, programCount, warnings,
+  return { channels, namedPrograms, devices: list, sysexCount, masterVolumes, programCount, warnings,
     ...(gs.length ? { gs } : {}), ...(u20.length ? { u20 } : {}), ...(k1.length ? { k1 } : {}), ...(hr16.length ? { hr16 } : {}), ...(m1.length ? { m1 } : {}) };
 }

@@ -234,11 +234,106 @@ test("repeated starts, pending controller changes and patch swaps retire stale s
   assert.ok(rms(out) > 0.0001);
 });
 
-if (process.env.SON_GS_PAIRS || process.env.SON_K1_FACTORY)
+test("a local patch switch preserves an already queued Sound Canvas attack through its original bus", async () => {
+  const original = await signal();
+  const switched = await signal({
+    after(s) {
+      s.setProfiles(
+        [
+          {
+            port: 0,
+            channel: 0,
+            hr16Kit: 8,
+            name: "Drums",
+            triggers: [{ note: 60, gm: 36 }],
+          },
+        ],
+        true,
+      );
+      assert.equal(s.retiring.size, 1);
+      assert.equal(s.effects.has(0), false);
+      s.noteOn(0, 60, 94, 0.4, 1);
+      s.noteOff(0, 60, 0.41, 1);
+    },
+  });
+  assert.ok(rms(difference(original, switched), 0.08, 0.17) < 1e-7);
+  assert.ok(rms(difference(original, switched), 0.4, 0.5) > 0.001);
+  await signal({
+    after(s) {
+      s.setProfiles([], true);
+      assert.equal(s.retiring.size, 1);
+      s.panic();
+      assert.equal(s.retiring.size, 0);
+      assert.equal(s.effects.buses.size, 0);
+    },
+  });
+});
+
+if (
+  process.env.SON_GS_PAIRS ||
+  process.env.SON_K1_FACTORY ||
+  process.env.SON_M1_BACKUP
+)
   require("../../lib/son-parser-wasm/son_parser.js").initSync({
     module: fs.readFileSync(
       require.resolve("../../lib/son-parser-wasm/son_parser_bg.wasm"),
     ),
+  });
+
+if (process.env.SON_M1_BACKUP)
+  test("M1 • render all playable selections in a local SON backup", async (t) => {
+    const { readSetupFile } = require("../../lib/midi/setup-file.ts");
+    const { m1Audition } = require("../../lib/midi/korg-m1.ts");
+    const { auditionLayers } = require("../../lib/midi/device-profile.ts");
+    const { m1 } = await readSetupFile(
+      fs.readFileSync(process.env.SON_M1_BACKUP),
+      true,
+    );
+    const totals = {
+      banks: m1.length,
+      selections: 0,
+      parts: 0,
+      checks: 0,
+      partial: 0,
+    };
+    for (const lib of m1) {
+      for (const [kind, items] of [
+        ["program", lib.programs],
+        ["combination", lib.combinations],
+        ["kit", lib.global?.kits ?? []],
+      ]) {
+        for (let i = 0; i < items.length; i++) {
+          const { parts, warnings } = m1Audition(lib, kind, i);
+          if (warnings.length) totals.partial++;
+          if (!parts.length) continue;
+          totals.selections++;
+          for (const profile of parts) {
+            totals.parts++;
+            const presses = auditionLayers(profile.layers);
+            const out = await signal({
+              sequence: (s) => {
+                s.setProfiles([{ ...profile, port: 0, channel: 0 }]);
+                for (const [n, p] of presses.entries()) {
+                  const at = 0.05 + n * 0.22;
+                  s.noteOn(0, p.note, p.velocity, at, 1);
+                  s.noteOff(0, p.note, at + 0.16, 1);
+                }
+              },
+            });
+            for (const n of presses.keys()) {
+              const at = 0.05 + n * 0.22;
+              assert.ok(
+                rms(out, at, at + 0.08) > 0.0000001,
+                [kind, i, n].join("/"),
+              );
+              totals.checks++;
+            }
+          }
+        }
+      }
+    }
+    t.diagnostic(JSON.stringify(totals));
+    assert.ok(totals.checks);
   });
 
 if (process.env.SON_K1_FACTORY)

@@ -1,7 +1,12 @@
 // The Rust reader checks the packed banks. This module connects selected
 // MULTI timbres to playable GM approximations, only for the internal synth.
 import type { DevicePart } from "./device-dumps";
-import type { DrumTrigger, PartProfile } from "./device-profile";
+import type {
+  DrumTrigger,
+  PartProfile,
+  RoutedProfile,
+  VoiceLayer,
+} from "./device-profile";
 
 export const M1 = "Korg M1";
 export type M1Program = {
@@ -146,6 +151,162 @@ export function m1Triggers(kit: Pad[], offset: number): DrumTrigger[] {
     });
   }
   return triggers;
+}
+
+export type M1Selection = "program" | "combination" | "kit";
+
+/** A manual, fixed audition has no authority to follow a program
+ * change from the source. Resolve each oscillator and keep all timbres
+ * sharing a receive channel together, including velocity splits. */
+export function m1Audition(
+  lib: M1Library,
+  kind: M1Selection,
+  index: number,
+  port = lib.port,
+  channel = lib.globalChannel,
+) {
+  const { global, card } = lib;
+  const combo = kind === "combination" ? lib.combinations[index] : undefined;
+  const multi = combo?.kind === 4;
+  const layersByChannel = new Map<number, VoiceLayer[]>();
+  const problems = new Set<string>();
+  const slot = (card ? "C" : "I") + id(index);
+  const label =
+    kind === "kit"
+      ? "Drum kit " + (index + 1)
+      : (lib.buffer ? "Edit" : slot) +
+        " · " +
+        ((combo ?? lib.programs[index])?.name || "Untitled");
+  function add(p: M1Program | undefined, num: number, t?: M1Timbre) {
+    const part = t ? "Part " + (t.index + 1) : label;
+    if (!p) {
+      problems.add(
+        part +
+          " needs the matching " +
+          (num >= 100 ? "card" : "internal") +
+          " program bank.",
+      );
+      return;
+    }
+    const low = t?.low ?? 0,
+      high = t?.high ?? 127;
+    const minVelocity = Math.max(1, t?.minVelocity ?? 1),
+      maxVelocity = t?.maxVelocity ?? 127;
+    const level = clamp((127 * (t?.level ?? 99)) / 99);
+    const pan = t ? signedPan(t.pan) : 64;
+    const shift = (global?.transpose ?? 0) + (t?.transpose ?? 0);
+    const cents = (global?.tune ?? 0) + (t?.detune ?? 0);
+    const ch = multi && t ? t.channel : channel;
+    if (!level || low > high || minVelocity > maxVelocity) {
+      problems.add(part + " has no audible range or level.");
+      return;
+    }
+    const layers = layersByChannel.get(ch) ?? [];
+    const start = layers.length;
+    const common = {
+      low,
+      high,
+      level,
+      pan,
+      shift,
+      cents,
+      minVelocity,
+      maxVelocity,
+    };
+    if (p.mode === 2) {
+      const kit = global?.kits[p.sound];
+      if (!kit?.length) {
+        problems.add(
+          part + " needs drum kit " + (p.sound + 1) + " from Global.",
+        );
+        return;
+      }
+      const offset = shift + p.octave * 12;
+      const roots = new Set(kit.map((pad) => pad.key - offset));
+      for (const pad of m1Triggers(kit, offset)) {
+        if (pad.note < low || pad.note > high) continue;
+        if (!pad.receive || pad.gm === undefined) {
+          if (pad.gm === undefined)
+            problems.add(part + " has sounds on an external PCM card.");
+          continue;
+        }
+        const gain = clamp((level * (pad.level ?? 127)) / 127);
+        if (!gain) continue;
+        layers.push({
+          ...common,
+          name: pad.label,
+          gm: 0,
+          drumKey: pad.gm,
+          regionRoot: roots.has(pad.note),
+          low: pad.note,
+          high: pad.note,
+          shift: 0,
+          level: gain,
+          pan: !t || t.instrumentPan ? (pad.pan ?? 64) : pan,
+          cents: cents + Math.round(100 * (pad.pitch ?? 0)),
+          rhythm: true,
+          gate: false,
+          group: pad.group === undefined ? undefined : 1 + (t?.index ?? 0),
+        });
+      }
+      if (layers.length === start)
+        problems.add(part + " has no playable drum keys in range.");
+    } else {
+      const voices = [m1Voice(p, num % 100)];
+      if (p.mode === 1 && p.second != null)
+        voices.push(
+          m1Voice({ ...p, sound: p.second, octave: p.secondOctave }, num % 100),
+        );
+      const count = voices.filter(Boolean).length;
+      for (const v of voices) {
+        if (!v) {
+          problems.add(part + " needs an external or unknown PCM waveform.");
+          continue;
+        }
+        const transposed = shift + v.shift;
+        if (low + transposed > 127 || high + transposed < 0) {
+          problems.add(part + " is outside the playable key range.");
+          continue;
+        }
+        layers.push({
+          ...common,
+          name: v.name,
+          gm: v.gm,
+          shift: transposed,
+          level: clamp(level / count, 1),
+          low: Math.max(low, -transposed),
+          high: Math.min(high, 127 - transposed),
+        });
+      }
+    }
+    if (layers.length > start) layersByChannel.set(ch, layers);
+  }
+  if (kind === "combination") {
+    if (!combo?.parts.length)
+      problems.add("No enabled parts in this combination.");
+    for (const t of combo?.parts ?? []) {
+      const n = t.program;
+      const p =
+        n >= 100 === card && !lib.buffer ? lib.programs[n % 100] : undefined;
+      add(p, n, t);
+    }
+  } else if (kind === "kit") {
+    add(
+      { name: label, mode: 2, sound: index, octave: 0, secondOctave: 0 },
+      index,
+    );
+  } else add(lib.programs[index], card ? index + 100 : index);
+  const parts: RoutedProfile[] = Array.from(
+    layersByChannel,
+    ([channel, layers]) => ({
+      name: label,
+      device: "M1",
+      port,
+      channel,
+      layers,
+    }),
+  );
+  return { parts, multi, warnings: Array.from(problems) };
 }
 
 function part(library: M1Library, t: M1Timbre, changes: number[]): DevicePart {

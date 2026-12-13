@@ -2,7 +2,7 @@
 
 import { useRef, useState } from "react";
 import type { RoutedProfile } from "@/lib/midi/device-profile";
-import type { DeviceSetup } from "@/lib/midi/device-setup";
+import { bankHint, type DeviceSetup } from "@/lib/midi/device-setup";
 import {
   K1,
   k1Parts,
@@ -11,17 +11,19 @@ import {
   type K1Library,
 } from "@/lib/midi/kawai-k1";
 import { readCompanionFiles } from "@/lib/midi/setup-file";
-import { U20, u20Patch, type U20Library } from "@/lib/midi/roland-u20";
+import { U20, u20Patch } from "@/lib/midi/roland-u20";
 import { SoundCanvasPanel } from "./SoundCanvasPanel";
-import type { GsLibrary } from "@/lib/midi/sound-canvas";
+import { HR16 } from "@/lib/midi/device-dumps";
+import { hrSlot } from "@/lib/midi/hr16";
+import { M1 } from "@/lib/midi/korg-m1";
+import type { SongData } from "@/lib/son-parser/types";
+import { Hr16BankPanel } from "./Hr16BankPanel";
+import { M1BankPanel } from "./M1BankPanel";
+import type { BankActions as Actions } from "./BankAudition";
 import { U20BankPanel } from "./U20BankPanel";
 import { gsPad } from "@/lib/midi/gs-tones";
 import { getInstrumentName } from "@/lib/midi/gm-instruments";
 
-type Actions = {
-  stage: (parts: RoutedProfile[]) => void;
-  listen: (part: RoutedProfile,note?:number) => void;
-};
 const field =
   "min-w-0 max-w-full rounded-md border border-notator-border bg-notator-bg px-2 py-1.5";
 const control =
@@ -37,7 +39,7 @@ export function K1BankPanel({
   stage,
 }: Actions & {
   library: K1Library;
-  hint?: { channel: number; program: number };
+  hint?: { channel: number; program: number; port?: number };
 }) {
   const { singles, multis, channel, port, external, reason, selected } =
     library;
@@ -51,7 +53,7 @@ export function K1BankPanel({
     () =>
       patches.find((p) => p.number === fallback)?.number ?? patches[0]?.number,
   );
-  const [output, setOutput] = useState(port);
+  const [output, setOutput] = useState(hint?.port ?? port);
   const [target, setTarget] = useState(-1);
   const [query, setQuery] = useState("");
   const [feedback, setFeedback] = useState("");
@@ -182,7 +184,9 @@ export function K1BankPanel({
                 {"sources" in current && (
                   <span>
                     {current.sources.length} sources · Bend ±{current.bend} ·
-                    Key curve {current.keyCurve} · {["Poly 1", "Poly 2", "Solo"][current.poly] ?? "Unknown mode"}
+                    Key curve {current.keyCurve} ·{" "}
+                    {["Poly 1", "Poly 2", "Solo"][current.poly] ??
+                      "Unknown mode"}
                   </span>
                 )}
               </div>
@@ -359,15 +363,31 @@ export function K1BankPanel({
                   >
                     ▶ Ch {part.channel + 1}
                   </button>
-                  <ul aria-label="Preview sounds" className="flex min-w-36 flex-1 flex-wrap gap-1 tabular-nums">
-                    {part.layers?.map((layer,i)=>(
-                      <li key={i} className="rounded border border-notator-border bg-notator-bg px-1.5 py-0.5">
+                  <ul
+                    aria-label="Preview sounds"
+                    className="flex min-w-36 flex-1 flex-wrap gap-1 tabular-nums"
+                  >
+                    {part.layers?.map((layer, i) => (
+                      <li
+                        key={i}
+                        className="rounded border border-notator-border bg-notator-bg px-1.5 py-0.5"
+                      >
                         {layer.drumKey !== undefined
-                           ? gsPad(0,layer.drumKey)?.label ?? "Drum "+layer.drumKey
-                           : getInstrumentName(layer.gm)}
-                        {(layer.low!==0 || layer.high!==127) &&
-                          <span className="text-notator-text-muted"> {layer.low}–{layer.high}</span>}
-                        {!!layer.delayMs && <span className="text-notator-cyan"> ≈{layer.delayMs} ms</span>}
+                          ? (gsPad(0, layer.drumKey)?.label ??
+                            "Drum " + layer.drumKey)
+                          : getInstrumentName(layer.gm)}
+                        {(layer.low !== 0 || layer.high !== 127) && (
+                          <span className="text-notator-text-muted">
+                            {" "}
+                            {layer.low}–{layer.high}
+                          </span>
+                        )}
+                        {!!layer.delayMs && (
+                          <span className="text-notator-cyan">
+                            {" "}
+                            ≈{layer.delayMs} ms
+                          </span>
+                        )}
                       </li>
                     ))}
                   </ul>
@@ -407,41 +427,29 @@ export function K1BankPanel({
 
 export function CompanionBank({
   setup,
+  source,
   ...actions
-}: Actions & { setup: DeviceSetup }) {
-  const [banks, setBanks] = useState<K1Library[]>([]);
-  const [roland, setRoland] = useState<U20Library[]>([]);
-  const [canvas, setCanvas] = useState<GsLibrary[]>([]);
-  const [warnings, setWarnings] = useState<string[]>([]);
+}: Actions & { setup: DeviceSetup; source?: SongData }) {
+  const [bank, setBank] =
+    useState<Awaited<ReturnType<typeof readCompanionFiles>>>();
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
-  const token = useRef<symbol | null>(null);
-  const hint = setup.channels.flatMap((c, channel) =>
-    c.devices.includes(K1)
-      ? c.programs.map((program) => ({ channel, program }))
-      : [],
-  );
-  const rolandHint = setup.channels.flatMap((c, channel) =>
-    c.devices.includes(U20)
-      ? c.programs.map((program) => ({ channel, program }))
-      : [],
-  );
+  const [generation, setGeneration] = useState(0);
+  const token = useRef(0);
+  const hint = bankHint(setup, K1),
+    rolandHint = bankHint(setup, U20);
+  const drum = bankHint(setup, HR16),
+    korg = bankHint(setup, M1);
   async function open(files: File[]) {
-    const now = Symbol();
-    token.current = now;
+    const now = ++token.current;
     setLoading(true);
     setError("");
-    setBanks([]);
-    setRoland([]);
-    setCanvas([]);
-    setWarnings([]);
+    setBank(undefined);
     try {
-      const { k1, u20, gs, gsWarnings } = await readCompanionFiles(files);
+      const data = await readCompanionFiles(files);
       if (token.current === now) {
-        setBanks(k1);
-        setRoland(u20);
-        setCanvas(gs);
-        setWarnings(gsWarnings);
+        setBank(data);
+        setGeneration(now);
       }
     } catch (e) {
       if (token.current === now)
@@ -451,22 +459,29 @@ export function CompanionBank({
     }
   }
   return (
-    <details className="border-b border-notator-border px-3 py-2 font-sans text-xs leading-relaxed">
-      <summary className="cursor-pointer text-notator-accent">
-        Load a Kawai K1, Roland U-20 / U-220 or Sound Canvas bank
-        {rolandHint.length === 1 ? " · U-20 " + u20Patch(rolandHint[0].program) + "?" : ""}
-        {hint.length === 1 ? " · " + k1Slot(hint[0].program) : ""}
+    <details
+      id="companion-banks"
+      className="border-b border-notator-border px-3 py-2 font-sans text-xs leading-relaxed"
+    >
+      <summary className="cursor-pointer py-1 text-notator-accent">
+        Load a local sound bank
+        {drum ? " · HR-16 " + hrSlot(drum.program) + "?" : ""}
+        {rolandHint ? " · U-20 " + u20Patch(rolandHint.program) + "?" : ""}
+        {hint ? " · " + k1Slot(hint.program) : ""}
+        {korg ? " · M1 PC " + korg.program + "?" : ""}
       </summary>
       <div className="mt-2 space-y-2">
         <p className="text-notator-text-muted">
-          Choose one .mid file or related .syx files together. The bank stays
-          on this device. Applying a patch affects this listening session only.
+          Choose a .SON backup, a .mid file or related .syx files together (2 MB
+          total). Supports HR-16, Korg M1, Kawai K1, Roland U-20 / U-220 and
+          Sound Canvas. Files stay on this device. Staged sounds apply to this
+          listening session only.
         </p>
         <input
           type="file"
-          accept=".syx,.mid,.midi"
+          accept=".syx,.mid,.midi,.son"
           multiple
-          aria-label="Choose K1, U-20 or Sound Canvas MIDI or SysEx files"
+          aria-label="Choose a local SON, MIDI or SysEx sound bank"
           className="w-full max-w-full file:mr-2 file:rounded file:border file:border-notator-border file:bg-notator-panel file:px-2 file:py-1 file:text-notator-accent"
           onChange={(e) => {
             const files = Array.from(e.currentTarget.files ?? []);
@@ -480,27 +495,50 @@ export function CompanionBank({
             {error}
           </p>
         )}
-        {warnings.map(w => <p key={w} className="text-notator-amber">{w}</p>)}
-        {canvas.map((lib, i) => (
-          <SoundCanvasPanel key={i} library={lib} {...actions} />
-        ))}
-        {roland.map((lib, i) => (
-          <U20BankPanel
-            key={i}
-            library={lib}
-            companion
-            hint={rolandHint.length === 1 ? rolandHint[0] : undefined}
-            {...actions}
-          />
-        ))}
-        {banks.map((lib, i) => (
-          <K1BankPanel
-            key={i}
-            library={lib}
-            hint={hint.length === 1 ? hint[0] : undefined}
-            {...actions}
-          />
-        ))}
+        {bank && (
+          <div key={generation} className="space-y-2">
+            {bank.warnings.map((w) => (
+              <p key={w} className="text-notator-amber">
+                {w}
+              </p>
+            ))}
+            {bank.hr16.map((lib, i) => (
+              <Hr16BankPanel
+                key={i}
+                companion={"Bank " + (i + 1)}
+                source={source}
+                library={lib}
+                hint={drum}
+                exportMidi={bank.exportHr16}
+                actions={actions}
+              />
+            ))}
+            {bank.m1.map((lib, i) => (
+              <M1BankPanel
+                key={i}
+                companion={"Bank " + (i + 1)}
+                library={lib}
+                hint={korg}
+                actions={actions}
+              />
+            ))}
+            {bank.gs.map((lib, i) => (
+              <SoundCanvasPanel key={i} library={lib} {...actions} />
+            ))}
+            {bank.u20.map((lib, i) => (
+              <U20BankPanel
+                key={i}
+                library={lib}
+                companion
+                hint={rolandHint}
+                {...actions}
+              />
+            ))}
+            {bank.k1.map((lib, i) => (
+              <K1BankPanel key={i} library={lib} hint={hint} {...actions} />
+            ))}
+          </div>
+        )}
       </div>
     </details>
   );

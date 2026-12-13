@@ -5,8 +5,13 @@ import {
   type M1Combination,
   type M1Library,
   m1Voice,
+  m1Audition,
+  type M1Selection,
 } from "@/lib/midi/korg-m1";
 import { getInstrumentName } from "@/lib/midi/gm-instruments";
+
+import { BankAudition, type BankActions } from "./BankAudition";
+import type { BankHint } from "@/lib/midi/device-setup";
 
 const kinds = ["Single", "Layer", "Keyboard split", "Velocity switch", "Multi"];
 const slot = (n: number, card = false) =>
@@ -88,7 +93,20 @@ function Parts({
   );
 }
 
-export function M1BankPanel({ library }: { library: M1Library }) {
+const field =
+  "min-w-0 max-w-full rounded-md border border-notator-border bg-notator-bg px-2 py-1.5";
+
+export function M1BankPanel({
+  library,
+  actions,
+  hint,
+  companion,
+}: {
+  library: M1Library;
+  actions?: BankActions;
+  hint?: BankHint;
+  companion?: string;
+}) {
   const {
     port,
     card,
@@ -101,27 +119,78 @@ export function M1BankPanel({ library }: { library: M1Library }) {
   } = library;
   const current = selected == null ? null : combinations[selected];
   const [query, setQuery] = useState("");
-  const [tab, setTab] = useState(
-    programs.length
-      ? "Programs"
-      : combinations.length
-        ? "Combinations"
-        : "Drum kits",
+  const [choice, setChoice] = useState<number>();
+  const [tab, setTab] = useState<M1Selection>(
+    current
+      ? "combination"
+      : programs.length
+        ? "program"
+        : combinations.length
+          ? "combination"
+          : "kit",
   );
   const bank = buffer ? "Edit buffer" : card ? "Card" : "Internal";
+  const term = query.toLowerCase().trim();
   const items =
-    tab === "Programs" ? programs : tab === "Combinations" ? combinations : [];
-  const term = query.trim().toLowerCase();
+    tab === "program"
+      ? programs
+      : tab === "combination"
+        ? combinations
+        : (global?.kits ?? []);
   const rows = items
-    .map((item, i) => ({ i, item, number: buffer ? "Edit" : slot(i, card) }))
-    .filter(({ item, number }) =>
-      (number + " " + item.name).toLowerCase().includes(term),
-    );
+    .map((item, i) => {
+      const number = buffer ? "Edit" : slot(i, card);
+      if (Array.isArray(item))
+        return {
+          i,
+          text: "Kit " + (i + 1) + " · " + item.length + " assignments",
+        };
+      const name = number + " · " + (item.name || "Untitled");
+      if ("parts" in item)
+        return {
+          i,
+          text:
+            name +
+            " · " +
+            kinds[item.kind] +
+            " · " +
+            item.parts.length +
+            " parts",
+        };
+      const v = m1Voice(item, i);
+      const info =
+        item.mode === 2
+          ? "Drum kit " + (item.sound + 1)
+          : "PCM " +
+            item.sound +
+            (item.second !== undefined ? " + " + item.second : "");
+      return {
+        i,
+        text:
+          name +
+          " · " +
+          info +
+          (v && !v.drum ? " ≈ " + getInstrumentName(v.gm) : ""),
+      };
+    })
+    .filter((r) => r.text.toLowerCase().includes(term));
+  const preferred =
+    choice ?? (tab === "kit" ? undefined : (hint?.program ?? selected));
+  const entry = rows.find((r) => r.i === preferred) ?? rows[0];
+  const idx = entry?.i;
+  const preview =
+    idx != null && actions
+      ? m1Audition(library, tab, idx, hint?.port ?? port, hint?.channel)
+      : undefined;
+  const combo =
+    tab === "combination" && idx != null ? combinations[idx] : undefined;
+  const kit = tab === "kit" && idx != null ? global?.kits[idx] : undefined;
   return (
     <section className="min-w-0 overflow-hidden rounded-lg border border-notator-border bg-notator-panel">
       <div className="space-y-1 p-3">
         <h3 className="text-sm font-semibold">
-          Korg M1 · Port {String.fromCharCode(65 + port)} · {bank}
+          {companion && companion + " · "}Korg M1 · Port{" "}
+          {String.fromCharCode(65 + port)} · {bank}
         </h3>
         <p className="text-notator-text-muted">
           {programs.length} programs · {combinations.length} combinations ·{" "}
@@ -134,95 +203,121 @@ export function M1BankPanel({ library }: { library: M1Library }) {
             {kinds[current.kind]}
           </p>
         )}
-        {reason && <p className="text-notator-amber">{reason}</p>}
+        {hint && (
+          <p className="text-notator-cyan">
+            Song PC {hint.program} · Ch {hint.channel + 1}. Check Program or
+            Combination mode before choosing a sound.
+          </p>
+        )}
+        {reason && !companion && <p className="text-notator-amber">{reason}</p>}
       </div>
       {current && <Parts combo={current} library={library} />}
       <details className="border-t border-notator-border">
         <summary className="cursor-pointer px-3 py-2 text-notator-accent">
           Browse saved sounds
         </summary>
-        <div className="flex flex-wrap gap-2 px-3 pb-2">
-          <select
-            aria-label="M1 sound bank"
-            value={tab}
-            onChange={(e) => {
-              setTab(e.target.value);
-              setQuery("");
-            }}
-            className="rounded border border-notator-border bg-notator-bg px-2 py-1"
-          >
-            {!!programs.length && <option>Programs</option>}
-            {!!combinations.length && <option>Combinations</option>}
-            {global && <option>Drum kits</option>}
-          </select>
-          {tab !== "Drum kits" && (
+        <div className="space-y-2 px-3 pb-3">
+          <div className="flex flex-wrap gap-2">
+            <select
+              aria-label="M1 sound bank"
+              value={tab}
+              className={field}
+              onChange={(e) => {
+                setTab(e.target.value as M1Selection);
+                setQuery("");
+                setChoice(undefined);
+              }}
+            >
+              {!!programs.length && <option value="program">Programs</option>}
+              {!!combinations.length && (
+                <option value="combination">Combinations</option>
+              )}
+              {!!global?.kits.length && <option value="kit">Drum kits</option>}
+            </select>
             <input
               type="search"
               aria-label="Search saved M1 sounds"
-              placeholder="Search slot or name"
+              placeholder="Search number, name or sound"
               value={query}
               onKeyDown={(e) => e.stopPropagation()}
               onChange={(e) => setQuery(e.target.value)}
-              className="min-w-0 flex-1 rounded border border-notator-border bg-notator-bg px-2 py-1"
+              className={field + " flex-1 basis-40"}
             />
-          )}
-        </div>
-        <div className="max-h-60 divide-y divide-notator-border/60 overflow-auto">
-          {rows.map(({ item, i, number }) => {
-            if ("parts" in item)
-              return (
-                <details key={i}>
-                  <summary className="cursor-pointer px-3 py-1">
-                    <span className="mr-2 font-mono text-notator-cyan">
-                      {number}
-                    </span>
-                    {item.name} · {kinds[item.kind]} · {item.parts.length} parts
-                  </summary>
-                  <Parts combo={item} library={library} />
-                </details>
-              );
-            const v = m1Voice(item, i);
-            const value =
-              item.mode === 2
-                ? "Drum kit " + (item.sound + 1)
-                : "PCM " +
-                  item.sound +
-                  (item.second !== undefined ? " + " + item.second : "");
-            return (
-              <div
-                className="flex flex-wrap items-center gap-x-3 px-3 py-1"
-                key={i}
-              >
-                <span className="font-mono text-notator-cyan">{number}</span>
-                <span className="min-w-24">{item.name || "Unnamed"}</span>
-                <span className="text-notator-text-muted">{value}</span>
-                {v && !v.drum && (
-                  <span className="ml-auto text-notator-text-muted">
-                    ≈ {getInstrumentName(v.gm)}
-                  </span>
-                )}
-              </div>
-            );
-          })}
-          {tab !== "Drum kits" && rows.length === 0 && (
-            <p className="p-3 text-notator-text-muted">
+          </div>
+          {entry ? (
+            <select
+              aria-label="M1 sound"
+              value={idx}
+              onChange={(e) => setChoice(Number(e.target.value))}
+              className={field + " w-full tabular-nums"}
+            >
+              {rows.map((r) => (
+                <option key={r.i} value={r.i}>
+                  {r.text}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <p role="status" className="text-notator-text-muted">
               No sounds match this search.
             </p>
           )}
-          {tab === "Drum kits" &&
-            global?.kits.map((kit, i) => (
-              <details key={i}>
-                <summary className="cursor-pointer px-3 py-1.5 text-notator-cyan">
-                  Kit {i + 1} · {kit.length} assignments
-                </summary>
-                {kit.map((p) => (
-                  <p key={p.key} className="px-3 py-0.5 tabular-nums">
-                    Key {p.key} · Sound {p.instrument} · Tune {p.tune * 10}¢ ·
-                    Level {p.level} · Decay {p.decay} · Pan {p.pan}
-                  </p>
-                ))}
-              </details>
-            ))}
+          {preview && actions && (
+            <>
+              <BankAudition
+                key={tab + idx}
+                parts={preview.parts}
+                multi={preview.multi}
+                actions={actions}
+              />
+              {!!preview.warnings.length && (
+                <p className="text-notator-amber">
+                  {preview.warnings.join(" ")}
+                </p>
+              )}
+              <p className="text-notator-text-muted">
+                Uses GM samples for the stored oscillators, key and velocity
+                ranges, level, pan and pitch. Full effects, envelopes and card
+                waveforms are unavailable.
+              </p>
+            </>
+          )}
+          {combo && combo !== current && (
+            <Parts combo={combo} library={library} />
+          )}
+          {kit && (
+            <div className="max-h-52 divide-y divide-notator-border/60 overflow-auto">
+              {kit.map((p) => {
+                const key = p.key - (global?.transpose ?? 0);
+                const first = preview?.parts[0];
+                const available = first?.layers?.some((l) => l.low === key);
+                return (
+                  <div
+                    key={p.key}
+                    className="flex flex-wrap gap-x-2 items-center px-1 py-1 tabular-nums"
+                  >
+                    {actions && first ? (
+                      <button
+                        type="button"
+                        className="rounded px-1 py-0.5 text-notator-cyan disabled:opacity-50 hover:bg-notator-bg"
+                        onClick={() => actions.listen(first, key)}
+                        disabled={!available}
+                        aria-label={"Hear M1 drum at key " + p.key}
+                      >
+                        ▶ Key {p.key}
+                      </button>
+                    ) : (
+                      "Key " + p.key
+                    )}
+                    <span>
+                      Sound {p.instrument} · Tune {p.tune * 10}¢ · Level{" "}
+                      {p.level} · Decay {p.decay} · Pan {p.pan}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
       </details>
     </section>

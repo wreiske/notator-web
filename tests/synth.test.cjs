@@ -657,3 +657,40 @@ test("a queued sostenuto edge catches exactly those keys down before it, includi
   assert.equal(sources[0].stopTime,1.28+0.065);
   assert.equal(sources[1].stopTime,1.13+0.065);
 });
+
+test("a queued GM attack, an HR-16 hit and a layered strike share a key through two live bank switches", async t => {
+  const { synth, sources } = fixture(t);
+  await synth.init();
+  await synth.preloadForSong([0,1], [36,38,46]);
+  const part={name:"Kit",port:1,channel:8,hr16Kit:0,triggers:[
+    {note:60,gm:36,level:88,pan:22},{note:40,gm:38,level:0}
+  ]};
+  synth.noteOn(24,60,86,1.05,2);
+  synth.setProfiles([part],true);
+  assert.equal(synth.isDrumLane(24),true);
+  assert.equal(synth.isDrumLane(8),false);
+  synth.noteOn(24,60,90,1.12,2);
+  synth.noteOn(24,46,80,1.14,2); // no assigned pad keeps its key
+  synth.noteOn(24,40,80,1.15,2);
+  synth.noteOff(24,40,1.16,2);
+  assert.deepEqual([...synth.voices[24]].map(v=>v.sounding),[60,36,46]);
+  const tail = sources[1].stopTime;
+  const hatTail = sources[2].stopTime;
+  assert.ok(hatTail>2);
+  synth.noteOff(24,60,1.17,2);
+  assert.equal(sources[0].stopTime,1.17+0.065);
+  assert.equal(sources[1].stopTime,tail);
+  const layer={gm:1,low:0,high:127,minVelocity:1,maxVelocity:127,level:100,pan:64,cents:0,shift:0};
+  synth.setProfiles([{port:1,channel:8,layers:[layer,{...layer,shift:12}]}],true);
+  synth.noteOn(24,60,80,1.19,2);
+  synth.noteOff(24,60,1.25,2);
+  assert.equal(sources[1].stopTime,tail);
+  assert.ok(sources[3].stopTime>2);
+  synth.setProfiles([],true);
+  synth.noteOff(24,60,1.27,2);
+  assert.equal(sources[3].stopTime,1.27+0.065);
+  assert.equal(sources[4].stopTime,1.27+0.065);
+  synth.noteOff(24,46,1.28,2);
+  assert.equal(sources[2].stopTime,hatTail);
+  assert.equal(synth.strikes[24].size,0);
+});
