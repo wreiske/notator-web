@@ -136,6 +136,20 @@
 .quick-editors { overflow-x: auto; scrollbar-width: none; }
 .quick-editors > * { flex-shrink: 0; }
 .track-actions { flex-shrink: 0; }
+/* Repeated per row. Draw the menu dots without relying on a fallback font. */
+.row-actions::before {
+  content: "";
+  display: block;
+  width: 0.18em;
+  height: 0.18em;
+  margin: auto;
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 -0.32em, 0 0.32em;
+}
+@media (forced-colors: active) {
+  .row-actions::before { color: ButtonText; forced-color-adjust: none; }
+}
 .track-actions button:not([aria-haspopup]) {
   min-height: 26px;
   font-size: 10px;

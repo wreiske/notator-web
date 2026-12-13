@@ -1,6 +1,7 @@
 "use client";
 
 import { memo, useState, useMemo } from "react";
+import { Pencil, X } from "lucide-react";
 import { useRowCatch } from "./useRowCatch";
 import type {
   ArrangeEntryEdit,
@@ -234,7 +235,7 @@ const ArrangeWorkspace = memo(function ArrangeWorkspace({
                 title="Graphic Arrange (K)"
                 id="btn-open-arrange-editor"
               >
-                ✎
+                <Pencil className="mx-auto" size={13} aria-hidden />
               </button>
             </>
           )}
@@ -246,7 +247,7 @@ const ArrangeWorkspace = memo(function ArrangeWorkspace({
             title="Close song and load another"
             id="load-another-btn"
           >
-            ✕
+            <X className="mx-auto" size={16} aria-hidden />
           </button>
         </div>
       </div>
@@ -363,13 +364,11 @@ const ArrangeWorkspace = memo(function ArrangeWorkspace({
                             const r = e.currentTarget.getBoundingClientRect();
                             setRowMenu({ x: r.right, y: r.bottom, rowIndex: idx });
                           }}
-                          className="size-6 rounded text-sm hover:bg-notator-surface-active hover:text-notator-text"
+                          className="row-actions size-6 rounded text-sm hover:bg-notator-surface-active hover:text-notator-text"
                           aria-haspopup="menu"
                           aria-expanded={rowMenu?.rowIndex === idx}
                           aria-label={`Actions for Arrange bar ${entry.bar}`}
-                        >
-                          ⋮
-                        </button>
+                        />
                       </td>
                     </tr>
                   );
@@ -489,7 +488,7 @@ const ArrangeWorkspace = memo(function ArrangeWorkspace({
                             rename();
                           }}
                         >
-                          ✎
+                          <Pencil className="mx-auto" size={13} aria-hidden />
                         </button>
                       </td>
                     </tr>

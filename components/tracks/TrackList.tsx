@@ -559,6 +559,8 @@ const TrackGrid = memo(function TrackGrid({
                           <span
                             className={isSelected ? "text-[9px]" : "text-[9px] text-notator-amber"}
                             title={`${track.symbols.length} score symbol(s)`}
+                            role="img"
+                            aria-label={`${track.symbols.length} score ${track.symbols.length === 1 ? "symbol" : "symbols"}`}
                           >
                             <ScoreIcon />
                           </span>
@@ -670,12 +672,10 @@ const TrackGrid = memo(function TrackGrid({
                         );
                       }}
                       aria-haspopup="menu"
-                      className="h-6 w-full rounded text-sm hover:bg-notator-surface-active hover:text-notator-text pointer-coarse:h-9"
+                      className="row-actions h-6 w-full rounded text-sm hover:bg-notator-surface-active hover:text-notator-text pointer-coarse:h-9"
                       aria-label={`Open actions for Track ${trackNum}`}
                       id={`track-menu-btn-${arrayIndex}`}
-                    >
-                      ⋮
-                    </button>
+                    />
                   </td>
                 </tr>
               );

@@ -5,6 +5,7 @@ import { Launch } from "@/components/site/Launch";
 import "./key-macros.css";
 import "./workstation.css";
 import "./editors.css";
+import { ArrowLeft, ChevronDown, ChevronRight, Pencil } from "lucide-react";
 import type { KeyWindow } from "@/components/dialogs/KeyboardMacrosDialog";
 import type { MemoryBank, MemoryCommand } from "@/lib/notator/memory-keys";
 import type { PerformanceMemories } from "@/lib/son-parser/wasm-adapter";
@@ -3730,14 +3731,18 @@ function PlayerContent() {
                 aria-pressed={dock.visible}
                 title="Show or hide the score and matrix"
                 onClick={dock.toggle}
-                className={`shrink-0 whitespace-nowrap rounded border px-2 py-0.5 text-[9px] font-bold ${
+                className={`inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded border px-2 py-0.5 text-[9px] font-bold ${
                   dock.visible
                     ? "border-notator-accent bg-notator-accent/20 text-notator-accent"
                     : "border-notator-border bg-notator-bg text-notator-text-dim"
                 }`}
                 id="toggle-timeline-btn"
               >
-                {dock.compact ? (dock.visible ? "← Tracks" : "Score") : (dock.visible ? "▾ Dock" : "▸ Dock")}
+                {dock.compact ? (
+                  dock.visible ? <><ArrowLeft size={12} aria-hidden /> Tracks</> : "Score"
+                ) : (
+                  <>{dock.visible ? <ChevronDown size={12} aria-hidden /> : <ChevronRight size={12} aria-hidden />} Dock</>
+                )}
               </button>
               {(!cloud || sourceFileId) && <button
                   type="button"
@@ -3838,9 +3843,7 @@ function PlayerContent() {
                     {selectedDestination !== undefined && selectedTrack.params.channel !== 0 &&
                       selectedDestination !== selectedTrack.channel &&
                       ` → GM ${selectedDestination + 1}`}
-                    <span className="ml-1 text-[9px] text-notator-text-dim">
-                      ✎
-                    </span>
+                    <Pencil className="ml-1 inline-block align-middle text-notator-text-dim" size={11} aria-hidden />
                   </span>
                 </button>
 
