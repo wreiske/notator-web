@@ -49,6 +49,8 @@ Within a gesture, Rust checks source identity and revision before committing to 
 
 ## Groove
 
+The [main screen controls](../tools/oracle/321.md#main-screen-timing-commands) matched 272 original input sequences. These include Quantize, Groove, Dynamic, Fix, repeated commands, and modifier clicks affecting muted and linked tracks. The web player adds a preview and an in-session Undo for the whole group. Timing changes are made to the stored events, so repeats play the new source.
+
 The [full timing sweep](../tools/oracle/321.md) used the 122 eligible files from 129 originals. Each pass exercised 7,425 tracks with 536,872 note attacks.
 
 | Operation | Settings | Matching track images |

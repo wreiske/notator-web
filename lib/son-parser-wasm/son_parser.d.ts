@@ -412,6 +412,10 @@ export class SonDocument {
      */
     patternTempoMap(pattern: number): any;
     /**
+     * Preview or atomically apply a track-panel timing gesture.
+     */
+    patternTiming(pattern: number, track: number, scope: any, command: any, revision?: string | null): any;
+    /**
      * What pattern `pattern` plays on its own: an array of PlayTrack objects.
      */
     patternTracks(pattern: number): any;
@@ -1070,6 +1074,7 @@ export interface InitOutput {
     readonly sondocument_openTempoMap: (a: number, b: number, c: number, d: number) => [number, number, number];
     readonly sondocument_pasteTrack: (a: number, b: number, c: number) => [number, number, number];
     readonly sondocument_patternTempoMap: (a: number, b: number) => [number, number, number];
+    readonly sondocument_patternTiming: (a: number, b: number, c: number, d: any, e: any, f: number, g: number) => [number, number, number];
     readonly sondocument_patternTracks: (a: number, b: number) => [number, number, number];
     readonly sondocument_pianoRoll: (a: number, b: number, c: number) => [number, number, number];
     readonly sondocument_placeScoreSymbol: (a: number, b: number, c: number, d: any, e: number) => [number, number, number];

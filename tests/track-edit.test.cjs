@@ -364,3 +364,59 @@ test("a saved groove followed by a written score note sounds exactly the updated
   assert.equal(hits.at(-1)[1], 75);
   stable(clocks);
 });
+
+for (const arrange of [true, false])
+  for (const high of [true, false])
+    test(`${arrange ? "Arrange" : "Pattern"} at ${high ? 384 : 192} PPQN carries held voices through group timing, Undo and redo`, async (t) => {
+      const { engine, doc, read, pump, clocks, synth, output } = await bench(
+        t,
+        [
+          [note(52, 0, 386), note(63, 439, 490)],
+          [note(55, 0, 397), note(72, 546, 580)],
+          [note(48, 0, 680)],
+        ],
+        { arrange, high },
+      );
+      engine.setTempo(100);
+      await engine.start();
+      const queue = engine.spans[0],
+        panics = synth.panic.mock.callCount();
+      for (let i = 1; i < 120; i++) {
+        pump(i / 50);
+        if (i === 7 || i === 10 || i === 14) {
+          const tick = engine.getSongTick();
+          const cmd = {
+            kind: "quantize",
+            index: 4,
+            mode: 1,
+            range: 48,
+            strength: 100,
+          };
+          let slots;
+          if (i === 7) {
+            const op = (rev) => doc.patternTiming(1, 0, "pattern", cmd, rev);
+            const preview = op();
+            slots = op(preview.revision).group.noteSlots;
+          } else {
+            slots = doc.transformHistory().noteSlots;
+            assert.ok(doc.undoTransform());
+          }
+          assert.deepEqual(slots, [32, 33, 34]);
+          engine.refreshSong(read(), { notes: slots });
+          near(engine.getSongTick(), tick);
+          assert.equal(engine.spans[0], queue);
+          assert.equal(engine.getTempo(), 100);
+        }
+      }
+      const on = output.filter(([kind]) => kind === "on");
+      const off = output.filter(([kind]) => kind === "off");
+      assert.equal(on.length, 5);
+      for (const key of [52, 55, 63, 72, 48]) {
+        assert.equal(on.filter((o) => o[1] === key).length, 1);
+        assert.equal(off.filter((o) => o[1] === key).length, 1);
+      }
+      near(on.find((o) => o[1] === 63)[2], 432 / 320);
+      near(on.find((o) => o[1] === 72)[2], 528 / 320);
+      stable(clocks, 100);
+      assert.equal(synth.panic.mock.callCount(), panics);
+    });

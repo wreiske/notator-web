@@ -1,4 +1,8 @@
+import type { SonDocument } from "@/lib/son-parser/wasm-adapter";
 import type {
+  TimingEdit,
+  TimingScope,
+  TrackParams,
   TimingAttack,
   TimingChange,
   TimingPreview,
@@ -164,4 +168,84 @@ export function rhythmGuide(
   for (const x of data) peak = Math.max(peak, Math.abs(x));
   if (peak > 1) for (let i = 0; i < frames; i++) data[i] /= peak;
   return data;
+}
+
+export type TimingKey = "q" | "g" | "v" | "f";
+
+// Q and G remember the last non-off value independently, even if a
+// different track is selected. Fresh 3.21 starts on 1624 and 16 B.
+export function initialTiming() {
+  return { quantize: 11, groove: -2 };
+}
+type TimingMemory = ReturnType<typeof initialTiming>;
+
+export function rememberTiming(memory: TimingMemory, cmd: TimingEdit) {
+  if ((cmd.kind === "adaptive" || cmd.kind === "quantize") && cmd.index !== 10)
+    memory.quantize = cmd.index;
+  if ((cmd.kind === "groove" || cmd.kind === "dynamic") && cmd.index !== 0)
+    memory.groove = cmd.index;
+}
+
+export function panelTiming(
+  doc: SonDocument,
+  kind: "quantize" | "groove",
+  index: number,
+  mode: number,
+): TimingEdit {
+  if (kind === "groove") {
+    return {
+      kind,
+      index,
+      template: index > 0 ? doc.userGrooves()[index - 1] : undefined,
+    };
+  }
+  if (index >= 11) {
+    const set = doc.adaptiveGrooveSets()?.[index - 11];
+    if (!set)
+      throw Error(
+        "This song has no Adaptive Groove sets. Use File → Upgrade to 3.21 Format.",
+      );
+    return { kind: "adaptive", index, set };
+  }
+  const flags = doc.songFlags();
+  return {
+    kind,
+    index,
+    mode,
+    range: flags.captureRange,
+    strength: Math.max(0, 100 - flags.captureWeak),
+  };
+}
+
+export function recalledTiming(
+  doc: SonDocument,
+  memory: TimingMemory,
+  key: TimingKey,
+  mode: number,
+  params: TrackParams,
+): TimingEdit {
+  switch (key) {
+    case "q":
+      return panelTiming(doc, "quantize", memory.quantize, mode);
+    case "g":
+      return panelTiming(doc, "groove", memory.groove, mode);
+    case "v": {
+      const index = params.groove;
+      if (index < 1 || index > 16)
+        throw Error(
+          "Dynamic requires a user groove. Choose User 1–16 in Groove Design.",
+        );
+      return { kind: "dynamic", index, template: doc.userGrooves()[index - 1] };
+    }
+    case "f":
+      return { kind: "fix" };
+  }
+}
+
+export function timingScope(e: {
+  shiftKey: boolean;
+  altKey: boolean;
+}): TimingScope {
+  if (e.altKey) return e.shiftKey ? "song" : "channel";
+  return e.shiftKey ? "pattern" : "track";
 }

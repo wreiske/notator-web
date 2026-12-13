@@ -29,7 +29,7 @@ import {
 } from "@/components/tracks/TrackList";
 import { TrackContextMenu } from "@/components/tracks/TrackContextMenu";
 import { ArrangePanel } from "@/components/tracks/ArrangePanel";
-import { adaptiveIssues } from "@/lib/notator/timing";
+import { adaptiveIssues, initialTiming, panelTiming, recalledTiming, rememberTiming, type TimingKey } from "@/lib/notator/timing";
 import { appendTake, pianoRollTarget, type PianoRollTarget } from "@/lib/notator/piano-roll";
 import { PianoRollEditor } from "@/components/tracks/PianoRollEditor";
 import { NotationTimeline } from "@/components/tracks/NotationTimeline";
@@ -86,6 +86,8 @@ import type {
   EditedNote,
   RollNote,
   TimingEdit,
+  TimingScope,
+  TransformHistory,
   EventEdit,
   EventSnapshot,
   GdosFont,
@@ -259,6 +261,8 @@ function PlayerContent() {
   const [activePatternIndex, setActivePatternIndex] = useState(0);
   const [currentArrangementIndex, setCurrentArrangementIndex] = useState(0);
   const [quantizeMode, setQuantizeMode] = useState(1);
+  const timingMemory = useRef(initialTiming());
+  const [groupHistory, setGroupHistory] = useState<TransformHistory>();
   const [preferredTrackSlot, setPreferredTrackSlot] = useState<number | null>(null);
   const { slot: selectedTrackSlot, index: selectedTrackIndex } = trackSelection(
     song?.tracks ?? [], preferredTrackSlot,
@@ -331,7 +335,7 @@ function PlayerContent() {
   const [midiOptionsDialog, setMidiOptionsDialog] =
     useState<MidiOptionsTab | null>(null);
   const [grooveDesignDialog, setGrooveDesignDialog] =
-    useState<{ tab: GrooveDesignTab; pattern: number; track: number; mode?: number } | null>(null);
+    useState<{ tab: GrooveDesignTab; pattern: number; track: number; mode?: number; index?: number; scope?: TimingScope } | null>(null);
   const [showMidiMixer, setShowMidiMixer] = useState(false);
   const [promptRequest, setPromptRequest] = useState<PromptRequest | null>(
     null,
@@ -426,6 +430,7 @@ function PlayerContent() {
 
   const syncDocMeta = useCallback((doc: SonDocument) => {
     setRawArrangement(doc.arrangementSnapshot());
+    setGroupHistory(doc.transformHistory());
     const flags = doc.songFlags();
     setSongFlags(flags);
     songFlagsRef.current = flags;
@@ -958,25 +963,53 @@ function PlayerContent() {
     [refreshFromDocument],
   );
 
-  const applyTrackTiming = (pattern: number, track: number, kind: "quantize" | "groove", index: number) => {
+  const runTiming = useCallback((
+    pattern: number, track: number, command: (doc: SonDocument) => TimingEdit,
+    fromKey = false,
+  ) => {
     editDocument((doc) => {
-      let cmd: TimingEdit;
-      if (kind === "groove") {
-        cmd = { kind, index, template: index > 0 ? doc.userGrooves()[index - 1] : undefined };
-      } else if (index >= 11) {
-        const set = doc.adaptiveGrooveSets()?.[index - 11];
-        if (!set) throw Error("This song has no Adaptive Groove sets. Use File → Upgrade to 3.21 Format.");
-        const warning = adaptiveIssues(set, doc.userGrooves(), (songRef.current?.fileTickScale ?? 1) * 192);
+      const cmd = command(doc);
+      if (cmd.kind === "adaptive") {
+        const warning = adaptiveIssues(cmd.set, doc.userGrooves(), (songRef.current?.fileTickScale ?? 1) * 192);
         if (warning) throw Error(warning);
-        cmd = { kind: "adaptive", index, set };
-      } else {
-        const flags = doc.songFlags();
-        cmd = { kind, index, mode: quantizeMode, range: flags.captureRange, strength: Math.max(0, 100 - flags.captureWeak) };
       }
-      const preview = doc.timingEdit(pattern, track, cmd);
-      doc.timingEdit(pattern, track, cmd, preview.revision);
+      const edit = (revision?: string) =>
+        cmd.kind === "dynamic" || cmd.kind === "fix"
+          ? doc.timingEdit(pattern, track, cmd, revision)
+          : doc.patternTiming(pattern, track, "track", cmd, revision);
+      const preview = edit();
+      edit(preview.revision);
+      rememberTiming(timingMemory.current, cmd);
+      if (fromKey) {
+        const label = cmd.kind === "fix" ? "Fixed timing" : cmd.kind === "dynamic" ? "Dynamic" :
+          cmd.kind === "groove" ? "Groove" : cmd.kind === "adaptive" ? "Adaptive" : "Quantize";
+        const count = preview.fixed ?? preview.changes.length;
+        showNotice(`${label} · P${pattern} T${track + 1} · ${count} event${count === 1 ? "" : "s"} changed`);
+      }
     }, { pattern, track });
+  }, [editDocument, showNotice]);
+
+  const applyTrackTiming = (
+    pattern: number, track: number, kind: "quantize" | "groove", index: number, scope: TimingScope,
+  ) => {
+    if (scope !== "track") {
+      const tab = kind === "groove" ? (index > 0 ? "user" : "preset") : index > 10 ? "adaptive" : "quantize";
+      setGrooveDesignDialog({ pattern, track, tab, index, scope });
+      return;
+    }
+    runTiming(pattern, track, doc => panelTiming(doc, kind, index, quantizeMode));
   };
+
+  const handleTimingKey = useCallback((key: TimingKey) => {
+    const target = trackInputTarget(songRef.current, activePatternRef.current, selectedTrackSlotRef.current);
+    const params = target?.source?.params;
+    if (!target || !params) {
+      showNotice("Select an occupied track first.");
+      return;
+    }
+    runTiming(target.pattern, target.track,
+      doc => recalledTiming(doc, timingMemory.current, key, quantizeMode, params), true);
+  }, [quantizeMode, runTiming, showNotice]);
 
   // Auxiliary file import (.MID, .ARR, .PAT, .SEQ)
   const triggerAuxImport = useCallback(
@@ -1324,7 +1357,7 @@ function PlayerContent() {
     stepPortRef.current?.close();
     const group = doc.transformHistory();
     if (group && doc.undoTransform()) {
-      refreshFromDocument(activePatternRef.current);
+      refreshFromDocument(activePatternRef.current, true, group.noteSlots ? { notes: group.noteSlots } : "music");
       showNotice(historyNotice(group));
       return;
     }
@@ -1528,6 +1561,11 @@ function PlayerContent() {
         openProcess("transform");
         return;
       }
+      if (e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey && e.code === "KeyG" && docRef.current && !editing) {
+        e.preventDefault();
+        openTiming("user");
+        return;
+      }
       if (e.altKey && !e.metaKey && !e.ctrlKey && e.code === "KeyA" && docRef.current) {
         e.preventDefault();
         openTiming("adaptive");
@@ -1537,6 +1575,11 @@ function PlayerContent() {
 
       // Step Input handles its own keyboard while its panel is active.
       if (stepInputActive) return;
+      if (!e.shiftKey && !editing && docRef.current && ["KeyQ", "KeyG", "KeyV", "KeyF"].includes(e.code)) {
+        e.preventDefault();
+        handleTimingKey(e.code.slice(-1).toLowerCase() as TimingKey);
+        return;
+      }
       if (e.code === "KeyE" && !e.shiftKey && !editing && docRef.current && selectedTrackIndex >= 0) {
         e.preventDefault();
         handleOpenEventList(selectedTrackIndex);
@@ -1641,6 +1684,7 @@ function PlayerContent() {
     editing,
     selectedTrackIndex,
     handleOpenEventList,
+    handleTimingKey,
     openTiming,
     openProcess,
     openArrange,
@@ -2590,18 +2634,6 @@ function PlayerContent() {
         });
         return;
       }
-      if (kind === "dynamic") {
-        const g = track.params.groove;
-        const groove = g > 127 ? g - 256 : g;
-        if (groove < 1 || groove > 16) {
-          setError("Dynamic needs a user groove (1-16) on the track");
-          return;
-        }
-        editDocument((doc) => {
-          doc.dynamicTrack(pattern, slot, groove);
-        });
-        return;
-      }
       const ops = [
         "length-quantize",
         "length-quantize-min",
@@ -3118,7 +3150,7 @@ function PlayerContent() {
         clickEnabled={clickEnabled}
         recordingActive={recordingActive}
         recordArmed={recordArmed}
-        hasUndo={(song.undoSlot ?? 0) > 0}
+        hasUndo={!!groupHistory || (song.undoSlot ?? 0) > 0}
         hasNotepad={hasNotepad}
         songFlags={songFlags}
         hasSong
@@ -3277,6 +3309,7 @@ function PlayerContent() {
         }}
         quantizeMode={quantizeMode}
         onQuantizeMode={setQuantizeMode}
+        onTimingKey={editing ? undefined : handleTimingKey}
         onTrackFunction={(kind) => runTrackFunction(kind)}
       />
 
@@ -3499,8 +3532,8 @@ function PlayerContent() {
                   onLoopChange={(beats) =>
                     handleLoopChange(selectedTrackIndex, beats)
                   }
-                  onQuantize={(index) => applyTrackTiming(selectedTrackTarget.pattern, selectedTrackTarget.track, "quantize", index)}
-                  onGroove={(index) => applyTrackTiming(selectedTrackTarget.pattern, selectedTrackTarget.track, "groove", index)}
+                  onQuantize={(index, scope) => applyTrackTiming(selectedTrackTarget.pattern, selectedTrackTarget.track, "quantize", index, scope)}
+                  onGroove={(index, scope) => applyTrackTiming(selectedTrackTarget.pattern, selectedTrackTarget.track, "groove", index, scope)}
                   onOpenScore={() => setShowScoreEditor(true)}
                   onOpenPianoRoll={() => handleOpenEditor(selectedTrackIndex)}
                   onOpenEventList={() =>
@@ -3596,9 +3629,10 @@ function PlayerContent() {
               countInBars={countInBars}
               countInBeatsRemaining={countInBeatsRemaining}
               stepHost={stepScope==="transport" ? stepHost : undefined}
-              hasUndo={recordingActive ? recordingLayers >= 0 : (song.undoSlot ?? 0) > 0}
+              hasUndo={recordingActive ? recordingLayers >= 0 : !!groupHistory || (song.undoSlot ?? 0) > 0}
               undoLabel={
                 recordingActive ? "Step back one layer"
+                : groupHistory ? `${groupHistory.redo ? "Redo" : "Undo"} ${groupHistory.timing ? "timing" : "Transform"}`
                 : song.undoSlot ? `Restore Slot ${song.undoSlot}` : undefined
               }
               playbackState={playbackState}
@@ -4274,6 +4308,9 @@ function PlayerContent() {
           initialMode={grooveDesignDialog.mode ?? quantizeMode}
           onQuantizeMode={setQuantizeMode}
           initialTab={grooveDesignDialog.tab}
+          initialIndex={grooveDesignDialog.index}
+          initialScope={grooveDesignDialog.scope}
+          onApplied={(cmd) => rememberTiming(timingMemory.current, cmd)}
           onDocumentMutated={(change) => refreshFromDocument(activePatternRef.current, true, change)}
           onClose={() => setGrooveDesignDialog(null)}
         />

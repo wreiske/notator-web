@@ -23,6 +23,12 @@ Double-click a track to open the piano roll. **Repeats** shows the full arrangem
 
 Use **Play** to audition the current draft. After further edits, pause and play again to hear them. **Loop** (L) repeats the entry or a region you mark on the ruler with Option/Alt-click and Shift-click. **Mute** (M) and **Solo** (S) also update the main mixer. **Cancel** discards note edits and keeps the mix settings.
 
+## Timing a track or a group
+
+On the main screen, **Q** and **G** recall your last quantize and groove choices. **Alt+G** opens Groove Design. With a user groove selected, **V** blends velocities toward its template. Repeating V blends again. **F** makes the current positions the new timing reference. Use Undo if you want to recover the old offsets.
+
+To edit several tracks together, use **Quantize → Groove presets** or **Preview quantize & capture** and choose **Apply to**. You can also hold **Shift** when choosing Quantize or Groove in the track panel to review the 16 tracks in the current bank, **Alt** for its matching port and channel, or **Shift+Alt** for that destination throughout the song. Review the affected tracks and any change to the recording default. Undo reverses the group in one step.
+
 ## Editing source events
 
 You can edit notes while listening. Notes already queued for playback can still sound once. The next unscheduled tick uses the new version. Choose **Flags → Synth buffer → Live** for a shorter response time. For a damaged track, choose **Recovered** to open or download a separate, editable local copy of the song.

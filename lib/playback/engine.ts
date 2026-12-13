@@ -94,7 +94,7 @@ export interface PlaybackCallbacks {
 }
 
 /** A note edit identifies its physical source slot, including when made on a ghost. */
-export type SongChange = "music" | "notation" | { notes: number };
+export type SongChange = "music" | "notation" | { notes: number | number[] };
 export type PlaybackBuffer = "auto" | "live";
 /** Manual stop is useful when using Notator as the clock master. */
 export type EndingMode = "auto" | "untilStop" | "finite";
@@ -1186,11 +1186,16 @@ export class PlaybackEngine {
   /** Keep the audible head and every timestamp already sent. Only the last
    * span can still schedule events. Re-read that row from the edited Rust
    * document, including any simultaneous linked or transposed instances. */
-  private refreshNotes(song: SongData, sourceSlot: number): boolean {
+  private refreshNotes(song: SongData, sourceSlot: number | number[]): boolean {
+    const sources = new Set(typeof sourceSlot === "number" ? [sourceSlot] : sourceSlot);
+    if (!sources.size) {
+      this.song = song;
+      return true;
+    }
     const tail = this.spans.at(-1);
     const previous = this.song;
     const source = this.source;
-    if (!previous || !source?.heldBefore || !sourceSlot || !tail ||
+    if (!previous || !source?.heldBefore || sources.has(0) || !tail ||
         this.state !== "playing" || this.editorLength !== null ||
         this.recordingNow || this.take || this.countIn || this.recordArmed || this.punchActive ||
         previous.fileTickScale !== song.fileTickScale ||
@@ -1223,12 +1228,15 @@ export class PlaybackEngine {
 
       // A deleted attack, a shortened duration or a moved release must
       // never strand a key. Do not synthesize missed historical attacks.
-      const slots = new Set([sourceSlot]);
+      const slots = new Set(sources);
       for (const p of song.patterns) for (const t of p.tracks) {
-        if (t.params?.ghostOf === sourceSlot) slots.add(t.slot);
+        if (sources.has(t.params?.ghostOf)) slots.add(t.slot);
       }
+      // Zero projects every active source in one pass. Reconcile only
+      // the edited slots and their links, preserving unrelated voices.
+      const only = sources.size === 1 ? sources.values().next().value! : 0;
       const projected = source.heldBefore(row < 0 ? undefined : row, this.currentPatternIndex,
-        Math.max(0, Math.round(nextTick * (song.fileTickScale || 1))), sourceSlot);
+        Math.max(0, Math.round(nextTick * (song.fileTickScale || 1))), only);
       for (const track of fresh) {
         if (!slots.has(track.slot)) continue;
         const device = !!this.resolveOutput(track.port);

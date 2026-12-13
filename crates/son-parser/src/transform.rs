@@ -287,7 +287,7 @@ pub struct TransformPreview {
     pub skipped_damaged: usize,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 #[cfg_attr(
     feature = "wasm",
     derive(serde::Serialize),
@@ -298,6 +298,10 @@ pub struct History {
     pub tracks: usize,
     pub stored: bool,
     pub redo: bool,
+    #[cfg_attr(feature = "wasm", serde(skip_serializing_if = "std::ops::Not::not"))]
+    pub timing: bool,
+    #[cfg_attr(feature = "wasm", serde(skip_serializing_if = "Option::is_none"))]
+    pub note_slots: Option<Vec<u16>>,
 }
 struct Undo {
     info: History,
@@ -315,7 +319,7 @@ impl TransformSession {
         self.undo
             .as_ref()
             .filter(|last| last.expected == img.to_bytes())
-            .map(|last| last.info)
+            .map(|last| last.info.clone())
     }
 
     /// Never roll a late edit, a recording or another user's changes back
@@ -325,11 +329,27 @@ impl TransformSession {
         if last.expected != img.to_bytes() {
             return None;
         }
-        let info = last.info;
+        let info = last.info.clone();
         std::mem::swap(img, &mut last.alternate);
         last.expected = img.to_bytes();
         last.info.redo = !last.info.redo;
         Some(info)
+    }
+
+    // Multi-track timing uses the same one-level, image-guarded Undo
+    // as Transform. A new group must replace the previous one.
+    pub(crate) fn commit_group(
+        &mut self,
+        img: &mut SonImage,
+        next: SonImage,
+        output: Vec<u8>,
+        info: History,
+    ) {
+        self.undo = Some(Undo {
+            alternate: std::mem::replace(img, next),
+            expected: output,
+            info,
+        });
     }
 
     pub fn edit(
@@ -496,12 +516,10 @@ impl TransformSession {
                     tracks: report.tracks.len(),
                     stored: report.stored,
                     redo: false,
+                    timing: false,
+                    note_slots: None,
                 };
-                self.undo = Some(Undo {
-                    alternate: std::mem::replace(img, next),
-                    expected: output,
-                    info,
-                });
+                self.commit_group(img, next, output, info);
             }
         }
         Ok(report)

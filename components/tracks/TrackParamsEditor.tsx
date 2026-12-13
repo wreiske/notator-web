@@ -7,8 +7,9 @@
  * iconic Notator action buttons (SCORE, EDIT, DO QUANT, EVENTS, MUTE, SOLO, DEFAULT).
  */
 
-import { useState, useEffect } from "react";
-import type { TrackParams } from "@/lib/son-parser/types";
+import { useState, useEffect, useRef } from "react";
+import { timingScope } from "@/lib/notator/timing";
+import type { TrackParams, TimingScope } from "@/lib/son-parser/types";
 import { delayTicksToTenthsMs } from "@/lib/son-parser/wasm-adapter";
 import { midiNoteName, portLetter } from "@/lib/notator/format";
 import { CommitNumberInput } from "@/components/ui/CommitInput";
@@ -29,9 +30,9 @@ interface TrackParamsEditorProps {
   onChange: (params: TrackParams) => void;
   onLoopChange: (beats: number) => void;
   /** Quantize the track: 0-9 = 1/4 .. 1/96, 10 = off, 11-18 = Adaptive Groove sets */
-  onQuantize: (index: number) => void;
+  onQuantize: (index: number, scope: TimingScope) => void;
   /** Groove the track: negative = built-in, 1-16 = user, 0 = none */
-  onGroove: (groove: number) => void;
+  onGroove: (groove: number, scope: TimingScope) => void;
   onOpenScore?: () => void;
   onOpenPianoRoll?: () => void;
   onOpenEventList?: () => void;
@@ -109,16 +110,33 @@ export function TrackParamsEditor({
   onToggleSolo,
 }: TrackParamsEditorProps) {
   const [delayMsResult, setDelayMsResult] = useState<string | null>(null);
+  // Native select change events do not carry the opening modifiers.
+  // Multi-track choices always lead to a review before any edits.
+  const pendingScope = useRef<TimingScope>("track");
+  const scopeProps = {
+    title:
+      "Shift for the pattern, Alt for the channel, Shift+Alt for this channel across the song",
+    onPointerDown: (e: React.PointerEvent) => {
+      pendingScope.current = timingScope(e);
+    },
+    onKeyDown: (e: React.KeyboardEvent) => {
+      pendingScope.current = timingScope(e);
+    },
+    onBlur: () => {
+      pendingScope.current = "track";
+    },
+  };
+  function choose(value: string, action: TrackParamsEditorProps["onGroove"]) {
+    const scope = pendingScope.current;
+    pendingScope.current = "track";
+    action(Number(value), scope);
+  }
   const showDelayMs = delayInMs && params.delay !== 0;
 
   useEffect(() => {
     if (!showDelayMs) return;
     let active = true;
-    delayTicksToTenthsMs(
-      params.delay,
-      Math.round(tempo * 100),
-      hiRes1536,
-    )
+    delayTicksToTenthsMs(params.delay, Math.round(tempo * 100), hiRes1536)
       .then((tenths) => {
         if (active) setDelayMsResult(`${(tenths / 10).toFixed(1)} ms`);
       })
@@ -209,7 +227,8 @@ export function TrackParamsEditor({
           className={selectClass}
           value={params.quantize}
           disabled={disabled}
-          onChange={(e) => onQuantize(Number(e.target.value))}
+          {...scopeProps}
+          onChange={(e) => choose(e.target.value, onQuantize)}
         >
           {QUANTIZE.map((label, v) => (
             <option key={v} value={v}>
@@ -231,7 +250,8 @@ export function TrackParamsEditor({
           className={selectClass}
           value={groove}
           disabled={disabled}
-          onChange={(e) => onGroove(Number(e.target.value))}
+          {...scopeProps}
+          onChange={(e) => choose(e.target.value, onGroove)}
         >
           <option value={0}>---</option>
           {GROOVES.map((label, i) => (

@@ -19,6 +19,7 @@ import {
   tickToSeconds,
 } from "@/lib/notator/format";
 import { MenuBar, type MenuDefinition } from "@/components/ui/MenuBar";
+import type { TimingKey } from "@/lib/notator/timing";
 import { AboutDialog } from "@/components/ui/AboutDialog";
 import { NativeDialog } from "@/components/ui/NativeDialog";
 
@@ -31,7 +32,6 @@ export type TrackFunction =
   | "length-add"
   | "length-subtract"
   | "humanize"
-  | "dynamic"
   | "double-speed"
   | "half-speed"
   | "delete-short-notes"
@@ -157,6 +157,7 @@ interface TransportBarProps {
   // Quantize & Functions
   quantizeMode?: number;
   onQuantizeMode?: (mode: number) => void;
+  onTimingKey?: (key: TimingKey) => void;
   onTrackFunction?: (kind: TrackFunction) => void;
 }
 
@@ -178,7 +179,6 @@ const TRACK_FUNCTIONS: [string, TrackFunction][] = [
   ["Add Length…", "length-add"],
   ["Subtract Length…", "length-subtract"],
   ["Humanize…", "humanize"],
-  ["Groove Dynamic", "dynamic"],
 ];
 
 const EDIT_FUNCTIONS: [string, TrackFunction][] = [
@@ -297,6 +297,7 @@ export function TransportBar({
   onToggleTracks32,
   quantizeMode,
   onQuantizeMode,
+  onTimingKey,
   onTrackFunction,
 }: TransportBarProps) {
   const followingClock = clockState === "locked" || clockState === "waiting";
@@ -532,6 +533,18 @@ export function TransportBar({
             onClick: () => onOpenGrooveDesign?.("quantize"),
             disabled: !hasSong || !onOpenGrooveDesign,
           },
+          ...([
+            ["Apply last quantize", "q"],
+            ["Apply last groove", "g"],
+            ["Dynamic groove", "v"],
+            ["Fix current timing", "f"],
+          ] as const).map(([label, key]) => ({
+            label,
+            suffix: key.toUpperCase(),
+            onClick: () => onTimingKey?.(key),
+            disabled: !hasSong || !onTimingKey,
+          })),
+          { label: "", separator: true },
           ...QUANTIZE_MODES.map((label, mode) => ({
             label: (quantizeMode === mode ? "✓ " : "   ") + label,
             onClick: () => onQuantizeMode?.(mode),
@@ -551,11 +564,13 @@ export function TransportBar({
           },
           {
             label: "Groove Design / User Grooves…",
+            suffix: "Alt G",
             onClick: () => onOpenGrooveDesign?.("user"),
             disabled: !hasSong || !onOpenGrooveDesign,
           },
           {
             label: "Adaptive Groove Sets (1–8)…",
+            suffix: "Alt A",
             onClick: () => onOpenGrooveDesign?.("adaptive"),
             disabled: !hasSong || !onOpenGrooveDesign,
           },
@@ -949,6 +964,7 @@ export function TransportBar({
       onToggleSyncMode,
       quantizeMode,
       onQuantizeMode,
+      onTimingKey,
       onTrackFunction,
     ],
   );

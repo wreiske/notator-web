@@ -264,5 +264,6 @@ export function historyNotice(h: TransformHistory) {
   ]
     .filter(Boolean)
     .join(" and ");
-  return (h.redo ? "Reapplied" : "Undid") + " Transform on " + what + ".";
+  return (h.redo ? "Reapplied" : "Undid") +
+    (h.timing ? " timing changes on " : " Transform on ") + what + ".";
 }

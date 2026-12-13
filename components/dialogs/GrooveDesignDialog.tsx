@@ -16,6 +16,8 @@ import type {
   AdaptiveGrooveSet,
   SongData,
   TimingEdit,
+  TimingScope,
+  TimingPreview,
   UserGrooveEntry,
 } from "@/lib/son-parser/types";
 import type { SonDocument } from "@/lib/son-parser/wasm-adapter";
@@ -31,6 +33,9 @@ interface GrooveDesignDialogProps {
   selectedTrack: number;
   initialTab?: GrooveDesignTab;
   initialMode?: number;
+  initialIndex?: number;
+  initialScope?: TimingScope;
+  onApplied?: (cmd: TimingEdit) => void;
   tempo?: number;
   onQuantizeMode?: (mode: number) => void;
   onDocumentMutated: (change?: SongChange) => void;
@@ -212,6 +217,58 @@ function AdaptiveSlots({
   );
 }
 
+function GroupSummary({
+  group,
+}: {
+  group: NonNullable<TimingPreview["group"]>;
+}) {
+  const total = group.targets.reduce((sum, t) => sum + t.changes, 0);
+  return (
+    <div className="space-y-1.5 rounded-md border border-notator-border bg-notator-surface/50 p-2.5">
+      <details>
+        <summary className="cursor-pointer font-semibold text-notator-text">
+          {group.targets.length}{" "}
+          {group.targets.length === 1 ? "track" : "tracks"} ·{" "}
+          {total.toLocaleString()} {total === 1 ? "event moves" : "events move"}
+        </summary>
+        <ul className="mt-2 grid max-h-36 gap-x-4 overflow-y-auto sm:grid-cols-2">
+          {group.targets.map((t) => (
+            <li
+              key={t.slot}
+              className="flex items-center gap-2 border-t border-notator-border/50 py-1 text-[11px]"
+            >
+              <span className="shrink-0 tabular-nums text-notator-text-muted">
+                P{(t.slot >> 4) - 1} T{1 + (t.slot & 15)}
+              </span>
+              <span className="truncate">
+                {t.name || "Unnamed"}
+                {t.linked ? " · linked" : ""}
+                {t.muted ? " · muted" : ""}
+              </span>
+              <span className="ml-auto tabular-nums">{t.changes}</span>
+            </li>
+          ))}
+        </ul>
+      </details>
+      {group.emptyDefault && (
+        <p className="text-notator-amber">
+          Also updates the shared default for future recordings on empty tracks.
+        </p>
+      )}
+      {group.damaged > 0 && (
+        <p className="text-notator-amber">
+          Skipped {group.damaged} unreadable{" "}
+          {group.damaged === 1 ? "track" : "tracks"}.
+        </p>
+      )}
+      <p className="text-notator-text-muted">
+        The timing preview shows the selected track. Undo restores the entire
+        group in this session.
+      </p>
+    </div>
+  );
+}
+
 export function GrooveDesignDialog({
   open,
   doc,
@@ -220,6 +277,9 @@ export function GrooveDesignDialog({
   selectedTrack,
   initialTab = "user",
   initialMode = 1,
+  initialIndex,
+  initialScope = "track",
+  onApplied,
   tempo,
   onQuantizeMode,
   onDocumentMutated,
@@ -229,11 +289,16 @@ export function GrooveDesignDialog({
     .find((p) => p.index === patternIndex)
     ?.tracks.find((t) => t.trackIndex === selectedTrack);
   const [tab, setTab] = useState<GrooveDesignTab>(initialTab);
+  const [scope, setScope] = useState<TimingScope>(initialScope);
   const [status, setStatus] = useState("");
   const [issue, setIssue] = useState("");
   const [mode, setMode] = useState(initialMode);
   const [grid, setGrid] = useState(() =>
-    target && target.params.quantize < 10 ? target.params.quantize : 4,
+    initialTab === "quantize" && initialIndex != null
+      ? initialIndex
+      : target && target.params.quantize < 10
+        ? target.params.quantize
+        : 4,
   );
   const [range, setRange] = useState(() => doc.songFlags().captureRange);
   const [strength, setStrength] = useState(() =>
@@ -243,18 +308,28 @@ export function GrooveDesignDialog({
   const [seed, setSeed] = useState(0x12345678);
   const current = target?.params.groove ?? 0;
   const [preset, setPreset] = useState(() =>
-    current >= 238 ? current - 256 : -3,
+    initialTab === "preset" && initialIndex != null
+      ? initialIndex
+      : current >= 238
+        ? current - 256
+        : -3,
   );
   const [users, setUsers] = useState(() => doc.userGrooves());
   const [userIndex, setUserIndex] = useState(() =>
-    current >= 1 && current <= 16 ? current - 1 : 0,
+    initialTab === "user" && initialIndex != null
+      ? initialIndex - 1
+      : current >= 1 && current <= 16
+        ? current - 1
+        : 0,
   );
   const [transfer, setTransfer] = useState<"timing" | "dynamic">("timing");
   const [sets, setSets] = useState(() => doc.adaptiveGrooveSets() ?? []);
   const [setIndex, setSetIndex] = useState(() =>
-    target && target.params.quantize >= 11 && target.params.quantize <= 18
-      ? target.params.quantize - 11
-      : 0,
+    initialTab === "adaptive" && initialIndex != null
+      ? initialIndex - 11
+      : target && target.params.quantize >= 11 && target.params.quantize <= 18
+        ? target.params.quantize - 11
+        : 0,
   );
   const ppq = song.fileTickScale * 192;
   const active = users[userIndex];
@@ -296,6 +371,12 @@ export function GrooveDesignDialog({
     seed,
   ]);
 
+  const groupAllowed =
+    cmd?.kind === "quantize" ||
+    cmd?.kind === "adaptive" ||
+    cmd?.kind === "groove";
+  const destination = groupAllowed ? scope : "track";
+
   // The selected pattern may advance while the dialog stays open. The parent
   // pins the physical target. A new document or a local save refreshes the preview.
   const { preview, warning, saved } = useMemo(() => {
@@ -316,7 +397,10 @@ export function GrooveDesignDialog({
       if (issue) return { saved, warning: issue };
     }
     try {
-      const preview = doc.timingEdit(patternIndex, selectedTrack, cmd);
+      const preview =
+        destination === "track"
+          ? doc.timingEdit(patternIndex, selectedTrack, cmd)
+          : doc.patternTiming(patternIndex, selectedTrack, destination, cmd);
       const tick = preview.adaptive?.irregularFileTick;
       return {
         saved,
@@ -335,7 +419,7 @@ export function GrooveDesignDialog({
             : "Could not preview this setting.",
       };
     }
-  }, [cmd, doc, patternIndex, selectedTrack, ppq, target]);
+  }, [cmd, doc, patternIndex, selectedTrack, ppq, target, destination]);
 
   function saveDefinition() {
     setIssue("");
@@ -361,10 +445,26 @@ export function GrooveDesignDialog({
   function apply() {
     if (!preview || !cmd || warning) return;
     try {
-      const change = watchTrackEdit(doc, patternIndex, selectedTrack);
-      doc.timingEdit(patternIndex, selectedTrack, cmd, preview.revision);
+      let change: SongChange;
+      if (destination === "track") {
+        const detect = watchTrackEdit(doc, patternIndex, selectedTrack);
+        doc.timingEdit(patternIndex, selectedTrack, cmd, preview.revision);
+        change = detect();
+      } else {
+        const report = doc.patternTiming(
+          patternIndex,
+          selectedTrack,
+          destination,
+          cmd,
+          preview.revision,
+        );
+        change = report.group?.noteSlots
+          ? { notes: report.group.noteSlots }
+          : "music";
+      }
       if (cmd.kind === "quantize") onQuantizeMode?.(cmd.mode);
-      onDocumentMutated(change());
+      onApplied?.(cmd);
+      onDocumentMutated(change);
       onClose();
     } catch (err) {
       setIssue(
@@ -415,9 +515,13 @@ export function GrooveDesignDialog({
             disabled={!preview || !!warning}
             onClick={apply}
           >
-            {tab === "user" || tab === "adaptive"
-              ? "Save & apply"
-              : "Apply to track"}
+            {preview?.group
+              ? tab === "user" || tab === "adaptive"
+                ? "Save & apply to group"
+                : "Apply to group"
+              : tab === "user" || tab === "adaptive"
+                ? "Save & apply"
+                : "Apply to track"}
           </button>
         </>
       }
@@ -444,6 +548,35 @@ export function GrooveDesignDialog({
             { value: "adaptive", label: "Adaptive", id: "tab-groove-adaptive" },
           ]}
         />
+        {groupAllowed && (
+          <label className="flex flex-wrap items-center gap-2">
+            Apply to
+            <select
+              aria-label="Apply timing to"
+              className={field + " max-w-[315px]"}
+              value={scope}
+              onChange={(e) => setScope(e.target.value as TimingScope)}
+            >
+              <option value="track">Selected track</option>
+              <option value="pattern">Pattern {patternIndex} · Shift</option>
+              <option value="channel">
+                Same port and channel in pattern · Alt
+              </option>
+              <option value="song">
+                Same port and channel in song · Shift+Alt
+              </option>
+            </select>
+            {destination !== "track" && (
+              <span className="text-[11px] text-notator-text-muted">
+                {destination === "song"
+                  ? "Patterns 1–99"
+                  : "One bank of 16 tracks"}{" "}
+                · includes muted tracks
+              </span>
+            )}
+          </label>
+        )}
+        {preview?.group && <GroupSummary group={preview.group} />}
         {tab === "quantize" && (
           <>
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">

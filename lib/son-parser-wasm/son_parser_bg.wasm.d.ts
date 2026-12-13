@@ -118,6 +118,7 @@ export const sondocument_openRowTracks: (a: number, b: number, c: number) => [nu
 export const sondocument_openTempoMap: (a: number, b: number, c: number, d: number) => [number, number, number];
 export const sondocument_pasteTrack: (a: number, b: number, c: number) => [number, number, number];
 export const sondocument_patternTempoMap: (a: number, b: number) => [number, number, number];
+export const sondocument_patternTiming: (a: number, b: number, c: number, d: any, e: any, f: number, g: number) => [number, number, number];
 export const sondocument_patternTracks: (a: number, b: number) => [number, number, number];
 export const sondocument_pianoRoll: (a: number, b: number, c: number) => [number, number, number];
 export const sondocument_placeScoreSymbol: (a: number, b: number, c: number, d: any, e: number) => [number, number, number];

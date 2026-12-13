@@ -699,6 +699,8 @@ export interface TransformPreview {
   skippedDamaged: number;
 }
 export interface TransformHistory {
+  timing?: boolean;
+  noteSlots?: number[];
   slot: number;
   tracks: number;
   stored: boolean;
@@ -1482,7 +1484,9 @@ export interface AdaptiveGrooveSet {
   tailByte: number;
 }
 
+export type TimingScope = "track" | "pattern" | "channel" | "song";
 export type TimingEdit =
+  | {kind:"fix"}
   | {kind: "quantize"; index: number; mode: number; range: number; strength: number}
   | {kind: "adaptive"; index: number; set: AdaptiveGrooveSet}
   | {kind: "groove"; index: number; template?: UserGrooveEntry}
@@ -1495,6 +1499,13 @@ export type TimingChange = [
   oldTick: number, newTick: number, oldValue: number, newValue: number,
 ];
 export interface TimingPreview {
+  fixed?: number;
+  group?: {
+    targets: {slot:number; name:string; linked:boolean; muted:boolean; changes:number}[];
+    emptyDefault:boolean;
+    noteSlots?: number[];
+    damaged:number;
+  };
   changes: TimingChange[];
   revision: string;
   ppq: number;
