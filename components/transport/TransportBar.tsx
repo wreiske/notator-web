@@ -1103,6 +1103,17 @@ export function TransportBar({
             {recordingActive ? "● REC" : "● ARMED"}
           </span>
         )}
+        {hasSong && hasNotepad && onOpenNotepad && (
+          <button
+            type="button"
+            onClick={onOpenNotepad}
+            className="compact-notepad"
+            aria-label="Open Notepad"
+            title="Open song notes"
+          >
+            Notes
+          </button>
+        )}
         {hasSong && (
           <button type="button" onClick={onSaveSon} className="menu-action" title="Save .SON file (Ctrl or ⌘ S)">Save</button>
         )}

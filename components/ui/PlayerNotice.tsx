@@ -26,7 +26,7 @@ export function PlayerNotice({
   }, [notice, dismiss, focused, hovered]);
 
   return (
-    <div className="relative h-0 flex-none">
+    <div className="relative h-0 flex-none" data-notepad-notice={notice.notepad}>
       <div
         className="player-notice"
         onFocus={() => setFocused(true)}

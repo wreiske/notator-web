@@ -184,7 +184,7 @@
 #docked-score-panel > div:first-child > div:last-child { flex-shrink: 0; }
 #docked-score-panel > div:first-child .notator-segments { flex-shrink: 0; }
 
-@media (max-width: 899px), (max-width: 1023px) and (pointer: coarse) {
+@media (max-width: 899px), (max-width: 1023px) and (pointer: coarse), (max-width: 1023px) and (max-height: 540px) {
   .application-menus,
   .command-trigger > :last-child,
   .meter-controls .song-label { display: none; }
@@ -294,6 +294,25 @@
   .track-actions button:not([aria-haspopup]) { padding-inline: 4px; }
   .meter-controls .tempo-field button { min-width: 22px; }
   .transport-keys button { font-size: 11px; }
+}
+
+/* Where the toolbar has no Notepad key, keep a permanent shortcut for
+   songs with notes. A temporary prompt could cover an entire track. */
+.compact-notepad { display: none; }
+@media (width < 48rem), (width < 64rem) and (max-height: 540px) {
+  .compact-notepad {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    min-height: 34px;
+    padding-inline: 6px;
+    color: var(--color-notator-amber);
+    background: color-mix(in srgb, var(--color-notator-amber) 10%, var(--color-notator-bg));
+    border: 1px solid color-mix(in srgb, var(--color-notator-amber) 45%, var(--color-notator-bg));
+    border-radius: 5px;
+    font: 600 12px var(--font-sans);
+  }
+  [data-notepad-notice="true"] { display: none; }
 }
 
 /* Anchor above persistent errors. Taking space here would change the height

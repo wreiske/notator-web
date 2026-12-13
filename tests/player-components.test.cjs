@@ -267,10 +267,9 @@ test("the score remembers split and compact preferences separately as its availa
   const render = await mount(t, h(Dock));
   const height = async (size) =>
     act(() => {
-      Object.defineProperty(workspace, "clientHeight", { configurable: true, value: size });
-      resize();
+      resize([{ target: workspace, contentRect: { height: size } }]);
     });
-  await height(493);
+  await height(493.75);
   await click(button("single tracks"));
   assert(button("single score"));
   await height(494);
