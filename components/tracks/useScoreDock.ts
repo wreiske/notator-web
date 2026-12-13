@@ -8,17 +8,20 @@ import { useCallback, useState } from "react";
  * rotating a device can't leave a landscape score covering portrait tracks.
  */
 export function useScoreDock() {
-  const [compact, setCompact] = useState(true);
+  // Reserve the split layout on first paint. The workspace container query
+  // hides the dock on short screens until the first size notification.
+  const [compact, setCompact] = useState(false);
   const [docked, setDocked] = useState(true);
   const [expanded, setExpanded] = useState(false);
   const measure = useCallback((workspace: HTMLElement | null) => {
     if (!workspace) return;
-    // Measure once on attachment. Waiting for the first resize delivery
-    // lets a full-height track list shift when the score appears. Later
-    // resizes use the browser's measurement, including fractional heights.
+    // Reading the bounds while React attaches this ref forces layout of
+    // the entire workstation in the same task as rendering the song.
     const update = (height: number) => setCompact(height < 494);
-    update(workspace.getBoundingClientRect().height);
-    if (typeof ResizeObserver === "undefined") return;
+    if (typeof ResizeObserver === "undefined") {
+      update(workspace.getBoundingClientRect().height);
+      return;
+    }
     const observer = new ResizeObserver(([entry]) => update(entry.contentRect.height));
     observer.observe(workspace);
     return () => observer.disconnect();

@@ -357,6 +357,8 @@
    same space. The tab strip and the return button stay available. */
 .studio-workspace { container: workspace / size; }
 @container workspace (height < 494px) {
+  /* Match useScoreDock before the first ResizeObserver delivery. */
+  .studio-workspace[data-score-only="false"] > .score-dock { display: none; }
   .studio-panes { min-height: 246px; }
   .studio-panes > aside:first-child { overflow-y: auto; }
   .studio-panes > aside:first-child > * { flex-shrink: 0; }

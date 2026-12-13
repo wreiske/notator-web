@@ -9,6 +9,7 @@ import { gsTone, gsPad } from "./gs-tones";
 import { gsController, gsPrograms, gsReceivesNotes, gsTuning,
   gsVelocity, gsWritesTone, type GsSetup } from "./sound-canvas";
 import type { DrumTrigger, RoutedProfile, VoiceLayer } from "./device-profile";
+import { yieldToBrowser } from "../playback/yield";
 
 // The internal player has a separate set of sixteen channels per Notator port.
 const PORTS = 6;
@@ -51,13 +52,6 @@ interface WebAudioFontPlayer {
 
 const FONT_CDN = "https://surikov.github.io/webaudiofontdata/sound/";
 const DRUM_BANK = 128;
-
-// Give the transport, pointer handlers and audio scheduler a turn between
-// long stretches of synchronous base64/PCM unpacking on older devices.
-function yieldForPlayback(): Promise<void> {
-  const scheduler = (window as Window & { scheduler?: { yield?: () => Promise<void> } }).scheduler;
-  return scheduler?.yield?.() ?? new Promise(resolve => setTimeout(resolve, 0));
-}
 
 function drumKey(note: number): number {
   return DRUM_BANK + Math.max(35, Math.min(81, note));
@@ -1310,7 +1304,7 @@ export class SynthFallback {
     let sliceStart = performance.now();
     for (let i = 0; i < preset.zones.length; i++) {
       if (i > 0 && performance.now() - sliceStart >= 5) {
-        await yieldForPlayback();
+        await yieldToBrowser();
         if (!this.loading.has(id) || !this.player) return;
         sliceStart = performance.now();
       }

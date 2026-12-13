@@ -20,9 +20,21 @@ const { CommandMenu } = require("../components/ui/CommandMenu.tsx");
 const { deferDialog } = require("../components/ui/deferDialog.tsx");
 const { TrackList } = require("../components/tracks/TrackList.tsx");
 const { useScoreDock } = require("../components/tracks/useScoreDock.ts");
+const { yieldToBrowser } = require("../lib/playback/yield.ts");
 
 globalThis.requestAnimationFrame = (fn) => setTimeout(fn, 0);
 globalThis.cancelAnimationFrame = clearTimeout;
+
+test("without a task scheduler, song loading still yields past the current microtasks", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let resumed = false;
+  const pending = yieldToBrowser().then(() => { resumed = true; });
+  await Promise.resolve();
+  assert.equal(resumed, false);
+  t.mock.timers.tick(1);
+  await pending;
+  assert.equal(resumed, true);
+});
 
 test("song notes open directly and a replacement notice gets its own timer", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
@@ -384,9 +396,23 @@ test("the score remembers split and compact preferences separately as its availa
   assert(button("single score"));
   await height(780);
   assert(button("split tracks"));
-  assert.equal(measure.mock.callCount(), 1, "reuse the size supplied by the observer on rotation");
+  assert.equal(measure.mock.callCount(), 0, "opening and rotating must not force synchronous layout");
   await render(null);
   assert(detached);
+});
+
+test("the score falls back to measuring a short workspace without ResizeObserver", async (t) => {
+  const measure = t.mock.method(window.HTMLElement.prototype, "getBoundingClientRect", () => ({
+    height: 340,
+  }));
+  function Dock() {
+    const { measure, visible, toggle } = useScoreDock();
+    return h("main", { ref: measure }, h("button", { onClick: toggle }, visible ? "Tracks" : "Score"));
+  }
+  await mount(t, h(Dock));
+  await click(button("Score"));
+  assert(button("Tracks"));
+  assert.equal(measure.mock.callCount(), 1);
 });
 
 test("tap selects by array index, double-click opens once, and edit shortcuts follow the selection", async (t) => {

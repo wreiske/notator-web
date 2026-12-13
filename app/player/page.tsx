@@ -88,6 +88,7 @@ import type {
   StaffChange,
 } from "@/lib/son-parser/types";
 import type { ClockState } from "@/lib/playback/midi-clock";
+import { yieldToBrowser } from "@/lib/playback/yield";
 import {
   PlaybackEngine,
   songSyncMode,
@@ -694,8 +695,7 @@ function PlayerContent() {
 
   // Open an already-created SonDocument into app state
   const mountDocument = useCallback(
-    (doc: SonDocument, fileName: string, initialBytes?: ArrayBuffer) => {
-      const data = doc.playerSong();
+    (doc: SonDocument, data: SongData, fileName: string, initialBytes?: ArrayBuffer) => {
       const flags = doc.songFlags();
       const previous = docRef.current;
       if (previous) {
@@ -915,6 +915,16 @@ function PlayerContent() {
         if (!current()) return;
         checkAccount();
 
+        // Converting the first Rust snapshot and starting the audio engine
+        // can each occupy a frame on their own. Recheck the selection and
+        // account after yielding, before uploading or replacing the song.
+        const data = pending.playerSong();
+        if (file) {
+          await yieldToBrowser();
+          if (!current()) return;
+          checkAccount();
+        }
+
         // Parse before uploading. The validated bytes become revision one
         // and the same document remains open for subsequent cloud saves.
         let driveFile = source?.fileId && file?.role && file.revision && token
@@ -929,7 +939,7 @@ function PlayerContent() {
 
         const shared = !!(source?.shared || driveFile);
         engineRef.current?.setAllowSongSysEx(!shared);
-        mountDocument(pending, file?.filename ?? "UNTITLED.SON", file?.buffer);
+        mountDocument(pending, data, file?.filename ?? "UNTITLED.SON", file?.buffer);
         pending = undefined;
         if (source?.picker && driveFile) {
           const query = new URLSearchParams({ file: driveFile.id });
