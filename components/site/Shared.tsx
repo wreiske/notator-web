@@ -5,15 +5,20 @@ import { ArrowRight, ChevronRight, Play } from "lucide-react";
 import { absolute, brand, origin, source } from "@/lib/site/meta";
 
 export type ObjectArt = "disk" | "keys" | "score" | "midi" | "cloud" | "listen";
-export function Illustration({ art }: { art: ObjectArt }) {
+export function Illustration({ art, intro = false }: { art: ObjectArt; intro?: boolean }) {
+  const source = "/studio/art/" + art;
   return (
     <picture className="nt-spot">
-      <source type="image/avif" srcSet={"/studio/art/" + art + ".avif"} />
+      <source
+        type="image/avif"
+        srcSet={`${source}-240.avif 240w, ${source}-360.avif 360w, ${source}.avif 480w`}
+        sizes={intro ? "(max-width: 580px) 1px, clamp(178px, 19vw, 263px)" : "auto, 220px"}
+      />
       {/* The artwork is already sized and encoded at build time. */}
       <img
-        loading="lazy"
+        loading={intro ? "eager" : "lazy"}
         decoding="async"
-        src={"/studio/art/" + art + ".webp"}
+        src={source + ".webp"}
         width={480}
         height={480}
         alt=""
@@ -199,7 +204,7 @@ export function PageIntro({
           <p>{description}</p>
           {children}
         </div>
-        {art && <Illustration art={art} />}
+        {art && <Illustration art={art} intro />}
       </div>
     </header>
   );

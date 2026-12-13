@@ -127,7 +127,7 @@ export function EventFields({
     ([59, 60, 61].includes(e.data1) || (e.data1 === 65 && e.text != null));
   return (
     <>
-      <td className={cell} data-fast="channel">
+      <td className={cell} data-fast="channel" data-heading="Ch">
         {hasChannel(e) ? (
           <CommitNumberInput
             value={e.channel + 1}
@@ -163,7 +163,7 @@ export function EventFields({
         </td>
       ) : midi ? (
         <>
-          <td className={cell} data-midi-entry="data1">
+          <td className={cell} data-midi-entry="data1" data-heading={e.note ? "Key" : "Data 1"}>
             <CommitNumberInput
               value={e.data1}
               min={0}
@@ -173,7 +173,7 @@ export function EventFields({
               onCommit={(v) => set("data1", v)}
             />
           </td>
-          <td className={cell} data-midi-entry="data2">
+          <td className={cell} data-midi-entry="data2" data-heading={e.note ? "Velocity" : "Data 2"}>
             {![12, 13].includes(e.status) && (
               <CommitNumberInput
                 value={e.data2}
@@ -198,7 +198,7 @@ export function EventFields({
           {e.status === 7 ? `P_USER ${e.data1}` : "—"}
         </td>
       )}
-      <td className={cell + " text-notator-text-dim"}>
+      <td className={cell + " event-details text-notator-text-dim"}>
         {text ? (
           <CommitTextInput
             value={e.text ?? ""}

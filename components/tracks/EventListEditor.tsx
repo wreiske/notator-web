@@ -119,6 +119,7 @@ export function EventListEditor({
   const { events, fileTickScale: scale } = snapshot;
   const [matrix, setMatrix] = useState(initialMatrix);
   const [graphic, setGraphic] = useState(true);
+  const [tools, setTools] = useState<"filters" | "timing" | "fast" | null>(null);
   const [insertMode, setInsertMode] = useState(false);
   const [comments, setComments] = useState(true);
   const [comment, setComment] = useState<{
@@ -442,6 +443,7 @@ export function EventListEditor({
       )
         return;
       if (!button || review !== action) {
+        setTools("fast");
         setReview(action);
         return;
       }
@@ -670,6 +672,7 @@ export function EventListEditor({
       toggle,
       chooseCell,
       fast(index) {
+        setTools("fast");
         setReview(null);
         setFocus(index);
         setCopyField("data1");
@@ -712,7 +715,7 @@ export function EventListEditor({
       subtitle={`${events.length.toLocaleString()} events · ${192 * scale} ticks per quarter`}
       onKeyDown={shortcut}
       widthClass={graphic || matrix ? "w-[1180px]" : "w-[1000px]"}
-      bodyClassName="p-0 flex flex-col"
+      bodyClassName="event-body p-0 flex flex-col"
       id="event-list-dialog"
       closeButtonId="event-list-close"
       footer={
@@ -805,7 +808,7 @@ export function EventListEditor({
               onEdit={edit}
             />
           )}
-          <div className="flex w-full flex-wrap items-center gap-2">
+          <div className="event-actions flex w-full flex-wrap items-center gap-2">
             {midiIn && !inserting && (
               <button
                 type="button"
@@ -876,7 +879,8 @@ export function EventListEditor({
         </>
       }
     >
-      <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-notator-border bg-notator-surface/60 px-3 py-2">
+      <div className="event-tools" data-panel={tools}>
+      <div className="event-header flex shrink-0 flex-wrap items-center gap-2 border-b border-notator-border bg-notator-surface/60 px-3 py-2">
         <button
           type="button"
           data-dialog-focus
@@ -889,7 +893,7 @@ export function EventListEditor({
           aria-keyshortcuts="K"
           disabled={learn || inserting}
         >
-          Matrix · K
+          Matrix<span className="event-key"> · K</span>
         </button>
         <button
           type="button"
@@ -901,8 +905,17 @@ export function EventListEditor({
           aria-pressed={graphic}
           aria-keyshortcuts="G"
         >
-          Graphic · G
+          Graphic<span className="event-key"> · G</span>
         </button>
+        <button type="button" className={button + " event-toggle"}
+          aria-expanded={tools === "filters"} onClick={() => setTools(tools === "filters" ? null : "filters")}>
+          Filters{query || filter !== "All" || channel >= 0 ? " •" : ""}
+        </button>
+        {!learn && !inserting && <button type="button" className={button + " event-toggle"}
+          aria-expanded={tools === "timing" || tools === "fast"} onClick={() => setTools(tools === "timing" || tools === "fast" ? null : "timing")}>
+          Tools
+        </button>}
+        <div className="event-filters">
         <label className="flex items-center gap-1">
           <input
             type="checkbox"
@@ -987,7 +1000,7 @@ export function EventListEditor({
           {shown.length.toLocaleString()} shown
         </span>
         {pages > 1 && (
-          <div className="flex items-center gap-1">
+          <div className="event-pages flex items-center gap-1">
             <button
               type="button"
               aria-label="Previous page"
@@ -1011,9 +1024,10 @@ export function EventListEditor({
             </button>
           </div>
         )}
+        </div>
       </div>
       {!learn && !inserting && (
-        <div className="flex shrink-0 items-center gap-1.5 overflow-x-auto border-b border-notator-border bg-notator-surface px-3 py-1.5 text-[11px] whitespace-nowrap">
+        <div className="event-timing flex shrink-0 items-center gap-1.5 overflow-x-auto border-b border-notator-border bg-notator-surface px-3 py-1.5 text-[11px] whitespace-nowrap">
           <label className="flex items-center gap-1.5">
             Snap
             <select
@@ -1099,7 +1113,7 @@ export function EventListEditor({
         </div>
       )}
       {!learn && !inserting && !selection.length && (
-        <div className="flex h-11 shrink-0 items-center overflow-x-auto border-b border-notator-border bg-notator-panel px-3 text-[11px] whitespace-nowrap text-notator-text-muted">
+        <div className="event-fast flex h-11 shrink-0 items-center overflow-x-auto border-b border-notator-border bg-notator-panel px-3 text-[11px] whitespace-nowrap text-notator-text-muted">
           {beam?.revision === snapshot.revision ? (
             <span className="text-notator-cyan">{beam.title}</span>
           ) : activeCatch ? (
@@ -1128,8 +1142,9 @@ export function EventListEditor({
           )}
         </div>
       )}
+      </div>
       {selection.length > 0 && (
-        <div className="flex flex-wrap items-center gap-2 border-b border-notator-border bg-notator-accent/5 px-3 py-2">
+        <div className="event-selection flex flex-wrap items-center gap-2 border-b border-notator-border bg-notator-accent/5 px-3 py-2">
           <span className="font-semibold text-notator-accent">
             {selection.length} {deleting ? "marked for deletion" : "selected"}
           </span>
@@ -1210,7 +1225,7 @@ export function EventListEditor({
         </div>
       )}
       <div
-        className={`min-h-28 flex-1 overflow-auto overscroll-contain ${matrix && !learn && !inserting ? "max-h-[32dvh]" : "max-h-[58dvh]"}`}
+        className={`event-scroll min-h-28 flex-1 overflow-auto overscroll-contain ${matrix && !learn && !inserting ? "max-h-[32dvh]" : "max-h-[58dvh]"}`}
         ref={list}
         onPointerDownCapture={(event) => {
           if (!activeCatch || !(event.target instanceof Element)) return;
@@ -1232,6 +1247,7 @@ export function EventListEditor({
           <thead className="sticky top-0 z-10 bg-notator-surface text-[10px] text-notator-text-dim">
             <tr>
               <th className="w-7 px-2 py-2">
+                <span className="event-count">{shown.length.toLocaleString()} shown</span>
                 <input
                   type="checkbox"
                   aria-label={

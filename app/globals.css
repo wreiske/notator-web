@@ -752,12 +752,12 @@ button:disabled { cursor: default; }
   font-weight: 700;
 }
 .menu-action:hover, .quick-editors button:hover { background: var(--color-notator-surface-hover); }
-.timing-strip > button, .timing-strip .notator-lcd, .quick-editors button {
+.meter-controls > button, .timing-strip .notator-lcd, .quick-editors button {
   min-height: 26px;
   font-size: 11px;
   white-space: nowrap;
 }
-.timing-strip > button:hover, .quick-editors button:hover {
+.meter-controls > button:hover, .quick-editors button:hover {
   border-color: var(--color-notator-accent);
 }
 .tempo-field button {
@@ -794,7 +794,7 @@ button:disabled { cursor: default; }
   display: block;
   margin: 0;
   width: 100%;
-  height: 19px;
+  height: 24px;
   appearance: none;
   background-image: linear-gradient(var(--color-notator-accent),var(--color-notator-accent)),linear-gradient(var(--color-notator-border),var(--color-notator-border));
   background-repeat: no-repeat;
@@ -812,6 +812,12 @@ button:disabled { cursor: default; }
 .song-scrub::-moz-range-thumb { border: 0; width: 10px; height: 12px; border-radius: 2px; background: var(--color-notator-text); }
 .song-scrub:hover::-webkit-slider-thumb { background: var(--color-notator-cyan); }
 .transport-panel button { font-size: 11px; }
+.transport-panel .locator-action {
+  min-width: 26px;
+  min-height: 24px;
+  border-radius: 4px;
+}
+.transport-panel .locator-action:hover { background: var(--color-notator-surface-active); }
 .transport-panel select { min-width: 0; font-size: 10px; }
 .workstation aside { min-height: 0; }
 .workstation aside > div { scrollbar-gutter: auto; }
@@ -822,7 +828,7 @@ button:disabled { cursor: default; }
   .transport-panel [role="region"] > div:last-child { padding-block: 4px; }
 }
 @media (max-width: 1100px) {
-  .timing-strip > button, .timing-strip .notator-lcd, .quick-editors button { font-size: 10px; }
+  .meter-controls > button, .timing-strip .notator-lcd, .quick-editors button { font-size: 10px; }
   .quick-editors #toolbar-notepad-btn { display: none; }
 }
 @media (max-width: 900px) {
@@ -831,8 +837,6 @@ button:disabled { cursor: default; }
   .transport-keys button { min-width: 74px; padding-inline: 7px; font-size: 11px; }
 }
 @media (max-width: 760px) {
-  .timing-strip { flex-wrap: wrap; justify-content: space-between; padding-inline: 8px; gap: 5px; }
-  .song-label { max-width: 18vw; }
   #btn-time-sig { padding-inline: 4px; }
   .quick-editors #toolbar-matrix-btn { display: none; }
   .quick-editors button[title="MIDI Output device"] { display: none; }
@@ -840,12 +844,9 @@ button:disabled { cursor: default; }
   .play-state { min-width: auto; }
 }
 @media (max-width: 639px) {
-  .timing-strip { display: grid; grid-template-columns: minmax(0,1fr) auto auto; }
-  .timing-strip > button, .timing-strip .notator-lcd { min-height: 32px; }
-  .song-label { max-width: none; }
+  .meter-controls > button, .timing-strip .notator-lcd { min-height: 34px; }
   .tempo-field { padding-inline: 1px; gap: 0; justify-content: space-evenly; }
   .tempo-field button { min-width: 24px; min-height: 26px; }
-  .time-readouts { margin: 0; grid-row: 2; grid-column: 1; }
   #song-position-lcd { padding-inline: 5px; }
   #song-position-lcd > span:last-child { letter-spacing: 0; font-size: 13px; }
   .transport-keys { flex: 1; gap: 4px; }
@@ -854,17 +855,12 @@ button:disabled { cursor: default; }
   .quick-editors button { min-height: 36px; padding-inline: 5px; }
   .play-state { display: none; }
   .workstation [aria-label="Workstation panels"] button { padding-inline: 6px; }
-  .song-scrub { height: 23px; }
+  .song-scrub { height: 28px; }
 }
 @media (max-width: 420px) {
-  .quick-editors #toolbar-score-btn { display: none; }
   #btn-arrange-mode { font-size: 9px; padding-inline: 4px; }
   #song-position-lcd > span:last-child { font-size: 11px; }
   .transport-keys button { gap: 4px; padding-inline: 3px; }
-}
-@media (max-height: 560px) {
-  .workstation main { overflow-y: auto; }
-  .workstation main > div:first-child { flex: 1 0 260px; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }

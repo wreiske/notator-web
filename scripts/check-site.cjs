@@ -170,6 +170,7 @@ async function page(route) {
     }
     for (const source of all("source[srcset],img[srcset]")) {
       const alternatives = source.getAttribute("srcset").split(",");
+      const image = source.matches("img") ? source : source.closest("picture")?.querySelector("img");
       for (const variant of alternatives) {
         const [file, descriptor] = variant.trim().split(/\s+/);
         check(
@@ -179,7 +180,9 @@ async function page(route) {
         if (descriptor?.endsWith("w")) {
           const { width, height } = await sharp("out" + file).metadata();
           check(
-            width + "w" === descriptor && width * 3 === height * 4,
+            width + "w" === descriptor &&
+              image?.width > 0 && image.height > 0 &&
+              width * image.height === height * image.width,
             "wrong artwork descriptor " + variant,
           );
         }

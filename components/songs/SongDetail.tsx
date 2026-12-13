@@ -78,7 +78,7 @@ function Song({ id, login }: { id: string; login: () => void }) {
             {song.title}
           </h1>
           <p className="mt-2 text-notator-text-muted">
-            <Link
+            <Link prefetch={false}
               className="hover:text-notator-cyan hover:underline"
               href={"/profile?id=" + encodeURIComponent(song.user_id)}
             >
@@ -87,7 +87,7 @@ function Song({ id, login }: { id: string; login: () => void }) {
             {song.year && ` · Produced in ${song.year}`}
           </p>
         </div>
-        <Link
+        <Link prefetch={false}
           href={"/player?song=" + id}
           className="rounded-md bg-notator-green px-5 py-3 font-semibold text-notator-bg-deep hover:brightness-110"
         >
@@ -214,7 +214,7 @@ function Song({ id, login }: { id: string; login: () => void }) {
         </p>
       )}
       {user?.id === song.user_id && (
-        <Link
+        <Link prefetch={false}
           href="/files?tab=songs"
           className="mt-4 inline-block text-sm text-notator-cyan"
         >
@@ -285,7 +285,7 @@ export function SongDetail({ id }: { id: string }) {
     <>
       <MobileNav activePage="community" onLoginClick={() => setLogin(true)} />
       <main className="mx-auto max-w-3xl px-5 py-10 font-sans">
-        <Link
+        <Link prefetch={false}
           href="/community"
           className="text-sm text-notator-accent hover:underline"
         >

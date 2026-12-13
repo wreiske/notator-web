@@ -19,6 +19,7 @@ import {
   tickToSeconds,
 } from "@/lib/notator/format";
 import { MenuBar, type MenuDefinition } from "@/components/ui/MenuBar";
+import { CommandMenu } from "@/components/ui/CommandMenu";
 import type { TimingKey } from "@/lib/notator/timing";
 import { AboutDialog } from "@/components/ui/AboutDialog";
 import { NativeDialog } from "@/components/ui/NativeDialog";
@@ -1072,15 +1073,24 @@ export function TransportBar({
       </NativeDialog>
 
       {/* Top GEM-style Menu Bar */}
-      <div className="flex items-center gap-1 border-b border-notator-border bg-notator-bg px-2 py-0.5 text-[11px]">
+      <div className="application-bar flex items-center gap-1 border-b border-notator-border bg-notator-bg px-2 py-0.5 text-[11px]">
         {hasSong ? (
           <button type="button" className="mr-1 shrink-0" onClick={onCloseSong} aria-label="Close song and return to file picker" title="Close song">
             <NotatorMark size={22} />
           </button>
         ) : (
-          <Link href="/" className="mr-1 shrink-0" aria-label="Notator Online home"><NotatorMark size={24} /></Link>
+          <Link href="/" prefetch={false} className="mr-1 shrink-0" aria-label="Notator Online home"><NotatorMark size={24} /></Link>
         )}
-        <div className="min-w-0 flex-1 overflow-hidden"><MenuBar menus={menus} /></div>
+        <div className="application-menus min-w-0 flex-1 overflow-hidden"><MenuBar menus={menus} /></div>
+        <CommandMenu menus={menus} />
+        <span className="compact-song min-w-0 flex-1 truncate font-bold" title={songName}>
+          {hasSong ? songName : "Notator Online"}
+        </span>
+        {hasSong && (recordArmed || recordingActive) && (
+          <span role="status" className="shrink-0 font-bold text-notator-red sm:hidden">
+            {recordingActive ? "● REC" : "● ARMED"}
+          </span>
+        )}
         {hasSong && (
           <button type="button" onClick={onSaveSon} className="menu-action" title="Save .SON file (Ctrl or ⌘ S)">Save</button>
         )}
@@ -1094,8 +1104,9 @@ export function TransportBar({
       <div
         role="toolbar"
         aria-label="Song status and timing"
-        className="timing-strip flex items-center gap-1.5 px-2.5 pt-1.5"
+        className="timing-strip"
       >
+        <div className="meter-controls">
         {/* Song name */}
         <div
           className="song-label flex min-w-0 items-center rounded px-1 py-0.5"
@@ -1131,7 +1142,7 @@ export function TransportBar({
             disabled={!hasSong || !onToggleSyncMode}
             onClick={() => onToggleSyncMode?.()}
             aria-pressed={syncMode !== "internal"}
-            aria-label={clockHelp}
+            aria-label={clockLabel + " · " + clockHelp}
             className={`notator-lcd w-[70px] shrink-0 rounded px-1.5 py-0.5 text-[10px] font-bold transition-colors ${
               syncMode !== "internal"
                 ? "border-notator-amber text-notator-amber"
@@ -1232,10 +1243,10 @@ export function TransportBar({
           CLICK
         </button>
 
-        <div className="hidden flex-1 sm:block" />
+        </div>
 
         {/* SMPTE + Classic 4-column Song Position LCD */}
-        <div className="time-readouts ml-auto flex items-center gap-1.5">
+        <div className="time-readouts ml-auto flex shrink-0 items-center gap-1.5">
           <div
             className="notator-lcd hidden items-center gap-1 rounded px-2 py-0.5 text-[10px] xl:flex"
             title={`${code?.reference ? "Sync Reference" : "Elapsed time"} (${fpsVal} fps)`}
@@ -1264,10 +1275,8 @@ export function TransportBar({
             <span className="whitespace-pre">/ {totalPos.compact}</span>
           </div>
         </div>
-      </div>
-
       {onSeek && totalTicks > 0 && (
-        <div className="flex items-center px-3">
+        <div className="song-seek">
           <input
             className="song-scrub"
             type="range"
@@ -1297,6 +1306,8 @@ export function TransportBar({
           />
         </div>
       )}
+
+      </div>
 
       {/* Bottom Quick-Access & Transport Strip */}
       <div

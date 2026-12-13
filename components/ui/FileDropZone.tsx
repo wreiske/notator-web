@@ -13,7 +13,7 @@ export function FileDropZone({ onFileLoad, onError }: FileDropZoneProps) {
 
   async function open(file: File) {
     if (!/\.son$/i.test(file.name)) {
-      onError("Choose a Notator or Creator song with the .SON extension.");
+      onError("Choose one .SON file. For .BON backups and .ST disks, use Library & disk images.");
       return;
     }
     try {
@@ -48,37 +48,26 @@ export function FileDropZone({ onFileLoad, onError }: FileDropZoneProps) {
         onDrop={(e) => {
           e.preventDefault();
           setDragging(false);
+          if (e.dataTransfer.files.length > 1) {
+            onError("Open one song at a time, or use My files to upload multiple songs.");
+            return;
+          }
           const file = e.dataTransfer.files[0];
           if (file) void open(file);
         }}
-        className={`song-drop flex w-full flex-col items-center justify-center gap-2 rounded-lg border border-dashed px-4 py-7 text-center transition-colors sm:py-10 [&>*]:pointer-events-none ${
-          dragging
-            ? "border-notator-green bg-notator-green/10"
-            : "border-notator-border-bright bg-notator-surface/50 hover:border-notator-accent hover:bg-notator-surface"
-        }`}
+        className="song-drop"
+        data-dragging={dragging}
       >
-        <svg
-          width="44"
-          height="44"
-          viewBox="0 0 44 44"
-          aria-hidden="true"
-          fill="none"
-          strokeWidth="2"
-          stroke="currentColor"
-          className="mb-1 text-notator-accent"
-        >
-          <path d="M5 4h28l6 6v30H5z" fill="currentColor" fillOpacity=".14" />
-          <path d="M12 4v13h19V4M11 40V24h22v16M25 8v5M16 30h12M16 35h8" />
-        </svg>
-        <span className="text-base font-bold">
-          {dragging ? "Drop to open" : "Open a .SON file"}
+        <picture>
+          <source type="image/avif" srcSet="/studio/art/disk-240.avif" />
+          {/* Local, pre-sized artwork shared with the getting started guide. */}
+          <img src="/studio/art/disk.webp" alt="" width={120} height={120} />
+        </picture>
+        <span className="drop-caption">
+          <strong>{dragging ? "Drop to open" : "Open a .SON file"}</strong>
+          <small>Drop a file here to play it locally.</small>
         </span>
-        <span className="text-xs text-notator-text-muted">
-          Drop a file here or click to browse
-        </span>
-        <span className="mt-2 rounded bg-notator-highlight px-5 py-2 text-sm font-bold text-white">
-          Choose file
-        </span>
+        <span className="drop-choose">Choose file</span>
       </button>
     </>
   );

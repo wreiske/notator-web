@@ -52,7 +52,7 @@ export default function HomePage() {
           <picture className="nt-machine">
             <source
               type="image/avif"
-              srcSet="/studio/atari-640.avif 640w, /studio/atari-960.avif 960w, /studio/atari-1440.avif 1440w"
+              srcSet="/studio/atari-640.avif 640w, /studio/atari-768.avif 768w, /studio/atari-960.avif 960w, /studio/atari-1120.avif 1120w, /studio/atari-1440.avif 1440w"
               sizes="(max-width: 760px) min(90vw, 465px), (max-width: 1370px) 48vw, 650px"
             />
             {/* Hand-encoded responsive variants for a static export with no image service. */}

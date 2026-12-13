@@ -5,6 +5,7 @@ import type { Track } from "@/lib/son-parser/types";
 import { midiNoteName, portLetter } from "@/lib/notator/format";
 import { ContextMenu } from "./ContextMenu";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
+import { Pencil, Piano, ListMusic } from "lucide-react";
 
 /** Notator SL track name limit: 8 ASCII characters */
 const MAX_TRACK_NAME_LENGTH = 8;
@@ -38,6 +39,7 @@ interface TrackListProps {
   onCreateTrackAtSlot?: (slotIndex: number) => void;
   onTrackContextMenu?: (index: number, x: number, y: number) => void;
   onTrackDoubleClick?: (index: number) => void;
+  onOpenEvents?: (index: number) => void;
   onRenameTrack?: (index: number, newName: string) => void;
   /** Drag-and-drop between track slot numbers (0..15 / 0..31) */
   onDropTrackSlot?: (
@@ -120,6 +122,7 @@ const TrackGrid = memo(function TrackGrid({
   onCreateTrackAtSlot,
   onTrackContextMenu,
   onTrackDoubleClick,
+  onOpenEvents,
   onRenameTrack,
   onDropTrackSlot,
   onToggleMidiThru,
@@ -202,6 +205,7 @@ const TrackGrid = memo(function TrackGrid({
   }, [tracks]);
 
   const bankOffset = tracks32Enabled ? bank * 16 : 0;
+  const selected = tracks[selectedTrackIndex];
 
   // Build visible row descriptors
   const rows = useMemo(() => {
@@ -261,14 +265,26 @@ const TrackGrid = memo(function TrackGrid({
   };
 
   return (
-    <div className="@container flex h-full flex-col gap-1.5 font-mono select-none">
+    <div className="track-grid @container flex h-full flex-col gap-1.5 font-mono select-none">
       {/* Compact view controls bar */}
-      <div className="flex items-center justify-between gap-2 px-0.5 text-[10px] text-notator-text-muted">
-        <span className="min-w-0 truncate font-bold uppercase tracking-wider">
-          Tracks
-          <span className="ml-2 hidden font-normal tracking-normal normal-case @min-[510px]:inline">
-            Drag to move · Double-click a row to edit
-          </span>
+      <div className="track-tools flex flex-wrap items-center justify-between gap-1 text-[10px] text-notator-text-muted">
+        <div className="track-shortcuts" role="group" aria-label="Selected track">
+          <button type="button" disabled={!selected || !onTrackDoubleClick}
+            onClick={() => onTrackDoubleClick?.(selectedTrackIndex)} title="Open selected track in the piano roll">
+            <Piano size={14} aria-hidden /> Piano roll
+          </button>
+          <button type="button" disabled={!selected || !onOpenEvents}
+            onClick={() => onOpenEvents?.(selectedTrackIndex)} title="Open selected track in the event list">
+            <ListMusic size={15} aria-hidden /> Events
+          </button>
+          <button type="button" disabled={!selected || !onRenameTrack || selected.recovered}
+            aria-label="Rename selected track" title="Rename selected track"
+            onClick={() => startRename(selectedTrackIndex, selected.name || "")}>
+            <Pencil size={13} aria-hidden />
+          </button>
+        </div>
+        <span className="hidden @min-[632px]:inline pointer-coarse:hidden">
+          Drag to move · Double-click to edit
         </span>
         <div className="flex shrink-0 items-center gap-1.5">
           {tracks32Enabled && (
@@ -368,7 +384,7 @@ const TrackGrid = memo(function TrackGrid({
                         className="min-h-6 w-full text-left group-hover:text-notator-cyan focus-visible:text-notator-cyan"
                         type="button"
                         disabled={!onCreateTrackAtSlot}
-                        aria-label={`Create track ${trackNum}`}
+                        aria-label={`Add track ${trackNum}`}
                       >
                         {isDropTarget ? "Drop here" : (
                           <>
@@ -503,16 +519,11 @@ const TrackGrid = memo(function TrackGrid({
                       <div className="flex items-center gap-1 min-w-0">
                         <button
                           type="button"
-                          aria-label={readOnly ?? (onRenameTrack ? `Rename track ${trackNum}, ${displayName}` : undefined)}
-                          className="min-h-6 cursor-text truncate hover:underline"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onSelectTrack(arrayIndex);
-                            if (onRenameTrack && !readOnly) {
-                              startRename(arrayIndex, track.name || "");
-                            }
-                          }}
-                          title={readOnly ?? "Click name to rename (max 8 chars)"}
+                          aria-label={`${displayName} · Select track ${trackNum}`}
+                          aria-pressed={isSelected}
+                          className="min-h-6 flex-1 touch-manipulation truncate text-left hover:underline"
+                          onDoubleClick={() => onTrackDoubleClick?.(arrayIndex)}
+                          title={readOnly ?? "Select track · Double-click to edit notes"}
                         >
                           {displayName}
                         </button>
@@ -676,7 +687,7 @@ const TrackGrid = memo(function TrackGrid({
       </div>
 
       {/* Authentic Notator bottom 3-LED status bar */}
-      <div className="grid grid-cols-3 gap-1 text-[10px] font-bold tabular-nums">
+      <div className="track-stats grid grid-cols-3 gap-1 text-[10px] font-bold tabular-nums">
         <button
           type="button"
           aria-pressed={midiThruEnabled}

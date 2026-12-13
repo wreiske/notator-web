@@ -21,7 +21,7 @@ export function SongCard({ song }: { song: SongPublic }) {
             className="line-clamp-2 text-base font-semibold wrap-anywhere text-notator-text group-hover:text-notator-accent"
             title={song.title}
           >
-            <Link
+            <Link prefetch={false}
               className="hover:underline"
               href={`/community?song=${encodeURIComponent(song.id)}`}
             >
@@ -33,7 +33,7 @@ export function SongCard({ song }: { song: SongPublic }) {
             {song.year && ` · ${song.year}`}
           </p>
         </div>
-        <Link
+        <Link prefetch={false}
           aria-label={`Play ${song.title}`}
           href={`/player?song=${encodeURIComponent(song.id)}`}
           className="flex size-10 shrink-0 items-center justify-center rounded-md bg-notator-surface-active text-notator-cyan group-hover:bg-notator-green group-hover:text-notator-bg"
@@ -87,7 +87,7 @@ export function SongCard({ song }: { song: SongPublic }) {
             <span className="sr-only"> out of 5 stars</span>
           </span>
         )}
-        <Link
+        <Link prefetch={false}
           className="ml-auto text-notator-accent hover:underline"
           href={`/community?song=${encodeURIComponent(song.id)}`}
         >

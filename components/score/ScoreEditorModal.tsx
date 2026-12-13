@@ -176,6 +176,7 @@ export function ScoreEditorModal({
   }, [meter, activeTool, previewMeter, signatures]);
   const [entryError,setEntryError]=useState("");
   const [mobileToolsOpen, setMobileToolsOpen] = useState(false);
+  const [showOptions, setShowOptions] = useState(false);
 
   // Inline text prompt dialog for TEXT / LYRICS / CHORD symbols
   const [textPrompt, setTextPrompt] = useState<{
@@ -212,12 +213,14 @@ export function ScoreEditorModal({
         }
       }
       if (e.key === "Escape" && !textPrompt && !selection && !document.querySelector("dialog[open]") && !e.defaultPrevented && !(e.target instanceof HTMLSelectElement)) {
-        onClose();
+        if (showOptions) setShowOptions(false);
+        else if (mobileToolsOpen) setMobileToolsOpen(false);
+        else onClose();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose, textPrompt, selection]);
+  }, [onClose, textPrompt, selection, showOptions, mobileToolsOpen]);
 
   const activeTrack = tracks[selectedTrackIndex] ?? null;
   const activeMeta = activeTrack && trackMetaBySlot?.[activeTrack.trackIndex];
@@ -412,10 +415,10 @@ export function ScoreEditorModal({
       <div
         role="toolbar"
         aria-label="Score editor controls"
-        className="flex flex-col gap-1 border-b-2 border-notator-border-bright bg-notator-surface px-2.5 py-1.5 text-[10px]"
+        className="score-toolbar flex flex-col gap-1 border-b border-notator-border-bright bg-notator-surface px-2.5 py-1.5 text-[10px]"
       >
         {/* Row 1: Title, Track, Transport & Close */}
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="score-main-tools flex flex-wrap items-center gap-1.5">
           <span className="shrink-0 font-bold tracking-wider text-notator-accent">
             𝄞 SCORE
           </span>
@@ -442,7 +445,7 @@ export function ScoreEditorModal({
           <button
             type="button"
             aria-pressed={mobileToolsOpen}
-            onClick={() => setMobileToolsOpen((v) => !v)}
+            onClick={() => { setShowOptions(false); setMobileToolsOpen((v) => !v); }}
             className={`notator-btn shrink-0 rounded px-2 py-0.5 text-[9px] md:hidden ${
               mobileToolsOpen
                 ? "border-notator-accent bg-notator-highlight text-white"
@@ -456,7 +459,7 @@ export function ScoreEditorModal({
           {stepHost && !textPrompt && !selection && <StepInputBar host={stepHost} compact />}
           <div className="flex-1" />
 
-          <div className="flex shrink-0 items-center gap-1">
+          <div className="score-transport flex shrink-0 items-center gap-1">
             <button
               type="button"
               onClick={onStop}
@@ -474,7 +477,7 @@ export function ScoreEditorModal({
             <button
               type="button"
               onClick={onCont}
-              className="notator-btn hidden rounded border-notator-border bg-notator-bg px-2 py-0.5 text-[9px] text-notator-accent hover:border-notator-accent sm:inline-block"
+              className="notator-btn rounded border-notator-border bg-notator-bg px-2 py-0.5 text-[9px] text-notator-accent hover:border-notator-accent"
             >
               {isPlaying ? "PAUSE" : "CONT"}
             </button>
@@ -489,8 +492,7 @@ export function ScoreEditorModal({
           </div>
         </div>
 
-        {/* Row 2: Single-row horizontally scrollable view/engraving controls */}
-        <div className="flex flex-nowrap items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+        <div className="score-views">
           <SegmentedControl
             ariaLabel="Score scope"
             value={scope}
@@ -511,6 +513,12 @@ export function ScoreEditorModal({
             ]}
           />
 
+          <button type="button" id="score-options-toggle" aria-expanded={showOptions}
+            aria-controls="score-options" title="Display, staff, zoom and export options"
+            onClick={() => { setMobileToolsOpen(false); setShowOptions(v => !v); }}>
+            More {showOptions ? "▴" : "▾"}
+          </button>
+          <div id="score-options" data-expanded={showOptions}>
           {onStaffChange && activePart>=0 && <StaffControls
             slot={activeTrack.trackIndex} style={activeMeta?.staffStyle} first={activePart===0}
             apply={editStaff} undo={displayedTracks.some(t=>trackMetaBySlot?.[t.trackIndex]?.canUndo)?onUndoStaff:undefined}/>}
@@ -722,6 +730,7 @@ export function ScoreEditorModal({
           >
             PRINT
           </button>
+          </div>
         </div>
       </div>
 

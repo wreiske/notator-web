@@ -3,8 +3,9 @@
 import "./faders.css";
 import { Launch } from "@/components/site/Launch";
 import "./key-macros.css";
-import { KeyboardMacrosDialog, type KeyWindow } from "@/components/dialogs/KeyboardMacrosDialog";
-import { SongMemoriesDialog } from "@/components/dialogs/SongMemoriesDialog";
+import "./workstation.css";
+import "./editors.css";
+import type { KeyWindow } from "@/components/dialogs/KeyboardMacrosDialog";
 import type { MemoryBank, MemoryCommand } from "@/lib/notator/memory-keys";
 import type { PerformanceMemories } from "@/lib/son-parser/wasm-adapter";
 import { useKeyCommands } from "@/components/transport/useKeyCommands";
@@ -26,8 +27,9 @@ import type {TouchRoute} from "@/lib/midi/human-touch";
 import { TapeInput } from "@/lib/midi/ltc";
 import { triggerDownload } from "@/lib/notator/download";
 import { useSearchParams } from "next/navigation";
-import { OpenSongDialog, type SongChoice } from "@/components/files/OpenSongDialog";
-import { FileDropZone } from "@/components/ui/FileDropZone";
+import type { SongChoice } from "@/components/files/OpenSongDialog";
+import { PlayerStart } from "@/components/ui/PlayerStart";
+import "./start.css";
 import {
   TransportBar,
   type TrackFunction,
@@ -41,43 +43,17 @@ import { TrackContextMenu } from "@/components/tracks/TrackContextMenu";
 import { ArrangePanel } from "@/components/tracks/ArrangePanel";
 import { adaptiveIssues, initialTiming, panelTiming, recalledTiming, rememberTiming, type TimingKey } from "@/lib/notator/timing";
 import { appendTake, pianoRollTarget, type PianoRollTarget } from "@/lib/notator/piano-roll";
-import { PianoRollEditor } from "@/components/tracks/PianoRollEditor";
 import { NotationTimeline } from "@/components/tracks/NotationTimeline";
+import { useScoreDock } from "@/components/tracks/useScoreDock";
 import { printScore, type PrintFromLayout } from "@/components/score/score-output";
-import { ScoreEditorModal } from "@/components/score/ScoreEditorModal";
-import { NotepadDialog } from "@/components/dialogs/NotepadDialog";
-import { TransformDialog } from "@/components/dialogs/TransformDialog";
 import { historyNotice, type TransformTarget } from "@/lib/notator/transform";
 import { processTarget, type ProcessTab } from "@/lib/notator/processing";
-import { ProcessDataDialog } from "@/components/dialogs/ProcessDataDialog";
-import { FittimeDialog } from "@/components/dialogs/FittimeDialog";
-import { MapsDialog } from "@/components/dialogs/MapsDialog";
-import {
-  CopyToolsDialog,
-  type CopyTab,
-} from "@/components/dialogs/CopyToolsDialog";
-import {
-  TempoSyncDialog,
-  type TempoSyncTab,
-} from "@/components/dialogs/TempoSyncDialog";
-import {
-  RmgHyperDialog,
-  type RmgHyperTab,
-} from "@/components/dialogs/RmgHyperDialog";
-import { SysexEditorDialog } from "@/components/dialogs/SysexEditorDialog";
-import {
-  ScoreLayoutDialog,
-  type ScoreLayoutTab,
-} from "@/components/dialogs/ScoreLayoutDialog";
-import {
-  MidiOptionsDialog,
-  type MidiOptionsTab,
-} from "@/components/dialogs/MidiOptionsDialog";
-import {
-  GrooveDesignDialog,
-  type GrooveDesignTab,
-} from "@/components/dialogs/GrooveDesignDialog";
-import { MidiMixerDialog } from "@/components/dialogs/MidiMixerDialog";
+import type { CopyTab } from "@/components/dialogs/CopyToolsDialog";
+import type { TempoSyncTab } from "@/components/dialogs/TempoSyncDialog";
+import type { RmgHyperTab } from "@/components/dialogs/RmgHyperDialog";
+import type { ScoreLayoutTab } from "@/components/dialogs/ScoreLayoutDialog";
+import type { MidiOptionsTab } from "@/components/dialogs/MidiOptionsDialog";
+import type { GrooveDesignTab } from "@/components/dialogs/GrooveDesignDialog";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import {
   PromptConfirmDialog,
@@ -122,10 +98,7 @@ import {
 import { watchTrackEdit } from "@/lib/playback/track-edit";
 import { eventChain, eventCueTick, eventSourceTick, eventTimeline, type EventTimeline } from "@/lib/notator/event-playback";
 import type { EventPlayback } from "@/components/tracks/EventTransport";
-import { EventListEditor } from "@/components/tracks/EventListEditor";
 import { changePickup, insertRow, launchIndex, removeRow, swapRows } from "@/lib/notator/arrangement";
-import { ArrangementEditor } from "@/components/tracks/ArrangementEditor";
-import { SongSettingsDialog } from "@/components/tracks/SongSettingsDialog";
 import { TrackParamsEditor } from "@/components/tracks/TrackParamsEditor";
 import { recordingBackend } from "@/lib/playback/recording";
 import { emptySlots, monitorPerformance, recoverPerformance, type BufferState } from "@/lib/playback/buffer";
@@ -136,7 +109,6 @@ import { downloadMidi } from "@/lib/midi/midi-file-export";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { LoginModal } from "@/components/auth/LoginModal";
 import { UserMenu } from "@/components/auth/UserMenu";
-import { PublishModal } from "@/components/songs/PublishModal";
 import { getInstrumentName } from "@/lib/midi/gm-instruments";
 import { portInstrument } from "@/lib/midi/auto-map";
 import { sourceIndex } from "@/lib/midi/source";
@@ -149,23 +121,46 @@ import {
   type OpenMapMode,
 } from "@/lib/midi/opening-map";
 import { AutoMapPrompt } from "@/components/tracks/AutoMapPrompt";
-import { ChannelMapEditor } from "@/components/tracks/ChannelMapEditor";
 import { downloadPublicSong, downloadUserFile, downloadSharedFile, getToken, uploadFile } from "@/lib/auth/api";
 import { CloudSession, type DriveRole } from "@/lib/cloud/session";
 import { CloudBar, SaveCopy } from "@/components/cloud/CloudBar";
 import { useMidi } from "@/lib/midi/use-midi";
 import { getMidiManager } from "@/lib/midi/midi-manager";
-import { MidiSettingsPanel } from "@/components/midi/MidiSettingsPanel";
 import { lastLocatorTick, midiNoteName, portLetter } from "@/lib/notator/format";
 
 import { DEMO_FILES } from "@/lib/notator/demos";
 import { buildPatternTracksView, trackInputTarget, trackSelection } from "@/lib/notator/track-selection";
-import Link from "next/link";
-import { ChevronRight, FolderOpen, Plus } from "lucide-react";
 
 import { QWERTY_MIDI, StepMonitor } from "@/lib/notator/step-input";
 import type { StepHost, StepPort } from "@/components/tracks/StepInputBar";
 import { sourceToEntry } from "@/lib/notator/piano-roll";
+
+import { deferDialog } from "@/components/ui/deferDialog";
+
+const KeyboardMacrosDialog = deferDialog(() => import("@/components/dialogs/KeyboardMacrosDialog").then(m => m.KeyboardMacrosDialog));
+const SongMemoriesDialog = deferDialog(() => import("@/components/dialogs/SongMemoriesDialog").then(m => m.SongMemoriesDialog));
+const OpenSongDialog = deferDialog(() => import("@/components/files/OpenSongDialog").then(m => m.OpenSongDialog));
+const PianoRollEditor = deferDialog(() => import("@/components/tracks/PianoRollEditor").then(m => m.PianoRollEditor));
+const ScoreEditorModal = deferDialog(() => import("@/components/score/ScoreEditorModal").then(m => m.ScoreEditorModal));
+const NotepadDialog = deferDialog(() => import("@/components/dialogs/NotepadDialog").then(m => m.NotepadDialog));
+const TransformDialog = deferDialog(() => import("@/components/dialogs/TransformDialog").then(m => m.TransformDialog));
+const ProcessDataDialog = deferDialog(() => import("@/components/dialogs/ProcessDataDialog").then(m => m.ProcessDataDialog));
+const FittimeDialog = deferDialog(() => import("@/components/dialogs/FittimeDialog").then(m => m.FittimeDialog));
+const MapsDialog = deferDialog(() => import("@/components/dialogs/MapsDialog").then(m => m.MapsDialog));
+const CopyToolsDialog = deferDialog(() => import("@/components/dialogs/CopyToolsDialog").then(m => m.CopyToolsDialog));
+const TempoSyncDialog = deferDialog(() => import("@/components/dialogs/TempoSyncDialog").then(m => m.TempoSyncDialog));
+const RmgHyperDialog = deferDialog(() => import("@/components/dialogs/RmgHyperDialog").then(m => m.RmgHyperDialog));
+const SysexEditorDialog = deferDialog(() => import("@/components/dialogs/SysexEditorDialog").then(m => m.SysexEditorDialog));
+const ScoreLayoutDialog = deferDialog(() => import("@/components/dialogs/ScoreLayoutDialog").then(m => m.ScoreLayoutDialog));
+const MidiOptionsDialog = deferDialog(() => import("@/components/dialogs/MidiOptionsDialog").then(m => m.MidiOptionsDialog));
+const GrooveDesignDialog = deferDialog(() => import("@/components/dialogs/GrooveDesignDialog").then(m => m.GrooveDesignDialog));
+const MidiMixerDialog = deferDialog(() => import("@/components/dialogs/MidiMixerDialog").then(m => m.MidiMixerDialog));
+const EventListEditor = deferDialog(() => import("@/components/tracks/EventListEditor").then(m => m.EventListEditor));
+const ArrangementEditor = deferDialog(() => import("@/components/tracks/ArrangementEditor").then(m => m.ArrangementEditor));
+const SongSettingsDialog = deferDialog(() => import("@/components/tracks/SongSettingsDialog").then(m => m.SongSettingsDialog));
+const PublishModal = deferDialog(() => import("@/components/songs/PublishModal").then(m => m.PublishModal));
+const ChannelMapEditor = deferDialog(() => import("@/components/tracks/ChannelMapEditor").then(m => m.ChannelMapEditor));
+const MidiSettingsPanel = deferDialog(() => import("@/components/midi/MidiSettingsPanel").then(m => m.MidiSettingsPanel));
 
 function resolveTrackTarget(
   basePattern: number,
@@ -303,7 +298,7 @@ function PlayerContent() {
   const [dinTiming, setDinTiming] = useState(false);
   const [classicCycle, setClassicCycle] = useState(false);
   const [endingMode, setEndingMode] = useState<EndingMode>("auto");
-  const [showTimeline, setShowTimeline] = useState(true);
+  const dock = useScoreDock();
 
   // Locator state (song-absolute in Arrange mode, pattern-relative in Pattern mode)
   const [leftLocator, setLeftLocator] = useState(0);
@@ -3334,7 +3329,7 @@ function PlayerContent() {
 
   if (loadingFile && !song && !showSongPicker) {
     return (
-      <div className="flex min-h-screen flex-col items-center justify-center bg-notator-bg-deep">
+      <div className="flex min-h-full flex-col items-center justify-center bg-notator-bg-deep">
         <div className="animate-pulse space-y-4 text-center">
           <div className="mx-auto size-6 animate-spin rounded-full border-2 border-notator-accent border-r-transparent" />
           <p className="text-sm text-notator-text-muted">Loading song…</p>
@@ -3348,7 +3343,7 @@ function PlayerContent() {
   // ═══════════════════════════════════════════════════════════════
   if (!song) {
     return (
-      <div className="flex min-h-screen flex-col bg-notator-bg-deep">
+      <div className="flex min-h-full flex-col bg-notator-bg-deep">
         {songPicker}
         <TransportBar
           state={playbackState}
@@ -3385,33 +3380,8 @@ function PlayerContent() {
           onMidiPanic={midi.panic}
           onOpenMidiSettings={() => setShowMidiSettings(true)}
         />
-        <main className="mx-auto w-full max-w-[920px] flex-1 px-5 py-7 sm:px-8 sm:py-12">
-          <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
-            <div>
-              <div className="mb-2 text-[11px] font-bold uppercase tracking-[.18em] text-notator-accent">Notator SL 3.21</div>
-              <h1 className="font-sans text-3xl font-semibold tracking-tight sm:text-4xl">Open a song</h1>
-              <p className="mt-2 font-sans text-sm text-notator-text-muted">
-                Notator SL and Creator files open locally in your browser.
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center gap-2 font-sans text-sm font-semibold">
-              <Link
-                href="/files"
-                className="inline-flex items-center gap-2 rounded-lg border border-notator-border-bright bg-notator-panel px-3 py-2 text-notator-accent hover:border-notator-accent hover:bg-notator-surface"
-              >
-                <FolderOpen size={16} aria-hidden /> My files
-              </Link>
-              <button
-                type="button"
-                id="landing-new-song-btn"
-                onClick={handleNewSong}
-                className="inline-flex items-center gap-2 rounded-lg border border-notator-border-bright bg-notator-panel px-3 py-2 hover:border-notator-accent hover:bg-notator-surface"
-              >
-                <Plus size={16} aria-hidden /> New blank song
-              </button>
-            </div>
-          </div>
-          <FileDropZone onFileLoad={handleFileLoad} onError={setError} />
+        <PlayerStart onNew={handleNewSong} onFileLoad={handleFileLoad} onError={setError}
+          onPicker={handleLoadFileClick} onDemo={handleDemoLoad}>
           {searchParams.has("file") && !checkingLogin && !isAuthenticated && (
             <div className="my-4 rounded border border-notator-border bg-notator-panel p-4 text-sm">
               <button className="font-semibold text-notator-green" onClick={()=>setShowLogin("login")}>
@@ -3425,26 +3395,7 @@ function PlayerContent() {
               {error}
             </div>
           )}
-          <div className="mb-3 mt-8 flex items-center justify-between gap-2">
-            <h2 className="text-sm font-bold">Atari ST demos</h2>
-            <Link href="/community" className="text-xs text-notator-accent hover:underline">Browse community →</Link>
-          </div>
-          <div className="grid gap-2 sm:grid-cols-2">
-            {DEMO_FILES.map(({ name, path, desc, bpm }, i) => (
-              <button key={name} type="button" onClick={() => handleDemoLoad(path, name)}
-                className="group flex items-center gap-3 rounded-lg border border-notator-border bg-notator-panel px-3 py-3 text-left hover:border-notator-accent hover:bg-notator-surface-hover"
-                id={`demo-${name.replace(/\./g, "-")}`}>
-                <span className="text-xs tabular-nums text-notator-text-dim">{String(i + 1).padStart(2, "0")}</span>
-                <span className="min-w-0 flex-1">
-                  <span className="block text-sm font-bold group-hover:text-notator-accent">{name}</span>
-                  <span className="block font-sans text-xs text-notator-text-muted">{desc}</span>
-                </span>
-                <span className="text-[11px] text-notator-text-muted">{bpm} BPM</span>
-                <ChevronRight size={16} className="text-notator-text-dim group-hover:text-notator-accent" aria-hidden />
-              </button>
-            ))}
-          </div>
-        </main>
+        </PlayerStart>
         {showMidiSettings && (
           <MidiSettingsPanel
             midi={midi}
@@ -3671,9 +3622,9 @@ function PlayerContent() {
         <CloudBar key={cloud.id} file={cloud} drive={searchParams.get("drive")} engine={engineRef} song={song} busy={editing}
           onCopy={saveCopy} download={handleSaveSon} />
       ) : isAuthenticated && (
-        <div className="flex items-center gap-3 border-b border-notator-border bg-notator-panel px-2.5 py-1 font-sans text-[11px]">
+        <div className="save-copy-bar flex items-center gap-3 border-b border-notator-border bg-notator-panel px-2.5 py-1 font-sans text-[11px]">
           <SaveCopy name={songFileName} onCopy={saveCopy} />
-          <span className="text-notator-text-muted">Save a private copy to enable autosave and revision history.</span>
+          <span className="text-notator-text-muted">Save a private copy<span className="hidden sm:inline"> to enable autosave and revision history</span>.</span>
         </div>
       )}
 
@@ -3696,8 +3647,9 @@ function PlayerContent() {
       </div>
 
       {/* 4-Column Workstation Body + Docked Score */}
-      <main className="flex min-h-0 flex-1 flex-col overflow-hidden">
-      <div className="flex min-h-0 flex-1 overflow-hidden">
+      <main ref={dock.measure} data-panel={activePanel} data-score-only={dock.visible && dock.compact}
+        className="studio-workspace flex min-h-0 flex-1 flex-col overflow-hidden">
+      <div className="studio-panes flex min-h-0 flex-1 overflow-hidden">
         {/* ─── COL 1: ARRANGE / PATTERN PANEL ─── */}
         <aside
           className={`w-full flex-shrink-0 flex-col border-r border-notator-border-bright bg-notator-panel lg:flex lg:w-52 xl:w-64 ${
@@ -3748,11 +3700,7 @@ function PlayerContent() {
           }`}
         >
           {/* Status bar */}
-          <div className="flex items-center gap-1.5 border-b border-notator-border bg-notator-surface px-2.5 py-1 text-[10px]">
-            <span className="hidden max-w-28 truncate font-bold text-notator-text xl:block">
-              {songName}
-            </span>
-            <span className="hidden text-notator-text-dim xl:inline">·</span>
+          <div className="track-actions flex items-center gap-1.5 border-b border-notator-border bg-notator-surface px-2.5 py-1 text-[10px]">
             <span className="min-w-0 truncate font-bold text-notator-accent">
               P{activePatternIndex}:{" "}
               {song.patterns.find((p) => p.index === activePatternIndex)
@@ -3761,17 +3709,17 @@ function PlayerContent() {
             <span className="ml-auto flex shrink-0 items-center gap-1.5">
               <button
                 type="button"
-                aria-pressed={showTimeline}
-                aria-label="Show score and matrix dock"
-                onClick={() => setShowTimeline((v) => !v)}
+                aria-pressed={dock.visible}
+                title="Show or hide the score and matrix"
+                onClick={dock.toggle}
                 className={`shrink-0 whitespace-nowrap rounded border px-2 py-0.5 text-[9px] font-bold ${
-                  showTimeline
+                  dock.visible
                     ? "border-notator-accent bg-notator-accent/20 text-notator-accent"
                     : "border-notator-border bg-notator-bg text-notator-text-dim"
                 }`}
                 id="toggle-timeline-btn"
               >
-                {showTimeline ? "▾ Dock" : "▸ Dock"}
+                {dock.compact ? (dock.visible ? "← Tracks" : "Score") : (dock.visible ? "▾ Dock" : "▸ Dock")}
               </button>
               {(!cloud || sourceFileId) && <button
                   type="button"
@@ -3805,7 +3753,7 @@ function PlayerContent() {
             </span>
           </div>
 
-          <div className="min-h-0 flex-1 overflow-hidden p-1.5">
+          <div className="track-content min-h-0 flex-1 overflow-hidden p-1.5">
             <LiveTracks
               display={display}
               tracks={displayTracks}
@@ -3824,6 +3772,7 @@ function PlayerContent() {
               onCreateTrackAtSlot={handleCreateTrackAtSlot}
               onTrackContextMenu={handleTrackContextMenu}
               onTrackDoubleClick={handleOpenEditor}
+              onOpenEvents={handleOpenEventList}
               onRenameTrack={handleRenameTrack}
               onDropTrackSlot={handleDropTrackSlot}
               onToggleMidiThru={midi.toggleMidiThru}
@@ -4034,7 +3983,7 @@ function PlayerContent() {
       </div>
 
       {/* ─── BOTTOM PANEL: SCORE / NOTATION TIMELINE ─── */}
-      {showTimeline && (
+      {dock.visible && (
         <div className={`score-dock flex-shrink-0 border-t border-notator-border-bright bg-notator-bg ${activePanel !== "tracks" ? "hidden lg:block" : ""}`}>
           <LiveTimeline
             display={display}
@@ -4284,13 +4233,13 @@ function PlayerContent() {
 
       {/* Auth & Publish Modals */}
       <LoginModal isOpen={!!showLogin} onClose={() => setShowLogin(false)} onSuccess={() => { if(showLogin==="share")setShowPublish(true); }} />
-      <PublishModal
-        isOpen={showPublish && isAuthenticated}
+      {showPublish && isAuthenticated && <PublishModal
+        isOpen
         fileId={sourceFileId}
         onClose={() => setShowPublish(false)}
         songBuffer={songBuffer}
         songFileName={songFileName}
-      />
+      />}
 
       {/* Event List */}
       {eventList && (

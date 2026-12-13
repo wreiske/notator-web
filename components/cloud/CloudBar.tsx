@@ -394,7 +394,7 @@ export function CloudBar({
         className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-notator-border bg-notator-panel px-2.5 py-1 font-sans text-xs sm:gap-x-3"
         aria-label="Cloud collaboration"
       >
-        <Link
+        <Link prefetch={false}
           href={sharedDrive ? "/files?drive=" + encodeURIComponent(sharedDrive) : "/files"}
           className={button + " text-notator-accent"}
           title={sharedDrive ? "Return to shared drive" : "Go to My files"}

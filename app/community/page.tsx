@@ -108,7 +108,7 @@ function Library() {
               they used.
             </p>
           </div>
-          <Link
+          <Link prefetch={false}
             href="/files"
             className="rounded-md bg-notator-green px-4 py-2.5 text-sm font-semibold text-notator-bg-deep hover:brightness-110"
           >
@@ -223,7 +223,7 @@ function Library() {
                 >
                   Try again
                 </button>
-                <Link
+                <Link prefetch={false}
                   href="/player"
                   className="text-sm text-notator-accent hover:underline"
                 >
@@ -251,7 +251,7 @@ function Library() {
                     You can publish from My Files or share directly from the
                     player.
                   </p>
-                  <Link href="/player" className={button}>
+                  <Link prefetch={false} href="/player" className={button}>
                     Open player
                   </Link>
                 </>

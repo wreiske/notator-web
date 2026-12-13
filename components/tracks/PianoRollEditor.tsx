@@ -12,6 +12,7 @@ import {
 } from "react";
 import {
   Eraser,
+  Hand,
   MousePointer2,
   Pause,
   Pencil,
@@ -37,7 +38,7 @@ import {
   type EditorNote,
 } from "@/lib/notator/piano-roll";
 
-type Tool = "pointer" | "draw" | "erase";
+type Tool = "pointer" | "draw" | "erase" | "pan";
 
 interface SnapOption {
   label: string;
@@ -308,7 +309,6 @@ export function PianoRollEditor({
   // ─── Layout constants ─────────────────────────────────────────────
   const NOTE_HEIGHT = 14;
   const [zoom, setZoom] = useState<number | null>(null);
-  const VELOCITY_HEIGHT = 100;
   const RULER_HEIGHT = 28;
   const TOTAL_NOTES = 128;
   const snapTicks = SNAP_OPTIONS[snapIndex].divisor
@@ -322,7 +322,10 @@ export function PianoRollEditor({
   const [viewport, setViewport] = useState({
     width: GUTTER_WIDTH,
     scrollbar: 0,
+    velocityHeight: 100,
   });
+  const { velocityHeight } = viewport;
+  const pan = useRef<{x: number; y: number; left: number; top: number} | null>(null);
   const canvasWidth = viewport.width;
   // Start with the repeats in view. Keep long parts scrollable so the
   // smallest subdivisions still have enough room for pointer interaction.
@@ -353,12 +356,24 @@ export function PianoRollEditor({
   useLayoutEffect(() => {
     const grid = containerRef.current;
     if (!grid) return;
+    let previousHeight = grid.clientHeight;
     const measure = () => {
       const width = grid.clientWidth;
-      setViewport({ width, scrollbar: grid.offsetWidth - width });
+      // Keep the same pitches under the centre of the view through rotation,
+      // opening step input and resizing the velocity lane.
+      if (previousHeight && grid.clientHeight && previousHeight !== grid.clientHeight) {
+        grid.scrollTop += (previousHeight - grid.clientHeight) / 2;
+      }
+      previousHeight = grid.clientHeight;
+      const height = grid.parentElement?.clientHeight ?? 500;
+      const velocityHeight = Math.max(44, Math.min(100, Math.round(height * 0.2)));
+      const scrollbar = grid.offsetWidth - width;
+      setViewport(old => old.width === width && old.scrollbar === scrollbar && old.velocityHeight === velocityHeight
+        ? old : { width, scrollbar, velocityHeight });
     };
     const observer = new ResizeObserver(measure);
     observer.observe(grid);
+    if (grid.parentElement) observer.observe(grid.parentElement);
     measure();
     return () => observer.disconnect();
   }, []);
@@ -684,15 +699,15 @@ export function PianoRollEditor({
     const ctx = prepareCanvas(
       velocityCanvasRef.current,
       canvasWidth,
-      VELOCITY_HEIGHT,
+      velocityHeight,
     );
     if (!ctx) return;
 
     const PAD = 4; // top/bottom padding inside velocity lane
-    const drawH = VELOCITY_HEIGHT - PAD * 2; // usable drawing height
+    const drawH = velocityHeight - PAD * 2; // usable drawing height
 
     ctx.fillStyle = colors.panel;
-    ctx.fillRect(0, 0, canvasWidth, VELOCITY_HEIGHT);
+    ctx.fillRect(0, 0, canvasWidth, velocityHeight);
 
     // Label
     ctx.fillStyle = colors.label;
@@ -703,13 +718,13 @@ export function PianoRollEditor({
     ctx.strokeStyle = colors.bar;
     ctx.beginPath();
     ctx.moveTo(GUTTER_WIDTH - 0.5, 0);
-    ctx.lineTo(GUTTER_WIDTH - 0.5, VELOCITY_HEIGHT);
+    ctx.lineTo(GUTTER_WIDTH - 0.5, velocityHeight);
     ctx.stroke();
 
     // Horizontal guide lines at 32, 64, 96, 127
     const guideLevels = [32, 64, 96, 127];
     for (const level of guideLevels) {
-      const gy = VELOCITY_HEIGHT - PAD - (level / 127) * drawH;
+      const gy = velocityHeight - PAD - (level / 127) * drawH;
       ctx.strokeStyle = colors.grid;
       ctx.lineWidth = 0.5;
       ctx.setLineDash([3, 4]);
@@ -725,8 +740,8 @@ export function PianoRollEditor({
     }
     ctx.lineWidth = 1;
 
-    clipLane(ctx, canvasWidth, VELOCITY_HEIGHT);
-    drawCycles(ctx, VELOCITY_HEIGHT);
+    clipLane(ctx, canvasWidth, velocityHeight);
+    drawCycles(ctx, velocityHeight);
     // Velocity bars
     const BAR_W = 6;
     for (const n of visibleNotes) {
@@ -745,14 +760,14 @@ export function PianoRollEditor({
       }
 
       ctx.fillStyle = barColor;
-      ctx.fillRect(x - BAR_W / 2, VELOCITY_HEIGHT - PAD - barH, BAR_W, barH);
+      ctx.fillRect(x - BAR_W / 2, velocityHeight - PAD - barH, BAR_W, barH);
 
       // Velocity value label on top of bar (if selected)
       if (isSelected) {
         ctx.fillStyle = colors.selectionEdge;
         ctx.font = "bold 7px 'IBM Plex Mono', monospace";
         ctx.textAlign = "center";
-        ctx.fillText(String(n.velocity), x, VELOCITY_HEIGHT - PAD - barH - 3);
+        ctx.fillText(String(n.velocity), x, velocityHeight - PAD - barH - 3);
         ctx.textAlign = "left";
       }
     }
@@ -773,7 +788,7 @@ export function PianoRollEditor({
       const velFromY = Math.round(
         Math.max(
           0,
-          Math.min(127, ((VELOCITY_HEIGHT - PAD - gy) / drawH) * 127),
+          Math.min(127, ((velocityHeight - PAD - gy) / drawH) * 127),
         ),
       );
       // Tooltip near mouse
@@ -800,6 +815,7 @@ export function PianoRollEditor({
     canvasWidth,
     tickToX,
     velDraw,
+    velocityHeight,
   ]);
 
   // ─── Note preview ─────────────────────────────────────────────────
@@ -995,10 +1011,10 @@ export function PianoRollEditor({
       // ── Velocity overlay (cursor line only) ──
       const velOv = velOverlayRef.current;
       if (velOv) {
-        const ctx = prepareCanvas(velOv, canvasWidth, VELOCITY_HEIGHT);
+        const ctx = prepareCanvas(velOv, canvasWidth, velocityHeight);
         if (ctx) {
-          ctx.clearRect(0, 0, canvasWidth, VELOCITY_HEIGHT);
-          clipLane(ctx, canvasWidth, VELOCITY_HEIGHT);
+          ctx.clearRect(0, 0, canvasWidth, velocityHeight);
+          clipLane(ctx, canvasWidth, velocityHeight);
           if (tick > 0) {
             const cx = tickToX(tick);
             if (cx >= GUTTER_WIDTH && cx <= canvasWidth) {
@@ -1006,7 +1022,7 @@ export function PianoRollEditor({
               ctx.lineWidth = 1.5;
               ctx.beginPath();
               ctx.moveTo(cx, 0);
-              ctx.lineTo(cx, VELOCITY_HEIGHT);
+              ctx.lineTo(cx, velocityHeight);
               ctx.stroke();
             }
           }
@@ -1053,6 +1069,7 @@ export function PianoRollEditor({
       cancelAnimationFrame(cursorRafRef.current);
     };
   }, [
+    velocityHeight,
     colors,
     visibleNotes,
     canvasWidth,
@@ -1064,7 +1081,7 @@ export function PianoRollEditor({
   ]);
 
   // Center the notes when entering a view, without scrolling on every edit.
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (containerRef.current) {
       const centerNote = Math.floor((minNote + maxNote) / 2);
       const targetY =
@@ -1146,10 +1163,22 @@ export function PianoRollEditor({
     [visibleNotes, noteToY, tickToX, noteWidth],
   );
 
-  const handleCanvasMouseDown = useCallback(
-    (e: React.MouseEvent) => {
-      if (e.button !== 0 || readOnly) return;
+  const handleCanvasPointerDown = useCallback(
+    (e: React.PointerEvent<HTMLCanvasElement>) => {
+      if (e.button !== 0 || !e.isPrimary) return;
+      e.currentTarget.setPointerCapture(e.pointerId);
       const { x, y } = getCanvasCoords(e);
+      // Dragging empty space with a finger should navigate, not start
+      // a marquee or draw over the notes. A pen still behaves like a mouse.
+      if (tool === "pan" || readOnly || (e.pointerType === "touch" &&
+        tool === "pointer" && x >= GUTTER_WIDTH && !hitTestNote(x, y).note)) {
+        pan.current = {
+          x: e.clientX, y: e.clientY,
+          left: hScrollRef.current?.scrollLeft ?? 0,
+          top: containerRef.current?.scrollTop ?? 0,
+        };
+        return;
+      }
       if (x < GUTTER_WIDTH) {
         previewNote(yToNote(y));
         return;
@@ -1257,8 +1286,16 @@ export function PianoRollEditor({
     ],
   );
 
-  const handleCanvasMouseMove = useCallback(
-    (e: React.MouseEvent) => {
+  const handleCanvasPointerMove = useCallback(
+    (e: React.PointerEvent<HTMLCanvasElement>) => {
+      if (!e.isPrimary) return;
+      if (pan.current) {
+        const { x, y, left, top } = pan.current;
+        if (hScrollRef.current) hScrollRef.current.scrollLeft = left + x - e.clientX;
+        if (containerRef.current) containerRef.current.scrollTop = top + y - e.clientY;
+        return;
+      }
+      if (!dragState && !marquee) return;
       const { x, y } = getCanvasCoords(e);
 
       // Marquee drag
@@ -1375,35 +1412,41 @@ export function PianoRollEditor({
     ],
   );
 
-  const handleCanvasMouseUp = useCallback(() => {
+  const finishGridGesture = useCallback((e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (!e.isPrimary) return;
+    if (pan.current && e.type === "pointerup" && tool === "pointer"
+        && Math.hypot(e.clientX - pan.current.x, e.clientY - pan.current.y) < 5) {
+      setSelectedIds(new Set());
+    }
+    pan.current = null;
     setDragState(null);
     setMarquee(null);
     lastPreviewNoteRef.current = -1;
-  }, []);
+  }, [tool]);
 
-  // ─── Velocity lane mouse handlers ─────────────────────────────────
+  // ─── Velocity lane pointer handlers ─────────────────────────────────
   const getVelCanvasCoords = useCallback(
     (e: React.MouseEvent) => {
       const canvas = velocityCanvasRef.current;
       if (!canvas) return { x: 0, y: 0 };
       const rect = canvas.getBoundingClientRect();
       const scaleX = canvasWidth / rect.width;
-      const scaleY = VELOCITY_HEIGHT / rect.height;
+      const scaleY = velocityHeight / rect.height;
       return {
         x: (e.clientX - rect.left) * scaleX,
         y: (e.clientY - rect.top) * scaleY,
       };
     },
-    [canvasWidth],
+    [canvasWidth, velocityHeight],
   );
 
   const velYToVelocity = useCallback((y: number) => {
     const PAD = 4;
-    const drawH = VELOCITY_HEIGHT - PAD * 2;
+    const drawH = velocityHeight - PAD * 2;
     return Math.round(
-      Math.max(1, Math.min(127, ((VELOCITY_HEIGHT - PAD - y) / drawH) * 127)),
+      Math.max(1, Math.min(127, ((velocityHeight - PAD - y) / drawH) * 127)),
     );
-  }, []);
+  }, [velocityHeight]);
 
   const applyVelocityAtX = useCallback(
     (x: number, vel: number) => {
@@ -1429,9 +1472,10 @@ export function PianoRollEditor({
     [selectedIds, tickToX, visibleNotes, pushHistory],
   );
 
-  const handleVelMouseDown = useCallback(
-    (e: React.MouseEvent) => {
-      if (e.button !== 0) return;
+  const handleVelocityPointerDown = useCallback(
+    (e: React.PointerEvent<HTMLCanvasElement>) => {
+      if (e.button !== 0 || !e.isPrimary || readOnly || tool === "pan") return;
+      e.currentTarget.setPointerCapture(e.pointerId);
       const { x, y } = getVelCanvasCoords(e);
       if (x < GUTTER_WIDTH) return;
       if (selectedIds.size === 0) return;
@@ -1441,11 +1485,12 @@ export function PianoRollEditor({
       setVelDraw({ active: true, mouseY: y, mouseX: x });
       applyVelocityAtX(x, vel);
     },
-    [getVelCanvasCoords, selectedIds, velYToVelocity, applyVelocityAtX],
+    [getVelCanvasCoords, selectedIds, velYToVelocity, applyVelocityAtX, readOnly, tool],
   );
 
-  const handleVelMouseMove = useCallback(
-    (e: React.MouseEvent) => {
+  const handleVelocityPointerMove = useCallback(
+    (e: React.PointerEvent<HTMLCanvasElement>) => {
+      if (!e.isPrimary || (e.pointerType === "touch" && !velDraw.active)) return;
       const { x, y } = getVelCanvasCoords(e);
       if (x < GUTTER_WIDTH) {
         setVelDraw((prev) => ({ ...prev, mouseY: -1, mouseX: -1 }));
@@ -1464,11 +1509,8 @@ export function PianoRollEditor({
     [getVelCanvasCoords, velDraw.active, velYToVelocity, applyVelocityAtX],
   );
 
-  const handleVelMouseUp = useCallback(() => {
-    setVelDraw({ active: false, mouseY: -1, mouseX: -1 });
-  }, []);
-
-  const handleVelMouseLeave = useCallback(() => {
+  const finishVelocityGesture = useCallback((e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (!e.isPrimary || (e.type === "pointerleave" && e.currentTarget.hasPointerCapture(e.pointerId))) return;
     setVelDraw({ active: false, mouseY: -1, mouseX: -1 });
   }, []);
 
@@ -1838,7 +1880,8 @@ export function PianoRollEditor({
       className="notator-piano-roll-overlay"
       onCancel={(e) => {
         e.preventDefault();
-        if (selectedIds.size) setSelectedIds(new Set());
+        if (mobileInspector) setMobileInspector(false);
+        else if (selectedIds.size) setSelectedIds(new Set());
         else onClose();
       }}
       aria-label={`Piano Roll Editor — ${track.name || `Track ${track.trackIndex + 1}`}`}
@@ -1948,21 +1991,16 @@ export function PianoRollEditor({
               </select>
             </label>
             <div className="flex gap-1">
-              {(["pointer", "draw", "erase"] as Tool[]).map((t) => {
-                const Icon =
-                  t === "pointer"
-                    ? MousePointer2
-                    : t === "draw"
-                      ? Pencil
-                      : Eraser;
+              {(["pointer", "draw", "erase", "pan"] as Tool[]).map((t) => {
+                const Icon = { pointer: MousePointer2, draw: Pencil, erase: Eraser, pan: Hand }[t];
                 return (
                   <button
                     type="button"
                     key={t}
-                    disabled={readOnly}
+                    disabled={readOnly && t !== "pan"}
                     aria-pressed={tool === t}
                     aria-label={t}
-                    onClick={() => setTool(t)}
+                    onClick={() => { setTool(t); setMobileInspector(false); }}
                     className={`notator-piano-roll-tool-btn ${tool === t ? "notator-piano-roll-tool-active" : ""}`}
                     id={`tool-${t}`}
                     title={t.charAt(0).toUpperCase() + t.slice(1)}
@@ -2097,7 +2135,7 @@ export function PianoRollEditor({
       )}
 
       {/* ─── BODY ─────────────────────────────────────────────────── */}
-      <div className="flex flex-1 overflow-hidden">
+      <div className="pr-body relative flex min-h-0 flex-1 overflow-hidden">
         {/* ─── SIDEBAR ──────────────────────────────────────────── */}
         <div
           id="piano-roll-inspector"
@@ -2465,6 +2503,11 @@ export function PianoRollEditor({
           </div>
         </div>
 
+        {mobileInspector && (
+          <button type="button" className="pr-inspector-dismiss sm:hidden" aria-label="Close inspector"
+            onClick={() => setMobileInspector(false)} />
+        )}
+
         {/* ─── CANVAS AREA ──────────────────────────────────────── */}
         <div
           ref={hScrollRef}
@@ -2516,11 +2559,13 @@ export function PianoRollEditor({
                   ref={canvasRef}
                   tabIndex={0}
                   aria-label="Note grid"
-                  className="outline-none"
-                  onMouseDown={handleCanvasMouseDown}
-                  onMouseMove={handleCanvasMouseMove}
-                  onMouseUp={handleCanvasMouseUp}
-                  onMouseLeave={handleCanvasMouseUp}
+                  className="touch-none outline-none"
+                  style={{cursor: tool === "pan" ? "grab" : undefined}}
+                  onPointerDown={handleCanvasPointerDown}
+                  onPointerMove={handleCanvasPointerMove}
+                  onPointerUp={finishGridGesture}
+                  onPointerCancel={finishGridGesture}
+                  onLostPointerCapture={finishGridGesture}
                 />
                 <canvas
                   ref={overlayCanvasRef}
@@ -2537,16 +2582,19 @@ export function PianoRollEditor({
               <div
                 className="border-t border-notator-border flex-shrink-0 relative"
                 style={{
-                  height: VELOCITY_HEIGHT,
+                  height: velocityHeight,
                   cursor: selectedIds.size > 0 ? "crosshair" : "default",
                 }}
               >
                 <canvas
                   ref={velocityCanvasRef}
-                  onMouseDown={handleVelMouseDown}
-                  onMouseMove={handleVelMouseMove}
-                  onMouseUp={handleVelMouseUp}
-                  onMouseLeave={handleVelMouseLeave}
+                  style={{touchAction: selectedIds.size && tool !== "pan" ? "none" : "auto"}}
+                  onPointerDown={handleVelocityPointerDown}
+                  onPointerMove={handleVelocityPointerMove}
+                  onPointerUp={finishVelocityGesture}
+                  onPointerCancel={finishVelocityGesture}
+                  onLostPointerCapture={finishVelocityGesture}
+                  onPointerLeave={finishVelocityGesture}
                 />
                 <canvas
                   ref={velOverlayRef}

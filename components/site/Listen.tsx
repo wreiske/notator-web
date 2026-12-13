@@ -295,7 +295,7 @@ export function Listen() {
         className="nt-in-player"
         href={"/player?demo=" + current.id}
         prefetch={false}
-        aria-label={"Open " + title + " in player"}
+        aria-label={"Open in player · " + title}
       >
         Open in player <ArrowUpRight size={17} aria-hidden />
       </Link>

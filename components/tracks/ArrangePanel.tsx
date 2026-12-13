@@ -518,7 +518,7 @@ const ArrangeWorkspace = memo(function ArrangeWorkspace({
           <div className="mb-1 flex items-center justify-between">
             <span className="font-bold uppercase tracking-wider text-notator-text-muted">
               {onOpenGroups ? (
-                <button type="button" onClick={onOpenGroups} aria-label={`Mute groups for chain ${chains[entry.chain]}`}
+                <button type="button" onClick={onOpenGroups} aria-label={`Groups · ${chains[entry.chain]} · Open mute groups`}
                   className="h-6 rounded text-notator-cyan hover:underline" title="Open mute groups">
                   Groups · {chains[entry.chain]}
                 </button>

@@ -93,7 +93,8 @@ function LocatorBox({
           <button
             type="button"
             onClick={onGoto}
-            className="text-[8px] font-bold text-notator-text-dim hover:text-notator-cyan"
+            aria-label={`Go to ${label}`}
+            className="locator-action font-bold text-notator-text-muted hover:text-notator-cyan"
             title={`Jump playback to ${label}`}
             id={`goto-${id}`}
           >
@@ -102,7 +103,8 @@ function LocatorBox({
           <button
             type="button"
             onClick={onSetCurrent}
-            className="text-[8px] font-bold text-notator-accent hover:text-notator-accent-hover"
+            aria-label={`Set ${label}`}
+            className="locator-action font-bold text-notator-accent hover:text-notator-accent-hover"
             title={`Set ${label} to current position`}
             id={`set-${id}`}
           >
@@ -328,7 +330,7 @@ export function TransportControlsPanel({
               ? "border-notator-red bg-notator-red text-notator-text-inverse"
               : recordArmed
                 ? "border-notator-red bg-notator-red/25 text-notator-red"
-                : "border-transparent text-notator-btn-record/80 hover:bg-notator-red/10 hover:text-notator-red"
+                : "border-transparent text-notator-red hover:bg-notator-red/10"
           }`}
           title="RECORD (*) — Arm selected track for Web MIDI or keyboard recording"
           id="btn-record"

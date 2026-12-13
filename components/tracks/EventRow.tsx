@@ -78,7 +78,7 @@ export const EventRow = memo(function EventRow({
       onPointerDown={(event) => actions.current?.chooseCell(e, event.target)}
       className={`scroll-mt-9 border-t border-notator-border/50 ${selected ? "bg-notator-accent/10" : focused ? "bg-notator-cyan/5" : "hover:bg-notator-surface-hover"}`}
     >
-      <td className="px-2">
+      <td className="event-check px-2">
         <input
           type="checkbox"
           aria-label={`Select event ${e.index}`}
@@ -88,7 +88,7 @@ export const EventRow = memo(function EventRow({
         />
       </td>
       {graphic && (
-        <td className="min-w-36 px-1">
+        <td className="event-beam min-w-36 px-1">
           <EventBeam
             event={e}
             selected={focused}
@@ -101,10 +101,11 @@ export const EventRow = memo(function EventRow({
           />
         </td>
       )}
-      <td className="whitespace-nowrap px-2 text-notator-text-dim">
+      <td className="event-position whitespace-nowrap px-2 text-notator-text-dim">
         {eventPosition(e.fileTick + globalOffset, scale, signatures)}
       </td>
       <td
+        data-heading="Tick"
         className={insertMode ? "bg-notator-amber/10 px-2" : "px-2"}
         title={
           insertMode
@@ -130,7 +131,7 @@ export const EventRow = memo(function EventRow({
         />
       </td>
       <td
-        className={`whitespace-nowrap px-2 font-semibold ${e.commandValue != null ? "text-notator-amber" : e.note ? "text-notator-accent" : "text-notator-text"}`}
+        className={`event-kind whitespace-nowrap px-2 font-semibold ${e.commandValue != null ? "text-notator-amber" : e.note ? "text-notator-accent" : "text-notator-text"}`}
       >
         {learn ? (
           midiEditable(e) ? (
@@ -188,7 +189,7 @@ export const EventRow = memo(function EventRow({
           onEdit={edit}
         />
       )}
-      <td className="whitespace-nowrap px-2 text-right">
+      <td className="event-actions-cell whitespace-nowrap px-2 text-right">
         {commentable(e) && (
           <button
             type="button"

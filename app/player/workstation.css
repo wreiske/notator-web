@@ -1,0 +1,340 @@
+/* The player keeps the GEM menu and four panes when they fit. The same
+   commands, selection and transport are available on a narrow screen. */
+.application-bar {
+  min-height: 38px;
+}
+.application-bar > :first-child {
+  min-width: 30px;
+  min-height: 30px;
+  display: grid;
+  place-items: center;
+}
+.application-bar :is(.menu-action, .command-trigger) {
+  min-height: 30px;
+  border-radius: 6px;
+}
+.application-bar .menu-action {
+  min-width: 30px;
+  font-size: 12px;
+}
+.command-trigger {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  min-width: 32px;
+  gap: 6px;
+  flex-shrink: 0;
+  color: var(--color-notator-text-muted);
+}
+.command-trigger:hover,
+.command-trigger[aria-expanded="true"] {
+  background: var(--color-notator-surface-hover);
+  color: var(--color-notator-text);
+}
+.command-trigger > :not(:last-child),
+.compact-song {
+  display: none;
+}
+#player-commands {
+  height: min(82dvh, 620px);
+  font-family: var(--font-sans);
+  cursor: default;
+}
+.command-search {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--color-notator-border);
+}
+.command-search label,
+.command-list button,
+.command-search button {
+  display: flex;
+  align-items: center;
+  font-size: 14px;
+  gap: 10px;
+  min-height: 42px;
+}
+.command-search button {
+  color: var(--color-notator-accent);
+  font-weight: 600;
+}
+.command-search label {
+  background: var(--color-notator-bg);
+  padding-inline: 12px;
+  border: 1px solid var(--color-notator-border-bright);
+  border-radius: 8px;
+  color: var(--color-notator-text-muted);
+}
+.command-search label:focus-within {
+  border-color: var(--color-notator-accent);
+}
+.command-search input {
+  border: none;
+  background: none;
+  font-size: 16px;
+  color: var(--color-notator-text);
+  outline: none;
+  width: 100%;
+  min-width: 0;
+}
+.command-list {
+  flex: 1;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 4px 10px 12px;
+}
+.command-list :is(h3, p) {
+  padding: 10px 8px;
+  font-size: 13px;
+  color: var(--color-notator-accent);
+  font-weight: 600;
+}
+.command-list button {
+  text-align: left;
+  width: 100%;
+  justify-content: space-between;
+  border-radius: 6px;
+  padding: 6px 8px;
+  min-height: 44px;
+}
+.command-list button:is(:focus-visible, :hover):enabled {
+  background: var(--color-notator-surface-active);
+}
+.command-list button:disabled {
+  color: var(--color-notator-text-dim);
+}
+.command-list :is(small, svg) {
+  font-family: var(--font-mono);
+  color: var(--color-notator-text-muted);
+  text-align: right;
+}
+.command-list button:disabled small { color: inherit; }
+
+.timing-strip {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  padding: 6px 10px 0;
+  column-gap: 6px;
+}
+.meter-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.song-seek {
+  min-width: 0;
+  grid-column: 1/-1;
+  padding-inline: 2px;
+}
+.song-scrub { min-width: 0; }
+#song-position-lcd > span:last-child { min-width: 13ch; text-align: right; }
+.time-readouts > :last-child { min-width: 14ch; }
+.time-readouts > :first-child > span:last-child { min-width: 11ch; }
+.meter-controls .tempo-field button { min-width: 24px; min-height: 24px; }
+.meter-controls .tempo-field { padding-block: 0; }
+.quick-editors { overflow-x: auto; scrollbar-width: none; }
+.quick-editors > * { flex-shrink: 0; }
+.track-actions { flex-shrink: 0; }
+.track-actions button:not([aria-haspopup]) {
+  min-height: 26px;
+  font-size: 10px;
+  border-radius: 5px;
+}
+.track-shortcuts {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.track-shortcuts button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: 1px solid var(--color-notator-border);
+  border-radius: 5px;
+  background: var(--color-notator-panel);
+  padding: 0 8px;
+  min-height: 26px;
+  font: 550 12px var(--font-sans);
+  color: var(--color-notator-text);
+}
+.track-shortcuts svg { color: var(--color-notator-accent); }
+.track-shortcuts button:disabled { opacity: .6; }
+.track-shortcuts button:hover:enabled {
+  border-color: var(--color-notator-accent);
+  background: var(--color-notator-surface);
+}
+.track-grid table button { touch-action: manipulation; }
+.track-grid [aria-current] button[aria-pressed="true"]:not([id]) { color: white; }
+.track-grid thead th { height: 26px; }
+.track-grid > .overflow-auto { scroll-padding-top: 28px; }
+.track-grid tbody tr { transition: background-color .08s; }
+.track-tools, .track-stats { flex-shrink: 0; }
+.track-tools > :last-child { margin-left: auto; }
+#docked-score-panel .notator-segments button,
+#docked-score-panel :is(select, #btn-expand-full-score) { min-height: 26px; }
+#docked-score-panel > div:first-child {
+  flex-wrap: nowrap;
+  gap: 8px;
+}
+#docked-score-panel > div:first-child > div:last-child { flex-shrink: 0; }
+#docked-score-panel > div:first-child .notator-segments { flex-shrink: 0; }
+
+@media (max-width: 899px), (max-width: 1023px) and (pointer: coarse) {
+  .application-menus,
+  .command-trigger > :last-child,
+  .meter-controls .song-label { display: none; }
+  .compact-song,
+  .command-trigger > :not(:last-child) { display: block; }
+  .compact-song {
+    margin-inline: 4px;
+    text-align: center;
+    font-size: 12px;
+  }
+  .command-trigger {
+    font: 600 13px var(--font-sans);
+    border: 1px solid var(--color-notator-border);
+    background: var(--color-notator-panel);
+    padding: 0 9px;
+  }
+  .application-bar > :is(.menu-action, .command-trigger, :first-child),
+  .application-bar button[title^="Theme"] {
+    min-height: 36px;
+  }
+  .application-bar > :first-child, .application-bar .menu-action, .application-bar button[title^="Theme"] {
+    min-width: 34px;
+  }
+  .meter-controls > button, .meter-controls .tempo-field { min-height: 34px; }
+  .transport-keys button, .quick-editors button { min-height: 36px; }
+  .song-scrub::-webkit-slider-thumb { width: 15px; height: 18px; border-radius: 4px; }
+  .song-scrub::-moz-range-thumb { width: 15px; height: 18px; border-radius: 4px; }
+  #player-commands .notator-dialog-close { width: 38px; height: 38px; }
+}
+@media (max-width: 1023px), (pointer: coarse) {
+  .track-actions { padding-inline: 7px; }
+  .track-actions > span:first-child { font-size: 12px; }
+  .track-actions button:not([aria-haspopup]),
+  .track-tools button,
+  .track-stats > *,
+  .transport-panel .locator-action {
+    min-height: 34px;
+  }
+  .track-grid tbody tr { height: 40px; }
+  .track-grid tbody tr button { min-height: 36px; }
+  .track-grid tbody :is(th,td):nth-last-child(-n+3):not([colspan]) { padding-inline: 1px; }
+  .track-grid thead th:nth-last-child(-n+3) { width: 37px; }
+  .track-grid thead th:nth-child(2) { width: 23px; }
+  .track-grid thead th:first-child { width: 32px; }
+  .track-grid tbody td:nth-child(3) { padding-inline: 5px; }
+  .track-grid tbody td:nth-child(3) button { font-size: 13px; }
+  .track-grid [id^="track-menu-btn-"] { font-size: 18px; }
+  .track-shortcuts button { padding-inline: 8px; }
+  #docked-score-panel .notator-segments button,
+  #docked-score-panel :is(select, #btn-expand-full-score) { min-height: 32px; }
+  .transport-panel :is(select, input[type="text"]) { font-size: 13px; }
+  .studio-panes > aside :is(select,input:not([type=checkbox],[type=range]),button) { min-height: 32px; }
+  .studio-panes > aside label,
+  .studio-panes > aside select { font-size: 12px; }
+}
+@media (max-width: 639px) {
+  .timing-strip {
+    grid-template-columns: auto minmax(0, 1fr);
+    padding: 5px 8px;
+    gap: 4px 8px;
+  }
+  .meter-controls {
+    display: grid;
+    grid-template-columns: 1.5fr 2.45fr 1.2fr 1fr;
+    grid-column: 1/-1;
+    gap: 4px;
+  }
+  .meter-controls .tempo-field { min-height: 36px; min-width: 0; }
+  .meter-controls .tempo-field button { min-height: 32px; flex: 1; }
+  #tempo-input { min-width: 0; }
+  .meter-controls button { padding-inline: 3px; min-height: 36px; }
+  .song-seek { grid-column: 2; }
+  #song-position-lcd { min-height: 28px; }
+  .time-readouts { margin: 0; }
+  .transport-keys button { min-height: 40px; font-size: 12px; }
+  .quick-editors #toolbar-score-btn { display: none; }
+  .quick-editors #btn-loop { min-height: 40px; padding-inline: 8px; }
+  .save-copy-bar { justify-content: space-between; }
+  .save-copy-bar > button { min-height: 32px; }
+  .track-grid .track-stats { display: none; }
+  .track-shortcuts { gap: 3px; }
+  #docked-score-panel > div:first-child {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  #docked-score-panel > div:first-child > div:last-child { display: contents; }
+  #docked-score-panel > div:first-child select { width: 100%; }
+  #docked-score-panel > div:first-child > div:first-child { grid-column: 1; }
+  #docked-score-panel #btn-expand-full-score { grid-column: 2; grid-row: 1; }
+}
+@media (max-width: 420px) {
+  .application-bar [aria-label="Keyboard shortcuts"] { display: none; }
+  #btn-time-sig > span:first-child { display: none; }
+  .meter-controls { grid-template-columns: 1.6fr 2.65fr 1fr 1.05fr; }
+  .track-actions > span:last-child { gap: 4px; }
+  .track-actions > span > button { padding-inline: 6px; }
+  .track-shortcuts button { padding-inline: 7px; }
+}
+@media (max-width: 359px) {
+  .compact-song { font-size: 11px; }
+  .application-bar { gap: 2px; padding-inline: 5px; }
+  .application-bar > :first-child { margin: 0; }
+  .command-trigger { padding-inline: 6px; }
+  .track-shortcuts > button:not(:last-child) > svg { display: none; }
+  .track-actions button:not([aria-haspopup]) { padding-inline: 4px; }
+  .meter-controls .tempo-field button { min-width: 22px; }
+  .transport-keys button { font-size: 11px; }
+}
+
+/* Below the split-view threshold, Score and Tracks take turns sharing the
+   same space. The tab strip and the return button stay available. */
+.studio-workspace { container: workspace / size; }
+@container workspace (height < 494px) {
+  .studio-panes { min-height: 246px; }
+  .studio-panes > aside:first-child { overflow-y: auto; }
+  .studio-panes > aside:first-child > * { flex-shrink: 0; }
+  .studio-panes > aside:first-child > div:has(table) { min-height: 180px; }
+  .studio-panes > aside:first-child > div:has(table) > .overflow-y-auto { min-height: 140px; }
+  .studio-panes .track-stats { display: none; }
+}
+.studio-workspace {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.studio-workspace[data-score-only="true"][data-panel="tracks"] .studio-panes {
+  flex: none;
+  min-height: 0;
+}
+.studio-workspace[data-score-only="true"] .track-content { display: none; }
+@media (min-width: 1024px) {
+  .studio-workspace[data-score-only="true"] .studio-panes { flex: none; min-height: 0; }
+  .studio-workspace[data-score-only="true"] .studio-panes > aside { display: none; }
+}
+@media (max-width: 1023px) {
+  .studio-panes > aside:first-child { overflow-y: auto; }
+  .studio-panes > aside:first-child > * { flex-shrink: 0; }
+  .studio-panes > aside:first-child > div:has(table) { min-height: 180px; }
+  .studio-panes > aside table[aria-label="Arrangement"] th:nth-child(n+3) { width: 7%; }
+  .studio-panes > aside table[aria-label="Arrangement"] th:last-child, .studio-panes > aside table th:last-child { width: 40px; }
+  .studio-panes > aside table tbody tr { height: 40px; }
+  .studio-panes > aside .size-6 { min-width: 34px; min-height: 34px; }
+  .studio-panes > aside input[type="checkbox"] { width: 18px; height: 18px; }
+
+}
+@media (max-height: 560px) {
+  .workstation { overflow-y: auto; }
+  .workstation > .transport-bar { position: static; }
+  .studio-workspace { min-height: 246px; }
+  .studio-panes .track-tools { margin-block: -3px; }
+  .track-actions { padding-block: 2px; }
+  .application-bar { padding-block: 1px; }
+  .timing-strip { padding-top: 3px; }
+  .transport-tools { padding-bottom: 3px; }
+  #player-commands { height: 96dvh; max-height: 96dvh; }
+  .command-search { padding-block: 4px; }
+  .command-search :is(label, button) { min-height: 36px; }
+}
