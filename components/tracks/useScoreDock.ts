@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback, useState } from "react";
-import { flushSync } from "react-dom";
 
 /**
  * Account for the actual space left by the transport, collaboration bar,
@@ -14,16 +13,13 @@ export function useScoreDock() {
   const [expanded, setExpanded] = useState(false);
   const measure = useCallback((workspace: HTMLElement | null) => {
     if (!workspace) return;
-    if (typeof ResizeObserver === "undefined") return setCompact(workspace.clientHeight < 494);
-    let previous: boolean | undefined;
-    const observer = new ResizeObserver(([entry]) => {
-      const next = entry.contentRect.height < 494;
-      if (next === previous) return;
-      previous = next;
-      // Commit a mode change before the browser paints the wrong layout.
-      // The workspace has size containment, so the score can't resize it.
-      flushSync(() => setCompact(next));
-    });
+    // Measure once on attachment. Waiting for the first resize delivery
+    // lets a full-height track list shift when the score appears. Later
+    // resizes use the browser's measurement, including fractional heights.
+    const update = (height: number) => setCompact(height < 494);
+    update(workspace.getBoundingClientRect().height);
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(([entry]) => update(entry.contentRect.height));
     observer.observe(workspace);
     return () => observer.disconnect();
   }, []);

@@ -1108,8 +1108,8 @@ export function TransportBar({
             type="button"
             onClick={onOpenNotepad}
             className="compact-notepad"
-            aria-label="Open Notepad"
-            title="Open song notes"
+            aria-label="Open song notes"
+            title="Open Notepad"
           >
             Notes
           </button>

@@ -264,7 +264,11 @@ test("the score remembers split and compact preferences separately as its availa
       ),
     );
   }
+  const measure = t.mock.method(window.HTMLElement.prototype, "getBoundingClientRect", () => ({
+    height: 620,
+  }));
   const render = await mount(t, h(Dock));
+  assert(button("split score"), "reserve the dock before the first resize delivery");
   const height = async (size) =>
     act(() => {
       resize([{ target: workspace, contentRect: { height: size } }]);
@@ -279,6 +283,7 @@ test("the score remembers split and compact preferences separately as its availa
   assert(button("single score"));
   await height(780);
   assert(button("split tracks"));
+  assert.equal(measure.mock.callCount(), 1, "reuse the size supplied by the observer on rotation");
   await render(null);
   assert(detached);
 });

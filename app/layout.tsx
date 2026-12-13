@@ -30,7 +30,9 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" suppressHydrationWarning>
+    // Tailwind defines --font-sans and --font-mono on :root. Define their
+    // Geist inputs there too, before the custom properties are inherited.
+    <html lang="en" className={`${geistSans.variable} ${geistMono.variable}`} suppressHydrationWarning>
       <head>
         {/* Resolve before the first paint, including on a cold static export. */}
         <script
@@ -46,9 +48,7 @@ export default function RootLayout({
           }}
         />
       </head>
-      <body
-        className={`${geistSans.variable} ${geistMono.variable} antialiased flex flex-col h-[100dvh] overflow-hidden`}
-      >
+      <body className="antialiased flex flex-col h-[100dvh] overflow-hidden">
         <TitleBar />
         <div className="notator-frame flex min-h-0 flex-1 flex-col overflow-y-auto">
           <Providers>{children}</Providers>

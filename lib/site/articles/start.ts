@@ -84,7 +84,7 @@ export const firstSteps: Guide[] = [
         title: "Work out which sounds belong",
         body: "The file carries pitches, note lengths, dynamics and controls. It can contain program numbers, written names and device-specific setup data. The synthesizer or sampler that produced the audio usually lived outside the Atari.",
         steps: [
-          "Look at the first pattern and read **Options → Notepad** for studio notes.",
+          "Look at the first pattern and read **Options → Notepad** for studio notes. On phones, tap **Notes** beside the song name when a song includes a note.",
           "Open **MIDI Map → Device setup**. Check whether the file names gear, selects a program or actually includes patch data.",
           "Try a local bank if you kept one. Otherwise use [Auto Map](/guides/auto-map) for a General MIDI interpretation.",
         ],
