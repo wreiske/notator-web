@@ -9,6 +9,7 @@ const { openSonDocument } = require("./midi-corpus.cjs");
 const { block } = require("./buffer321.cjs");
 const { plan } = require("./gesture321.cjs");
 const { generate, f } = require("./remote321.cjs");
+const { refresh } = require("./record-timing321.cjs");
 
 const on = (at, k, c) => [at, 0x90 | c, k, 87];
 const off = (at, k, c) => [at, 0x80 | c, k, 59];
@@ -141,9 +142,71 @@ for (const scale of [1, 2])
         };
       }
 
+// The foreground display can catch or miss a rewind. Vary the right
+// locator to get both behaviors without telling Rust when to quantize.
+const timingCases = {};
+for (const scale of [1, 2]) {
+  const add = (length, name, events, q, groove, mode) => {
+    const key = [length, name, scale, q, groove, mode].join("_");
+    const channel = name === "three" || name === "gap" ? "original" : "fixed";
+    timingCases[key] = {
+      length,
+      name,
+      events,
+      scale,
+      channel,
+      q,
+      groove,
+      mode,
+      replace: true,
+    };
+  };
+  // The short note is close enough to the new input that retiming can
+  // move it to the other side of the cut. Leave the middle lap silent.
+  const near = (length, earlier, cut) => [
+    ...note(183, 60, 6, 58),
+    ...note(earlier ? 378 : 396, 61, 7, 12),
+    ...note(635, 63, 5, 45),
+    ...note(2 * length + cut, 70, 4, 50),
+  ];
+  for (const timing of [
+    [4, 0, 1],
+    [10, -3, 1],
+    [10, 1, 1],
+    [11, 0, 1],
+    [2, 0, 2],
+  ]) {
+    for (const name of ["tail", "three", "program"])
+      add(768, name, patterns[name], ...timing);
+    add(768, "moved", [...first, ...note(768 + 358, 65, 10)], ...timing);
+    add(960, "earlier", near(960, true, 344), ...timing);
+    add(960, "later", near(960, false, 411), ...timing);
+    add(960, "gap", [...first, ...note(1920 + 330, 64, 8)], ...timing);
+    add(
+      960,
+      "multi",
+      [
+        ...first,
+        ...note(960 + 323, 67, 13, 48),
+        ...note(960 + 550, 68, 2, 43),
+        ...note(1920 + 441, 70, 9),
+      ],
+      ...timing,
+    );
+  }
+  for (const length of [960, 1152])
+    for (const mode of [0, 1, 3, 5]) {
+      add(length, "earlier", near(length, true, 355), 2, 0, mode);
+      add(length, "later", near(length, false, 411), 2, 0, mode);
+    }
+}
+
 async function source({
   scale,
   channel,
+  length = 768,
+  q,
+  groove,
   replace,
   events,
   keyboard,
@@ -157,7 +220,7 @@ async function source({
     doc.setTransport({
       ...doc.songData().transport,
       cycle: true,
-      rightLocator: 768,
+      rightLocator: length,
     });
     if (punch)
       doc.setTrackNotes(1, 0, [
@@ -165,7 +228,33 @@ async function source({
         { start: 470, end: 520, key: 71, velocity: 80 },
         { start: 920, end: 976, key: 72, velocity: 70 },
       ]);
+    if (groove === 1) {
+      doc.setTrackNotes(
+        2,
+        0,
+        [0, 74, 128, 203, 259, 341, 389, 473, 544, 608, 703, 748].map(
+          (start, i) => ({
+            start,
+            end: start + 19,
+            key: 67,
+            velocity: i % 2 ? 110 : 66,
+          }),
+        ),
+      );
+      doc.setUserGroove(0, {
+        pattern: 2,
+        track: 0,
+        dynamic: 10,
+        range: 88,
+        strength: 85,
+      });
+    }
     const song = Buffer.from(doc.toBytes());
+    if (q !== undefined) {
+      const offset = song.readUInt32BE(1024 + 4 * 32);
+      song[offset + 4] = q;
+      song[offset + 8] = groove & 255;
+    }
     // Re-open Flags after the click to capture the actual check mark,
     // then dismiss on track 1 before opening the input stream.
     const toggle =
@@ -182,7 +271,8 @@ async function source({
       ]);
     // Active Sensing filler supplies gaps between MIDI events. The
     // actual captured sample times, including wraps, drive comparison.
-    const stop = Math.floor(events.at(-1)[0] / 768) * 768 + 708;
+    const stop =
+      Math.max(1, Math.floor(events.at(-1)[0] / length)) * length + 708;
     const remote = (t, key, len = 38) => [
       [t, 0x90, key, 95],
       [t + len, 0x80, key, 33],
@@ -195,8 +285,8 @@ async function source({
     ];
     if (!keyboard)
       messages.push(
-        [Math.max(stop, 768 + 708), 0x90, 38, 95],
-        [Math.max(stop, 768 + 708) + (punch ? 120 : 40), 0x80, 38, 33],
+        [stop, 0x90, 38, 95],
+        [stop + (punch ? 120 : 40), 0x80, 38, 33],
       );
     const parts = [f(1000)];
     let index = 0;
@@ -234,13 +324,35 @@ async function record(dir, spec) {
       dir + ".json",
       "--save-result",
       "--record-ticks",
+      ...(spec.mode !== undefined
+        ? ["--quantize-mode", String(spec.mode)]
+        : []),
       "--seconds",
-      "9",
+      spec.length > 768 ? "12" : "9",
     ],
     {
       timeout: 45000,
       env: spec.punch ? { ...process.env, ORACLE_PUNCH: "1" } : process.env,
     },
+  );
+}
+
+function pendingAttacks(pass, from = 0) {
+  return (
+    pass?.events.flatMap((e, j) =>
+      e.type === "note_on" && e.velocity > 0 && e.tick >= from
+        ? [
+            {
+              tick: e.tick,
+              bytes: [
+                0x90 | (pass.eventChannels?.[j] ?? pass.channel),
+                e.note,
+                e.velocity,
+              ],
+            },
+          ]
+        : [],
+    ) ?? []
   );
 }
 
@@ -271,7 +383,10 @@ async function replay(dir, spec) {
     let scheduled = spec.punch
       ? [{ tick: 32, bytes: [spec.channel === "fixed" ? 0x96 : 0x90, 70, 90] }]
       : [];
-    doc.recordStart(spec.punch ? "punch" : "fresh", 1, 0);
+    const length = spec.length ?? 768;
+    let pass,
+      edits = 0;
+    doc.recordStart(spec.punch ? "punch" : "fresh", 1, 0, false, 0, spec.mode);
     doc.recordCycleReplace(spec.replace);
     const openings = actions.filter(([kind]) => kind === "open");
     const closings = actions.filter(([kind]) => kind === "shut");
@@ -281,13 +396,31 @@ async function replay(dir, spec) {
       // gate. The final N:145ce then closes the recording itself.
       assert(closings.length <= 1);
     }
-    for (const [kind, tick] of actions) {
+    for (const [step, [kind, tick]] of actions.entries()) {
       if (kind === "release") continue;
       if (kind === "open") doc.recordPunchIn(tick / spec.scale);
       // Compare the actual MIDI OUT stream as well as the saved block.
       // The fixtures avoid attacks coincident with the cut.
       while (scheduled.length && scheduled[0].tick * spec.scale < tick)
         attacks.push(scheduled.shift().bytes);
+      if (kind === "display" || kind === "ready") {
+        const update = doc.recordObservePosition(tick / spec.scale);
+        if (update) {
+          edits++;
+          const [phase, sorted] = actions[step + 1] ?? [];
+          assert.equal(phase, "sorted", "missing sort clock");
+          if (scheduled.length) {
+            refresh(
+              pass,
+              doc.recordPreview(0, length),
+              update,
+              tick / spec.scale,
+              sorted / spec.scale,
+            );
+            scheduled = pendingAttacks(pass, tick / spec.scale);
+          }
+        }
+      }
       if (spec.keyboard && kind === "close" && tick !== 752 * spec.scale - 1) {
         doc.recordPunchOut(tick / spec.scale);
         break;
@@ -295,22 +428,8 @@ async function replay(dir, spec) {
       if (kind === "close" && i <= stop) {
         doc.recordCycleWrap();
         wraps++;
-        const pass = doc.recordPreview(0, 768);
-        scheduled =
-          pass?.events.flatMap((event, j) =>
-            event.type === "note_on" && event.velocity > 0
-              ? [
-                  {
-                    tick: event.tick,
-                    bytes: [
-                      0x90 | (pass.eventChannels?.[j] ?? pass.channel),
-                      event.note,
-                      event.velocity,
-                    ],
-                  },
-                ]
-              : [],
-          ) ?? [];
+        pass = doc.recordPreview(0, length);
+        scheduled = pendingAttacks(pass);
       }
       if (kind !== "midi") continue;
       if (!spec.punch && i === 0) doc.recordPunchIn(tick / spec.scale);
@@ -343,7 +462,10 @@ async function replay(dir, spec) {
       i++;
     }
     assert.equal(i, stop);
-    assert.equal(wraps, Math.max(1, Math.floor(spec.events.at(-1)[0] / 768)));
+    assert.equal(
+      wraps,
+      Math.max(1, Math.floor(spec.events.at(-1)[0] / length)),
+    );
     const layers = doc.recordLayerState();
     assert.equal(layers >= 0, !spec.replace && spec.channel === "fixed");
     doc.recordCommit();
@@ -353,7 +475,7 @@ async function replay(dir, spec) {
     const wireAttacks = wire(join(dir, "midi.txt"))
       .messages.map((m) => m.bytes)
       .filter(attack);
-    return { actual, ref, actions, attacks, wireAttacks };
+    return { actual, ref, actions, attacks, wireAttacks, edits };
   } finally {
     doc.close();
   }
@@ -381,7 +503,11 @@ function heldReleases(track) {
   return { other: Buffer.concat(other), offs, attacks };
 }
 
-function compare(spec, { actual, ref, actions, attacks, wireAttacks }, counts) {
+function compare(
+  spec,
+  { actual, ref, actions, attacks, wireAttacks, edits },
+  counts,
+) {
   const collision =
     spec.replace &&
     spec.name === "heldPair" &&
@@ -407,6 +533,31 @@ function compare(spec, { actual, ref, actions, attacks, wireAttacks }, counts) {
   }
   counts.tracks++;
   if (actual.equals(ref)) counts.exact++;
+  if (spec.mode !== undefined) {
+    assert.equal(edits, actions.filter(([kind]) => kind === "sorted").length);
+    counts.events = (counts.events ?? 0) + (ref.length - 44) / 6;
+    counts.edits = (counts.edits ?? 0) + edits;
+    counts.live = (counts.live ?? 0) + Number(edits > 0);
+    if (actual.equals(ref)) return;
+    // Quantizing the attack and release independently can stretch
+    // the short note across the cut. Require the measured stray release
+    // and repair, and every other MIDI record in its original order.
+    assert.equal(spec.name, "earlier");
+    assert.equal(spec.q, 2);
+    assert([3, 5].includes(spec.mode));
+    assert.equal(actions.filter(([kind]) => kind === "release").length, 1);
+    const web = heldReleases(actual),
+      st = heldReleases(ref);
+    assert.deepEqual(web.other, st.other);
+    assert.deepEqual(st.offs, [
+      [61, 5, 288 * spec.scale],
+      [61, 7, 384 * spec.scale],
+    ]);
+    assert.deepEqual(web.offs, [[61, 7, spec.scale === 1 ? 384 : 576]]);
+    counts.held++;
+    counts.extraReleases++;
+    return;
+  }
   if (!spec.replace || !["held", "same", "heldPair"].includes(spec.name)) {
     assert.deepEqual(actual, ref);
     return;
@@ -462,8 +613,13 @@ function compare(spec, { actual, ref, actions, attacks, wireAttacks }, counts) {
 
 async function main() {
   const [root, action, ...names] = process.argv.slice(2);
-  const all = names[0] === "punch" ? punchCases : cases;
-  if (all === punchCases) names.shift();
+  const all =
+    names[0] === "punch"
+      ? punchCases
+      : names[0] === "timing"
+        ? timingCases
+        : cases;
+  if (all !== cases) names.shift();
   const keys = names.length ? names : Object.keys(all);
   if (action === "list") {
     console.log(keys.join("\n"));
@@ -496,4 +652,4 @@ async function main() {
   if (action === "compare") console.log(counts);
 }
 if (require.main === module) void main();
-module.exports = { source, cases, punchCases, replay };
+module.exports = { source, cases, punchCases, timingCases, replay };

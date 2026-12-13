@@ -161,12 +161,16 @@ export const editingGuides: Guide[] = [
       {
         title: "Build a part in layers",
         body: "Set left and right locators around a short phrase. Enable **Cycle** and use **Add a layer**. Try kick on the first pass, snare on the next. Use the recording Undo control to step back a layer while recording. Stop to commit the take.",
-        note: "With track timing enabled, the new material is retimed at each wrap and on Stop before merging. Choose Musical Quantize II when you want controller moves to keep their played times.",
+        note: "Track timing can change the new material when the position display rolls back. Stop applies timing before merging. Choose Musical Quantize II when you want controller moves to keep their played times.",
       },
       {
         title: "Keep the opening and replay the ending",
         body: "With **Cycle** on, choose **Replace from input** before recording. Play a phrase and let it loop. Wait through the part you like, then play the new ending. The first note you play or release cuts the old take from that point. Stay silent for a full pass to hear it again. Stop to keep the take.",
         note: "Moving a controller, bending pitch or sending polyphonic key pressure can also start the cut. Program changes and channel pressure alone won’t cut the phrase. Play them after your first note to keep them with the new ending. Replacement keeps the recorded channels, so there’s no layer picker.",
+      },
+      {
+        title: "Keep a pickup near the cut",
+        body: "Let the loop play once before you try the new ending. A [Quantize or Groove setting](/guides/quantize-groove) can move the last note of the opening past the cut. Listen for its release, then start playing. To keep the exact timing of the pickup, record with timing correction off and apply it after Stop.",
       },
       {
         title: "Replace a section with Punch",

@@ -436,6 +436,39 @@ test("Cycle Replace keeps an empty pass, preserves the prefix, and clips its hel
   );
 });
 
+test("Cycle Replace cuts at the current note position after an observed timing edit", async (t) => {
+  for (const hi of [false, true]) {
+    for (const [at, cut, grid] of [[332, 313, 288], [350, 369, 384]]) {
+      for (const retime of [false, true]) {
+        const { d, backend: b, host } = await setup(t);
+        d.setArrangeMode(false);
+        d.setHiRes1536(hi);
+        d.setTrackNotes(1, 0, [{ start: 0, end: 48, key: 57, velocity: 75 }]);
+        d.quantizeTrack(1, 0, 2, 0); // Eighth notes, Musical Quantize I.
+        host.quantizeMode = () => 0;
+        b.start("fresh", 1, { ...window, cycle: true, replace: true, release: 960 });
+        b.punchIn(0);
+        b.ingestMidi(at, [0x97, 61, 87]);
+        b.ingestMidi(at + 12, [0x87, 61, 59]);
+        b.observePosition(740);
+        b.cycleWrap();
+        assert.equal(!!b.observePosition(retime ? 617 : 770), retime);
+        b.cycleWrap();
+        const current = retime ? grid : at;
+        assert.equal(b.preview(0, 960).events[0].tick, current);
+        b.ingestMidi(cut, [0x94, 70, 87]);
+        b.ingestMidi(cut + 50, [0x84, 70, 59]);
+        b.punchOut(675);
+        b.commit(1);
+        const notes = d.pianoRoll(1, 0).notes;
+        assert.equal(notes.some((n) => n.key === 57), false);
+        assert.equal(notes.some((n) => n.key === 61), current < cut);
+        assert.equal(notes.filter((n) => n.key === 70).length, 1);
+      }
+    }
+  }
+});
+
 test("Cycle Replace keeps one-byte channel data on Stop or wrap until a new note or controller cuts the pass", async (t) => {
   const { d, backend: b } = await setup(t);
   d.setArrangeMode(false);

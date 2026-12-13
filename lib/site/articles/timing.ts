@@ -43,6 +43,11 @@ export const timingGuides: Guide[] = [
         ],
       },
       {
+        title: "Check timing when recording in a loop",
+        body: "With [Cycle and Replace from input](/guides/record-midi), the first new note can erase a pickup you meant to keep. Suppose you played the pickup just before the cut. If the grid moves it later, the cut may catch it. If the grid moves it earlier, you might hear it before you play.",
+        note: "For a precise cut, record with Quantize and Groove off. Stop the take, check the notes in the piano roll and then preview the correction.",
+      },
+      {
         title: "Expand only after listening",
         body: "Apply to a pattern or the same port and channel across a song when several parts need the same treatment. Read the group summary first. Muted tracks can be included. The preview shows the selected track. Undo restores the group together.",
         note: "Keep a copy before a large timing change. Stored offsets have a limited range. The in-session Undo gives you the cleanest way back.",

@@ -201,10 +201,11 @@ async function main() {
   assert.ok(total);
   console.log({ action, total, count, heard, worst });
 }
-main().catch((e) => {
+if (require.main === module) main().catch((e) => {
   console.error(e);
   process.exitCode = 1;
 });
+module.exports = { refresh };
 
 // Run the same pending-event logic as the browser, sampling the ST
 // clock before and after CPU work. The emulator supplies no sort flags,

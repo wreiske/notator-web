@@ -332,6 +332,16 @@ export const checklist: Area[] = [
         "recording-with-quantize-and-groove",
       ),
       compared(
+        "Cycle Replace with timing correction",
+        "Two runs of 112 takes each matched all 862 outgoing note attacks per run. A live timing edit can move a note across the cut in either direction.",
+        "cycle-replace-with-timing-correction",
+      ),
+      partial(
+        "Quantized releases at the cut",
+        "In each run, 108 of 112 saved tracks matched exactly. The other four had an extra Atari release on a different channel. The player closes the note once on its own channel.",
+        "cycle-replace-with-timing-correction",
+      ),
+      compared(
         "Synthetic and demo edits",
         "A separate suite exercises the timing routines with 1,912 synthetic edits and 606 edits to demo songs.",
         "known-timing-inputs",
