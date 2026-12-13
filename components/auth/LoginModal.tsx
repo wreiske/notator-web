@@ -261,7 +261,11 @@ function LoginModalForm({
               className={actionClass}
               disabled={!!pending}
               onClick={() => {
-                if (!input.current?.reportValidity()) return;
+                if (!address || !input.current?.validity.valid) {
+                  setError("Enter the email address that received the code.");
+                  input.current?.focus();
+                  return;
+                }
                 setError(null);
                 setStep("otp");
               }}

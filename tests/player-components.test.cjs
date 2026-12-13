@@ -251,6 +251,66 @@ test("tap selects by array index, double-click opens once, and edit shortcuts fo
   ]);
 });
 
+test("rotation keeps a later track below the sticky header without scrolling the player", async (t) => {
+  const observers = new Map();
+  globalThis.ResizeObserver = class {
+    constructor(callback) {
+      this.callback = callback;
+    }
+    observe(node) {
+      observers.set(node, this.callback);
+    }
+    disconnect() {
+      for (const [node, callback] of observers) {
+        if (callback === this.callback) observers.delete(node);
+      }
+    }
+  };
+  t.after(() => {
+    delete globalThis.ResizeObserver;
+  });
+  const tracks = [0, 10].map((trackIndex) => ({
+    name: "Part",
+    trackIndex,
+    channel: 0,
+    params: { channel: 1 },
+    events: [],
+    symbols: [],
+  }));
+  const props = {
+    tracks,
+    mutedTracks: new Set(),
+    soloedTracks: new Set(),
+    activeTrackIndices: new Set(),
+  };
+  const render = await mount(t, h(TrackList, { ...props, selectedTrackIndex: 1 }));
+  const list = $("table").parentElement;
+  const selected = $('tr[aria-current="true"]');
+  const container = list.parentElement;
+  container.scrollTop = 40;
+  list.getBoundingClientRect = () => ({ top: 100 });
+  Object.defineProperties(list, { clientHeight: { value: 126 }, scrollHeight: { value: 666 } });
+  Object.defineProperty($("thead"), "offsetHeight", { value: 26 });
+  selected.getBoundingClientRect = () => ({
+    top: 526 - list.scrollTop,
+    bottom: 566 - list.scrollTop,
+  });
+  observers.get(list)();
+  assert.equal(list.scrollTop, 340);
+  list.scrollTop = 411;
+  observers.get(list)();
+  assert.equal(list.scrollTop, 400);
+  // The user may still browse other rows between layout changes.
+  list.scrollTop = 6;
+  await render(h(TrackList, { ...props, selectedTrackIndex: 1, activeTrackIndices: new Set([0]) }));
+  assert.equal(list.scrollTop, 6);
+  await click(button("Used only"));
+  assert.equal(list.scrollTop, 340);
+  assert.equal(container.scrollTop, 40);
+  await render(null);
+  assert.equal(observers.size, 0);
+});
+
 test("hidden mobile panels wait for first use, pause subscriptions, and preserve edits", async (t) => {
   const { WorkstationPanel } = require("../components/tracks/WorkstationPanel.tsx");
   const { useEffect } = require("react");

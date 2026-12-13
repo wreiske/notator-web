@@ -369,11 +369,8 @@ export function DriveBrowser({
             autoComplete="off"
             spellCheck={false}
             ref={searchRef}
-            placeholder={
-              catalog.length
-                ? "Search files, tracks, hardware…"
-                : "Search files…"
-            }
+            placeholder={catalog.length ? "Files, tracks or gear…" : "Search files…"}
+            title={catalog.length ? "Search files, tracks or hardware" : "Search files"}
             value={query}
             onChange={(e) => {
               setQuery(e.target.value);

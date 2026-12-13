@@ -104,7 +104,12 @@ test("the public sign-in button opens the original email form outside editorial 
   assert($("#login-modal").open);
   assert.equal($(".nt-site #login-modal"), null);
   assert.equal(document.activeElement, $("#login-email-input"));
+  await click(button("I already have a code"));
+  assert.equal(document.activeElement, $("#login-email-input"));
+  assert.match($("#login-feedback").textContent, /email address that received the code/);
+  assert.equal($("#login-email-input").getAttribute("aria-invalid"), "true");
   await setValue($("#login-email-input"), "test@example.invalid");
+  assert.equal($("#login-feedback").textContent, "");
   await click(button("I already have a code"));
   assert.equal(document.activeElement, $("#login-otp-input"));
   await click($("#login-close-btn"));

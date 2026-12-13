@@ -1,6 +1,7 @@
 "use client";
 
-import { memo, useState, useEffect, useRef, useMemo } from "react";
+import { memo, useState, useMemo } from "react";
+import { useRowCatch } from "./useRowCatch";
 import type {
   ArrangeEntryEdit,
   ArrangementEntry,
@@ -143,21 +144,9 @@ const ArrangeWorkspace = memo(function ArrangeWorkspace({
   const [patNameDraft, setPatNameDraft] = useState("");
   const [showAllPatterns, setShowAllPatterns] = useState(false);
 
-  const activeRowRef = useRef<HTMLTableRowElement>(null);
-  const listRef = useRef<HTMLDivElement>(null);
-
-  // CATCH: auto-scroll active Arrange row into view
-  useEffect(() => {
-    const list = listRef.current;
-    const row = activeRowRef.current;
-    if (!catchEnabled || viewTab !== "arrange" || !list || !row) return;
-    // scrollIntoView can move the entire workstation on touch devices.
-    const bounds = list.getBoundingClientRect();
-    const visibleTop = bounds.top + (list.querySelector("thead")?.offsetHeight ?? 0);
-    const target = row.getBoundingClientRect();
-    if (target.top < visibleTop) list.scrollTop += target.top - visibleTop;
-    else if (target.bottom > bounds.bottom) list.scrollTop += target.bottom - bounds.bottom;
-  }, [currentArrangementIndex, catchEnabled, viewTab]);
+  const { listRef, activeRowRef } = useRowCatch(
+    catchEnabled && viewTab === "arrange" ? currentArrangementIndex : -1,
+  );
 
   // A playback row can also contain patterns continuing from earlier bars.
   const [localChain, setLocalChain] = useState<number>();

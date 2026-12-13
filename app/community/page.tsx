@@ -141,7 +141,8 @@ function Library() {
                 })
               }
               maxLength={256}
-              placeholder="Title, artist, year or hardware"
+              placeholder="Title, artist or gear"
+              title="Search by title, artist, year, tag or hardware"
               className="min-w-0 flex-1 rounded-md border border-notator-border-bright bg-notator-panel px-3 py-2 text-base text-notator-text placeholder:text-notator-text-dim sm:text-sm"
               id="community-search"
             />

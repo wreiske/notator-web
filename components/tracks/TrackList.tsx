@@ -4,6 +4,7 @@ import { createContext, useContext, useState, useRef, useEffect, useMemo, memo }
 import type { Track } from "@/lib/son-parser/types";
 import { midiNoteName, portLetter } from "@/lib/notator/format";
 import { ContextMenu } from "./ContextMenu";
+import { useRowCatch } from "./useRowCatch";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import { Pencil, Piano, ListMusic } from "lucide-react";
 
@@ -233,6 +234,9 @@ const TrackGrid = memo(function TrackGrid({
       );
   }, [showAllSlots, bankOffset, slotToArrayIndex, tracks, tracks32Enabled]);
   const firstEmpty = rows.find((row) => !row.track)?.slotIndex;
+  const { listRef, activeRowRef } = useRowCatch(
+    rows.findIndex((row) => row.arrayIndex === selectedTrackIndex),
+  );
 
   const handleDropOnSlot = (
     e: React.DragEvent,
@@ -312,7 +316,7 @@ const TrackGrid = memo(function TrackGrid({
       </div>
 
       {/* Classic 16-Slot Track Grid */}
-      <div className="min-h-0 flex-1 overflow-auto overscroll-contain rounded border border-notator-border-bright bg-notator-surface/40">
+      <div ref={listRef} className="min-h-0 flex-1 overflow-auto overscroll-contain rounded border border-notator-border-bright bg-notator-surface/40">
         <table aria-label="Pattern tracks" className="w-full min-w-[280px] table-fixed border-collapse font-mono">
           <thead className="sticky top-0 z-10">
             <tr className="border-b border-notator-border-bright bg-notator-surface-active text-[10px] font-bold uppercase tracking-wider text-notator-text">
@@ -420,6 +424,7 @@ const TrackGrid = memo(function TrackGrid({
               return (
                 <tr
                   key={`slot-${slotIndex}`}
+                  ref={isSelected ? activeRowRef : undefined}
                   draggable={!isRenaming && !readOnly && !!onDropTrackSlot}
                   aria-current={isSelected ? "true" : undefined}
                   onDragStart={(e) => {

@@ -368,7 +368,8 @@ export function OpenSongDialog({
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 aria-label="Search library"
-                placeholder="Search songs, tracks, instruments or disks"
+                placeholder="Song, track or disk…"
+                title="Search songs, tracks, instruments or disks"
                 className="h-10 w-full rounded-lg border border-notator-border-bright bg-notator-bg pr-3 pl-9 text-base placeholder:text-notator-text-dim sm:text-sm"
               />
             </label>

@@ -168,7 +168,10 @@
 .track-grid table button { touch-action: manipulation; }
 .track-grid [aria-current] button[aria-pressed="true"]:not([id]) { color: white; }
 .track-grid thead th { height: 26px; }
-.track-grid > .overflow-auto { scroll-padding-top: 28px; }
+.track-grid > .overflow-auto, .arrange-list {
+  scroll-padding-top: 28px;
+  overflow-anchor: none;
+}
 .track-grid tbody tr { transition: background-color .08s; }
 .track-tools, .track-stats { flex-shrink: 0; }
 .track-tools > :last-child { margin-left: auto; }
@@ -344,7 +347,6 @@
 
 /* In landscape save a row for music. The tabs become a vertical strip,
    and transport and timing share the width above the score. */
-.arrange-list { overflow-anchor: none; }
 .workspace-frame { display: contents; }
 .workstation[data-layout="rail"] .workspace-frame {
   display: flex;

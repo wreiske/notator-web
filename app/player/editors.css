@@ -348,13 +348,24 @@
    the same undo history. The keyboard itself is deliberately pannable. */
 .event-return { display: none; }
 .matrix-toolbar { flex-wrap: wrap; }
-.matrix-readout:empty { display: none; }
+/* Keep the grid under the pointer when a drag adds velocity and length
+   or moves between a short key name and a longer drum label. */
+.matrix-readout {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 1.5em;
+  text-align: right;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@media (max-width: 1100px) {
+  .matrix-readout { flex-basis: 100%; text-align: left; }
+}
 @media (max-width: 950px), (max-height: 520px) {
   .matrix-toolbar { padding-inline: 6px; justify-content: space-between; }
   .matrix-toolbar button { min-height: 34px; min-width: 32px; }
   .matrix-modes, .matrix-navigation { flex: 1 0 auto; justify-content: space-between; }
   .matrix-modes button { flex: 1; font-size: 11px; }
-  .matrix-readout { text-align: right; }
 }
 @media (max-width: 640px), (max-height: 520px) {
   .event-body:has(.event-matrix) :is(.event-scroll,.matrix-label,button:has(.graphic-label),.event-pages,.event-summary) {
@@ -371,7 +382,6 @@
   .matrix-modes button:last-child { flex-grow: 1.32; }
   .matrix-modes svg { display: none; }
   .matrix-readout { margin: 0; }
-  .matrix-readout:empty { display: block; min-height: 1.5em; }
 }
 @media (max-width: 365px) {
   .matrix-navigation { gap: 1px; }
@@ -382,11 +392,16 @@
   .matrix-sheet { min-height: 132px; }
   .matrix-toolbar { gap: 4px; }
   .matrix-toolbar button { padding-inline: 2px; min-width: 29px; }
-  .matrix-navigation { gap: 1px; flex-basis: 298px; }
+  .matrix-navigation { gap: 1px; flex-basis: 280px; }
   .matrix-navigation span { min-width: 0; }
   .matrix-modes { gap: 2px; flex-basis: 211px; }
   .matrix-modes button { flex: 1 0 auto; }
   .matrix-modes button svg { display: none; }
+}
+@media (min-width: 530px) and (max-width: 579px) and (max-height: 520px) {
+  .matrix-toolbar { padding-inline: 3px; }
+  .matrix-toolbar button { letter-spacing: normal; padding-inline: 1px; min-width: 28px; }
+  #event-list-dialog .notator-dialog-footer button { letter-spacing: normal; padding-inline: 4px; }
 }
 @media (min-width: 530px) and (max-height: 369px) {
   /* Keep the keyboard reachable above the action bar. Drag hints can
