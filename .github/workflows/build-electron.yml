@@ -46,10 +46,10 @@ jobs:
           # Prevent electron-builder from attempting to publish
           CSC_IDENTITY_AUTO_DISCOVERY: false
 
-      - name: Check the public site and exported guides
+      - name: Check the public site, exported guides and player interactions
         if: matrix.platform == 'linux'
         run: |
-          node --test tests/site*.test.cjs
+          node --test tests/site*.test.cjs tests/player-components.test.cjs tests/synth.test.cjs tests/piano-roll.test.cjs
           npm run site:check
 
       - name: Upload macOS artifacts

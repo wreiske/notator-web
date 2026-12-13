@@ -27,8 +27,16 @@ const only = (a, b) => assert.deepEqual([...a].sort(), [...b].sort());
 function expect(value, message) {
   if (!value) issues.push(message);
 }
-function size(file) {
-  return Math.round(gzipSync(readFileSync(file)).length / 1024);
+// Count each referenced script once, including module preloads. Dynamic
+// editor chunks should never be in the initial player or community payload.
+const compressed = new Map();
+function sizeKiB(files) {
+  let bytes = 0;
+  for (const path of new Set(files)) {
+    if (!compressed.has(path)) compressed.set(path, gzipSync(readFileSync("out" + path)).length);
+    bytes += compressed.get(path);
+  }
+  return Math.ceil(bytes / 1024);
 }
 
 async function page(route) {
@@ -89,6 +97,19 @@ async function page(route) {
       else check(a.protocol === "https:", "non-HTTPS link");
     }
     const data = all('script[type="application/ld+json"]').map((s) => JSON.parse(s.textContent));
+    const js = all('script[src],link[rel="preload"][as="script"],link[rel="modulepreload"]')
+      .map((node) => new URL(node.src || node.href).pathname);
+    if (["/", "/player", "/community"].includes(route)) {
+      const css = all('link[rel="stylesheet"]').map((s) => new URL(s.href).pathname);
+      const scripts = sizeKiB(js);
+      const styles = sizeKiB(css);
+      const budget = route === "/player" ? 440 : 215;
+      console.log(route, "initial gzip estimate (KiB)", {
+        html: sizeKiB(["/" + filename]), scripts, styles,
+      });
+      check(scripts > 0 && scripts <= budget, `initial JS ${scripts} KiB exceeds ${budget} KiB or is missing`);
+      check(styles > 0 && styles <= 40, `initial CSS ${styles} KiB exceeds 40 KiB or is missing`);
+    }
     if (marketing) {
       one(".notator-frame>.nt-site");
       check(
@@ -108,8 +129,6 @@ async function page(route) {
           f.textContent.trim() || f.getAttribute("aria-label") || f.labels?.length,
           "unnamed control " + f.outerHTML.slice(0, 90),
         );
-      const js = all("script[src]").map((s) => new URL(s.src).pathname);
-      const css = all('link[rel="stylesheet"]').map((s) => new URL(s.href).pathname);
       for (const script of js)
         check(
           !/son_parser_bg[^"']*[.]wasm/.test(read(script)),
@@ -130,12 +149,6 @@ async function page(route) {
           data.some((row) => row["@graph"]?.some((g) => g["@type"] === "WebApplication")),
           "application metadata",
         );
-        const sum = (paths) => paths.reduce((a, f) => a + size("out" + f), 0);
-        console.log("Home compression estimate (gzip, KiB)", {
-          html: size("out/index.html"),
-          scripts: sum(js),
-          styles: sum(css),
-        });
       }
       if (route.startsWith("/guides/")) {
         const article = data.find((row) => row["@type"] === "Article");

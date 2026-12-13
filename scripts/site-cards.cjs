@@ -153,6 +153,12 @@ async function render() {
     lettering(label, "PLAY     EDIT     SHARE", 817, 576, 21, 0.05);
   const artwork = {};
   fs.mkdirSync("public/studio/art", { recursive: true });
+  for (const width of [640, 768, 960, 1120, 1440]) {
+    await sharp("public/studio/atari-1440.webp")
+      .resize(width)
+      .avif({ quality: 49, effort: 8 })
+      .toFile(`public/studio/atari-${width}.avif`);
+  }
   for (const [i, name] of arts.entries()) {
     const cell = sharp("scripts/assets/objects.webp").extract({
       left: (i % 3) * 512,
@@ -161,11 +167,14 @@ async function render() {
       height: 512,
     });
     artwork[name] = await cell.clone().resize(395).png().toBuffer();
-    await cell
-      .clone()
-      .resize(480)
-      .avif({ quality: 60, effort: 6 })
-      .toFile("public/studio/art/" + name + ".avif");
+    for (const width of [240, 360, 480]) {
+      const suffix = width === 480 ? "" : "-" + width;
+      await cell
+        .clone()
+        .resize(width)
+        .avif({ quality: 49, effort: 7 })
+        .toFile(`public/studio/art/${name}${suffix}.avif`);
+    }
     await cell
       .clone()
       .resize(480)

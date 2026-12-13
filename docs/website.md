@@ -31,7 +31,9 @@ The sitemap, search file and text references come from versioned editorial sourc
 
 ## Artwork and audio
 
-The homepage has matching AVIF and WebP sizes. Its large illustration is the only high-priority picture. For the smaller illustrations, `scripts/assets/objects.webp` holds six cells, each 512 pixels square. The art script encodes the cells separately for lazy loading and creates the icon and 1200 × 630 social cards with the fonts from the export. It also renders the three score excerpts from `N_TUPLET.SON` using the app’s own score components.
+The homepage’s large illustration is the only high-priority picture. Keep the 1440 px WebP master. The art script generates AVIF versions at 640, 768, 960, 1120 and 1440 px. WebP fallbacks are available at 640, 960 and 1440 px. For the smaller illustrations, `scripts/assets/objects.webp` holds six cells, each 512 pixels square. The script exports each at 240, 360 and 480 px in AVIF with a 480 px WebP fallback. Keep picture sizes and the rendered widths in sync when changing the layout.
+
+The script also creates the icon and 1200 × 630 social cards with the fonts from the export. It renders the three score excerpts from `N_TUPLET.SON` using the app’s own score components.
 
 The MP3s are checked-in excerpts of the public demo files. They use the scheduled MIDI performance and the built-in synth at 44.1 kHz in stereo. The three roughly 32-second previews start near 2.58 s (Alexa), 34.82 s (Saving02) and 2.06 s (SavingRC). The latter two use Auto Map. The preview waveform in `lib/site/peaks.json` uses 144 bins per recording.
 
@@ -44,13 +46,26 @@ Run the following from the repository root with Node 22 and the project dependen
 ```sh
 npm run build
 npm run site:check
-node --test tests/site*.test.cjs
+node --test tests/site*.test.cjs tests/player-components.test.cjs tests/synth.test.cjs tests/piano-roll.test.cjs
 npm run lint
 npm test
 ```
 
 After changing titles, visual assets, demo notation or public paths, run `npm run site:art` **after an initial build** to use the exported fonts. Build again to copy the new images into `out` and repeat the checks. For a new top-level route, add an entry to `publicPages`, an entry to the cover list in `scripts/site-cards.cjs` and a link from an existing page. Guide and feature cards use the article data automatically.
 
-The export check parses the actual HTML, structured data and sitemap without loading pages in a browser. It checks labels, canonical URLs, local resources, share cards, internal destinations, private exclusions and discovery files. The Linux desktop build runs these checks and the isolated site tests against its export.
+The export check parses the actual HTML, structured data and sitemap without loading pages in a browser. It checks labels, canonical URLs, local resources, share cards, internal destinations, private exclusions and discovery files. The Linux desktop build runs these checks and the isolated site and player tests. The first-load gzip budgets for linked assets are 215 KiB of JavaScript on the homepage and community, 440 KiB in the player and 40 KiB of CSS on each. These estimates exclude subsequent requests such as instrument samples and tools opened on demand.
 
 For a visual pass, try a small phone and a wide desktop in both themes. Follow a guide into the player, search by keyboard, change songs during a preview, solo the mixer, try a print preview, and verify navigation back to a bookmarked section. After deployment, check the clean URLs on Cloudflare Pages, including nested guide paths, a missing page, the text files and a byte-range request for preview audio. The [community deployment notes](community.md) cover changes to the service bindings and data model.
+
+## Player and performance checks
+
+1. Test the empty player and [Alexa’s Song](https://notator.online/player?demo=alexa) separately. Try 320 × 568, 390 × 844, landscape, 768 × 1024, 1024 × 600 and a wide desktop. Check both themes. Switch panels and rotate with a track selected. The filter, selection and playback position should survive.
+2. Jump to bar two. Select Drums, open the piano roll, solo, play, stop and return. Pan, select a note, try the inspector, then cancel the draft. Open Events and Matrix, check the keyboard and return to Events. Try the score, Auto Map and the file picker. Check that the transport stays usable and that dialogs return focus on close.
+3. For local interaction measurements start a fresh navigation to `/?vitals=1` or `/player?demo=alexa&vitals=1` in Chrome. Filter the console for `[Notator vitals]`. Interact, then switch to a different tab to flush the last values. The optional diagnostic in `instrumentation-client.ts` logs metric names, values and ratings locally. It sends no reports. A single visit does not establish the 75th percentile for real visitors.
+4. Run Lighthouse on the public URLs without the diagnostic flag. Use the mobile default and repeat with `--preset=desktop`. Compare the median of at least three runs under the same conditions. Keep Total Blocking Time separate from Interaction to Next Paint. Check for real-user results in [PageSpeed Insights](https://pagespeed.web.dev/) when available.
+
+```sh
+npx --yes lighthouse@13.8.0 'https://notator.online/player?demo=alexa' \
+  --chrome-flags="--headless=new" --only-categories=performance,accessibility,best-practices,seo \
+  --output=json --output-path=/tmp/notator-mobile.json
+```

@@ -263,14 +263,16 @@
   .save-copy-bar > button { min-height: 32px; }
   .track-grid .track-stats { display: none; }
   .track-shortcuts { gap: 3px; }
-  #docked-score-panel > div:first-child {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
+  .workstation[data-layout="tabs"] #docked-score-panel {
+    & > div:first-child {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+    }
+    & > div:first-child > div:last-child { display: contents; }
+    & > div:first-child select { width: 100%; }
+    & > div:first-child > div:first-child { grid-column: 1; }
+    #btn-expand-full-score { grid-column: 2; grid-row: 1; }
   }
-  #docked-score-panel > div:first-child > div:last-child { display: contents; }
-  #docked-score-panel > div:first-child select { width: 100%; }
-  #docked-score-panel > div:first-child > div:first-child { grid-column: 1; }
-  #docked-score-panel #btn-expand-full-score { grid-column: 2; grid-row: 1; }
 }
 @media (max-width: 420px) {
   .application-bar [aria-label="Keyboard shortcuts"] { display: none; }
@@ -429,4 +431,9 @@
 @media (max-width: 710px) {
   .workstation[data-layout="rail"] .quick-editors .play-state { display: none; }
   .workstation[data-layout="rail"] .compact-recording { display: inline; }
+  .workstation[data-layout="rail"] #docked-score-panel > div:first-child {
+    padding: 2px 5px;
+    gap: 4px;
+  }
+  .workstation[data-layout="rail"] #docked-score-panel #btn-expand-full-score { padding-inline: 4px; }
 }

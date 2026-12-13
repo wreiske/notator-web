@@ -21,7 +21,9 @@ See [compatibility with Notator SL 3.21](docs/parity.md) for measured results an
 
 ## Editing a looping track
 
-Double-click a track to open the piano roll. **Repeats** shows the full arrangement row or pattern. Select any repeat to edit its source note across every pass. **Source** shows the stored notes, including silent notes beyond the loop marker. Saving keeps the loop intact.
+Select a track and choose **Piano roll**, or double-click the track. **Repeats** shows the full arrangement row or pattern. Select any repeat to edit its source note across every pass. **Source** shows the stored notes, including silent notes beyond the loop marker. Saving keeps the loop intact.
+
+On a phone, **Menu** lets you search the main commands. Switch between **Arrange**, **Tracks**, **Params** and **Controls** above the workspace or along its side in landscape. If the staff is hidden, select **Score** in Tracks. In the piano roll, use the hand tool to pan without editing. Select a note with the pointer and open **Inspector** on narrow screens to change its values.
 
 Use **Play** to audition the current draft. After further edits, pause and play again to hear them. **Loop** (L) repeats the entry or a region you mark on the ruler with Option/Alt-click and Shift-click. **Mute** (M) and **Solo** (S) also update the main mixer. **Cancel** discards note edits and keeps the mix settings.
 

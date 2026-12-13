@@ -60,7 +60,7 @@ export const editingGuides: Guide[] = [
     parts: [
       {
         title: "Open the track",
-        body: "Double-click a populated track or select it and use **Edit → Piano Roll**. Try a kick track that sounds longer than the notes it contains. Press **S** to solo it and **Space** to listen. Press **M** to hear what the rest of the band sounds like without it.",
+        body: "Select a populated track and choose **Piano roll** above the track list, or double-click the track. Try a kick track that sounds longer than the notes it contains. Tap **Solo** and **Play** or press **S** and **Space**. Turn Solo off, then try **Mute** or press **M** to hear the band without it.",
         note: "Solo and mute apply to the track. The transport’s Loop button repeats a listening region. A saved track loop controls how the song repeats the notes.",
       },
       {
@@ -71,7 +71,7 @@ export const editingGuides: Guide[] = [
       },
       {
         title: "Shape the part",
-        body: "Select a note to inspect its pitch, channel, velocity and timing in the song’s file ticks. Start with a small adjustment.",
+        body: "Use the hand tool to pan across the music without moving notes. Switch to the pointer and select a note to inspect its pitch, channel, velocity and timing in the song’s file ticks. On a narrow screen, tap **Inspector** to see those values. Start with a small adjustment.",
         steps: [
           "Move a note left or right with the arrow keys. Up and down change pitch by a semitone. Hold Shift with up or down for an octave.",
           "Drag a selected note’s velocity bar to soften it. Use **Q** to snap a selection to the grid when needed.",

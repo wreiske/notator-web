@@ -14,7 +14,7 @@ export const firstSteps: Guide[] = [
     parts: [
       {
         title: "Choose a song",
-        body: "Open [the player](/player) and drop a .SON file onto **Choose file**. To follow this lesson without a file, open [Alexa’s Song](/player?demo=alexa). It has a 93 BPM arrangement with a drum part, a bass line and a short setup before the music starts.",
+        body: "Open [the player](/player) and tap **Choose file** or drop a .SON file onto it. To follow this lesson without a file, open [Alexa’s Song](/player?demo=alexa). It has a 93 BPM arrangement with a drum part, a bass line and a short setup before the music starts.",
         steps: [
           "Use headphones or speakers connected to this device. Keep your hardware outputs disconnected for the first listen if you’re unsure what the song sends.",
           "If you see the instrument prompt, pick **Review** to see each suggestion or **Keep original** to listen first.",
@@ -36,17 +36,17 @@ export const firstSteps: Guide[] = [
       },
       {
         title: "Find the part you remember",
-        body: "Select an active track. The lower score follows that track through pattern changes when it is present. Press **O** in the main player to solo it, then press O again to bring the band back.",
+        body: "Select an active part in **Tracks**. The score follows it through pattern changes when it is present. If the staff is hidden, tap **Score** above the tracks and **← Tracks** to return. Tap **S** in the track row or press **O** on the keyboard to solo the part. Repeat to bring the band back.",
         steps: [
           "Try a bass or drum part. Click its mute control to hear the rest of the arrangement.",
-          "Double-click the track to see its notes in the piano roll. Choose **Repeats** to see a short loop fill the pattern.",
+          "Choose **Piano roll** above the track list or double-click the track. Choose **Repeats** to see a short loop fill the pattern.",
           "Choose **Cancel** to return without keeping any note changes. If you used Mute or Solo, switch it off when you’re done.",
         ],
         note: "If several named instruments sound like a piano, try [Auto Map](/guides/auto-map). If nothing plays, follow the [sound checks](/guides/no-sound).",
       },
       {
         title: "Keep a working copy",
-        body: "After a change, choose **File → Save .SON File** for a download. Give the copy a new name so you can compare the two. To work from another computer, sign in and choose **Save to My Files** for a private cloud copy.",
+        body: "After a change, choose **File → Save .SON File** for a download. On a phone, open **Menu** and search for **Save**. Give the copy a new name so you can compare the two. To work from another computer, sign in and choose **Save to My Files** for a private cloud copy.",
         note: "Need a .BON backup or a .ST floppy image? Use the [full file picker](/player?open=1). It also lists songs from your signed-in library.",
       },
     ],

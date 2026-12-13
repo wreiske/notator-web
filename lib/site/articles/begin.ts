@@ -38,7 +38,7 @@ export const newSong: Guide = {
       body: "You should have four quarter notes filling one bar. Press **Esc** to leave Step Input.",
       steps: [
         "Rewind to bar one and press **Start**. Listen for the rise through C, E and G, then the return to E.",
-        "Select the track and look at the score below it. Double-click the track for the piano roll.",
+        "Select the track. Look at the staff below it or tap **Score** to reveal it. Back in **Tracks**, choose **Piano roll** to inspect the notes.",
         "Choose **File → Save .SON File** for a local copy. To keep the song online, use **Save to My Files**.",
       ],
     },
