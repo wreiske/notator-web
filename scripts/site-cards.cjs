@@ -214,7 +214,6 @@ async function render() {
       .webp({ quality: 84, effort: 5 })
       .toFile("public/studio/art/" + name + ".webp");
   }
-  fs.writeFileSync("lib/site/artwork.json", JSON.stringify(sources, null, 2) + "\n");
   const atari = await machine.resize(553).png().toBuffer();
   const hero =
     lettering(bold, "Your Atari ST", 62, 305, 92, -0.064) +
@@ -243,6 +242,8 @@ async function render() {
       .jpeg({ quality: 89, mozjpeg: true, chromaSubsampling: "4:4:4" })
       .toFile(dir);
   }
+  sources.atariCard = versioned(shareImage("/"));
+  fs.writeFileSync("lib/site/artwork.json", JSON.stringify(sources, null, 2) + "\n");
   await icons();
   console.log("Rendered the site icon and " + covers.length + " article and feature cards.");
 }

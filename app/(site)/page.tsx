@@ -83,6 +83,11 @@ export default function HomePage() {
                   x=".115" y=".20" width=".031" height=".075" result="upper-star" />
                 <feComposite in="paper" in2="SourceAlpha" operator="in"
                   x=".12" y=".393" width=".032" height=".073" result="lower-star" />
+                {/* Follow the two star tips without picking up the rim of the orange disc. */}
+                <feComposite in="paper" in2="SourceAlpha" operator="in"
+                  x=".145" y=".23" width=".005" height=".013" result="upper-tip" />
+                <feComposite in="paper" in2="SourceAlpha" operator="in"
+                  x=".151" y=".424" width=".008" height=".012" result="lower-tip" />
                 <feComposite in="paper" in2="SourceAlpha" operator="in"
                   x=".874" y=".22" width=".106" height=".24" result="right-notes" />
                 <feMerge>
@@ -90,6 +95,8 @@ export default function HomePage() {
                   <feMergeNode in="left-note" />
                   <feMergeNode in="upper-star" />
                   <feMergeNode in="lower-star" />
+                  <feMergeNode in="upper-tip" />
+                  <feMergeNode in="lower-tip" />
                   <feMergeNode in="right-notes" />
                 </feMerge>
               </filter>

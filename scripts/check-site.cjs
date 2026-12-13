@@ -17,6 +17,9 @@ const { DEMO_FILES } = require("../lib/notator/demos.ts");
 function read(path) {
   return readFileSync("out/" + path, "utf8");
 }
+function imageVersion(file) {
+  return createHash("sha256").update(readFileSync("out" + file)).digest("hex").slice(0, 10);
+}
 const privatePaths = ["/files", "/shared", "/profile"];
 const anchors = new Map();
 const links = [];
@@ -69,11 +72,13 @@ async function page(route) {
     descriptions.add(description);
     check(d.title && !titles.has(d.title), "missing or duplicated title");
     titles.add(d.title);
+    const card = shareImage(route);
+    const cardUrl = absolute(route === "/" ? card + "?v=" + imageVersion(card) : card);
     for (const [key, expected] of [
       ["og:title", d.title],
       ["og:description", description],
       ["og:url", absolute(route)],
-      ["og:image", absolute(shareImage(route))],
+      ["og:image", cardUrl],
       ["og:image:width", "1200"],
       ["og:image:height", "630"],
     ]) {
@@ -81,10 +86,10 @@ async function page(route) {
       // Next serializes the origin without a slash in the root Open Graph tag.
       check(key === "og:url" ? value && new URL(value).href === expected : value === expected, key);
     }
-    const { width, height } = await sharp("out" + shareImage(route)).metadata();
+    const { width, height } = await sharp("out" + card).metadata();
     check(width === 1200 && height === 630, "incorrect share art dimensions");
     check(
-      one('meta[name="twitter:image"]')?.content === absolute(shareImage(route)),
+      one('meta[name="twitter:image"]')?.content === cardUrl,
       "twitter:image",
     );
     const ids = all("[id]").map((a) => a.id);
@@ -147,7 +152,9 @@ async function page(route) {
           "hero loading priority",
         );
         check(
-          data.some((row) => row["@graph"]?.some((g) => g["@type"] === "WebApplication")),
+          data.some((row) => row["@graph"]?.some(
+            (g) => g["@type"] === "WebApplication" && g.image === cardUrl,
+          )),
           "application metadata",
         );
       }
@@ -216,8 +223,7 @@ async function page(route) {
           "missing image variant " + url,
         );
         if (file.endsWith(".avif") || source.closest(".nt-machine")) {
-          const version = createHash("sha256").update(readFileSync("out" + file)).digest("hex").slice(0, 10);
-          check(searchParams.get("v") === version, "stale image URL, rerun site:art for " + file);
+          check(searchParams.get("v") === imageVersion(file), "stale image URL, rerun site:art for " + file);
         }
         if (descriptor?.endsWith("w")) {
           const { width, height } = await sharp("out" + file).metadata();

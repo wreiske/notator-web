@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import artwork from "./artwork.json";
 
 export const origin = "https://notator.online";
 export const brand = "Notator Online";
@@ -57,15 +58,17 @@ export const publicPages = {
 export type StaticPath = keyof typeof publicPages;
 export const shareImage = (path: string) =>
   "/studio" + (path === "/" ? "/notator-online" : path) + ".jpg";
+export const shareImageUrl = (path: string) =>
+  absolute(path === "/" ? artwork.atariCard : shareImage(path));
+
 export function pageMeta(
   path: string,
   name: string,
   description: string,
   article = false,
 ): Metadata {
-  const image = shareImage(path);
   const title = name.includes(brand) ? name : name + " · " + brand;
-  const picture = { url: absolute(image), width: 1200, height: 630, alt: name };
+  const picture = { url: shareImageUrl(path), width: 1200, height: 630, alt: name };
   return {
     title: { absolute: title },
     description,

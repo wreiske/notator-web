@@ -3,7 +3,7 @@ import artwork from "@/lib/site/artwork.json";
 import type { ReactNode } from "react";
 import Link from "next/link";
 import { ArrowRight, ChevronRight, Play } from "lucide-react";
-import { absolute, brand, origin, source } from "@/lib/site/meta";
+import { absolute, brand, origin, shareImageUrl, source } from "@/lib/site/meta";
 
 export type ObjectArt = "disk" | "keys" | "score" | "midi" | "cloud" | "listen";
 export function Illustration({ art, intro = false }: { art: ObjectArt; intro?: boolean }) {
@@ -129,7 +129,7 @@ export function SiteData() {
             isAccessibleForFree: true,
             description:
               "Play and edit Atari ST Notator SL and Creator .SON files in a browser. Use a built-in synthesizer or Web MIDI, prepare scores and save versions in a private drive.",
-            image: absolute("/studio/notator-online.jpg"),
+            image: shareImageUrl("/"),
             offers: {
               "@type": "Offer",
               name: "Free player and 20 MB personal storage",
