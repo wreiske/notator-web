@@ -1137,17 +1137,17 @@ pub struct Symbol {
     pub font_style: u8,
 }
 
-/// Exact 3.21 `P_USER 65` line kinds (`C:0x282a4..0x282f6`, `ext[0][5] & 7`):
-/// `0 = Crescendo`, `1 = Decrescendo`, `2 = Line`, `3 = Repeat Ending`, `4..=7 = Arrow`.
+/// Printed shape of P_USER 65 (F:139e2..13dda). The event list can group
+/// kinds 4..=7 together, but only 4 and 5 print with an arrowhead.
 const LINE_KINDS: [&str; 8] = [
     "Crescendo",
     "Decrescendo",
     "Line",
     "Repeat Ending",
-    "Arrow",
-    "Arrow",
-    "Arrow",
-    "Arrow",
+    "Open Arrow",
+    "Solid Arrow",
+    "Line",
+    "Line",
 ];
 
 /// The score symbols of a track (`P_USER 56..=75` and `80..=85`), in order.

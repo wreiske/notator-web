@@ -712,16 +712,16 @@ fn expanded_score_symbols_and_p_user_65_arrow_kinds() {
         kind,
         ..Default::default()
     };
-    // Verify `P_USER 65` line kinds 0..=7 match `C:0x282a4`:
+    // Verify P_USER 65 kinds against the F:13c38 print branch and IMG captures.
     let expected_kinds = [
         (0, "Crescendo"),
         (1, "Decrescendo"),
         (2, "Line"),
         (3, "Repeat Ending"),
-        (4, "Arrow"),
-        (5, "Arrow"),
-        (6, "Arrow"),
-        (7, "Arrow"),
+        (4, "Open Arrow"),
+        (5, "Solid Arrow"),
+        (6, "Line"),
+        (7, "Line"),
     ];
     for (k, want) in expected_kinds {
         let idx = insert_symbol(&mut img, slot, &mk(LINE, k, 384)).unwrap();
@@ -730,6 +730,7 @@ fn expanded_score_symbols_and_p_user_65_arrow_kinds() {
             .find(|s| s.index == idx)
             .unwrap();
         assert_eq!(sym.kind, want, "LINE kind {k}");
+        assert_eq!(sym.parameters.unwrap()[5] & 7, k);
     }
     assert!(insert_symbol(&mut img, slot, &mk(LINE, 8, 384)).is_none());
 

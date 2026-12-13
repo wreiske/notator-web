@@ -51,12 +51,17 @@ export type ImageProfile = ReturnType<typeof imageProfile>;
 // 512 dots (FTN 2ab64). The printer copies each strip in 32-dot words
 // (2d694). A flush right border can lose one dot to the graphics clip.
 // Leave A4 / Letter and the measured staff geometry alone.
-export function legacyInkWidth(width: number, dpi: ImgPrinter["dpi"]) {
+export function printerStrip(width: number, dpi: ImgPrinter["dpi"]) {
   // The original increases its divisor until the 16-dot-aligned
   // quotient fits in 448 dots. Truncation precedes alignment.
   const min = dpi === 72 ? 3 : dpi === 180 ? 6 : 10;
   const divisor = Math.max(min, Math.floor(width / 449) + 1);
   const strip = Math.ceil(Math.floor(width / divisor) / 16) * 16;
+  return { strip, advance: Math.max(16, Math.floor(strip / 32) * 32) };
+}
+
+export function legacyInkWidth(width: number, dpi: ImgPrinter["dpi"]) {
+  const { strip } = printerStrip(width, dpi);
   return strip > 0 && strip % 32 === 0 && width % strip === 0
     ? width - 1
     : width;

@@ -1,8 +1,11 @@
+import { useId } from "react";
+import { spanInk, spanStrokes } from "@/lib/score/spans";
+import { printerStrip } from "@/lib/score/img";
 import type { MouseEvent, ReactNode } from "react";
 import type { EngravedSymbol, EngravedTrackScore } from "@/lib/score/engraver";
 import { placeSigns } from "@/lib/score/articulation";
 import { emptyGrid, setFret, stringName, strings } from "@/lib/score/guitar";
-import { chordFields, DYNAMICS, MARKINGS } from "@/lib/score/symbols";
+import { chordFields, DYNAMICS, LINES, MARKINGS } from "@/lib/score/symbols";
 
 const step = 4.5;
 const staff = 8 * step;
@@ -352,10 +355,37 @@ export function ScoreSymbol({
   );
 }
 
-function lineHeight(s: EngravedSymbol) {
-  const signed = s.value > 127 ? s.value - 256 : s.value;
-  return ((signed - 64) * step) / 2;
-}
+// Upright numerals for small raster repeat labels. Each cell is eight
+// columns wide. Keep non-numeric labels as editable Unicode strings.
+const numerals: Record<string, string> = {
+  "0": "M1 2h1V0h4v2h1v8H6v2H2v-2H1ZM3 2v8h2V2Z",
+  "1": "M3 0h2v10h2v2H1v-2h2V4H2V2h1Z",
+  "2": "M1 0h6v6H5v2H3v2h4v2H1V6h2V4h2V2H1Z",
+  "3": "M1 0h6v5H6v1h1v6H1v-2h4V7H3V5h2V2H1Z",
+  "4": "M1 0h2v6h2V0h2v12H5V8H1Z",
+  "5": "M1 0h6v2H3v2h4v8H1v-2h4V6H1Z",
+  "6": "M1 0h6v2H3v2h4v8H1ZM3 6v4h2V6Z",
+  "7": "M1 0h6v6H6v2H5v4H3V7h1V5h1V2H1Z",
+  "8": "M1 0h6v12H1ZM3 2v3h2V2ZM3 7v3h2V7Z",
+  "9": "M1 0h6v12H1v-2h4V8H1ZM3 2v4h2V2Z",
+  ".": "M3 8h2v4H3Z",
+  " ": "",
+};
+
+type SpanPrinter = {
+  step: number;
+  unit: number;
+  column: number;
+  dpi: 72 | 180 | 300;
+  width: number;
+  origin: number;
+  leading: number;
+  height: number;
+  staff: number;
+};
+
+/** A modern score draws smooth vector strokes on a virtual 180 dpi
+ * grid. Only an IMG sheet applies strip clipping and single-dot ink. */
 export function ScoreSpan({
   sym: s,
   left,
@@ -366,6 +396,10 @@ export function ScoreSpan({
   weight,
   start,
   end,
+  edge,
+  leading,
+  tickScale,
+  printer,
 }: {
   sym: EngravedSymbol;
   left: number;
@@ -376,103 +410,140 @@ export function ScoreSpan({
   weight: number;
   start: number;
   end: number;
+  edge: number;
+  leading: number;
+  tickScale: number;
+  printer?: SpanPrinter;
 }) {
-  const kind = (s.parameters?.[5] ?? 0) & 7;
+  const id = useId();
   const slur = s.subtype === 64;
-  const x1 = left + (s.tick >= start ? (s.xOffset ?? 0) * step : 0);
-  const x2 = Math.max(
-    x1 + 2,
-    right + (s.endTick <= end ? ((s.parameters?.[4] ?? 64) - 64) * step : 0),
-  );
-  const baseline = top + staff / 2;
-  const neutral = slur || kind === 3 ? -34 : 34;
-  const initial = s.yOffset ? s.yOffset * step : neutral;
-  const endY = (s.parameters?.[5] ?? 64) - 64;
-  const target = slur
-    ? endY
-      ? endY * step
-      : neutral
-    : initial + (kind < 2 ? 0 : lineHeight(s));
-  const from = Math.max(0, (start - s.tick) / Math.max(1, s.lengthTicks));
-  const to = Math.min(1, (end - s.tick) / Math.max(1, s.lengthTicks));
-  const y1 = baseline + initial + (target - initial) * from;
-  const y2 = baseline + initial + (target - initial) * to;
-  let body;
-  if (slur) {
-    const h = (s.value - 64) * step * 2;
-    const control = (y1 + y2) / 2 - h;
-    body = (
-      <path
-        d={`M${x1} ${y1} Q${(x1 + x2) / 2} ${control - weight} ${x2} ${y2} Q${(x1 + x2) / 2} ${control + weight} ${x1} ${y1}Z`}
-        fill={color}
-        strokeWidth={0.65}
-      />
+  const kind = (s.parameters?.[5] ?? 0) & 127;
+  const pitch = printer?.step ?? 12;
+  const column = printer?.column ?? 16;
+  const scale = pitch / 9;
+  const anchor = (x: number) => Math.floor(x * scale - column / 2 + 1e-6);
+  const lineEnd = Math.round(edge * scale);
+  const grid = {
+    left: anchor(left),
+    right: s.endTick >= end ? lineEnd + (printer ? column : 0) : anchor(right),
+    leading: printer?.leading ?? Math.round(leading * scale),
+    start,
+    end,
+    tickScale,
+    step: pitch,
+    unit: printer?.unit ?? 16,
+    heavy: printer?.dpi !== 72,
+    weight,
+  };
+  const shape = spanStrokes(s, grid);
+  if (!shape) return null;
+  const { paths, solid, x, y, carry, through } = shape;
+  const stroke = (path: number[][]) =>
+    "M" + path.map((p) => p.join(" ")).join("L");
+  const body = paths.map(stroke).join("");
+  const clipped = !printer && (carry || through);
+  const clipX = carry
+    ? grid.leading
+    : Math.min(grid.left, grid.leading, 0) - 1024;
+  const clipEnd = through ? lineEnd : Math.max(grid.right, lineEnd) + 1024;
+  const tiles = printer && printerStrip(printer.width, printer.dpi);
+  const ink =
+    printer &&
+    tiles &&
+    spanInk(
+      shape,
+      {
+        left: carry ? grid.leading : -printer.origin,
+        right:
+          Math.ceil(printer.width / tiles.advance) * tiles.advance +
+          tiles.strip -
+          tiles.advance -
+          printer.origin,
+        top: -printer.staff,
+        bottom: printer.height - printer.staff - 1,
+      },
+      { ...tiles, origin: printer.origin },
     );
-  } else if (kind <= 1) {
-    const size = (s.value * step) / 4;
-    const h1 = size * (kind === 0 ? from : 1 - from),
-      h2 = size * (kind === 0 ? to : 1 - to);
-    body = (
-      <path
-        d={`M${x1} ${y1 - h1} L${x2} ${y2 - h2} M${x1} ${y1 + h1} L${x2} ${y2 + h2}`}
-      />
-    );
-  } else if (kind === 3) {
-    body = (
-      <>
-        <path d={`M${x1} ${y1 + (from ? 0 : 12)}V${y1}L${x2} ${y2}`} />
-        {!from && s.text && (
-          <text
-            x={x1 + 5}
-            y={y1 + 13}
-            fontSize={13}
-            fontFamily="serif"
-            fontWeight={700}
-            fill={color}
-            stroke="none"
-          >
-            {s.text}
-          </text>
-        )}
-      </>
-    );
-  } else {
-    const angle = (Math.atan2(y2 - y1, x2 - x1) * 180) / Math.PI;
-    body = (
-      <>
-        <line x1={x1} y1={y1} x2={x2} y2={y2} />
-        {to === 1 && (kind === 4 || kind === 5) && (
-          <path
-            transform={`translate(${x2} ${y2}) rotate(${angle})`}
-            d="M-10 -5L0 0 -10 5"
-            fill={kind === 5 ? color : "none"}
-          />
-        )}
-      </>
-    );
-  }
+  const labelScale = printer?.dpi === 72 ? 1 : 2;
+  const label = slur ? s.kind : (LINES[kind] ?? s.kind);
   return (
     <g
       role="img"
-      aria-label={s.kind}
+      aria-label={label}
       data-mark={s.subtype}
       data-variant={slur ? s.value : kind}
-      stroke={color}
-      strokeWidth={1.35}
-      strokeLinecap="round"
+      color={color}
       fill="none"
+      transform={`translate(0 ${top}) scale(${1 / scale})`}
       onClick={onClick}
     >
-      <title>{s.kind}</title>
-      <line
-        x1={x1}
-        y1={y1}
-        x2={x2}
-        y2={y2}
-        stroke="transparent"
-        strokeWidth={10}
-      />
-      {body}
+      <title>{label}</title>
+      {clipped && (
+        <defs>
+          <clipPath id={id}>
+            <rect
+              x={clipX}
+              width={Math.max(0, clipEnd - clipX)}
+              y={-4096}
+              height={8192}
+            />
+          </clipPath>
+        </defs>
+      )}
+      <g clipPath={clipped ? `url(#${id})` : undefined}>
+        {!printer && (
+          <path d={stroke(paths[0])} stroke="transparent" strokeWidth={12} />
+        )}
+        {printer ? (
+          <path
+            d={ink || undefined}
+            fill="currentColor"
+            shapeRendering="crispEdges"
+          />
+        ) : (
+          <>
+            <path
+              d={body}
+              stroke="currentColor"
+              strokeWidth={1.2}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+            {solid && <path d={stroke(solid) + "Z"} fill="currentColor" />}
+          </>
+        )}
+        {!slur &&
+          kind === 3 &&
+          s.text &&
+          (printer && /^[0-9. ]+$/.test(s.text) ? (
+            <g
+              aria-label={s.text}
+              fill="currentColor"
+              fillRule="evenodd"
+              transform={`translate(${x + Math.floor(grid.unit / 2)} ${y + pitch + (pitch === 20 ? 2 : labelScale * 2)}) scale(${labelScale})`}
+            >
+              <title>{s.text}</title>
+              {Array.from(s.text, (digit, index) => (
+                <path
+                  key={index}
+                  transform={`translate(${index * 8} 0)`}
+                  d={numerals[digit]}
+                />
+              ))}
+            </g>
+          ) : (
+            <text
+              x={x + Math.floor(grid.unit / 2)}
+              y={y + (printer ? pitch + labelScale * 14 : pitch * 1.55)}
+              fontSize={printer ? labelScale * 16 : pitch * 1.6}
+              fontFamily={printer ? "monospace" : "serif"}
+              fontWeight={700}
+              fill="currentColor"
+            >
+              {s.text}
+            </text>
+          ))}
+      </g>
     </g>
   );
 }
@@ -540,7 +611,10 @@ export function Barline({
 
 /** Keep marks within the exported page as well as the scroll view. */
 export function symbolPadding(score: EngravedTrackScore) {
-  let above = 0, below = 0, upperTail = 0, lowerHead = 0;
+  let above = 0,
+    below = 0,
+    upperTail = 0,
+    lowerHead = 0;
   for (const m of score.measures)
     for (const s of m.symbols) {
       if ([56, 59, 60, 61].includes(s.subtype) || s.subtype >= 80) continue;
@@ -555,22 +629,48 @@ export function symbolPadding(score: EngravedTrackScore) {
         else below = Math.max(below, bottom);
         continue;
       }
+      if (s.subtype === 64 || s.subtype === 65) {
+        const last = score.measures[s.endMeasureIndex];
+        const right = last
+          ? last.x + s.endXInEndMeasure - m.x - s.xInMeasure
+          : 0;
+        const shape = spanStrokes(s, {
+          left: 0,
+          right: Math.round((right * 4) / 3),
+          leading: 0,
+          start: s.tick,
+          end: s.endTick,
+          step: 12,
+          unit: 16,
+          weight: 1,
+          heavy: false,
+        });
+        if (shape) {
+          const ys = [
+            ...shape.paths,
+            ...(shape.solid ? [shape.solid] : []),
+          ].flatMap((p) => p.map(([, y]) => (y * 3) / 4));
+          const up = 8 - Math.min(...ys);
+          const down =
+            Math.max(...ys, (shape.y * 3) / 4 + (s.text ? 20 : 0)) - staff + 8;
+          const grand = score.resolvedMode === "grand";
+          if (grand && s.channel === 1) lowerHead = Math.max(lowerHead, up);
+          else above = Math.max(above, up);
+          if (grand && s.channel !== 1) upperTail = Math.max(upperTail, down);
+          else below = Math.max(below, down);
+        }
+        continue;
+      }
       const y = (s.yOffset ?? 0) * step;
-      const kind = (s.parameters?.[5] ?? 0) & 7;
-      const curve = s.subtype === 64 ? (s.value - 64) * step : 0;
-      const end = s.subtype === 65 && kind >= 2 ? lineHeight(s) : 0;
       const h = s.subtype === 73 ? 9 * Math.min(32, s.value) : 0;
-      above = Math.max(
-        above,
-        Math.max(0, curve, -end) - y + 8,
-      );
-      below = Math.max(below, Math.max(0, -curve, end, h) + y + 6);
+      above = Math.max(above, 8 - y);
+      below = Math.max(below, h + y + 6);
     }
   for (const m of score.measures) {
     for (const id of score.staffIds) {
       for (const item of m.staves[id].items) {
         if (item.kind !== "chord") continue;
-        for (const {y} of placeSigns(item, step)) {
+        for (const { y } of placeSigns(item, step)) {
           above = Math.max(above, 10 - y);
           below = Math.max(below, y - 8 * step + 10);
         }

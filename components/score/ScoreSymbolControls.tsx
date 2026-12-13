@@ -101,10 +101,11 @@ export function defaultMark(subtype: number): NewScoreSymbol {
   const s: NewScoreSymbol = { subtype, tick: 0, value: defaults[subtype] ?? 0 };
   if (subtype === 64 || subtype === 65) s.lengthTicks = 384;
   if (subtype === 64) {
-    s.yOffset = -8;
-    s.y2Offset = -8;
+    s.yOffset = -3;
+    s.y2Offset = 0;
   }
-  if (subtype === 62 || subtype === 65) s.yOffset = 10;
+  if (subtype === 62) s.yOffset = 10;
+  if (subtype === 65) s.yOffset = 14;
   if (subtype === 58) {
     s.fingering = [...emptyGrid];
     s.yOffset = -13;
@@ -226,18 +227,20 @@ function MarkFields({
     if (s === 65 && k !== kind) {
       if (k >= 2 !== kind >= 2) next.value = k >= 2 ? 64 : 4;
       if (k === 3) {
+        next.value = 56;
         next.text = mark.text || "1.";
         next.yOffset = -9;
       } else if (kind === 3) {
         next.text = null;
-        next.yOffset = 10;
+        next.yOffset = 14;
+        if (k >= 2) next.value = 64;
       }
     }
     update(next);
   };
   const simpleLabel: Record<number, string> = {
     64: "Curvature",
-    65: kind < 2 ? "Opening" : "Slope",
+    65: kind < 2 ? "Opening" : kind === 3 ? "Hook height" : "Slope",
     69: "Bars",
     73: "Height",
     74: "BPM",
@@ -282,7 +285,7 @@ function MarkFields({
           label={simpleLabel[s] ?? "Value"}
           value={value}
           min={s === 69 || s === 74 ? 1 : 0}
-          max={s === 75 ? 127 : 255}
+          max={s === 75 || span ? 127 : 255}
           set={(value) => update({ value })}
         />
       )}
@@ -325,6 +328,15 @@ function MarkFields({
             />
           </label>
         </>
+      )}
+      {span && (s === 64 || kind >= 2) && (
+        <p className="col-span-full text-xs text-notator-text-muted">
+          {s === 64
+            ? "64 gives a level curve. Higher values bend upward. End rise moves the tip by half a staff space per step."
+            : kind === 3
+              ? "64 hides the hook. Lower values extend it down, higher values up."
+              : "64 draws a level line. Higher values raise the right end."}
+        </p>
       )}
       {s === 58 && <GuitarFields mark={mark} update={update} />}
       {((s === 65 && kind === 3) || s === 60 || s === 61) && (
@@ -582,7 +594,7 @@ export function SymbolInspector({
         )}
         {s.subtype === 64 && (
           <NumberBox
-            label="End Y offset"
+            label="End rise"
             min={-64}
             max={63}
             value={draft.y2Offset ?? 0}

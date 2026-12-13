@@ -23,6 +23,7 @@ async function render(p) {
         signatures: d.songData().signatures,
         options: {
           staffMode: "auto",
+          graphics: d.globalScoreParams(),
           displayQuantize: 0,
           keyFifths: null,
           written: true,
@@ -109,4 +110,5 @@ async function main() {
   }
   console.log(totals);
 }
-void main();
+module.exports = { render };
+if (require.main === module) void main();

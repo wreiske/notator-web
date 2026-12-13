@@ -73,7 +73,8 @@ pub struct NewSymbol {
     /// Slurs and lines: length in view ticks.
     pub length_ticks: u32,
     /// Lines (`P_USER 65`): `0..=7` (`0=Crescendo`, `1=Decrescendo`, `2=Line`,
-    /// `3=Repeat Ending`, `4..=7=Arrow`, `C:0x282a4`).
+    /// `3=Repeat Ending`, `4=Open Arrow`, `5=Solid Arrow`). Kinds 6 and
+    /// 7 print as plain lines (F:13c38).
     pub kind: u8,
     /// Graphic X offset (`-64..=+63`, encoded as `0x40 + x_offset`, `0` = centered `0x40`).
     pub x_offset: i8,
@@ -81,7 +82,7 @@ pub struct NewSymbol {
     pub y_offset: i8,
     /// Secondary X/end offset for Slurs & Lines (`-64..=+63`, `0` -> `0x40`).
     pub x2_offset: i8,
-    /// Secondary Y/end offset for Slurs (`-64..=+63`, `0` -> `0x40`).
+    /// Slur end rise relative to the start, in half staff spaces. Positive is up.
     pub y2_offset: i8,
     /// Font style index (`0` = default / omit byte 2; `1..=15` = Slot 7 Font Style, written to `p[2]` with `count = 3`).
     pub font_style: u8,
@@ -280,7 +281,7 @@ pub fn build_symbol(img: &SonImage, s: &NewSymbol) -> Option<Event> {
         SLUR | LINE => {
             let len = s.length_ticks.saturating_mul(img.ticks_per_quarter() / 192);
             // C:0x282a4..0x282f6: P_USER 65 kinds 0..=7 (0=Crescendo, 1=Decrescendo,
-            // 2=Line, 3=Repeat Ending, 4..=7=Arrow).
+            // 2=Line, 3=Repeat Ending, 4/5=Arrow, 6/7=Line).
             if len == 0 || len > 0xFFFF || (s.subtype == LINE && s.kind > 7) {
                 return None;
             }

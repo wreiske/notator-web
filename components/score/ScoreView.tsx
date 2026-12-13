@@ -1536,7 +1536,15 @@ export function ScoreView({
                 return <ScoreSpan key={sym.instance} sym={sym}
                   left={labels+from.x+sym.xInMeasure} right={labels+to.x+sym.endXInEndMeasure}
                   top={markY(sym)} color={pal.symbol} onClick={clickMark(sym)}
-                  weight={Math.max(0.6,(options.graphics?.nibbleA??3)*0.53)}
+                  weight={options.graphics?.nibbleA??3}
+                  tickScale={options.fileTickScale??1}
+                  leading={labels+score.measures[0].contentStartX-12}
+                  edge={labels+last.x+last.width}
+                  printer={metrics && dpi && imagePage && system ? {
+                    step:layout.spec.step, unit:layout.spec.unit,column:geometry.metrics.unit,
+                    dpi,width:imagePage.width,origin:Math.round(system.x),leading:system.leadingDots,
+                    height:geometry.dots,staff:Math.round((markY(sym)*factor+geometry.offset)*metrics.scale)
+                  } : undefined}
                   start={score.measures[0].startTick} end={last.startTick+last.lengthTicks}/>;
               })}
             </g>
@@ -1548,7 +1556,7 @@ export function ScoreView({
     };
     return pageMode ? pages.flatMap(p=>p.systems.map(render)) : [render()];
   }, [
-    trackLayouts, onStaff, tracks, geometry, pages, pageMode, imagePage, output, options.graphics, options.typography, tier,
+    trackLayouts, onStaff, tracks, geometry, pages, pageMode, imagePage, output, options.graphics, options.fileTickScale, options.typography, tier,
     pal,
     printLayout,
     selectedNoteId,

@@ -918,7 +918,7 @@ impl SonDocument {
     /// Create a score symbol (P_USER subtype 56, 58-75, 80-85) at view tick `tick`.
     /// `value` is the lead data2 (variant, chord root, size, curvature),
     /// `kind` the line kind (0-7: 0=Crescendo, 1=Decrescendo, 2=Line,
-    /// 3=Repeat Ending, 4-7=Arrow) or Graphic Tempo variant.
+    /// 3=Repeat Ending, 4/5=Open/Solid Arrow, 6/7=Line) or Graphic Tempo variant.
     /// Returns the event index, or -1 if it cannot be made.
     #[wasm_bindgen(js_name = addSymbol)]
     #[allow(clippy::too_many_arguments)]

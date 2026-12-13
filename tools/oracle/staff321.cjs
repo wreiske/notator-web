@@ -285,6 +285,8 @@ async function song(p, native = false) {
   const d = await newSonDocument();
   try {
     if (native) printer(d, surface(p));
+    if (p.weight != null)
+      d.setGlobalScoreParams({ ...d.globalScoreParams(), nibbleA: p.weight });
     const bars = p.bars ?? 2;
     d.setPrintPageLayout({
       ...d.printPageLayout(),
@@ -328,6 +330,9 @@ async function song(p, native = false) {
           courtesyFlag: !!p.courtesy,
         });
       }
+      if (i === 0 && p.marks)
+        for (const mark of p.marks)
+          assert(d.placeScoreSymbol(1, i, mark, true) >= 0, "Invalid test symbol");
       const s = d.trackStaffStyle(1, i);
       d.setTrackStaffStyle(1, i, {
         ...s,

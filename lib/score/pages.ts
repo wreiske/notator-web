@@ -34,6 +34,8 @@ export interface ScoreSystem {
   y: number;
   scale: number;
   labels: number;
+  /** First position after the system clefs and keys, in printer dots. */
+  leadingDots: number;
   final: boolean;
 }
 
@@ -134,6 +136,7 @@ function placeScore(
   from: number,
   to: number,
   start: SystemStart,
+  nativeSheet: boolean,
   layout?: PrintPageLayout | null,
 ): EngravedTrackScore {
   const slice = score.measures.slice(first, first + placed.length);
@@ -178,9 +181,19 @@ function placeScore(
     return next;
   });
   const spanningSymbols = score.spanningSymbols
-    .filter((s) => s.tick < endTick && s.endTick > startTick)
+    // In Page Preview a mark at the next downbeat can reach left
+    // from the sentinel column into the current strip.
+    .filter(
+      (s) =>
+        s.endTick > startTick &&
+        (s.tick < endTick ||
+          (nativeSheet && s.tick === endTick && (s.xOffset ?? 0) < 0)),
+    )
     .map((s) => {
-      const measureIndex = Math.max(0, s.measureIndex - first);
+      const measureIndex = Math.min(
+        measures.length - 1,
+        Math.max(0, s.measureIndex - first),
+      );
       const endMeasureIndex = Math.min(
         measures.length - 1,
         s.endMeasureIndex - first,
@@ -424,7 +437,15 @@ export function paginateScore(
           : row.map((bar) => placeBar(bar, stretch, metrics));
       const total = placed.reduce((sum, m) => sum + m.width, labels + endPad);
       const scale = Math.min(nominal, available / total);
-      return { placed, scale, continuation, after, final, start };
+      return {
+        placed,
+        scale,
+        continuation,
+        after,
+        final,
+        start,
+        leadingDots: row[0].fixedWidth,
+      };
     };
     // A printer sheet has a fixed system capacity. On modern paper,
     // a crowded row may shrink enough to fit. Recompose a row that
@@ -459,7 +480,16 @@ export function paginateScore(
       top = topEdge + (header ? heading : 0);
     }
     const printed = scores.map((score) =>
-      placeScore(score, first, placed, from, continuation, start, layout),
+      placeScore(
+        score,
+        first,
+        placed,
+        from,
+        continuation,
+        start,
+        !!dpi,
+        layout,
+      ),
     );
     const last = printed[0].measures.at(-1)!;
     pages[pages.length - 1].systems.push({
@@ -468,6 +498,7 @@ export function paginateScore(
       firstTick,
       endTick: last.startTick + last.lengthTicks,
       labels,
+      leadingDots: row.leadingDots,
       scale,
       x: left,
       y: top,
