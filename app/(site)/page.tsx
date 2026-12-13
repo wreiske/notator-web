@@ -66,6 +66,30 @@ export default function HomePage() {
               alt="Illustrated Atari ST with a multitrack arrangement on its monitor, a MIDI cable and a floppy disk."
             />
           </picture>
+          {/* Recolor the isolated notes and stars in the transparent margins
+              of the 4:3 artwork. Both themes share one image download. */}
+          <svg width="0" height="0" aria-hidden="true" className="absolute">
+            <defs>
+              <filter id="studio-accents" primitiveUnits="objectBoundingBox" colorInterpolationFilters="sRGB">
+                <feFlood floodColor="#f3e4c6" result="paper" />
+                <feComposite in="paper" in2="SourceAlpha" operator="in"
+                  x=".07" y=".29" width=".077" height=".115" result="left-note" />
+                <feComposite in="paper" in2="SourceAlpha" operator="in"
+                  x=".12" y=".20" width=".035" height=".078" result="upper-star" />
+                <feComposite in="paper" in2="SourceAlpha" operator="in"
+                  x=".13" y=".40" width=".04" height=".062" result="lower-star" />
+                <feComposite in="paper" in2="SourceAlpha" operator="in"
+                  x=".866" y=".22" width=".114" height=".24" result="right-notes" />
+                <feMerge>
+                  <feMergeNode in="SourceGraphic" />
+                  <feMergeNode in="left-note" />
+                  <feMergeNode in="upper-star" />
+                  <feMergeNode in="lower-star" />
+                  <feMergeNode in="right-notes" />
+                </feMerge>
+              </filter>
+            </defs>
+          </svg>
         </section>
         <Listen />
       </div>

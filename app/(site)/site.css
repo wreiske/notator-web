@@ -432,8 +432,7 @@ html:has(#electron-title-bar):has(.nt-site) {
 }
 .nt-machine {
   display: block;
-  width: 101%;
-  margin-inline-start: 1%;
+  width: 100%;
   position: relative;
 }
 .nt-machine img {
@@ -441,7 +440,7 @@ html:has(#electron-title-bar):has(.nt-site) {
   height: auto;
 }
 [data-theme="dark"] .nt-machine img {
-  filter: drop-shadow(0 12px 12px #0003);
+  filter: url("#studio-accents") drop-shadow(0 12px 12px #0003);
 }
 .nt-opening {
   position: relative;
@@ -820,10 +819,6 @@ html:has(#electron-title-bar):has(.nt-site) {
   }
   .nt-transport {
     gap: 0;
-  }
-  .nt-machine {
-    width: 102%;
-    margin: 0;
   }
 }
 @media (max-width: 760px) {
