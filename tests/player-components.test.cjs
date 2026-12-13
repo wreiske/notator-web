@@ -15,6 +15,7 @@ const {
 } = require("./dom.cjs");
 const { useState } = require("react");
 const { FileDropZone } = require("../components/ui/FileDropZone.tsx");
+const { PlayerNotice } = require("../components/ui/PlayerNotice.tsx");
 const { CommandMenu } = require("../components/ui/CommandMenu.tsx");
 const { deferDialog } = require("../components/ui/deferDialog.tsx");
 const { TrackList } = require("../components/tracks/TrackList.tsx");
@@ -22,6 +23,35 @@ const { useScoreDock } = require("../components/tracks/useScoreDock.ts");
 
 globalThis.requestAnimationFrame = (fn) => setTimeout(fn, 0);
 globalThis.cancelAnimationFrame = clearTimeout;
+
+test("song notes open directly and a replacement notice gets its own timer", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const events = [];
+  const dismiss = () => events.push("dismiss");
+  const openNotepad = () => events.push("notepad");
+  const message = (notice) => h(PlayerNotice, { notice, dismiss, openNotepad });
+  const update = await mount(t, message({ message: "Notes", notepad: true }));
+  assert.equal($('[role="status"]').textContent, "Notes");
+  await act(() => button("Open Notepad").focus());
+  await act(() => t.mock.timers.tick(7000));
+  assert.deepEqual(events, []);
+  await click(button("Open Notepad"));
+  assert.deepEqual(events, ["dismiss", "notepad"]);
+  await update(null);
+  await update(message({ message: "Saved" }));
+  await act(() => t.mock.timers.tick(3000));
+  await update(message({ message: "Changed" }));
+  assert.equal(button("Open Notepad"), undefined);
+  await act(() => t.mock.timers.tick(501));
+  assert.equal(events.length, 2);
+  await act(() => t.mock.timers.tick(3000));
+  assert.equal(events.length, 3);
+  await update(message({ message: "Ready" }));
+  await click(button("Dismiss notification"));
+  await update(null);
+  await act(() => t.mock.timers.tick(7000));
+  assert.equal(events.length, 4);
+});
 
 test("open locally accepts a single SON and explains disk, backup and batch alternatives", async (t) => {
   const loaded = [],

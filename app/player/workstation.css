@@ -296,6 +296,44 @@
   .transport-keys button { font-size: 11px; }
 }
 
+/* Anchor above persistent errors. Taking space here would change the height
+   of the workspace and can even toggle the score dock when a notice expires. */
+.player-notice {
+  position: absolute;
+  z-index: 20;
+  bottom: max(8px, env(safe-area-inset-bottom));
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: max-content;
+  max-width: min(36rem, 100% - 16px);
+  padding: 3px 4px 3px 12px;
+  font: 500 13px/1.35 var(--font-sans);
+  background: var(--color-notator-panel);
+  color: var(--color-notator-text);
+  border: 1px solid var(--color-notator-border-bright);
+  box-shadow: var(--floating-shadow);
+  border-radius: 10px;
+}
+.player-notice span {
+  max-height: 25dvh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.player-notice button {
+  flex: none;
+  padding: 0 6px;
+  min-width: 36px;
+  min-height: 36px;
+  border-radius: 6px;
+  color: var(--color-notator-accent);
+  font-weight: 600;
+}
+.player-notice button:last-child { font-size: 20px; color: var(--color-notator-text-muted); }
+.player-notice button:hover { background: var(--color-notator-surface-hover); }
+
 /* Below the split-view threshold, Score and Tracks take turns sharing the
    same space. The tab strip and the return button stay available. */
 .studio-workspace { container: workspace / size; }

@@ -29,6 +29,7 @@ import { triggerDownload } from "@/lib/notator/download";
 import { useSearchParams } from "next/navigation";
 import type { SongChoice } from "@/components/files/OpenSongDialog";
 import { PlayerStart } from "@/components/ui/PlayerStart";
+import { PlayerNotice, type Notice } from "@/components/ui/PlayerNotice";
 import "./start.css";
 import {
   TransportBar,
@@ -211,7 +212,7 @@ function PlayerContent() {
   const [songBuffer, setSongBuffer] = useState<ArrayBuffer | null>(null);
   const [songFileName, setSongFileName] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const [statusNotice, setStatusNotice] = useState<string | null>(null);
+  const [statusNotice, setStatusNotice] = useState<Notice | null>(null);
   const [loadingFile, setLoadingFile] = useState(false);
 
   // Document metadata cached on load/refresh
@@ -399,7 +400,6 @@ function PlayerContent() {
   const loadId = useRef(0);
   const activePatternRef = useRef(0);
   const selectedTrackSlotRef = useRef(0);
-  const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const heldQwertyNotesRef = useRef<Map<string, {
     note: number; ch: number; buffered?: boolean;
   }>>(new Map());
@@ -446,11 +446,8 @@ function PlayerContent() {
     songFlagsRef.current = songFlags;
   }, [songFlags]);
 
-  const showNotice = useCallback((msg: string) => {
-    setStatusNotice(msg);
-    if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
-    noticeTimerRef.current = setTimeout(() => setStatusNotice(null), 3500);
-  }, []);
+  const showNotice = useCallback((message: string) => setStatusNotice({ message }), []);
+  const dismissNotice = useCallback(() => setStatusNotice(null), []);
 
   useEffect(()=>{
     const stop = () => tape.stop();
@@ -718,6 +715,7 @@ function PlayerContent() {
       setTrackClipboard(false);
       setRmgHyperDialog(null);
       setKeyWindow(null);
+      setStatusNotice(null);
       setSelectedChain(undefined);
       setMemoryBank(undefined);
       setEventList(null);
@@ -786,7 +784,7 @@ function PlayerContent() {
       }
       const np = doc.notepad();
       if (np?.autoOpen && np.lines.some((l) => l.trim().length > 0)) {
-        showNotice("This song has a Notepad note (Options → Notepad)");
+        setStatusNotice({ message: "Song notes available", notepad: true });
       }
 
       // Run once per successful file open, never on a pattern change, edit,
@@ -4028,30 +4026,23 @@ function PlayerContent() {
 
       {/* Status Notice & Error Bar */}
       {statusNotice && (
-        <div
-          role="status"
-          className="flex items-center justify-between border-t border-notator-cyan/40 bg-notator-cyan/10 px-4 py-1 text-xs text-notator-cyan"
-        >
-          <span>{statusNotice}</span>
-          <button
-            type="button"
-            onClick={() => setStatusNotice(null)}
-            className="text-[10px] hover:underline"
-          >
-            Dismiss
-          </button>
-        </div>
+        <PlayerNotice
+          key={statusNotice.notepad ? "notes" : "status"}
+          notice={statusNotice}
+          dismiss={dismissNotice}
+          openNotepad={() => setShowNotepad(true)}
+        />
       )}
       {error && (
         <div
           role="alert"
-          className="flex items-center justify-between border-t border-notator-red/40 bg-notator-red/10 px-4 py-1 text-xs text-notator-red"
+          className="flex max-h-[28dvh] flex-none items-start justify-between gap-3 overflow-auto border-t border-notator-red/40 bg-notator-red/10 px-4 py-1 text-xs text-notator-red"
         >
-          <span>{error}</span>
+          <span className="my-auto [overflow-wrap:anywhere]">{error}</span>
           <button
             type="button"
             onClick={() => setError(null)}
-            className="text-[10px] hover:underline"
+            className="my-auto min-h-8 font-semibold hover:underline"
           >
             Dismiss
           </button>

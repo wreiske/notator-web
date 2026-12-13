@@ -17,8 +17,10 @@ if (new URLSearchParams(window.location.search).get("vitals") === "1") {
           if (!metric.entries.length) return;
           const timing = metric.attribution;
           const phases = [timing.inputDelay, timing.processingDuration, timing.presentationDelay];
-          const handlers = timing.processedEventEntries.reduce(
-            (sum, event) => sum + (event.processingEnd - event.processingStart),
+          // Keyboard activation can dispatch a nested click. Summing their
+          // durations would count the same work twice.
+          const longestEvent = timing.processedEventEntries.reduce(
+            (longest, event) => Math.max(longest, event.processingEnd - event.processingStart),
             0,
           );
           // Processing can also include work *between* events. Report only
@@ -33,7 +35,7 @@ if (new URLSearchParams(window.location.search).get("vitals") === "1") {
             metric,
             [
               ` · waiting / processing / presentation ${phases.map(Math.round).join(" / ")} ms`,
-              ` · handlers ${Math.round(handlers)} ms`,
+              ` · longest event ${Math.round(longestEvent)} ms`,
               timing.longAnimationFrameEntries.length
                 ? ` · script / layout / paint / other ${work.map((n) => Math.round(n ?? 0)).join(" / ")} ms`
                 : "",
