@@ -390,7 +390,11 @@ fn split_transmissions_preserve_reply_positions_and_file_order() {
     assert_eq!(first.waits, [(4,5),(7,0)]);
     assert!(matches!(&tr.events[1], TrackEvent::Hardware(e) if matches!(e.message,
         HardwareMessage::Handshake {handshake: SysExHandshake::WaitBytesRestart { count:3 }})));
-    assert!(matches!(&tr.events[2], TrackEvent::SysEx(p) if p.waits.is_empty() && p.tick == 6));
+    // N:1488e re-enters 14832 directly after the wait. File ticks
+    // remain available from the editor and the individual streams.
+    assert!(matches!(&tr.events[1], TrackEvent::Hardware(e) if e.tick == 0));
+    assert!(matches!(&tr.events[2], TrackEvent::SysEx(p) if p.waits.is_empty() && p.tick == 0));
+    assert_eq!(transmissions(img.track(slot).unwrap()).nth(1).unwrap().1.tick, TICK_ORIGIN + 6);
     assert_eq!(img.to_bytes(), bytes);
     assert_eq!(extract_bulk_dump(img.track(slot).unwrap()).len(), 7);
     assert!(pack_sysex_event(0, &[0xf0, 0x7d, 0x80, 0xf7]).is_none());

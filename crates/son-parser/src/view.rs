@@ -106,35 +106,40 @@ impl Pending {
 fn view_events_with_channels(img: &SonImage, t: &TrackBlock, part: Part) -> Vec<Pending> {
     let mut out = Vec::new();
     let mut consumed = 0;
+    let mut chain = crate::sysex::RestartChain::default();
     for (index, ev) in t.events.iter().enumerate() {
         if index < consumed { continue; }
-        let early = ev.position() < TICK_ORIGIN;
+        let restart = chain.start(index);
+        let at = restart.unwrap_or_else(|| ev.position());
+        let early = at < TICK_ORIGIN;
         let tick = match part {
             Part::Main if early => {
                 // A logical transmission may cross the pickup boundary.
                 if ev.status() == 15 {
                     if let Some((_, n)) = crate::sysex::transmission(&t.events[index..], 0) {
                         consumed = index + n;
+                        chain.after(&t.events, consumed - 1, at);
                     }
                 }
                 continue;
             }
-            Part::Main => to_view_tick(img, ev.position()),
+            Part::Main => to_view_tick(img, at),
             Part::LeadIn if !early => continue,
-            Part::LeadIn => (TICK_ORIGIN - ev.position()).div_ceil(scale(img)),
+            Part::LeadIn => (TICK_ORIGIN - at).div_ceil(scale(img)),
         };
         let mut record = Pending {
             index,
             payload: None,
             channel: ev.channel(),
-            tick: ev.position() as i32 - TICK_ORIGIN as i32,
-            immediate: matches!(ev.status(), 3 | 7) || (ev.status() == 9 && ev.data2() != 0),
+            tick: at as i32 - TICK_ORIGIN as i32,
+            immediate: restart.is_some() || matches!(ev.status(), 3 | 7) || (ev.status() == 9 && ev.data2() != 0),
         };
         let mut e = match ev.status() {
             kind @ 8..=14 => TrackEvent::channel_message(tick, kind, ev.data1(), ev.data2()),
             0xF => {
                 let Some((packet, n)) = crate::sysex::transmission(&t.events[index..], tick) else { continue };
                 consumed = index + n;
+                chain.after(&t.events, consumed - 1, at);
                 TrackEvent::SysEx(packet)
             }
             _ => {
@@ -197,7 +202,8 @@ pub(crate) fn cursor_timing(
             } else {
                 ev.tick
             };
-            if first != ev.tick || next != ev.tick {
+            let stored = block.events[ev.index].position() as i32 - TICK_ORIGIN as i32;
+            if first != stored || next != stored {
                 shifts.push((ev.index, first, next));
             }
         }
@@ -219,10 +225,17 @@ pub(crate) fn view_track(img: &SonImage, slot: u16, t: &TrackBlock) -> Track {
     // lead-in (below) and is left alone by the note editor.
     let mut main_with_ch = view_events_with_channels(img, source, Part::Main);
     let mut lead_in_with_ch = view_events_with_channels(img, source, Part::LeadIn);
-    let events: Vec<TrackEvent> = main_with_ch.iter()
-        .filter_map(|e| e.payload.as_ref())
-        .filter(|e| !matches!(e, TrackEvent::Hardware(_)))
-        .cloned().collect();
+    let events: Vec<TrackEvent> = main_with_ch.iter().filter_map(|e| {
+        let mut raw = match e.payload.as_ref()? {
+            TrackEvent::Hardware(_) => return None,
+            ev => ev.clone(),
+        };
+        // A P_USER 127 restart can play ahead of its stored position.
+        if let TrackEvent::SysEx(packet) = &mut raw {
+            packet.tick = to_view_tick(img, source.events[e.index].position());
+        }
+        Some(raw)
+    }).collect();
     // Keep the editor's file order, but make even out-of-order imports safe
     // for binary search during playback. Equal ticks retain their MIDI order.
     main_with_ch.sort_by_key(|e| e.tick);

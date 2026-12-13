@@ -125,6 +125,8 @@ Use the original printer adaptation and local font files when comparing stored s
 
 ## Hardware
 
+The [bulk dump comparison](../tools/oracle/321.md#bulk-dump-replies) replayed 62 cases twice on the emulated ST. Each run matched the reconstructed bytes of 166 complete packets. P_USER 127 can send the following packet early while its saved position stays put. Response timeouts, two-byte payloads and effects on other tracks differ. In particular, the web transfer stops on timeout. Use the [device guide](device-setup.md#playback-and-live-connections) to choose a wait or inspect a song without enabling output.
+
 Use **M → Name** to change a channel label for a specific port. All [96 names](../tools/oracle/321.md#midi-port-labels) were checked against 3.21. Auto Map considers labels on ports that play notes. [MIDI Map](device-setup.md#port-assignments) keeps the six sets of sixteen channels separate through playback, live input, cueing and studio export. The 129 archived songs exercise single-port output. An additional generated song plays six instruments at once on A1 through F1. Tests check its program changes, bank selection, attacks, releases, chase, kit routing, volume, pan and reset with simulated devices.
 
 [Device setup](device-setup.md) distinguishes recorded bytes, matched patches and inferred sounds. The implementation covers selected Korg M1, Kawai K1/K1m, Alesis HR-16/16B, Roland U-20/U-220 and Sound Canvas data. A program number alone cannot identify the contents of a user's rewritable bank. The browser uses General MIDI instruments, layers, splits, rhythm assignments and effects where the data supports them.

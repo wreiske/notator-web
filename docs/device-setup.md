@@ -128,11 +128,11 @@ Use **MIDI Map → Auto Map** and expand **Device setup** to inspect the evidenc
 
 The MIDI panel maps ST In 1 and Unitor In 2–3 independently. One physical input can occupy one slot at a time. Logical output ports A–F can follow the default, point to their own device or use the built-in synth. Clock and click have independent destinations in Song Settings. The mixer always uses port A. Its pitch-bend-encoded fader and switch messages bypass GM channel remapping and the internal synth. Slot 7 controller templates use the track's output and the normal channel map. A controller can emit one well-formed channel or SysEx message. The synth approximates pressure with a modest gain change and supports RPN 0 pitch bend sensitivity.
 
-Only local songs can transmit setup dumps. Select the output and enable SysEx before sending. Shared or drive songs remain inspectable. Manual transmission pauses playback. Replies are consumed before Thru and recording. A timeout aborts the pending transfer. The player keeps the rhythm running on the other tracks and ports during a wait. A byte-count timeout restarts on partial input. Timers approximate the Atari's busy loops with a 610 ms inactivity interval and 7 ms per EOX unit. The actual hardware can differ.
+Only local songs can transmit setup dumps. Select the output and enable SysEx before sending. Shared or drive songs remain inspectable. Manual transmission pauses playback. Replies are consumed before Thru and recording. A timeout aborts the pending transfer. The player keeps the rhythm running on the other tracks and ports during a wait. The [3.21 transfer comparisons](../tools/oracle/321.md#bulk-dump-replies) use simulated inputs at both file resolutions. Response time on a physical instrument can differ.
 
 - P_USER 120 discards a count of ST input bytes. The same bytes count toward an outstanding byte wait.
-- P_USER 125 waits for an EOX on any of the three inputs.
-- P_USER 127 closes the message, waits for ST input bytes and starts a new message.
+- P_USER 125 waits for an end-of-exclusive byte (F7) on any of the three inputs. Choose 128–255 for an Atari-compatible wait. The Atari times out immediately on 0–127. The web player allows 1.8 seconds for the upper range and keeps 7 ms per unit for lower values in existing songs.
+- P_USER 127 closes the message, waits for ST input bytes and starts a new message. When the command is directly between an extended packet and the next packet, 3.21 reads both ahead. Playback can send the second packet before its saved tick. The editor preserves the original positions.
 - P_USER 126 preserves the split positions inside one message. Zero-byte waits work directly on Web MIDI. The [Web MIDI specification](https://www.w3.org/TR/webmidi/#dom-midioutput-send) requires complete messages, so a nonzero mid-packet wait is blocked before sending the packet. In supported browsers the editor can send that sequence on a dedicated half-duplex or full-duplex raw MIDI adapter with both read and write streams at 31,250 baud. The user explicitly chooses that adapter through [Web Serial](https://developer.mozilla.org/en-US/docs/Web/API/Serial/requestPort) for each transfer. Normal USB MIDI interfaces should use Web MIDI.
 
 ### Setup time and the first notes
@@ -147,7 +147,7 @@ When stopped, choose **Flags → MIDI output timing → DIN cable** to pace song
 
 The player applies this setting when starting internal playback. Thru, manual transfers, the synth, external sync and starts with recording armed keep direct timing. Stop or Panic cancels pending playback. The player waits for the final messages and replies when a song reaches its own end. See the [cable comparison](../tools/oracle/321.md#optional-din-output-timing).
 
-On a raw serial link the first reply timeout includes the time to transmit all preceding bytes, even when a message is split across a wait. A 16,350-byte message on a MIDI cable takes about 5.23 seconds. Replies can arrive during transmission. Each additional expected byte gets a fresh 610 ms window. A missing reply halts the transfer.
+On a raw serial link the first reply timeout includes the time to transmit all preceding bytes, even when a message is split across a wait. A 16,350-byte message on a MIDI cable takes about 5.23 seconds. Replies can arrive during transmission. Each additional expected byte gets a fresh 1.25-second window. MIDI clock and Active Sensing bytes do not count. A missing reply halts the transfer.
 
 [Capture instructions](../tools/oracle/321.md) cover the emulated ST and the generated test song. Automated duplex tests use streams with scripted replies. The tests establish software behavior only. Retain a backup of any programmable hardware before sending a real memory dump.
 

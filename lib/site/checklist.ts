@@ -519,10 +519,15 @@ export const checklist: Area[] = [
         "In two passes over 56 setups close to the limit, the estimated queue delay was within four file ticks of the ST. The editor flags close calls and leaves reply time open.",
         "setup-dumps-and-overload",
       ),
-      tested(
+      compared(
         "SysEx replies and waits",
-        "Scripted streams exercise byte waits, timeouts, complete messages and replies. The bank picker itself sends no data.",
-        bank + "playback-and-live-connections",
+        "Two runs of 62 setups checked byte counts, end-of-message waits and replies arriving in pieces. Each run matched the reconstructed bytes of 166 complete packets.",
+        "bulk-dump-replies",
+      ),
+      partial(
+        "Missing replies and short packets",
+        "After a timeout 3.21 can carry on sending. The browser stops the transfer and keeps the other tracks moving. It also closes short packets that 3.21 left open.",
+        "bulk-dump-replies",
       ),
       partial(
         "Transfers with mid-packet waits",

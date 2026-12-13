@@ -76,12 +76,16 @@ interface Wait {
   timer?: ReturnType<typeof setTimeout>;
 }
 
-// N:14492 and N:148c4 use count-down loops on an 8 MHz 68000. Approximate
-// them with monotonic timers. The byte timeout restarts on every input byte.
+// At N:148c4 the measured per-byte wait varied from 688 to 1197 ms
+// with input traffic. Use a margin over the busy run. N:14488 clears
+// the low EOX bits, so all high values have the same budget (up to
+// 1711 ms measured). Keep short web waits usable for older songs.
 // At the ST MIDI port a byte takes ten bit times including framing.
 export const MIDI_BYTE_MS = (10 * 1000) / 31_250;
-const BYTE_TIMEOUT_MS = 610;
-const EOX_UNIT_MS = 7;
+export const BYTE_TIMEOUT_MS = 1250;
+export function eoxTimeoutMs(value: number) {
+  return value >= 128 ? 1800 : value * 7;
+}
 const MAX_QUEUE = 4096;
 
 /** One ordered transfer per physical output. Waits gate later device
@@ -219,7 +223,7 @@ export class BulkTransfer {
         const remaining = eox ? 1 : command.count;
         if (!remaining) continue;
         const timeout = eox
-          ? command.timeoutUnits * EOX_UNIT_MS
+          ? eoxTimeoutMs(command.timeoutUnits)
           : BYTE_TIMEOUT_MS;
         // Still accept early replies on a duplex adapter. Allow the full
         // response interval after the last queued byte leaves the wire.

@@ -98,27 +98,36 @@ def tap_inputs(log, target):
 SETUP = {0x148ac: 'queued', 0x15be8: 'lag', 0x15c06: 'watchdog',
          0x14bc2: 'release', 0x15c7c: 'locate'}
 
+# The byte counter at 148b8 changes on partial responses. Capture the
+# EOX budget at 1448e, after 145be has merged bit 7, before the shift.
+BULK = {0x14548: 'ignore', 0x1448e: 'eox', 0x144a2: 'eoxTimeout',
+        0x144aa: 'eoxDone', 0x148b8: 'bytes', 0x148d4: 'byteTimeout',
+        0x148dc: 'byteDone'}
 
-def setup_trace(init, root):
+
+def setup_trace(init, root, branches):
     marker = root / 'setup.ini'
-    marker.write_text('m $2013e-$2014a\n')
-    for address in SETUP:
+    marker.write_text('m $2013e-$2014a\n' + ('r\n' if branches is BULK else ''))
+    for address in branches:
         runtime = address + 0x5f94
         init.write(f'b pc = ${runtime:x} && VBL > {START_FRAME} :trace :file {marker} :noinit\n')
 
 
-def setup_positions(log, target):
+def setup_positions(log, target, branches):
     reports = []
     branch = None
     for line in log.read_bytes().splitlines():
         pc = re.search(rb'pc = \$([0-9a-f]+)', line, re.I)
         if pc:
-            branch = SETUP.get(int(pc[1], 16) - 0x5f94)
+            branch = branches.get(int(pc[1], 16) - 0x5f94)
         elif branch and line.startswith(b'0002013E:'):
             values = line.split()
             live = int(b''.join(values[1:5]), 16)
             processed = int(b''.join(values[9:13]), 16)
             reports.append(dict(branch=branch, live=live - 7680, processed=processed - 7680))
+        elif branch and branches is BULK and line.startswith(b'  D0 ') and reports:
+            reports[-1]['value'] = int(line.split()[5], 16) & 255
+            branch = None
     target.write_text(json.dumps(reports) + '\n')
 
 
@@ -285,9 +294,9 @@ def instrument(hatari, work, options):
             touch = bool(os.getenv('ORACLE_TOUCH'))
             record = bool(os.getenv('ORACLE_RECORD'))
             faders = bool(os.getenv('ORACLE_FADERS'))
-            setup = bool(os.getenv('ORACLE_SETUP'))
+            setup = BULK if os.getenv('ORACLE_BULK') else SETUP if os.getenv('ORACLE_SETUP') else None
             if setup:
-                setup_trace(init, root)
+                setup_trace(init, root, setup)
             if faders:
                 fader_trace(init, root)
             if record:
@@ -350,7 +359,7 @@ def instrument(hatari, work, options):
             if image.is_file() and not image.is_symlink():
                 (work / 'PROBE.IMG').write_bytes(image.read_bytes())
         if setup:
-            setup_positions(log, work / 'setup.json')
+            setup_positions(log, work / 'setup.json', setup)
         if touch:
             touch_writes(log, work / 'touch.json')
         if faders:

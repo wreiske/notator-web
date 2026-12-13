@@ -85,6 +85,63 @@ test("EOX accepts any port, times out without sending the next packet and cancel
   assert.equal(sent.length, 1);
 });
 
+test("a delayed 3.21 input stream can release two packets and a partial reply gets a fresh budget", (t) => {
+  const { transfer, sent, errors, advance } = output(t);
+  transfer.enqueue([packet(1), restart(5), packet(2), restart(2), packet(3)]);
+  advance(750);
+  assert.ok(transfer.receive([0x90, 37, 71]));
+  advance(700);
+  assert.ok(transfer.receive([0xc0, 21]));
+  assert.deepEqual(sent.map((s) => s.bytes), [packet(1).bytes, packet(2).bytes]);
+  advance(1198);
+  assert.deepEqual(errors, []);
+  assert.equal(transfer.receive([0xf8, 0xfe]), false);
+  advance(53);
+  assert.equal(errors.length, 1);
+  assert.equal(sent.length, 2);
+});
+
+test("the upper EOX range shares one timeout and never advances on an incomplete reply", (t) => {
+  const { transfer, errors, sent, advance } = output(t);
+  for (const timeoutUnits of [128, 255]) {
+    const wait = {kind: "waitEox", timeoutUnits};
+    transfer.enqueue([wait, packet(1), wait, packet(2)]);
+    advance(1712);
+    assert.equal(transfer.receive([0xf0, 0x7d, 6]), false);
+    assert.equal(transfer.receive([0xf7], 2), true);
+    advance(1801);
+    assert.equal(transfer.aborted, true);
+    transfer.cancel();
+  }
+  assert.equal(errors.length, 2);
+  assert.deepEqual(sent.map((s) => s.bytes), [packet(1).bytes, packet(1).bytes]);
+});
+
+test("a restart chain plays at the first packet while editing retains all original positions", async (t) => {
+  for (const high of [false,true]) {
+    const doc = await newSonDocument();
+    t.after(() => doc.close());
+    doc.setHiRes1536(high);
+    doc.createTrack(1,0);
+    const add = n => doc.addSysexPacket(1,0,n,[0x7d,n,1]);
+    add(6);
+    doc.addSysexHandshake(1,0,13,restart(3));
+    add(35);
+    doc.addSysexHandshake(1,0,40,restart(0));
+    add(45);
+    doc.addSysexHandshake(1,0,52,{kind:"waitEox",timeoutUnits:128});
+    add(66);
+    add(90);
+    const bytes = doc.toBytes();
+    const track = doc.patternTracks(1)[0];
+    assert.deepEqual(track.events.map(e=>e.tick),[6,6,6,6,6,52,66,90]);
+    assert.deepEqual(doc.songData().patterns[1].tracks[0].events.map(e=>e.tick),[6,35,45,66,90]);
+    assert.deepEqual(doc.extractBulkDump(1,0).map(e=>e.message?.tick??e.tick),[6,13,35,40,45,52,66,90]);
+    assert.deepEqual(doc.reassembleSysexStreams(1,0).map(e=>e.tick),[6,35,45,66,90]);
+    assert.deepEqual(doc.toBytes(),bytes);
+  }
+});
+
 async function split(t, count = 2) {
   const doc = await newSonDocument();
   t.after(() => doc.close());
@@ -394,13 +451,13 @@ function longPacket(size, waits) {
 test("a raw byte wait includes the transmission time of earlier packets and fragments", (t) => {
   const { transfer, sent, errors, advance } = output(t, true);
   // The first packet occupies 5,232 ms. The next 2,400 bytes before
-  // the wait take another 768 ms. Leave 610 ms to receive each byte.
+  // the wait take another 768 ms. Leave 1,250 ms to receive each byte.
   transfer.enqueue([longPacket(16350),longPacket(2404,[[2400,2]]),packet(1)]);
   assert.deepEqual(sent.map(x=>x.bytes.length),[16350,2400]);
-  advance(6609);
+  advance(7249);
   assert.deepEqual(errors, []);
   assert.equal(transfer.receive([0xf8,1]), true);
-  advance(609);
+  advance(1249);
   assert.equal(transfer.receive([2]), true);
   assert.deepEqual(sent.map(x=>x.bytes.length),[16350,2400,4,4]);
   assert.equal(transfer.waiting, false);

@@ -149,3 +149,28 @@ test("a close call and a device handshake do not promise a song position", async
   assert.doesNotMatch(summary(), /MIDI song position/);
   assert.equal(button("Send sequence").disabled, true);
 });
+
+test("the handshake composer explains 3.21 timeouts and remembers each command’s own range", async (t) => {
+  const doc = await open(t, "tiny_60_1");
+  await mount(t, editor(doc));
+  const kind = $('option[value="waitEox"]').closest("select");
+  const field = $('input[max="255"]');
+  assert.equal(kind.value, "waitEox");
+  assert.equal(field.value, "128");
+  assert.match(document.body.textContent, /1,800 ms/);
+  await setValue(field, "10");
+  assert.match(document.body.textContent, /70 ms/);
+  await setValue(kind, "waitBytesRestart");
+  assert.equal(field.max, "127");
+  assert.equal(field.value, "3");
+  assert.match(document.body.textContent, /1.25 seconds per reply byte/);
+  await setValue(kind, "waitEox");
+  assert.equal(field.value, "10");
+  await click(button("Add Handshake"));
+  assert.match(document.body.textContent, /immediate timeout in 3.21/);
+  assert.equal(
+    doc.extractBulkDump(1, 0).find((s) => s.step === "handshake").handshake
+      .timeoutUnits,
+    10,
+  );
+});

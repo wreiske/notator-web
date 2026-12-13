@@ -31,7 +31,7 @@ pub enum SysExHandshake {
     /// while still decrementing WaitBytes counter `0x1a16c`.
     IgnoreBytes { count: u8 },
     /// `P_USER 125` (`N:0x14480`): standalone wait for incoming `0xF7` EOX on any MIDI-IN port
-    /// (`timeout_units * 1024` spin iterations).
+    /// (N:14488 clears the low seven bits before N:145be merges bit 7).
     WaitEox { timeout_units: u8 },
     /// `P_USER 126` (`"E&WaitBytes&E"`, `N:0x1489c`): mid-SysEx wait for `count` (`0..=127`) ST MIDI-IN bytes
     /// WITHOUT emitting `0xF7`/`0xF0` (next `0xF0` event continues the SAME SysEx stream!).
@@ -178,6 +178,31 @@ pub fn transmission(events: &[Event], tick: u32) -> Option<(crate::types::SysExE
     Some((crate::types::SysExEvent { tick, data, waits }, n))
 }
 
+/// N:14862..1489a looks past the final extension for P_USER 127.
+/// It closes this packet, waits for the reply and immediately starts
+/// the next packet without consulting either later file position.
+/// Keep the two messages separate so Web MIDI can send complete frames.
+#[derive(Default)]
+pub(crate) struct RestartChain {
+    next: Option<(usize, u32)>,
+}
+
+impl RestartChain {
+    /// The wait and the packet after it both run at the original start.
+    pub fn start(&self, index: usize) -> Option<u32> {
+        self.next.filter(|&(wait, _)| index == wait || index == wait + 1).map(|(_, at)| at)
+    }
+
+    pub fn after(&mut self, events: &[Event], last: usize, at: u32) {
+        self.next = match &events[last..] {
+            [lead, wait, next, ..] if !lead.ext.is_empty() && next.status() == 15
+                && matches!(decode_sysex_handshake(wait), Some(SysExHandshake::WaitBytesRestart { .. })) =>
+                    Some((last + 1, at)),
+            _ => None,
+        };
+    }
+}
+
 pub fn transmissions(t: &TrackBlock) -> impl Iterator<Item = (usize, crate::types::SysExEvent, usize)> + '_ {
     let mut i = 0;
     std::iter::from_fn(move || {
@@ -269,10 +294,13 @@ pub fn setup_timing(img: &SonImage, track: &TrackBlock) -> SetupTiming {
     let mut peak = 0;
     let mut ready_ms = launch_ms;
     let mut opening_only = false;
-    for (index, (_, stream, _)) in transmissions(track).enumerate() {
-        opening_only = index == 0 && stream.tick == TICK_ORIGIN;
+    let mut chain = RestartChain::default();
+    for (index, (first, stream, last)) in transmissions(track).enumerate() {
+        let at = chain.start(first).unwrap_or(stream.tick);
+        chain.after(&track.events, last, at);
+        opening_only = index == 0 && at == TICK_ORIGIN;
         bytes += stream.data.len();
-        let when = f64::from(stream.tick.saturating_sub(TICK_ORIGIN)) * 1000.0 / rate;
+        let when = f64::from(at.saturating_sub(TICK_ORIGIN)) * 1000.0 / rate;
         ready_ms = ready_ms.max(when) + stream.data.len() as f64 * ST_BYTE_MS;
         let blocked_ms = (ready_ms - when - TX_CAPACITY as f64 * ST_BYTE_MS).max(0.0);
         peak = peak.max((blocked_ms * rate / 1000.0) as u32);

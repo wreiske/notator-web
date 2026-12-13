@@ -108,7 +108,7 @@ export const midiGuides: Guide[] = [
     description:
       "Tell a Program Change from a System Exclusive dump. Inspect stored patches and try a companion .SON, .MID or .SYX bank without sending it to a device.",
     keywords:
-      "SysEx syx bulk dump setup patch Kawai Roland Korg Alesis banks programs PC 108 sound audition DEADNITE",
+      "SysEx syx bulk dump setup patch Kawai Roland Korg Alesis banks programs PC 108 sound audition DEADNITE handshake P_USER EOX wait reply",
     action: pickSong,
     parts: [
       {
@@ -149,6 +149,17 @@ export const midiGuides: Guide[] = [
           "Leave enough time between the setup and the first notes. If the instrument needs to reply, allow extra time. Test a copy before changing the original.",
         ],
         note: "The estimate uses one track at the saved tempo. Other tracks, tempo changes and the instrument itself can change the result. Opening the editor sends nothing.",
+      },
+      {
+        title: "Read the waits between packets",
+        body: "A handshake tells the sequencer when to continue. In the **SysEx Bulk Dump Editor**, look for the P_USER number between two packets. A later tick on the next packet doesn’t always mean a longer pause.",
+        steps: [
+          "**127** closes the first packet. The next one can start as soon as the requested bytes reach ST In 1. Check the return cable if the transfer stops.",
+          "**126** continues the same message. A zero count joins the parts. Pausing inside the message for a reply needs a compatible raw serial adapter.",
+          "**125** listens for the end of a SysEx reply on any input. Use a value from 128 to 255 if the song will also play on a 3.21 Atari. Lower values time out immediately there.",
+          "**120** discards incoming bytes on ST In 1. Those bytes can still satisfy a wait.",
+        ],
+        note: "The web player stops a transfer on timeout. Other tracks can keep playing. The editor preserves the saved tick of each packet.",
       },
       {
         title: "Keep hardware transfers deliberate",

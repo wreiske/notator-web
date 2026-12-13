@@ -2,7 +2,9 @@
 
 import { useEffect, useRef, useState } from "react";
 import {
+  BYTE_TIMEOUT_MS,
   dumpCommands,
+  eoxTimeoutMs,
   validSysEx,
   type DumpCommand,
 } from "@/lib/midi/bulk-transfer";
@@ -22,6 +24,13 @@ import {
 } from "@/lib/son-parser/wasm-adapter";
 import { getMidiManager } from "@/lib/midi/midi-manager";
 import { NativeDialog } from "@/components/ui/NativeDialog";
+
+const handshakeLabels = {
+  ignoreBytes: "P_USER 120 · Ignore bytes",
+  waitEox: "P_USER 125 · Wait for EOX",
+  waitBytesContinue: "P_USER 126 · Wait and continue",
+  waitBytesRestart: "P_USER 127 · Wait and restart",
+} satisfies Record<SysExHandshake["kind"], string>;
 
 interface SysexEditorDialogProps {
   open: boolean;
@@ -193,7 +202,13 @@ export function SysexEditorDialog({
   // Handshake composer
   const [hsTick, setHsTick] = useState(0);
   const [hsKind, setHsKind] = useState<SysExHandshake["kind"]>("waitEox");
-  const [hsValue, setHsValue] = useState(10);
+  const [hsValues, setHsValues] = useState({
+    waitEox: 128,
+    ignoreBytes: 10,
+    waitBytesContinue: 0,
+    waitBytesRestart: 3,
+  });
+  const hsValue = hsValues[hsKind];
 
   const reload = () => {
     try {
@@ -513,14 +528,14 @@ export function SysexEditorDialog({
                       <span className="font-mono text-[9px] text-notator-text-dim">
                         tick {step.tick}
                       </span>
-                      <span className="font-bold uppercase">
-                        Handshake: {step.handshake.kind}
+                      <span className="font-bold">
+                        {handshakeLabels[step.handshake.kind]}
                       </span>
                       <span className="text-[9px]">
                         (
                         {"count" in step.handshake
                           ? `count=${step.handshake.count}`
-                          : `timeout=${step.handshake.timeoutUnits}`}
+                          : `value ${step.handshake.timeoutUnits} · ${eoxTimeoutMs(step.handshake.timeoutUnits)} ms here · ${step.handshake.timeoutUnits >= 128 ? "waits" : "immediate timeout"} in 3.21`}
                         )
                       </span>
                     </div>
@@ -638,24 +653,21 @@ export function SysexEditorDialog({
                 }
                 className="rounded border border-notator-border bg-notator-bg px-2 py-1 text-[10px]"
               >
-                <option value="ignoreBytes">P_USER 120 — Ignore N Bytes</option>
-                <option value="waitEox">P_USER 125 — Wait EOX (Timeout)</option>
-                <option value="waitBytesContinue">
-                  P_USER 126 — Wait N Bytes &amp; Continue
-                </option>
-                <option value="waitBytesRestart">
-                  P_USER 127 — Wait N Bytes &amp; Restart
-                </option>
+                {Object.entries(handshakeLabels).map(([kind, label]) => (
+                  <option key={kind} value={kind}>{label}</option>
+                ))}
               </select>
             </label>
             <label className="flex flex-col gap-0.5 text-[9px] text-notator-text-dim w-24">
-              {hsKind === "waitEox" ? "Timeout" : "Byte Count"}
+              {hsKind === "waitEox" ? "EOX value" : "Byte count"}
               <input
                 type="number"
                 min={0}
                 max={hsKind.startsWith("waitBytes") ? 127 : 255}
                 value={hsValue}
-                onChange={(e) => setHsValue(Number(e.target.value))}
+                onChange={(e) =>
+                  setHsValues({ ...hsValues, [hsKind]: Number(e.target.value) })
+                }
                 className="rounded border border-notator-border bg-notator-bg px-1.5 py-1 text-[10px] tabular-nums"
               />
             </label>
@@ -667,6 +679,25 @@ export function SysexEditorDialog({
               Add Handshake
             </button>
           </div>
+          <p className="mt-2 text-[11px] leading-relaxed text-notator-text-dim" aria-live="polite">
+            {hsKind === "waitEox" ? (
+              <>
+                Wait up to {eoxTimeoutMs(hsValue).toLocaleString("en-US")} ms for the end of a SysEx reply on any input.
+                {" "}Use 128–255 for Atari playback. Values below 128 time out immediately in 3.21.
+              </>
+            ) : hsKind === "ignoreBytes" ? (
+              "Discard the next bytes on ST In 1. They still count toward an active byte wait."
+            ) : (
+              <>
+                {hsKind === "waitBytesRestart"
+                  ? "Place between packets. The next packet can start as soon as the reply arrives, even ahead of its saved tick."
+                  : hsValue
+                    ? "A pause inside one packet needs a raw serial adapter."
+                    : "Join adjacent fragments as one message without waiting."}
+                {hsValue > 0 && ` Allow ${BYTE_TIMEOUT_MS / 1000} seconds per reply byte on ST In 1.`}
+              </>
+            )}
+          </p>
         </div>
       </fieldset>
     </NativeDialog>
