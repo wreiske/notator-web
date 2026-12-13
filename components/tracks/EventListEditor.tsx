@@ -286,7 +286,7 @@ export function EventListEditor({
       if (top < 36 || top + element.offsetHeight > container.clientHeight)
         container.scrollTop += top - container.clientHeight / 2;
     }
-  }, [followed, firstRow, focus, rows]);
+  }, [followed, firstRow, focus, rows, matrix]);
   const movable = rows.filter((e) => e.movable);
   const all = !!movable.length && movable.every((e) => selected.has(e.index));
   const selection = Array.from(selected);
@@ -893,7 +893,9 @@ export function EventListEditor({
           aria-keyshortcuts="K"
           disabled={learn || inserting}
         >
-          Matrix<span className="event-key"> · K</span>
+          <span className="matrix-label">Matrix</span>
+          <span className="event-return">← Events</span>
+          <span className="event-key"> · K</span>
         </button>
         <button
           type="button"
@@ -905,7 +907,7 @@ export function EventListEditor({
           aria-pressed={graphic}
           aria-keyshortcuts="G"
         >
-          Graphic<span className="event-key"> · G</span>
+          <span className="graphic-label">Graphic</span><span className="event-key"> · G</span>
         </button>
         <button type="button" className={button + " event-toggle"}
           aria-expanded={tools === "filters"} onClick={() => setTools(tools === "filters" ? null : "filters")}>

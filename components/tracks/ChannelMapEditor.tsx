@@ -329,7 +329,7 @@ export function ChannelMapEditor({
         </>
       }
     >
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-notator-border px-3 py-3">
+      <div className="map-controls flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-notator-border px-3 py-3">
         <button
           type="button"
           id="channel-map-auto"
@@ -350,7 +350,7 @@ export function ChannelMapEditor({
               ? matches
                 ? `${matches} channel${matches === 1 ? "" : "s"} matched. Press ▶ to preview a sound.`
                 : "No new matches. Choose a sound manually or reset the map."
-              : "Match track names and device settings. Press ▶ to hear a sound.")}
+              : "Match tracks and devices. Press ▶ to listen.")}
         </div>
         <label className="ml-auto flex cursor-pointer items-center gap-2 text-notator-text-muted">
           <input
@@ -385,6 +385,7 @@ export function ChannelMapEditor({
           </span>
         </label>
       )}
+      <div className="map-banks">
       <DeviceSetupPanel
         setup={setup}
         exportHr16={exportHr16}
@@ -407,8 +408,9 @@ export function ChannelMapEditor({
         ))}
       </DeviceSetupPanel>
       <CompanionBank setup={setup} source={song} {...bankActions} />
+      </div>
       {ports.length > 1 && (
-        <div className="border-y border-notator-border bg-notator-bg px-3 py-2">
+        <div className="map-ports border-y border-notator-border bg-notator-bg px-3 py-2">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
             <span className="font-sans text-xs font-medium text-notator-text-muted">
               Output port
@@ -538,7 +540,7 @@ export function ChannelMapEditor({
                         ? "Suggested from a muted track. Check the sound before applying."
                         : undefined
                     }
-                    className={`min-w-0 truncate text-[10px] ${pinned && !mutedHint ? "text-notator-green" : "text-notator-amber"}`}
+                    className={`map-status text-[11px] ${pinned && !mutedHint ? "text-notator-green" : "text-notator-amber"}`}
                   >
                     {state}
                   </span>

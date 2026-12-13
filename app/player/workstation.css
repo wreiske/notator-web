@@ -66,8 +66,9 @@
 }
 .command-search label:focus-within {
   border-color: var(--color-notator-accent);
+  box-shadow: 0 0 0 1px var(--color-notator-accent);
 }
-.command-search input {
+#player-commands .command-search input {
   border: none;
   background: none;
   font-size: 16px;

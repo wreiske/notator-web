@@ -127,6 +127,7 @@ interface TransportBarProps {
   onMidiPanic?: () => void;
   onOpenMidiSettings?: () => void;
   onOpenChannelMap?: () => void;
+  onAutoMap?: () => void;
   // Editors & Dialogs
   onOpenScoreEditor?: () => void;
   onOpenPianoRoll?: () => void;
@@ -275,6 +276,7 @@ export function TransportBar({
   onMidiPanic,
   onOpenMidiSettings,
   onOpenChannelMap,
+  onAutoMap,
   onOpenScoreEditor,
   onOpenPianoRoll,
   onOpenEventList,
@@ -600,6 +602,11 @@ export function TransportBar({
             label: "MIDI Channel Map…",
             onClick: onOpenChannelMap,
             disabled: !hasSong || !onOpenChannelMap,
+          },
+          {
+            label: "Auto Map instruments…",
+            onClick: onAutoMap,
+            disabled: !hasSong || !onAutoMap,
           },
           {
             label: "Drum Map Editor…",
@@ -966,6 +973,7 @@ export function TransportBar({
       onMidiPanic,
       onOpenMidiSettings,
       onOpenChannelMap,
+      onAutoMap,
       onOpenScoreEditor,
       onOpenPianoRoll,
       onOpenEventList,

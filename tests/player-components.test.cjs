@@ -250,3 +250,152 @@ test("tap selects by array index, double-click opens once, and edit shortcuts fo
     ["rename", 1, "KICKDRUM"],
   ]);
 });
+
+test("hidden mobile panels wait for first use, pause subscriptions, and preserve edits", async (t) => {
+  const { WorkstationPanel } = require("../components/tracks/WorkstationPanel.tsx");
+  const { useEffect } = require("react");
+  let renders = 0,
+    listeners = 0;
+  function Params() {
+    renders++;
+    useEffect(() => {
+      listeners++;
+      return () => {
+        listeners--;
+      };
+    }, []);
+    return h("input", { defaultValue: "draft" });
+  }
+  const view = (visible) => h(WorkstationPanel, { visible }, h(Params));
+  const render = await mount(t, view(false));
+  assert.equal(renders, 0);
+  await render(view(true));
+  assert.equal(listeners, 1);
+  const input = $("input");
+  await setValue(input, "25");
+  await render(view(false));
+  assert.equal(listeners, 0);
+  await render(view(true));
+  assert.equal(listeners, 1);
+  assert.equal($("input"), input);
+  assert.equal(input.value, "25");
+});
+
+const point = async (node, type, x, y, extra = {}) =>
+  act(() => {
+    node.dispatchEvent(
+      Object.assign(
+        new MouseEvent(type, {
+          bubbles: true,
+          cancelable: true,
+          clientX: x,
+          clientY: y,
+          button: 0,
+        }),
+        {
+          pointerType: "touch",
+          isPrimary: true,
+          pointerId: 1,
+          ...extra,
+        },
+      ),
+    );
+  });
+
+test("matrix hand and empty-space touch drags navigate without painting notes", async (t) => {
+  const { EventMatrix } = require("../components/tracks/EventMatrix.tsx");
+  const changes = [];
+  await mount(
+    t,
+    h(EventMatrix, {
+      snapshot: { events: [], fileTickScale: 1, revision: "1" },
+      shown: [],
+      signatures: [],
+      focus: -1,
+      cursor: 0,
+      snap: 24,
+      channel: 1,
+      select: () => assert.fail("pan selected a note"),
+      edit: (change) => changes.push(change),
+    }),
+  );
+  const sheet = $('svg[aria-label="Notes by pitch and time"]');
+  sheet.setPointerCapture = () => {};
+  sheet.getBoundingClientRect = () => ({ top: 0, left: 0, width: 528, height: 164 });
+  await point(sheet, "pointerdown", 230, 70);
+  await point(sheet, "pointermove", 170, 70);
+  await point(sheet, "pointerup", 170, 70);
+  assert.equal(sheet.parentElement.scrollLeft, 60);
+  await click(button("Pan"));
+  await point(sheet, "pointerdown", 180, 72, { pointerType: "pen" });
+  await point(sheet, "pointermove", 156, 70, { pointerType: "pen" });
+  await point(sheet, "pointercancel", 156, 70, { pointerType: "pen" });
+  assert.equal(sheet.parentElement.scrollLeft, 84);
+  assert.deepEqual(changes, []);
+  await click(button("Velocity"));
+  await click(button("Select"));
+  assert.equal(button("Velocity").getAttribute("aria-pressed"), "false");
+  assert.equal(button("Select").getAttribute("aria-pressed"), "true");
+});
+
+test("on the piano roll touch pans empty space, ignores secondary touches and draws only with the pencil", async (t) => {
+  const { PianoRollEditor } = require("../components/tracks/PianoRollEditor.tsx");
+  const saved = [];
+  const track = {
+    name: "Kick",
+    trackIndex: 0,
+    channel: 9,
+    slot: 0,
+    loopTicks: 0,
+    params: { port: 0, channel: 10 },
+  };
+  const roll = { sourceSlot: 0, fileTickScale: 1, defaultChannel: 9, notes: [] };
+  globalThis.ResizeObserver = class {
+    observe() {}
+    disconnect() {}
+  };
+  t.after(() => {
+    delete globalThis.ResizeObserver;
+  });
+  t.mock.method(window.HTMLCanvasElement.prototype, "getContext", () => null);
+  t.mock.getter(window.Element.prototype, "clientWidth", () => 375);
+  t.mock.getter(window.HTMLElement.prototype, "offsetWidth", () => 375);
+  t.mock.getter(window.Element.prototype, "clientHeight", () => 320);
+  await mount(
+    t,
+    h(PianoRollEditor, {
+      target: { track, roll, length: 768, offset: 0, pattern: 1 },
+      ticksPerMeasure: 768,
+      ticksPerBeat: 192,
+      currentTick: 0,
+      loopStart: 0,
+      loopEnd: 768,
+      isPlaying: false,
+      loopEnabled: false,
+      onSave: (notes) => saved.push(notes),
+      onClose: () => {},
+    }),
+  );
+  const canvas = $('canvas[aria-label="Note grid"]');
+  canvas.setPointerCapture = () => {};
+  const grid = canvas.parentElement;
+  canvas.getBoundingClientRect = () => ({
+    top: 0,
+    left: 0,
+    width: canvas.width,
+    height: canvas.height,
+  });
+  const top = grid.scrollTop;
+  await point(canvas, "pointerdown", 130, 800);
+  await point(canvas, "pointermove", 120, 780);
+  await point(canvas, "pointerup", 120, 780);
+  assert.equal(grid.scrollTop, top + 20);
+  await click(button("draw"));
+  await point(canvas, "pointerdown", 132, 670, { isPrimary: false });
+  await point(canvas, "pointerdown", 92, 800);
+  await point(canvas, "pointerup", 92, 800);
+  await click(button("Save"));
+  assert.equal(saved[0].length, 1);
+  assert.equal(saved[0][0].key, 70);
+  assert.equal(saved[0][0].startFileTick, 192);
+});

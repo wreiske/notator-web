@@ -45,6 +45,7 @@ import { adaptiveIssues, initialTiming, panelTiming, recalledTiming, rememberTim
 import { appendTake, pianoRollTarget, type PianoRollTarget } from "@/lib/notator/piano-roll";
 import { NotationTimeline } from "@/components/tracks/NotationTimeline";
 import { useScoreDock } from "@/components/tracks/useScoreDock";
+import { useDesktopPanes, WorkstationPanel } from "@/components/tracks/WorkstationPanel";
 import { printScore, type PrintFromLayout } from "@/components/score/score-output";
 import { historyNotice, type TransformTarget } from "@/lib/notator/transform";
 import { processTarget, type ProcessTab } from "@/lib/notator/processing";
@@ -299,6 +300,7 @@ function PlayerContent() {
   const [classicCycle, setClassicCycle] = useState(false);
   const [endingMode, setEndingMode] = useState<EndingMode>("auto");
   const dock = useScoreDock();
+  const desktopPanes = useDesktopPanes();
 
   // Locator state (song-absolute in Arrange mode, pattern-relative in Pattern mode)
   const [leftLocator, setLeftLocator] = useState(0);
@@ -3535,6 +3537,7 @@ function PlayerContent() {
         onMidiPanic={midi.panic}
         onOpenMidiSettings={() => setShowMidiSettings(true)}
         onOpenChannelMap={() => setChannelMapDialog("manual")}
+        onAutoMap={() => setChannelMapDialog("auto")}
         onOpenScoreEditor={() => setShowScoreEditor(true)}
         onOpenPianoRoll={() => handleOpenEditor(selectedTrackIndex)}
         onOpenEventList={() => handleOpenEventList(selectedTrackIndex)}
@@ -3656,6 +3659,7 @@ function PlayerContent() {
             activePanel === "arrange" ? "flex" : "hidden"
           }`}
         >
+          <WorkstationPanel visible={desktopPanes || activePanel === "arrange"}>
           <LiveArrange
             display={display}
             arrangement={song.arrangement}
@@ -3690,6 +3694,7 @@ function PlayerContent() {
             onOpenArrToPatt={openArrangeCopy}
             onCloseSong={requestClose}
           />
+          </WorkstationPanel>
         </aside>
 
         {/* ─── COL 2: 16-TRACK GRID ─── */}
@@ -3754,6 +3759,7 @@ function PlayerContent() {
           </div>
 
           <div className="track-content min-h-0 flex-1 overflow-hidden p-1.5">
+            <WorkstationPanel visible={desktopPanes || activePanel === "tracks"}>
             <LiveTracks
               display={display}
               tracks={displayTracks}
@@ -3777,6 +3783,7 @@ function PlayerContent() {
               onDropTrackSlot={handleDropTrackSlot}
               onToggleMidiThru={midi.toggleMidiThru}
             />
+            </WorkstationPanel>
           </div>
         </section>
 
@@ -3786,6 +3793,7 @@ function PlayerContent() {
             activePanel === "info" ? "flex" : "hidden"
           }`}
         >
+          <WorkstationPanel visible={desktopPanes || activePanel === "info"}>
           <div className="flex items-center justify-between border-b border-notator-border bg-notator-surface px-2.5 py-1">
             <span className="text-[10px] font-bold uppercase tracking-wider text-notator-text">
               Track {selectedTrack ? selectedTrack.trackIndex + 1 : "—"}
@@ -3896,10 +3904,11 @@ function PlayerContent() {
               </div>
             ) : (
               <div className="p-3 text-[11px] text-notator-text-dim">
-                Click any slot in the Track Grid to create or select a track.
+                Choose a slot in Tracks to create or select a track.
               </div>
             )}
           </div>
+          </WorkstationPanel>
         </aside>
 
         {/* ─── COL 4: TRANSPORT CONTROLS ─── */}
@@ -3908,6 +3917,7 @@ function PlayerContent() {
             activePanel === "transport" ? "flex" : "hidden"
           }`}
         >
+          <WorkstationPanel visible={desktopPanes || activePanel === "transport"}>
           <div className="border-b border-notator-border bg-notator-surface px-2.5 py-1">
             <span className="text-[10px] font-bold uppercase tracking-wider text-notator-text-dim">
               Transport
@@ -3979,12 +3989,14 @@ function PlayerContent() {
               onStop={handleStop}
             />
           </div>
+          </WorkstationPanel>
         </aside>
       </div>
 
       {/* ─── BOTTOM PANEL: SCORE / NOTATION TIMELINE ─── */}
       {dock.visible && (
         <div className={`score-dock flex-shrink-0 border-t border-notator-border-bright bg-notator-bg ${activePanel !== "tracks" ? "hidden lg:block" : ""}`}>
+          <WorkstationPanel visible={desktopPanes || activePanel === "tracks"}>
           <LiveTimeline
             display={display}
             tracks={displayTracks}
@@ -4003,6 +4015,7 @@ function PlayerContent() {
             onAuditionNote={handlePreviewNote}
             onOpenFullScore={() => setShowScoreEditor(true)}
           />
+          </WorkstationPanel>
         </div>
       )}
       </main>

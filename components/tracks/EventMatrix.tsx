@@ -22,6 +22,7 @@ import {
   MousePointer2,
   Pencil,
   Eraser,
+  Hand,
   LocateFixed,
 } from "lucide-react";
 import {
@@ -67,6 +68,7 @@ const tools = [
   ["select", "Select", MousePointer2],
   ["draw", "Draw", Pencil],
   ["erase", "Erase", Eraser],
+  ["pan", "Pan", Hand],
 ] as const;
 type Tool = (typeof tools)[number][0];
 export interface MatrixControl {
@@ -371,6 +373,7 @@ export function EventMatrix({
   const [preview, setPreview] = useState<MatrixStroke>();
   const [hover, setHover] = useState<MatrixPoint>();
   const gesture = useRef<Gesture | null>(null);
+  const pan = useRef<{ id: number; x: number; y: number; left: number; top: number } | null>(null);
   const sampled = useRef<Attack | undefined>(undefined);
   const scroller = useRef<HTMLDivElement>(null);
   const bar = barAt(signatures, scale, top);
@@ -469,8 +472,17 @@ export function EventMatrix({
   }, [focus, revision]);
 
   function start(e: PointerEvent<SVGSVGElement>) {
-    if (gesture.current || !e.isPrimary || ![0, 2].includes(e.button)) return;
+    if (gesture.current || pan.current || !e.isPrimary || ![0, 2].includes(e.button)) return;
     const { x, y } = pointer(e);
+    const mark = (e.target as Element).closest("[data-note]");
+    if (tool === "pan" || (e.pointerType === "touch" && tool === "select" && !mark && y < rows)) {
+      e.preventDefault();
+      freeze?.();
+      e.currentTarget.setPointerCapture(e.pointerId);
+      pan.current = { id: e.pointerId, x: e.clientX, y, left: scroller.current?.scrollLeft ?? 0, top };
+      setHover(undefined);
+      return;
+    }
     if (x < 0 || y < 0) return;
     e.preventDefault();
     freeze?.();
@@ -481,7 +493,6 @@ export function EventMatrix({
       setHover({ key, fileTick: at });
       return;
     }
-    const mark = (e.target as Element).closest("[data-note]");
     const note = mark
       ? matrixSource(events, Number(mark.getAttribute("data-note")))
       : undefined;
@@ -538,6 +549,13 @@ export function EventMatrix({
 
   function move(e: PointerEvent<SVGSVGElement>) {
     const { x, y } = pointer(e);
+    if (pan.current) {
+      const from = pan.current;
+      if (from.id !== e.pointerId) return;
+      if (scroller.current) scroller.current.scrollLeft = from.left + from.x - e.clientX;
+      setTop(clampTop(from.top + (from.y - y) * step));
+      return;
+    }
     const p = point(x, y);
     const drag = gesture.current;
     if (!drag) {
@@ -592,6 +610,7 @@ export function EventMatrix({
     setPreview(drag.current);
   }
   function finish(e: PointerEvent<SVGSVGElement>, commit: boolean) {
+    if (pan.current?.id === e.pointerId) pan.current = null;
     const drag = gesture.current;
     if (!drag || drag.pointer !== e.pointerId) return;
     gesture.current = null;
@@ -632,17 +651,18 @@ export function EventMatrix({
   }
   return (
     <section
-      className="shrink-0 border-t border-notator-border-bright bg-notator-bg text-[11px]"
+      className="event-matrix shrink-0 border-t border-notator-border-bright bg-notator-bg text-[11px]"
       aria-label="Matrix editor"
     >
-      <div className="flex items-center gap-1 overflow-x-auto border-b border-notator-border bg-notator-surface px-2 py-1 whitespace-nowrap">
+      <div className="matrix-toolbar flex items-center gap-1 overflow-x-auto border-b border-notator-border bg-notator-surface px-2 py-1 whitespace-nowrap">
+        <div className="matrix-modes flex items-center gap-1">
         {tools.map(([mode, label, Icon]) => (
           <button
             type="button"
             key={mode}
             className={button}
-            aria-pressed={tool === mode}
-            onClick={() => setTool(mode)}
+            aria-pressed={tool === mode && !(mode === "select" && velocity)}
+            onClick={() => { setTool(mode); setVelocity(false); }}
           >
             <Icon size={12} />
             {label}
@@ -660,7 +680,8 @@ export function EventMatrix({
         >
           Velocity
         </button>
-        <span className="mx-1 h-4 border-l border-notator-border" />
+        </div>
+        <div className="matrix-navigation flex items-center gap-1">
         <button
           type="button"
           className={button}
@@ -736,7 +757,8 @@ export function EventMatrix({
         >
           <LocateFixed size={13} />
         </button>
-        <span className="ml-auto pr-1 text-notator-cyan tabular-nums">
+        </div>
+        <span className="matrix-readout ml-auto pr-1 text-notator-cyan tabular-nums">
           {preview?.erase.length && !last
             ? `Erase ${preview.erase.length}`
             : readout
@@ -745,7 +767,7 @@ export function EventMatrix({
           {last ? ` · v${last.velocity} · ${last.length ?? "?"} ticks` : ""}
         </span>
       </div>
-      <div ref={scroller} className="overflow-x-auto overscroll-contain">
+      <div ref={scroller} className="matrix-sheet overflow-x-auto overscroll-contain">
         <svg
           viewBox={`0 0 ${width} ${height}`}
           role="group"
@@ -753,6 +775,7 @@ export function EventMatrix({
           tabIndex={0}
           className="block h-[clamp(180px,29dvh,340px)] w-full min-w-[680px] touch-none select-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-notator-cyan"
           preserveAspectRatio="none"
+          style={{ cursor: tool === "pan" ? "grab" : undefined }}
           onContextMenu={(e) => e.preventDefault()}
           onPointerDown={start}
           onPointerMove={move}
@@ -803,7 +826,9 @@ export function EventMatrix({
       </div>
       <div className="flex flex-wrap items-center gap-x-3 border-t border-notator-border px-3 py-1 text-[10px] text-notator-text-muted">
         <span>
-          {tool === "draw"
+          {tool === "pan"
+            ? "Drag to move through pitches and time."
+            : tool === "draw"
             ? "Drag to draw notes. Select a note first to use its velocity, length and channel."
             : tool === "erase"
               ? "Drag over notes to erase. Undo restores the whole stroke."
