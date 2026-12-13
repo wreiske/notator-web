@@ -779,7 +779,7 @@ button:disabled { cursor: default; }
   font-size: 12px;
   line-height: 1;
 }
-.transport-keys button span { font-size: 10px; }
+.transport-keys svg { flex-shrink: 0; }
 #transport-start, #panel-transport-start {
   color: var(--color-notator-text-inverse);
   background: var(--color-notator-green);

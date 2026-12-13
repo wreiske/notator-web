@@ -212,8 +212,31 @@ test("the landscape and menu save actions reuse the same private copy dialog thr
   assert.equal($("dialog input").value, "ALEXA");
 });
 
+test("named transport controls distinguish stepping a beat from jumping a bar", async (t) => {
+  const { TransportControlsPanel } = require("../components/transport/TransportControlsPanel.tsx");
+  const moves = [];
+  await mount(t, h(TransportControlsPanel, {
+    getSongTick: () => 0,
+    leftLocator: 0,
+    rightLocator: 768,
+    playbackState: "stopped",
+    onStepBars: (delta) => moves.push(["bar", delta]),
+    onStepBeats: (delta) => moves.push(["beat", delta]),
+  }));
+  for (const [name, key] of [
+    ["Rewind 1 bar", "["], ["Step back 1 beat", null],
+    ["Step forward 1 beat", null], ["Forward 1 bar", "]"],
+  ]) {
+    const control = $(`button[aria-label="${name}"]`);
+    assert.equal(control.getAttribute("aria-keyshortcuts"), key);
+    await click(control);
+  }
+  assert.deepEqual(moves, [["bar", -1], ["beat", -1], ["beat", 1], ["bar", 1]]);
+});
+
 test("the dock shows the newest track and never leaves a stale part interactive during playback", async (t) => {
   const { NotationTimeline } = require("../components/tracks/NotationTimeline.tsx");
+  const openScore = t.mock.fn();
   const tracks = ["Bass", "Kick"].map((name, trackIndex) => ({
     name,
     trackIndex,
@@ -232,11 +255,15 @@ test("the dock shows the newest track and never leaves a stale part interactive 
       selectedTrackIndex: index,
       selectedTrackSlot: index,
       isPlaying: playing,
+      onOpenFullScore: openScore,
     });
   const render = await mount(t, view(0));
   assert($('[aria-label="Music score for Bass"]'));
   await render(view(1));
   assert($('[aria-label="Music score for Kick"]'));
+  assert.equal($(".score-track-label").textContent, "T2: Kick");
+  await click($('button[aria-label="Full Score"]'));
+  assert.equal(openScore.mock.callCount(), 1);
   assert.equal($("[inert]"), null);
   await render(view(0, true));
   assert($('[aria-label="Music score for Bass"]'));

@@ -7,6 +7,7 @@ import { ContextMenu } from "./ContextMenu";
 import { useRowCatch } from "./useRowCatch";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import { Pencil, Piano, ListMusic } from "lucide-react";
+import { ScoreIcon } from "@/components/score/ClefSign";
 
 /** Notator SL track name limit: 8 ASCII characters */
 const MAX_TRACK_NAME_LENGTH = 8;
@@ -559,7 +560,7 @@ const TrackGrid = memo(function TrackGrid({
                             className={isSelected ? "text-[9px]" : "text-[9px] text-notator-amber"}
                             title={`${track.symbols.length} score symbol(s)`}
                           >
-                            𝄞
+                            <ScoreIcon />
                           </span>
                         )}
                       </div>

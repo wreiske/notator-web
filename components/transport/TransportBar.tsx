@@ -1,7 +1,9 @@
 "use client";
 
 import { useState, useMemo, useEffect, useRef } from "react";
+import { Music2, Pause, Play, Repeat, SkipForward, Square, Star } from "lucide-react";
 import Link from "next/link";
+import { ScoreIcon } from "@/components/score/ClefSign";
 import { DEMO_FILES } from "@/lib/notator/demos";
 import { ThemeSwitcher } from "@/components/ui/ThemeSwitcher";
 import { NotatorMark } from "@/components/ui/NotatorMark";
@@ -1140,7 +1142,7 @@ export function TransportBar({
           className="song-label flex min-w-0 items-center rounded px-1 py-0.5"
           title={songName}
         >
-          <span className="mr-1 text-[10px] text-notator-accent">♪</span>
+          <Music2 size={12} className="mr-1 shrink-0 text-notator-accent" aria-hidden />
           <span className="max-w-[95px] truncate text-xs font-bold text-notator-text sm:max-w-[140px]">
             {songName || "---"}
           </span>
@@ -1373,7 +1375,7 @@ export function TransportBar({
           <button type="button" id="btn-loop" onClick={onToggleLoop} aria-pressed={loopEnabled}
             title="Repeat the whole arrangement or pattern"
             className={`rounded border px-2 font-bold ${loopEnabled ? "border-notator-accent bg-notator-highlight text-white" : "border-notator-border text-notator-text-muted"}`}>
-            ↻ LOOP
+            <Repeat size={12} className="mr-1 inline-block align-middle" aria-hidden />LOOP
           </button>
           {hasSong && (
             <>
@@ -1384,7 +1386,7 @@ export function TransportBar({
                 title="Open full-screen Music Score Editor"
                 id="toolbar-score-btn"
               >
-                𝄞 SCORE
+                <ScoreIcon /> SCORE
               </button>
               <button
                 type="button"
@@ -1417,7 +1419,8 @@ export function TransportBar({
                 title="Open Song Notepad"
                 id="toolbar-notepad-btn"
               >
-                {hasNotepad ? "★ NOTEPAD" : "NOTEPAD"}
+                {hasNotepad && <Star size={11} className="mr-1 inline-block align-middle" fill="currentColor" aria-hidden />}
+                NOTEPAD
               </button>
             </>
           )}
@@ -1458,7 +1461,7 @@ export function TransportBar({
             title="STOP (Enter) — Stop in place; press again to rewind"
             id="transport-stop"
           >
-            <span aria-hidden="true">■</span> Stop
+            <Square size={10} fill="currentColor" aria-hidden /> Stop
           </button>
 
           <button
@@ -1473,7 +1476,7 @@ export function TransportBar({
             title="START (0) — Play from Left Locator or Bar 1"
             id="transport-start"
           >
-            <span aria-hidden="true">▶</span> Start
+            <Play size={11} fill="currentColor" aria-hidden /> Start
           </button>
 
           <button
@@ -1488,7 +1491,9 @@ export function TransportBar({
             title="CONT (.) — Continue from current position / Pause"
             id="transport-cont"
           >
-            <span aria-hidden="true">{state === "playing" ? "Ⅱ" : "▸|"}</span> {state === "playing" ? "Pause" : "Cont"}
+            {state === "playing"
+              ? <><Pause size={11} fill="currentColor" aria-hidden /> Pause</>
+              : <><SkipForward size={12} fill="currentColor" aria-hidden /> Cont</>}
           </button>
         </div>
       </div>

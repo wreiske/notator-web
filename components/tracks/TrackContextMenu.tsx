@@ -1,6 +1,7 @@
 "use client";
 
 import { ContextMenu, ContextSubmenu } from "./ContextMenu";
+import { ScoreIcon } from "@/components/score/ClefSign";
 
 interface TrackContextMenuProps {
   x: number;
@@ -105,7 +106,7 @@ export function TrackContextMenu({
         onClick={run(onOpenScore)}
         id="ctx-score"
       >
-        <span className="mr-2 text-notator-accent">𝄞</span>
+        <span className="mr-2 text-notator-accent"><ScoreIcon /></span>
         Open Music Score…
       </button>
       <button

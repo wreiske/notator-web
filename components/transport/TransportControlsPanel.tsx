@@ -3,6 +3,7 @@
 import { StepInputBar, type StepHost } from "@/components/tracks/StepInputBar";
 
 import { useState } from "react";
+import { FastForward, Rewind, SkipBack, SkipForward } from "lucide-react";
 import { CycleLayers } from "./CycleLayers";
 import { BufferRecording, type BufferControl } from "./BufferRecording";
 import type { SignatureChange } from "@/lib/son-parser/types";
@@ -415,42 +416,25 @@ export function TransportControlsPanel({
       {/* ── NAVIGATION: <<< << |< >| >> ── */}
       <div className="border-b border-notator-border/40 px-2 py-1.5">
         <div className="grid grid-cols-4 gap-1">
-          <button
-            type="button"
-            onClick={() => onStepBars(-1)}
-            className="notator-btn rounded border-notator-border bg-notator-bg px-1 py-1.5 text-[10px] text-notator-text-muted hover:border-notator-accent hover:text-notator-accent"
-            title="Rewind 1 bar ([)"
-            id="nav-fast-back"
-          >
-            ◀◀
-          </button>
-          <button
-            type="button"
-            onClick={() => onStepBeats(-1)}
-            className="notator-btn rounded border-notator-border bg-notator-bg px-1 py-1.5 text-[10px] text-notator-text-muted hover:border-notator-accent hover:text-notator-accent"
-            title="Step back 1 beat"
-            id="nav-step-back"
-          >
-            |◀
-          </button>
-          <button
-            type="button"
-            onClick={() => onStepBeats(1)}
-            className="notator-btn rounded border-notator-border bg-notator-bg px-1 py-1.5 text-[10px] text-notator-text-muted hover:border-notator-accent hover:text-notator-accent"
-            title="Step forward 1 beat"
-            id="nav-step-forward"
-          >
-            ▶|
-          </button>
-          <button
-            type="button"
-            onClick={() => onStepBars(1)}
-            className="notator-btn rounded border-notator-border bg-notator-bg px-1 py-1.5 text-[10px] text-notator-text-muted hover:border-notator-accent hover:text-notator-accent"
-            title="Forward 1 bar (])"
-            id="nav-fast-forward"
-          >
-            ▶▶
-          </button>
+          {([
+            ["fast-back", Rewind, "Rewind 1 bar", () => onStepBars(-1), "["],
+            ["step-back", SkipBack, "Step back 1 beat", () => onStepBeats(-1)],
+            ["step-forward", SkipForward, "Step forward 1 beat", () => onStepBeats(1)],
+            ["fast-forward", FastForward, "Forward 1 bar", () => onStepBars(1), "]"],
+          ] as const).map(([id, Icon, label, onClick, shortcut]) => (
+            <button
+              key={id}
+              id={`nav-${id}`}
+              type="button"
+              onClick={onClick}
+              className="notator-btn grid place-items-center rounded border-notator-border bg-notator-bg px-1 py-1.5 text-notator-text-muted hover:border-notator-accent hover:text-notator-accent"
+              aria-label={label}
+              aria-keyshortcuts={shortcut}
+              title={shortcut ? `${label} (${shortcut})` : label}
+            >
+              <Icon size={14} fill="currentColor" aria-hidden />
+            </button>
+          ))}
         </div>
       </div>
 

@@ -58,6 +58,28 @@ const slots: Record<number, Size> = {
 function frame([x, y, w, h]: Box, width: number, height: number, offsetY = 0) {
   return `translate(${x} ${y + offsetY}) scale(${w / width} ${h / height})`;
 }
+
+function TrebleGlyph() {
+  return (
+    <>
+      <path d="M30 0 C18 8 18 22 21 40 L32 117 C35 137 11 134 14 121 L10 121 C10 139 38 138 34 116 L23 39 C21 23 23 17 32 11 C43 35 9 43 2 68 C-7 98 20 116 41 102 C59 90 51 65 33 66 C12 66 4 90 23 95 L23 94 C9 88 18 72 31 74 C48 76 47 105 28 105 C9 105 2 85 13 66 C24 48 47 34 30 0Z" />
+      <circle cx="16" cy="123" r="8" />
+    </>
+  );
+}
+
+// Use the engraved shape on the player controls too. A supplementary
+// music character can be missing or load a fallback font during layout.
+export function ScoreIcon() {
+  return (
+    <svg aria-hidden="true" width=".72em" height="1.4em" viewBox="-4 -4 59 142"
+      className="inline-block align-middle" fill="currentColor" stroke="currentColor"
+      strokeWidth="4" strokeLinejoin="round">
+      <TrebleGlyph />
+    </svg>
+  );
+}
+
 export function ClefSign({
   clef,
   x,
@@ -97,10 +119,7 @@ export function ClefSign({
     >
       {family === "G" ? (
         <g transform={frame(size.G, 51, 134)}>
-          {/* The spiral surrounds the second line. The upright continues
-       through the two loops to the round terminal below the staff. */}
-          <path d="M30 0 C18 8 18 22 21 40 L32 117 C35 137 11 134 14 121 L10 121 C10 139 38 138 34 116 L23 39 C21 23 23 17 32 11 C43 35 9 43 2 68 C-7 98 20 116 41 102 C59 90 51 65 33 66 C12 66 4 90 23 95 L23 94 C9 88 18 72 31 74 C48 76 47 105 28 105 C9 105 2 85 13 66 C24 48 47 34 30 0Z" />
-          <circle cx="16" cy="123" r="8" />
+          <TrebleGlyph />
         </g>
       ) : family === "F" ? (
         <g transform={frame(size.F, 59, 68)}>

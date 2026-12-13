@@ -9,6 +9,7 @@
 
 import { useState, useEffect, useRef } from "react";
 import { timingScope } from "@/lib/notator/timing";
+import { ScoreIcon } from "@/components/score/ClefSign";
 import type { TrackParams, TimingScope } from "@/lib/son-parser/types";
 import { delayTicksToTenthsMs } from "@/lib/son-parser/wasm-adapter";
 import { midiNoteName, portLetter } from "@/lib/notator/format";
@@ -391,7 +392,7 @@ export function TrackParamsEditor({
             title="Open Music Score Editor for this track"
             id="btn-param-score"
           >
-            𝄞 SCORE
+            <ScoreIcon /> SCORE
           </button>
           <button
             type="button"

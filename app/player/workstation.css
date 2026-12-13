@@ -183,6 +183,17 @@
 }
 #docked-score-panel > div:first-child > div:last-child { flex-shrink: 0; }
 #docked-score-panel > div:first-child .notator-segments { flex-shrink: 0; }
+/* Keep the active part readable beside the rail, even when the theme
+   selector appears. Portrait phones use the two-row toolbar below. */
+@container workspace (width < 590px) {
+  .workstation[data-layout="rail"] #btn-expand-full-score {
+    min-width: 34px;
+    min-height: 34px;
+  }
+  .workstation[data-layout="rail"] #btn-expand-full-score svg { width: 16px; height: 16px; }
+  .workstation[data-layout="rail"] #btn-expand-full-score span { display: none; }
+  .workstation[data-layout="rail"] .score-track-label { font-size: 10px; letter-spacing: -.02em; }
+}
 
 @media (max-width: 899px), (max-width: 1023px) and (pointer: coarse), (max-width: 1023px) and (max-height: 540px) {
   .application-menus,
@@ -492,6 +503,7 @@
 .workstation[data-layout="rail"] :is(.transport-keys, .quick-editors) button {
   padding: 3px;
   flex: 1;
+  gap: 3px;
   min-width: 0;
   min-height: 32px;
   font-size: 11px;

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useRef, useEffect, useCallback, useDeferredValue, useMemo } from "react";
+import { Maximize2 } from "lucide-react";
 import type {
   GlobalScoreParams,
   SignatureChange,
@@ -49,7 +50,7 @@ const PADDING_Y = 12;
  * Docked bottom panel combining:
  * 1. Real Engraved Music Score (`𝄞 Score`, default!) with Grand/Treble/Bass/Drums staves
  * 2. Classic Matrix / Piano-Roll overview (`▤ Matrix`) for quick multi-track scrubbing
- * Plus a one-click `⤢ Full Score` button launching the full-screen Score Editor.
+ * A Full Score button opens the full-screen score editor.
  */
 export function NotationTimeline({
   tracks,
@@ -291,7 +292,7 @@ export function NotationTimeline({
             ]}
           />
 
-          <span className="truncate font-bold text-notator-cyan">
+          <span className="score-track-label truncate font-bold text-notator-cyan">
             {selectedTrack
               ? `T${selectedTrack.trackIndex + 1}: ${selectedTrack.name || `Track ${selectedTrack.trackIndex + 1}`}`
               : `T${selectedTrackSlot + 1}: Empty in this pattern`}
@@ -301,7 +302,7 @@ export function NotationTimeline({
         <div className="flex flex-wrap items-center gap-1.5">
           {viewMode === "matrix" && onSeek && (
             <span className="hidden text-notator-text-muted sm:inline">
-              Click to seek · ← → beat · Shift + ← → bar
+              Tap or click to seek · ← → beat · Shift + ← → bar
             </span>
           )}
           {viewMode === "score" && (
@@ -355,10 +356,13 @@ export function NotationTimeline({
             <button
               type="button"
               onClick={onOpenFullScore}
-              className="notator-btn shrink-0 whitespace-nowrap rounded border-notator-accent bg-notator-accent/15 px-2 py-0.5 text-[10px] text-notator-text hover:bg-notator-highlight hover:text-white"
+              aria-label="Full Score"
+              title="Open full score"
+              className="notator-btn inline-flex shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded border-notator-accent bg-notator-accent/15 px-2 py-0.5 text-[10px] text-notator-text hover:bg-notator-highlight hover:text-white"
               id="btn-expand-full-score"
             >
-              ⤢ Full Score
+              <Maximize2 size={13} aria-hidden />
+              <span>Full Score</span>
             </button>
           )}
         </div>

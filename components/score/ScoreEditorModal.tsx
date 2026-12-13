@@ -1,6 +1,7 @@
 "use client";
 
 import { StepInputBar, type StepHost } from "@/components/tracks/StepInputBar";
+import { ScoreIcon } from "./ClefSign";
 
 import { useState, useCallback, useImperativeHandle, useMemo, useEffect, type Ref } from "react";
 import type {
@@ -420,7 +421,7 @@ export function ScoreEditorModal({
         {/* Row 1: Title, Track, Transport & Close */}
         <div className="score-main-tools flex flex-wrap items-center gap-1.5">
           <span className="shrink-0 font-bold tracking-wider text-notator-accent">
-            𝄞 SCORE
+            <ScoreIcon /> SCORE
           </span>
 
           <select
