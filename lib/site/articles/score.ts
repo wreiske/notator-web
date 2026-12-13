@@ -16,7 +16,7 @@ export const scoreGuides: Guide[] = [
     parts: [
       {
         title: "Follow one part",
-        body: "Open the score example and select a populated track. The lower score follows your track slot across patterns. For a larger view choose **Edit → Music Score Editor**. On a small screen, open **Tools** for the entry palette.",
+        body: "Open the score example and select a populated track. The lower score follows your track slot across patterns. For a larger view choose **Edit → Music Score Editor**. On a phone, tap **Score** if the lower score is hidden, then **Full Score**. Open **Tools** for the entry palette.",
         steps: [
           "Use the active track selector to choose the part you want to work on.",
           "Choose **Scroll** and enable **Catch** to follow the playing position. Stop on the first phrase.",
@@ -132,7 +132,7 @@ export const scoreGuides: Guide[] = [
     parts: [
       {
         title: "Decide which version to print",
-        body: "Open **Edit → Music Score Editor**. **Written** shows the saved part. **Playback** includes looped and transformed material. Use **Page** for sheets and **Scroll** for a continuous view. Select the intended part and check the opening clef, key and time signature.",
+        body: "Open **Edit → Music Score Editor** or tap **Full Score** in the lower score panel. **Written** shows the saved part. **Playback** includes looped and transformed material. Use **Page** for sheets and **Scroll** for a continuous view. Select the intended part and check the opening clef, key and time signature.",
       },
       {
         title: "Prepare the pages",
@@ -161,7 +161,8 @@ export const scoreGuides: Guide[] = [
       },
       {
         title: "Match an old print with an extra 3",
-        body: "On some one-bar parts the Atari printed an extra triplet bracket below the music. To reproduce it, open **IMG** and choose a Notator 3.21 or song printer. **Match the 3.21 end bracket** appears on eligible parts with one bar per line and a straight 1/64 display. Check the preview against your paper copy. The switch affects only this image.",
+        body: "On some one-bar parts the Atari printed an extra triplet bracket below the music. Select the part. If the song has a saved one-bar print range, choose **Saved ticks** under **Pages and print range**. On a phone, open **More** first.",
+        note: "Open **IMG** and choose a Notator 3.21 or song printer. **Match the 3.21 end bracket** appears on eligible parts with one bar per line and a straight 1/64 display. Choose **Actual pixels** to inspect the mark, then **Fit page** to see the whole sheet. The switch affects only this image.",
       },
       {
         title: "Check the physical size",

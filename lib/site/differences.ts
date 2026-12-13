@@ -57,6 +57,16 @@ export const differences: Table = [
     "Use the built-in GM synth, Auto Map or an external output.",
   ],
   [
+    "Record another pass",
+    "Use separate Cycle settings for Punch and Record.",
+    "Choose Add a layer or Replace from input for each mode. Punch clears the original part in the open range, even in silence.",
+  ],
+  [
+    "Check a setup dump",
+    "A long transfer at the start can make the sequencer jump past the opening notes.",
+    "See the minimum MIDI cable time and a warning for large setups. The player keeps the opening notes.",
+  ],
+  [
     "Edit repeated notes",
     "Work with events in the source track.",
     "See the source and its repeats in the horizontal piano roll, with linked changes.",
@@ -69,7 +79,7 @@ export const differences: Table = [
   [
     "Take the score to print",
     "Use the configured printer and fonts.",
-    "Preview pages, print through the browser or save SVG and Atari GEM images.",
+    "Check individual printer dots in the IMG preview, print through the browser or save SVG and Atari GEM images.",
   ],
   [
     "Organize a collection",

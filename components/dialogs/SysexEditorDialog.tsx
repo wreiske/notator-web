@@ -439,7 +439,7 @@ export function SysexEditorDialog({
         <div className="rounded border border-notator-border bg-notator-bg">
           <div className="flex flex-wrap items-center justify-between gap-1.5 border-b border-notator-border bg-notator-surface px-2.5 py-1.5 text-[10px]">
             <span className="font-bold uppercase text-notator-text-dim">
-              Bulk Dump Sequence ({steps.length} steps · {streams.length} stream
+              Bulk Dump Sequence ({steps.length} step{steps.length === 1 ? "" : "s"} · {streams.length} stream
               {streams.length === 1 ? "" : "s"})
             </span>
             {local && !split && streams.length > 0 && (
@@ -631,20 +631,10 @@ export function SysexEditorDialog({
         {/* Add Handshake */}
         <div className="rounded border border-notator-border/70 bg-notator-surface/40 p-2.5 space-y-2">
           <div className="text-[10px] font-bold uppercase text-notator-text-dim">
-            Insert Bulk Dump Handshake (P_USER 120 / 125 / 126 / 127)
+            Insert bulk dump handshake
           </div>
           <div className="flex flex-wrap items-end gap-2">
-            <label className="flex flex-col gap-0.5 text-[9px] text-notator-text-dim w-20">
-              Tick
-              <input
-                type="number"
-                min={0}
-                value={hsTick}
-                onChange={(e) => setHsTick(Number(e.target.value))}
-                className="rounded border border-notator-border bg-notator-bg px-1.5 py-1 text-[10px] tabular-nums"
-              />
-            </label>
-            <label className="flex flex-1 flex-col gap-0.5 text-[9px] text-notator-text-dim min-w-[160px]">
+            <label className="flex min-w-0 flex-col gap-0.5 text-[9px] text-notator-text-dim max-sm:w-full sm:min-w-[160px] sm:flex-1">
               Handshake Type
               <select
                 value={hsKind}
@@ -657,6 +647,16 @@ export function SysexEditorDialog({
                   <option key={kind} value={kind}>{label}</option>
                 ))}
               </select>
+            </label>
+            <label className="flex flex-col gap-0.5 text-[9px] text-notator-text-dim w-20">
+              Tick
+              <input
+                type="number"
+                min={0}
+                value={hsTick}
+                onChange={(e) => setHsTick(Number(e.target.value))}
+                className="rounded border border-notator-border bg-notator-bg px-1.5 py-1 text-[10px] tabular-nums"
+              />
             </label>
             <label className="flex flex-col gap-0.5 text-[9px] text-notator-text-dim w-24">
               {hsKind === "waitEox" ? "EOX value" : "Byte count"}

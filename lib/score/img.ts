@@ -92,6 +92,40 @@ export function packMonochrome(
   return result;
 }
 
+/** Draw a strip of the preview from the actual one-bit printer dots. Browser
+ * minification can skip entire staff lines. Count every dot once and boost
+ * light strokes at page scale. At the original size this is strictly B/W. */
+export function previewRows(
+  bits: Uint8Array,
+  { width, height }: Pick<ImgPrinter, "width" | "height">,
+  targetWidth: number,
+  targetHeight: number,
+  top: number,
+  rgba: Uint8ClampedArray,
+) {
+  const stride = Math.ceil(width / 8);
+  const rows = rgba.length / (4 * targetWidth);
+  for (let row = 0, p = 0; row < rows; row++) {
+    const y0 = Math.floor(((top + row) * height) / targetHeight);
+    const y1 = Math.floor(((top + row + 1) * height) / targetHeight);
+    let x0 = 0;
+    for (let col = 0; col < targetWidth; col++, p += 4) {
+      const x1 = Math.floor(((col + 1) * width) / targetWidth);
+      let ink = 0;
+      for (let y = y0; y < y1; y++) {
+        for (let x = x0; x < x1; x++) {
+          if (bits[y * stride + (x >> 3)] & (128 >> (x & 7))) ink++;
+        }
+      }
+      const coverage = ink / ((y1 - y0) * (x1 - x0));
+      const color = 255 * (1 - Math.sqrt(coverage));
+      rgba[p] = rgba[p + 1] = rgba[p + 2] = color;
+      rgba[p + 3] = 255;
+      x0 = x1;
+    }
+  }
+}
+
 export function imgName(title: string, index: number, count: number) {
   const name =
     title

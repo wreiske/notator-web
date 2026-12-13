@@ -401,13 +401,13 @@ export function TransportControlsPanel({
               </select>
               {punchActive && (
                 <span className="block leading-snug">
-                  Punch replaces the original track inside the open range, even in silence.
-                  This setting controls later passes of the new take.
+                  Punch clears the original part in range, even in silence.
+                  {!cycleReplace && " Later passes add layers."}
                 </span>
               )}
               {cycleReplace && (
                 <span className="block leading-snug">
-                  A note, controller, pitch bend or poly pressure replaces the rest of the take.
+                  A note, controller, bend or poly pressure replaces the rest of the previous pass.
                   {!punchActive && " Silence keeps it. Input channels are preserved."}
                 </span>
               )}

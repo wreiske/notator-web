@@ -81,7 +81,9 @@ F:24FF8–25158 uses the tie side, the two stem columns and the printer resoluti
 
 ### The extra 3 at the end of a part
 
-Use **IMG** with a 3.21 printer or a song printer. For an eligible image, **Match the 3.21 end bracket** adds the stray bracket and number seen on some original printouts. Leave it off to read the musical groups alone. The setting belongs to this export and resets when the printer changes. It never writes notes or display events.
+Select the part. If the single bar comes from the stored print range, switch **Pages and print range** to **Saved ticks** first (under **More** on a phone). Use **IMG** with a 3.21 printer or a song printer. For an eligible image, **Match the 3.21 end bracket** adds the stray bracket and number seen on some original printouts. Leave it off to read the musical groups alone. The setting belongs to this export and resets when the printer changes. It never writes notes or display events.
+
+**Fit page** counts the black printer dots in each screen pixel and boosts the contrast of thin strokes. **Actual pixels** shows each dot at one CSS pixel and lets you scroll to the mark. Both views use the same packed bitmap for the one-bit GEM download.
 
 The [printed rest comparisons](../../tools/oracle/321.md#rests-compound-pulses-and-ties) start in a fresh editor. The measured case is one fixed bar starting at zero on a single normal-size staff with a straight 1/64 display. The bar ends between grid positions, as in 1/6 at tick 128. Opening the score, previewing and printing all use the same implicit triplet state.
 

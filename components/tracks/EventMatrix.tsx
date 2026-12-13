@@ -897,15 +897,20 @@ export function EventMatrix({
         <span>
           {tool === "pan"
             ? "Drag to move through pitches and time."
-            : repeat
-            ? "Hold the right button still to place and lift. Release to keep the preview. Esc cancels."
             : tool === "draw"
             ? "Drag to draw notes. Select a note first to use its velocity, length and channel."
             : tool === "erase"
               ? "Drag over notes to erase. Undo restores the whole stroke."
               : velocity
                 ? "Drag up for louder, down for softer."
-                : "Drag across for pitch, down for time, or pull the tip to change length. Right-click to draw or erase."}
+                : "Drag across for pitch, down for time, or pull the tip to change length."}
+          {tool !== "pan" && (
+            <span className="matrix-pointer-hint">
+              {repeat
+                ? " Hold the right button still to place and lift. Release to keep the preview. Esc cancels."
+                : " Right-click to draw or erase."}
+            </span>
+          )}
         </span>
         <span className="ml-auto hidden sm:inline">
           Z / Shift+Z · Zoom　 C / Shift+C · Scroll

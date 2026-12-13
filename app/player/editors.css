@@ -350,7 +350,20 @@
 .event-return { display: none; }
 .matrix-toolbar { flex-wrap: wrap; }
 @media not all and (any-pointer: fine) {
-  .matrix-repeat { display: none; }
+  .matrix-repeat, .matrix-pointer-hint { display: none; }
+}
+@media (max-width: 639px), (pointer: coarse) {
+  #sysex-editor-dialog :is(label, input, select, button:not(.notator-dialog-close)),
+  #score-image :is(label, select, button:not(.notator-dialog-close)) {
+    font-size: 12px;
+  }
+  #sysex-editor-dialog :is(input, select, fieldset button),
+  #score-image :is(select, button) {
+    min-height: 36px;
+  }
+  #score-image .notator-dialog-footer button {
+    padding-inline: 8px;
+  }
 }
 /* Keep the grid under the pointer when a drag adds velocity and length
    or moves between a short key name and a longer drum label. */

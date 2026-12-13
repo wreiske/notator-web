@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { NativeDialog } from "@/components/ui/NativeDialog";
 import {
   imageProfile,
@@ -15,7 +15,7 @@ import { encodeGemImg } from "@/lib/son-parser/wasm-adapter";
 import type { ImgPrinter } from "@/lib/son-parser/types";
 import { triggerDownload } from "@/lib/notator/download";
 import { imageSheets, type ScoreOutput } from "./score-output";
-import { rasterPage } from "./score-raster";
+import { drawPreview, rasterPage } from "./score-raster";
 
 interface Props {
   score: ScoreOutput;
@@ -41,6 +41,7 @@ export function ScoreImageDialog({ score, name, close }: Props) {
   }>();
   const [index, setIndex] = useState(0);
   const [preview, setPreview] = useState<Uint8Array>();
+  const [actual, setActual] = useState(false);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -55,7 +56,10 @@ export function ScoreImageDialog({ score, name, close }: Props) {
       if (disposed) return;
       try {
         const profile = imageProfile(mode, paper, dpi, loaded);
-        const sheets = imageSheets(score, { ...profile.page, legacyEndBracket });
+        const sheets = imageSheets(score, {
+          ...profile.page,
+          legacyEndBracket,
+        });
         setJob({ profile, sheets });
       } catch (error) {
         setError(message(error));
@@ -67,9 +71,9 @@ export function ScoreImageDialog({ score, name, close }: Props) {
   }, [score, mode, paper, dpi, loaded, legacyEndBracket]);
 
   useEffect(() => {
-    if (!job || !canvas.current) return;
+    if (!job) return;
     const request = new AbortController();
-    rasterPage(job.sheets[index], job.profile, request.signal, canvas.current)
+    rasterPage(job.sheets[index], job.profile, request.signal)
       .then((bits) => {
         if (!request.signal.aborted) setPreview(bits);
       })
@@ -79,9 +83,26 @@ export function ScoreImageDialog({ score, name, close }: Props) {
     return () => request.abort();
   }, [job, index]);
 
+  useLayoutEffect(() => {
+    const sheet = canvas.current;
+    const viewport = sheet?.parentElement;
+    if (!sheet || !viewport || !printer || !preview) return;
+    viewport.scrollLeft = viewport.scrollTop = 0;
+    if (actual) {
+      drawPreview(sheet, preview, printer, true);
+      return;
+    }
+    const observer = new ResizeObserver(() =>
+      drawPreview(sheet, preview, printer, false),
+    );
+    observer.observe(viewport);
+    return () => observer.disconnect();
+  }, [printer, preview, actual]);
+
   useEffect(() => () => exporting.current?.abort(), []);
 
   function showPage(number: number) {
+    setActual(false);
     setPreview(undefined);
     setError("");
     setIndex(number);
@@ -231,21 +252,35 @@ export function ScoreImageDialog({ score, name, close }: Props) {
             <span>
               Match the 3.21 end bracket
               <span className="block text-xs text-notator-text-muted">
-                The Atari printed an extra 3 below this part. This mark only affects the image.
+                The Atari printed an extra 3 below this part. This mark only
+                affects the image.
               </span>
             </span>
           </label>
         )}
       </fieldset>
-      <div className="my-3 grid min-h-32 place-items-center rounded border border-notator-border bg-notator-bg p-2">
-        <canvas
-          ref={canvas}
-          aria-label="Monochrome score preview"
-          className={
-            preview ? "max-h-[42dvh] max-w-full bg-white shadow" : "hidden"
-          }
-        />
-        {!preview && !error && <span role="status">Rendering page…</span>}
+      <div className="my-3 rounded border border-notator-border bg-notator-bg p-2">
+        <div
+          role="region"
+          aria-label="Score preview"
+          tabIndex={actual ? 0 : undefined}
+          className="flex h-[clamp(130px,100dvh-430px,42dvh)] overflow-auto"
+        >
+          {preview ? (
+            <canvas
+              ref={canvas}
+              aria-label="Monochrome score preview"
+              className="m-auto max-w-none shrink-0 bg-white shadow"
+              style={{ imageRendering: actual ? "pixelated" : "auto" }}
+            />
+          ) : (
+            !error && (
+              <span className="m-auto" role="status">
+                Rendering page…
+              </span>
+            )
+          )}
+        </div>
         {error && (
           <p role="alert" className="text-notator-danger">
             {error}
@@ -253,11 +288,19 @@ export function ScoreImageDialog({ score, name, close }: Props) {
         )}
       </div>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span role="status" className="tabular-nums">
+        <span role="status" className="min-w-28 flex-1 tabular-nums">
           {busy ||
             (printer &&
               printer.width + " × " + printer.height + " pixels · 1 bit")}
         </span>
+        <button
+          type="button"
+          className={button}
+          disabled={!preview || !!busy}
+          onClick={() => setActual(!actual)}
+        >
+          {actual ? "Fit page" : "Actual pixels"}
+        </button>
         {count > 1 && (
           <div className="flex items-center gap-2 tabular-nums">
             <button

@@ -18,6 +18,7 @@ const {
   IMG_PROFILES,
   imgName,
   packMonochrome,
+  previewRows,
 } = require("../lib/score/img.ts");
 const { imageArchive } = require("../lib/score/image-archive.ts");
 
@@ -60,6 +61,25 @@ test("imgFile printer body drives page size and resolution independently of its 
     assert.deepEqual(doc.printPageLayout().imgPrinter, profile);
     assert.deepEqual(doc.savePrt(), draft);
   }
+});
+
+test("fit-page sampling keeps thin lines and the final dot without touching IMG data", () => {
+  const page = { width: 13, height: 9 };
+  const bits = new Uint8Array(18);
+  bits.set([0xff, 0xf8], 2); // One black row between white rows.
+  bits[17] = 0x0f; // The last visible dot plus three padding bits.
+  const before = bits.slice();
+  const fit = new Uint8ClampedArray(4 * 3 * 2);
+  previewRows(bits, page, 3, 2, 0, fit);
+  assert.deepEqual(
+    [...fit.filter((_, i) => i % 4 === 0)],
+    [128, 128, 128, 255, 255, 204],
+  );
+  const actual = new Uint8ClampedArray(4 * 13);
+  previewRows(bits, page, 13, 9, 8, actual);
+  assert.ok(actual.slice(0, -4).every((channel) => channel === 255));
+  assert.deepEqual([...actual.slice(-4)], [0, 0, 0, 255]);
+  assert.deepEqual(bits, before);
 });
 
 test("Legacy IMG output clips one dot at the driver boundary", () => {

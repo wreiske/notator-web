@@ -1,4 +1,40 @@
-import { packMonochrome, type ImageProfile } from "@/lib/score/img";
+import {
+  packMonochrome,
+  previewRows,
+  type ImageProfile,
+} from "@/lib/score/img";
+
+export function drawPreview(
+  canvas: HTMLCanvasElement,
+  bits: Uint8Array,
+  printer: ImageProfile["printer"],
+  actual: boolean,
+) {
+  const viewport = canvas.parentElement!;
+  const scale = actual
+    ? 1
+    : Math.min(
+        1,
+        viewport.clientWidth / printer.width,
+        viewport.clientHeight / printer.height,
+      );
+  if (!scale) return;
+  const density = actual ? 1 : Math.max(1, window.devicePixelRatio);
+  const factor = Math.min(1, scale * density);
+  const width = Math.max(1, Math.floor(printer.width * factor));
+  const height = Math.max(1, Math.floor(printer.height * factor));
+  canvas.width = width;
+  canvas.height = height;
+  canvas.style.width = Math.floor(printer.width * scale) + "px";
+  canvas.style.height = Math.floor(printer.height * scale) + "px";
+  const ctx = canvas.getContext("2d", { alpha: false });
+  if (!ctx) return;
+  for (let y = 0; y < height; y += 64) {
+    const block = ctx.createImageData(width, Math.min(64, height - y));
+    previewRows(bits, printer, width, height, y, block.data);
+    ctx.putImageData(block, 0, y);
+  }
+}
 
 /** Size SVG paths before rasterization. A hairline thinner than a device
  * dot can otherwise vanish at fractional staff positions, especially when
@@ -28,10 +64,9 @@ export async function rasterPage(
   sheet: SVGSVGElement,
   profile: ImageProfile,
   signal: AbortSignal,
-  preview?: HTMLCanvasElement,
 ) {
   const { width, height, dpi } = profile.printer;
-  const canvas = preview ?? document.createElement("canvas");
+  const canvas = document.createElement("canvas");
   const image = new Image();
   const url = URL.createObjectURL(
     new Blob([sizeSheet(sheet, profile)], {
@@ -63,20 +98,10 @@ export async function rasterPage(
         "dpi" in profile.page,
       );
       bitmap.set(packed, stride * y);
-      if (!preview) continue;
-      for (let i = 0, row = 0; row < block.height; row++) {
-        for (let x = 0; x < width; x++, i += 4) {
-          const color =
-            packed[row * stride + (x >> 3)] & (128 >> (x & 7)) ? 0 : 255;
-          block.data[i] = block.data[i + 1] = block.data[i + 2] = color;
-          block.data[i + 3] = 255;
-        }
-      }
-      ctx.putImageData(block, 0, y);
     }
     return bitmap;
   } finally {
     URL.revokeObjectURL(url);
-    if (!preview) canvas.width = canvas.height = 0;
+    canvas.width = canvas.height = 0;
   }
 }
