@@ -688,7 +688,7 @@ pub struct LoadSetupFlags {
     pub score_fonts_and_styles: bool,
     /// Flag 9: 8 Adaptive Quantize / Groove Design Presets (`Slot 7 +0x283C..+0x2A1B`, 480 B).
     pub adaptive_grooves: bool,
-    /// Flag 10: Engine Extended Setup Block (`Slot 7 +0x2A1C..+0x39BB`, 4000 B).
+    /// Flag 10: Extended setup, starting with the 1000-byte keyboard macro bank (`Slot 7 +0x2A1C..+0x39BB`, 4000 B).
     pub extended_setup: bool,
 }
 

@@ -25,6 +25,7 @@ pub mod device;
 pub mod hr16;
 pub mod hyper;
 pub mod kawai_k1;
+pub mod key_macros;
 pub mod roland_u20;
 pub mod sound_canvas;
 pub mod korg_m1;

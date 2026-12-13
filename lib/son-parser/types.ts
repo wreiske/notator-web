@@ -1233,6 +1233,30 @@ export interface FaderMove {
   value: number;
 }
 
+/** BIOS keyboard identity, including which Shift key was held. */
+export interface AtariKey {
+  modifiers: number;
+  scan: number;
+  ascii: number;
+}
+
+export type MacroAction =
+  | { type: "key"; key: AtariKey }
+  | { type: "pointer"; x: number; y: number; buttons: number; modifiers: number }
+  | { type: "wait"; count: number };
+
+export interface KeyboardMacro {
+  trigger: AtariKey;
+  actions: MacroAction[];
+}
+
+export interface MacroBank {
+  revision: string;
+  entries: KeyboardMacro[];
+  used: number;
+  capacity: number;
+}
+
 export interface FaderTrack {
   revision: string;
   fileTickScale: number;

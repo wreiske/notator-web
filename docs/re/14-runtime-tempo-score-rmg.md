@@ -126,3 +126,18 @@ The [3.21 session probes](../../tools/oracle/321.md#realtime-midi-generator) fol
 The status nibble determines how a movement is stored. Controls and key pressure keep number and value separately. Program and channel pressure repeat the value in both fields. Pitch bend stores a zero low byte and the fader value in the high byte. User faders use P_USER 5 through 8, knobs use 9 through 12. The nibble identifies the control, even when its template emits on another channel. The first RMG write has zero quantize memory. Subsequent writes on a 1536 song use 16, including when the earlier write was only a preview.
 
 At the same tick, keep the last arrival for each control, ordered by that final arrival. The captures show that user controls 7 through 12 retain duplicates. Fresh takes use Original channel and the selected port. In an overdub the new stream precedes the old at a tie. Delete Movements addresses a prior control on one channel. The command does not remove other linked channels or data from the current take. The editor treats all changes in a take as one undoable transaction and protects the original port on occupied tracks.
+
+## Keyboard macros
+
+At `C:148ec` the File menu calls `C:13d76` before dispatching Save. At `C:13f74` this copies 1000 bytes from the buffer referenced by `C:4b334` to Slot 7 data offset `+0x2a1c` via the byte copier at `C:1786c`. Load does the reverse at `C:14334`. The 4000-byte Load System selection includes this table plus 3000 other bytes. Keep the latter intact when editing shortcuts.
+
+The 3.21 program reserves 250 four-byte cells at `N:135a2`. `N:10066` stores the count. `N:105fe` looks up the trigger by comparing the whole four-byte value. A zero high word terminates a run, and another terminates the bank. Ignore leftover data beyond it.
+
+| Cell | Meaning |
+| --- | --- |
+| Trigger | Modifier byte, scan byte, zero, ASCII. Right Shift is 1, left is 2, Control is 4 and Alt is 8. |
+| Key | `08`, modifiers, scan, ASCII. `N:10364` records, `N:105e0` unpacks. |
+| Pointer | `N:101bc` stores two packed words with 11-bit X and Y. The high two bits of the first hold the buttons, the high five bits of the second hold modifiers. Mask the first byte with `38` hex to get tag `10`. |
+| Delay | `18`, an unused byte, then the delay count. `N:103d8` and `N:1039c` leave the second byte intact. |
+
+`N:10618` removes the prior binding before appending a replacement. `N:104c2` requires more than four free cells to start recording. The trigger and both zero cells are reserved. `N:10514` discards empty or self-only bindings. [Compare the original saves](../../tools/oracle/321.md#keyboard-macros).

@@ -55,6 +55,8 @@ import type {
   RefTrackData,
   RefTrackHeader,
   FaderMove,
+  AtariKey,
+  MacroBank,
   FaderTrack,
   FaderEdit,
   FaderResult,
@@ -598,6 +600,9 @@ export interface SonDocument extends PlaySource {
   ): boolean;
 
   // ── Loop 10: RMG, Hyper Edit, Load Setup & SysEx Editor ──
+  nameParts(changes: {pattern: number; track?: number; name: string}[]): void;
+  keyMacros(): MacroBank;
+  recordKeys(revision: string, trigger: AtariKey, keys: AtariKey[]): MacroBank;
   faderTrack(pattern: number, track: number): FaderTrack;
   faderMessage(move: FaderMove): number[] | null;
   recordFaders(pattern: number, track: number, edit: FaderEdit): FaderResult;
@@ -1288,6 +1293,10 @@ function wrapDoc(doc: InstanceType<WasmModule["SonDocument"]>, mod: WasmModule):
       doc.setSymbolFontStyle(pattern, track, index, fontStyle),
 
     // Loop 10
+    nameParts: (changes) => doc.nameParts(changes),
+    keyMacros: () => doc.keyMacros() as MacroBank,
+    recordKeys: (revision, trigger, keys) =>
+      doc.recordKeys(revision, trigger, keys) as MacroBank,
     faderTrack: (pattern, track) => doc.faderTrack(pattern, track) as FaderTrack,
     faderMessage: (move) => doc.faderMessage(move) as number[] | null,
     recordFaders: (pattern, track, edit) => doc.recordFaders(pattern, track, edit) as FaderResult,

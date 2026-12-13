@@ -302,6 +302,10 @@ export class SonDocument {
     insertEvent(pattern: number, track: number, status: number, tick: number, data1: number, data2: number, channel: number): number;
     insertScoreNote(pattern: number, track: number, note: any, transpose: number, written?: boolean | null): boolean;
     /**
+     * Read keyboard and pointer commands without executing them.
+     */
+    keyMacros(): any;
+    /**
      * Change note lengths. `op`: 0 quantize, 1 quantize with minimum,
      * 2 minimum, 3 maximum, 4 fixed, 5 add, 6 subtract; `ticks` at 192 per
      * quarter note.
@@ -369,6 +373,7 @@ export class SonDocument {
      * Multi-Track Segment Copy (`0xB3`): returns number of tracks copied.
      */
     multiSegmentCopy(src_pattern: number, dst_pattern: number, exclude_mask: number, opts: any): number;
+    nameParts(changes: any): void;
     /**
      * Parse `.SON` bytes.
      */
@@ -507,6 +512,7 @@ export class SonDocument {
      * allowing negative Count-In / Bar-1 anticipation ticks!).
      */
     recordIngestMidi(input_port: number, view_tick: number, bytes: Uint8Array): any;
+    recordKeys(revision: string, trigger: any, keys: any): any;
     /**
      * Low nibble is zero-based layer, upper sixteen bits are the mask.
      * This query runs on input and must not allocate a new object per byte.
@@ -1062,6 +1068,7 @@ export interface InitOutput {
     readonly sondocument_insertArrangeEntry: (a: number, b: any) => [number, number, number];
     readonly sondocument_insertEvent: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number];
     readonly sondocument_insertScoreNote: (a: number, b: number, c: number, d: any, e: number, f: number) => [number, number, number];
+    readonly sondocument_keyMacros: (a: number) => [number, number, number];
     readonly sondocument_lengthTrack: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
     readonly sondocument_linesToChannels: (a: number, b: number, c: number, d: number) => [number, number, number];
     readonly sondocument_liveTransformNames: (a: number) => [number, number, number];
@@ -1079,6 +1086,7 @@ export interface InitOutput {
     readonly sondocument_moveSymbol: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
     readonly sondocument_moveTrackToPattern: (a: number, b: number, c: number, d: number) => [number, number, number];
     readonly sondocument_multiSegmentCopy: (a: number, b: number, c: number, d: number, e: any) => [number, number, number];
+    readonly sondocument_nameParts: (a: number, b: any) => [number, number];
     readonly sondocument_new: (a: number, b: number) => [number, number, number];
     readonly sondocument_newArrange: (a: number) => number;
     readonly sondocument_newPattern: (a: number, b: number, c: number) => number;
@@ -1114,6 +1122,7 @@ export interface InitOutput {
     readonly sondocument_recordFaders: (a: number, b: number, c: number, d: any) => [number, number, number];
     readonly sondocument_recordInPattern: (a: number, b: number, c: number, d: number, e: number) => [number, number];
     readonly sondocument_recordIngestMidi: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
+    readonly sondocument_recordKeys: (a: number, b: number, c: number, d: any, e: any) => [number, number, number];
     readonly sondocument_recordLayerState: (a: number) => number;
     readonly sondocument_recordMute: (a: number, b: number, c: number, d: number) => number;
     readonly sondocument_recordNotePlayback: (a: number, b: number, c: number, d: number) => void;

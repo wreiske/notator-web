@@ -2811,6 +2811,35 @@ impl SonDocument {
 
     // ── Loop 10: RMG, MIDI Mixer, Hyper Edit, Load Setup & SysEx Editor ─────
 
+    /// Read keyboard and pointer commands without executing them.
+    #[wasm_bindgen(js_name = keyMacros)]
+    pub fn key_macros(&self) -> Result<JsValue, JsError> {
+        to_js(&crate::key_macros::key_macros(&self.image).map_err(err)?)
+    }
+
+    #[wasm_bindgen(js_name = nameParts)]
+    pub fn name_parts(&mut self, changes: JsValue) -> Result<(), JsError> {
+        if !self.buffer_available() {
+            return Err(err("Finish recording or step input before naming tracks."));
+        }
+        let changes: Vec<crate::key_macros::NameChange> = from_js(changes)?;
+        crate::key_macros::name_parts(&mut self.image, &changes).map_err(err)?;
+        self.song = None;
+        Ok(())
+    }
+
+    #[wasm_bindgen(js_name = recordKeys)]
+    pub fn record_keys(&mut self, revision: &str, trigger: JsValue, keys: JsValue) -> Result<JsValue, JsError> {
+        if !self.buffer_available() {
+            return Err(err("Finish recording or step input before changing shortcuts."));
+        }
+        let trigger = from_js(trigger)?;
+        let keys: Vec<crate::key_macros::Key> = from_js(keys)?;
+        let bank = crate::key_macros::record_keys(&mut self.image, revision, trigger, &keys).map_err(err)?;
+        self.song = None;
+        to_js(&bank)
+    }
+
     #[wasm_bindgen(js_name = faderTrack)]
     pub fn fader_track(&self, pattern: u16, track: u16) -> Result<JsValue, JsError> {
         let slot = self.slot(pattern, track)?;
