@@ -204,6 +204,8 @@ export interface SongData {
   totalTicks: number;
   /** Names of channels 1-16 on port A */
   instrumentNames: string[];
+  /** Saved labels by port A–F, then channel 1–16. */
+  portInstrumentNames?: string[][];
   tempo: number;
   channelConfig: ChannelConfig;
   headerConfig: HeaderConfig;

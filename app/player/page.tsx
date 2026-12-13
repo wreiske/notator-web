@@ -1,5 +1,7 @@
 "use client";
 
+import "./faders.css";
+
 import {
   useState,
   useSyncExternalStore,
@@ -128,6 +130,7 @@ import { LoginModal } from "@/components/auth/LoginModal";
 import { UserMenu } from "@/components/auth/UserMenu";
 import { PublishModal } from "@/components/songs/PublishModal";
 import { getInstrumentName } from "@/lib/midi/gm-instruments";
+import { portInstrument } from "@/lib/midi/auto-map";
 import { GM_KIT, localVoice, mappedChannels, type ChannelMap } from "@/lib/midi/channel-map";
 import {
   readOpenMapMode,
@@ -324,6 +327,9 @@ function PlayerContent() {
   );
   const [rmgHyperDialog, setRmgHyperDialog] = useState<{
     tab: RmgHyperTab;
+    timeline: EventTimeline;
+    displayedTrack: number;
+    displayedPattern: number;
     pattern: number;
     track: number;
     cursor: number;
@@ -1412,9 +1418,9 @@ function PlayerContent() {
   }, [refreshFromDocument, showNotice, handleDeleteLayer]);
 
   const handleSendRawMidi = useCallback(
-    (bytes: number[]): boolean => {
+    (bytes: number[], port = 0): boolean => {
       if ((cloudRef.current || communitySource) && bytes[0] === 0xf0) return false;
-      return engineRef.current?.liveMessage(bytes) ?? false;
+      return engineRef.current?.liveMessage(bytes, port) ?? false;
     },
     [communitySource],
   );
@@ -1543,6 +1549,32 @@ function PlayerContent() {
   }, [activePatternIndex, communitySource, dirty, openSong, punchActive, recordArmed,
     recordingActive, showNotice, songFileName, songName]);
 
+  const openRmg = useCallback((tab: RmgHyperTab = "rmg") => {
+    const active = activePatternRef.current;
+    const slot = selectedTrackSlotRef.current;
+    const data = songRef.current;
+    const doc = docRef.current;
+    const engine = engineRef.current;
+    const target = trackInputTarget(data, active, slot);
+    if (!target || !data || !doc || !engine) return;
+    if (target.source?.recovered) return offerRecovery(target.source);
+    try {
+      const snapshot = doc.eventSnapshot(target.pattern, target.track);
+      const timeline = eventTimeline(
+        { ...data, activePatternIndex: active },
+        { trackIndex: slot, params: { delay: target.source?.params.delay ?? 0 } },
+        snapshot, engine.isUsingArrangement(), engine.getSongTick(), row => engine.eventDuration(row),
+      );
+      setRmgHyperDialog({
+        tab, timeline, displayedPattern: active, displayedTrack: slot,
+        pattern: target.pattern, track: target.track,
+        cursor: engine.getPatternTick(),
+      });
+    } catch (error) {
+      showNotice(error instanceof Error ? error.message : "Could not open this track.");
+    }
+  }, [offerRecovery, showNotice]);
+
   const handleOpenEventList = useCallback(
     (trackIndex: number, matrix = false) => {
       const track = song?.tracks[trackIndex];
@@ -1635,12 +1667,10 @@ function PlayerContent() {
         openArrange();
         return;
       }
-      if (e.code === "KeyJ" && !e.shiftKey && !recordArmed && !punchActive && docRef.current) {
-        const at = trackInputTarget(songRef.current, activePatternRef.current, selectedTrackSlotRef.current);
-        if (at) {
-          e.preventDefault();
-          setRmgHyperDialog({ tab: "hyper", pattern: at.pattern, track: at.track, cursor: engineRef.current?.getPatternTick() ?? 0 });
-        }
+      if ((e.code === "KeyJ" || e.code === "KeyM") && !e.shiftKey && !e.altKey &&
+          !e.metaKey && !e.ctrlKey && !editing && docRef.current) {
+        e.preventDefault();
+        openRmg(e.code === "KeyM" ? "rmg" : "hyper");
         return;
       }
       const lower = e.key.toLowerCase();
@@ -1760,6 +1790,7 @@ function PlayerContent() {
     playbackState,
     selectedTrackIndex,
     handleOpenEventList,
+    openRmg,
     handleTimingKey,
     openTiming,
     openProcess,
@@ -2826,15 +2857,16 @@ function PlayerContent() {
   }, [song?.tracks, channelMap]);
   const soundLabels = useMemo(() => {
     if (!song) return [];
-    return Array.from({ length: 16 }, (_, ch) => {
-      const local = channelMap && localVoice(channelMap, ch);
-      if (local) return local.name;
-      const drum = channelMap ? channelMap.drums.has(ch) : ch === GM_KIT;
-      const name = song.instrumentNames[ch]?.trim();
-      if (name && !channelMap?.overrides.has(ch)) return name;
-      if (drum) return "Standard Kit";
-      return getInstrumentName((channelMap?.config ?? song.channelConfig).programs[ch]);
-    });
+    return Array.from({ length: 6 }, (_, port) =>
+      Array.from({ length: 16 }, (_, ch) => {
+        const local = channelMap && localVoice(channelMap, ch, port);
+        if (local) return local.name;
+        const drum = channelMap ? channelMap.drums.has(ch) : ch === GM_KIT;
+        const name = portInstrument(song, port, ch);
+        if (name && !channelMap?.overrides.has(ch)) return name;
+        if (drum) return "Standard Kit";
+        return getInstrumentName((channelMap?.config ?? song.channelConfig).programs[ch]);
+      }));
   }, [song, channelMap]);
 
   // Selected track summary
@@ -3306,10 +3338,7 @@ function PlayerContent() {
         onOpenMaps={(tab) => setMapsDialog(tab ?? "universal")}
         onOpenCopyTools={(tab) => setCopyDialog(tab ?? "track")}
         onOpenTempoSync={(tab) => setTempoSyncDialog(tab ?? "ref")}
-        onOpenRmgHyper={selectedTrackTarget ? (tab) => setRmgHyperDialog({
-          tab: tab ?? "rmg", pattern: selectedTrackTarget.pattern, track: selectedTrackTarget.track,
-          cursor: engineRef.current?.getPatternTick() ?? 0,
-        }) : undefined}
+        onOpenRmgHyper={selectedTrackTarget ? openRmg : undefined}
         onOpenSysexEditor={() => setShowSysexEditor(true)}
         onOpenScoreLayout={(tab) => openScoreLayout(tab)}
         onOpenMidiOptions={(tab) => setMidiOptionsDialog(tab ?? "thru")}
@@ -3517,7 +3546,7 @@ function PlayerContent() {
             <LiveTracks
               display={display}
               tracks={displayTracks}
-              instrumentNames={soundLabels}
+              portLabels={soundLabels}
               mutedTracks={mutedTracks}
               soloedTracks={soloedTracks}
               selectedTrackIndex={selectedTrackIndex}
@@ -3957,7 +3986,7 @@ function PlayerContent() {
           stepHost={stepHost}
           display={display}
           target={editor}
-          sound={soundLabels[editor.track.channel]}
+          sound={soundLabels[editor.track.params.port ?? 0]?.[editor.track.channel]}
           error={editorError}
           ticksPerBeat={song.ticksPerBeat}
           ticksPerMeasure={song.ticksPerMeasure}
@@ -4017,7 +4046,10 @@ function PlayerContent() {
           onReload={reloadEvents}
           onHyper={() => {
             setRmgHyperDialog({
-              tab: "hyper", pattern: eventList.pattern, track: eventList.track,
+              tab: "hyper", timeline: eventList.timeline,
+              displayedPattern: eventList.pattern - Math.floor(eventList.pinned.trackIndex / 16),
+              displayedTrack: eventList.pinned.trackIndex,
+              pattern: eventList.pattern, track: eventList.track,
               cursor: (eventSourceTick(eventList.timeline, display.snapshot().song) ?? 0) / eventList.snapshot.fileTickScale,
             });
             setEventList(null);
@@ -4317,6 +4349,21 @@ function PlayerContent() {
           patternIndex={rmgHyperDialog.pattern}
           selectedTrack={rmgHyperDialog.track}
           initialTab={rmgHyperDialog.tab}
+          playback={{
+            display, timeline: rmgHyperDialog.timeline,
+            pattern: rmgHyperDialog.displayedPattern, track: rmgHyperDialog.displayedTrack,
+            playing: playbackState === "playing",
+            blocked: recordingActive || recordArmed || punchActive || stepInputActive ||
+              clockState === "locked" || clockState === "waiting",
+            start: handleStart, cont: handleCont, stop: handleStop,
+            paused: playbackState === "paused",
+            programOverrides: channelMap?.overrides,
+            undo: handleUndoTrack,
+            songTick: () => engineRef.current?.getSongTick() ?? display.snapshot().song,
+            selectChain: chain => setRmgHyperDialog(prev => prev && ({
+              ...prev, timeline: eventChain(prev.timeline, chain),
+            })),
+          }}
           cursor={rmgHyperDialog.cursor}
           onUpgrade={handleUpgradeSon}
           lastMidiMessage={midi.lastInputMessage}

@@ -26,7 +26,7 @@ export interface EventTimeline {
 
 export function eventTimeline(
   song: SongData,
-  track: Track,
+  track: Pick<Track, "trackIndex"> & { params: Pick<Track["params"], "delay"> },
   {
     fileTickScale: scale,
     loopFileTicks: loop,

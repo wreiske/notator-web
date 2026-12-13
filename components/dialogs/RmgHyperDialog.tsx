@@ -12,9 +12,10 @@ import type { MidiInputMessage } from "@/lib/midi/midi-manager";
 import { NativeDialog } from "@/components/ui/NativeDialog";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
 
+import { LiveFaders, type FaderGuard, type FaderPlayback } from "./LiveFaders";
 import { HyperEditor } from "./HyperEditor";
 
-export type RmgHyperTab = "rmg" | "hyper" | "loadSetup";
+export type RmgHyperTab = "rmg" | "templates" | "hyper" | "loadSetup";
 
 interface RmgHyperDialogProps {
   open: boolean;
@@ -26,7 +27,8 @@ interface RmgHyperDialogProps {
   onUpgrade: () => void;
   initialTab?: RmgHyperTab;
   lastMidiMessage?: MidiInputMessage | null;
-  onSendMidi: (bytes: number[]) => void;
+  playback?: FaderPlayback;
+  onSendMidi: (bytes: number[], port?: number) => boolean | void;
   onDocumentMutated: (change?: SongChange) => void;
   onClose: () => void;
 }
@@ -83,11 +85,14 @@ export function RmgHyperDialog({
   cursor,
   onUpgrade,
   initialTab = "rmg",
+  playback,
   lastMidiMessage,
   onSendMidi,
   onDocumentMutated,
   onClose,
 }: RmgHyperDialogProps) {
+  const consoleRef = useRef<FaderGuard>(null);
+  const leave = (action: () => void) => consoleRef.current ? consoleRef.current.leave(action) : action();
   const [tab, setTab] = useState<RmgHyperTab>(initialTab);
   const [status, setStatus] = useState<string | null>(null);
 
@@ -210,10 +215,11 @@ export function RmgHyperDialog({
   return (
     <NativeDialog
       open={open}
-      onClose={onClose}
-      title={tab === "hyper" ? "Hyper Edit" : tab === "rmg" ? "RMG Console" : "Load Setup"}
+      onClose={() => leave(onClose)}
+      onKeyDown={e => consoleRef.current?.key(e)}
+      title={tab === "hyper" ? "Hyper Edit" : tab === "loadSetup" ? "Load Setup" : "Realtime MIDI Generator"}
       subtitle={tab === "hyper" ? `Pattern ${patternIndex} · Track ${selectedTrack + 1}` : undefined}
-      widthClass={tab === "hyper" ? "w-[1080px]" : "w-[740px]"}
+      widthClass={tab === "hyper" ? "w-[1080px]" : tab === "rmg" ? "w-[1000px]" : "w-[740px]"}
       id="rmg-hyper-dialog"
       footer={
         <>
@@ -224,7 +230,7 @@ export function RmgHyperDialog({
           )}
           <button
             type="button"
-            onClick={onClose}
+            onClick={() => leave(onClose)}
             className="notator-btn rounded border-notator-border bg-notator-bg px-3 py-1 text-[10px] text-notator-text-dim"
           >
             Close
@@ -236,16 +242,30 @@ export function RmgHyperDialog({
         <SegmentedControl
           ariaLabel="RMG & Hyper Edit tabs"
           value={tab}
-          onChange={(tab) => { setStatus(null); setTab(tab); }}
+          onChange={(next) => {
+            if (next === tab) return;
+            leave(() => {
+              setStatus(null);
+              setLearnStage(0);
+              setLearnPass1(null);
+              loadAll();
+              setTab(next);
+            });
+          }}
           options={[
-            { value: "rmg", label: "RMG (8×16)", id: "tab-rmg" },
+            { value: "rmg", label: "Live faders", id: "tab-rmg" },
+            { value: "templates", label: "Templates", id: "tab-templates" },
             { value: "hyper", label: "Hyper Edit", id: "tab-hyper" },
             { value: "loadSetup", label: "Load Setup", id: "tab-load-setup" },
           ]}
         />
 
-        {/* ── Tab 1: RMG Console ── */}
         {tab === "rmg" && (
+          <LiveFaders ref={consoleRef} doc={doc} song={song} pattern={patternIndex}
+            track={selectedTrack} cursor={cursor} playback={playback} config={rmg}
+            onConfig={setRmg} onSend={onSendMidi} onChanged={onDocumentMutated}/>
+        )}
+        {tab === "templates" && (
           <div className="space-y-3">
             {!rmg || !currentBank ? (
               <div className="rounded border border-notator-border p-4 text-center text-notator-text-dim">

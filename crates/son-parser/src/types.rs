@@ -74,6 +74,8 @@ pub struct SongData {
     pub total_ticks: u32,
     /// Names of channels 1-16 on port A.
     pub instrument_names: Vec<String>,
+    /// Channel labels on each of the six output ports, A through F.
+    pub port_instrument_names: Vec<Vec<String>>,
     pub tempo: f64,
     pub channel_config: ChannelConfig,
     pub header_config: HeaderConfig,

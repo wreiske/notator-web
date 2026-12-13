@@ -31,12 +31,17 @@ A **Recovered** badge marks a track with a readable start and a damaged ending. 
 | [Insert Mode, Pickup Clock and comments](../tools/oracle/321.md#insert-mode-pickup-clock-and-comments) | 296 saves including the stored loop interval and complete event stream |
 | [Single events](../tools/oracle/321.md#single-events-in-the-list-and-matrix) | 196 Q, Shift+Q, Insert, Shift+Insert and deletion saves, including chords and both resolutions |
 | [Hyper Edit](../tools/oracle/321.md#hyper-edit) | 120 gestures and instrument operations |
+| [Realtime MIDI Generator](../tools/oracle/321.md#realtime-midi-generator) | 104 saved tracks, 602 movements, 346 added records and 548 MIDI messages |
 | [Buffer recording](../tools/oracle/321.md#buffer-recording) | 52 Shift+Return saves, including pickup timing, track 17, controller data and separate checks on held-key releases |
 | [Step Input](../tools/oracle/321.md#midi-step-input) | 40 cases and 328 saved records |
 | [MIDI In](../tools/oracle/321.md#midi-in-in-the-event-list) | 33 captures of MIDI edits to event fields |
 | [Fast Transform, Delete and Keep](../tools/oracle/321.md#fast-transform-and-delete--keep) | 89 original saves |
 | [Transform, Delete and TransCOPY](../tools/oracle/321.md#transform-delete-and-transcopy) | 23,844 archive track comparisons |
 | [Realtime Transform](../tools/oracle/321.md#realtime-transform) | 55 monitored and recorded input runs |
+
+**Live faders** opens with **M** on the main screen. Select an empty track to choose a destination port, or use an existing track to overdub. Press **Space** to record at the cursor, or play the song first to record in time. **Save take** or **Enter** finishes recording. **Undo** swaps the last take. The source position follows the pattern, its delay and its loops. While the pattern is absent, movements can still be monitored but are left out of the take.
+
+Link faders to move them together. **Store linked** saves just those channels in a snapshot. **Follow** shows recorded changes during playback without sending them twice. **Delete movements** removes the selected control on the selected channel, keeping any new moves in the current take. Live faders leave direct SysEx preview off.
 
 **Buffer recording** remembers MIDI during playback. Play a controller or use **Shift+A–K**. Pick an empty track in the transport and use **Keep take** or **Shift+Enter** before Stop or the next loop. Undo restores the track. The buffer holds the most recent 16,384 events locally and excludes device dumps. Clear it by stopping or turning off Buffer recording.
 
@@ -82,6 +87,8 @@ Use the original printer adaptation and local font files when comparing stored s
 [Repeat signs and multibar rests](../tools/oracle/321.md#repeats-and-multibar-rests) matched the positions of all 294 closing rules and the visible bounds of all 99 signs and 63 counts on 102 pages.
 
 ## Hardware
+
+Use **M → Name** to change a channel label for a specific port. All [96 names](../tools/oracle/321.md#midi-port-labels) were checked against 3.21. Auto Map considers labels on ports that play notes. If two ports suggest different instruments for the same channel number, check the shared assignment in MIDI Map.
 
 [Device setup](device-setup.md) distinguishes recorded bytes, matched patches and inferred sounds. The implementation covers selected Korg M1, Kawai K1/K1m, Alesis HR-16/16B, Roland U-20/U-220 and Sound Canvas data. A program number alone cannot identify the contents of a user's rewritable bank. The browser uses General MIDI instruments, layers, splits, rhythm assignments and effects where the data supports them.
 

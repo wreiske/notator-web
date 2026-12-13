@@ -600,7 +600,8 @@ export function TransportBar({
             disabled: !hasSong || !onOpenMaps,
           },
           {
-            label: "RMG Console (8×16)…",
+            label: "RMG · Live faders…",
+            suffix: "M",
             onClick: () => onOpenRmgHyper?.("rmg"),
             disabled: !hasSong || !onOpenRmgHyper,
           },

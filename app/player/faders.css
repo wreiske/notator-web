@@ -1,0 +1,314 @@
+/* The source position and channel values keep their widths as the song advances. */
+.rmg-live {
+  display: grid;
+  gap: 0.68rem;
+  min-width: 0;
+  font: 500 12px/1.4 var(--font-sans, system-ui);
+  --rmg-active: color-mix(
+    in srgb,
+    var(--color-notator-accent) 13%,
+    var(--color-notator-bg)
+  );
+}
+.rmg-live:focus {
+  outline: none;
+}
+.rmg-live > * {
+  min-width: 0;
+}
+.rmg-live
+  :where(
+    .rmg-transport,
+    .rmg-strips,
+    .rmg-options,
+    .rmg-tools,
+    .rmg-snapshots,
+    .rmg-warning
+  )
+  :is(button, select, input[type="text"]) {
+  border: 1px solid var(--color-notator-border);
+  color: var(--color-notator-text);
+  border-radius: 6px;
+  background-color: var(--color-notator-bg);
+  min-width: 0;
+  min-height: 32px;
+  line-height: 1.2;
+  font-weight: 550;
+}
+.rmg-live
+  :where(
+    .rmg-transport,
+    .rmg-strips,
+    .rmg-options,
+    .rmg-tools,
+    .rmg-snapshots,
+    .rmg-warning
+  )
+  button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 5px 10px;
+  cursor: pointer;
+}
+.rmg-live :where(.rmg-transport, .rmg-options, .rmg-snapshots) select {
+  padding-left: 9px;
+  max-width: 195px;
+}
+.rmg-live button:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+.rmg-live button:not(:disabled):hover {
+  border-color: var(--color-notator-accent);
+  color: var(--color-notator-accent);
+}
+.rmg-live button[aria-pressed="true"] {
+  color: var(--color-notator-accent);
+  border-color: currentColor;
+  background-color: var(--rmg-active);
+}
+.rmg-live .rmg-record svg {
+  color: var(--color-notator-red);
+  fill: currentColor;
+}
+.rmg-live .rmg-record[aria-pressed="true"] {
+  color: var(--color-notator-red);
+  background-color: color-mix(
+    in srgb,
+    currentColor 10%,
+    var(--color-notator-bg)
+  );
+}
+.rmg-transport,
+.rmg-tools,
+.rmg-options,
+.rmg-options-right,
+.rmg-snapshots,
+.rmg-feedback,
+.rmg-warning {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+}
+.rmg-transport {
+  background: var(--color-notator-surface);
+  border: 1px solid var(--color-notator-border);
+  padding: 9px 12px;
+  border-radius: 9px;
+}
+.rmg-heading {
+  display: grid;
+  margin-right: auto;
+}
+.rmg-heading strong {
+  font-size: 13px;
+}
+.rmg-heading span,
+.rmg-feedback {
+  font-size: 11px;
+  color: var(--color-notator-text-muted);
+}
+.rmg-feedback strong {
+  color: var(--color-notator-red);
+}
+.rmg-position {
+  display: block;
+  flex: 0 0 15ch;
+  overflow: hidden;
+  white-space: nowrap;
+  text-align: center;
+  color: var(--color-notator-cyan);
+  font: 600 13px var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+.rmg-options {
+  align-items: end;
+}
+.rmg-options label {
+  display: grid;
+  gap: 3px;
+  color: var(--color-notator-text-muted);
+  font-size: 11px;
+}
+.rmg-options select {
+  font-size: 12px;
+}
+.rmg-options-right {
+  margin-left: auto;
+}
+.rmg-strips {
+  display: grid;
+  grid-template-columns: repeat(16, minmax(0, 1fr));
+  gap: 4px;
+}
+.rmg-strip {
+  background-color: var(--color-notator-bg);
+  border: 1px solid var(--color-notator-border);
+  display: grid;
+  grid-template-rows: auto 1fr auto auto;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: center;
+  gap: 5px;
+  padding: 4px;
+  border-radius: 8px;
+}
+.rmg-strip[data-selected="true"] {
+  border-color: var(--color-notator-accent);
+  background-color: var(--rmg-active);
+}
+.rmg-strip .rmg-channel,
+.rmg-strip .rmg-link {
+  min-height: 25px;
+  background-color: transparent;
+  padding: 2px;
+  border-color: transparent;
+  color: var(--color-notator-text-dim);
+}
+.rmg-strip .rmg-channel {
+  flex-direction: column;
+  gap: 2px;
+  font: 600 12px var(--font-mono);
+}
+.rmg-strip .rmg-channel span {
+  width: 100%;
+  font: 500 10px/1.25 var(--font-sans, system-ui);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.rmg-strip .rmg-link[aria-pressed="true"] {
+  color: var(--color-notator-cyan);
+  border-color: currentColor;
+}
+.rmg-strip input[type="text"] {
+  width: 100%;
+  text-align: center;
+  padding: 2px;
+  font: 600 13px var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  min-height: 28px;
+  color: var(--color-notator-cyan);
+}
+.rmg-rail {
+  display: grid;
+  place-items: center;
+  background: repeating-linear-gradient(
+      to bottom,
+      var(--color-notator-border) 0px 1px,
+      transparent 1px 12.5%
+    )
+    center/75% calc(100% - 15px) no-repeat;
+}
+.rmg-rail input {
+  writing-mode: vertical-lr;
+  direction: rtl;
+  min-width: 0;
+  width: 100%;
+  height: clamp(100px, 20dvh, 182px);
+  margin: 0;
+  cursor: ns-resize;
+  touch-action: none;
+  accent-color: var(--color-notator-accent);
+}
+.rmg-strip[data-linked="true"] .rmg-rail input {
+  accent-color: var(--color-notator-cyan);
+}
+.rmg-summary {
+  margin-right: auto;
+  font-variant-numeric: tabular-nums;
+}
+.rmg-snapshots {
+  padding-top: 10px;
+  border-top: 1px solid var(--color-notator-border);
+}
+.rmg-snapshots .rmg-memory {
+  flex: 1;
+  display: grid;
+  grid-template-columns: repeat(16, minmax(0, 1fr));
+  gap: 4px;
+}
+.rmg-memory button {
+  padding: 3px;
+  font-variant-numeric: tabular-nums;
+}
+.rmg-memory button[data-populated="false"] {
+  color: var(--color-notator-text-dim);
+  border-style: dashed;
+}
+.rmg-warning {
+  color: var(--color-notator-amber);
+}
+.rmg-feedback {
+  min-height: 1.7em;
+}
+@media (max-width: 900px) {
+  .rmg-strips,
+  .rmg-snapshots .rmg-memory {
+    grid-template-columns: repeat(8, minmax(0, 1fr));
+  }
+  .rmg-rail input {
+    height: clamp(85px, 14dvh, 134px);
+  }
+  .rmg-position {
+    flex-basis: 14ch;
+  }
+}
+@media (max-width: 600px) {
+  .rmg-transport {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    padding: 7px;
+    gap: 5px;
+  }
+  .rmg-heading {
+    width: calc(100% - 130px);
+  }
+  .rmg-heading strong {
+    font-size: 11px;
+  }
+  .rmg-live .rmg-options-right {
+    margin-left: 0;
+  }
+  .rmg-options label {
+    flex: 1;
+  }
+  .rmg-options label select {
+    width: 100%;
+    max-width: 100%;
+    font-size: 14px;
+  }
+  .rmg-options label:first-child {
+    min-width: 130px;
+  }
+  .rmg-snapshots .rmg-memory,
+  .rmg-summary {
+    flex-basis: 100%;
+  }
+  .rmg-snapshots select {
+    width: 100%;
+  }
+  .rmg-strip input[type="text"] {
+    font-size: 16px;
+    min-height: 34px;
+  }
+  .rmg-strip .rmg-channel,
+  .rmg-strip .rmg-link {
+    min-height: 31px;
+  }
+}
+@media (max-width: 490px) {
+  .rmg-strips {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .rmg-rail input {
+    height: 115px;
+  }
+  .rmg-tools,
+  .rmg-options {
+    gap: 6px;
+  }
+}

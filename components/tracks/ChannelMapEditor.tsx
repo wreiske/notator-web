@@ -9,7 +9,7 @@ import { K1BankPanel, CompanionBank } from "./K1BankPanel";
 import { auditionLayers, type RoutedProfile } from "@/lib/midi/device-profile";
 import { DeviceSetupPanel } from "./DeviceSetupPanel";
 import { analyzeDeviceSetup } from "@/lib/midi/device-setup";
-import { suggestChannelMap } from "@/lib/midi/auto-map";
+import { portInstrument, suggestChannelMap } from "@/lib/midi/auto-map";
 import {
   readOpenMapMode,
   type OpeningMap,
@@ -359,7 +359,7 @@ export function ChannelMapEditor({
           const name =
             s.names.join(", ") ||
             setup.channels[ch].devices.join(", ") ||
-            song.instrumentNames[ch]?.trim() ||
+            (!s.used && portInstrument(song, 0, ch)) ||
             (s.hasProgramChange
               ? "Program only"
               : s.used

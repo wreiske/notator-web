@@ -1052,18 +1052,24 @@ impl SonImage {
         }
     }
 
-    /// Set the name of channel `channel` (1-16) on port `port` (0 = A).
-    pub fn set_channel_name(&mut self, port: u8, channel: u8, name: &str) {
-        let idx = (channel as usize).clamp(1, 16) + 16 * (port as usize).min(3);
-        let off = P_CHANNEL_NAMES + idx * 9;
-        if self.channel_name(port, channel) == name {
-            return;
+    /// Set an eight-character label without touching another port. A
+    /// short or vintage setup may have no E/F area at all.
+    pub fn set_channel_name(&mut self, port: u8, channel: u8, name: &str) -> bool {
+        let Some(range) = crate::song::channel_name_range(port, channel) else { return false };
+        let Some(field) = self.channel_name_field(port, channel) else { return false };
+        if crate::options::decode_atari_st(field) == name {
+            return true;
         }
-        // Eight characters (Atari ST charset), space padded; the ninth byte is the terminator.
-        let mut raw = [b' '; 9];
+        let mut raw = [0u8; 9];
         crate::options::encode_atari_st(name, &mut raw[..8], b' ');
-        raw[8] = 0;
-        self.params[off..off + 9].copy_from_slice(&raw);
+        if port < 4 {
+            self.params[range].copy_from_slice(&raw);
+        } else if let Some(body) = crate::rmg::slot7_body_mut(self) {
+            body[range].copy_from_slice(&raw[..8]);
+        } else {
+            return false;
+        }
+        true
     }
 }
 

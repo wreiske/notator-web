@@ -96,6 +96,10 @@ export class SonDocument {
      * Change the meter at a later bar line, or remove it with numerator 0.
      */
     changeMeter(tick: number, numerator: number, denominator: number): boolean;
+    /**
+     * Channel labels in wire order. Missing rows cannot be named.
+     */
+    channelNames(port: number): any;
     clearLtc(): void;
     clearMtc(): void;
     /**
@@ -615,9 +619,9 @@ export class SonDocument {
      */
     setArrangeTransposeDisabledMask(port: number, mask: number): void;
     /**
-     * Name a MIDI channel (1-16) on a port (0 = A).
+     * Name a MIDI channel (1-16) on a port (A-F).
      */
-    setChannelName(port: number, channel: number, name: string): void;
+    setChannelName(port: number, channel: number, name: string): boolean;
     /**
      * Write Slot 7 Drum Map (`outNote[128]`, `attr[127]`, `globalFlags`, `names[128]`).
      */
@@ -1004,6 +1008,7 @@ export interface InitOutput {
     readonly sondocument_bufferSize: (a: number) => number;
     readonly sondocument_bufferTruncated: (a: number) => number;
     readonly sondocument_changeMeter: (a: number, b: number, c: number, d: number) => number;
+    readonly sondocument_channelNames: (a: number, b: number) => [number, number, number];
     readonly sondocument_clearLtc: (a: number) => void;
     readonly sondocument_clearMtc: (a: number) => void;
     readonly sondocument_copyPattern: (a: number, b: number, c: number, d: number, e: number) => number;
@@ -1139,7 +1144,7 @@ export interface InitOutput {
     readonly sondocument_setAdaptiveGrooveSet: (a: number, b: number, c: any) => [number, number, number];
     readonly sondocument_setArrangeMode: (a: number, b: number) => void;
     readonly sondocument_setArrangeTransposeDisabledMask: (a: number, b: number, c: number) => void;
-    readonly sondocument_setChannelName: (a: number, b: number, c: number, d: number, e: number) => void;
+    readonly sondocument_setChannelName: (a: number, b: number, c: number, d: number, e: number) => number;
     readonly sondocument_setDrumMap: (a: number, b: any) => [number, number, number];
     readonly sondocument_setGlobalScoreParams: (a: number, b: any) => [number, number];
     readonly sondocument_setHiRes1536: (a: number, b: number) => number;

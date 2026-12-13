@@ -21,6 +21,7 @@ interface TrackListProps {
   tracks: Track[];
   /** Per-channel instrument names (1-16 on Port A) from SongData */
   instrumentNames?: string[];
+  portLabels?: string[][];
   mutedTracks: Set<number>;
   soloedTracks: Set<number>;
   activeTrackIndices: Set<number>;
@@ -104,6 +105,7 @@ export function TrackList({ activeTrackIndices, ...props }: TrackListProps) {
 const TrackGrid = memo(function TrackGrid({
   tracks,
   instrumentNames = [],
+  portLabels,
   mutedTracks,
   soloedTracks,
   selectedTrackIndex,
@@ -395,7 +397,7 @@ const TrackGrid = memo(function TrackGrid({
               const isRecTarget = isSelected && (recordArmed || recordingActive);
               const port = portLetter(track.params.port ?? 0);
               const instName =
-                instrumentNames[track.channel % 16]?.trim() || "";
+                (portLabels?.[track.params.port ?? 0] ?? instrumentNames)[track.channel % 16]?.trim() || "";
               const displayName = track.name || `Track ${trackNum}`;
               const readOnly = track.recovered ? "Recovered track · Open recovery options for an editable copy" : undefined;
 

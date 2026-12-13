@@ -120,3 +120,81 @@ test("RMG • P_USER stores the template index and knob instead of broadcasting 
     bytes: [182, 10, 56],
   });
 });
+
+test("RMG • all six port name tables have separate bytes and labels", async (t) => {
+  const { label, prepare } = require("../tools/oracle/channel-names321.cjs");
+  const { src, expected } = await prepare();
+  const d = await openSonDocument(src);
+  t.after(() => d.close());
+  for (let p = 5; p >= 0; p--)
+    for (let c = 16; c >= 1; c--) assert(d.setChannelName(c, label(p, c), p));
+  assert.deepEqual(Buffer.from(d.toBytes()), expected);
+  const after = await openSonDocument(expected);
+  t.after(() => after.close());
+  const s = after.playerSong();
+  for (let p = 0; p < 6; p++) {
+    const names = after.channelNames(p);
+    assert.deepEqual(names, s.portInstrumentNames[p]);
+    for (let i = 0; i < 16; i++) assert.equal(names[i], label(p, i + 1));
+  }
+  assert.deepEqual(s.instrumentNames, s.portInstrumentNames[0]);
+  for (const [p, ch] of [
+    [-1, 1],
+    [6, 1],
+    [256, 1],
+    [0, 0],
+    [0, 17],
+    [0, 257],
+  ]) {
+    assert.equal(after.setChannelName(ch, "NO", p), false);
+  }
+  assert.deepEqual(Buffer.from(after.toBytes()), expected);
+  assert(after.setChannelName(16, "Köstlich", 4));
+  assert.equal(after.channelNames(4)[15], "Köstlich");
+  assert.equal(after.channelNames(5)[0], label(5, 1));
+  assert.equal(after.channelNames(3)[15], label(3, 16));
+});
+
+test("RMG • linked drags keep the original delta, sparse recall leaves peers alone and chase keeps the latest value", () => {
+  const {
+    linkedPositions,
+    snapshotValues,
+    recallValues,
+    controlHistory,
+    lastMove,
+  } = require("../lib/notator/faders.ts");
+  const start = Array(16).fill(127);
+  start[2] = 52;
+  start[4] = 10;
+  assert.deepEqual(linkedPositions(start, 2, 119, 21), [
+    [2, 119],
+    [0, 127],
+    [4, 77],
+  ]);
+  assert.deepEqual(linkedPositions(start, 2, 46, 21), [
+    [2, 46],
+    [0, 121],
+    [4, 4],
+  ]);
+  assert.deepEqual(recallValues(snapshotValues(start, 21)), [
+    [0, 127],
+    [2, 52],
+    [4, 10],
+  ]);
+  const lanes = controlHistory(
+    {
+      moves: [
+        move(97, 2, 9),
+        move(48, 1, 9),
+        move(11, 2, -1),
+        move(24, 2, 9),
+        move(5, 2, 4, 11, 1),
+      ],
+    },
+    move(0).fader,
+  );
+  assert.equal(lastMove(lanes[2], -2), undefined);
+  assert.equal(lastMove(lanes[2], 5).value, 11);
+  assert.equal(lastMove(lanes[2], 9).value, 24);
+  assert.equal(lastMove(lanes[1], 9).value, 48);
+});

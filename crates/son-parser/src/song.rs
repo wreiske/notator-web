@@ -97,6 +97,22 @@ pub const P_SIG_DENOMINATOR: usize = 0x01E;
 /// Channel names: 65 entries of 9 bytes (entry 0 = "original", then
 /// channel + 16 * port for ports A-D).
 pub const P_CHANNEL_NAMES: usize = 0x064;
+pub(crate) const S7_CHANNEL_NAMES: usize = 0x04e8;
+
+pub(crate) fn channel_name_range(port: u8, channel: u8) -> Option<std::ops::Range<usize>> {
+    if port > 5 || !(1..=16).contains(&channel) {
+        return None;
+    }
+    let i = usize::from(port) * 16 + usize::from(channel);
+    if port < 4 {
+        let at = P_CHANNEL_NAMES + i * 9;
+        Some(at..at + 9)
+    } else {
+        let at = S7_CHANNEL_NAMES + (i - 65) * 8;
+        Some(at..at + 8)
+    }
+}
+
 /// "1/1536 Resolution" flag (byte, bit 0): positions are stored doubled.
 pub const P_HIGH_RESOLUTION: usize = 0x32F;
 /// Tempo as BPM x 10000 (long). Values below 250000 mean "absent".
@@ -150,11 +166,20 @@ impl SonImage {
         (num.max(1) as u32) * whole / den.unwrap_or(4) as u32
     }
 
-    /// Name of channel `channel` (1-16) on port `port` (0 = A .. 3 = D).
+    /// Name of MIDI channel 1..16 on port A..F. C:13014 selects the
+    /// 9-byte header cells on A..D, then the packed 8-byte E/F setup
+    /// fields. An unavailable port has no aliases in the header.
     pub fn channel_name(&self, port: u8, channel: u8) -> String {
-        let idx = (channel as usize).clamp(1, 16) + 16 * (port as usize).min(3);
-        let off = P_CHANNEL_NAMES + idx * 9;
-        ascii(&self.params[off..off + 9])
+        self.channel_name_field(port, channel).map(ascii).unwrap_or_default()
+    }
+
+    pub(crate) fn channel_name_field(&self, port: u8, channel: u8) -> Option<&[u8]> {
+        let range = channel_name_range(port, channel)?;
+        if port < 4 {
+            self.params.get(range)
+        } else {
+            crate::rmg::slot7_body(self)?.get(range)
+        }
     }
 
     /// Pattern numbers (0-99) that have at least one track block. Pattern 0

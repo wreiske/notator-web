@@ -28,7 +28,7 @@ pub(crate) fn slot7_body(img: &SonImage) -> Option<&[u8]> {
     (raw.len() > SLOT7_BODY).then(|| &raw[SLOT7_BODY..])
 }
 
-fn slot7_body_mut(img: &mut SonImage) -> Option<&mut [u8]> {
+pub(crate) fn slot7_body_mut(img: &mut SonImage) -> Option<&mut [u8]> {
     let i = img.block_index(SLOT_SETUP)?;
     match &mut img.blocks[i].data {
         BlockData::Raw(raw) if raw.len() > SLOT7_BODY => Some(&mut raw[SLOT7_BODY..]),
@@ -714,7 +714,7 @@ pub fn load_setup_from(dst: &mut SonImage, src: &SonImage, flags: LoadSetupFlags
         }
     };
     if flags.instrument_names {
-        copy_range(0x04E8, 0x0100); // Ports E & F names
+        copy_range(crate::song::S7_CHANNEL_NAMES, 0x0100); // Ports E & F names
     }
     if flags.transform_presets {
         copy_range(0x05E8, 0x0370);

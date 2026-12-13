@@ -6,6 +6,8 @@ function plan({ actions, hold = 4, capture = true }) {
     y = 200,
     t = -960;
   function add(s, d = 22) {
+    // Frame zero is reserved for the MIDI adapter's own entry key.
+    if (t === 0) t++;
     list.push([t, s]);
     t += d;
   }

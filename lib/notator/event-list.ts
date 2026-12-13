@@ -39,7 +39,7 @@ export function category(e: EventInfo): Filter {
   return "Other";
 }
 
-const ccNames: Record<number, string> = {
+export const ccNames: Record<number, string> = {
   0: "Bank MSB",
   1: "Modulation",
   2: "Breath",

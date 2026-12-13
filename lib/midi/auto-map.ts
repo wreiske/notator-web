@@ -232,9 +232,17 @@ export function songTriggers(song: SongData, port: number, channel: number) {
   });
 }
 
+/** Physical labels belong to a port. Interface factory names do not
+ * identify instruments. Preserve the Port A field for older song views. */
+export function portInstrument(song: SongData, port: number, channel: number): string {
+  const name = (song.portInstrumentNames?.[port]?.[channel] ??
+    (port === 0 ? song.instrumentNames?.[channel] : ""))?.trim() ?? "";
+  return /^\*\s*(?:ExPort|LOG3|UNIT\.[EF])$/i.test(name) ? "" : name;
+}
+
 function decide(
   labels: Label[],
-  instrumentName: string,
+  instrumentNames: string[] = [],
 ): Pick<
   ChannelSuggestion,
   "names" | "program" | "drum" | "conflict" | "fromMuted"
@@ -245,10 +253,9 @@ function decide(
   // used by a generic "melody" part. Never overrule an audible named part.
   const fromMuted = !hints.length && recognized.length > 0;
   if (fromMuted) hints = recognized;
-  if (!hints.length && instrumentName) {
-    const fallback = sounds(instrumentName);
-    if (fallback.length)
-      hints = [{ name: instrumentName, sounds: fallback, notes: 0 }];
+  if (!hints.length) {
+    hints = instrumentNames.map(name => ({ name, sounds: sounds(name), notes: 0 }))
+      .filter(hint => hint.sounds.length);
   }
 
   // "Bass" alone describes a part. A more specific name on the same
@@ -373,8 +380,13 @@ export function suggestChannelMap(
   return channels.map(({ labels, comments, ports, used, hasProgramChange }, index) => {
     const named = decide(
       used ? [...labels.values()] : [],
-      used ? song.instrumentNames[index]?.trim() : "",
+      [...ports].map(port => portInstrument(song, port, index)).filter(Boolean),
     );
+    if (used && !named.names.length) {
+      // Keep unrecognized labels visible on unnamed parts without
+      // inventing a GM program or borrowing a name from another output.
+      named.names = [...new Set([...ports].map(p => portInstrument(song, p, index)).filter(Boolean))];
+    }
     const part = setup.channels[index];
     const result = { ...named, used, hasProgramChange };
     if (!used) return result;
@@ -400,8 +412,8 @@ export function suggestChannelMap(
         name, notes: 1, sounds: sounds(name),
       }));
       if (!programLabels.some(label => label.sounds.length)) return result;
-      const byComment = decide(programLabels, "");
-      const combined = decide([...labels.values(), ...programLabels], "");
+      const byComment = decide(programLabels);
+      const combined = decide([...labels.values(), ...programLabels]);
       // Do not let an annotation count as a second independent drum track.
       if (byComment.conflict || (combined.drum && !named.drum && (named.conflict || named.program !== null) && !named.fromMuted))
         return { ...result, names: combined.names, program: null, drum: false, conflict: true };

@@ -270,8 +270,9 @@ export interface SonDocument extends PlaySource {
   setTransport(transport: Transport): void;
   /** Set `.SON` header `0x324` (`ARRANGE ON` vs Pattern mode). */
   setArrangeMode(enabled: boolean): void;
-  /** Name a MIDI channel (1-16) on port A. */
-  setChannelName(channel: number, name: string): void;
+  /** Channel labels on ports A–F. A missing field is unavailable on this file version. */
+  channelNames(port?: number): (string | undefined)[];
+  setChannelName(channel: number, name: string, port?: number): boolean;
   /** Export with optional GM routes and pinned programs indexed by source channel. */
   exportMidi(
     name: string,
@@ -927,7 +928,12 @@ function wrapDoc(doc: InstanceType<WasmModule["SonDocument"]>, mod: WasmModule):
       });
     },
     setArrangeMode: (enabled) => doc.setArrangeMode(enabled),
-    setChannelName: (channel, name) => doc.setChannelName(0, channel, name),
+    channelNames: (port = 0) => Number.isInteger(port) && port >= 0 && port < 6
+      ? doc.channelNames(port) as (string | undefined)[] : [],
+    setChannelName: (channel, name, port = 0) =>
+      Number.isInteger(port) && port >= 0 && port < 6 &&
+      Number.isInteger(channel) && channel >= 1 && channel <= 16 &&
+      doc.setChannelName(port, channel, name),
     exportMidi: (name, channels, programOverrides = []) => {
       // Rust compares the map against the source mix, including volume and pan.
       if (channels) {
@@ -1285,7 +1291,14 @@ function wrapDoc(doc: InstanceType<WasmModule["SonDocument"]>, mod: WasmModule):
     faderTrack: (pattern, track) => doc.faderTrack(pattern, track) as FaderTrack,
     faderMessage: (move) => doc.faderMessage(move) as number[] | null,
     recordFaders: (pattern, track, edit) => doc.recordFaders(pattern, track, edit) as FaderResult,
-    rmgConfig: () => doc.rmgConfig() as RmgConfig | null,
+    rmgConfig: () => {
+      const cfg = doc.rmgConfig() as RmgConfig | null;
+      // serde-wasm-bindgen uses undefined for an excluded fader. Keep
+      // the public snapshot representation stable across JSON and WASM.
+      for (const slot of cfg?.snapshots ?? [])
+        slot.values = slot.values.map((value) => value ?? null);
+      return cfg;
+    },
     setRmgConfig: (cfg) => doc.setRmgConfig(cfg),
     rmgEvaluate: (bank, channel, value) =>
       doc.rmgEvaluate(bank, channel, value) as number[] | null,

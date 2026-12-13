@@ -149,3 +149,30 @@ test("a generic bass part can share a more specific bass sound without overridin
   assert.equal(map[1].conflict, true);
   assert.equal(map[2].conflict, true);
 });
+
+test("Auto Map uses the audible port's label and flags competing device names", () => {
+  const portInstrumentNames = [
+    ["Piano", "Piano", "Piano", "Piano", "Piano"],
+    [], [], [], ["Organ", "Organ", "*UNIT.E", "Kick", "Organ"],
+    ["Bass", "Bass", "*UNIT.F", "Snare", "Bass"],
+  ];
+  const at = (port, ch, muted = false) => track("", ch, { params: { port, muted } });
+  const hints = suggestChannelMap(song([
+    at(4, 0), at(5, 0, true),
+    at(5, 1),
+    at(4, 2), at(5, 2),
+    at(4, 3), at(5, 3),
+    at(4, 4), at(5, 4),
+  ], { portInstrumentNames, instrumentNames: portInstrumentNames[0] }));
+  assert.equal(hints[0].program, 16);
+  assert.deepEqual(hints[0].names, ["Organ"]);
+  assert.equal(hints[1].program, 33);
+  assert.deepEqual(hints[1].names, ["Bass"]);
+  assert.equal(hints[2].program, null);
+  assert.deepEqual(hints[2].names, []);
+  assert.equal(hints[3].drum, true);
+  assert.equal(hints[3].conflict, false);
+  assert.equal(hints[4].program, null);
+  assert.equal(hints[4].conflict, true);
+  assert.deepEqual(hints[4].names, ["Organ", "Bass"]);
+});

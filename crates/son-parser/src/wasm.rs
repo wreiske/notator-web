@@ -1138,11 +1138,21 @@ impl SonDocument {
         Ok(())
     }
 
-    /// Name a MIDI channel (1-16) on a port (0 = A).
+    /// Channel labels in wire order. Missing rows cannot be named.
+    #[wasm_bindgen(js_name = channelNames)]
+    pub fn channel_names(&self, port: u8) -> Result<JsValue, JsError> {
+        let labels: Vec<_> = (1..=16)
+            .map(|ch| self.image.channel_name_field(port, ch).map(crate::options::decode_atari_st))
+            .collect();
+        to_js(&labels)
+    }
+
+    /// Name a MIDI channel (1-16) on a port (A-F).
     #[wasm_bindgen(js_name = setChannelName)]
-    pub fn set_channel_name(&mut self, port: u8, channel: u8, name: &str) {
-        self.song = None;
-        self.image.set_channel_name(port, channel, name);
+    pub fn set_channel_name(&mut self, port: u8, channel: u8, name: &str) -> bool {
+        let ok = self.image.set_channel_name(port, channel, name);
+        if ok { self.song = None; }
+        ok
     }
 
     // ── Loop 1: Undo & Multi-Track Transform ────────────────────────────

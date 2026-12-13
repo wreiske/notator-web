@@ -743,6 +743,9 @@ pub fn build_song_data(img: &SonImage) -> SongData {
         ticks_per_measure: bar as u16,
         total_ticks,
         instrument_names: (1..=16).map(|ch| img.channel_name(0, ch)).collect(),
+        port_instrument_names: (0..6)
+            .map(|port| (1..=16).map(|ch| img.channel_name(port, ch)).collect())
+            .collect(),
         tempo: img.tempo_bpm(),
         channel_config: ChannelConfig {
             channels: (0..16).collect(),

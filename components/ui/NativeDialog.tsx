@@ -75,6 +75,8 @@ export function NativeDialog({
       aria-describedby={describedBy}
       className={`notator-native-dialog ${widthClass} flex flex-col`}
       onCancel={(e) => {
+        // A nested confirmation owns its Escape, including React synthetic events.
+        e.stopPropagation();
         e.preventDefault();
         onClose();
       }}
