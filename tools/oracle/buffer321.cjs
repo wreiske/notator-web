@@ -266,7 +266,8 @@ async function main() {
   assert.ok(total);
   console.log({ mode, total, comparedRecords: events, heldCases });
 }
-main().catch((e) => {
+module.exports = { block };
+if (require.main === module) main().catch((e) => {
   console.error(e);
   process.exitCode = 1;
 });

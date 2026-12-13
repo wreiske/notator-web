@@ -8,6 +8,7 @@
  * from.
  */
 
+import type { CycleUpdate } from "../playback/cycle-timing";
 import type {
   AdaptiveGrooveSet,
   ArrangeEntryEdit,
@@ -466,7 +467,9 @@ export interface SonDocument extends PlaySource {
     track: number,
     channelize?: boolean,
     arrangeTranspose?: number,
+    quantizeMode?: number,
   ): void;
+  recordQuantizeMode(mode: number): void;
   /** Already in the recording track's coordinates. Make every take undoable. */
   recordInPattern(cycle: boolean, left: number, release: number, transpose: number): void;
   recordTrigger(viewTick:number): boolean;
@@ -483,6 +486,7 @@ export interface SonDocument extends PlaySource {
   recordPunchIn(viewTick: number): ThruOutput[];
   recordPunchOut(viewTick: number): ThruOutput[];
   recordCycleReplace(replace: boolean): void;
+  recordObservePosition(viewTick: number): CycleUpdate | undefined;
   recordLayerState(): number;
   recordDeleteLayer(index?: number): ThruOutput[];
   recordPreview(from: number, through: number): PlayTrack | null;
@@ -761,6 +765,12 @@ export function livePlaybackSource(current: () => SonDocument | null): Required<
     patternTracks: pattern => current()?.patternTracks(pattern) ?? [],
     patternTempoMap: pattern => current()?.patternTempoMap(pattern) ?? [],
   };
+}
+
+function recordingMode(mode: number): number {
+  if (!Number.isInteger(mode) || mode < 0 || mode > 5)
+    throw new RangeError("Unknown recording quantize mode.");
+  return mode;
 }
 
 function wrapDoc(doc: InstanceType<WasmModule["SonDocument"]>, mod: WasmModule): SonDocument {
@@ -1135,8 +1145,17 @@ function wrapDoc(doc: InstanceType<WasmModule["SonDocument"]>, mod: WasmModule):
       track,
       channelize = false,
       arrangeTranspose = 0,
+      quantizeMode = 1,
     ) =>
-      doc.recordStart(mode, pattern, track, channelize, arrangeTranspose),
+      doc.recordStart(
+        mode,
+        pattern,
+        track,
+        channelize,
+        arrangeTranspose,
+        recordingMode(quantizeMode),
+      ),
+    recordQuantizeMode: mode => doc.recordQuantizeMode(recordingMode(mode)),
     recordInPattern: (cycle, left, release, transpose) =>
       doc.recordInPattern(cycle, left, release, transpose),
     recordTrigger: tick=>doc.recordTrigger(tick),
@@ -1160,6 +1179,10 @@ function wrapDoc(doc: InstanceType<WasmModule["SonDocument"]>, mod: WasmModule):
       doc.recordNotePlayback(isOn, pitch, ch),
     recordPunchIn: (viewTick) => doc.recordPunchIn(viewTick) as ThruOutput[],
     recordPunchOut: (viewTick) => doc.recordPunchOut(viewTick) as ThruOutput[],
+    recordObservePosition: tick => {
+      const update = doc.recordObservePosition(tick);
+      return update === 2 ? "relocate" : update === 1 ? "retime" : undefined;
+    },
     recordCycleReplace: replace => doc.recordCycleReplace(replace),
     recordLayerState: () => doc.recordLayerState(),
     recordDeleteLayer: index => {

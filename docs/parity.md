@@ -35,7 +35,8 @@ A **Recovered** badge marks a track with a readable start and a damaged ending. 
 | [Opening meter and count-in](../tools/oracle/321.md#opening-meter-and-count-in) | 226 saves covering all nine denominator codes, both resolutions, locator positions, count-in and 408 signature records |
 | [Locators, mute groups and pattern numbers](../tools/oracle/321.md#locator-memories-and-mute-groups) | 142 saves including both track banks, stopped and running takes, and pattern selection with Arrange on and off |
 | [Keyboard macros](../tools/oracle/321.md#keyboard-macros) | 32 comparisons through the original File menu, including track and pattern names, fresh loads, pointer inspection and both Shift keys |
-| [Realtime MIDI Generator](../tools/oracle/321.md#realtime-midi-generator) | 104 saved tracks, 602 movements, 346 added records and 548 MIDI messages |
+| [Realtime MIDI Generator](../tools/oracle/321.md#realtime-midi-generator) | 120 saved tracks, 638 movements, 382 added records and 548 MIDI messages |
+| [Recording with Quantize and Groove](../tools/oracle/321.md#recording-with-quantize-and-groove) | 272 saved tracks and 1,722 events matched byte for byte. The 1,029 MIDI messages checked during repeats matched in order and content, with less than 1.472 file ticks of timing error. |
 | [Buffer recording](../tools/oracle/321.md#buffer-recording) | 52 Shift+Return saves, including pickup timing, track 17, controller data and separate checks on held-key releases |
 | [Step Input](../tools/oracle/321.md#midi-step-input) | 40 cases and 328 saved records |
 | [MIDI In](../tools/oracle/321.md#midi-in-in-the-event-list) | 33 captures of MIDI edits to event fields |
@@ -56,6 +57,8 @@ Saving a shortcut writes it to the song. **Save & enable** also enables its revi
 **Live faders** opens with **M** on the main screen. Select an empty track to choose a destination port, or use an existing track to overdub. Press **Space** to record at the cursor, or play the song first to record in time. **Save take** or **Enter** finishes recording. **Undo** swaps the last take. The source position follows the pattern, its delay and its loops. While the pattern is absent, movements can still be monitored but are left out of the take.
 
 Link faders to move them together. **Store linked** saves just those channels in a snapshot. **Follow** shows recorded changes during playback without sending them twice. **Delete movements** removes the selected control on the selected channel, keeping any new moves in the current take. Live faders leave direct SysEx preview off.
+
+**Recording with Quantize or Groove** uses the destination track’s timing and the current Quantize menu mode. During Cycle, the player retimes the new part when the position display moves backwards. Stop applies timing before merging with the old part. Choose **Musical Quantize II** to keep controller movements at the times you played them. **All** also snaps faders and program changes. In 3.21 that can add 128 file ticks before rounding.
 
 **Buffer recording** remembers MIDI during playback. Play a controller or use **Shift+A–K**. Pick an empty track in the transport and use **Keep take** or **Shift+Enter** before Stop or the next loop. Undo restores the track. The buffer holds the most recent 16,384 events locally and excludes device dumps. Clear it by stopping or turning off Buffer recording.
 

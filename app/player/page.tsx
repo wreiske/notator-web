@@ -280,6 +280,12 @@ function PlayerContent() {
   const [activePatternIndex, setActivePatternIndex] = useState(0);
   const [currentArrangementIndex, setCurrentArrangementIndex] = useState(0);
   const [quantizeMode, setQuantizeMode] = useState(1);
+  const quantizeModeRef = useRef(1);
+  const changeQuantizeMode = useCallback((mode: number) => {
+    docRef.current?.recordQuantizeMode(mode);
+    quantizeModeRef.current = mode;
+    setQuantizeMode(mode);
+  }, []);
   const timingMemory = useRef(initialTiming());
   const [groupHistory, setGroupHistory] = useState<TransformHistory>();
   const [preferredTrackSlot, setPreferredTrackSlot] = useState<number | null>(null);
@@ -610,6 +616,7 @@ function PlayerContent() {
       doc: () => docRef.current,
       song: () => songRef.current,
       selected: () => selectedTrackSlotRef.current,
+      quantizeMode: () => quantizeModeRef.current,
       output: packet => { engine.liveMessage(packet.bytes, packet.port); },
       refresh: refreshFromDocument,
       notice: showNotice,
@@ -3649,7 +3656,7 @@ function PlayerContent() {
           });
         }}
         quantizeMode={quantizeMode}
-        onQuantizeMode={setQuantizeMode}
+        onQuantizeMode={changeQuantizeMode}
         onTimingKey={editing ? undefined : handleTimingKey}
         onTrackFunction={(kind) => runTrackFunction(kind)}
       />
@@ -4623,6 +4630,7 @@ function PlayerContent() {
           patternIndex={rmgHyperDialog.pattern}
           selectedTrack={rmgHyperDialog.track}
           initialTab={rmgHyperDialog.tab}
+          quantizeMode={quantizeMode}
           playback={{
             display, timeline: rmgHyperDialog.timeline,
             pattern: rmgHyperDialog.displayedPattern, track: rmgHyperDialog.displayedTrack,
@@ -4711,7 +4719,7 @@ function PlayerContent() {
           selectedTrack={grooveDesignDialog.track}
           tempo={tempo}
           initialMode={grooveDesignDialog.mode ?? quantizeMode}
-          onQuantizeMode={setQuantizeMode}
+          onQuantizeMode={changeQuantizeMode}
           initialTab={grooveDesignDialog.tab}
           initialIndex={grooveDesignDialog.index}
           initialScope={grooveDesignDialog.scope}

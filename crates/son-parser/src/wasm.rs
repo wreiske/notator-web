@@ -2028,7 +2028,10 @@ impl SonDocument {
         track: u16,
         channelize: bool,
         arrange_transpose: i8,
+        quantize_mode: Option<u8>,
     ) -> Result<(), JsError> {
+        let timing = crate::quantize::QuantizeMode::from_index(quantize_mode.unwrap_or(1))
+            .ok_or_else(|| err("unknown recording quantize mode"))?;
         let rec_mode = match mode {
             "fresh" | "replace" => record::RecordMode::FreshOrReplace,
             "overdub" | "merge" => record::RecordMode::Overdub,
@@ -2047,7 +2050,20 @@ impl SonDocument {
         self.buffer.clear();
         self.thru_proc = Some(thru);
         if self.rec_session.is_some() { self.song = None; }
-        self.rec_session = Some(record::RecordSession::start(&self.image, rec_mode, slot));
+        let mut session = record::RecordSession::start(&self.image, rec_mode, slot);
+        session.quantize_mode = timing;
+        self.rec_session = Some(session);
+        Ok(())
+    }
+
+    /// The operator may change the Functions setting during a live take.
+    #[wasm_bindgen(js_name = recordQuantizeMode)]
+    pub fn record_quantize_mode(&mut self, mode: u8) -> Result<(), JsError> {
+        let timing = crate::quantize::QuantizeMode::from_index(mode)
+            .ok_or_else(|| err("unknown recording quantize mode"))?;
+        if let Some(take) = &mut self.rec_session {
+            take.quantize_mode = timing;
+        }
         Ok(())
     }
 
@@ -2195,7 +2211,16 @@ impl SonDocument {
         to_js(&track)
     }
 
-    /// Handle Cycle wrap during recording (`N:0x15ee2` + `C:0x1a666`).
+    /// Sample the visible position independently from the scheduling window.
+    #[wasm_bindgen(js_name = recordObservePosition)]
+    pub fn record_observe_position(&mut self, view_tick: f64) -> u8 {
+        if !view_tick.is_finite() { return 0; }
+        let tick = self.raw_time(view_tick);
+        self.rec_session.as_mut()
+            .map_or(0, |s| s.observe_position(&mut self.image, tick) as u8)
+    }
+
+    /// Handle Cycle wrap during recording (`N:0x15ee2`).
     /// Returns `{ rewindViewTick, noteOffs }`.
     #[wasm_bindgen(js_name = recordCycleWrap)]
     pub fn record_cycle_wrap(&mut self) -> Result<JsValue, JsError> {

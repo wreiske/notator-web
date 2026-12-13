@@ -353,7 +353,8 @@ async function main() {
     assert.ok(max <= 4, "large deviation from input timestamps");
   }
 }
-main().catch((e) => {
+module.exports = { generate, probes, f };
+if (require.main === module) main().catch((e) => {
   console.error(e.message);
   process.exitCode = 1;
 });

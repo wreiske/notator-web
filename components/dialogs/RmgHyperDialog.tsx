@@ -24,6 +24,7 @@ interface RmgHyperDialogProps {
   patternIndex: number;
   selectedTrack: number;
   cursor: number;
+  quantizeMode?: number;
   onUpgrade: () => void;
   initialTab?: RmgHyperTab;
   lastMidiMessage?: MidiInputMessage | null;
@@ -83,6 +84,7 @@ export function RmgHyperDialog({
   patternIndex,
   selectedTrack,
   cursor,
+  quantizeMode,
   onUpgrade,
   initialTab = "rmg",
   playback,
@@ -262,7 +264,7 @@ export function RmgHyperDialog({
 
         {tab === "rmg" && (
           <LiveFaders ref={consoleRef} doc={doc} song={song} pattern={patternIndex}
-            track={selectedTrack} cursor={cursor} playback={playback} config={rmg}
+            track={selectedTrack} cursor={cursor} playback={playback} config={rmg} quantizeMode={quantizeMode}
             onConfig={setRmg} onSend={onSendMidi} onChanged={onDocumentMutated}/>
         )}
         {tab === "templates" && (

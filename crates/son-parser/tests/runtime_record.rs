@@ -639,3 +639,97 @@ fn step_project_cannot_corrupt_slot_zero_or_overflow_the_event_field() {
     assert_eq!(st, frozen);
     assert_eq!(img.to_bytes(), before);
 }
+
+// The two 3.21 captures wrap_1_4_0_1 and wrap_1_4_0_5 have identical
+// incoming timestamps and audible passes, but different saved takes.
+#[test]
+fn cycle_quantizes_at_stop_when_the_display_missed_the_rewind() {
+    use son_parser::quantize::QuantizeMode;
+
+    for (mode, expected) in [
+        (QuantizeMode::MusicalII, [192, 254, 318, 384, 446]),
+        (QuantizeMode::All, [192, 240, 336, 336, 432]),
+    ] {
+        let mut img = new_song();
+        let slot = track_slot(1, 0);
+        img.create_track(slot);
+        img.track_mut(slot).unwrap().header[4] = 4;
+        let old = img.track(slot).unwrap().clone();
+        let mut take = RecordSession::start(&img, RecordMode::FreshOrReplace, slot);
+        take.arrange_mode = false;
+        take.cycle = true;
+        take.quantize_mode = mode;
+        let start = TICK_ORIGIN;
+        take.slot1_events = vec![
+            Event::new(9, 61, start + 170, 91, 8, 16),
+            Event::new(8, 61, start + 232, 67, 8, 16),
+            Event::new(11, 7, start + 318, 20, 8, 16),
+            Event::new(9, 62, start + 359, 91, 11, 16),
+            Event::new(8, 62, start + 421, 67, 11, 16),
+        ];
+        let before = take.slot1_events.clone();
+        for _ in 0..2 {
+            let pass = take.preview(&img, start, start + 576).unwrap();
+            assert_eq!(pass.events.iter().map(|e| e.tick()).collect::<Vec<_>>(), [170, 232, 318, 359, 421]);
+            take.on_cycle_wrap(&img);
+            assert_eq!(take.slot1_events, before);
+        }
+        take.commit(&mut img);
+        let events = &img.track(slot).unwrap().events;
+        assert_eq!(events.iter().map(|e| e.position() - start).collect::<Vec<_>>(), expected);
+        assert_eq!(img.track(SLOT_UNDO), Some(&old));
+    }
+}
+
+#[test]
+fn recording_a_short_pair_uses_the_new_grid_minimum_even_on_a_quantized_track() {
+    let mut img = new_song();
+    let slot = track_slot(1, 0);
+    img.create_track(slot);
+    img.track_mut(slot).unwrap().header[4] = 4;
+    let mut take = RecordSession::start(&img, RecordMode::FreshOrReplace, slot);
+    take.arrange_mode = false;
+    take.cycle = false;
+    take.slot1_events = vec![
+        Event::new(9, 65, TICK_ORIGIN + 171, 91, 8, 16),
+        Event::new(8, 65, TICK_ORIGIN + 171, 50, 8, 16),
+    ];
+    take.commit(&mut img);
+    let events = &img.track(slot).unwrap().events;
+    assert_eq!(events[0].position() - TICK_ORIGIN, 192);
+    assert_eq!(events[1].position() - TICK_ORIGIN, 193);
+}
+
+#[test]
+fn a_visible_cycle_rewind_processes_only_the_incoming_layer() {
+    use son_parser::record::CycleUpdate::{None, Relocate, Retime};
+
+    for (grid, expected) in [(4, Retime), (11, Relocate), (10, None)] {
+        let mut img = new_song();
+        let slot = track_slot(1, 0);
+        img.create_track(slot);
+        img.track_mut(slot).unwrap().header[4] = grid;
+        let before = img.clone();
+        let mut take = RecordSession::start(&img, RecordMode::Overdub, slot);
+        take.arrange_mode = false;
+        take.cycle = true;
+        let start = TICK_ORIGIN;
+        take.slot1_events = vec![
+            Event::new(9, 61, start + 135, 91, 8, 16),
+            Event::new(8, 61, start + 197, 67, 8, 16),
+        ];
+        let original = take.slot1_events.clone();
+        assert_eq!(take.observe_position(&mut img, start + 150), None);
+        take.on_cycle_wrap(&img);
+        assert_eq!(take.observe_position(&mut img, start + 480), None);
+        assert_eq!(take.slot1_events, original);
+        take.on_cycle_wrap(&img);
+        assert_eq!(take.observe_position(&mut img, start + 250), expected);
+        assert_eq!(take.observe_position(&mut img, start + 250), None);
+        assert!(img == before);
+        if grid == 4 {
+            assert_eq!(take.slot1_events[0].position() - start, 144);
+            assert_eq!(take.slot1_events[1].position() - start, 206);
+        }
+    }
+}

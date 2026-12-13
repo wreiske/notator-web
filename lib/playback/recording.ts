@@ -7,6 +7,7 @@ interface Host {
   doc(): SonDocument | null;
   song(): SongData | null;
   selected(): number;
+  quantizeMode?(): number;
   output(packet: ThruOutput): void;
   refresh(pattern: number): void;
   notice(text: string): void;
@@ -30,6 +31,7 @@ export function recordingBackend(host: Host): RecordingBackend {
         ? source.slot
         : undefined;
     },
+    observePosition: tick => current()?.recordObservePosition(tick),
     preview: (from, through) => current()?.recordPreview(from, through) ?? null,
     start(mode, pattern, window) {
       const doc = host.doc();
@@ -47,7 +49,7 @@ export function recordingBackend(host: Host): RecordingBackend {
       // Slot 5 holds .REF SMPTE anchors and must remain untouched.
       const take = !source ? "fresh" : mode === "tempo" ? "overdub" : mode;
       const slot = source?.slot ?? 16 + target.pattern * 16 + track;
-      doc.recordStart(take, target.pattern, track, false, window.transpose);
+      doc.recordStart(take, target.pattern, track, false, window.transpose, host.quantizeMode?.());
       doc.recordInPattern(
         window.cycle,
         window.left,

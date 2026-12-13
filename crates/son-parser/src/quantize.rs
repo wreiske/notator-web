@@ -10,7 +10,7 @@ use crate::image::*;
 
 /// Header offsets of the two parameters.
 pub(crate) const H_QUANTIZE: usize = 4;
-const H_GROOVE: usize = 8;
+pub(crate) const H_GROOVE: usize = 8;
 /// QUANTIZE value meaning "off": notes sit at their original positions.
 pub const QUANTIZE_OFF: u8 = 10;
 /// Memory value of a note that is not displaced.

@@ -53,6 +53,9 @@ pub struct FaderTrack {
 #[cfg_attr(feature = "wasm", derive(Deserialize))]
 pub struct FaderEdit {
     pub revision: String,
+    /// Session setting. All Events includes the controller stream at Stop.
+    #[cfg_attr(feature = "wasm", serde(default, rename = "quantizeMode"))]
+    pub quantize_mode: Option<u8>,
     /// At least one message passed the RMG writer before Drop.
     #[cfg_attr(feature = "wasm", serde(default))]
     pub previewed: bool,
@@ -207,6 +210,10 @@ pub fn record_faders(
     }
     let erase: HashSet<_> = edit.erase.into_iter().collect();
     let mut take = RecordSession::start(image, RecordMode::FreshOrReplace, slot);
+    if let Some(mode) = edit.quantize_mode {
+        take.quantize_mode = crate::quantize::QuantizeMode::from_index(mode)
+            .ok_or("Unknown recording quantize mode.")?;
+    }
     // Input ticks already refer to a single pattern and include its pickups.
     take.arrange_mode = false;
     take.cycle = false;
@@ -285,6 +292,7 @@ mod tests {
             revision: fader_track(img, slot).unwrap().revision,
             port: 0,
             previewed: false,
+            quantize_mode: None,
             moves: vec![FaderMove {
                 fader: VOL,
                 file_tick: 0,

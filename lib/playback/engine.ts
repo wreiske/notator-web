@@ -29,6 +29,7 @@ import type {
   TrackEvent,
   TimecodeReading,
 } from "@/lib/son-parser/types";
+import { updateCycleCursor, type CycleUpdate } from "./cycle-timing";
 import { MidiPerformance, templateMessage } from "@/lib/midi/performance";
 import { MIDI_BYTE_MS, type DumpCommand } from "@/lib/midi/bulk-transfer";
 import { drumDefaults, GM_KIT, sharedPatchWarning } from "@/lib/midi/channel-map";
@@ -146,6 +147,7 @@ export interface RecordingBackend {
   punchIn: (viewTick: number) => void;
   punchOut: (viewTick: number) => void;
   cycleWrap: () => void;
+  observePosition?: (viewTick: number) => CycleUpdate | undefined;
   preview?: (from: number, through: number) => PlayTrack | null;
   targetSlot?: (pattern: number) => number | undefined;
   layerState?: () => number;
@@ -2787,12 +2789,22 @@ export class PlaybackEngine {
     if (this.take.changed && this.spans.at(-1) === span) this.refreshLayer(span);
   }
 
-  private refreshLayer(span: Span) {
+  private refreshLayer(span: Span, timing?: CycleUpdate) {
+    const i = span.tracks.findIndex(t => t.layer);
+    // An event newly played on this lap belongs to the next one. Do
+    // not re-read it into the audible projection and echo it twice.
+    if (timing && (i < 0 || (span === this.spans[0] && this.take?.changed))) return;
     const start = (this.classicTiming?.rewind ?? this.leftLocator) - span.base;
     const layer = this.takeLayer(span.row, start);
-    const i = span.tracks.findIndex(t => t.layer);
     if (layer) {
       this.resetTrackStateFromTick(span.nextTick, [layer]);
+      if (timing && i >= 0) {
+        const previous = span.tracks[i];
+        if (timing === "relocate" && previous.active.size) {
+          this.releaseTrack(previous, Math.max(this.now(), this.timeAt(span, span.nextTick)), true);
+        }
+        updateCycleCursor(previous, layer, timing);
+      }
       if (i < 0) span.tracks.push(layer);
       else {
         layer.active = span.tracks[i].active;
@@ -3370,6 +3382,18 @@ export class PlaybackEngine {
     const patternTick = this.isUsingArrangement()
       ? Math.max(0, this.currentLeadPatternOffset + entryTick)
       : entryTick;
+    // C:1a666 samples visible playback, never a future lookahead span.
+    // Keep dispatched messages in place. A backwards screen update
+    // changes the pending events and all later projections of the take.
+    const take = this.take;
+    if (take && this.backendSessionOpen && this.recordingNow && this.cycleEnd !== null) {
+      const update = this.recordingBackend?.observePosition?.(songTick + take.offset);
+      if (update) {
+        for (const span of this.spans) {
+          if (span.transition === "cycle") this.refreshLayer(span, update);
+        }
+      }
+    }
     this.callbacks.onPositionChange?.(entryTick, songTick, patternTick);
   }
 

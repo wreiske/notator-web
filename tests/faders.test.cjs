@@ -198,3 +198,33 @@ test("RMG • linked drags keep the original delta, sparse recall leaves peers a
   assert.equal(lastMove(lanes[2], 9).value, 24);
   assert.equal(lastMove(lanes[1], 9).value, 48);
 });
+
+test("RMG • Quantize All snaps the incoming faders once when saving", async (t) => {
+  const initial = await newSonDocument();
+  t.after(() => initial.close());
+  initial.setTrackNotes(1, 1, [
+    { start: 112, end: 136, key: 71, velocity: 75 },
+  ]);
+  const bytes = Buffer.from(initial.toBytes());
+  block(bytes)[4] = 4;
+  for (const mode of [undefined, 1, 5]) {
+    const d = await openSonDocument(bytes);
+    t.after(() => d.close());
+    const edit = stage(d, [move(0, 2, 1155), move(0, 2, 1533)], {
+      quantizeMode: mode,
+    });
+    assert.throws(
+      () => d.recordFaders(1, 1, { ...edit, quantizeMode: 6 }),
+      /quantize mode/,
+    );
+    d.recordFaders(1, 1, edit);
+    assert.deepEqual(
+      d.eventSnapshot(1, 1).events.map((e) => e.fileTick),
+      // 3.21 writes zero displacement bits on 768 faders. All Events
+      // restores +128 file ticks before rounding to the 1/16 grid.
+      mode === 5 ? [112, 136, 1296, 1680] : [112, 136, 1155, 1533],
+    );
+    assert.equal(d.undoTrack(), 33);
+    assert.deepEqual(block(Buffer.from(d.toBytes())), block(bytes));
+  }
+});

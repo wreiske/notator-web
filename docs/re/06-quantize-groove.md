@@ -49,12 +49,18 @@ Evidence:
   000127f2  cmpi.w #0x7d,(0x0,A4,D0w)     ; UI object 0x7D = GROOVE
   00012802  jsr 0x000323ca                ; re-groove the track now
   ```
-* The same two routines are also run with the track's stored values from two other places:
-  C:1a69a..C:1a6d4 on slot 1 (the record/scratch buffer; gated by `*4b190` and a position
-  compare) and C:306ce..C:30702 (end of a routine that first shifts the track). That these
-  are "after recording" / "after merge" is INFERRED; their callers were not traced:
-  `FUN_30b62(slot, old=10, new=header[+4])` when `header[+4] != 10`, then
-  `FUN_323ca(slot, header[+8])` when `header[+8] != 0`.
+* C:1b628 calls C:1a666 from the foreground loop. While recording,
+  C:1a68c compares the current position with the previous sample at C:4b964.
+  A decrease runs the timing commands on Slot 1. A hardware Cycle rewind
+  alone only advances the layer and closes held notes. The screen can miss
+  an entire wrap when it is busy. C:1a6e2 stores the position again on exit.
+* C:306ce..C:30702 runs at the end of a take, after the Arrange shift. The new
+  records are processed on the destination before the old part is merged.
+  A user groove can therefore reference different material in a live overdub
+  and at Stop. Both sites pass 10 as the previous grid to C:30b62, even on
+  a track that already has a grid. For a collapsed linked note pair this
+  selects a one-file-tick minimum. After quantizing, both sites read GROOVE
+  again before deciding whether to run C:323ca.
 * All consumers of field 4 / field 8 through the accessors `C:1ac02 / C:1ab52` are in these
   routines or in dialogs: C:121ae, C:121c8, C:121d4, C:14536 (init), C:1a1d6, C:1a268, C:1a69e,
   C:1a6c2, C:25b86, C:306d2, C:306f2, C:30b76, C:30b86, C:30b9a, C:3232e, C:32394, C:323f2,
@@ -532,12 +538,10 @@ on load (C:140d6..C:140ee), written back on save (C:13e36..C:13e4c) and edited b
 "CAPTURE QUANTIZE PARAMETER" dialog (C:1a27a..C:1a2b4). They are read in exactly two places:
 `FUN_30bfc` (C:30dae, C:30db6) and the single-event / segment quantize `FUN_30f6e`
 (C:30fc4, C:30fcc), both only when the global quantize mode C:4b856 is 2 ("Capture
-Quantize"). So Capture Quantize is **not a recording feature**: it is one of the six
-quantize modes and is used by every quantize operation performed while that mode is
-selected - changing the track QUANTIZE parameter, "Do Quantize" on a segment (C:2ee7c),
-the event-editor quantize keys (C:20556 / C:2055e), and also the automatic re-quantize that
-runs after a recording because that calls the same `FUN_30b62` (C:1a6b2). The engine
-(NOTATOR.PRG) never reads 0x32D / 0x32E, so nothing is captured in real time. A note is
+Quantize"). Capture Quantize works with track edits, segments (C:2ee7c),
+single events (C:20556 / C:2055e), Cycle display updates (C:1a6b2) and
+the end of recording (C:306e6). The engine records MIDI at the input time.
+CREATOR processes the take on these later calls. A note is
 moved only if it is within RANGE of its grid line, and then by STRENGTH % of the distance
 (`new - ((new - pos) * (100 - strength)) / 100`); out-of-range notes return to their
 original position. Since the mode is not saved in the song, a file does not tell whether
@@ -625,8 +629,6 @@ checked against data.
 * For scoring and tie-breaking in Adaptive Groove (indices 11..18), see [the later analysis](07-adaptive-groove.md).
 * How C:4b86e gets its run-time value 0x300 (anti-tamper term of 2.3; `T = 0` is taken from
   the corpus, not from the code).
-* The callers of the two automatic re-quantize sites (C:1a666, C:306ce) and therefore the
-  exact trigger ("after recording").
 * What the 17-entry name table C:46b8d is displayed for.
 * The display strings for QUANTIZE values 0..10 and 11..18 in the track-parameter box (the
   value -> text routine was not located; names in 2.2 are derived from the divisor table).

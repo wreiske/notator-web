@@ -1,5 +1,6 @@
 "use client";
 
+import { quantizeNames } from "@/lib/notator/timing";
 import { sourceIndex } from "@/lib/midi/source";
 import {
   useEffect,
@@ -86,6 +87,7 @@ interface Props {
   song: SongData;
   playback?: FaderPlayback;
   cursor: number;
+  quantizeMode?: number;
   config: RmgConfig | null;
   onConfig: (next: RmgConfig) => void;
   onSend: (bytes: number[], port?: number) => boolean | void;
@@ -140,6 +142,7 @@ export function LiveFaders({
   song,
   playback,
   cursor,
+  quantizeMode = 1,
   config,
   onConfig,
   onSend,
@@ -193,6 +196,12 @@ export function LiveFaders({
   const destination = `Pattern ${playback?.pattern ?? pattern} · Track ${(playback?.track ?? track) + 1}`;
   const undoable = !!playback && song.undoSlot === (pattern + 1) * 16 + track;
   const canWrite = !!source && !blocked && !stale;
+  const grid =
+    quantizeMode === 5
+      ? song.patterns
+          ?.find((p) => p.index === pattern)
+          ?.tracks.find((t) => t.trackIndex === track)?.params?.quantize
+      : undefined;
   const here = () =>
     timeline && playback
       ? eventSourceTick(timeline, playback.songTick())
@@ -333,7 +342,9 @@ export function LiveFaders({
         // memory on snapshot recall or on a control drag.
         if (!bytes || bytes[0] === 0xf0) muted = true;
         else if (
-          playback?.programOverrides?.has(sourceIndex(bytes[0] & 15, port, playback.sourceCount ?? 16)) &&
+          playback?.programOverrides?.has(
+            sourceIndex(bytes[0] & 15, port, playback.sourceCount ?? 16),
+          ) &&
           (bytes[0] >> 4 === 12 ||
             (bytes[0] >> 4 === 11 && [0, 32].includes(bytes[1])))
         )
@@ -367,7 +378,10 @@ export function LiveFaders({
 
   function commit(edit: FaderEdit) {
     try {
-      const result = doc.recordFaders(pattern, track, edit);
+      const result = doc.recordFaders(pattern, track, {
+        ...edit,
+        quantizeMode,
+      });
       clear();
       if (result.recorded + result.removed) {
         fresh();
@@ -563,6 +577,16 @@ export function LiveFaders({
       ref={armFocus}
       tabIndex={-1}
     >
+      {grid != null && quantizeNames[grid] && (
+        <div className="text-xs text-notator-text-dim">
+          <strong>Quantize All · {quantizeNames[grid]}</strong>{" "}
+          {source?.fileTickScale === 2
+            ? "Notator 3.21 can add 128 file ticks before snapping the first movement."
+            : "Notator 3.21 adds 128 file ticks before snapping each movement."}{" "}
+          Choose Musical Quantize II in the Quantize menu to keep fader timing
+          as played.
+        </div>
+      )}
       <div className="rmg-transport">
         <div className="rmg-heading">
           <strong>{destination}</strong>

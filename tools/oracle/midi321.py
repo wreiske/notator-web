@@ -165,12 +165,35 @@ def record_trace(init, root):
         init.write(f'b pc = ${runtime:x} && VBL > {START_FRAME} :trace :file {marker} :noinit\n')
 
 
+    if 'ORACLE_QUANTIZE_MODE' in os.environ:
+        # C:1a68c compares the clock with the previous display sample.
+        # Observe the input, never the decision or the edited take.
+        # Sample the clock at the end of the sort, before either
+        # caller tests the flags. No sort result is read.
+        runtime = 0x154b0 + 0x5f94
+        init.write(f'b pc = ${runtime:x} && VBL > {START_FRAME} :trace :file {marker} :noinit\n')
+        for address in (0x1a68c, 0x1a6dc):
+            runtime = address + 0x130ba
+            init.write(f'b pc = ${runtime:x} && VBL > {START_FRAME} :trace :file {marker} :noinit\n')
+
+
 def record_ticks(log, target):
     actions = []
     pc = None
     for line in log.read_text(errors='replace').splitlines():
         if m := re.search(r'pc = \$(\w+) && VBL > 2600 :trace', line):
             pc = int(m[1], 16) - 0x5f94
+        elif line.startswith('  D0 ') and pc == 0x1a68c + 0x130ba - 0x5f94:
+            actions.append(['display', (int(line.split()[5], 16) & 0xfffff) - 7680])
+            pc = None
+        elif line.startswith('0002013E:') and pc == 0x154b0:
+            if actions and actions[-1][0] == 'display':
+                actions.append(['sorted', int(''.join(line.split()[1:5]), 16) - 7680])
+            pc = None
+        elif line.startswith('0002013E:') and pc == 0x1a6dc + 0x130ba - 0x5f94:
+            if actions and actions[-1][0] in ('display', 'sorted'):
+                actions.append(['ready', int(''.join(line.split()[1:5]), 16) - 7680])
+            pc = None
         elif line.startswith('0002013E:') and pc == 0x145ce:
             tick = int(''.join(line.split()[1:5]), 16) - 7680
             actions.append(['close', tick])
@@ -244,6 +267,11 @@ def instrument(hatari, work, options):
             for frame, action in signals:
                 marker = root / f'{frame}.ini'
                 command = ''
+                if frame == START_FRAME and 'ORACLE_QUANTIZE_MODE' in os.environ:
+                    # Functions menu session word C:4b856. The song has no
+                    # field for this setting. Leave the grid, take and MIDI alone.
+                    mode = int(os.environ['ORACLE_QUANTIZE_MODE'])
+                    command = f'w $5e910 0x00 0x{mode:02x}\n'
                 if action.startswith('gate '):
                     # Active partbox length in file ticks, C:4ba56. Leave
                     # the UI handler, cursor and MIDI logic untouched.
@@ -320,7 +348,14 @@ def main():
     parser.add_argument('--record-ticks', action='store_true', help='Capture file ticks at MIDI input and key release')
     parser.add_argument('--faders', action='store_true', help='Capture RMG writes before recording')
     parser.add_argument('--touch', action='store_true', help='Capture virtual Human Touch writes')
+    parser.add_argument('--quantize-mode', type=int, choices=range(6), help='Set the recording session quantize mode')
     args = parser.parse_args()
+    if args.quantize_mode is not None:
+        if not (args.input and args.record_ticks):
+            parser.error('--quantize-mode requires --input and --record-ticks')
+        os.environ['ORACLE_QUANTIZE_MODE'] = str(args.quantize_mode)
+    else:
+        os.environ.pop('ORACLE_QUANTIZE_MODE', None)
     if args.print_img:
         if not args.editor:
             parser.error('--print-img requires --editor')

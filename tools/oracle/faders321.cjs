@@ -89,6 +89,21 @@ for (const [name, gesture, erase] of [
   });
 }
 
+for (const [instrument, selector] of [
+  ["Volume", ""],
+  ["Program", change],
+  ["Knob", change.repeat(4)],
+  ["Linked", group],
+]) {
+  for (const mode of [1, 5]) {
+    add("time" + instrument + mode, selector + play + drag(), {
+      prior: true,
+      play: true,
+      mode,
+    });
+  }
+}
+
 const slot = 33;
 function block(bytes) {
   const start = bytes.readUInt32BE(1024 + slot * 4);
@@ -161,6 +176,7 @@ async function run() {
       if (filter.length && !filter.includes(key)) continue;
       const file = join(dir, key),
         song = await source(scale, p.prior);
+      if (p.mode !== undefined) block(song)[4] = 4;
       const steps = plan({
         actions: p.actions.trim().replace(/\s+/g, " "),
         capture: false,
@@ -191,6 +207,9 @@ async function run() {
             "--seconds",
             String(Math.ceil((last + 220) / 71)),
             "--faders",
+            ...(p.mode === undefined
+              ? []
+              : ["--record-ticks", "--quantize-mode", String(p.mode)]),
             "--save-result",
           ],
           { stdio: "pipe" },
@@ -239,6 +258,7 @@ async function compare(file, song, p, stats) {
       revision: f.revision,
       moves: selected,
       previewed: !!p.skip,
+      quantizeMode: p.mode,
       erase,
     });
     const want = block(readFileSync(join(file, "result.SON")));

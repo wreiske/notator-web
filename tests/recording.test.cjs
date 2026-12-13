@@ -474,3 +474,140 @@ test("a timestamped press before the UI wrap uses the correct pass once", async 
   );
   assert.equal(layers.at(-1), -1);
 });
+
+test("a take uses the active Functions mode at Stop and leaves old overdub notes alone", async (t) => {
+  for (const change of [false, true]) {
+    const { d, backend, host } = await setup(t);
+    d.setHiRes1536(false);
+    d.setArrangeMode(false);
+    d.setTrackNotes(1, 0, [
+      { start: 32, end: 116, key: 70, velocity: 90 },
+      { start: 1240, end: 1312, key: 71, velocity: 60 },
+    ]);
+    // Keep the old notes off grid, like the original merge test.
+    const bytes = Buffer.from(d.toBytes());
+    bytes[bytes.readUInt32BE(1024 + 4 * 32) + 4] = 4;
+    const doc = await openSonDocument(bytes);
+    t.after(() => doc.close());
+    host.doc = () => doc;
+    host.song = () => doc.songData();
+    host.quantizeMode = () => (change ? 1 : 3);
+    const ticks = () => doc.eventSnapshot(1, 0).events.map((e) => e.fileTick);
+    assert.deepEqual(backend.start("overdub", 1, window), { slot: 32 });
+    backend.punchIn(195);
+    backend.ingestMidi(404, [0x91, 66, 91]);
+    backend.ingestMidi(466, [0x81, 66, 67]);
+    for (const bad of [6, -1, 1.25, 256, NaN]) {
+      assert.throws(() => doc.recordQuantizeMode(bad), /quantize mode/);
+      assert.throws(
+        () => doc.recordStart("fresh", 1, 0, false, 0, bad),
+        /quantize mode/,
+      );
+    }
+    if (change) doc.recordQuantizeMode(3);
+    backend.punchOut(553);
+    assert.equal(backend.commit(1), 2);
+    assert.deepEqual(ticks(), [32, 116, 384, 480, 1240, 1312]);
+    assert.equal(doc.undoTrack(), 32);
+    assert.deepEqual(ticks(), [32, 116, 1240, 1312]);
+  }
+});
+
+test("All processes the high resolution take once per visible rewind and removes the temporary end record", async (t) => {
+  const { d, backend: b, host } = await setup(t);
+  d.setArrangeMode(false);
+  d.setTrackNotes(1, 0, [{ start: 12, end: 48, key: 57, velocity: 75 }]);
+  d.quantizeTrack(1, 0, 4, 5);
+  host.quantizeMode = () => 5;
+  assert.deepEqual(b.start("fresh", 1, { ...window, cycle: true }), {
+    slot: 32,
+  });
+  b.punchIn(0);
+  b.ingestMidi(251 / 2, [0x98, 61, 91]);
+  b.ingestMidi(375 / 2, [0x88, 61, 67]);
+  b.ingestMidi(548 / 2, [0xb8, 7, 20]);
+  b.ingestMidi(630 / 2, [0x9b, 62, 91]);
+  b.ingestMidi(754 / 2, [0x8b, 62, 67]);
+  b.cycleWrap();
+  assert.equal(b.observePosition(301 / 2), undefined);
+  const ticks = () => b.preview(0, 768).events.map((e) => e.tick * 2);
+  assert.deepEqual(ticks(), [251, 375, 548, 630, 754]);
+  b.cycleWrap();
+  assert.equal(b.observePosition(196 / 2), "relocate");
+  assert.equal(b.observePosition(196 / 2), undefined);
+  const snapped = [288, 384, 576, 672, 768];
+  assert.deepEqual(ticks(), snapped);
+  assert.equal(b.commit(1), 5);
+  assert.deepEqual(
+    d.eventSnapshot(1, 0).events.map((e) => e.fileTick),
+    snapped,
+  );
+});
+
+test("changing Cycle timing honors the latched deadline without replaying dispatched notes", () => {
+  const { updateCycleCursor } = require("../lib/playback/cycle-timing.ts");
+  const cursor = (ticks, nextEventIndex) => ({
+    events: ticks.map((tick) => ({ tick })),
+    nextEventIndex,
+  });
+  const old = cursor([100, 150, 170, 200], 1);
+  const edited = cursor([96, 144, 144, 192], 0);
+  updateCycleCursor(old, edited, "retime");
+  assert.deepEqual(edited, cursor([96, 150, 150, 192], 1));
+  const sorted = cursor([96, 120, 192, 240], 2);
+  updateCycleCursor(old, sorted, "relocate");
+  assert.deepEqual(sorted, cursor([96, 120, 192, 240], 2));
+  assert.deepEqual(old, cursor([100, 150, 170, 200], 1));
+  updateCycleCursor(cursor([100], 1), sorted, "retime");
+  assert.equal(sorted.nextEventIndex, 4);
+});
+
+test("the scheduler retimes a live overdub without retriggering it or cutting the backing track", async (t) => {
+  const { d, backend } = await setup(t);
+  d.setArrangeMode(false);
+  d.setTrackNotes(1, 0, [{ start: 0, end: 336, key: 57, velocity: 75 }]);
+  d.quantizeTrack(1, 0, 4, 1);
+  d.setTransport({
+    ...d.songData().transport,
+    cycle: true,
+    leftLocator: 0,
+    rightLocator: 384,
+    countInTicks: 0,
+    playClick: false,
+    midiClick: false,
+  });
+  const { engine, pump, output } = player(t, [[]]);
+  engine.loadSong(
+    d.songData(),
+    livePlaybackSource(() => d),
+  );
+  engine.setClassicCycle(false);
+  engine.setRecordingBackend(backend);
+  engine.setRecordMode("overdub");
+  engine.setRecordArmed(true);
+  const updates = [];
+  const observe = backend.observePosition;
+  backend.observePosition = (tick) => {
+    const update = observe(tick);
+    if (update) updates.push(update);
+    return update;
+  };
+  await engine.start();
+  for (let i = 1; i <= 91; i++) {
+    pump(i / 32);
+    if (i === 5 || i === 19)
+      engine.recordIncomingMidi([0x95, i === 5 ? 61 : 65, 89]);
+    if (i === 9 || i === 23)
+      engine.recordIncomingMidi([0x85, i === 9 ? 61 : 65, 42]);
+  }
+  engine.stop();
+  const positions = (action, key) =>
+    output
+      .filter(([type, note]) => type === action && key === note)
+      .map(([, , at]) => Math.round(at * 32));
+  assert.deepEqual(updates, ["retime", "retime"]);
+  assert.deepEqual(positions("on", 57), [0, 32, 64]);
+  assert.deepEqual(positions("off", 57), [28, 60, 92]);
+  assert.deepEqual(positions("on", 61), [37, 68]);
+  assert.deepEqual(positions("on", 65), [52, 84]);
+});

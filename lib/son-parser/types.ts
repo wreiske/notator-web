@@ -1271,6 +1271,7 @@ export interface FaderTrack {
 
 export interface FaderEdit {
   revision: string;
+  quantizeMode?: number;
   previewed?: boolean;
   port: number;
   moves: FaderMove[];

@@ -18,7 +18,10 @@ use crate::edit::{P_AUTODROP, P_COUNT_IN, P_CYCLE, P_LEFT_LOCATOR, P_RIGHT_LOCAT
 use crate::functions::{commit_track_unmarked, mark_name, place_loop_marker, resort, undo_track};
 use crate::image::*;
 use crate::options::{InputHandling, InputPortConfig, ThruMode};
-use crate::quantize::{groove_track, quantize_track, QuantizeMode};
+use crate::quantize::{
+    groove_track_range_tracking, quantize_track_tracking, QuantizeMode, H_GROOVE, H_QUANTIZE,
+    QUANTIZE_OFF,
+};
 use crate::song::TrackParams;
 use crate::view::shift_key;
 
@@ -26,6 +29,18 @@ use crate::view::shift_key;
 pub const BAR1_SNAP_MIN_TICK: u32 = TICK_ORIGIN - 35; // 0x1DDD
 /// Maximum valid event position written by recording / step input (`C:0x1fbe4`).
 pub const MAX_EVENT_TICK: u32 = 0x000F_FFF0;
+
+/// Result of the foreground Cycle check, for a scheduler that may
+/// already be playing the take while its timing changes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum CycleUpdate {
+    None = 0,
+    /// Keep the next event time latched and read subsequent events again.
+    Retime = 1,
+    /// Slot 1 was marked dirty. Release its held notes and re-locate it.
+    Relocate = 2,
+}
 /// Minimum Cycle span in file ticks (`N:0x15eb8`: `(right - left) > 0xA0`).
 pub const MIN_CYCLE_SPAN_TICKS: u32 = 0xA1;
 /// Display Format grid table (`C:0x43690`, indexed by `hdr 0x20`).
@@ -638,6 +653,10 @@ pub struct RecordCommitResult {
 #[derive(Debug, Clone)]
 pub struct RecordSession {
     pub mode: RecordMode,
+    /// The Functions menu setting is live program state, not song data.
+    pub quantize_mode: QuantizeMode,
+    last_display_position: Option<u32>,
+    rewind_pending: bool,
     pub target_slot: u16,
     pub slot1_events: Vec<Event>,
     pub(crate) groups: crate::memories::LiveGroups,
@@ -709,6 +728,9 @@ impl RecordSession {
         let punch_active = !matches!(mode, RecordMode::PunchReplace);
         Self {
             mode,
+            quantize_mode: QuantizeMode::MusicalII,
+            last_display_position: None,
+            rewind_pending: false,
             target_slot: slot,
             slot1_events: Vec::new(),
             groups: Default::default(),
@@ -1027,11 +1049,12 @@ impl RecordSession {
         offs
     }
 
-    /// Cycle wrap handler (`N:0x15ee2` + `C:0x1a666`):
-    /// closes held live notes at Right Locator, applies live Quantize & Groove in-place
-    /// on Slot 1 so pass N+1 plays back quantized, and returns `(rewind_raw_tick, note_offs)`.
+    /// N:15ee2 closes held notes at Right Locator. The live layer still
+    /// plays at the input ticks. Processing Slot 1 at each rewind would
+    /// re-quantize both the audible pass and its stored displacement.
     pub fn on_cycle_wrap(&mut self, img: &SonImage) -> (u32, Vec<ThruOutput>) {
         let offs = self.close_held_live_notes(self.locators.right_stored);
+        self.rewind_pending = true;
         self.cycle_layer = (self.cycle_layer + 1) & 15;
         self.layer_started = false;
         if self.punch_active && self.mode == RecordMode::PunchReplace {
@@ -1039,33 +1062,6 @@ impl RecordSession {
                 let end = self.locators.right_stored;
                 if end > in_tick {
                     self.punch_erased_ranges.push((in_tick, end));
-                }
-            }
-        }
-
-        // Live Quantize & Groove on Slot 1 in-place (`C:0x1a666`).
-        if !self.slot1_events.is_empty() {
-            if let Some(t) = img.track(self.target_slot) {
-                let q = t.header[0x04];
-                let g = t.header[0x08] as i8;
-                if q != 0x0A || g != 0 {
-                    let mut scratch = img.clone();
-                    if scratch.block_index(SLOT_SENTINEL).is_some() {
-                        // Use an unused scratch slot inside a cloned image so we reuse exact quantize/groove!
-                        let mut tmp_block = t.clone();
-                        tmp_block.events = std::mem::take(&mut self.slot1_events);
-                        resort(&mut tmp_block);
-                        commit_track_unmarked(&mut scratch, self.target_slot, tmp_block);
-                        if q != 0x0A {
-                            quantize_track(&mut scratch, self.target_slot, q, QuantizeMode::MusicalII);
-                        }
-                        if g != 0 {
-                            groove_track(&mut scratch, self.target_slot, g);
-                        }
-                        if let Some(done) = scratch.track(self.target_slot) {
-                            self.slot1_events = done.events.clone();
-                        }
-                    }
                 }
             }
         }
@@ -1082,7 +1078,117 @@ impl RecordSession {
         (rewind, offs)
     }
 
-    fn prepare_take(&mut self, img: &SonImage) -> TrackBlock {
+    /// C:1b628 calls C:1a666 from the display loop, independently of
+    /// the interrupt that rewinds the sequencer. Slot 1 is processed if
+    /// the new position is earlier than the last display sample. A busy
+    /// screen can miss a rewind, even while the take is heard every lap.
+    pub fn observe_position(&mut self, img: &mut SonImage, tick: u32) -> CycleUpdate {
+        if !self.cycle || !self.punch_active || self.mode == RecordMode::TempoTrack {
+            return CycleUpdate::None;
+        }
+        let previous = self.last_display_position.replace(tick);
+        if !std::mem::take(&mut self.rewind_pending)
+            || !previous.is_some_and(|p| tick < p)
+            || self.slot1_events.is_empty()
+        {
+            return CycleUpdate::None;
+        }
+        let header = self.take_header(img);
+        if header[H_QUANTIZE] == QUANTIZE_OFF && header[H_GROOVE] == 0 {
+            return CycleUpdate::None;
+        }
+        let mut live = TrackBlock::empty(header);
+        live.events = std::mem::take(&mut self.slot1_events);
+        resort(&mut live);
+        // C:1a6b2 targets Slot 1. During overdub the old destination
+        // remains available as a user groove. Replace has no old part.
+        let slot = if self.mode == RecordMode::FreshOrReplace {
+            self.target_slot
+        } else {
+            SLOT_SENTINEL
+        };
+        let (live, update) = self.apply_timing(img, live, slot, true);
+        self.slot1_events = live.events;
+        update
+    }
+
+    fn take_header(&self, img: &SonImage) -> [u8; TRACK_HEADER_LEN] {
+        img.track(self.target_slot).map(|t| t.header)
+            .unwrap_or_else(|| default_new_track_header(img))
+    }
+
+    /// C:306ce runs at Stop on incoming events before merging.
+    fn prepare_take(&mut self, img: &mut SonImage) -> TrackBlock {
+        let take = self.collect_take(img);
+        self.apply_timing(img, take, self.target_slot, false).0
+    }
+
+    fn apply_timing(
+        &self, img: &mut SonImage, mut take: TrackBlock, slot: u16, live: bool,
+    ) -> (TrackBlock, CycleUpdate) {
+        let q = take.header[H_QUANTIZE];
+        if q == QUANTIZE_OFF && take.header[H_GROOVE] == 0 {
+            return (take, CycleUpdate::None);
+        }
+        // The live buffer ends in a temporary record at FFFFE. Quantize
+        // All can round it past 20 bits (e.g. 1/16 in 1536). Its swap
+        // invalidates the cursor even if no musical events changed order.
+        // Track its identity rather than deleting any matching user data.
+        let tail = live && q < QUANTIZE_OFF && self.quantize_mode == QuantizeMode::All;
+        if tail {
+            take.events.push(Event::new(0, 127, 0xF_FFFE, 0, 0, 16));
+        }
+        let mut ids: Vec<usize> = if live {
+            (0..take.events.len()).collect()
+        } else {
+            Vec::new()
+        };
+        // C:306e0 passes D1 = 10 (no previous grid)
+        // to C:30b62 even on an already quantized destination. That
+        // selects fix 3 (one tick) for collapsed linked note pairs.
+        if q < QUANTIZE_OFF {
+            take.header[H_QUANTIZE] = QUANTIZE_OFF;
+        }
+        // Use the destination identity for self-referencing templates. A
+        // separate image would clone every track at Stop. Temporarily give
+        // the timing routines the incoming track, leaving Undo untouched.
+        let pending = Block { slot, data: BlockData::Track(take) };
+        let index = img.block_index(slot).unwrap_or(img.blocks.len());
+        let saved = if let Some(block) = img.blocks.get_mut(index) {
+            Some(std::mem::replace(block, pending))
+        } else {
+            img.blocks.push(pending);
+            None
+        };
+        let mut edited = q != QUANTIZE_OFF
+            && quantize_track_tracking(img, slot, q, self.quantize_mode, &mut ids);
+        // Quantize can clear Groove. The original reads the field again.
+        let g = img.track(slot).expect("take was inserted").header[H_GROOVE] as i8;
+        if g != 0 {
+            edited |= groove_track_range_tracking(img, slot, g, None, true, self.quantize_mode, &mut ids);
+        }
+        let done = match saved {
+            Some(old) => std::mem::replace(&mut img.blocks[index], old),
+            None => img.blocks.remove(index),
+        };
+        let BlockData::Track(mut take) = done.data else { unreachable!() };
+        // Adaptive tests the full sort result (C:3c7ec), including
+        // bit 29. Regular Quantize and Groove test just the low word.
+        let update = if !live || !edited {
+            CycleUpdate::None
+        } else if q > QUANTIZE_OFF || ids.iter().copied().ne(0..ids.len()) {
+            CycleUpdate::Relocate
+        } else {
+            CycleUpdate::Retime
+        };
+        if tail {
+            let marker = ids.iter().position(|&id| id == ids.len()-1).expect("temporary record");
+            take.events.remove(marker);
+        }
+        (take, update)
+    }
+
+    fn collect_take(&mut self, img: &SonImage) -> TrackBlock {
         let slot = self.target_slot;
         // ── Stage A: Post-record pipeline on NEW take (`C:0x3062e`) ──────
         // 1. Bar-1 anticipation snap (`C:0x30a46`: 0x1DDD..=0x1DFF -> 0x1E00).
@@ -1096,17 +1202,8 @@ impl RecordSession {
         }
 
         // 2. Sort new take chronologically.
-        let base_header = img
-            .track(slot)
-            .map(|t| t.header)
-            .unwrap_or_else(|| default_new_track_header(img));
-        let mut take = TrackBlock {
-            header: base_header,
-            leading_ext: Vec::new(),
-            events: std::mem::take(&mut self.slot1_events),
-            end_mark: [0x7F, 0xFF, 0xFF, 0xFF, 0x00, 0x00],
-            trailer: Vec::new(),
-        };
+        let mut take = TrackBlock::empty(self.take_header(img));
+        take.events = std::mem::take(&mut self.slot1_events);
         // A fresh take is written in buffer order (N:1112a). A full
         // pitch resort changes simultaneous copies and generated releases.
         // Cycle wraps still use the original track resort.
@@ -1138,23 +1235,6 @@ impl RecordSession {
             }
         }
 
-        // 5. Auto-Quantize (`trk_hdr[4] != 0x0A`) & Auto-Groove (`trk_hdr[8] != 0`) on NEW take only.
-        let q = take.header[0x04];
-        let g = take.header[0x08] as i8;
-        if q != 0x0A || g != 0 {
-            let mut scratch = img.clone();
-            commit_track_unmarked(&mut scratch, slot, take.clone());
-            if q != 0x0A {
-                quantize_track(&mut scratch, slot, q, QuantizeMode::MusicalII);
-            }
-            if g != 0 {
-                groove_track(&mut scratch, slot, g);
-            }
-            if let Some(done) = scratch.track(slot) {
-                take = done.clone();
-            }
-        }
-
         take
     }
 
@@ -1169,7 +1249,7 @@ impl RecordSession {
         }
         let mut scratch = self.clone();
         scratch.close_held_live_notes(self.locators.right_stored);
-        let track = scratch.prepare_take(img);
+        let track = scratch.collect_take(img);
         crate::play::recording_track(
             img, self.target_slot, &track, from, through, self.arrange_transpose,
         )

@@ -511,7 +511,7 @@ export class SonDocument {
     recordCommit(): any;
     recordCycleReplace(replace: boolean): void;
     /**
-     * Handle Cycle wrap during recording (`N:0x15ee2` + `C:0x1a666`).
+     * Handle Cycle wrap during recording (`N:0x15ee2`).
      * Returns `{ rewindViewTick, noteOffs }`.
      */
     recordCycleWrap(): any;
@@ -541,6 +541,10 @@ export class SonDocument {
      */
     recordNotePlayback(is_on: boolean, pitch: number, ch: number): void;
     /**
+     * Sample the visible position independently from the scheduling window.
+     */
+    recordObservePosition(view_tick: number): number;
+    /**
      * Audition the temporary take only. Positions are local to the
      * selected track, and output times are relative to the requested start.
      */
@@ -554,9 +558,13 @@ export class SonDocument {
      */
     recordPunchOut(view_tick: number): any;
     /**
+     * The operator may change the Functions setting during a live take.
+     */
+    recordQuantizeMode(mode: number): void;
+    /**
      * Start a real-time recording session (`mode`: `"fresh"` | `"overdub"` | `"punch"` | `"tempo"`).
      */
-    recordStart(mode: string, pattern: number, track: number, channelize: boolean, arrange_transpose: number): void;
+    recordStart(mode: string, pattern: number, track: number, channelize: boolean, arrange_transpose: number, quantize_mode?: number | null): void;
     /**
      * Transport start tick in view ticks with optional Count-In (`C:0x17ad4`).
      */
@@ -1151,10 +1159,12 @@ export interface InitOutput {
     readonly sondocument_recordMute: (a: number, b: number, c: number, d: number) => number;
     readonly sondocument_recordMuteGroup: (a: number, b: number, c: number, d: number) => number;
     readonly sondocument_recordNotePlayback: (a: number, b: number, c: number, d: number) => void;
+    readonly sondocument_recordObservePosition: (a: number, b: number) => number;
     readonly sondocument_recordPreview: (a: number, b: number, c: number) => [number, number, number];
     readonly sondocument_recordPunchIn: (a: number, b: number) => [number, number, number];
     readonly sondocument_recordPunchOut: (a: number, b: number) => [number, number, number];
-    readonly sondocument_recordStart: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number];
+    readonly sondocument_recordQuantizeMode: (a: number, b: number) => [number, number];
+    readonly sondocument_recordStart: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number];
     readonly sondocument_recordStartTick: (a: number, b: number, c: number, d: number) => number;
     readonly sondocument_recordTempo: (a: number, b: number, c: number) => number;
     readonly sondocument_recordTrigger: (a: number, b: number) => number;
