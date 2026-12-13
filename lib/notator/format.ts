@@ -4,7 +4,7 @@
  * View ticks are always 192 per quarter note (768 per 4/4 bar).
  * Display coordinates match Atari ST Notator SL 3.21:
  *   BAR  BEAT  16th  TICK
- * where 16th is 1..4 (48 ticks each) and sub-tick is 1..48 (or 1..96 in 1/1536).
+ * A 16th spans 48 view ticks. A beat can include a partial 16th.
  */
 
 import {
@@ -12,6 +12,33 @@ import {
   type SignatureChange,
   type TempoChange,
 } from "@/lib/son-parser/types";
+
+/** The main selector cycles through the five ordinary beat lengths.
+ * The intervening codes also load and display in Notator 3.21. */
+export const METER_GROUPS = [
+  { label: "Standard", values: [2, 4, 8, 16, 32] },
+  { label: "Triplet", values: [6, 12, 24, 48] },
+] as const;
+
+/** A wider opening bar can make later meter changes coincide. */
+export function meterWarning(
+  before: SignatureChange[] | undefined,
+  after: SignatureChange[] | null,
+  n: number,
+  d: number,
+): string {
+  if (!after?.length) return "";
+  const removed = (before?.length ?? 0) - after.length;
+  const active = after[0];
+  const messages = [];
+  if (active.numerator !== n || active.denominator !== d) {
+    messages.push(`A later meter takes effect at bar one. Playback starts in ${active.numerator}/${active.denominator}.`);
+  }
+  if (removed > 0) {
+    messages.push(`Aligning the meters to the new bars removes ${removed} meter ${removed === 1 ? "change" : "changes"}.`);
+  }
+  return messages.join(" ");
+}
 
 export interface NotatorPosition {
   /** 1-based bar number */

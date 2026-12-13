@@ -31,6 +31,7 @@ A **Recovered** badge marks a track with a readable start and a damaged ending. 
 | [Insert Mode, Pickup Clock and comments](../tools/oracle/321.md#insert-mode-pickup-clock-and-comments) | 296 saves including the stored loop interval and complete event stream |
 | [Single events](../tools/oracle/321.md#single-events-in-the-list-and-matrix) | 196 Q, Shift+Q, Insert, Shift+Insert and deletion saves, including chords and both resolutions |
 | [Hyper Edit](../tools/oracle/321.md#hyper-edit) | 120 gestures and instrument operations |
+| [Opening meter and count-in](../tools/oracle/321.md#opening-meter-and-count-in) | 226 saves covering all nine denominator codes, both resolutions, locator positions, count-in and 408 signature records |
 | [Locators, mute groups and pattern numbers](../tools/oracle/321.md#locator-memories-and-mute-groups) | 142 saves including both track banks, stopped and running takes, and pattern selection with Arrange on and off |
 | [Keyboard macros](../tools/oracle/321.md#keyboard-macros) | 32 comparisons through the original File menu, including track and pattern names, fresh loads, pointer inspection and both Shift keys |
 | [Realtime MIDI Generator](../tools/oracle/321.md#realtime-midi-generator) | 104 saved tracks, 602 movements, 346 added records and 548 MIDI messages |

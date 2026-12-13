@@ -462,6 +462,10 @@ export class SonDocument {
     playerUpdate(reset: boolean): any;
     previewHyperEdit(pattern: number, track: number, set: number, revision: string, edit: any): any;
     /**
+     * Preview the resnapped meter changes while the song settings are open.
+     */
+    previewTimeSignature(numerator: number, denominator: number): any;
+    /**
      * Calculate a preview with the same 3.21 routine, without writing
      * to the shared Universal Map / Drum Map storage.
      */
@@ -724,7 +728,7 @@ export class SonDocument {
      */
     setTempoInterpreter(cfg: any): boolean;
     /**
-     * Set the time signature (denominator 4, 8 or 16).
+     * Set the time signature using the original beat table.
      */
     setTimeSignature(numerator: number, denominator: number): boolean;
     /**
@@ -1124,6 +1128,7 @@ export interface InitOutput {
     readonly sondocument_placeScoreSymbol: (a: number, b: number, c: number, d: any, e: number) => [number, number, number];
     readonly sondocument_playerUpdate: (a: number, b: number) => [number, number, number];
     readonly sondocument_previewHyperEdit: (a: number, b: number, c: number, d: number, e: number, f: number, g: any) => [number, number, number];
+    readonly sondocument_previewTimeSignature: (a: number, b: number, c: number) => [number, number, number];
     readonly sondocument_previewUniversalMap: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly sondocument_printPageLayout: (a: number) => [number, number, number];
     readonly sondocument_processData: (a: number, b: number, c: number, d: any) => [number, number, number];

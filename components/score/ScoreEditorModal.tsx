@@ -36,7 +36,7 @@ import { scoreRange, type PaperSize } from "@/lib/score/pages";
 import { useTheme } from "@/components/ui/ThemeSwitcher";
 import { AttachedPalette } from "./NoteMarkGlyph";
 import { ScoreEventPane } from "./ScoreEventPane";
-import { formatNotatorPos } from "@/lib/notator/format";
+import { formatNotatorPos, METER_GROUPS, meterWarning } from "@/lib/notator/format";
 import { NativeDialog } from "@/components/ui/NativeDialog";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
 
@@ -71,6 +71,7 @@ interface ScoreEditorModalProps {
   onUndoStaff?: ()=>void;
   onFormat?: (trackSlot:number, revision:string, edit:ScoreFormatEdit)=>void;
   onEditSymbol: (trackSlot:number, patch:ScoreSymbolEdit)=>boolean;
+  previewMeter?: (n: number, d: number) => SignatureChange[] | null;
   onChangeMeter: (tick:number,n:number,d:number)=>boolean;
   onOpenScoreLayout?: () => void;
   meaning?: MidiMeaning | null;
@@ -139,6 +140,7 @@ export function ScoreEditorModal({
   onDeleteNote,
   onInsertSymbol,
   onEditSymbol,
+  previewMeter,
   onChangeMeter,
   onOpenScoreLayout,
   onInspectNote,
@@ -167,6 +169,11 @@ export function ScoreEditorModal({
   const [mark,setMark]=useState(()=>defaultMark(62));
   const [selection,setSelection]=useState<SymbolSelection|null>(null);
   const [meter,setMeter]=useState([3,4]);
+  const openingWarning = useMemo(() => {
+    if (activeTool !== "sym-meter" || !meter[0] || !previewMeter || !signatures?.length) return "";
+    if (meter[0] === signatures[0].numerator && meter[1] === signatures[0].denominator) return "";
+    return meterWarning(signatures, previewMeter(meter[0], meter[1]), meter[0], meter[1]);
+  }, [meter, activeTool, previewMeter, signatures]);
   const [entryError,setEntryError]=useState("");
   const [mobileToolsOpen, setMobileToolsOpen] = useState(false);
 
@@ -778,9 +785,12 @@ export function ScoreEditorModal({
                 {Array.from({length:99},(_,i)=><option key={i} value={i+1}>{i+1}</option>)}
               </select>
               <select aria-label="Meter denominator" value={meter[1]} onChange={e=>setMeter([meter[0],Number(e.target.value)])}>
-                {[4,8,16].map(d=><option key={d} value={d}>/ {d}</option>)}
+                {METER_GROUPS.map(group => <optgroup key={group.label} label={group.label}>
+                  {group.values.map(d => <option key={d} value={d}>/ {d}</option>)}
+                </optgroup>)}
               </select>
               <span className="col-span-full leading-relaxed text-notator-text-muted">Click a bar to change the meter for all parts.</span>
+              {openingWarning && <span className="col-span-full text-notator-red" role="alert">If you edit the opening meter, {openingWarning.charAt(0).toLowerCase()+openingWarning.slice(1)}</span>}
             </div>}
           </div>
         </aside>

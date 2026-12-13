@@ -8,7 +8,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::image::*;
-use crate::song::{ArrangeEntry, P_SIG_DENOMINATOR, P_SIG_NUMERATOR};
+use crate::song::{signature_code, ArrangeEntry, BEAT_TICKS, P_SIG_DENOMINATOR, P_SIG_NUMERATOR};
 use crate::view::{to_raw_position, to_view_tick};
 
 // ── Event list ──────────────────────────────────────────────────────────
@@ -404,7 +404,7 @@ fn signature_event(position: u32, n: u8, d: u8, bar: i16) -> Event {
 /// later signatures from their stored nominal positions. A collision is
 /// rejected rather than dropping a subsequent change from the user’s song.
 pub fn change_meter(img: &mut SonImage, tick: u32, numerator: u8, denominator: u16) -> bool {
-    let Some(code) = BEAT_TICKS.iter().position(|beat| 768 / beat == u32::from(denominator)) else { return false };
+    let Some(code) = signature_code(denominator) else { return false };
     let Some(pos) = tick.checked_mul(img.ticks_per_quarter() / 192).and_then(|t| t.checked_add(TICK_ORIGIN)) else { return false };
     if tick == 0 || numerator > 99 || pos > 0xF_FFFE {
         return false;
@@ -903,7 +903,18 @@ impl SonImage {
         self.set_param_u32(P_RIGHT_LOCATOR, TICK_ORIGIN + right - pre - 1);
     }
 
-    /// Set the time signature. Supported denominators: 4, 8, 16.
+    /// Recalculate bar lines without touching any song, transport or undo bytes.
+    /// The resnap uses nominal positions saved in slot 15, which can differ
+    /// from the displayed ticks. Avoid cloning the other tracks during typing.
+    pub fn preview_time_signature(&self, numerator: u16, denominator: u16) -> Option<Vec<SignatureChange>> {
+        let mut draft = SonImage {
+            params: self.params.clone(),
+            blocks: self.blocks.iter().filter(|b| b.slot == SLOT_SIGNATURE).cloned().collect(),
+        };
+        draft.set_time_signature(numerator, denominator).then(|| draft.signatures())
+    }
+
+    /// Set the opening meter using the same beat codes as later changes.
     ///
     /// A song with a signature track (slot 15) repeats its opening signature
     /// there, placed before bar 1 so that whole bars lead up to it; that
@@ -911,38 +922,83 @@ impl SonImage {
     /// bar lines and renumbered, as the program does. False only for values
     /// the program cannot store.
     pub fn set_time_signature(&mut self, numerator: u16, denominator: u16) -> bool {
-        let idx: u16 = match denominator {
-            4 => 0,
-            8 => 2,
-            16 => 4,
-            _ => return false,
-        };
+        let Some(code) = signature_code(denominator) else { return false };
+        let idx = code as u16;
         if !(1..=99).contains(&numerator) {
             return false;
         }
-        if (self.param_u16(P_SIG_NUMERATOR), self.param_u16(P_SIG_DENOMINATOR)) == (numerator, idx) {
+        // A file can still contain an older header after a later signature
+        // snapped to bar one. Base a no-op on the meter the user sees.
+        let current = self.track(SLOT_SIGNATURE)
+            .and_then(|t| t.events.iter()
+                .filter(|e| is_signature(e) && e.ext.len() == 1 && e.position() <= TICK_ORIGIN)
+                .max_by_key(|e| e.position()))
+            .map(|e| (u16::from(e.data2()), u16::from(e.channel())))
+            .unwrap_or_else(|| (self.param_u16(P_SIG_NUMERATOR), self.param_u16(P_SIG_DENOMINATOR)));
+        if current == (numerator, idx) {
             return true;
         }
         // The entry in force at bar 1 takes the new signature and becomes
         // the opening one; every later entry is then re-snapped to the new
         // bar lines and renumbered (C:2fe6e, C:300ec).
+        let mut active = (numerator, idx);
         if let Some(t) = self.track_mut(SLOT_SIGNATURE) {
             let sigs: Vec<usize> = (0..t.events.len()).filter(|&i| is_signature(&t.events[i]) && t.events[i].ext.len() == 1).collect();
-            let target = sigs.iter().copied().rfind(|&i| t.events[i].position() <= TICK_ORIGIN).or(sigs.first().copied());
+            let target = sigs.iter().copied()
+                .filter(|&i| t.events[i].position() <= TICK_ORIGIN)
+                .max_by_key(|&i| t.events[i].position())
+                .or(sigs.first().copied());
             if let Some(target) = target {
-                let ev = &mut t.events[target];
-                ev.set_data2(numerator as u8);
-                ev.set_channel(idx as u8);
-                ev.ext[0][1] &= 0xF0;
-                ev.ext[0][2..4].copy_from_slice(&[0, 0]);
-                for &i in sigs.iter().rev().filter(|&&i| i < target) {
-                    t.events.remove(i);
+                // SL folds consecutive identical signatures on load
+                // (C:3021c). Defer this until an edit to preserve untouched
+                // files. Keep any other event types between signatures.
+                let mut prior = (t.events[target].data2(), t.events[target].channel());
+                let mut index = 0;
+                t.events.retain_mut(|ev| {
+                    let i = index;
+                    index += 1;
+                    if !is_signature(ev) || ev.ext.len() != 1 {
+                        return true;
+                    }
+                    if i < target {
+                        return false;
+                    }
+                    if i == target {
+                        ev.set_data2(numerator as u8);
+                        ev.set_channel(idx as u8);
+                        ev.ext[0][1] &= 0xF0;
+                        ev.ext[0][2..4].copy_from_slice(&[0, 0]);
+                        return true;
+                    }
+                    let value = (ev.data2(), ev.channel());
+                    let keep = value != prior;
+                    prior = value;
+                    keep
+                });
+                self.resnap_signatures(true);
+                // A long bar can pull a later change back to bar one.
+                // The header follows the meter active there, even when
+                // an earlier signature survives in the count-in.
+                if let Some(track) = self.track(SLOT_SIGNATURE) {
+                    if let Some(opening) = track.events.iter()
+                        .filter(|e| is_signature(e) && e.position() <= TICK_ORIGIN && e.channel() <= 8)
+                        .max_by_key(|e| e.position())
+                    {
+                        active = (u16::from(opening.data2().max(1)), u16::from(opening.channel()));
+                    }
+                    // C:30404 removes an exhausted signature list. Keep
+                    // existing single-entry tracks and unrelated records.
+                    if sigs.len() > 1 && track.events.len() == 1 && is_signature(&track.events[0]) {
+                        self.delete_block(SLOT_SIGNATURE);
+                    }
                 }
-                self.rebuild_signature_track();
             }
         }
-        self.set_param_u16(P_SIG_NUMERATOR, numerator);
-        self.set_param_u16(P_SIG_DENOMINATOR, idx);
+        self.set_param_u16(P_SIG_NUMERATOR, active.0);
+        self.set_param_u16(P_SIG_DENOMINATOR, active.1);
+        // A meter edit resets the count-in to one bar at the file
+        // resolution. Leave both raw locator positions alone.
+        self.set_param_u16(P_COUNT_IN, self.ticks_per_bar().min(0x7fff) as u16);
         true
     }
 
@@ -952,37 +1008,52 @@ impl SonImage {
     /// before bar 1 so whole bars lead up to it, each later one snaps to
     /// the nearest bar line of the signature before it.
     pub fn rebuild_signature_track(&mut self) {
+        self.resnap_signatures(false);
+    }
+
+    fn resnap_signatures(&mut self, editing_opening: bool) {
         let scale = self.ticks_per_quarter() / 192;
         let Some(t) = self.track_mut(SLOT_SIGNATURE) else { return };
         let nominal = |e: &Event| ((e.ext[0][1] as u32 & 0xF) << 16) | u16::from_be_bytes([e.ext[0][2], e.ext[0][3]]) as u32;
         let bar_len = |e: &Event| (e.data2().max(1) as u32 * BEAT_TICKS[(e.channel() as usize).min(8)] * scale) as i64;
         let mut idx: Vec<usize> = (0..t.events.len()).filter(|&i| is_signature(&t.events[i]) && t.events[i].ext.len() == 1).collect();
         idx.sort_by_key(|&i| nominal(&t.events[i]));
-        let mut prev: Option<(i64, i64, i64)> = None; // position, bar, bar length
-        let mut drop: Vec<usize> = Vec::new();
-        for &i in &idx {
-            let l = bar_len(&t.events[i]);
-            let (pos, bar) = match prev {
-                None => (TICK_ORIGIN as i64 % l, -(TICK_ORIGIN as i64 / l)),
-                Some((ppos, pbar, pl)) => {
-                    let d3 = nominal(&t.events[i]) as i64 + pl / 2;
-                    (d3 - (d3 - ppos) % pl, pbar + (d3 - ppos) / pl)
+        // SL restarts its scan when two signatures land on one barline
+        // (C:302a6..302ea). The just-edited opening has priority. At
+        // later collisions the newer change replaces the earlier one.
+        // Pop only the invalidated suffix, keeping this pass linear.
+        let mut placed: Vec<(usize, i64, i64, i64)> = Vec::new();
+        let mut remove = vec![false; t.events.len()];
+        'event: for &i in &idx {
+            let length = bar_len(&t.events[i]);
+            let (pos, bar) = loop {
+                let Some(&(previous, start, bar, span)) = placed.last() else {
+                    let origin = i64::from(TICK_ORIGIN);
+                    break (origin % length, -(origin / length));
+                };
+                let rounded = i64::from(nominal(&t.events[i])) + span / 2;
+                let offset = (rounded - start) / span;
+                if offset != 0 {
+                    break (start + span * offset, bar + offset);
                 }
+                if editing_opening && placed.len() == 1 {
+                    remove[i] = true;
+                    continue 'event;
+                }
+                remove[previous] = true;
+                placed.pop();
             };
-            if prev.is_some_and(|p| p.0 == pos) {
-                drop.push(i); // two signatures on one bar line: the earlier entry stays
-                continue;
-            }
             let ev = &mut t.events[i];
             ev.set_position(pos.clamp(0, 0xF_FFFE) as u32);
             ev.ext[0][4..6].copy_from_slice(&(bar as i16).to_be_bytes());
-            prev = Some((pos, bar, l));
+            placed.push((i, pos, bar, length));
         }
-        drop.sort_unstable();
-        for i in drop.into_iter().rev() {
-            t.events.remove(i);
-        }
-        if !t.events.windows(2).all(|w| w[0].position() <= w[1].position()) {
+        let mut discard = remove.into_iter();
+        t.events.retain(|_| !discard.next().unwrap());
+        // SL writes signatures in the order of their entered positions.
+        // A very wide opening bar can reverse two snapped positions.
+        // Keep that order on disk, then sort only the playback view.
+        if !editing_opening && !t.events.windows(2).all(|w| w[0].position() <= w[1].position()) {
             t.events.sort_by_key(|e| e.position());
         }
     }
@@ -992,7 +1063,9 @@ impl SonImage {
     pub fn signatures(&self) -> Vec<SignatureChange> {
         let mut out: Vec<SignatureChange> = Vec::new();
         if let Some(t) = self.track(SLOT_SIGNATURE) {
-            for ev in t.events.iter().filter(|e| is_signature(e)) {
+            let mut order: Vec<_> = t.events.iter().filter(|e| is_signature(e)).collect();
+            order.sort_by_key(|ev| ev.position());
+            for ev in order {
                 let beat = BEAT_TICKS[(ev.channel() as usize).min(8)];
                 let sig = SignatureChange {
                     tick: to_view_tick(self, ev.position()),
@@ -1076,10 +1149,6 @@ impl SonImage {
 /// Pattern names in the setup block: 100 fields of 8 characters, right
 /// after the block's version byte (block offset 0x2C + 0xFF).
 const SETUP_PATTERN_NAMES: usize = 0x2C + 0x100;
-
-/// View ticks per beat for each denominator code (header 0x01E and the
-/// channel nibble of signature events): /4, -, /8, -, /16, -, /32, -, /2.
-const BEAT_TICKS: [u32; 9] = [192, 128, 96, 64, 48, 32, 24, 16, 384];
 
 fn is_signature(ev: &Event) -> bool {
     ev.status() == 7 && ev.data1() == 55

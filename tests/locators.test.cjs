@@ -140,3 +140,63 @@ test("the original start interrupt, cycle rewind and minimum cycle size use file
     assert.equal(doc.cycleTiming(left, right - 1 / scale).release, null);
   }
 });
+
+test("all nine stored beat lengths round trip in the settings dialog and locator fields", async (t) => {
+  const { METER_GROUPS, meterWarning } = require("../lib/notator/format.ts");
+  const values = METER_GROUPS.flatMap((g) => g.values);
+  assert.deepEqual(values, [2, 4, 8, 16, 32, 6, 12, 24, 48]);
+  for (const scale of [1, 2]) {
+    const doc = await newSonDocument();
+    t.after(() => doc.close());
+    if (scale === 2) doc.setHiRes1536(true);
+    for (const d of values) {
+      const bytes = doc.toBytes();
+      const expected = doc.previewTimeSignature(5, d);
+      assert.deepEqual(doc.toBytes(), bytes);
+      assert.equal(meterWarning(doc.songData().signatures, expected, 5, d), "");
+      assert.equal(doc.setTimeSignature(5, d), true);
+      const data = doc.songData();
+      assert.deepEqual(data.signatures, expected);
+      assert.deepEqual(data.timeSignature, [5, d]);
+      assert.equal(data.ticksPerMeasure, (5 * 768) / d);
+      assert.equal(data.transport.countInTicks, data.ticksPerMeasure);
+      const html = renderToStaticMarkup(
+        createElement(SongSettingsDialog, {
+          ...data,
+          onClose() {},
+          onApply() {},
+        }),
+      );
+      const options = html
+        .split('id="song-setting-denominator"')[1]
+        .split("</select>")[0];
+      assert.equal(options.match(/<option /g)?.length, 9);
+      assert.match(options, new RegExp(`<option value="${d}" selected=""`));
+      for (let tick = 0; tick < 2 * data.ticksPerMeasure; tick += 1 / scale) {
+        const pos = formatNotatorPos(tick, expected, scale);
+        assert.equal(parseNotatorPos(pos.compact, expected, scale), tick);
+      }
+    }
+    assert.equal(doc.previewTimeSignature(3, 7), null);
+  }
+});
+
+test("opening meter preview warns when a change disappears or takes over bar one", async (t) => {
+  const { meterWarning } = require("../lib/notator/format.ts");
+  const doc = await newSonDocument();
+  t.after(() => doc.close());
+  assert(doc.setTimeSignature(2, 4));
+  assert(doc.changeMeter(384, 3, 4));
+  assert(doc.changeMeter(960, 6, 8));
+  const before = doc.songData().signatures,
+    bytes = doc.toBytes();
+  const preview = doc.previewTimeSignature(2, 2);
+  assert.match(meterWarning(before, preview, 2, 2), /removes 1 meter change\./);
+  assert.match(
+    meterWarning(before, doc.previewTimeSignature(9, 2), 9, 2),
+    /Playback starts in \d+\/\d+\./,
+  );
+  assert.deepEqual(doc.toBytes(), bytes);
+  assert(doc.setTimeSignature(2, 2));
+  assert.deepEqual(doc.songData().signatures, preview);
+});

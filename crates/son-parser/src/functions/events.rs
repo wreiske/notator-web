@@ -14,7 +14,7 @@
 
 use super::{
     commit_track_unmarked, compact as purge, mark_deleted, mark_name, mark_name_occupied, resort,
-    snapshot_undo, BEAT_LEN,
+    snapshot_undo, BEAT_TICKS,
 };
 use crate::image::*;
 
@@ -673,7 +673,7 @@ impl BarGrid {
         if den > 8 {
             return None;
         }
-        let bar = num * BEAT_LEN[den as usize] * self.scale;
+        let bar = num * i64::from(BEAT_TICKS[den as usize]) * self.scale;
         if bar <= 0 {
             return None;
         }

@@ -203,6 +203,8 @@ function PlayerContent() {
 
   // The open .SON file. `song` is a view of it, rebuilt after every edit.
   const docRef = useRef<SonDocument | null>(null);
+  const previewMeter = useCallback((n: number, d: number) =>
+    docRef.current?.previewTimeSignature(n, d) ?? null, []);
   const [tape] = useState(()=>new TapeInput());
   const tapeActive = useSyncExternalStore(tape.subscribe,tape.listeningToTape,tape.listeningToTape);
   const [touchRoute,setTouchRoute] = useState<TouchRoute|null>(null);
@@ -4200,10 +4202,15 @@ function PlayerContent() {
             refreshFromDocument(activePatternRef.current);
             return true;
           }}
+          previewMeter={previewMeter}
           onChangeMeter={(tick,n,d)=>{
             const doc=docRef.current;
             if(!doc || !(tick===0 ? doc.setTimeSignature(n,d) : doc.changeMeter(tick,n,d)))return false;
-            refreshFromDocument(activePatternRef.current);
+            const updated = refreshFromDocument(activePatternRef.current);
+            if (updated && tick === 0) {
+              engineRef.current?.setCountInTicks(updated.transport.countInTicks);
+              setCountInBars(Math.round(updated.transport.countInTicks / updated.ticksPerMeasure));
+            }
             return true;
           }}
           onOpenScoreLayout={() => openScoreLayout("staff")}
@@ -4326,9 +4333,11 @@ function PlayerContent() {
           timeSignature={song.timeSignature}
           transport={song.transport}
           ticksPerMeasure={song.ticksPerMeasure}
-          onApply={(signature, transport) => {
+          previewMeter={previewMeter}
+          onApply={(signature, transport, barTicks) => {
             editDocument((doc) => {
-              if (!doc.setTimeSignature(signature[0], signature[1])) {
+              const changed = signature[0] !== song.timeSignature[0] || signature[1] !== song.timeSignature[1];
+              if (changed && !doc.setTimeSignature(signature[0], signature[1])) {
                 setError(
                   "Time signature not changed: the song format cannot store that value",
                 );
@@ -4343,7 +4352,7 @@ function PlayerContent() {
             engineRef.current?.setCycle(transport.cycle);
             engineRef.current?.setAutodropEnabled(transport.autodrop);
             engineRef.current?.setCountInTicks(transport.countInTicks);
-            setCountInBars(Math.round(transport.countInTicks / (songRef.current?.ticksPerMeasure || 768)));
+            setCountInBars(Math.round(transport.countInTicks / barTicks));
             engineRef.current?.setClickEnabled(transport.playClick);
             engineRef.current?.setLocators(
               transport.leftLocator,

@@ -81,7 +81,7 @@ New-Song value; AUTOLOAD.SON agrees unless noted.
 | 0x018 | w | Initialised to 0 (`E:0x13f9e`). No reader found. | 0 always | — | UNKNOWN |
 | 0x01A | w | Initialised to 0x00FF (`E:0x13fa4`). No reader found. | 0x00FF always | — | UNKNOWN |
 | 0x01C | w | **Time signature numerator.** Main-screen SIGNATURE box (object 24), range 1–99. Exported as `nn` of the MIDI-file `FF 58` meta (`C:0x3fc6e`). | 3,4,6,7,8,9,16; default 4 | `C:0x434c2[21]`, `C:0x143e0`, `C:0x1bfbc`, `F:0x201d4` | CONFIRMED |
-| 0x01E | w | **Time signature denominator index**, range 0–8 (object 25). Tick length = `C:0x436ba[idx]` = 192,128,96,64,48,32,24,16,384 → 0 = /4, 2 = /8, 4 = /16 (the only values in the corpus). By the same table 6 = /32 and 8 = /2, but the MIDI-export table `C:0x47628` (2,2,3,3,4,4,5,5,6) disagrees for 8, so indices > 4 are INFERRED; odd indices are triplet lengths. | 0(107) 2(7) 4(3); default 0 | `C:0x434c2[22]`, `C:0x135e0`, `C:0x3fc78` | CONFIRMED |
+| 0x01E | w | **Time signature denominator index**, range 0–8 (object 25). Beat lengths at 192 PPQN are 192, 128, 96, 64, 48, 32, 24, 16 and 384 ticks (`C:0x436ba[idx]`). Denominators are 4, 6, 8, 12, 16, 24, 32, 48 and 2 respectively. 3.21 loads all nine codes. The main box cycles through the five even codes in each direction. See [meter captures](../../tools/oracle/321.md#opening-meter-and-count-in). | 0(107) 2(7) 4(3); default 0 | `C:0x434c2[22]`, `C:0x135e0`, `C:0x3fc78` | CONFIRMED |
 | 0x020 | w | **FORMAT** (main-screen "FORMAT 1/…" box, object 21): display/step resolution index 0–9. Tick length = `C:0x43690[idx]` = 192,128,96,64,48,32,24,16,12,8 → 1/4,1/6,1/8,1/12,1/16,1/24,1/32,1/48,1/64,1/96. | 2–6; default 4 (1/16) | `C:0x434c2[20]`, `C:0x135f8`, `C:0x143f4` | CONFIRMED |
 | 0x022 | w | **Count-In length in ticks** (Options → Count-In dialog, `SUP16` tree 9, position-formatted field, max 0x7FFF). Engine subtracts it from the start position (`E:0x15f2e`, `E:0x170d8`). 768 ticks = one 4/4 bar. | 0, 0x180, 0x240, 0x2A0, 0x300(97), 0x360, 0x600(10); default 0x300 | `C:0x4411c`, `C:0x1a4f0`, `E:0x13faa` | CONFIRMED |
 | 0x024 | w | **Undo bookkeeping:** track-slot index whose previous contents sit in the undo buffer (slot 2). The engine swaps pointer-table entries `[this]` ↔ `[2]` on UNDO (`E:0x17086–0x170ac`) and records the slot when recording starts (`E:0x150a6`). | 82 distinct, 0–0x420; AUTOLOAD 0x30 | engine + `C:0x2e2ee–0x2e322` | INFERRED |
@@ -180,10 +180,14 @@ the engine variable `*(0x4b324)` set by `C:0x15902/0x15926`.
 - **Tempo**: long **0x3F0 = BPM × 10000**. Word **0x006** is a legacy integer
   BPM used only when 0x3F0 < 250000 (pre-3.x files: 18 in the corpus, all from
   copy 0x261D); in 3.x files it is stale and must not be used.
-- **Time signature**: 0x01C numerator, 0x01E denominator index (0=/4, 2=/8,
-  4=/16, 6=/32, 8=/2). Ticks per quarter = 192 (768 per 4/4 bar; 384 / 1536
-  when 0x32F is set), pattern origin 0x1E00. Signature *changes* are not in the
-  header (see below).
+- **Time signature** uses the numerator at 0x01C and denominator index at
+  0x01E. Quarter notes are 192 ticks, or 384 when 0x32F is set. The origin
+  is 0x1E00. [Slot 15](03-tracks-events.md#42-signature-track-slot-15)
+  takes precedence when a later change has moved to bar one.
+  The 3.21 MIDI export table `C:0x47628` gives powers
+  2,2,3,3,4,4,5,5,6. It writes 6 for code 8 even though playback is /2.
+  The separate playback export writes /2 and rounds triplet denominators
+  up to the next power of two for SMF time signature events.
 - **Instrument-name area**: 0x064–0x2AC, 65 × 9 bytes, index
   `channel + 16·port` (ports A–D), entry 0 = "original". 0x2AD–0x2E3 is unused
   slack of the same block.

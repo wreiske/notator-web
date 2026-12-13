@@ -3,7 +3,7 @@
 /** Song settings stored in the file: time signature, cycle, click, locators. */
 
 import { useState } from "react";
-import { formatNotatorPos, parseNotatorPos } from "@/lib/notator/format";
+import { formatNotatorPos, METER_GROUPS, meterWarning, parseNotatorPos } from "@/lib/notator/format";
 import type { SignatureChange, Transport } from "@/lib/son-parser/types";
 import { NativeDialog } from "@/components/ui/NativeDialog";
 
@@ -13,15 +13,17 @@ interface SongSettingsDialogProps {
   ticksPerMeasure: number;
   signatures?: SignatureChange[];
   fileTickScale?: number;
-  onApply: (timeSignature: [number, number], transport: Transport) => void;
+  previewMeter?: (n: number, d: number) => SignatureChange[] | null;
+  onApply: (timeSignature: [number, number], transport: Transport, barTicks: number) => void;
   onClose: () => void;
 }
 
 export function SongSettingsDialog({
   timeSignature,
   transport,
-  ticksPerMeasure,
-  signatures,
+  ticksPerMeasure: originalBar,
+  signatures: originalMeters,
+  previewMeter,
   fileTickScale = 1,
   onApply,
   onClose,
@@ -29,19 +31,42 @@ export function SongSettingsDialog({
   const [num, setNum] = useState(timeSignature[0]);
   const [den, setDen] = useState(timeSignature[1]);
   const [t, setT] = useState(transport);
+  const [preview, setPreview] = useState<SignatureChange[] | null>(null);
+  const signatures = preview ?? originalMeters;
+  const ticksPerMeasure = preview?.[0]?.barTicks ?? originalBar;
   const initial = (tick: number) =>
     formatNotatorPos(tick, signatures, fileTickScale).compact;
   const [left, setLeft] = useState(() => initial(transport.leftLocator));
   const [right, setRight] = useState(() => initial(transport.rightLocator));
   const leftTick = parseNotatorPos(left, signatures, fileTickScale);
   const rightTick = parseNotatorPos(right, signatures, fileTickScale);
+  const changeMeter = (n: number, d: number) => {
+    setNum(n);
+    setDen(d);
+    if (!Number.isInteger(n) || n < 1 || n > 99) return;
+    const original = n === timeSignature[0] && d === timeSignature[1];
+    const next = original ? originalMeters : previewMeter?.(n, d);
+    if (!next?.length) return;
+    // Preserve the musical instant, including 1/1536 half ticks.
+    // Leave incomplete text intact so the user can finish editing it.
+    if (leftTick !== null) setLeft(formatNotatorPos(leftTick, next, fileTickScale).compact);
+    if (rightTick !== null) setRight(formatNotatorPos(rightTick, next, fileTickScale).compact);
+    setPreview(original ? null : next);
+  };
   const error =
     leftTick === null || rightTick === null
       ? "Enter a bar number or a valid bar.beat.16th.tick position."
       : leftTick >= rightTick
         ? "The right locator must come after the left."
         : null;
-  const maxBars = Math.floor(0x7fff / (fileTickScale * ticksPerMeasure));
+  const maxCountTicks = 0x7fff / fileTickScale;
+  const [countBars, setCountBars] = useState<string | undefined>();
+  const defaultCount = preview ? ticksPerMeasure : t.countInTicks;
+  const countInTicks = Math.min(maxCountTicks, countBars === undefined
+    ? defaultCount
+    : Math.round(Math.max(0, Number(countBars)) * ticksPerMeasure * fileTickScale) / fileTickScale);
+  const warning = Number.isInteger(num) && num >= 1 && num <= 99
+    ? meterWarning(originalMeters, preview, num, den) : "";
   const input =
     "w-16 rounded border border-notator-border bg-notator-bg px-1.5 py-1 text-right tabular-nums text-notator-text";
 
@@ -130,9 +155,10 @@ export function SongSettingsDialog({
               if (!error && leftTick !== null && rightTick !== null) {
                 onApply([num, den], {
                   ...t,
+                  countInTicks,
                   leftLocator: leftTick,
                   rightLocator: rightTick,
-                });
+                }, ticksPerMeasure);
               }
             }}
           >
@@ -150,26 +176,29 @@ export function SongSettingsDialog({
               className="w-12 rounded border border-notator-border bg-notator-bg px-1.5 py-1 text-right tabular-nums text-notator-text"
               min={1}
               max={99}
-              value={num}
-              onChange={(e) => setNum(Number(e.target.value))}
+              aria-label="Beats per bar"
+              value={num || ""}
+              onChange={(e) => changeMeter(Number(e.target.value), den)}
               onKeyDown={(e) => e.stopPropagation()}
               id="song-setting-numerator"
             />
             /
             <select
               className="rounded border border-notator-border bg-notator-bg px-1.5 py-1 text-notator-text"
+              aria-label="Meter denominator"
               value={den}
-              onChange={(e) => setDen(Number(e.target.value))}
+              onChange={(e) => changeMeter(num, Number(e.target.value))}
               id="song-setting-denominator"
             >
-              {[4, 8, 16].map((d) => (
-                <option key={d} value={d}>
-                  {d}
-                </option>
+              {METER_GROUPS.map(({ label, values }) => (
+                <optgroup key={label} label={label}>
+                  {values.map(d => <option key={d} value={d}>{d}</option>)}
+                </optgroup>
               ))}
             </select>
           </span>
         </label>
+        {warning && <p role="alert" className="py-2 text-xs text-notator-red">{warning}</p>}
         {check("CYCLE", "cycle")}
         {locator("left")}
         {locator("right")}
@@ -179,7 +208,8 @@ export function SongSettingsDialog({
           className={`py-1 text-xs ${error ? "text-notator-red" : "text-notator-text-dim"}`}
         >
           {error ??
-            "Bar.beat.16th.tick in the current meter. The right locator is exclusive."}
+            (preview ? "Locator times are unchanged. Bar numbers reflect the new meter."
+                     : "Bar.beat.16th.tick in the current meter. The right locator is exclusive.")}
         </p>
         {check("AUTODROP", "autodrop")}
         {check("PLAY CLICK", "playClick")}
@@ -233,14 +263,12 @@ export function SongSettingsDialog({
             type="number"
             className={input}
             min={0}
-            max={maxBars}
-            value={Number((t.countInTicks / ticksPerMeasure).toFixed(4))}
-            onChange={(e) => {
-              const bars = Math.max(
-                0,
-                Math.min(maxBars, Math.round(Number(e.target.value))),
-              );
-              setT({ ...t, countInTicks: bars * ticksPerMeasure });
+            max={maxCountTicks / ticksPerMeasure}
+            step="any"
+            value={countBars ?? Number((countInTicks / ticksPerMeasure).toFixed(4))}
+            onChange={(e) => setCountBars(e.target.value)}
+            onBlur={() => {
+              if (countBars !== undefined) setCountBars(String(Number((countInTicks / ticksPerMeasure).toFixed(7))));
             }}
             onKeyDown={(e) => e.stopPropagation()}
             id="song-setting-countInTicks"

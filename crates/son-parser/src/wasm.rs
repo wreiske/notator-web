@@ -1132,7 +1132,13 @@ impl SonDocument {
         self.image.tempo_bpm()
     }
 
-    /// Set the time signature (denominator 4, 8 or 16).
+    /// Preview the resnapped meter changes while the song settings are open.
+    #[wasm_bindgen(js_name = previewTimeSignature)]
+    pub fn preview_time_signature(&self, numerator: u16, denominator: u16) -> Result<JsValue, JsError> {
+        to_js(&self.image.preview_time_signature(numerator, denominator))
+    }
+
+    /// Set the time signature using the original beat table.
     #[wasm_bindgen(js_name = setTimeSignature)]
     pub fn set_time_signature(&mut self, numerator: u16, denominator: u16) -> bool {
         self.song = None;

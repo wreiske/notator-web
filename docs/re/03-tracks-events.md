@@ -153,7 +153,7 @@ for 27..48). "Engine" = has a case in N:14264.
 | 24, 25 | reserved, Switch DIN | engine 0x18, 0x19 | - | 0 | INFERRED |
 | 31-34 | (unnamed) arrange jump | engine N:1444e | - | 0 | INFERRED |
 | 50 | Song Select | sends F3 data2 | - | 0 | CONFIRMED code |
-| 55 | Signature | only in slot 15, see 4.2 | 1 | 262 (S15) | INFERRED |
+| 55 | Signature | only in slot 15, see 4.2 | 1 | 262 (S15) | CONFIRMED |
 | 56 | Repeat | only in slot 15 | 1 | 12 (S15) | UNKNOWN details |
 | 58 | Guitar Chord | - | - | 0 | name only |
 | 59 | Chord | data2 = root (0..11 seen); ext1 (count 2/3) = x,y placement bytes biased 0x40; then text records (" \|7", " \|m7/9") | 2 | 71 | INFERRED |
@@ -250,16 +250,23 @@ Entries of all four chains live in the same list, sorted by position.
 The slot-3 header reuses the name field for working data (not a name).
 Per-entry "length" does not exist: an entry lasts until the next entry of the same chain.
 
-### 4.2 Signature track (slot 15) - INFERRED from corpus (13 files, 262 + 12 entries)
+### 4.2 Signature track (slot 15)
 
-Entry = lead + 1 extension (12 bytes; engine lookup N:187e8 walks 12-byte entries).
+The corpus contains 13 files with signature tracks. Each entry consists of a lead
+and one extension (12 bytes). The engine lookup at N:187e8 walks 12-byte entries.
 
-* P_USER 55 "Signature": data2 = numerator; channel nibble = denominator code (0 = /4,
-  2 = /8 verified from bar spacing: e.g. 6/4 and 4/4 alternate at 1152 / 768 ticks, 8/8 and 7/8
-  at 768 / 672; 4 and 8 presumably /16 and /32); position = tick at which the signature starts.
-  Extension: bytes 0-1 repeat the lead's bytes 0-1 (with bit7), bytes 2-3 = low 16 bits of a
-  position (equal to the lead's in most files, slightly different in some - UNKNOWN), bytes 4-5
-  = signed 16-bit bar index (0 = the bar at 0x1E00).
+* P_USER 55 "Signature" stores the numerator in data2 and the denominator code
+  in the channel nibble. Codes 0 through 8 mean /4, /6, /8, /12, /16, /24,
+  /32, /48 and /2, as in the song header.
+* The lead holds the snapped tick. The low 20 bits of the first four extension
+  bytes hold the nominal tick. Bytes 4–5 hold the signed bar index, with 0 at
+  0x1E00. The two positions can differ. Changing meter snaps from the nominal
+  tick each time (C:2fe6e, C:300ec).
+* After a change, the new opening meter survives collisions with the first
+  entry. When two later changes snap to the same bar line, the later one
+  survives (C:302a6). A longer bar can also bring a change back to bar one.
+  That change then supplies the header and count-in. File order can differ
+  from playback order. See [the resave checks](../../tools/oracle/321.md#opening-meter-and-count-in).
 * The first entry is placed before the origin so that whole bars lead up to 0x1E00: 4/4 at
   position 0 with bar index -10 (10 x 768 = 7680), 3/4 at 192 with -13, 11/8 at 288 with -7,
   7/8 at 288 with -11. All 13 files obey this.

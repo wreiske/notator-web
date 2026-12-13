@@ -138,6 +138,7 @@ export const sondocument_pianoRoll: (a: number, b: number, c: number) => [number
 export const sondocument_placeScoreSymbol: (a: number, b: number, c: number, d: any, e: number) => [number, number, number];
 export const sondocument_playerUpdate: (a: number, b: number) => [number, number, number];
 export const sondocument_previewHyperEdit: (a: number, b: number, c: number, d: number, e: number, f: number, g: any) => [number, number, number];
+export const sondocument_previewTimeSignature: (a: number, b: number, c: number) => [number, number, number];
 export const sondocument_previewUniversalMap: (a: number, b: number, c: number, d: number) => [number, number, number, number];
 export const sondocument_printPageLayout: (a: number) => [number, number, number];
 export const sondocument_processData: (a: number, b: number, c: number, d: any) => [number, number, number];

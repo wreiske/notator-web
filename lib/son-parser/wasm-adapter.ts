@@ -76,6 +76,7 @@ import type {
   NoteMarkTarget,
   SingleNoteAttributes,
   SongData,
+  SignatureChange,
   SongFlags,
   StepInputState,
   SysExHandshake,
@@ -275,6 +276,7 @@ export interface SonDocument extends PlaySource {
   insertArrangeEntry(entry: ArrangeEntryEdit): number;
   updateArrangeEntry(index: number, entry: ArrangeEntryEdit): number;
   deleteArrangeEntry(index: number): boolean;
+  previewTimeSignature(numerator: number, denominator: number): SignatureChange[] | null;
   setTimeSignature(numerator: number, denominator: number): boolean;
   setTransport(transport: Transport): void;
   inspectPattern(pattern: number): boolean;
@@ -931,6 +933,7 @@ function wrapDoc(doc: InstanceType<WasmModule["SonDocument"]>, mod: WasmModule):
     insertArrangeEntry: (entry) => doc.insertArrangeEntry(entry),
     updateArrangeEntry: (index, entry) => doc.updateArrangeEntry(index, entry),
     deleteArrangeEntry: (index) => doc.deleteArrangeEntry(index),
+    previewTimeSignature: (n, d) => doc.previewTimeSignature(n, d) ?? null,
     setTimeSignature: (n, d) => doc.setTimeSignature(n, d),
     inspectPattern: pattern => {
       if (!Number.isInteger(pattern) || pattern < 0 || pattern > 99) throw Error("Choose a pattern from 0 to 99.");

@@ -9,6 +9,7 @@
 //! in the undo slot 2 ([`commit_track`]).
 
 use crate::image::*;
+use crate::song::BEAT_TICKS;
 pub mod channels;
 pub mod copy;
 pub mod events;
@@ -237,9 +238,7 @@ pub fn change_speed(img: &mut SonImage, slot: u16, double: bool) -> bool {
     }
     t.end_mark[..4].copy_from_slice(&[0x7F, 0xFF, 0xFF, 0xFF]);
     if loop_length(&t) != 0 {
-        // The program doubles its tick tables in 1/1536 songs.
-        let scale = img.ticks_per_quarter() as i64 / 192;
-        let beat = BEAT_LEN[(img.param_u16(0x1E) as usize).min(8)] * scale;
+        let beat = beat_len(img);
         let l = relooped(&t, beat);
         t.header[0x12..0x14].copy_from_slice(&l.to_be_bytes());
     }
@@ -247,9 +246,6 @@ pub fn change_speed(img: &mut SonImage, slot: u16, double: bool) -> bool {
     mark_name(img, slot, if double { b"*Double " } else { b"*Half   " });
     true
 }
-
-/// Beat length in ticks for the signature denominator codes (`C:0x436ba`).
-pub(crate) const BEAT_LEN: [i64; 9] = [192, 128, 96, 64, 48, 32, 24, 16, 384];
 
 /// LOOP (header +0x12), 0 = not looped.
 pub(crate) fn loop_length(t: &TrackBlock) -> u16 {
@@ -492,7 +488,7 @@ pub(crate) fn compact(t: &mut TrackBlock) {
 /// doubled in 1/1536 songs).
 fn beat_len(img: &SonImage) -> i64 {
     let scale = img.ticks_per_quarter() as i64 / 192;
-    BEAT_LEN[(img.param_u16(0x1E) as usize).min(8)] * scale
+    i64::from(BEAT_TICKS[usize::from(img.param_u16(crate::song::P_SIG_DENOMINATOR)).min(8)]) * scale
 }
 
 /// `C:0x2fb70`: for a looped track (LOOP, header word 0x12, ≠ 0) with

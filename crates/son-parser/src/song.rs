@@ -92,8 +92,17 @@ pub const P_LEGACY_TEMPO: usize = 0x006;
 /// arrangement transpose (bit n = MIDI channel n+1).
 pub const P_ARR_TRANSPOSE_OFF: usize = 0x042;
 pub const P_SIG_NUMERATOR: usize = 0x01C;
-/// Time signature denominator index (word): 0 = /4, 2 = /8, 4 = /16.
+/// Time signature denominator index into the same table as signature events.
 pub const P_SIG_DENOMINATOR: usize = 0x01E;
+
+/// View ticks per beat (C:436ba). In file order the display reads
+/// /4, /6, /8, /12, /16, /24, /32, /48, /2. Code 8 is a half
+/// note, despite the unrelated power-of-two table in the SMF writer.
+pub(crate) const BEAT_TICKS: [u32; 9] = [192, 128, 96, 64, 48, 32, 24, 16, 384];
+
+pub(crate) fn signature_code(denominator: u16) -> Option<usize> {
+    BEAT_TICKS.iter().position(|beat| 768 / beat == u32::from(denominator))
+}
 /// Channel names: 65 entries of 9 bytes (entry 0 = "original", then
 /// channel + 16 * port for ports A-D).
 pub const P_CHANNEL_NAMES: usize = 0x064;
@@ -147,15 +156,10 @@ impl SonImage {
         self.set_param_u16(P_LEGACY_TEMPO, (v as f64 / 10_000.0).round() as u16);
     }
 
-    /// Time signature as (numerator, denominator). `None` for the denominator
-    /// when the index is one whose meaning is not established.
+    /// Preserve unknown indices on load and report them as an unknown denominator.
     pub fn time_signature(&self) -> (u16, Option<u16>) {
-        let den = match self.param_u16(P_SIG_DENOMINATOR) {
-            0 => Some(4),
-            2 => Some(8),
-            4 => Some(16),
-            _ => None,
-        };
+        let code = usize::from(self.param_u16(P_SIG_DENOMINATOR));
+        let den = BEAT_TICKS.get(code).map(|beat| (768 / beat) as u16);
         (self.param_u16(P_SIG_NUMERATOR), den)
     }
 

@@ -470,9 +470,11 @@ pub fn build_song_data(img: &SonImage) -> SongData {
 /// The UI can inspect an unused pattern without allocating a track, updating
 /// the Undo buffer or changing the song. Preserve the dense pattern indices.
 pub fn build_through(img: &SonImage, last: u16) -> SongData {
-    let bar = (img.ticks_per_bar() / scale(img)).max(1);
-    let (num, den) = img.time_signature();
+    // A signature track can override the header at or before bar one.
     let signatures = img.signatures();
+    let opening = &signatures[0];
+    let bar = opening.bar_ticks.max(1);
+    let meter = (opening.numerator, opening.denominator);
 
     let options = img.param_u8(crate::edit::P_OPTION_FLAGS);
     let tracks_32_mode = options & 0x01 != 0;
@@ -774,7 +776,7 @@ pub fn build_through(img: &SonImage, last: u16) -> SongData {
         },
         track_groups: TrackGroupMapping { groups: vec![0; 16] },
         tempo_map,
-        time_signature: (num, den.unwrap_or(4)),
+        time_signature: meter,
         file_tick_scale: scale(img) as u8,
         transport,
         signatures,
