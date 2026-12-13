@@ -49,9 +49,9 @@ interface ScoreLayoutDialogProps {
 
 const REPEAT_SCOPES: { value: ScoreRepeatScope; label: string }[] = [
   { value: "none", label: "None" },
-  { value: "firstPage", label: "First Page" },
-  { value: "firstStave", label: "First Stave" },
-  { value: "allStaves", label: "All Staves" },
+  { value: "firstPage", label: "Start of score" },
+  { value: "firstStave", label: "Start of each page" },
+  { value: "allStaves", label: "Every system" },
 ];
 
 const FONT_SCALES: { value: FontScale; label: string }[] = [

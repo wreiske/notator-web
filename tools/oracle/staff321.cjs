@@ -7,6 +7,7 @@ const { execFileSync } = require("node:child_process");
 const { printer, sheets, digest } = require("./format321.cjs");
 const { newSonDocument } = require("../../lib/son-parser/wasm-adapter.ts");
 const { plan } = require("./gesture321.cjs");
+const { legacyInkWidth } = require("../../lib/score/img.ts");
 
 const cases = {},
   narrow = {};
@@ -67,13 +68,108 @@ for (const n of [8, 16, 32])
 dense(4, 224, 192);
 dense(4, 352, 192);
 dense(4, 208, -192);
+const later = {};
+function sequence(name, config, count = 4) {
+  for (let page = 1; page <= count; page++) {
+    const key = `${name}-page${page}`;
+    later[key] = { ...config, page };
+  }
+}
+for (const dpi of [72, 180, 300]) {
+  const ratio = dpi === 72 ? 0.5 : dpi === 300 ? 5 / 3 : 1;
+  const width = Math.round(72 * ratio) * 8;
+  const h = Math.floor(390 * ratio);
+  sequence("solo" + dpi, { dpi, width, height: h, bars: 9, fixed: 2 }, 5);
+  sequence("group" + dpi, {
+    dpi,
+    height: Math.floor(710 * ratio),
+    bars: 15,
+    fixed: 2,
+    flags: [0, 20],
+  });
+  sequence("automatic" + dpi, { dpi, width, height: h, bars: 18 });
+}
+for (const scope of ["none", "allStaves", "firstStave", "firstPage"]) {
+  sequence(
+    scope,
+    {
+      dpi: 180,
+      height: 680,
+      bars: 11,
+      fixed: 2,
+      layout: { printSignature: scope, printClef: scope },
+    },
+    3,
+  );
+}
+sequence(
+  "margins",
+  {
+    dpi: 180,
+    width: 768,
+    height: 490,
+    bars: 15,
+    layout: { marginA: 4, marginB: 9 },
+  },
+  3,
+);
+sequence("split", { dpi: 180, lower: 34, height: 520, bars: 10, fixed: 2 }, 4);
+sequence(
+  "partial",
+  { dpi: 180, width: 352, height: 320, bars: 3, rhythm: [16], flags: [8] },
+  6,
+);
+sequence(
+  "pickup",
+  { dpi: 180, width: 384, height: 500, bars: 12, start: -192 },
+  4,
+);
+sequence(
+  "halfway",
+  { dpi: 180, width: 384, height: 500, bars: 12, start: 384 },
+  4,
+);
+// These fixed-width systems cover complete and partial 32-dot
+// strips, screen-width transitions and very narrow sheets.
+const edges = {};
+const borderWidths = {
+  72: [
+    128, 160, 224, 352, 544, 608, 704, 736, 800, 832, 928, 992, 1024, 1088,
+    1248, 1344, 1376, 1440, 1472, 1528, 1536, 1664, 1792, 1800, 1920, 2080,
+    2240, 2304,
+  ],
+  180: [
+    128, 160, 192, 224, 256, 320, 416, 480, 544, 560, 608, 640, 704, 736, 768,
+    800, 832, 864, 896, 928, 960, 992, 1024, 1088, 1152, 1216, 1280, 1344, 1408,
+    1600, 1728, 1792, 1920, 2304, 2400, 2496, 2688, 2696, 2752, 2912, 3008,
+    3072, 3136, 3200,
+  ],
+  300: [
+    192, 224, 256, 288, 320, 352, 384, 416, 448, 480, 512, 544, 576, 608, 632,
+    640, 648, 672, 704, 736, 768, 800, 832, 864, 896, 928, 992, 1024, 1088,
+    1152, 1216, 1280, 1344, 1408, 1536, 1600, 1728, 1920, 3200, 3520, 3936,
+    4160, 4480, 4488, 4576, 4736, 4928,
+  ],
+};
+for (const dpi of [72, 180, 300]) {
+  for (const width of borderWidths[dpi])
+    edges[`edge${dpi}w${width}`] = {
+      width,
+      dpi,
+      fixed: 1,
+      bars: 1,
+      checkEdge: true,
+      height: dpi === 180 ? 256 : dpi === 72 ? 160 : 388,
+    };
+}
+Object.assign(cases, later, edges);
 function surface(p) {
   const [width, height] = {
     72: [448, 712],
     180: [896, 1432],
     300: [1488, 2384],
   }[p.dpi];
-  return { width: p.width ?? width, height, dpi: p.dpi };
+  return { width: p.width ?? width, height: p.height ?? height, dpi: p.dpi };
 }
 async function song(p, native = false) {
   const d = await newSonDocument();
@@ -89,6 +185,7 @@ async function song(p, native = false) {
       barNumbersOn: false,
       pageNumbersOn: false,
       barsOrSize3ef: p.fixed ?? 0,
+      ...p.layout,
     });
     for (let i = 0; i < (p.width || p.lower ? 1 : 2); i++) {
       const count = p.rhythm?.[i] ?? 4,
@@ -127,7 +224,9 @@ async function reference(dir, name, record) {
   const actions =
     "28 @55 18 @80 " +
     (p.width ? "" : "22 @65 ") +
-    "25 @95 25 @" +
+    "25 @95 " +
+    (p.page > 1 ? "440,42 " + "l L @65 ".repeat(p.page - 1) + "c " : "") +
+    "25 @" +
     (p.dpi === 300 ? "2350" : "1350") +
     " c 28 @80 18 @88";
   const files = [
@@ -153,7 +252,7 @@ async function reference(dir, name, record) {
         "--work",
         path,
         "--seconds",
-        p.dpi === 300 ? "32" : "18",
+        String((p.dpi === 300 ? 32 : 18) + (p.page > 1 ? 6 : 0)),
         "--print-img",
         "--save-result",
       ],
@@ -174,7 +273,9 @@ async function layout(p) {
   const d = await song(p);
   try {
     const { geometry: g, pages } = sheets(d, { full: !p.width }, surface(p));
-    return pages[0].systems.flatMap((s) =>
+    const sheet = pages[(p.page ?? 1) - 1];
+    assert(sheet, "Missing page " + p.page);
+    return sheet.systems.flatMap((s) =>
       s.scores.flatMap((t, i) => {
         const part = g.parts[i];
         return t.staffIds.map((id, j) => {
@@ -200,6 +301,9 @@ async function layout(p) {
           return {
             y,
             step: part.step,
+            ...(p.checkEdge
+              ? { inkWidth: legacyInkWidth(p.width, p.dpi) }
+              : {}),
             x: s.x,
             right: Math.round(s.x + t.totalWidth * s.scale),
             bars,
@@ -241,6 +345,14 @@ function check(path, p, rows) {
     }
     return hits;
   };
+  const available = legacyInkWidth(w, p.dpi);
+  for (let a = available; a < w; a++)
+    for (let y = 0; y < h; y++)
+      assert.equal(ink(a, y), 0, "Ink in clipped column");
+  if (p.checkEdge && available === w)
+    for (const { y, step } of rows)
+      for (let i = y; i <= y + 4 * step; i++)
+        assert.ok(ink(w - 1, i), "Incomplete right border");
   const lines = new Set();
   // A tall clef can extend onto the neighboring staff and erase a few
   // dots there. Read the rules and verticals after the clef, including
@@ -258,20 +370,36 @@ function check(path, p, rows) {
         if (!ink(a, r)) throw Error("Missing staff line at " + [a, r]);
     }
     const all = columns(x, y, 3 * step).filter((a) => a === x || a > x + safe);
-    const expected = [x, ...bars, ...stems].sort((a, b) => a - b);
+    // Only a one-dot pen on a flush right edge loses a complete line.
+    const visible = bars.filter((b) => b < available);
+    // On two extremely narrow sheets the last stem lies outside
+    // the page. Another touches the final bar, forming one run at
+    // three steps and separate ink at the bottom of the bar.
+    const expected = [x, ...visible, ...stems]
+      .sort((a, b) => a - b)
+      .filter(
+        (a, i, starts) =>
+          !p.checkEdge || (a < available && (!i || a > starts[i - 1] + 1)),
+      );
     assert.deepEqual(all, expected);
     if (step > 2 && p.gaps?.[0] !== 0)
       assert.deepEqual(
         columns(x, y, 4 * step).filter((a) => a === x || a > x + safe),
-        [x, ...bars],
+        [x, ...visible],
       );
   }
   for (let y = 0; y < h; y++) {
     if (lines.has(y) || lines.has(y - 1)) continue;
+    // A very compressed row can join adjacent F4 heads into a
+    // solid band in the bottom space. A full staff spans the page.
+    const heads =
+      p.checkEdge &&
+      rows.some((r) => y > r.y + 3 * r.step && y < r.y + 4 * r.step);
     let len = 0;
     for (let a = 0; a < w; a++) {
       len = ink(a, y) ? len + 1 : 0;
-      if (len > Math.max(58, w * 0.38)) throw Error("Unexpected staff at " + y);
+      if (len > Math.max(58, w * (heads ? 0.75 : 0.38)))
+        throw Error("Unexpected staff at " + y);
     }
   }
 }
@@ -295,4 +423,14 @@ async function main() {
   else console.log(Object.keys(result).length, "printed staff checks", cmd);
 }
 if (require.main === module) void main();
-module.exports = { cases, narrow, song, surface, reference, layout, check };
+module.exports = {
+  cases,
+  narrow,
+  later,
+  edges,
+  song,
+  surface,
+  reference,
+  layout,
+  check,
+};

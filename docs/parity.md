@@ -64,7 +64,7 @@ These are repeated operations on the same inputs. Reapplying saved settings also
 
 ## Score
 
-The [print comparison](re/score-image.md) reads real GEM images. The rhythm tests checked 1,832 bars with 4,783 noteheads and 2,070 dots. The staff tests checked 176 first pages with 611 staves, 866 closing barlines and 3,435 stems. Separate runs cover 30 key signatures, enharmonic shifts, chord roots, guitar grids, note signs, part formats, joined staves, pickup bars and bar continuations. These assertions cover particular positions, counts and stored fields. On sheets too narrow for even a beat, the web layout always advances to avoid repeatedly printing the same material.
+The [print comparison](re/score-image.md) reads real GEM images. The rhythm tests checked 1,832 bars with 4,783 noteheads and 2,070 dots. The staff tests covered 367 pages with 889 staves, 1,251 closing barline positions and 4,969 stem positions. This includes 54 pages beyond page one and the [clipping on narrow sheets](../tools/oracle/321.md#staff-and-continuation-positions). Separate runs cover 30 key signatures, enharmonic shifts, chord roots, guitar grids, note signs, part formats, joined staves, pickup bars and bar continuations. These assertions cover particular positions, counts and stored fields. On sheets too narrow for even a beat, the web layout always advances to avoid repeatedly printing the same material.
 
 Use the original printer adaptation and local font files when comparing stored sizes. Preview the page before printing. A modern browser or operating system may scale the print job.
 

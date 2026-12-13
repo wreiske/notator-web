@@ -47,21 +47,38 @@ export function imageProfile(
 
 export type ImageProfile = ReturnType<typeof imageProfile>;
 
+// Page Preview draws in strips, rounded to 16 dots and centered in
+// 512 dots (FTN 2ab64). The printer copies each strip in 32-dot words
+// (2d694). A flush right border can lose one dot to the graphics clip.
+// Leave A4 / Letter and the measured staff geometry alone.
+export function legacyInkWidth(width: number, dpi: ImgPrinter["dpi"]) {
+  // The original increases its divisor until the 16-dot-aligned
+  // quotient fits in 448 dots. Truncation precedes alignment.
+  const min = dpi === 72 ? 3 : dpi === 180 ? 6 : 10;
+  const divisor = Math.max(min, Math.floor(width / 449) + 1);
+  const strip = Math.ceil(Math.floor(width / divisor) / 16) * 16;
+  return strip > 0 && strip % 32 === 0 && width % strip === 0
+    ? width - 1
+    : width;
+}
+
 /** Composite against white, then pack left to right, including partial bytes.
  * Retain antialiased stems and hairlines when rendering at screen resolution. */
 export function packMonochrome(
   rgba: Uint8ClampedArray,
   width: number,
   dpi: ImgPrinter["dpi"],
+  legacy = false,
 ) {
   if (width <= 0 || !Number.isInteger(width) || rgba.length % (4 * width) !== 0)
     throw new Error("Incomplete IMG scanline.");
   const stride = Math.ceil(width / 8);
   const rows = rgba.length / (4 * width);
   const result = new Uint8Array(stride * rows);
+  const inkWidth = legacy ? legacyInkWidth(width, dpi) : width;
   const cut = (dpi === 72 ? 45 : dpi === 180 ? 83 : 102) * 256 * 255;
-  for (let row = 0, p = 0; row < rows; row++) {
-    for (let x = 0; x < width; x++, p += 4) {
+  for (let row = 0; row < rows; row++) {
+    for (let x = 0, p = row * 4 * width; x < inkWidth; x++, p += 4) {
       const luma = 77 * rgba[p] + 150 * rgba[p + 1] + 29 * rgba[p + 2];
       if ((255 * 256 - luma) * rgba[p + 3] >= cut)
         result[row * stride + (x >> 3)] |= 128 >> (x & 7);

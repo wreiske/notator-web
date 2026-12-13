@@ -56,7 +56,12 @@ export async function rasterPage(
     const bitmap = new Uint8Array(stride * height);
     for (let y = 0; y < height; y += 64) {
       const block = ctx.getImageData(0, y, width, Math.min(64, height - y));
-      const packed = packMonochrome(block.data, width, dpi);
+      const packed = packMonochrome(
+        block.data,
+        width,
+        dpi,
+        "dpi" in profile.page,
+      );
       bitmap.set(packed, stride * y);
       if (!preview) continue;
       for (let i = 0, row = 0; row < block.height; row++) {

@@ -70,19 +70,22 @@ export function printedBarNumber(
   return (step ? number % step === 0 : first) ? number : null;
 }
 
-function repeat(scope: ScoreRepeatScope, line: number, track: number) {
+type SystemStart = "score" | "page" | "line";
+
+// Page Preview applies a repeated sign to every part of the system.
+// "First Stave" starts each sheet. "First Page" starts the whole score.
+function repeat(scope: ScoreRepeatScope, start: SystemStart) {
   return (
     scope === "allStaves" ||
-    (scope === "firstStave" && track === 0) ||
-    (scope === "firstPage" && line === 0)
+    (scope === "firstStave" && start !== "line") ||
+    (scope === "firstPage" && start === "score")
   );
 }
 
 function initialChange(
   changes: StaffChange[],
   tick: number,
-  position: number,
-  line: number,
+  start: SystemStart,
   layout?: PrintPageLayout | null,
 ): StaffChange {
   const state = staffAt(changes, tick);
@@ -94,22 +97,21 @@ function initialChange(
     previousKey: atChange ? state.previousKey : 0,
     changeKey:
       (atChange && state.changeKey) ||
-      repeat(layout?.printKey ?? "allStaves", line, position),
+      repeat(layout?.printKey ?? "allStaves", start),
     changeClef:
       (atChange && state.changeClef) ||
-      repeat(layout?.printClef ?? "allStaves", line, position),
+      repeat(layout?.printClef ?? "allStaves", start),
   };
 }
 
 function withSignature(
   m: EngravedMeasure,
-  position: number,
-  line: number,
+  start: SystemStart,
   layout?: PrintPageLayout | null,
 ) {
   return (
     (m.showTimeSig && m.startTick > 0 && m.index > 0) ||
-    repeat(layout?.printSignature ?? "firstPage", line, position)
+    repeat(layout?.printSignature ?? "firstPage", start)
   );
 }
 
@@ -123,12 +125,11 @@ interface PlacedBar {
  * crescendos and input hit targets. Every staff shares the same columns. */
 function placeScore(
   score: EngravedTrackScore,
-  position: number,
   first: number,
   placed: PlacedBar[],
   from: number,
   to: number,
-  line: number,
+  start: SystemStart,
   layout?: PrintPageLayout | null,
 ): EngravedTrackScore {
   const slice = score.measures.slice(first, first + placed.length);
@@ -137,9 +138,9 @@ function placeScore(
   const last = slice[slice.length - 1];
   const endTick = last.startTick + last.lengthTicks;
   const signs = { ...score.signs };
-  for (const [i, id] of score.staffIds.entries()) {
+  for (const id of score.staffIds) {
     signs[id] = [
-      initialChange(signs[id], startTick, position + i, line, layout),
+      initialChange(signs[id], startTick, start, layout),
       ...signs[id].filter((s) => s.tick > startTick && s.tick < endTick),
     ];
   }
@@ -150,8 +151,7 @@ function placeScore(
       x,
       ...placed[i],
       staves: { ...m.staves },
-      showTimeSig:
-        i === 0 ? withSignature(m, position, line, layout) : m.showTimeSig,
+      showTimeSig: i === 0 ? withSignature(m, start, layout) : m.showTimeSig,
     };
     for (const id of score.staffIds) {
       const staff = m.staves[id];
@@ -209,26 +209,19 @@ function barPrefix(
   scores: EngravedTrackScore[],
   initial: EngravedMeasure,
   first: boolean,
-  line: number,
+  start: SystemStart,
   metrics: PrintMetrics,
   layout?: PrintPageLayout | null,
 ) {
   let prefix = 0,
-    clef = 0,
-    position = 0;
+    clef = 0;
   for (const score of scores) {
     const sig = first
-      ? withSignature(initial, position, line, layout)
+      ? withSignature(initial, start, layout)
       : initial.showTimeSig;
     for (const id of score.staffIds) {
       const change = first
-        ? initialChange(
-            score.signs[id],
-            initial.startTick,
-            position,
-            line,
-            layout,
-          )
+        ? initialChange(score.signs[id], initial.startTick, start, layout)
         : staffAt(score.signs[id], initial.startTick);
       const changed = first || change.tick === initial.startTick;
       const sign = changed && change.changeClef ? metrics.clef : 0;
@@ -239,7 +232,6 @@ function barPrefix(
       const key = fifths ? (9 * fifths + 6) * metrics.scale : 0;
       clef = Math.max(clef, sign);
       prefix = Math.max(prefix, sign + key + (sig ? 3 * metrics.unit : 0));
-      position++;
     }
   }
   return { prefix, clef };
@@ -365,68 +357,87 @@ export function paginateScore(
     // starting tick. Marks inside this line cannot split it prematurely.
     const firstTick = ms[first].startTick + from;
     const fixed = scores[0].lineLengths?.get(firstTick) ?? perLine;
-    let continuation = 0;
-    let natural = 0,
-      rigid = 0;
-    const row: LineMeasure[] = [];
-    while (first + row.length < ms.length) {
-      const i = first + row.length;
-      const { prefix, clef } = barPrefix(
-        scores,
-        from && !row.length
-          ? { ...ms[i], startTick: firstTick, showTimeSig: false }
-          : ms[i],
-        !row.length,
-        line,
-        metrics,
-        layout,
-      );
-      let bar = bars[i];
-      if (
-        !row.length &&
-        (from || (!fixed && prefix + bar.width > target + 1e-6))
-      ) {
-        const fit = fitFirstBar(
-          bar,
-          from,
-          fixed ? Infinity : target - prefix,
-          metrics.unit,
+    const compose = (start: SystemStart) => {
+      let continuation = 0;
+      let natural = 0,
+        rigid = 0;
+      const row: LineMeasure[] = [];
+      while (first + row.length < ms.length) {
+        const i = first + row.length;
+        const { prefix, clef } = barPrefix(
+          scores,
+          from && !row.length
+            ? { ...ms[i], startTick: firstTick, showTimeSig: false }
+            : ms[i],
+          !row.length,
+          start,
+          metrics,
+          layout,
         );
-        bar = fit.bar;
-        continuation = fit.next;
+        let bar = bars[i];
+        if (
+          !row.length &&
+          (from || (!fixed && prefix + bar.width > target + 1e-6))
+        ) {
+          const fit = fitFirstBar(
+            bar,
+            from,
+            fixed ? Infinity : target - prefix,
+            metrics.unit,
+          );
+          bar = fit.bar;
+          continuation = fit.next;
+        }
+        const next = natural + prefix + bar.width;
+        if (row.length && (fixed ? row.length >= fixed : next > target + 1e-6))
+          break;
+        natural = next;
+        rigid += clef;
+        row.push({ ...bar, prefix, clef });
+        if (continuation) break;
       }
-      const next = natural + prefix + bar.width;
-      if (row.length && (fixed ? row.length >= fixed : next > target + 1e-6))
-        break;
-      natural = next;
-      rigid += clef;
-      row.push({ ...bar, prefix, clef });
-      if (continuation) break;
+      const after = first + (continuation ? 0 : row.length);
+      const final = after === ms.length;
+      const justify = fixed > 0 || !final || layout?.flag3efBit1;
+      const ratio = (target - rigid) / Math.max(1, natural - rigid);
+      // The printer keeps the pitch of the staff and compresses only
+      // the columns, even below half size. Fall back to scaling the
+      // system if any two input positions would coincide or invert.
+      const projected =
+        dpi && (!justify || target > row[0].clef)
+          ? printerLine(
+              row,
+              justify ? Math.round(target) : natural,
+              natural,
+              metrics,
+            )
+          : undefined;
+      const stretch = justify ? Math.max(0.72, ratio) : 1;
+      const placed =
+        projected &&
+        projected.every(
+          (bar) =>
+            bar.width > 0 &&
+            bar.tickAnchors.every(
+              ({ x }, i, a) => x >= 0 && (i === 0 || x > a[i - 1].x),
+            ),
+        )
+          ? projected
+          : row.map((bar) => placeBar(bar, stretch, metrics));
+      const total = placed.reduce((sum, m) => sum + m.width, labels + endPad);
+      const scale = Math.min(nominal, available / total);
+      return { placed, scale, continuation, after, final, start };
+    };
+    // A printer sheet has a fixed system capacity. On modern paper,
+    // a crowded row may shrink enough to fit. Recompose a row that
+    // moved to another sheet so its repeated signs reserve space.
+    const full = !!dpi && (pages.at(-1)?.systems.length ?? 0) >= capacity;
+    let row = compose(!pages.length ? "score" : full ? "page" : "line");
+    if (!dpi && pages.length && top + row.scale * height > bottom + 1e-6) {
+      row = compose("page");
     }
-    const after = first + (continuation ? 0 : row.length);
-    const final = after === ms.length;
-    const justify = fixed > 0 || !final || layout?.flag3efBit1;
-    const ratio = (target - rigid) / Math.max(1, natural - rigid);
-    // Keep a legible space around noteheads before reducing a crowded
-    // fixed system uniformly. An automatic final line stays at natural width.
-    const stretch = justify ? Math.max(0.72, ratio) : 1;
-    const placed =
-      dpi && (!justify || ratio >= 0.5)
-        ? printerLine(
-            row,
-            justify ? Math.round(target) : natural,
-            natural,
-            metrics,
-          )
-        : row.map((bar) => placeBar(bar, stretch, metrics));
-    const total = placed.reduce((sum, m) => sum + m.width, labels + endPad);
-    const scale = Math.min(nominal, available / total);
-    if (
-      !pages.length ||
-      (dpi
-        ? pages[pages.length - 1].systems.length >= capacity
-        : top + scale * height > bottom + 1e-6)
-    ) {
+    const { placed, scale, continuation, after, final, start } = row;
+    if (start !== "line") {
       const number = pages.length + 1 + (layout?.pageNumberOffset ?? 0);
       const align = layout?.pageNumAlign ?? "center";
       const header = !pages.length && hasHeader;
@@ -449,21 +460,9 @@ export function paginateScore(
       });
       top = topEdge + (header ? heading : 0);
     }
-    let position = 0;
-    const printed = scores.map((score) => {
-      const out = placeScore(
-        score,
-        position,
-        first,
-        placed,
-        from,
-        continuation,
-        line,
-        layout,
-      );
-      position += score.staffIds.length;
-      return out;
-    });
+    const printed = scores.map((score) =>
+      placeScore(score, first, placed, from, continuation, start, layout),
+    );
     const last = printed[0].measures.at(-1)!;
     pages[pages.length - 1].systems.push({
       index: line,

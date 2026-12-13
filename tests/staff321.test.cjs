@@ -27,7 +27,10 @@ test("Over-wide bars • every attack stays independently addressable, even when
     try {
       const { pages } = sheets(d, { full: false }, surface(p));
       const seen = [];
-      let last = p.start;
+      const start = p.start ?? 0,
+        count = p.rhythm?.[0] ?? 4,
+        bars = p.bars ?? 2;
+      let last = start;
       for (const s of pages.flatMap((p) => p.systems)) {
         assert.equal(s.firstTick, last, key);
         assert.ok(s.endTick > s.firstTick, key);
@@ -45,13 +48,13 @@ test("Over-wide bars • every attack stays independently addressable, even when
           }
         }
       }
-      assert.equal(last, 1536, key);
+      assert.equal(last, bars * 768, key);
       assert.deepEqual(
         seen,
         Array.from(
-          { length: p.rhythm[0] * 2 },
-          (_, i) => (i * 768) / p.rhythm[0],
-        ).filter((t) => t >= p.start),
+          { length: count * bars },
+          (_, i) => (i * 768) / count,
+        ).filter((t) => t >= start),
         key,
       );
     } finally {
@@ -132,4 +135,74 @@ test("Continuations • Fix Page saves the line ending at the bar, beams reindex
   );
   d.setPrintPageLayout({ ...d.printPageLayout(), barsOrSize3ef: 2 });
   assert.equal(draw().pages[0].systems.length, 1);
+});
+
+test("Printed signs follow the system at the top of the page for every part, independently of the displayed number", async (t) => {
+  const p = cases["firstStave-page2"];
+  const d = await song(p);
+  t.after(() => d.close());
+  const img = surface(p);
+  const labels = d.printPageLayout();
+  d.setPrintPageLayout({
+    ...labels,
+    printKey: "firstStave",
+    pageNumbersOn: true,
+    pageNumberOffset: 8,
+  });
+  const { parts, pages, meta } = sheets(d, { full: true }, img);
+  assert.equal(pages.length, 3);
+  assert.deepEqual(
+    pages.map((p) => p.number),
+    [9, 10, 11],
+  );
+  for (const page of pages) {
+    assert.equal(page.systems.length, 2);
+    for (const [i, sys] of page.systems.entries()) {
+      assert.equal(sys.scores.length, 2);
+      for (const score of sys.scores) {
+        assert.equal(score.measures[0].showTimeSig, i === 0);
+        for (const id of score.staffIds) {
+          assert.equal(score.signs[id][0].changeClef, i === 0);
+          assert.equal(score.signs[id][0].changeKey, i === 0);
+        }
+      }
+    }
+  }
+  function draw() {
+    return renderToStaticMarkup(
+      createElement(ScoreView, {
+        tracks: parts,
+        trackMetaBySlot: meta,
+        signatures: d.songData().signatures,
+        options: {
+          staffMode: "auto",
+          displayQuantize: 0,
+          keyFifths: null,
+          written: true,
+          fullScore: true,
+          separateBars: true,
+          range: { start: 0, end: 768 * p.bars },
+        },
+        printLayout: d.printPageLayout(),
+        totalTicks: p.bars * 768,
+        ticksPerMeasure: 768,
+        currentTick: 0,
+        isPlaying: false,
+        output: true,
+        pageMode: true,
+        imagePage: img,
+      }),
+    );
+  }
+  for (const [flag, n] of [
+    ["firstStave", 6],
+    ["firstPage", 2],
+    ["allStaves", 12],
+    ["none", 0],
+  ]) {
+    d.setPrintPageLayout({ ...labels, printClef: flag, printSignature: flag });
+    const svg = draw();
+    assert.equal((svg.match(/ data-clef=/g) ?? []).length, n, flag);
+    assert.equal(svg.match(/data-head=/g)?.length, p.bars * 8);
+  }
 });

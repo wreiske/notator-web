@@ -62,6 +62,38 @@ test("imgFile printer body drives page size and resolution independently of its 
   }
 });
 
+test("Legacy IMG output clips one dot at the driver boundary", () => {
+  // Referenced from monochrome Atari sheets with flush right margins.
+  const edges = {
+    72: {
+      clipped: [192, 384, 576, 1248, 1344, 1536, 2080, 2240],
+      complete: [128, 160, 544, 992, 1024, 1376, 1440],
+    },
+    180: {
+      clipped: [128, 160, 192, 320, 384, 576, 768, 960, 1152, 1344, 1920],
+      complete: [224, 256, 288, 480, 640, 896, 1088, 1280, 1600, 1792],
+    },
+    300: {
+      clipped: [256, 320, 512, 576, 640, 864, 1152, 1280, 1600, 1920],
+      complete: [352, 384, 448, 480, 544, 632, 648, 768, 800, 896, 1536, 1728],
+    },
+  };
+  for (const [resolution, { clipped, complete }] of Object.entries(edges)) {
+    const dpi = Number(resolution);
+    for (const width of [...clipped, ...complete]) {
+      const rgba = new Uint8ClampedArray(width * 4 * 3);
+      for (let p = 3; p < rgba.length; p += 4) rgba[p] = 255;
+      const full = packMonochrome(rgba, width, dpi);
+      assert.ok(full.every((b) => b === 255));
+      const expected = full.slice();
+      if (clipped.includes(width)) {
+        for (let r = 1; r <= 3; r++) expected[r * (width / 8) - 1] = 254;
+      }
+      assert.deepEqual(packMonochrome(rgba, width, dpi, true), expected);
+    }
+  }
+});
+
 test("GEM sheets use monochrome pixels in reading order, aligned per row and composited on white", async () => {
   const data = new Uint8ClampedArray([
     0, 0, 0, 255, 0, 0, 0, 0, 120, 120, 120, 240, 255, 255, 255, 255, 156, 156,

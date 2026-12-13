@@ -315,7 +315,9 @@ impl ScoreFontStyles {
 pub enum ScoreRepeatScope {
     #[default]
     None = 0,
+    /// First system of the entire print range, across all parts.
     FirstPage = 1,
+    /// First system of every printed page, across all parts.
     FirstStave = 2,
     AllStaves = 3,
 }
