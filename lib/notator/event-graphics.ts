@@ -9,7 +9,10 @@ import { signatureAtTick } from "./format";
 
 export const matrixZoom = [16, 32, 48, 64, 96, 128, 192, 256, 384, 768];
 export const matrixSnap = [4, 6, 8, 12, 16, 24, 32, 48, 64, 96, 128, 192, 384];
-export type MatrixStroke = Extract<EventEdit, { kind: "matrix" }>;
+export type MatrixStroke = Extract<EventEdit, { kind: "matrix" }> & {
+  /** The event list can move between dispatches of a held button. */
+  cursor?: number;
+};
 export type MatrixPoint = { key: number; fileTick: number };
 export type Attack = MatrixNote & { index: number };
 

@@ -102,6 +102,136 @@ for (const count of [7, 22, 75, 114, 200, 308])
               ((43 * count + 31 * spacing + 97 * hi + 17 * control) % 239),
           };
         }
+// Keep the same pitches while varying the non-note records in the
+// release search, between gestures and completely beyond the viewport.
+const controls = {};
+for (const count of [1, 3, 7, 16, 24, 56])
+  for (const traffic of [4, 32, 96, 224])
+    for (const region of ["gate", "page", "later"])
+      for (const hi of [false, true])
+        for (const control of [false, true]) {
+          const k = [count, traffic, region, +hi, +control].join("_");
+          controls[k] = {
+            count,
+            traffic,
+            region,
+            hi,
+            control,
+            layout: 2,
+            right: true,
+            index: null,
+            points: [[354, 276]],
+            held:
+              148 +
+              ((17 * count + 13 * traffic + 57 * hi + 41 * control) % 213),
+          };
+        }
+// An independent test with a controller at the snapped start and lane
+// data on both sides of the insertion cursor. Use new counts, hold
+// lengths and target rows to exercise repeat timing and event order.
+const scramble = {};
+for (const count of [2, 5, 11, 28, 43, 62])
+  for (const traffic of [6, 19, 52, 110])
+    for (const region of ["stream", "split"])
+      for (const hi of [false, true])
+        for (const control of [false, true]) {
+          const k = [count, traffic, region, +hi, +control].join("_");
+          const target = (region === "stream" ? 480 : 288) / (hi ? 2 : 1);
+          scramble[k] = {
+            count,
+            traffic,
+            region,
+            target,
+            hi,
+            control,
+            layout: 2,
+            right: true,
+            index: null,
+            points: [[354, 228 + ((hi ? 2 : 1) * target) / 8]],
+            held:
+              94 + ((53 * count + 31 * traffic + 71 * hi + 29 * control) % 283),
+          };
+        }
+// Compare equal-size lists made up of very different note/controller
+// counts. Keep the velocities, gate shape and press position constant.
+const lists = {};
+for (const count of [1, 11, 30, 52])
+  for (const records of [
+    108, 120, 124, 126, 127, 128, 129, 130, 132, 136, 140, 144, 156, 172,
+  ])
+    for (const hi of [false, true])
+      for (const control of [false, true]) {
+        const k = [count, records, +hi, +control].join("_");
+        lists[k] = {
+          count,
+          traffic: records - 2 * count,
+          region: "page",
+          hi,
+          control,
+          layout: 2,
+          right: true,
+          index: null,
+          points: [[354, 276]],
+          held: 329,
+        };
+      }
+// Independent of the cost estimate. Mix chords with different controller
+// densities and cross the GEM thumb-size boundary in both directions.
+const scroll = {};
+for (const records of [
+  87, 103, 117, 122, 125, 133, 137, 143, 149, 163, 183, 209, 243, 291, 354, 436,
+  438, 466,
+])
+  for (const divisor of [3, 4, 7, 13])
+    for (const hi of [false, true])
+      for (const control of [false, true]) {
+        const k = [records, divisor, +hi, +control].join("_");
+        const count = Math.floor(records / divisor);
+        const y = 242 + 2 * ((records * 11 + divisor * 19) % 32);
+        const z = ((records + divisor) % 3) - 1;
+        scroll[k] = {
+          count,
+          traffic: records - 2 * count,
+          region: divisor < 6 ? "stream" : "split",
+          target: 6 * (y - 228),
+          grid: 2 + (records % 5),
+          z,
+          hi,
+          control,
+          right: true,
+          index: null,
+          points: [[354, y]],
+          held:
+            119 +
+            ((records * 67 + divisor * 17 + hi * 37 + control * 71) % 273),
+        };
+      }
+// Keep the list size fixed while moving controller rows through the new
+// gate and through each of the visible list lines on either side.
+const cursor = {};
+for (const count of [2, 14, 50])
+  for (const after of [0, 1, 2, 3, 4, 6, 8, 20, 44, 79])
+    for (const offset of [16, 104])
+      for (const hi of [false, true])
+        for (const control of [false, true]) {
+          const k = [count, after, offset, +hi, +control].join("_");
+          cursor[k] = {
+            count,
+            traffic: 80,
+            after,
+            offset,
+            hi,
+            control,
+            layout: 2,
+            right: true,
+            index: null,
+            points: [[354, 276]],
+            held:
+              155 +
+              ((after * 33 + count * 19 + offset + hi * 53 + control * 61) %
+                244),
+          };
+        }
 async function source(p) {
   const d = await openSonDocument(await base(p));
   try {
@@ -149,6 +279,33 @@ async function source(p) {
       };
     });
     d.setTrackNotes(1, 0, points);
+    for (let i = 0; i < p.traffic; i++) {
+      const start = p.offset
+        ? 384 / (p.hi ? 2 : 1) + (i < p.after ? p.offset + i : i - p.traffic)
+        : p.target
+          ? i === 0
+            ? p.target
+            : p.region === "split" && i % 3 === 0
+              ? 1600 + i
+              : (19 * i) % (p.target + 85)
+          : p.region === "later"
+            ? 1600 + i
+            : p.region === "page"
+              ? 240 + i
+              : 1 + Math.floor((i * 3 * p.count) / p.traffic);
+      const status = [11, 10, 13, 14][i % 4];
+      assert(
+        d.insertEvent(
+          1,
+          0,
+          status,
+          start,
+          status === 11 ? 1 : 42 + (i % 19),
+          20 + (i % 100),
+          0,
+        ) >= 0,
+      );
+    }
     return Buffer.from(d.toBytes());
   } finally {
     d.close();
@@ -170,7 +327,17 @@ async function simulate(p, bytes) {
 async function main() {
   const [folder, mode = "record", ...selection] = process.argv.slice(2);
   assert(folder && ["record", "compare", "progress", "export"].includes(mode));
-  const groups = { mixed, varied, via, zooms };
+  const groups = {
+    mixed,
+    varied,
+    via,
+    zooms,
+    controls,
+    scramble,
+    lists,
+    scroll,
+    cursor,
+  };
   const tracks = groups[selection[0]] ? groups[selection.shift()] : cases;
   const root = resolve(folder);
   process.env.ORACLE_MATRIX_INPUT = "1";
@@ -221,5 +388,18 @@ async function main() {
   else console.log({ count, failed, samples, miss });
   if (failed) process.exitCode = 1;
 }
-module.exports = { source, cases, mixed, varied, via, zooms, simulate };
+module.exports = {
+  source,
+  cases,
+  mixed,
+  varied,
+  via,
+  zooms,
+  controls,
+  scramble,
+  lists,
+  scroll,
+  cursor,
+  simulate,
+};
 if (require.main === module) void main();

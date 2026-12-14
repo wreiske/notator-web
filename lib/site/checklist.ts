@@ -233,6 +233,11 @@ export const checklist: Area[] = [
         "matrix-pointer-replay",
       ),
       compared(
+        "Matrix holds with controllers",
+        "When a lift moves the cursor, it can land on a controller, pressure or pitch wheel event. With 15,041 recorded mouse samples, the editor matched every saved event in 2,000 holds at both resolutions.",
+        "matrix-holds-with-controllers",
+      ),
+      compared(
         "Matrix hit areas and two-button drags",
         "240 original saves matched. In Atari mouse mode, start a left drag, then hold both buttons to move a note in pitch and time.",
         "matrix-drags-and-stamps",
@@ -404,8 +409,8 @@ export const checklist: Area[] = [
       ),
       partial(
         "Original mouse and keyboard behavior",
-        "All 768 saves matched with the recorded mouse samples. Estimated repeat timing differed in 58 cases, including 11 of 192 in a separate zoom test. Keyboard layout and system shortcuts also matter.",
-        "matrix-redraw-time",
+        "The editor estimates how long Notator takes to redraw the list, scrollbar and notes. From the hold duration alone, 147 of 2,000 saves differed, down from 776. Keyboard layout and system shortcuts also matter.",
+        "matrix-holds-with-controllers",
       ),
       partial(
         "All gesture combinations",

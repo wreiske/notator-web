@@ -228,6 +228,10 @@ test("Atari mouse respects Control on blanks and lifted notes, including a stati
 test("Atari mouse polls the latest row, lifts a second note and stamps it in the same edit", async (t) => {
   const { pointer, toggle, edits, wait, snapshot, doc, sounds } =
     await matrix(t);
+  // (800.003 + 320) - 800.003 rounds just above 320. A nominally
+  // on-time poll must not push this next repeat one millisecond late.
+  let clock = 800.003 - afterLift;
+  t.mock.method(performance, "now", () => clock);
   await setValue(toggle, "atari");
   await pointer("pointerdown", $('[data-note="0"]'), {
     clientX: 267,
@@ -235,10 +239,15 @@ test("Atari mouse polls the latest row, lifts a second note and stamps it in the
   });
   await pointer("pointermove", undefined, { clientX: 310, clientY: 34 });
   await pointer("pointermove", undefined, { clientX: 243, clientY: 52 });
+  clock = 800.003;
   await wait(afterLift);
   assert.equal($(".matrix-readout").textContent, "Erase 2");
   await pointer("pointermove", undefined, { clientX: 301, clientY: 84 });
-  await wait(repeatInterval(1, false, { edit: { notes: [], erase: [0, 2] } }));
+  const repeat = repeatInterval(1, false, { edit: { notes: [], erase: [0, 2] } });
+  await wait(repeat - 1);
+  assert.deepEqual(sounds, []);
+  clock += repeat;
+  await wait(1);
   assert.deepEqual(edits, []);
   await pointer("pointerup");
   assert.deepEqual(sounds, [[69, 60]]);

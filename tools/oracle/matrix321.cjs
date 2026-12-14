@@ -395,7 +395,7 @@ function gesture(p, snapshot) {
         ? g.matrixSource(events, p.pick)
         : g.stampDefaults(scale, 0);
     const notes = events.filter(g.attack).map((e) => g.matrixSource(events, e.index));
-    const view = { first, top, scale, step: g.matrixStep(zoom), signatures: [], notes, events };
+    const view = { first, top, scale, step: g.matrixStep(zoom), signatures: [], notes, events, other: events.filter(e => !e.note) };
     let brush = mouse.pressRightButton(position([x, y]), picked, lift, p.control, view);
     const list = JSON.parse(actions(p));
     // Zoom out also uses a right click, before the actual gesture.
@@ -403,7 +403,7 @@ function gesture(p, snapshot) {
     const release = list.findLastIndex(([, action]) => action === "rightup");
     const ms = (i) => ((list[i][0] - list[press][0]) * 224 * 501 * 1000) / 8021247;
     let cx = x, cy = y;
-    let due = mouse.repeatDelay(scale, sampled, p.control, !!lift, view, position([x, y]));
+    let due = mouse.repeatDelay(scale, sampled, p.control, !!lift, view, position([x, y]), brush.stamp.length);
     for (let i = press + 1; due < ms(release);) {
       // Long moves can arrive in several IKBD packets.
       while (i < release && ms(i) <= due) {

@@ -252,11 +252,16 @@ test("Matrix right holds account for gate density and the page after a lift", as
   const { inputEdit } = require("../tools/oracle/matrix-input321.cjs");
   const saved = require("./fixtures/matrix-density321.json");
   for (const [tag, total, samples, tolerance] of [
-    ["cases", 176, 1982, 16],
-    ["mixed", 144, 1011, 12],
-    ["varied", 240, 1493, 19],
+    ["cases", 176, 1982, 15],
+    ["mixed", 144, 1011, 8],
+    ["varied", 240, 1493, 15],
     ["via", 16, 88, 0],
-    ["zooms", 192, 1173, 11],
+    ["zooms", 192, 1173, 7],
+    ["controls", 288, 2216, 21],
+    ["scramble", 192, 1295, 15],
+    ["lists", 224, 2077, 9],
+    ["scroll", 288, 1840, 39],
+    ["cursor", 240, 1866, 18],
   ]) {
     let misses = 0, inputs = 0;
     assert.equal(Object.keys(saved[tag]).length, total);

@@ -43,7 +43,7 @@ export function stampCommand(edit: MatrixStroke, focus: number): EventEdit {
   return {
     ...edit,
     kind: "atariStamp",
-    cursor: Math.max(0, edit.erase.at(-1) ?? focus),
+    cursor: Math.max(0, edit.cursor ?? edit.erase.at(-1) ?? focus),
   };
 }
 export type MatrixCursor = { point: MatrixPoint; tick: number; top: number };
@@ -56,6 +56,11 @@ export type MatrixView = {
   signatures: SignatureChange[];
   notes: readonly Attack[];
   events?: readonly EventInfo[];
+  /** Visible event rows apart from the pitched gates. */
+  other?: readonly EventInfo[];
+  /** Raw six-byte records before the track sentinel, including extensions. */
+  records?: number;
+  cursor?: number;
 };
 export type MatrixBrush = {
   stamp: MatrixStamp;
@@ -260,6 +265,29 @@ export function matrixFieldRepeat(
   return { delay: ms(delay), interval: ms(interval) };
 }
 
+function firstAt(rows: readonly { fileTick: number }[], tick: number) {
+  let low = 0,
+    high = rows.length;
+  while (low < high) {
+    const mid = (low + high) >> 1;
+    if (rows[mid].fileTick < tick) low = mid + 1;
+    else high = mid;
+  }
+  return low;
+}
+
+function listSize(view: MatrixView) {
+  return view.notes.length + (view.other?.length ?? 0) / 2;
+}
+
+// C:18078 reads the length counted at C:18116. GEM uses thousandths
+// with a special minimum thumb. C:41118 skips wind_set(WF_VSLSIZE)
+// if a change of length leaves the rounded thumb size alone.
+function scrollThumb(lines: number, records: number) {
+  const size = Math.floor((1000 * lines) / Math.max(1, records - 1));
+  return size < 16 ? -1 : Math.min(1000, size);
+}
+
 // Estimate GEM work in monochrome frames. The list starts scrolling
 // after three notes. Long gates cost more scan lines, pitches outside
 // the viewport need no ink, and a lift can move the page under the
@@ -268,7 +296,15 @@ export function matrixFieldRepeat(
 // from the attack to its release (N:15292). The snapshot already
 // has both indexes, so the estimate needs no second search.
 // Bound both the scan and the wait outside their measured range.
-function redrawFrames(view: MatrixView, cursor: MatrixCursor, first: boolean) {
+function redrawFrames(
+  view: MatrixView,
+  cursor: MatrixCursor,
+  first: boolean,
+  control: boolean,
+  placed: boolean,
+  delta: number,
+  length: number,
+) {
   const { notes, step, top, scale } = view;
   const high = scale === 2;
   const pitch = view.first ?? 36;
@@ -283,13 +319,7 @@ function redrawFrames(view: MatrixView, cursor: MatrixCursor, first: boolean) {
     later = 0;
   // The event snapshot is ordered by time. Include up to 384 earlier
   // starts in case a long gate crosses the top of this page.
-  let low = 0,
-    highIndex = notes.length;
-  while (low < highIndex) {
-    const mid = (low + highIndex) >> 1;
-    if (notes[mid].fileTick < top) low = mid + 1;
-    else highIndex = mid;
-  }
+  const low = firstAt(notes, top);
   past = Math.max(0, low - 384);
   for (let i = past; i < notes.length; i++) {
     const n = notes[i];
@@ -307,7 +337,8 @@ function redrawFrames(view: MatrixView, cursor: MatrixCursor, first: boolean) {
       ink++;
       columns.add(n.key);
       const partner = view.events?.[n.index]?.partner;
-      const distance = (partner ?? view.events?.length ?? n.index + 1) - n.index;
+      const distance =
+        (partner ?? view.events?.length ?? n.index + 1) - n.index;
       scanned += Math.min(768, Math.max(1, distance));
       // C:3e1ea–3e20c. The division truncates before the three-line
       // minimum and the clip against the lower edge of the page.
@@ -318,23 +349,79 @@ function redrawFrames(view: MatrixView, cursor: MatrixCursor, first: boolean) {
     }
     if (side + ink === 384) break;
   }
-  // Monochrome frame costs from the density and chord sweeps.
-  const extra = Math.max(-4, Math.min(8, step - 8));
-  const long = Math.min(1, Math.max(0, (notes.length - 48) / 32));
+  const other = view.other ?? [];
   const moved = top !== cursor.top;
+  const extra = Math.max(-4, Math.min(8, step - 8));
+  const through = tick + length;
+  const before = firstAt(other, tick);
+  const release = firstAt(other, through);
+  const below = firstAt(other, end);
+  // A non-note between the attack and release also costs a scan in the
+  // fresh gate. Rows beyond the bottom of the Matrix need no glyph.
+  const traffic = other.length
+    ? 0.25 +
+      (first ? 0.032 : 0.024) * Math.min(384, before) +
+      (first ? 0.04 : 0.038) * Math.min(384, release - before) +
+      (first ? 0.019 : 0.017) * Math.min(384, Math.max(0, below - release)) +
+      0.005 * Math.min(384, other.length - below)
+    : 0;
+  // The list centres on a new attack, or the first row after a lift.
+  // At the ends the vacant lines do not need text.
+  const lifting = !first && !placed;
+  const rows = view.rows ?? matrixHeight.normal;
+  const capacity = (matrixHeight.max - rows) / matrixHeight.step;
+  const half = Math.floor(capacity / 2);
+  const count = notes.length + other.length;
+  const focus = lifting
+    ? Math.min(count - 1, release + firstAt(notes, through))
+    : before + firstAt(notes, tick);
+  const text =
+    Math.min(half, Math.max(0, focus)) +
+    Math.min(half, Math.max(0, count - focus - Number(lifting)));
+  const shorter =
+    (view.records ?? view.events?.length ?? notes.length * 2 + other.length) +
+    2 * delta;
+  const fixed =
+    scrollThumb(capacity, shorter) === scrollThumb(capacity, shorter + 2);
+  const list = 0.46 * text - (fixed ? 1.68 : 0);
+  // Frame costs measured on the 8 MHz monochrome ST. The short cap
+  // and the long part of a vertical line have different drawing costs.
   const work =
-    (first ? 0.105 : 0.095) * ink +
-    0.046 * side +
-    (first ? 0.0032 : 0.0028) * scanned +
-    (first ? 0.003 : 0.0055) * lines +
-    0.055 * columns.size +
-    (first ? 0.005 : 0.011) * Math.min(384, past) +
-    (first ? 0.18 : 0.125) * extra +
-    (moved || first ? 0.003 : 0) * later;
-  const list = first
-    ? 3.5 + (high ? 0.85 : 0) + (high ? 1.3 : 0.35) * long
-    : 3.2 + (high ? 0.7 : 0) - (moved ? 3.4 : high ? 0.6 : 1.8) * long;
-  return Math.min(80, Math.max(0, work + list));
+    (first
+      ? (control ? 0.104 : 0.11) + (high ? 0.0065 : 0)
+      : 0.092 + (high ? 0.008 : 0)) *
+      ink +
+    (first ? 0.056 : 0.052) * side +
+    0.0032 * scanned +
+    0.0035 * lines -
+    0.002 * Math.max(0, lines - 4 * ink) +
+    0.06 * columns.size +
+    (first ? (high ? 0.195 : 0.165) : high ? 0.149 : 0.124) * extra +
+    (first ? 0.003 : moved ? 0.005 : 0.001) * later;
+  let dispatch: number;
+  if (first) dispatch = high ? 2.77 : 2.05;
+  else {
+    dispatch =
+      (high ? 2.7 : 2.3) -
+      (placed ? (high ? 1.44 : 1.8) : 0) +
+      0.02 * Math.min(384, low);
+    if (!other.length)
+      dispatch +=
+        (placed ? 0.2 : -0.28) +
+        0.002 * ink +
+        0.0005 * lines +
+        0.003 * Math.min(384, past) -
+        0.002 * later -
+        0.006 * columns.size;
+    else if (!placed) dispatch += 0.27;
+    if (moved) {
+      dispatch -=
+        1.6 * Math.min(1, Math.max(0, (notes.length - 24) / 32)) +
+        (placed ? 0 : 0.45);
+      if (other.length) dispatch += 0.004 * Math.min(384, low);
+    }
+  }
+  return Math.min(80, Math.max(0, work + list + traffic + dispatch));
 }
 
 export function repeatDelay(
@@ -344,6 +431,7 @@ export function repeatDelay(
   lifted = false,
   view?: MatrixView,
   cursor?: MatrixCursor,
+  length = 95 * scale,
 ) {
   const high = scale === 2;
   const start = control
@@ -360,12 +448,20 @@ export function repeatDelay(
           ? 47.5
           : 47;
   if (!view || !cursor) return ms(start);
-  if (view.notes.length <= 3)
-    return ms(start + (view.notes.length - 3) * (control ? 1 : 0.5));
-  const extra = redrawFrames(view, cursor, true);
+  if (listSize(view) <= 3)
+    return ms(start + (listSize(view) - 3) * (control ? 1 : 0.5));
+  const extra = redrawFrames(
+    view,
+    cursor,
+    true,
+    control,
+    !lifted,
+    lifted ? -1 : 0,
+    length,
+  );
   // The Ctrl shortcut has already dispatched twice by the first repeat.
   return ms(
-    (sampled && !control ? start : high ? 51 : 47.5) +
+    (sampled && !control ? start : high ? 51.05 : 47.5) +
       (control ? 2 * extra - (high ? 0.9 : 0.2) : extra),
   );
 }
@@ -373,14 +469,24 @@ export function repeatDelay(
 export function repeatInterval(
   scale: number,
   control: boolean,
-  { edit, placed, view }: MatrixBrush,
+  { edit, placed, view, stamp }: MatrixBrush,
   cursor?: MatrixCursor,
 ) {
   const delta = edit.notes.length - edit.erase.length - (placed ? 1 : 0);
-  if (view && cursor && view.notes.length > 3) {
-    const size = view.notes.length + delta;
+  if (view && cursor && listSize(view) > 3) {
+    const size = listSize(view) + delta;
     const cost =
-      size <= 3 ? (size - 3) * 0.52 : redrawFrames(view, cursor, false);
+      size <= 3
+        ? (size - 3) * 0.52
+        : redrawFrames(
+            view,
+            cursor,
+            false,
+            control,
+            !!placed,
+            delta,
+            stamp.length ?? 95 * scale,
+          );
     const base = control
       ? scale === 2
         ? 28.35
@@ -388,10 +494,10 @@ export function repeatInterval(
       : scale === 2
         ? 25.65
         : 24.1;
-    return ms(base + cost - (placed ? (view.top !== cursor.top ? 0.6 : 1.1) : 0));
+    return ms(base + cost);
   }
   // Short lists fit in the event pane. Only the line count changes.
-  const change = delta + (view?.notes.length ?? 3) - 3;
+  const change = delta + (view ? listSize(view) : 3) - 3;
   const redraw = change > 0 ? 4 : Math.max(-3, change) * 0.6;
   if (control)
     return ms((scale === 2 ? 27.65 : 25.9) + (placed ? 0.6 : 0) + redraw);
@@ -411,20 +517,34 @@ function afterLift(
   const { top, step, scale, signatures } = view;
   let next = Infinity;
   let last = -Infinity;
-  function check(n: MatrixNote) {
-    if (n.fileTick >= end) next = Math.min(next, n.fileTick);
-    last = Math.max(last, n.fileTick);
+  let cursor: number | undefined;
+  function check(n: Pick<MatrixNote, "fileTick" | "index">) {
+    if (n.fileTick >= end && n.fileTick < next) {
+      next = n.fileTick;
+      cursor = n.index;
+    }
+    if (n.fileTick > last) {
+      last = n.fileTick;
+      if (!Number.isFinite(next)) cursor = n.index;
+    }
   }
   const erased = new Set(edit.erase);
   for (const n of view.notes) if (!erased.has(n.index)) check(n);
   for (const n of edit.notes) check(n);
+  // The event cursor can land on a controller, program or other
+  // non-note row. A later row on another page changes the origin
+  // for the very next dispatch of a held button.
+  if (view.other?.length) {
+    const i = firstAt(view.other, end);
+    check(view.other[Math.min(i, view.other.length - 1)]);
+  }
   const tick = Number.isFinite(next) ? next : last;
   const rows = view.rows ?? matrixHeight.normal;
   const span = (rows - 2) * step;
   if (!Number.isFinite(tick) || (tick + 17 >= top && tick + 32 < top + span))
-    return view;
+    return { ...view, cursor };
   const origin = pageOrigin(tick, step, scale, signatures, rows);
-  return { ...view, top: Math.min(LAST_TICK, Math.max(FIRST_TICK, origin)) };
+  return { ...view, cursor, top: Math.min(LAST_TICK, Math.max(FIRST_TICK, origin)) };
 }
 
 /** Hit-test the unsnapped row, then place at the snapped position. The
@@ -487,7 +607,11 @@ export function sampleRightButton(
   return {
     stamp,
     placed,
-    edit: { ...edit, notes: [...edit.notes, placed] },
+    edit: {
+      ...edit,
+      ...(!edit.notes.length && view?.cursor != null ? { cursor: view.cursor } : {}),
+      notes: [...edit.notes, placed],
+    },
     view,
   };
 }
