@@ -164,7 +164,9 @@ If a wait is ignored or the end marker appears as data, check for an intervening
 2. The editor pauses if a byte is missing, an incoming status ends the Atari wait early or an EOX value below 128 gives the device no time to answer. It shows the wait number and what happened.
 3. **Stop transfer** cancels the rest and tries to close a split message with F7. **Continue once** follows the original through just that wait. Only continue if the instrument is ready. Completing a send does not verify receipt.
 
-Ordinary playback, Web MIDI and standard serial sends never resume after a timeout. See the [simulated adapter results](../tools/oracle/321.md#reviewing-serial-replies).
+To reproduce 3.21's automatic continuation on a known device, check **Continue automatically for this send**. Read the warning, then choose **Choose adapter and send despite missing replies**. The sender reports the number of exceptions after the last write. A device can miss part of the setup or overwrite memory even if every write completes. **Cancel transfer** stops the remaining queue. A disconnect, a failed write or invalid packet still stops the transfer.
+
+The choice clears after one send, when you collapse the section or when you change tracks. Ordinary playback, Web MIDI and standard serial sends never resume after a timeout. See the [simulated adapter results](../tools/oracle/321.md#reviewing-serial-replies).
 
 ### MIDI Mixer and locate
 

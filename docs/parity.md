@@ -209,7 +209,9 @@ The [bulk dump comparison](../tools/oracle/321.md#bulk-dump-replies) replayed 62
 
 **Keep ST input status between replies** carries the last status across lines from one device. In [88 more captures](../tools/oracle/321.md#input-status-between-device-replies) it matched all 30 timeouts. Resetting the input after each reply led to 18 extra timeouts.
 
-**Review 3.21 replies** can pause a manual serial send from a local song. Choose **Stop transfer** or **Continue once** at each exception. In [324 recordings replayed through a simulated serial adapter](../tools/oracle/321.md#reviewing-serial-replies), continuing reproduced all 6,084 bytes with early and late write acknowledgments. Stopping at the 238 exceptions closed 22 unfinished packets. Standard sends still stop on timeout.
+**Review 3.21 replies** can pause a manual serial send from a local song. Choose **Stop transfer** or **Continue once** at each exception. **Continue automatically for this send** follows the Atari through all waits on a complete sequence. It can overwrite device memory even after a reply fails. See the [serial instructions](device-setup.md#review-a-reply-on-a-dedicated-serial-adapter) before connecting a device.
+
+In [324 recordings replayed through a simulated serial adapter](../tools/oracle/321.md#reviewing-serial-replies), both manual and automatic continuation reproduced all 6,084 bytes with early and late write acknowledgments. Stopping at the 238 exceptions closed 22 unfinished packets. Standard sends still stop on timeout.
 
 Use **M → Name** to change a channel label for a specific port. All [96 names](../tools/oracle/321.md#midi-port-labels) were checked against 3.21. Auto Map considers labels on ports that play notes. [MIDI Map](device-setup.md#port-assignments) keeps the six sets of sixteen channels separate through playback, live input, cueing and studio export. The 129 archived songs exercise single-port output. An additional generated song plays six instruments at once on A1 through F1. Tests check its program changes, bank selection, attacks, releases, chase, kit routing, volume, pan and reset with simulated devices.
 

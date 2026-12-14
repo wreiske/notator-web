@@ -3,6 +3,7 @@ import {
   MIDI_BYTE_MS,
   prepareDump,
   type DumpCommand,
+  type ReplyIssue,
   type ReplyReview,
 } from "./bulk-transfer";
 import type { AtariDumpStep, BulkDumpStep } from "@/lib/son-parser/types";
@@ -64,13 +65,22 @@ export function serialAvailable(): boolean {
   return !!serialAccess()?.requestPort;
 }
 
+/** One explicit local send only. Never reuse this choice for playback,
+ * Web MIDI or a second transfer. Report exceptions even when proceeding. */
+export type SerialReplyHandling =
+  | ReplyReview
+  | {
+      mode: "continue";
+      report(issue: ReplyIssue): void;
+    };
+
 /** Called only by the local document editor's explicit serial-send action. */
 export async function sendSerialDump(
   commands: DumpCommand[],
   progress: (text: string) => void,
   signal: AbortSignal,
   access = serialAccess(),
-  review?: ReplyReview,
+  handling?: SerialReplyHandling,
 ): Promise<void> {
   if (!access) throw new Error("Web Serial is unavailable in this browser.");
   signal.throwIfAborted();
@@ -84,6 +94,14 @@ export async function sendSerialDump(
   let reading = false;
   let partial = false;
   let onAbort: (() => void) | undefined;
+  const review: ReplyReview | undefined =
+    handling && typeof handling !== "function"
+      ? (issue, resume) => {
+          if (handling.mode !== "continue" || signal.aborted) return;
+          handling.report(issue);
+          if (!signal.aborted) resume();
+        }
+      : handling;
   try {
     signal.throwIfAborted();
     if (!port.readable || !port.writable)
@@ -104,7 +122,7 @@ export async function sendSerialDump(
         queued = 0,
         drainBy = 0;
       let opening = false;
-      const early: number[] = [];
+      let early: number[] = [];
       transfer = new BulkTransfer({
         raw: true,
         progress,
@@ -126,14 +144,21 @@ export async function sendSerialDump(
         afterSend(_from, ready) {
           const ordinal = queued;
           const wait = active.waiting;
-          if (wait) opening = true;
+          if (wait) {
+            opening = true;
+            // An immediate EOX exception can resume synchronously in
+            // ready(). A reply from this write must not satisfy the next.
+            early = [];
+          }
           lastWrite
             .then(() => {
               if (!reading) return;
+              const incoming = early;
               ready(performance.now(), drainBy);
               if (!wait || ordinal !== queued || !active.waiting) return;
+              if (incoming !== early) return;
               opening = false;
-              if (early.length) active.receive(early.splice(0));
+              if (incoming.length) active.receive(incoming.splice(0));
             })
             .catch(reject);
         },

@@ -684,9 +684,14 @@ export const checklist: Area[] = [
         "Continue once reproduced all 6,084 bytes in 324 recordings with a simulated serial adapter. Stopping at all 238 exceptions closed 22 unfinished packets. This option is for manual sends of local songs.",
         "reviewing-serial-replies",
       ),
+      compared(
+        "Automatic continuation after a missing reply",
+        "The one-send serial option matched 354 waits, 238 exceptions and 6,084 transmitted bytes with simulated adapters. The next transfer returns to manual review. Normal sends stop on timeout.",
+        "reviewing-serial-replies",
+      ),
       partial(
-        "Short packets and automatic continuation",
-        "Standard sends stop on a timeout. Review 3.21 replies lets you decide at each exception. The original could leave a short packet open or read track-end bytes. Those behaviors stay in the offline check.",
+        "Incomplete and ambiguous SysEx",
+        "The original could leave a short message open, send an extra F7 or read past the last packet. The offline check can reproduce those bytes. The live sender requires complete messages.",
         "which-reply-bytes-count",
       ),
       compared(

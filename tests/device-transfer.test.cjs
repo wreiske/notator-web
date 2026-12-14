@@ -713,6 +713,28 @@ test("an excessive early reply stops a raw transfer before issuing any further r
   assert(!access.port.writable.locked && !access.port.readable.locked);
 });
 
+test("automatic 3.21 continuation isolates replies, reports every exception and honors cancellation", async () => {
+  const { duplex } = require("../tools/oracle/review321.cjs");
+  const first = { kind: "waitEox", timeoutUnits: 0 };
+  const second = { kind: "waitEox", timeoutUnits: 128 };
+  const commands = [packet(1), first, packet(2), second, packet(3)];
+  // A fast reply to the zero-budget wait must not answer a silent
+  // second wait, even if it was buffered before the first write settled.
+  const replies = [[240, 125, 247], []];
+  const both = await duplex(commands, replies, true, 0, true);
+  assert.deepEqual(both.issues, [
+    { wait: 1, reason: "immediate", remaining: "F7" },
+    { wait: 2, reason: "timeout", remaining: "F7" },
+  ]);
+  assert.deepEqual(
+    both.written,
+    [1, 2, 3].flatMap((i) => packet(i).bytes),
+  );
+  const stop = await duplex(commands, replies, true, 1, true);
+  assert.deepEqual(stop.written, packet(1).bytes);
+  assert.deepEqual(stop.issues, both.issues.slice(0, 1));
+});
+
 test("the 3.21 reply workflow is unavailable for incomplete or ambiguous outgoing streams", async (t) => {
   const { canReviewReplies } = require("../lib/midi/serial-dump.ts");
   const { source } = require("../tools/oracle/transfer321.cjs");

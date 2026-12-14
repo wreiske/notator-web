@@ -53,8 +53,8 @@ export function validSysEx(bytes: number[]): boolean {
 }
 
 /** The Atari can carry on even when a device has not acknowledged a
- * write. A reviewed, local serial transfer can do so once per user
- * decision. Web MIDI, playback and unattended sends cannot resume. */
+ * write. Only an explicitly requested local serial transfer can follow
+ * that branch. Web MIDI, playback and normal sends stop on timeouts. */
 export type ReplyIssue = { wait: number } & (
   | { reason: "interrupted"; remaining: "F7"; status: number }
   | { reason: "immediate" | "timeout"; remaining: number | "F7" }

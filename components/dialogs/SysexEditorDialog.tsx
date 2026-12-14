@@ -246,6 +246,7 @@ export function SysexEditorDialog({
 
   const [busy, setBusy] = useState(false);
   const [review, setReview] = useState<{ issue: ReplyIssue; resume: () => void }>();
+  const [autoContinue, setAutoContinue] = useState(false);
   const cancelSend = useRef<(() => void) | null>(null);
   const port =
     song.patterns
@@ -263,6 +264,8 @@ export function SysexEditorDialog({
   const send = (single?: SysExStream, mode: "midi" | "serial" | "review" = "midi") => {
     if (!local || busy) return;
     if (mode === "review" && (!eligible || single)) return;
+    const automatic = mode === "review" && autoContinue;
+    setAutoContinue(false);
     try {
       const commands: DumpCommand[] = single
         ? [{ kind: "packet", bytes: single.bytes, waits: single.waits }]
@@ -278,24 +281,30 @@ export function SysexEditorDialog({
       onPause();
       const controller = new AbortController();
       cancelSend.current = () => controller.abort();
-      let approvals = 0;
+      let exceptions = 0;
       const decide: ReplyReview = (issue, proceed) => {
         if (controller.signal.aborted) return;
         setStatus(`Paused at wait ${issue.wait}.`);
         setReview({ issue, resume() {
           if (controller.signal.aborted) return;
-          approvals++;
+          exceptions++;
           setReview(undefined);
           setStatus("Continuing serial transfer…");
           proceed();
         } });
       };
       setStatus("Choose a dedicated 31,250 baud MIDI adapter.");
-      void sendSerialDump(commands, setStatus, controller.signal, undefined, mode === "review" ? decide : undefined)
+      const handling = automatic
+        ? { mode: "continue" as const, report(issue: ReplyIssue) {
+            exceptions++;
+            setStatus(`Continued past wait ${issue.wait} · ${issue.reason}.`);
+          } }
+        : mode === "review" ? decide : undefined;
+      void sendSerialDump(commands, setStatus, controller.signal, undefined, handling)
         .then(() => {
           if (!controller.signal.aborted)
-            setStatus(approvals
-              ? `Serial transfer finished with ${approvals} ${approvals === 1 ? "exception" : "exceptions"}. Verify the instrument.`
+            setStatus(exceptions
+              ? `Serial transfer finished with ${exceptions} ${exceptions === 1 ? "exception" : "exceptions"}. Verify the instrument.`
               : "Serial transfer complete.");
         })
         .catch((e: unknown) => {
@@ -350,6 +359,7 @@ export function SysexEditorDialog({
   const hsValue = hsValues[hsKind];
 
   const reload = () => {
+    setAutoContinue(false);
     setJump(undefined);
     try {
       setSteps(doc.extractBulkDump(patternIndex, selectedTrack));
@@ -366,6 +376,7 @@ export function SysexEditorDialog({
 
   const playJump = async (plan: SetupJump) => {
     if (!local || !onPlayJump || busy) return;
+    setAutoContinue(false);
     const controller = new AbortController();
     cancelSend.current = () => controller.abort();
     setBusy(true);
@@ -681,16 +692,29 @@ export function SysexEditorDialog({
           )}
           <TransferCheck key={`${patternIndex}:${selectedTrack}`} steps={steps} streams={streams} plan={plan} />
           {eligible && serialAvailable() && (
-            <details className="border-b border-notator-border text-xs leading-relaxed">
+            <details className="border-b border-notator-border text-xs leading-relaxed"
+              onToggle={event => { if (!event.currentTarget.open) setAutoContinue(false); }}>
               <summary className="cursor-pointer px-2.5 py-2 font-semibold text-notator-accent">
                 Review 3.21 replies · Serial MIDI
               </summary>
               <div className="space-y-2 px-2.5 pb-3 text-notator-text-muted">
-                <p>Send this sequence to a dedicated 31,250 baud adapter. If a reply times out or a new status interrupts SysEx, choose whether to stop or continue once. EOX values below 128 pause immediately.</p>
+                <p>Send this sequence to a dedicated 31,250 baud adapter. By default, you decide at each timeout or interrupted SysEx reply. EOX values below 128 pause immediately.</p>
                 <p className="text-notator-amber">This can overwrite instrument memory. Check the device ID, back up its sounds and use an isolated MIDI connection.</p>
+                <label className="flex cursor-pointer items-start gap-2 py-1 text-notator-text">
+                  <input type="checkbox" className="mt-0.5 size-4 shrink-0"
+                    disabled={busy} checked={autoContinue} id="serial-auto-continue" aria-describedby={autoContinue ? "serial-continuation-note" : undefined}
+                    onChange={event => setAutoContinue(event.target.checked)} />
+                  Continue automatically for this send
+                </label>
+                {autoContinue && (
+                  <p id="serial-continuation-note" role="status" className="text-notator-amber">
+                    Like 3.21, the player will keep sending after missing or interrupted replies.
+                    The instrument could receive an incomplete setup. Cancel transfer to stop.
+                  </p>
+                )}
                 <button type="button" className="notator-btn min-h-10 rounded border-notator-amber/60 px-3 py-1 text-notator-amber"
                   onClick={() => send(undefined, "review")}>
-                  Choose adapter and send with review
+                  {autoContinue ? "Choose adapter and send despite missing replies" : "Choose adapter and send with review"}
                 </button>
               </div>
             </details>

@@ -182,8 +182,9 @@ export const midiGuides: Guide[] = [
           "Use **Check device replies** first. Incomplete packets and ambiguous waits stay in the offline check.",
           "When ready to transmit, select **Choose adapter and send with review**. This sends the first part of the sequence. A missing reply or an unexpected status pauses it. An end-of-message value below 128 pauses immediately.",
           "Choose **Stop transfer** if the instrument is busy or the reply looks wrong. **Continue once** follows the Atari through that one wait. The next exception pauses again.",
+          "For a known setup that expects missing replies, **Continue automatically for this send** lets the sequence run through those waits. Check the warning and the new send button before choosing an adapter. This choice clears after one send.",
         ],
-        note: "Continuing sends more data. It cannot confirm that the instrument accepted the previous write.",
+        note: "Continuing can overwrite instrument memory after a missed reply. The final count of exceptions cannot confirm that the instrument received the whole setup.",
       },
       {
         title: "Keep hardware transfers deliberate",

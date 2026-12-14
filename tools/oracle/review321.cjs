@@ -17,7 +17,7 @@ const flush = () => new Promise(setImmediate);
 // Explicitly exercise both sides of the asynchronous write barrier.
 // No timeout result is an input. Advance the pending clock only when
 // every supplied fragment has already reached the adapter.
-async function duplex(commands, answers, early, stopAt = 0) {
+async function duplex(commands, answers, early, stopAt = 0, automatic = false) {
   const writes = [],
     issues = [],
     waits = [];
@@ -27,7 +27,8 @@ async function duplex(commands, answers, early, stopAt = 0) {
     now = 0,
     done = false,
     error,
-    closed = 0;
+    closed = 0,
+    listening = true;
   const ctrl = new AbortController();
   const saved = {
     start: global.setTimeout,
@@ -43,6 +44,9 @@ async function duplex(commands, answers, early, stopAt = 0) {
       start(c) {
         reader = c;
       },
+      cancel() {
+        listening = false;
+      },
     }),
     writable: new WritableStream({
       async write(chunk) {
@@ -50,6 +54,9 @@ async function duplex(commands, answers, early, stopAt = 0) {
         writes.push(Array.from(chunk));
         if (!part?.length) return;
         const emit = () => {
+          // A zero-budget EOX wait can finish the whole transfer
+          // before a late reply has even reached the adapter.
+          if (!listening) return;
           for (let i = 0; i < part.length; i += 7)
             reader.enqueue(Uint8Array.from(part.slice(i, i + 7)));
         };
@@ -71,11 +78,19 @@ async function duplex(commands, answers, early, stopAt = 0) {
       (text) => waits.push(text),
       ctrl.signal,
       { requestPort: async () => port },
-      (issue, resume) => {
-        assert(!request);
-        request = { issue, resume, sent: writes.length };
-        issues.push(issue);
-      },
+      automatic
+        ? {
+            mode: "continue",
+            report(issue) {
+              issues.push(issue);
+              if (stopAt && issues.length === stopAt) ctrl.abort();
+            },
+          }
+        : (issue, resume) => {
+            assert(!request);
+            request = { issue, resume, sent: writes.length };
+            issues.push(issue);
+          },
     )
       .catch((e) => (error = e))
       .finally(() => (done = true));
@@ -154,6 +169,8 @@ async function compare(path, s) {
     const fast = await duplex(commands, parts, true);
     assert.deepEqual(fast, slow);
     assert.deepEqual(fast.written, sent);
+    for (const early of [true, false])
+      assert.deepEqual(await duplex(commands, parts, early, 0, true), fast);
     const trace = JSON.parse(fs.readFileSync(join(path, "setup.json")));
     const expected = [];
     for (const e of trace) {
@@ -186,6 +203,8 @@ async function compare(path, s) {
         closes++;
       }
       assert.deepEqual(stop.written, prefix);
+      const cancel = await duplex(commands, parts, true, i + 1, true);
+      assert.deepEqual(cancel, stop);
       stops++;
     }
     assert.deepEqual(Buffer.from(doc.toBytes()), file);
