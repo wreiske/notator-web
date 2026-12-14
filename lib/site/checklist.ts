@@ -483,7 +483,7 @@ export const checklist: Area[] = [
       ),
       compared(
         "Replaying a timing edit",
-        "Timing command check found the recorded operation in all 948 changed grid and Dynamic examples. In 98 cases another command also produced the same events, releases and saved offsets.",
+        "Timing command check agreed with 12,977 Atari saves across three tests. It found the recorded operation in all 948 changed grid and Dynamic examples. In 98 cases another command also worked.",
         "replaying-timing-commands-in-both-directions",
       ),
       partial(
