@@ -217,9 +217,9 @@ export const checklist: Area[] = [
         "Punch has its own Cycle setting. All 104 saved tracks and 738 note attacks matched at the measured Punch positions in each of two runs.",
         "punch-cycle-overdub",
       ),
-      partial(
+      compared(
         "Remote Drop timing",
-        "3.21 could take long enough to open Punch that the first note was heard but missed from the take. The browser opens the range as it receives Drop.",
+        "Replaying the panel and sequencer clocks matched all 308 Punch transitions in 152 tests. Live Drop uses MIDI timestamps by default. Optional display polling follows the browser’s frame rate.",
         "punch-cycle-overdub",
       ),
       compared(

@@ -221,6 +221,15 @@ def record_trace(init, root):
         runtime = 0x15fe0 + 0x5f94
         init.write(f'b pc = ${runtime:x} && VBL > {START_FRAME} :trace :file {marker} :noinit\n')
 
+    if os.getenv('ORACLE_PANEL_CLOCK'):
+        # Timestamp the polls without inspecting the pressed key, the
+        # pedal value, the gate word or the result of either comparison.
+        panel = root / 'panel.ini'
+        panel.write_text('m $2013e-$20142\n')
+        for pc in PANEL:
+            runtime = pc + 0x5f94
+            init.write(f'b pc = ${runtime:x} && VBL > {START_FRAME} :trace :file {panel} :noinit\n')
+
     if 'ORACLE_QUANTIZE_MODE' in os.environ:
         # C:1a68c compares the clock with the previous display sample.
         # Observe the input, never the decision or the edited take.
@@ -233,13 +242,26 @@ def record_trace(init, root):
             init.write(f'b pc = ${runtime:x} && VBL > {START_FRAME} :trace :file {marker} :noinit\n')
 
 
+PANEL = {
+    0x1b07c + 0x130ba - 0x5f94: 'keyPoll',
+    0x1b08a + 0x130ba - 0x5f94: 'pedalPoll',
+    0x11350 + 0x130ba - 0x5f94: 'dispatch',
+    0x11220 + 0x130ba - 0x5f94: 'dispatch',
+    0x15fd0: 'beat',
+}
+
+
 def record_ticks(log, target):
     actions = []
     pc = gate_tick = None
+    panel = []
     display_pending = sort_pending = False
     for line in log.read_text(errors='replace').splitlines():
         if m := re.search(r'pc = \$(\w+) && VBL > 2600 :trace', line):
             pc = int(m[1], 16) - 0x5f94
+        elif pc in PANEL and line.startswith('0002013E:'):
+            panel.append([len(actions), PANEL[pc], int(''.join(line.split()[1:5]), 16) - 7680])
+            pc = None
         elif line.startswith('0002013E:') and pc in (0x17762, 0x1607a, 0x15162):
             tick = int(''.join(line.split()[1:5]), 16) - 7680
             actions.append([{0x17762: 'poll', 0x1607a: 'service', 0x15162: 'seal'}[pc], tick])
@@ -272,6 +294,8 @@ def record_ticks(log, target):
             actions.append(['midi' if pc == 0x1827a else 'release', tick])
             pc = None
     target.write_text(json.dumps(actions) + '\n')
+    if panel:
+        target.with_name('panel.json').write_text(json.dumps(panel) + '\n')
 
 
 def editor_plan(path):

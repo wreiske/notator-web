@@ -45,7 +45,7 @@ A **Recovered** badge marks a track with a readable start and a damaged ending. 
 | [Step Input](../tools/oracle/321.md#midi-step-input) | 40 cases and 328 saved records |
 | [Record Cycle Replace](../tools/oracle/321.md#layer-undo-and-cycle-replace) | The live policy matched 120 then 121 of 132 tracks. With the Atari clock all 132 tracks and 1,508 note messages matched. |
 | [Held notes and Stop](../tools/oracle/321.md#held-keys-and-the-stop-clock) | Replaying the original service times matched both runs of 88 held-note takes and 54 Stop tests, including every outgoing note-on and note-off. |
-| [Punch Cycle Overdub](../tools/oracle/321.md#punch-cycle-overdub) | Two runs each produced 104 byte-identical tracks and 738 matching attacks at the observed Punch positions. Web Drop responds immediately. The original could miss an incoming note while polling the screen. |
+| [Punch Cycle Overdub](../tools/oracle/321.md#punch-cycle-overdub) | The original panel and sequencer clocks reproduced 204 Punch transitions, 104 saved tracks and all 738 monitored attacks. Another 48 key and pedal sequences matched all 104 transitions. |
 | [MIDI In](../tools/oracle/321.md#midi-in-in-the-event-list) | 33 captures of MIDI edits to event fields |
 | [Fast Transform, Delete and Keep](../tools/oracle/321.md#fast-transform-and-delete--keep) | 89 original saves |
 | [Transform, Delete and TransCOPY](../tools/oracle/321.md#transform-delete-and-transcopy) | 23,844 archive track comparisons |
@@ -62,6 +62,8 @@ The player closes each held attack at the cut on its own recorded channel. If tw
 The Atari can send one release to the synth and save another channel in the song. It can even skip monitoring the next attack. The offline comparison replays those behaviors from measured service times. Live recording keeps the new attack audible and leaves transport keys out of the take.
 
 **Record** starts with **Add a layer**. **Punch** has a separate setting that starts with **Replace from input**. These settings control successive passes of the incoming take. With either choice, Punch erases the original inside the open range. Player checks cover both Drop and Autodrop, locking the selector while recording and Undo after Stop.
+
+For a MIDI pedal, use **MIDI Options → Flags → MIDI Key Remote**. Set **Drop pedal** to its controller number. **MIDI arrival** opens and closes the recording range at the input timestamps even when the browser handles a batch late. **Display polls** waits two browser frames and processes the last key and the last pedal press, in that order. Press Drop before the pickup to avoid losing the start. Choose **Apply Song Flags**. The timing preference lasts for this player session. Stop still takes priority, and a hidden tab handles incoming commands immediately. The emulator comparison uses actual Atari polls. The browser's frame rate cannot reproduce their precise spacing.
 
 Type a pattern number from **1–99** on the number row. The second digit has a one-second window. With Arrange on, this lets you inspect another pattern while the arrangement plays. With Arrange off, you hear that pattern through the selected row’s mutes. A standalone **0** keeps its Start shortcut. Opening an empty pattern does not allocate tracks or write a cloud revision.
 

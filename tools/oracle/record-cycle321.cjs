@@ -6,6 +6,7 @@ const fs = require("node:fs");
 const { join, resolve } = require("node:path");
 const { wire } = require("./midi-reference.cjs");
 const { openSonDocument } = require("./midi-corpus.cjs");
+const { keyRemote, RemotePanel } = require("../../lib/midi/key-remote.ts");
 const { block } = require("./buffer321.cjs");
 const { plan } = require("./gesture321.cjs");
 const { generate, f } = require("./remote321.cjs");
@@ -199,6 +200,34 @@ for (const scale of [1, 2])
         };
       }
 
+// Vary the pedal and key latches independently of the timer interrupt.
+const panelCases = {};
+for (const scale of [1, 2])
+  for (const channel of ["fixed", "original"]) {
+    const pedal = (t, value) => [t, 0xb4, 65, value];
+    const press = (t) => [on(t, 42, 0), off(t + 7, 42, 0)];
+    const patterns = {
+      down: [pedal(240, 127), pedal(278, 0)],
+      soft: [pedal(240, 1), pedal(278, 0)],
+      sustain: [pedal(240, 94)],
+      key: press(240),
+      bounce: [pedal(240, 65), pedal(242, 0), pedal(244, 41)],
+      keys: [...press(240), ...press(250)],
+      both: [...press(240), pedal(250, 87)],
+      inverse: [pedal(240, 116), ...press(246)],
+      toggle: [pedal(240, 72), pedal(255, 0), pedal(455, 74)],
+      retrigger: [...press(240), ...press(422), ...press(564)],
+      alternate: [pedal(240, 40), ...press(523), pedal(780, 72)],
+      zero: [pedal(240, 0), pedal(257, 0), ...press(320)],
+    };
+    for (const [name, panel] of Object.entries(patterns))
+      panelCases[["panel", name, channel, scale].join("_")] = {
+        ...punchCases[["punch", "cut", "middle", channel, scale].join("_")],
+        name,
+        panel,
+      };
+  }
+
 // The foreground display can catch or miss a rewind. Vary the right
 // locator to get both behaviors without telling Rust when to quantize.
 const timingCases = {};
@@ -268,6 +297,7 @@ async function source({
   events,
   keyboard,
   punch,
+  panel,
   stopOffset,
   name,
 }) {
@@ -337,10 +367,10 @@ async function source({
     ];
     const messages = [
       ...(punch
-        ? [...remote(0, 36), ...remote(116, 39), ...remote(240, 42)]
+        ? [...remote(0, 36), ...remote(116, 39), ...(panel ?? remote(240, 42))]
         : remote(0, 37, 96)),
-      ...events.slice().sort((a, b) => a[0] - b[0]),
-    ];
+      ...events,
+    ].sort((a, b) => a[0] - b[0]);
     if (!keyboard)
       messages.push(
         [stop, 0x90, 38, 95],
@@ -393,7 +423,7 @@ async function record(dir, spec) {
       env: {
         ...process.env,
         ORACLE_MONITOR_CLOCK: "1",
-        ...(spec.punch && { ORACLE_PUNCH: "1" }),
+        ...(spec.punch && { ORACLE_PUNCH: "1", ORACLE_PANEL_CLOCK: "1" }),
       },
     },
   );
@@ -419,17 +449,76 @@ function pendingNotes(pass, from = 0) {
   );
 }
 
-async function replay(dir, spec, clocked = false) {
+// C:1b076 reads one key. C:1b084 reads the pedal separately. Run the
+// real input filters and panel latches at these times. The dispatch
+// markers are sampled before C:11350 and C:11220 write any state. The
+// next interrupt at N:15fd0 sees the pending request. Never use the
+// observed gate value or time to open or close a take in this pass.
+async function predictPanel(dir, song, trace, messages, counts) {
+  const panel = JSON.parse(fs.readFileSync(join(dir, "panel.json"), "utf8"));
+  const remote = new RemotePanel();
+  const doc = await openSonDocument(song);
+  const flags = doc.songFlags();
+  const predicted = [];
+  let command,
+    point = 0,
+    input = 0,
+    armed = false,
+    desired = false,
+    gate = false;
+  const isGate = ([k]) => k === "open" || k === "shut";
+  try {
+    for (let i = 0; i <= trace.length; ++i) {
+      while (point < panel.length && panel[point][0] === i) {
+        const [, kind, tick] = panel[point++];
+        if (kind === "keyPoll" || kind === "pedalPoll") {
+          const key = remote.poll(kind === "keyPoll" ? "key" : "pedal");
+          if (key === "Punch") armed = !armed;
+          if (key === "Drop" || key === "Stop") command = key;
+        } else if (kind === "dispatch") {
+          if (command === "Stop") desired = false;
+          if (command === "Drop" && armed) desired = !desired;
+          command = undefined;
+        } else if (kind === "beat" && gate !== desired) {
+          gate = desired;
+          predicted.push([gate ? "open" : "shut", tick]);
+        }
+      }
+      if (i === trace.length) break;
+      const event = trace[i];
+      if (event[0] === "midi") {
+        const { bytes } = messages[input++];
+        keyRemote(doc, flags, { data: bytes }, (key, source) =>
+          remote.press(key, source),
+        );
+      }
+      if (!isGate(event)) predicted.push(event);
+    }
+    assert.equal(point, panel.length);
+    assert.deepEqual(predicted, trace, "3.21 gate order and file ticks");
+    const edges = predicted.filter(isGate);
+    counts.panelTakes = (counts.panelTakes ?? 0) + 1;
+    counts.transitions = (counts.transitions ?? 0) + edges.length;
+    counts.silent = (counts.silent ?? 0) + Number(!edges.length);
+    return predicted;
+  } finally {
+    doc.close();
+  }
+}
+
+async function replay(dir, spec, clocked = false, panelCounts) {
   const { song, gestures, input } = await source(spec);
   assert.deepEqual(fs.readFileSync(dir + ".SON"), song);
   assert.deepEqual(fs.readFileSync(dir + ".bin"), input);
   assert.equal(fs.readFileSync(dir + ".json", "utf8"), gestures);
   const doc = await openSonDocument(song);
   try {
-    const actions = JSON.parse(
-      fs.readFileSync(join(dir, "record.json"), "utf8"),
-    );
+    const trace = JSON.parse(fs.readFileSync(join(dir, "record.json"), "utf8"));
     const messages = wire(join(dir, "input.txt")).messages;
+    const actions = panelCounts
+      ? await predictPanel(dir, song, trace, messages, panelCounts)
+      : trace;
+    if (spec.panel) return;
     const stop = messages.length - (spec.keyboard ? 0 : 2);
     assert.deepEqual(messages[0].bytes, [0x90, spec.punch ? 36 : 37, 95]);
     if (spec.punch) {
@@ -746,6 +835,7 @@ async function main() {
     held: heldCases,
     stop: stopCases,
     punch: punchCases,
+    panel: panelCases,
     timing: timingCases,
   };
   const all = Object.hasOwn(suites, names[0]) ? suites[names[0]] : cases;
@@ -756,11 +846,11 @@ async function main() {
     return;
   }
   assert(root && ["record", "compare", "clock"].includes(action));
-  const clocked = action === "clock" || all === heldCases || all === stopCases;
-  assert(
-    !(clocked && all === punchCases),
-    "Punch currently compares attacks and saved tracks",
-  );
+  const gateClock =
+    all === panelCases || (action === "clock" && all === punchCases);
+  const clocked =
+    !gateClock &&
+    (action === "clock" || all === heldCases || all === stopCases);
   fs.mkdirSync(root, { recursive: true });
   const counts = {
     tracks: 0,
@@ -777,7 +867,13 @@ async function main() {
     if (action === "record") await record(dir, all[key]);
     else {
       try {
-        const result = await replay(dir, all[key], clocked);
+        const result = await replay(
+          dir,
+          all[key],
+          clocked,
+          gateClock ? counts : undefined,
+        );
+        if (all === panelCases) continue;
         if (clocked) {
           const { actual, ref, actions, notes, wireNotes, attacks, edits } =
             result;
@@ -802,13 +898,19 @@ async function main() {
       }
     }
   }
-  if (action !== "record") console.log(counts);
+  if (action !== "record") {
+    const { panelTakes, transitions, silent } = counts;
+    console.log(
+      all === panelCases ? { panelTakes, transitions, silent } : counts,
+    );
+  }
 }
 if (require.main === module) void main();
 module.exports = {
   source,
   cases,
   punchCases,
+  panelCases,
   timingCases,
   heldCases,
   stopCases,

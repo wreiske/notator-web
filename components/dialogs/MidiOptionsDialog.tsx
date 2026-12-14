@@ -19,6 +19,8 @@ interface MidiOptionsDialogProps {
   open: boolean;
   doc: SonDocument;
   initialTab?: MidiOptionsTab;
+  remotePolling?: boolean;
+  onRemotePollingChange?: (enabled: boolean) => void;
   onDocumentMutated: () => void;
   onClose: () => void;
 }
@@ -29,10 +31,13 @@ export function MidiOptionsDialog({
   open,
   doc,
   initialTab = "thru",
+  remotePolling = false,
+  onRemotePollingChange,
   onDocumentMutated,
   onClose,
 }: MidiOptionsDialogProps) {
   const [tab, setTab] = useState<MidiOptionsTab>(initialTab);
+  const [polling, setPolling] = useState(remotePolling);
   const [status, setStatus] = useState<string | null>(null);
 
   const [setNames, setSetNames] = useState<string[]>([]);
@@ -304,7 +309,12 @@ export function MidiOptionsDialog({
               </label>
             </div>
 
-            <KeyRemoteSettings flags={flags} onChange={setFlags} />
+            <KeyRemoteSettings
+              flags={flags}
+              onChange={setFlags}
+              polling={polling}
+              onPollingChange={onRemotePollingChange ? setPolling : undefined}
+            />
             <button
               type="button"
               id="btn-save-song-flags"
@@ -319,6 +329,7 @@ export function MidiOptionsDialog({
                 }
                 // Preserve the Thru mode saved on the other tab.
                 doc.setSongFlags({ ...flags, sysexThru: current.sysexThru });
+                onRemotePollingChange?.(flags.midiRemoteControl && polling);
                 onDocumentMutated();
                 setStatus("Saved Song & Locate Chase Flags.");
               }}

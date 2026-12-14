@@ -1673,7 +1673,7 @@ export class PlaybackEngine {
 
   /** Drop alone merges, including at the current stopped position.
    * With Punch armed, Drop replaces only the open interval. */
-  toggleDrop(): boolean {
+  toggleDrop(timestampMs?: number): boolean {
     if (!this.song || this.editorLength !== null) return false;
     if (this.countIn) { this.stop(true); return false; }
     if (this.recordingNow || this.recordArmed || this.dropActive) {
@@ -1684,7 +1684,7 @@ export class PlaybackEngine {
       this.dropActive = true;
     }
     this.publishArms();
-    this.syncRecordingState();
+    this.syncRecordingState(timestampMs);
     return this.recordingNow;
   }
 
@@ -1876,20 +1876,28 @@ export class PlaybackEngine {
     });
   }
 
-  private beginRecordingSession(): void {
+  private beginRecordingSession(timestampMs?: number): void {
     if (this.backendSessionOpen) return;
     const mode = this.punchActive ? "punch" : this.dropActive ? "overdub" : this.recordMode;
     const auto = mode === "punch" && this.autodropEnabled && !this.dropActive;
-    const offset = this.currentLeadPatternOffset - this.currentEntryTickPosition;
-    const songStart = auto ? this.leftLocator : this.countIn?.first ?? this.getSongTick();
-    const take: ActiveTake = { pattern: this.currentPatternIndex, offset, songStart, mode, auto };
+    // The Drop key/pedal and subsequent notes can reach JS in the same
+    // delayed batch. Start the gate on their shared MIDI clock. Manual
+    // controls and Autodrop retain the transport's normal boundaries.
+    const songStart = auto ? this.leftLocator : this.countIn?.first ??
+      (timestampMs == null ? this.getSongTick() : this.inputSongTick(timestampMs));
+    const entry = timestampMs != null && this.state === "playing" && this.isUsingArrangement()
+      ? this.song?.arrangement[this.rowAt(songStart)] : undefined;
+    const lead = entry?.chains?.find(c => c.pattern === entry.patternIndex);
+    const offset = entry ? (lead?.offsetTicks ?? 0) - entry.tickPosition
+      : this.currentLeadPatternOffset - this.currentEntryTickPosition;
+    const take: ActiveTake = { pattern: entry?.patternIndex ?? this.currentPatternIndex, offset, songStart, mode, auto };
     this.take = take;
     if (!this.recordingBackend) return;
     const target = this.recordingBackend.start(mode, take.pattern, {
       cycle: this.cycleEnd !== null,
       left: this.leftLocator + offset,
       release: (this.cycleEnd ?? this.rightLocator) + offset,
-      transpose: this.getArrangeTranspose(),
+      transpose: entry ? lead?.transpose ?? 0 : this.getArrangeTranspose(),
       replace: mode === "punch" ? this.punchCycleReplace : this.cycleReplace,
       onCycleCut: () => {
         if (this.take === take) this.cutRecordingPass();
@@ -1939,17 +1947,19 @@ export class PlaybackEngine {
     }
   }
 
-  private syncRecordingState(): void {
+  private syncRecordingState(timestampMs?: number): void {
     const wasActive = this.recordingNow;
     const nowActive = this.isRecordingActive();
     // Committing a take can synchronously refresh the document and pump the
     // scheduler. Publish the transition before entering that callback.
     const changed = this.recordingNow !== nowActive;
+    const gatedEnd = wasActive && !nowActive && timestampMs != null
+      ? this.takeTick(timestampMs) : undefined;
     this.recordingNow = nowActive;
     if (!wasActive && nowActive) {
-      this.beginRecordingSession();
+      this.beginRecordingSession(timestampMs);
     } else if (wasActive && !nowActive) {
-      this.flushRecordedTake();
+      this.flushRecordedTake(gatedEnd);
     }
     if (changed) this.callbacks.onRecordingStateChange?.(this.recordingNow);
   }

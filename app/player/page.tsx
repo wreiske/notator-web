@@ -108,7 +108,7 @@ import { recordingBackend } from "@/lib/playback/recording";
 import { emptySlots, monitorPerformance, recoverPerformance, type BufferState } from "@/lib/playback/buffer";
 import { tempoTap } from "@/lib/midi/tempo-tap";
 import type { MidiInputMessage } from "@/lib/midi/midi-manager";
-import { keyRemote, type RemoteCommand } from "@/lib/midi/key-remote";
+import { keyRemote, remoteDisplayQueue, type RemoteCommand, type RemoteSource } from "@/lib/midi/key-remote";
 import { downloadMidi } from "@/lib/midi/midi-file-export";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { LoginModal } from "@/components/auth/LoginModal";
@@ -369,6 +369,8 @@ function PlayerContent() {
     setScoreLayoutDialog({ tab, ...resolveTrackTarget(activePatternIndex, slot), event });
   const [midiOptionsDialog, setMidiOptionsDialog] =
     useState<MidiOptionsTab | null>(null);
+  const [remotePolling, setRemotePolling] = useState(false);
+  const clearRemoteRef = useRef<(() => void) | null>(null);
   const [grooveDesignDialog, setGrooveDesignDialog] =
     useState<{ tab: GrooveDesignTab; pattern: number; track: number; mode?: number; index?: number; scope?: TimingScope } | null>(null);
   const [showMidiMixer, setShowMidiMixer] = useState(false);
@@ -1156,6 +1158,7 @@ function PlayerContent() {
     });
   }, []);
   const handleStop = useCallback(() => {
+    clearRemoteRef.current?.();
     docRef.current?.tapTempoReset();
     engineRef.current?.stop(false);
     cloudRef.current?.transport("stop");
@@ -1432,9 +1435,9 @@ function PlayerContent() {
     if (next) void engine.initSynth();
   }, []);
 
-  const handleDrop = useCallback(() => {
+  const handleDrop = useCallback((timestamp?: number) => {
     const engine = engineRef.current;
-    if (engine?.toggleDrop()) void engine.initSynth();
+    if (engine?.toggleDrop(typeof timestamp === "number" ? timestamp : undefined)) void engine.initSynth();
   }, []);
 
   const handleDeleteLayer = useCallback((index?: number) => {
@@ -1871,7 +1874,7 @@ function PlayerContent() {
   // Wire hardware Web MIDI input into External Clock Slave, MIDI Remote, Step-In, Live Thru & Slot-1 Recording
   useEffect(() => {
     const manager = getMidiManager();
-    const runRemote = (action: RemoteCommand) => {
+    const runRemote = (action: RemoteCommand, timestamp?: number) => {
       const engine = engineRef.current;
       const data = songRef.current;
       if (!engine || !data || editor || stepInputActiveRef.current) return;
@@ -1895,7 +1898,7 @@ function PlayerContent() {
         case "Rewind": return handleStepBars(-1);
         case "Forward": return handleStepBars(1);
         case "Cycle": return handleToggleCycle();
-        case "Drop": return handleDrop();
+        case "Drop": return handleDrop(timestamp);
         case "Next track":
         case "Previous track": {
           const last = data.tracks32Mode && activePatternRef.current < 99 ? 31 : 15;
@@ -1906,6 +1909,13 @@ function PlayerContent() {
         }
       }
     };
+    let queuedDoc = docRef.current;
+    const queue = remotePolling ? remoteDisplayQueue(command => {
+      if (docRef.current === queuedDoc && songFlagsRef.current?.midiRemoteControl &&
+          !stepPortRef.current && !eventMidiRef.current) runRemote(command);
+    }) : null;
+    clearRemoteRef.current = queue?.clear ?? null;
+    if (queue) document.addEventListener("visibilitychange", queue.clear);
     const detach = manager.setInputConsumer(msg => {
       const engine = engineRef.current;
       const status = msg.data[0];
@@ -1939,12 +1949,22 @@ function PlayerContent() {
       const doc = docRef.current;
       if (!engine || !doc || !flags || stepPortRef.current) return false;
       let command: RemoteCommand | undefined;
-      const consumed = keyRemote(doc, flags, msg, action => { command = action; });
+      let source: RemoteSource = "key";
+      const consumed = keyRemote(doc, flags, msg, (action, from) => {
+        command = action;
+        source = from;
+      });
       if (!editor && !stepInputActiveRef.current && engine.getSyncMode() === "tap" &&
           (msg.data[0] >> 4) === 9 && msg.data[2] > 0 && (!consumed || command === "Stop")) {
         handleTempoTap(msg, consumed);
       }
-      if (command) runRemote(command);
+      if (command) {
+        if (queue && !document.hidden) {
+          if (doc !== queuedDoc) queue.clear();
+          queuedDoc = doc;
+          queue.press(command, source);
+        } else runRemote(command, msg.timestamp);
+      }
       return consumed;
     });
     const handleMidiIn = (...args: unknown[]) => {
@@ -2018,10 +2038,15 @@ function PlayerContent() {
     manager.on("midiMessage", handleMidiIn);
     return () => {
       manager.off("midiMessage", handleMidiIn);
+      if (queue) {
+        document.removeEventListener("visibilitychange", queue.clear);
+        queue.clear();
+      }
+      clearRemoteRef.current = null;
       detach();
     };
   }, [refreshFromDocument, handleToggleCycle, handleCont, handleStart, handleStop, handleStepBars,
-    handleTogglePunch, handleDrop, handleTempoTap, editor, tape, showNotice, stepMonitor, listenForTake]);
+    handleTogglePunch, handleDrop, handleTempoTap, editor, tape, showNotice, stepMonitor, listenForTake, remotePolling]);
 
   // ─── Pattern & Arrangement Actions ──────────────────────────────────
 
@@ -4698,6 +4723,8 @@ function PlayerContent() {
           open
           doc={docRef.current}
           initialTab={midiOptionsDialog}
+          remotePolling={remotePolling}
+          onRemotePollingChange={setRemotePolling}
           onDocumentMutated={() => refreshFromDocument(activePatternIndex)}
           onClose={() => setMidiOptionsDialog(null)}
         />

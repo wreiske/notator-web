@@ -2,12 +2,55 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { openSonDocument } = require("../tools/oracle/midi-corpus.cjs");
 const { newSonDocument } = require("../lib/son-parser/wasm-adapter.ts");
-const { keyRemote, remotePitch } = require("../lib/midi/key-remote.ts");
+const { keyRemote, remotePitch, remoteDisplayQueue } = require("../lib/midi/key-remote.ts");
 const { renderToStaticMarkup } = require("react-dom/server");
 const { createElement } = require("react");
 const {
   KeyRemoteSettings,
 } = require("../components/dialogs/KeyRemoteSettings.tsx");
+test("display polls latch one remote key and pedal independently and Stop cancels pending work", async (t) => {
+  const doc = await newSonDocument();
+  t.after(() => doc.close());
+  doc.setSongFlags({ ...doc.songFlags(), midiRemoteControl: true, remoteBasicNote: 36, dropControlCc: 65 });
+  const flags = doc.songFlags(), actions = [];
+  let id = 0;
+  const jobs = new Map();
+  const q = remoteDisplayQueue(cmd => actions.push(cmd), fn => {
+    jobs.set(++id, fn);
+    return id;
+  }, n => jobs.delete(n));
+  const frame = () => {
+    const calls = [...jobs.values()];
+    jobs.clear();
+    calls.forEach(cb => cb());
+  };
+  const send = data => assert.ok(keyRemote(doc, flags, { data }, q.press));
+  send([0xb4, 65, 90]);
+  send([0xb4, 65, 0]);
+  send([0x90, 36, 100]);
+  frame();
+  send([0x90, 39, 100]);
+  send([0x80, 39, 40]);
+  assert.deepEqual(actions, []);
+  frame();
+  assert.deepEqual(actions, ["Punch", "Drop"]);
+  send([0x90, 42, 100]);
+  frame();
+  send([0x90, 38, 90]);
+  assert.equal(jobs.size, 0);
+  assert.deepEqual(actions, ["Punch", "Drop", "Stop"]);
+  send([0x90, 37, 90]);
+  q.clear();
+  frame();
+  frame();
+  assert.equal(actions.length, 3);
+  const html = renderToStaticMarkup(createElement(KeyRemoteSettings, {
+    flags, polling: true, onChange() {}, onPollingChange() {},
+  }));
+  assert.match(html, /Display polls/);
+  assert.match(html, /Early notes can miss Punch/);
+});
+
 test("Key Remote stores the Basic Note and Drop controller and consumes both releases", async (t) => {
   const d = await newSonDocument();
   t.after(() => d.close());

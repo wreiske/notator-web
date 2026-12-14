@@ -4,9 +4,13 @@ import { remoteKeys, remotePitch } from "@/lib/midi/key-remote";
 export function KeyRemoteSettings({
   flags,
   onChange,
+  polling = false,
+  onPollingChange,
 }: {
   flags: SongFlags;
   onChange: (flags: SongFlags) => void;
+  polling?: boolean;
+  onPollingChange?: (enabled: boolean) => void;
 }) {
   const base = flags.remoteBasicNote ?? 36;
   const pedal = flags.dropControlCc ?? 65;
@@ -79,6 +83,29 @@ export function KeyRemoteSettings({
               </select>
             </label>
           </div>
+          {onPollingChange && (
+            <div className="space-y-1.5">
+              <label className="flex flex-wrap items-center gap-2">
+                Remote timing
+                <select
+                  id="key-remote-timing"
+                  value={polling ? "display" : "arrival"}
+                  onChange={e => onPollingChange(e.currentTarget.value === "display")}
+                  aria-describedby="key-remote-timing-help"
+                  className="max-w-full rounded border border-notator-border bg-notator-bg px-2 py-1"
+                >
+                  <option value="arrival">MIDI arrival</option>
+                  <option value="display">Display polls</option>
+                </select>
+                <span className="text-notator-text-dim">This session</span>
+              </label>
+              <p id="key-remote-timing-help" className="leading-relaxed text-notator-text-dim">
+                {polling
+                  ? "After two browser frames, the last key runs first, then the pedal. Early notes can miss Punch. Stop stays immediate."
+                  : "Drop uses the time the key or pedal reached MIDI, even if the screen was busy."}
+              </p>
+            </div>
+          )}
           <dl className="grid grid-cols-2 gap-1 sm:grid-cols-3">
             {remoteKeys.map(
               (label, i) =>

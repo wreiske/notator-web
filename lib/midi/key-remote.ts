@@ -18,6 +18,66 @@ export const remoteKeys = [
   "Next track",
 ] as const;
 export type RemoteCommand = (typeof remoteKeys)[number];
+export type RemoteSource = "key" | "pedal";
+
+/** N:146e6,14720 keep one pending key and one pending pedal press.
+ * C:1b076,1b084 read and clear them independently, key first. */
+export class RemotePanel {
+  private key?: RemoteCommand;
+  private pedal?: RemoteCommand;
+
+  press(command: RemoteCommand, source: RemoteSource) {
+    this[source] = command;
+  }
+
+  poll(source: RemoteSource) {
+    const command = this[source];
+    this[source] = undefined;
+    return command;
+  }
+
+  clear() {
+    this.key = this.pedal = undefined;
+  }
+}
+
+/** Optional foreground polls. Use the next two browser frames as the
+ * display passes. Always stop immediately, even if a frame is suspended. */
+export function remoteDisplayQueue(
+  run: (command: RemoteCommand) => void,
+  request = requestAnimationFrame,
+  cancel = cancelAnimationFrame,
+) {
+  const panel = new RemotePanel();
+  let frame: number | undefined;
+  const clear = () => {
+    if (frame != null) cancel(frame);
+    frame = undefined;
+    panel.clear();
+  };
+  const flush = () => {
+    frame = undefined;
+    for (const source of ["key", "pedal"] as const) {
+      const command = panel.poll(source);
+      if (command) run(command);
+    }
+  };
+  return {
+    clear,
+    press(command: RemoteCommand, source: RemoteSource) {
+      if (command === "Stop") {
+        clear();
+        run(command);
+        return;
+      }
+      panel.press(command, source);
+      if (frame == null)
+        frame = request(() => {
+          frame = request(flush);
+        });
+    },
+  };
+}
 
 export function remotePitch(note: number) {
   const pitch = [
@@ -43,7 +103,7 @@ export function keyRemote(
   doc: Pick<SonDocument, "thruProcessMidi">,
   flags: SongFlags,
   msg: MidiInputMessage,
-  run: (command: RemoteCommand) => void,
+  run: (command: RemoteCommand, source: RemoteSource) => void,
 ): boolean {
   const [status, key] = msg.data;
   const kind = status >> 4;
@@ -65,9 +125,9 @@ export function keyRemote(
   );
   if (r.control === "keyRemote" && r.controlValue != null) {
     const command = remoteKeys[r.controlValue - base];
-    if (command) run(command);
+    if (command) run(command, "key");
   } else if (r.control === "dropControl" && r.controlValue) {
-    run("Drop");
+    run("Drop", "pedal");
   }
   // A transformed copy can be a command alongside a recordable original.
   // Raw hardware Thru remains independent for unrelated filtered messages.

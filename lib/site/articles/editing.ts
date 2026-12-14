@@ -165,7 +165,7 @@ export const editingGuides: Guide[] = [
       },
       {
         title: "Keep the opening and replay the ending",
-        body: "With **Cycle** on, choose **Replace from input** before recording. Play a phrase and let it loop. Wait through the part you like, then play the new ending. The first note you play or release cuts the old take from that point. Stay silent for a full pass to hear it again. Stop to keep the take.",
+        body: "With **Cycle** on, choose **Replace from input** before recording. Play a phrase and let it loop. Wait through the part you like, then play the new ending. The first note you play or release cuts the old take from that point. Stay silent for a full pass to hear it again. Stop to keep the take. The recording notice tells you how many held notes the cut closed, including repeated presses of one key.",
         note: "Moving a controller, bending pitch or sending polyphonic key pressure can also start the cut. Program changes and channel pressure alone won’t cut the phrase. Play them after your first note to keep them with the new ending. Replacement keeps the recorded channels, so there’s no layer picker.",
       },
       {
@@ -180,7 +180,7 @@ export const editingGuides: Guide[] = [
           "Choose **On each Punch pass**. **Replace from input** lets you redo the ending. **Add a layer** keeps the previous pass of your new take. The Record selector keeps its own setting.",
           "Start playback and use **Drop** to punch in and out. For a fixed range, turn on **Autodrop** before you start. Check that the recording indicator is on before playing the first note.",
         ],
-        note: "On the Atari a remote Drop can take a moment to engage, especially at high resolution. The web player responds immediately.",
+        note: "In **MIDI Options → Flags → MIDI Key Remote**, choose **MIDI arrival** to use the pedal’s timestamp. To try the Atari’s polling behavior, choose **Display polls** and apply the flags. After two browser frames the last key runs first, then the pedal. Press Drop a little early so the first note makes it into the take. Stop always acts immediately.",
       },
       {
         title: "Catch an unplanned idea",

@@ -650,6 +650,33 @@ test("the layer picker lists just occupied layers, including layer 16", () => {
   assert.doesNotMatch(render(-1), /<select/);
 });
 
+test("a delayed Drop pedal uses the MIDI arrival ticks for both Punch boundaries", async (t) => {
+  const { d, backend } = await setup(t);
+  d.setArrangeMode(false);
+  d.setTrackNotes(1, 0, [
+    { start: 16, end: 25, key: 60, velocity: 81 },
+    { start: 55, end: 65, key: 62, velocity: 82 },
+    { start: 115, end: 125, key: 64, velocity: 83 },
+  ]);
+  d.setTransport({ ...d.songData().transport, cycle: false, autodrop: false, countInTicks: 0 });
+  const { engine, pump, advanceAudio } = player(t, [[]]);
+  engine.loadSong(d.songData(), livePlaybackSource(() => d));
+  engine.setRecordingBackend(backend);
+  engine.setPunchActive(true);
+  await engine.start();
+  pump(0.0625);
+  // Both callbacks run 100 ms late. The gate spans ticks 48–96.
+  advanceAudio(0.225);
+  assert.equal(engine.toggleDrop(125), true);
+  engine.recordIncomingMidi([0x93, 70, 96], 0, 156.25);
+  advanceAudio(0.35);
+  assert.equal(engine.toggleDrop(250), false);
+  engine.stop();
+  assert.deepEqual(d.pianoRoll(1, 0).notes.map(n => [n.key, n.startFileTick, n.endFileTick]), [
+    [60, 32, 50], [70, 120, 192], [64, 230, 250],
+  ]);
+});
+
 test("a timestamped press before the UI wrap uses the correct pass once", async (t) => {
   const { d, backend: b } = await setup(t);
   d.setArrangeMode(false);
