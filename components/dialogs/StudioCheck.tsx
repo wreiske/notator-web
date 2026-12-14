@@ -24,7 +24,7 @@ function ms(n?: number) {
 function Readings({ rows }: { rows: [string, string | number][] }) {
   return (
     <dl
-      className={`grid rounded-lg border border-notator-border bg-notator-bg sm:grid-cols-3 sm:gap-x-3 sm:px-3 ${rows.length === 3 ? "grid-cols-3 gap-x-1 px-2" : "grid-cols-2 gap-x-3 px-3"}`}
+      className={`grid rounded-lg border border-notator-border bg-notator-bg sm:gap-x-3 sm:px-3 ${rows.length === 4 ? "sm:grid-cols-4" : "sm:grid-cols-3"} ${rows.length === 3 ? "grid-cols-3 gap-x-1 px-2" : "grid-cols-2 gap-x-3 px-3"}`}
     >
       {rows.map(([name, value]) => (
         <div key={name} className="flex min-w-0 flex-col justify-between py-2">
@@ -103,6 +103,24 @@ function Schedule({
         late, they play immediately. Over 50 ms late, they are skipped.
         Recoveries jump over a longer backlog without counting individual notes.
       </p>
+      {(v.dinEnabled || v.dinMessages > 0) && (
+        <section aria-label="DIN cable estimate" className="space-y-2">
+          <h3 className="font-semibold">DIN cable estimate</h3>
+          <Readings
+            rows={[
+              ["Paced messages", v.dinMessages],
+              ["Cable bytes", v.dinBytes],
+              ["Status bytes saved", v.dinSaved],
+              ["Longest cable wait", ms(v.dinWaitMs)],
+            ]}
+          />
+          <p className={hint}>
+            {v.dinMessages
+              ? "The wait counts time behind other messages on the same output. Try separate ports if a busy part delays another. Running status savings depend on the interface."
+              : "Play from the start with a MIDI output connected. Recording, external sync and direct sends bypass the queue."}
+          </p>
+        </section>
+      )}
       <p className={hint}>
         The output estimate comes from the browser when available. Use Audio
         return to measure the full trip through the default audio devices.

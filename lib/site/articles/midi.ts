@@ -234,6 +234,11 @@ export const midiGuides: Guide[] = [
         note: "Leave this off if you are unsure. The player cannot switch the interface itself. A loop cut, a mixer move or a clock pulse on another port can change the spacing. With **Atari ST** timing and the saved tempo, the player also allows for a new status byte after a rest. Try a dense passage followed by a pause.",
       },
       {
+        title: "Check the cable queue",
+        body: "With **DIN cable** selected, play the passage and open **MIDI → Studio check → Playback**. **Longest cable wait** is the additional time behind earlier packets on the same output. It excludes the opening hold and browser delay. Separate output ports can help if one part holds up another.",
+        note: "The player estimates bytes on the cable. **Status bytes saved** assumes the interface compresses repeated channel messages. The browser still sends complete messages. Use **Reset counts** before changing settings and comparing another pass.",
+      },
+      {
         title: "Find the bottleneck",
         body: "Two ports routed to one physical device share its cable. A long setup dump can hold up later clock messages. [Check the setup time](/guides/sysex-and-banks) before the first notes. Compare the same passage with separate outputs, then try Direct if the interface already handles pacing. Stop or use Panic to cancel a pending run.",
         note: "With **Flags → Internal clock** set to **Atari ST**, DIN cable mode also estimates the startup delay and the time 3.21 spent processing overdue ticks. It keeps complete messages even if the Atari would have skipped notes.",

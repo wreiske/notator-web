@@ -28,6 +28,7 @@ export const playbackGuide: Guide = {
         ["Gaps over queue", "A timer took longer than the audio the player aimed to schedule ahead. A gap during a rest can be harmless."],
         ["Late or skipped", "A note was already more than 1 ms late. After 50 ms the player skips the attack to avoid a burst of old notes."],
         ["Recoveries", "The player had to jump to the current position. Notes crossed by that jump are outside the skipped count."],
+        ["DIN cable estimate", "With DIN timing on, check how long a message had to wait for earlier traffic on the same output. The player counts paced messages and estimates cable bytes across all outputs."],
       ],
       note: "Use **Reset counts**, close the dialog and repeat the passage with another buffer setting. A clean reading still leaves the interface, speakers and headphones to check.",
     },

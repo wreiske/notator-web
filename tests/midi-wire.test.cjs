@@ -1,7 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { setup, on, off, track, near } = require("./playback-fixture.cjs");
-const { MidiWire, stStartTiming } = require("../lib/playback/midi-wire.ts");
+const { MidiWire, stStartTiming, AtariServiceCounter, AtariRunningStatus } = require("../lib/playback/midi-wire.ts");
 const { stDoubleStep, TempoClock } = require("../lib/playback/tempo-clock.ts");
 const { MidiPerformance } = require("../lib/midi/performance.ts");
 
@@ -33,6 +33,86 @@ function dump(size, tick = 0) {
   };
 }
 const direct = { hold: 0, offset: 0 };
+test("reconstruct the 3.21 status byte over 90 recorded counter traces", () => {
+  const runs = Object.entries(require("./fixtures/din-counter321.json"));
+  assert.equal(runs.length, 90);
+  let bytesSaved = 0;
+  let packets = 0;
+  for (const [name, { seed, missed, positions, lengths }] of runs) {
+    const state = new AtariRunningStatus(new AtariServiceCounter(seed, missed));
+    const sizes = positions.map(tick => state.size(0x92, 3, undefined, tick));
+    assert.equal(sizes.join(""), lengths, name);
+    bytesSaved += sizes.filter(n => n === 2).length;
+    packets += sizes.length;
+  }
+  assert.deepEqual({ packets, bytesSaved }, { packets: 5370, bytesSaved: 4395 });
+});
+
+test("the 3.21 counter takes 254 completed services and never advances during a nested scan", () => {
+  for (let phase = 0; phase < 254; phase++) {
+    const c = new AtariServiceCounter(8 + phase * 4, [1, 5, 6, 37, 254, 255, 511]);
+    let word = 8 + phase * 4, wraps = 0;
+    for (let t = 0; t <= 770; t++) {
+      if (t && ![1, 5, 6, 37, 254, 255, 511].includes(t)) word += 4;
+      if (word === 1024) {
+        word = 8;
+        wraps++;
+      }
+      assert.equal(c.wrapsAt(t), wraps);
+    }
+  }
+  for (const word of [0, 4, 9, 1024, NaN]) assert.throws(() => new AtariServiceCounter(word));
+  for (const skipped of [[0], [1, 1], [2, 1], [2.1], [NaN]])
+    assert.throws(() => new AtariServiceCounter(8, skipped));
+});
+
+test("a recorded service phase affects only the reservation on a paced Atari run", async t => {
+  for (const [atari, skips, span] of [
+    [true, [], 3],
+    [true, [1, 2], 2],
+    [false, [], 2],
+  ]) await t.test([atari, skips].join("/"), async t => {
+    const a = device("A");
+    const { engine, pump } = setup(t, [[track([on(0, 60), on(8, 61), on(8, 62)])]], 384);
+    engine.setMidiOutput(a);
+    engine.setAtariTiming(atari);
+    engine.setDinTiming(true, true, new AtariServiceCounter(0x3e0, skips));
+    await engine.start();
+    pump(0.02);
+    assert.deepEqual(a.notes().map(p=>p.bytes.length), [3,3,3]);
+    near(a.notes()[2].time - a.notes()[1].time, span * 0.32);
+  });
+});
+
+test("Studio check counts completed reservations, ignores gates and separates parallel DIN links", async t => {
+  const a = device("A"), b = device("B");
+  const { engine } = setup(t, [[track([])]], 1920);
+  const wire = new MidiWire(0, {
+    hold: 40,
+    offset: 0,
+    runningStatus: true,
+    observe: (n, reserved, wait) => engine.timingCheck.din(n, reserved, wait),
+  }, () => {});
+  wire.output(a, 1).send([144, 61, 100], 0);
+  wire.output(a, 2).send([144, 62, 100], 0);
+  wire.output(b, 1).send([144, 64, 100], 0);
+  wire.output(a).afterSend(0, () => {});
+  wire.output(a, 1).send([144, 65, 100], 0);
+  wire.mute(slot => slot !== 2);
+  wire.flush(0);
+  const v = engine.getPlaybackTiming();
+  assert.deepEqual([v.dinMessages, v.dinBytes, v.dinSaved], [3, 8, 1]);
+  near(v.dinWaitMs, 0.96);
+  assert.equal(b.notes()[0].time, a.notes()[0].time);
+  engine.resetPlaybackTiming();
+  assert.equal(engine.getPlaybackTiming().dinMessages, 0);
+  assert.equal(engine.getPlaybackTiming().dinWaitMs, 0);
+  const rejected = { ...device("failed"), send: () => false };
+  wire.output(rejected).send([128, 60, 0], 0);
+  assert(wire.flush(0));
+  assert.equal(engine.getPlaybackTiming().dinBytes, 0);
+});
+
 test("ST service counts follow tempo changes across pickups and open repeats", () => {
   const tail = {
     start: 200,

@@ -9,7 +9,7 @@ const { playback, openSonDocument, sequence } = require("./midi-corpus.cjs");
 const { wire } = require("./midi-reference.cjs");
 const assert = require("node:assert/strict");
 const plans = {};
-const intervals = {
+const quiet = {
   idle: [260, 261, 266, 270, 278, 297, 341, 444, 508],
   near: [245, 248, 250, 251, 252, 253, 254, 255, 256, 257, 258],
   range: [
@@ -17,6 +17,18 @@ const intervals = {
     127, 129,
   ],
 };
+// Exercise short intervals and clustered attacks independently from
+// the original quiet-cable set. Each attack and release shares channel 3.
+const intervals = process.env.ORACLE_COUNTER_BURSTS
+  ? {
+      rolling: Array.from({ length: 48 }, (_, i) => 12 + ((37 * i) % 97)),
+      clusters: Array.from(
+        { length: 48 },
+        (_, i) => [2, 2, 4, 2, 8, 232][i % 6],
+      ),
+      pairs: Array.from({ length: 44 }, (_, i) => [5, 120, 121, 6][i % 4]),
+    }
+  : quiet;
 for (const tempo of [120, 144, 144.01, 250, 60, 97.32, 180, 211]) {
   for (const scale of [1, 2]) {
     for (const family of Object.keys(intervals)) {
@@ -90,7 +102,13 @@ async function main() {
           "--seconds",
           String(Math.ceil((3072 * plan.scale * 60) / (192 * plan.tempo)) + 4),
         ],
-        { timeout: 70000, env: { ...process.env, ORACLE_STATUS: "detail" } },
+        {
+          timeout: 70000,
+          env: {
+            ...process.env,
+            ORACLE_STATUS: process.env.ORACLE_STATUS || "detail",
+          },
+        },
       );
       console.log(k);
       continue;
@@ -166,3 +184,4 @@ async function main() {
   if (op === "compare") console.log(totals);
 }
 if (require.main === module) void main();
+module.exports = { plans, build, factor, intervals };

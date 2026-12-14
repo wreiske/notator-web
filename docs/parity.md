@@ -12,6 +12,10 @@ This report compares the player and its Rust library with Notator SL 3.21 runnin
 
 ## Playback
 
+Use **MIDI → Studio check → Playback** with DIN timing enabled to see the paced message count, estimated cable bytes, status byte savings and longest wait behind earlier messages on one output. These counters leave out direct sends, failed requests, cancelled packets and the opening hold. They measure the scheduler’s reservations. A physical MIDI interface can use different framing.
+
+The [recorded timer check](../tools/oracle/321.md#running-status-with-a-recorded-timer) reconstructs the 3.21 service counter from its initial value and interrupted scans. In 90 uninterrupted captures, all 5,370 scheduled channel lengths matched, including 4,395 omitted status bytes. The normal player has to estimate the counter from the song. The same runs had 415 one-byte differences with this estimate. Six other captures took a different playback path at note release.
+
 Play a passage and open **MIDI → Studio check**. The Playback panel reports scheduler gaps, late starts, skipped attacks and recoveries since load or reset. A gap past the previous target queue can land in a rest. A long-stall position recovery can jump past many starts without visiting each one. Neither counter alone measures what you heard.
 
 With transport stopped, **Audio return** can measure four quiet chirps through the default output and microphone or loopback input. Input access starts only on request. A [simulated return](../tools/oracle/321.md#studio-check) checks the detector. The live number includes both directions and depends on the devices you use.

@@ -119,6 +119,11 @@ export const checklist: Area[] = [
         "held-keys-and-literal-status-bytes",
       ),
       compared(
+        "Running status with a recorded timer",
+        "In 90 uninterrupted runs, all 5,370 channel lengths matched given the initial counter and busy interrupts. The Atari omitted 4,395 status bytes. Ordinary song files lack these clock inputs.",
+        "running-status-with-a-recorded-timer",
+      ),
+      compared(
         "Opening setup jumps",
         "Compare Atari jump matched all 96 captured landings after large setup dumps. Each pass skipped 1,853 note starts and 1,829 releases. Normal Start keeps them.",
         "replaying-an-opening-jump",

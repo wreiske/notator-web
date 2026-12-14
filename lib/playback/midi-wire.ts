@@ -93,7 +93,41 @@ type Launch = {
   dumpByteMs?: number;
   scan?: ReturnType<typeof scanCosts>;
   runningStatus?: boolean;
+  counter?: AtariServiceCounter;
+  observe?: (bytes: number, reserved: number, queueMs: number) => void;
 };
+
+const STATUS_PERIOD = 254;
+
+/** Timing input for a captured run of 3.21. The timer keeps ticking while
+ * stopped. A song has neither the counter at Start nor the interruptions
+ * that prevented the scan from reaching its final service. No MIDI bytes
+ * or channel decisions are inputs to this calculation. */
+export class AtariServiceCounter {
+  private readonly phase: number;
+  private readonly skipped: number[];
+
+  constructor(startWord: number, skipped: readonly number[] = []) {
+    if (!Number.isInteger(startWord) || startWord < 8 || startWord >= 0x400 || startWord % 4)
+      throw new RangeError("Invalid ST service counter at Start.");
+    this.phase = (startWord - 8) / 4;
+    this.skipped = [...skipped];
+    for (const [i, tick] of this.skipped.entries()) {
+      if (!Number.isSafeInteger(tick) || tick <= (this.skipped[i - 1] ?? 0))
+        throw new RangeError("Interrupt service numbers must be positive and increasing.");
+    }
+  }
+
+  wrapsAt(service: number) {
+    let lo = 0, hi = this.skipped.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (this.skipped[mid] <= service) lo = mid + 1;
+      else hi = mid;
+    }
+    return Math.floor((this.phase + service - lo) / STATUS_PERIOD);
+  }
+}
 
 /** N:14784..14798 omits an unchanged channel status. 3.21 forgets
  * it at a clock write (N:17d1e) and after a click pair (N:1736c).
@@ -102,6 +136,8 @@ type Launch = {
 export class AtariRunningStatus {
   private last = 0;
   private service?: number;
+
+  constructor(private readonly counter?: AtariServiceCounter) {}
 
   reset() {
     this.last = 0;
@@ -122,7 +158,9 @@ export class AtariRunningStatus {
     if (
       this.service !== undefined &&
       service !== undefined &&
-      (service < this.service || service - this.service >= 254 / 2)
+      (service < this.service || (this.counter
+        ? this.counter.wrapsAt(service) !== this.counter.wrapsAt(this.service)
+        : service - this.service >= STATUS_PERIOD / 2))
     )
       this.reset();
     this.service = service;
@@ -188,7 +226,7 @@ export class MidiWire {
     if (!cable) {
       cable = {
         ready: this.start + this.timing.hold,
-        running: this.timing.runningStatus ? new AtariRunningStatus() : undefined,
+        running: this.timing.runningStatus ? new AtariRunningStatus(this.timing.counter) : undefined,
         bytes: 0,
         packets: [],
         unsorted: false,
@@ -312,13 +350,13 @@ export class MidiWire {
         }
         // N:15e6a sends the click, N:15e9c emits F8, then the track
         // walk begins. Only track data waits for the opening scan.
-        const at = Math.max(
+        const due = Math.max(
           now,
-          cable.ready,
           target,
           scan,
           p.slot !== undefined || p.dump ? firstData : 0,
         );
+        const at = Math.max(due, cable.ready);
         if (at > now + 150 || this.closed || this.fault) break;
         try {
           if (p.send(at) === false) {
@@ -338,6 +376,12 @@ export class MidiWire {
           : MIDI_BYTE_MS;
         const size =
           cable.running?.size(p.status, p.size, p.framing, p.service) ?? p.size;
+        if (p.size && this.timing.observe) {
+          // Exclude the initial transport hold and time already spent
+          // waiting for the CPU scan or the browser scheduler.
+          const queue = at - Math.max(due, this.start + this.timing.hold);
+          this.timing.observe(p.size, size, Math.max(0, queue));
+        }
         cable.ready = at + size * byteMs;
         if (
           costs &&

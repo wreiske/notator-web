@@ -37,7 +37,7 @@ import { MIDI_BYTE_MS, type DumpCommand } from "@/lib/midi/bulk-transfer";
 import { drumDefaults, GM_KIT, sharedPatchWarning } from "@/lib/midi/channel-map";
 import { MIDI_SOURCES, sourceIndex } from "@/lib/midi/source";
 import { TempoClock, stDoubleStep } from "./tempo-clock";
-import { MidiWire, ST_DUMP_BYTE_MS, stStartTiming, type OutputFraming, type PendingAttack } from "./midi-wire";
+import { MidiWire, ST_DUMP_BYTE_MS, stStartTiming, type AtariServiceCounter, type OutputFraming, type PendingAttack } from "./midi-wire";
 import { scrubNotes } from "./scrub";
 import {
   MidiPulseClock, PULSE_TICKS, type ClockState, type ExternalRun, type PulseWindow, type TimecodeRun,
@@ -378,6 +378,7 @@ export class PlaybackEngine {
   private pendingAttacks: PendingAttack[] = [];
   private dinEnabled = false;
   private runningStatus = false;
+  private dinCounter?: AtariServiceCounter;
   private wire?: MidiWire;
   private drainEnd?: number;
   private launchId = 0;
@@ -449,7 +450,7 @@ export class PlaybackEngine {
   private timingCheck = new PlaybackTiming();
 
   getPlaybackTiming() {
-    return { ...this.timingCheck.read(), buffer: this.buffer };
+    return { ...this.timingCheck.read(), buffer: this.buffer, dinEnabled: this.dinEnabled };
   }
 
   resetPlaybackTiming() {
@@ -924,9 +925,10 @@ export class PlaybackEngine {
 
   /** Internal playback can pace complete Web MIDI packets on a shared
    * DIN link. Live Thru, external masters and recording bypass this. */
-  setDinTiming(enabled: boolean, runningStatus = false): void {
+  setDinTiming(enabled: boolean, runningStatus = false, counter?: AtariServiceCounter): void {
     this.dinEnabled = enabled;
     this.runningStatus = enabled && runningStatus;
+    this.dinCounter = this.runningStatus ? counter : undefined;
   }
 
   private canPaceOutput() {
@@ -952,6 +954,8 @@ export class PlaybackEngine {
     // tick zero a second time delays the first post-dump events.
     this.wire = new MidiWire(performance.now(), {
       ...timing, ...(relocate && { scan: undefined }), runningStatus: this.runningStatus,
+      counter: start && this.atariTiming && !relocate ? this.dinCounter : undefined,
+      observe: (bytes, reserved, ms) => this.timingCheck.din(bytes, reserved, ms),
     },
       (attack) => this.pendingAttacks.push(attack));
   }
@@ -1194,6 +1198,7 @@ export class PlaybackEngine {
   loadSong(song: SongData, source: PlaySource): void {
     if (this.song) this.unloadSong();
     this.resetPlaybackTiming();
+    this.dinCounter = undefined;
     this.song = song;
     this.source = source;
     this.baseSongTempo = song.tempo || 120;

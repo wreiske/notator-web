@@ -11,6 +11,10 @@ function initial() {
     late: 0,
     skipped: 0,
     worstLateMs: 0,
+    dinMessages: 0,
+    dinBytes: 0,
+    dinSaved: 0,
+    dinWaitMs: 0,
   };
 }
 
@@ -42,6 +46,14 @@ export class PlaybackTiming {
   recover() {
     this.counts.recoveries++;
     this.breakRun();
+  }
+
+  din(bytes: number, reserved: number, waitMs: number) {
+    const v = this.counts;
+    v.dinMessages++;
+    v.dinBytes += reserved;
+    v.dinSaved += bytes - reserved;
+    v.dinWaitMs = Math.max(v.dinWaitMs, waitMs);
   }
 
   // Compare to the engine clock at the beginning of this scheduler pass.

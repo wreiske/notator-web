@@ -20,6 +20,13 @@ LINES_PER_FRAME = 501
 LINES_PER_SECOND = 8_021_247 / 224
 READY_FRAME = 1300
 START_FRAME = 2600
+if os.getenv('ORACLE_STATUS') == 'counter':
+    # Delaying the simulated keypress varies the clock phase without
+    # modifying the sequencer, the input file or the emulated registers.
+    delay = int(os.getenv('ORACLE_COUNTER_DELAY', '0'))
+    if not 0 <= delay <= 200:
+        raise ValueError('Expected a keypress delay from 0 to 200 frames')
+    START_FRAME += delay
 WRITE = re.compile(rb'midi write fffc06 tdr=0x([0-9a-f]+) VBL=(\d+) HBL=(\d+)')
 
 
@@ -122,6 +129,42 @@ def status_trace(init, root):
     for address, kind in STATUS.items():
         extra = f' :file {marker}' if kind in ('channel', 'template') else ''
         init.write(f'b pc = ${address+0x5f94:x} && VBL > {START_FRAME} :trace{extra} :noinit\n')
+    if os.getenv('ORACLE_STATUS') == 'counter':
+        # Read the seed once, just after Start restores the tick at N:175c6.
+        # All subsequent inputs come from interrupt entry, before scanning
+        # for events. They contain no dispatch or outgoing MIDI data.
+        seed = root / 'seed.ini'
+        seed.write_text('m w $20abe-$20ac0\nm $2013e-$20142\n')
+        init.write(f'b pc = $1d562 && VBL > {START_FRAME} :trace :once :file {seed} :noinit\n')
+        busy = root / 'busy.ini'
+        busy.write_text('m $2013e-$20142\nm w $200c2-$200c4\nm $20010-$20012\n')
+        for test in ['($200c2).w > 0', '($200c2).w = 0 && ($20010).b & 2 = 2']:
+            init.write(f'b pc = $1baea && VBL > {START_FRAME} && {test} :trace :file {busy} :noinit\n')
+
+
+def counter_inputs(log, target):
+    seed = tick = start = None
+    skips = []
+    with log.open('rb') as source:
+        for line in source:
+            if line.startswith(b'00020ABE:'):
+                if seed is not None:
+                    raise ValueError('Duplicate ST counter seed')
+                seed = int(line.split()[1], 16)
+            elif seed is not None and line.startswith(b'0002013E:'):
+                tick = int(b''.join(line.split()[1:5]), 16) - 7680
+                if start is None:
+                    start = tick
+            elif seed is not None and line.startswith(b'000200C2:'):
+                depth = int(line.split()[1], 16)
+            elif seed is not None and line.startswith(b'00020010:'):
+                busy = bool(int(line.split()[1], 16) & 2)
+                if not (busy or depth):
+                    raise ValueError('Unexpected interrupt entry')
+                skips.append([tick, depth, busy])
+    if start is None:
+        raise ValueError('No counter input at Start')
+    target.write_text(json.dumps(dict(seed=seed, start=start, skips=skips)) + '\n')
 
 
 def status_events(log, target):
@@ -224,7 +267,7 @@ def touch_writes(log, target):
     actions = []
     addr = tick = None
     for line in log.read_text(errors='replace').splitlines():
-        if m := re.search(r'pc = \$(\w+) && VBL > 2600 :trace', line):
+        if m := re.search(rf'pc = \$(\w+) && VBL > {START_FRAME} :trace', line):
             addr = int(m[1], 16) - 0x5f94
         elif line.startswith('00020146:'):
             tick = int(''.join(line.split()[1:5]), 16) - 7680
@@ -324,7 +367,7 @@ def fader_moves(log, target):
     pending = False
     tick = None
     for line in log.read_text(errors='replace').splitlines():
-        if m := re.search(r'pc = \$(\w+) && VBL > 2600 :trace', line):
+        if m := re.search(rf'pc = \$(\w+) && VBL > {START_FRAME} :trace', line):
             pending = int(m[1], 16) == RMG_WRITE
         elif pending and line.startswith('0002013E:'):
             tick = int(''.join(line.split()[1:5]), 16) - 7680
@@ -396,7 +439,7 @@ def record_ticks(log, target):
     panel = []
     display_pending = sort_pending = False
     for line in log.read_text(errors='replace').splitlines():
-        if m := re.search(r'pc = \$(\w+) && VBL > 2600 :trace', line):
+        if m := re.search(rf'pc = \$(\w+) && VBL > {START_FRAME} :trace', line):
             pc = int(m[1], 16) - 0x5f94
         elif pc in PANEL and line.startswith('0002013E:'):
             panel.append([len(actions), PANEL[pc], int(''.join(line.split()[1:5]), 16) - 7680])
@@ -572,6 +615,8 @@ def instrument(hatari, work, options):
             stem_events(log, work / 'stems.json')
         if status:
             status_events(log, work / 'status.txt')
+            if os.getenv('ORACLE_STATUS') == 'counter':
+                counter_inputs(log, work / 'counter.json')
         if setup:
             setup_positions(log, work / 'setup.json', setup)
         if touch:
