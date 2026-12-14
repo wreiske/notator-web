@@ -369,6 +369,13 @@ export function GroovePreview({
           />
         </div>
       ))}
+      {preview.lastTick && (
+        <p role="alert" className="rounded border border-notator-amber/40 bg-notator-amber/10 p-2 text-xs text-notator-amber">
+          This track touches the last usable file tick. Moving a release one tick
+          further can write an end marker in Notator 3.21. The web editor reserves
+          that value. Check the final notes and releases before applying.
+        </p>
+      )}
       {jump && (
         <p
           role="alert"

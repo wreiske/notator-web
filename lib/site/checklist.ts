@@ -531,6 +531,11 @@ export const checklist: Area[] = [
         "Timing command check agreed with 12,977 Atari saves across three tests. It found the recorded operation in all 948 changed grid and Dynamic examples. In 98 cases another command also worked.",
         "replaying-timing-commands-in-both-directions",
       ),
+      compared(
+        "Possible ticks before Quantize",
+        "For a single independent grid pass, all 69,060 known input ticks were among the suggestions. Of 30,960 attacks with every input tested, 30,420 had multiple answers. The player also protects releases at the file boundary.",
+        "independent-attack-ticks",
+      ),
       partial(
         "Earlier performances",
         "Of 61 different takes, Off brought five back to an exact attack match with Undo and four closer. In a separate check, only 5 of 75 tracks replayed exactly in one grid mode. A replay alone can’t identify the original performance.",

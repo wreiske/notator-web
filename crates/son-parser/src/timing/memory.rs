@@ -71,6 +71,9 @@ pub struct TimingMemory {
     pub choices: Vec<OffsetTrial>,
     #[cfg_attr(feature = "wasm", serde(skip_serializing_if = "Option::is_none"))]
     pub grid_replay: Option<GridReplay>,
+    /// Only populated for independent Off readings of a saved grid.
+    #[cfg_attr(feature = "wasm", serde(skip_serializing_if = "Option::is_none"))]
+    pub attack_ticks: Option<Vec<super::AttackTicks>>,
     pub undo_attacks: Option<usize>,
     pub matching_now: Option<usize>,
 }
@@ -146,6 +149,7 @@ pub(super) fn report(
         back: None,
         choices: Vec::new(),
         grid_replay: None,
+        attack_ticks: None,
         undo_attacks: None,
         matching_now: None,
     };
@@ -181,6 +185,9 @@ pub(super) fn report(
         };
         let index = t.header[H_QUANTIZE];
         if index < QUANTIZE_OFF && t.header[H_GROOVE] == 0 {
+            if mode as u8 >= 3 {
+                report.attack_ticks = super::positions::inputs(img, t, index);
+            }
             report.grid_replay = Some(GridReplay {
                 index,
                 matches: Vec::new(),

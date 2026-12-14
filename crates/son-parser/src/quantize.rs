@@ -292,7 +292,11 @@ fn apply_quantize(t: &mut TrackBlock, index: u8, mut grid: i64, mode: QuantizeMo
     let (half, quarter) = (grid / 2, grid / 4);
     let pairs = paired_releases(t);
     let mut carry = 0i64;
+    let mut end = t.events.len();
     for (i, off) in pairs.into_iter().enumerate() {
+        if i >= end {
+            break;
+        }
         let ev = &t.events[i];
         let visit = match mode {
             QuantizeMode::All => true,
@@ -306,6 +310,17 @@ fn apply_quantize(t: &mut TrackBlock, index: u8, mut grid: i64, mode: QuantizeMo
             continue;
         }
         let pos = dequantize(&mut t.events, i, off, linked);
+        // C:31182 lifts an independent release to at least attack + 1.
+        // At the final file tick this writes the track terminator. C:30cfc
+        // then stops at that release. Keep it on the last safe tick, out
+        // of the later grid rounding and same-key offset exchanges.
+        let off = match off {
+            Some(j) if !linked && pos == 0xF_FFFE && t.events[j].position() == 0xF_FFFE => {
+                end = end.min(j);
+                None
+            }
+            _ => off,
+        };
         let mut new = (pos + half + carry) / grid * grid;
         if mode == QuantizeMode::Capture {
             let d = new - pos;

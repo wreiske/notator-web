@@ -6,6 +6,8 @@ use crate::quantize::{self, QuantizeMode, UserGrooveEntry};
 use std::hash::{Hash, Hasher};
 
 mod memory;
+mod positions;
+pub use positions::AttackTicks;
 pub use memory::{EventCounts, GridReplay, OffsetTrial, TimingMemory};
 
 #[derive(Debug, Clone)]
@@ -47,6 +49,8 @@ pub enum TimingEdit {
     serde(rename_all = "camelCase")
 )]
 pub struct TimingPreview {
+    /// Either side uses the last safe file tick, adjacent to the track terminator.
+    pub last_tick: bool,
     /// A second, read-only pass over this track's displacement fields.
     #[cfg_attr(feature = "wasm", serde(skip_serializing_if = "Option::is_none"))]
     pub memory: Option<TimingMemory>,
@@ -341,6 +345,7 @@ fn track_preview(
     }
     changes.sort_unstable_by_key(|c| c.0);
     TimingPreview {
+        last_tick: t.events.iter().chain(&changed.events).any(|e| e.position() == 0xF_FFFE),
         memory,
         velocity_inputs: None,
         changes,

@@ -1745,11 +1745,14 @@ export interface TimingMemory {
   choices: OffsetTrial[];
   /** Modes that recreate the complete track from their own Off preview. */
   gridReplay?: { index: number; matches: number[] };
+  /** Signed file ticks for each attack in before, under one independent grid pass. */
+  attackTicks?: { off: number; candidates: number[] }[];
   undoAttacks?: number;
   matchingNow?: number;
 }
 export interface TimingPreview {
   memory?: TimingMemory;
+  lastTick?: boolean;
   /** Per attack in before. [0,0] means no input under the selected Dynamic command. */
   velocityInputs?: [number, number][];
   fixed?: number;

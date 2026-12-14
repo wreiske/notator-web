@@ -45,6 +45,16 @@ export const timingGuides: Guide[] = [
         note: "A match with Undo compares tick, pitch, channel and velocity. Either take can be newer. Even the mode originally used can fail the grid replay when rounding lost a few ticks.",
       },
       {
+        title: "Find possible earlier attack ticks",
+        body: "At 192 PPQN, a 1/48 grid can move a note from tick 7 to tick 0. Independent modes remember the move in steps of eight ticks. Off returns the note at tick 8, but quantizing tick 8 would send it to tick 16. Check the grid and the stored offset together to see which earlier ticks fit.",
+        steps: [
+          "On a track saved with a numbered Quantize grid, choose **Grid → Off** and **Note On**, **Note On & Off** or **All events**. Open **Possible attack ticks before Quantize**.",
+          "Compare **Saved**, **Off** and **Possible**. The list assumes a single grid pass with no earlier timing offsets. **None** means that assumption doesn’t explain this attack. A previous edit or a different mode might.",
+          "Filter by **Off outside range** to find notes that need closer attention. Search by note, channel or tick. **All ticks CSV** includes every attack, even when the list is filtered.",
+        ],
+        note: "These are individual attack times. Releases and chord order can rule out combinations. The results don't reconstruct a performance or change the song. For a complete earlier take, compare a backup.",
+      },
+      {
         title: "Take the timing from a backup",
         body: "If Off doesn’t bring the performance back, look for a second take. A backup can give you the exact positions of both notes and releases even after an edit cleared their offsets.",
         steps: [

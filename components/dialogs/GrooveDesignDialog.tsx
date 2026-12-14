@@ -7,6 +7,7 @@ import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import { GroovePreview } from "./GroovePreview";
 import { TimingMemoryPanel } from "./TimingMemoryPanel";
 import { DynamicInputs } from "./DynamicInputs";
+import { AttackTicks } from "./AttackTicks";
 import { triggerDownload } from "@/lib/notator/download";
 import {
   adaptiveIssues,
@@ -997,6 +998,16 @@ export function GrooveDesignDialog({
             onReview={reviewOffsets}
             onDownload={destination === "track" ? downloadOff : undefined}
             busy={downloading}
+          />
+        )}
+        {preview?.memory?.gridReplay && !!preview.memory.attackTicks?.length && !warning && (
+          <AttackTicks
+            before={preview.before}
+            ticks={preview.memory.attackTicks}
+            ppq={ppq}
+            grid={preview.memory.gridReplay.index}
+            mode={mode}
+            filename={`${filename.replace(/\.(son|bon)$/i, "")}-attack-ticks-P${patternIndex}-T${selectedTrack + 1}`}
           />
         )}
         {preview && (

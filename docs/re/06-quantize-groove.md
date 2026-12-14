@@ -668,7 +668,10 @@ including both ends. These observations refine the algorithms above.
   the event wraps to the low 20 bits. An early positive displacement can move an event
   through tick zero. The web inspector preserves the source index during swaps and flags
   this wrap. Rust reserves 0xFFFFF for the track terminator, limiting a collision to 0xFFFFE
-  to prevent truncation.
+  to prevent truncation. The [boundary sweep](../../tools/oracle/321.md#independent-attack-ticks)
+  includes a zero-length note at raw 0xFFFFE. C:31182 lifts its release to
+  0xFFFFF. The independent quantizer stops there. Re-quantizing the protected
+  FE release instead can exchange the offsets on earlier releases of the same key.
 * In 1/1536, Free scales its endpoints and walks in single file ticks. It can land on odd
   ticks. The grid walk is forward only, including when a subsequent note shifts backward.
 
