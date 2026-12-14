@@ -433,7 +433,9 @@ async function actual(p) {
     const s = d.eventSnapshot(1, 0);
     const cmd = gesture(p, s);
     if (cmd.kind !== "matrix" || cmd.notes.length || cmd.erase.length)
-      d.applyEventEdit(1, 0, s, cmd);
+      d.applyEventEdit(1, 0, s, p.right
+        ? require("../../lib/notator/matrix-mouse.ts").stampCommand(cmd, p.pick ?? 0)
+        : cmd);
     return body(Buffer.from(d.toBytes()));
   } finally {
     d.close();

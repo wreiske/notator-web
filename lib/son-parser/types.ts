@@ -515,6 +515,7 @@ export type EventEdit =
   | { kind: "quantize"; index: number; division: number; restore: boolean }
   | { kind: "quickInsert"; index?: number; note: boolean }
   | { kind: "matrix"; notes: MatrixNote[]; erase: number[] }
+  | { kind: "atariStamp"; cursor: number; notes: MatrixNote[]; erase: number[] }
   | { kind: "fast"; index: number; field: FastField; action: FastAction }
   | { kind: "midiInput"; index: number; column: MidiColumn; bytes: number[] }
   | { kind: "insert"; fileTick: number; record: InsertRecord }

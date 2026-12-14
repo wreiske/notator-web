@@ -243,6 +243,38 @@ def touch_writes(log, target):
 RMG_WRITE = 0x178c6 + 0x130ba
 
 
+def matrix_trace(init, root):
+    # Input to the global dispatch and to the Matrix. Ctrl-held polls
+    # can bypass the global dispatch. Never read the note under the
+    # pointer, the template, editor state, or the eventual edit.
+    marker = root / 'matrix.ini'
+    marker.write_text('e VBL\ne HBL\nm $5f35a-$5f364\n')
+    for pc in (0x36bb4, 0x3d5e8):
+        runtime = pc + 0x130ba
+        init.write(f'b pc = ${runtime:x} && VBL > 1850 :trace :file {marker} :noinit\n')
+
+
+def matrix_events(log, target):
+    events = []
+    pending = None
+    for line in log.read_text(errors='replace').splitlines():
+        if m := re.search(r'pc = \$(49c6e|506a2) && VBL > 1850 :trace :noinit', line):
+            pending = 'poll' if m[1] == '49c6e' else 'matrix'
+            time = []
+        elif pending and (m := re.search(r'#(\d+) \(dec\)', line)):
+            time.append(int(m[1]))
+        elif pending and line.startswith('0005F35A:'):
+            vbl, hbl = time
+            b = bytes.fromhex(''.join(line.split()[1:11]))
+            button, modifiers, _, x, y = [int.from_bytes(b[i:i+2], 'big') for i in range(0, 10, 2)]
+            if button:
+                # gesture321 starts at (320,200). The observed GEM
+                # position for that point is zero-based (319,199).
+                events.append([vbl, hbl, pending, button, modifiers, x + 1, y + 1])
+            pending = None
+    target.write_text(json.dumps(events) + '\n')
+
+
 def fader_trace(init, root):
     marker = root / 'fader.ini'
     marker.write_text('m $2013e-$20142\nr\n')
@@ -414,6 +446,9 @@ def instrument(hatari, work, options):
             signals.sort()
         boot = Path(options[options.index('--parse')+1])
         with boot.open('a') as init:
+            matrix = bool(os.getenv('ORACLE_MATRIX_INPUT'))
+            if matrix:
+                matrix_trace(init, root)
             status = bool(os.getenv('ORACLE_STATUS'))
             if status:
                 status_trace(init, root)
@@ -459,7 +494,7 @@ def instrument(hatari, work, options):
             server.settimeout(10)
             log = root / 'debug'
             with log.open('wb') as debug:
-                process = subprocess.Popen(cmd, stderr=debug if taps or touch or record or faders or setup or status else None)
+                process = subprocess.Popen(cmd, stderr=debug if taps or touch or record or faders or setup or status or matrix else None)
             try:
                 conn, _ = server.accept()
                 with conn:
@@ -489,6 +524,8 @@ def instrument(hatari, work, options):
             image = drive / 'PROBE.IMG'
             if image.is_file() and not image.is_symlink():
                 (work / 'PROBE.IMG').write_bytes(image.read_bytes())
+        if matrix:
+            matrix_events(log, work / 'pointer.json')
         if status:
             status_events(log, work / 'status.txt')
         if setup:

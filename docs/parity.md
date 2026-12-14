@@ -46,6 +46,7 @@ A **Recovered** badge marks a track with a readable start and a damaged ending. 
 | [Matrix and graphic rows](../tools/oracle/321.md#matrix-and-the-graphic-event-list) | 331 gestures including 36 stationary right-button holds, off-grid boundaries, chord lengths, zoom, sampling and both tick resolutions |
 | [Matrix navigation](../tools/oracle/321.md#matrix-mouse-and-keyboard) | 122 keyboard sequences, 42 placements near snap boundaries and 112 cases where lifting a note can move the page. All saved event bytes matched. |
 | [Atari mouse](../tools/oracle/321.md#matrix-mouse-and-keyboard) | 665 gestures including the 42 placements and 112 lifts. 651 matched on the first run, 662 within three starts and all 665 at some tested start. Shifting the initial press gave different Atari results on 40 trails. |
+| [Matrix drags and stamps](../tools/oracle/321.md#matrix-drags-and-stamps) | 240 drags and clicks near the edges of gates, 96 sequences of separate edits, and 80 insertions sharing a tick with a note or controller. All 416 saved event streams matched. |
 | [Cue and Catch](../tools/oracle/321.md#cue-and-catch) | Eight Atari interactions and a separate comparison against 417,566 scheduled attacks on editable tracks |
 | [Insert Mode, Pickup Clock and comments](../tools/oracle/321.md#insert-mode-pickup-clock-and-comments) | 296 saves including the stored loop interval and complete event stream |
 | [Single events](../tools/oracle/321.md#single-events-in-the-list-and-matrix) | 196 Q, Shift+Q, Insert, Shift+Insert and deletion saves, including chords and both resolutions |
@@ -112,7 +113,9 @@ Within a gesture, Rust checks source identity and revision before committing to 
 
 The **Mouse** selector in Matrix starts in **Direct** mode. **Right-button repeat** alternates between placing and lifting while the mouse stays still. Move to another cell to continue drawing. **Atari mouse** keeps sampling as you drag. It can lift several notes, pick up a new length, velocity and channel, and move the view to the next event. Ctrl or Command with the right button gives two actions at the initial position. On a blank, a quick tap can leave the track unchanged. Release to keep the preview in one edit or press **Esc** to discard it and return to the initial view. The timer estimates the original redraw cost. Slow browser frames can change the result.
 
-In **Atari mouse**, use the keypad parentheses or **Page Up / Page Down** for a bar and hold Shift for 16 rows. **Shift+A** moves up an octave. The ISO key next to left Shift zooms out and its shifted form zooms in. **Z**, **Shift+Z** and **C** also work. Choose **Velocity** to change note strength. Alt-drag is a shortcut in the other two modes. Keyboard bindings saved in the song can take priority when enabled.
+In **Atari mouse**, the whole key column counts, including two rows before and after the gate. Drag the body four pixels across for pitch or vertically for time. Press and hold the other button during that left drag to change both. Drag the tip to set the length. A left click samples the note without removing it. After a lift, resize or move, right-click on blank cells to reuse the channel, velocity and length. Each separate click has its own Undo. Changing the source or filter channel, leaving Atari mouse or receiving an unrelated revision clears the sample.
+
+Use the keypad parentheses or **Page Up / Page Down** for a bar and hold Shift for 16 rows. **Shift+A** moves up an octave. The ISO key next to left Shift zooms out and its shifted form zooms in. **Z**, **Shift+Z** and **C** also work. Choose **Velocity** to change note strength. Alt-drag is a shortcut in the other two modes. Keyboard bindings saved in the song can take priority when enabled.
 
 ## Groove
 

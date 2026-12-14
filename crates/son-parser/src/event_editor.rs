@@ -211,6 +211,13 @@ pub enum EventEdit {
         notes: Vec<MatrixNote>,
         erase: Vec<usize>,
     },
+    /// Open the gap at the current event, like a 3.21 Matrix right click.
+    /// Keep ordinary drawing, dragging and copying independent of the cursor.
+    AtariStamp {
+        cursor: usize,
+        notes: Vec<MatrixNote>,
+        erase: Vec<usize>,
+    },
     Fast {
         index: usize,
         field: Field,
@@ -263,9 +270,24 @@ pub struct MatrixNote {
     pub channel: u8,
 }
 
-fn matrix(t: &mut TrackBlock, notes: &[MatrixNote], erase: &[usize]) -> EditResult<Option<usize>> {
+fn matrix(
+    t: &mut TrackBlock,
+    notes: &[MatrixNote],
+    erase: &[usize],
+    cursor: Option<usize>,
+) -> EditResult<Option<usize>> {
     if notes.is_empty() && erase.is_empty() {
         return Err("Select or draw a note.");
+    }
+    if cursor.is_some_and(|i| i > t.events.len()) {
+        return Err(STALE);
+    }
+    if cursor.is_some()
+        && notes
+            .iter()
+            .any(|n| n.index.is_some() || n.copy_from.is_some())
+    {
+        return Err("Only newly stamped notes can use the Matrix insertion cursor.");
     }
     let links = partners(t);
     let mut changes = Vec::with_capacity(notes.len());
@@ -294,7 +316,7 @@ fn matrix(t: &mut TrackBlock, notes: &[MatrixNote], erase: &[usize]) -> EditResu
             via_note_on: off.is_none_or(|e| e.status() == 9),
         });
     }
-    let (_, updated) = roll::batch(t, &changes, roll::Mode::Matrix { erase })?;
+    let (_, updated) = roll::batch(t, &changes, roll::Mode::Matrix { erase, cursor })?;
     if let Some(updated) = updated {
         *t = updated;
     }
@@ -828,7 +850,12 @@ pub fn apply(
             restore,
         } => quantize_one(img, &mut t, index, division, restore)?,
         EventEdit::QuickInsert { index, note } => Some(quick_insert(img, &mut t, index, note)?),
-        EventEdit::Matrix { notes, erase } => matrix(&mut t, &notes, &erase)?,
+        EventEdit::Matrix { notes, erase } => matrix(&mut t, &notes, &erase, None)?,
+        EventEdit::AtariStamp {
+            cursor,
+            notes,
+            erase,
+        } => matrix(&mut t, &notes, &erase, Some(cursor))?,
         EventEdit::Fast {
             index,
             field,

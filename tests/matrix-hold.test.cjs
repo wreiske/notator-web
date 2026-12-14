@@ -22,10 +22,10 @@ const {
 const delay = repeatDelay(1, false, false);
 const afterLift = repeatDelay(1, false, false, true);
 
-async function matrix(t, hi = false) {
+async function matrix(t, hi = false, apply = false) {
   const doc = await openSonDocument(await source({ hi }));
   t.after(() => doc.close());
-  const snapshot = doc.eventSnapshot(1, 0);
+  let snapshot = doc.eventSnapshot(1, 0);
   const edits = [],
     sounds = [];
   const view = (revision) =>
@@ -38,7 +38,14 @@ async function matrix(t, hi = false) {
       snap: hi ? 96 : 48,
       channel: 0,
       select() {},
-      edit: (op) => edits.push(op),
+      edit: (op) => {
+        edits.push(op);
+        if (apply) {
+          doc.applyEventEdit(1, 0, snapshot, op);
+          snapshot = doc.eventSnapshot(1, 0);
+          return snapshot.revision;
+        }
+      },
       audition: (key, velocity) => sounds.push([key, velocity]),
     });
   const update = await mount(t, view(snapshot.revision));
@@ -81,6 +88,7 @@ async function matrix(t, hi = false) {
     doc,
     snapshot,
     change: () => update(view("different revision")),
+    refresh: () => update(view(snapshot.revision)),
     close: () => update(null),
   };
 }
@@ -210,7 +218,7 @@ test("Atari mouse respects Control on blanks and lifted notes, including a stati
       length: 384,
       velocity: 55,
       channel: 0,
-      copyFrom: 0,
+      copyFrom: undefined,
     },
   ]);
 });
@@ -240,7 +248,7 @@ test("Atari mouse polls the latest row, lifts a second note and stamps it in the
       velocity: 60,
       length: 100,
       channel: 0,
-      copyFrom: 2,
+      copyFrom: undefined,
     },
   ]);
   doc.applyEventEdit(1, 0, snapshot, edits[0]);
@@ -295,6 +303,88 @@ test("Atari mouse leaves Alt for the ordinary axis while Direct still edits velo
     edits.map((e) => e.notes.map((n) => [n.key, n.velocity])),
     [[[65, 53]], [[68, 55]]],
   );
+});
+
+test("Atari mouse reaches the two-row margin and changes axes only with the second button", async (t) => {
+  const { pointer, toggle, edits, grid, doc, snapshot } = await matrix(t);
+  await setValue(toggle, "atari");
+  const send = (event, x, y, buttons = 1) =>
+    pointer(event, grid, { clientX: x, clientY: y, button: 0, buttons });
+  await send("pointermove", 240, 46, 0);
+  assert.equal(grid.dataset.grab, "body");
+  await send("pointermove", 240, 45, 0);
+  assert.equal(grid.dataset.grab, undefined);
+  await send("pointermove", 240, 62, 0);
+  assert.equal(grid.dataset.grab, "length");
+  await send("pointerdown", 267, 10);
+  await send("pointermove", 270, 13);
+  await send("pointerup", 270, 13, 0);
+  assert.equal(edits.length, 0);
+  for (const both of [false, true]) {
+    await send("pointerdown", 267, 10);
+    await send("pointermove", 291, 10);
+    await send("pointermove", 291, 10, both ? 3 : 1);
+    await send("pointermove", 291, 44, both ? 3 : 1);
+    await send("pointerup", 291, 44, 0);
+  }
+  assert.deepEqual(
+    edits.map((e) => e.notes.map((n) => [n.key, n.fileTick, n.length])),
+    [[[68, 0, 192]], [[68, 240, 192]]],
+  );
+  doc.applyEventEdit(1, 0, snapshot, edits[1]);
+  doc.applyEventEdit(1, 0, doc.eventSnapshot(1, 0), { kind: "undo" });
+  assert.deepEqual(doc.eventSnapshot(1, 0).events, snapshot.events);
+});
+
+test("Atari mouse reuses the lifted note across clicks but drops old indices and unrelated revisions", async (t) => {
+  const { pointer, toggle, edits, refresh, change } = await matrix(
+    t,
+    false,
+    true,
+  );
+  await setValue(toggle, "atari");
+  for (const [x, y] of [
+    [243, 52],
+    [313, 52],
+    [337, 82],
+    [353, 100],
+  ]) {
+    if (x === 353) await change();
+    await pointer("pointerdown", undefined, { clientX: x, clientY: y });
+    await pointer("pointerup");
+    await refresh();
+  }
+  assert.deepEqual(edits[0].erase, [2]);
+  assert.deepEqual(
+    edits
+      .slice(1)
+      .map((e) => e.notes.map((n) => [n.velocity, n.length, n.copyFrom])),
+    [[[60, 100, undefined]], [[60, 100, undefined]], [[80, 95, undefined]]],
+  );
+});
+
+test("the next Atari stamp has the new gate after a resize", async (t) => {
+  const { pointer, toggle, edits, refresh } = await matrix(t, false, true);
+  await setValue(toggle, "atari");
+  await pointer("pointerdown", undefined, {
+    button: 0,
+    buttons: 1,
+    clientX: 267,
+    clientY: 20,
+  });
+  await pointer("pointermove", undefined, {
+    button: 0,
+    buttons: 1,
+    clientX: 267,
+    clientY: 30,
+  });
+  await pointer("pointerup");
+  await refresh();
+  await pointer("pointerdown");
+  await pointer("pointerup");
+  assert.equal(edits[0].notes[0].length, 272);
+  assert.equal(edits[1].notes[0].length, 272);
+  assert.equal(edits[1].notes[0].velocity, 55);
 });
 
 test("the first repeat depends on the sampled gate and the file resolution", async (t) => {

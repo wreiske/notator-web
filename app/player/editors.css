@@ -349,6 +349,8 @@
    the same undo history. The keyboard itself is deliberately pannable. */
 .event-return { display: none; }
 .matrix-toolbar { flex-wrap: wrap; }
+.matrix-sheet svg[data-grab] [data-note],
+.matrix-sheet svg[data-grab] [data-resize] { cursor: inherit; }
 @media not all and (any-pointer: fine) {
   .matrix-repeat, .matrix-pointer-hint { display: none; }
 }

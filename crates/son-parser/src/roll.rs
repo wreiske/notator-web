@@ -188,7 +188,10 @@ pub fn apply(
 /// events, including pickups. Its internal coordinates start at raw tick 0.
 pub(crate) enum Mode<'a> {
     Roll,
-    Matrix { erase: &'a [usize] },
+    Matrix {
+        erase: &'a [usize],
+        cursor: Option<usize>,
+    },
 }
 
 pub(crate) fn batch(
@@ -304,21 +307,23 @@ pub(crate) fn batch(
             modified.insert(i, None);
         }
     };
-    match mode {
+    let cursor = match mode {
         Mode::Roll => {
             for n in originals.values().filter(|n| !used.contains(&n.on_index)) {
                 remove(n);
             }
+            None
         }
-        Mode::Matrix { erase } => {
+        Mode::Matrix { erase, cursor } => {
             for &index in erase {
                 if !used.insert(index) {
                     return Err("A note cannot be changed and erased in the same stroke.");
                 }
                 remove(originals.get(&index).ok_or(STALE)?);
             }
+            cursor
         }
-    }
+    };
     if summary.changed + summary.inserted + summary.deleted == 0 {
         return Ok((summary, None));
     }
@@ -329,22 +334,28 @@ pub(crate) fn batch(
     let mut updated = t.clone();
     let mut events = Vec::with_capacity(t.events.len());
     let mut pending = additions.into_iter().peekable();
-    let flush = |events: &mut Vec<Event>, (_, group): (u32, Vec<(Event, bool)>)| {
+    let mut gap = None;
+    let flush = |events: &mut Vec<Event>, (_, group): (u32, Vec<(Event, bool)>), gap| {
         for (ev, ends_earlier) in group {
-            crate::song::insert_note_event(events, ev, ends_earlier);
+            crate::song::insert_note_at_cursor(events, ev, ends_earlier, gap);
         }
     };
     for (i, ev) in updated.events.into_iter().enumerate() {
+        while let Some(group) = pending.next_if(|(pos, _)| *pos < ev.position()) {
+            flush(&mut events, group, gap);
+        }
+        // Cursor indices refer to the unmodified snapshot. Translate
+        // once, even when the stroke also lifted the current event.
+        if cursor == Some(i) {
+            gap = Some(events.len());
+        }
         let Some(ev) = modified.remove(&i).unwrap_or(Some(ev)) else {
             continue;
         };
-        while let Some(group) = pending.next_if(|(pos, _)| *pos < ev.position()) {
-            flush(&mut events, group);
-        }
         order.append(&mut events, i, ev);
     }
     for group in pending {
-        flush(&mut events, group);
+        flush(&mut events, group, gap);
     }
     updated.events = events;
     Ok((summary, Some(updated)))

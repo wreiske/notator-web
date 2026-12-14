@@ -188,6 +188,16 @@ export const checklist: Area[] = [
         "matrix-mouse-and-keyboard",
       ),
       compared(
+        "Matrix hit areas and two-button drags",
+        "240 original saves matched. In Atari mouse mode, start a left drag, then hold both buttons to move a note in pitch and time.",
+        "matrix-drags-and-stamps",
+      ),
+      compared(
+        "Matrix stamps and MIDI order",
+        "96 sequences kept the sampled channel, velocity and gate across clicks. Another 80 saves checked the order of new attacks and releases at the same tick as another event.",
+        "matrix-drags-and-stamps",
+      ),
+      compared(
         "Matrix modifier keys",
         "All combinations of Shift, Ctrl and Alt were compared at both resolutions. 155 of 160 matched on the first run. All 32 drags released farther from a repeat matched on the first run.",
         "matrix-mouse-and-keyboard",

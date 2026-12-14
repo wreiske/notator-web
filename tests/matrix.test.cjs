@@ -148,6 +148,21 @@ test("122 Atari key sequences stamp the same pitch, position and release after n
     assert.equal(digest(await keys.actual(p)), expected[key], key);
 });
 
+for (const [name, count, description] of [
+  ["drag", 240, "hit margins, gate tips and one- and two-button drags"],
+  ["stamp", 96, "stamps across clicks, lifts, moves and resizes"],
+  ["order", 80, "attack and release order at the insertion cursor"],
+]) {
+  test(`Atari Matrix • ${count} saves • ${description}`, async () => {
+    const probe = require(`../tools/oracle/matrix-${name}321.cjs`);
+    const hashes = require(`./fixtures/matrix-${name}321.json`);
+    assert.equal(Object.keys(probe.cases).length, count);
+    assert.deepEqual(Object.keys(hashes), Object.keys(probe.cases));
+    for (const [key, p] of Object.entries(probe.cases))
+      assert.equal(digest(await probe.actual(p)), hashes[key], key);
+  });
+}
+
 test("Atari clicks use a quarter-step lead and the same origin as fine scrolling", () => {
   for (const origin of [-128, 0, 128]) {
     const lines = g.matrixLines([], 2, origin, 240, 96, origin);

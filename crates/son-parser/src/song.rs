@@ -13,12 +13,34 @@ use crate::image::*;
 /// event insertion or file import still follows the original event order.
 /// Deliberate same-tick notes keep their own release after the attack.
 pub(crate) fn insert_note_event(events: &mut Vec<Event>, ev: Event, ends_earlier: bool) {
+    insert_note_at_cursor(events, ev, ends_earlier, None)
+}
+
+pub(crate) fn insert_note_at_cursor(
+    events: &mut Vec<Event>,
+    ev: Event,
+    ends_earlier: bool,
+    gap: Option<usize>,
+) {
     let pos = ev.position();
     let mut i = events.len();
     while i > 0 && events[i - 1].position() > pos {
         i -= 1;
     }
     let end = i;
+    // C:1fc0e opens the pair at the cursor. N:1551c can swap equal
+    // positions only if the *second* record is a note (9) or P_FLAG.
+    // Coming from the left, an existing CC or explicit Off stays on
+    // the right of the gap. A new zero-length release must still
+    // follow its own attack.
+    if let Some(gap) = gap.filter(|_| ev.is_note_on() || ends_earlier) {
+        while i > gap && events[i - 1].position() == pos {
+            i -= 1;
+        }
+        while i < end && matches!(events[i].status(), 9 | 4) && ev.lead[0] > events[i].lead[0] {
+            i += 1;
+        }
+    }
     if ev.status() == 9 {
         while i > 0 && events[i - 1].position() == pos && events[i - 1].lead[0] > ev.lead[0] {
             i -= 1;
@@ -27,6 +49,14 @@ pub(crate) fn insert_note_event(events: &mut Vec<Event>, ev: Event, ends_earlier
     if ends_earlier {
         debug_assert!(ev.is_note_off());
         i = i.min(before_attack(&events[..end], &ev));
+    } else if gap.is_some() && ev.is_note_on() {
+        // A fresh attack must not steal a previous key's release at
+        // this tick. Preserve the existing note pair on a re-strike.
+        if let Some(at) = events[i..end].iter().rposition(|other| {
+            other.is_note_off() && other.channel() == ev.channel() && other.data1() == ev.data1()
+        }) {
+            i += at + 1;
+        }
     }
     events.insert(i, ev);
 }

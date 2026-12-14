@@ -44,14 +44,19 @@ import {
   type MatrixStroke,
 } from "@/lib/notator/event-graphics";
 import {
+  matrixGrab,
   matrixNavigation,
+  mouseMotion,
+  nextStamp,
   pressRightButton,
   repeatDelay,
   repeatInterval,
   sampleRightButton,
+  stampCommand,
   velocityDrag,
   type MatrixBrush,
   type MatrixCursor,
+  type MatrixMotion,
   type MatrixStamp,
 } from "@/lib/notator/matrix-mouse";
 import type {
@@ -100,7 +105,7 @@ interface Props {
   drumNames?: string[];
   select: (index: number) => void;
   audition?: (key: number, velocity: number) => void;
-  edit: (edit: EventEdit) => void;
+  edit: (edit: EventEdit) => string | void;
   ref?: Ref<MatrixControl>;
 }
 interface Gesture {
@@ -111,8 +116,10 @@ interface Gesture {
   x: number;
   y: number;
   axis?: MatrixAxis;
+  motion?: MatrixMotion;
   source?: Attack;
   template: MatrixStamp;
+  stamp?: MatrixStamp;
   points: MatrixPoint[];
   current?: MatrixStroke;
   auditioned?: number;
@@ -392,10 +399,11 @@ export function EventMatrix({
   const [mouse, setMouse] = useState("direct");
   const atari = mouse === "atari";
   const [preview, setPreview] = useState<MatrixStroke>();
-  const [hover, setHover] = useState<MatrixPoint>();
+  const [hover, setHover] = useState<MatrixPoint & { handle?: string }>();
   const gesture = useRef<Gesture | null>(null);
   const pan = useRef<{ id: number; x: number; y: number; left: number; top: number } | null>(null);
-  const sampled = useRef<Attack | undefined>(undefined);
+  const sampled = useRef<MatrixStamp | undefined>(undefined);
+  const pendingStamp = useRef<{ revision: string; stamp: MatrixStamp } | undefined>(undefined);
   const scroller = useRef<HTMLDivElement>(null);
   const bar = barAt(signatures, scale, top);
   const pitches = Array.from({ length: keys }, (_, i) => first + i);
@@ -520,8 +528,14 @@ export function EventMatrix({
     if (focus >= 0 && !gesture.current) reveal(at, focused?.key);
   });
   useLayoutEffect(() => {
+    const pending = pendingStamp.current;
+    sampled.current = pending?.revision === revision ? pending.stamp : undefined;
+    pendingStamp.current = undefined;
+  }, [revision]);
+  useLayoutEffect(() => {
+    pendingStamp.current = undefined;
     sampled.current = undefined;
-  }, [revision, channel]);
+  }, [snapshot.sourceSlot, channel, mouse, scale]);
   useLayoutEffect(() => {
     synchronize();
     // The parent dialog calls showModal after this layout effect. Wait
@@ -537,6 +551,7 @@ export function EventMatrix({
     const tick = () => {
       if (gesture.current !== drag || !drag.hold) return;
       brush = sampleRightButton(brush, drag.hold.cursor);
+      if (drag.hold.follow) drag.stamp = nextStamp(brush.stamp);
       if (brush.view) setTop(brush.view.top);
       drag.points = brush.placed ? [drag.hold.cursor.point] : [];
       drag.current = brush.edit;
@@ -575,7 +590,10 @@ export function EventMatrix({
       setHover({ key, fileTick: at });
       return;
     }
-    const note = mark
+    const native = atari && e.pointerType === "mouse";
+    const useGrab = native && (e.button === 2 || tool === "select") && x < keys * 8;
+    const grab = useGrab ? matrixGrab(notes, key, top + Math.floor(y) * step, top, step) : undefined;
+    const note = useGrab ? grab?.note : mark
       ? matrixSource(events, Number(mark.getAttribute("data-note")))
       : undefined;
     let mode = e.button === 2 ? "draw" : tool;
@@ -585,7 +603,6 @@ export function EventMatrix({
     }
     if (mode === "erase" && !note) return;
     const lift = e.button === 2 ? note : undefined;
-    const native = atari && e.pointerType === "mouse";
     const sample = native ? sampled.current : focused ?? sampled.current;
     const template = sample ?? stampDefaults(scale, channel < 0 ? 0 : channel);
     const drag: Gesture = {
@@ -603,8 +620,10 @@ export function EventMatrix({
     gesture.current = drag;
     if (mode === "select" && note) {
       if (velocityDrag(velocity, e.altKey, native)) drag.axis = "velocity";
-      else if ((e.target as Element).closest("[data-resize]"))
+      else if (native ? grab?.handle === "length" : (e.target as Element).closest("[data-resize]"))
         drag.axis = "length";
+      if (native)
+        drag.motion = { x: Math.floor(x), y: Math.floor(y), note, axis: drag.axis };
       select(note.index);
       sampled.current = note;
       drag.auditioned = note.key;
@@ -620,6 +639,7 @@ export function EventMatrix({
       const view = native && drag.toggle ? { top, step, scale, signatures, notes } : undefined;
       const brush = pressRightButton(cursor, template, lift, control, view);
       if (brush.view) {
+        if (sample || lift) drag.stamp = nextStamp(brush.stamp);
         drag.initialTop = top;
         setTop(brush.view.top);
       }
@@ -647,7 +667,11 @@ export function EventMatrix({
     const drag = gesture.current;
     const p = point(x, y, atari && e.pointerType === "mouse" && (!drag || drag.toggle));
     if (!drag) {
-      setHover(x < 0 ? undefined : p);
+      const handle = atari && e.pointerType === "mouse" && tool === "select" &&
+        x >= 0 && x < keys * 8 && y >= 0 && y < rows
+        ? matrixGrab(notes, p.key, top + Math.floor(y) * step, top, step)?.handle
+        : undefined;
+      setHover(x < 0 ? undefined : { ...p, handle });
       return;
     }
     if (e.pointerId !== drag.pointer || drag.revision !== revision) return;
@@ -665,7 +689,16 @@ export function EventMatrix({
     if (drag.initialTop != null) return;
     const dx = x - drag.x,
       dy = y - drag.y;
-    if (drag.mode === "select" && drag.source) {
+    if (drag.motion && drag.source) {
+      drag.motion = mouseMotion(
+        drag.motion, drag.source, Math.floor(drag.y), Math.floor(x), Math.floor(y),
+        e.buttons, first, top, step, snap,
+      );
+      const n = drag.motion.note;
+      const s = drag.source;
+      drag.current = n.key === s.key && n.fileTick === s.fileTick &&
+        n.length === s.length && n.velocity === s.velocity ? undefined : stroke(n);
+    } else if (drag.mode === "select" && drag.source) {
       drag.axis ??= axisFor(dx, dy);
       if (!drag.axis) return;
       const value = matrixDrag(
@@ -724,8 +757,12 @@ export function EventMatrix({
       drag.revision === revision &&
       drag.current &&
       (drag.current.notes.length || drag.current.erase.length)
-    )
-      edit(drag.current);
+    ) {
+      const next = edit(drag.initialTop != null ? stampCommand(drag.current, focus) : drag.current);
+      const stamp = drag.motion ? nextStamp(drag.motion.note) : drag.stamp;
+      if (typeof next === "string" && stamp && next !== revision)
+        pendingStamp.current = { revision: next, stamp };
+    }
   }
   const last = preview?.notes.at(-1);
   const readout = last ?? hover ?? focused;
@@ -883,7 +920,10 @@ export function EventMatrix({
           tabIndex={0}
           className="block h-[clamp(180px,29dvh,340px)] w-full min-w-[680px] touch-none select-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-notator-cyan"
           preserveAspectRatio="none"
-          style={{ cursor: tool === "pan" ? "grab" : undefined }}
+          data-grab={hover?.handle}
+          style={{ cursor: tool === "pan" ? "grab"
+            : hover?.handle ? velocity || hover.handle === "length" ? "ns-resize" : "grab"
+            : undefined }}
           onContextMenu={(e) => e.preventDefault()}
           onPointerDown={start}
           onPointerMove={move}
@@ -968,7 +1008,7 @@ export function EventMatrix({
           {tool !== "pan" && (
             <span className="matrix-pointer-hint">
               {atari
-                ? " Hold right to lift or place on each pulse. Ctrl + right acts twice. Esc cancels."
+                ? " Hold right to lift or place. Ctrl + right acts twice. Hold both during a left drag to change pitch and time. Esc cancels."
                 : mouse === "repeat"
                 ? " Hold the right button still to place and lift. Release to keep the preview. Esc cancels."
                 : " Right-click to draw or erase."}

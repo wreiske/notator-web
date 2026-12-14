@@ -457,3 +457,76 @@ fn invalid_matrix_strokes_do_not_consume_undo_or_apply_an_earlier_stamp() {
     edit(&mut img, slot, E::Undo);
     assert!(img.track(slot).is_none());
 }
+
+#[test]
+fn atari_stamp_opens_at_the_cursor_and_keeps_existing_events_and_extensions() {
+    for (cursor, before) in [(0, true), (2, false), (4, false)] {
+        let mut img = new_song();
+        let slot = track_slot(1, 0);
+        img.create_track(slot);
+        let mut end = Event::new(8, 60, T + 96, 45, 3, 15);
+        end.ext.push(Event::pack_ext([48, 3, 3, 2, 9, 0], 6));
+        let ctrl = Event::new(11, 7, T + 192, 83, 3, 16);
+        img.track_mut(slot).unwrap().events = vec![
+            Event::new(9, 60, T, 90, 3, 16),
+            end.clone(),
+            Event::new(9, 64, T + 144, 80, 3, 16),
+            ctrl.clone(),
+            Event::new(9, 64, T + 240, 0, 3, 16),
+        ];
+        let original = img.track(slot).unwrap().clone();
+        let note = MatrixNote {
+            index: None,
+            copy_from: None,
+            file_tick: 96,
+            length: Some(96),
+            key: 71,
+            velocity: 90,
+            channel: 3,
+        };
+        let stroke = |cursor, note| E::AtariStamp {
+            cursor,
+            notes: vec![note],
+            erase: vec![],
+        };
+        let s = snapshot(&img, slot).unwrap();
+        let before_edit = img.to_bytes();
+        for invalid in [
+            stroke(6, note.clone()),
+            stroke(
+                cursor,
+                MatrixNote {
+                    index: Some(0),
+                    ..note.clone()
+                },
+            ),
+        ] {
+            assert!(apply(&mut img, slot, slot, &s.revision, invalid).is_err());
+            assert_eq!(img.to_bytes(), before_edit);
+        }
+        let index = edit(&mut img, slot, stroke(cursor, note.clone())).unwrap();
+        let t = img.track(slot).unwrap();
+        assert_eq!(index, if before { 1 } else { 2 });
+        assert_eq!(t.events[if before { 2 } else { 1 }], end);
+        // At cursor 2 the attack sorts backwards from the gap,
+        // but its release still sorts forward towards the controller.
+        assert_eq!(t.events[if cursor < 3 { 5 } else { 4 }], ctrl);
+        assert_eq!(t.events[if cursor < 3 { 4 } else { 5 }].data1(), 71);
+        check_reopen(&img, slot);
+        edit(&mut img, slot, E::Undo);
+        assert_eq!(img.track(slot).unwrap(), &original);
+        // Keep the earlier release ahead of an immediate re-strike,
+        // including if the insertion cursor is at the first attack.
+        let key = MatrixNote { key: 60, ..note };
+        edit(&mut img, slot, stroke(cursor, key));
+        let track = img.track(slot).unwrap();
+        assert_eq!(track.events[1], end);
+        let pairs: Vec<_> = track
+            .notes()
+            .into_iter()
+            .filter(|n| n.key == 60)
+            .map(|n| (n.start, n.end))
+            .collect();
+        assert_eq!(pairs, [(T, Some(T + 96)), (T + 96, Some(T + 192))]);
+    }
+}

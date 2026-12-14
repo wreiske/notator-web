@@ -344,6 +344,7 @@ export function EventListEditor({
       const moved =
         command.kind === "ripple" ||
         command.kind === "matrix" ||
+        command.kind === "atariStamp" ||
         command.kind === "quickInsert" ||
         command.kind === "quantize" ||
         command.kind === "fast" ||
@@ -404,6 +405,7 @@ export function EventListEditor({
           }
         });
       }
+      return next.revision;
     } catch (err) {
       setError(
         err instanceof Error ? err.message : "The edit could not be applied.",
