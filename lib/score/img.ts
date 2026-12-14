@@ -30,7 +30,7 @@ export function imageProfile(
   if (!printer) throw new Error("Choose an available IMG printer.");
   const { width, height } = printer;
   if (
-    width < 128 ||
+    width < 64 ||
     height < 128 ||
     width > 8192 ||
     height > 8192 ||

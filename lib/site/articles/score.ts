@@ -160,6 +160,10 @@ export const scoreGuides: Guide[] = [
         ],
       },
       {
+        title: "Check a very narrow part",
+        body: "On a narrow 4/4 part, the Atari sometimes repeated the same beat on the next line. **IMG → Match the 3.21 narrow page** reproduces the first sheet when this happens. If the beat still repeats at the bottom, the export ends there. Leave the option off when you need the whole song.",
+      },
+      {
         title: "Match a slur that crosses the wrong notes",
         body: "On a very short slur at a line break, the original printer could draw the continuation on the far side of the page. If you need that detail, open **IMG** and select **Match the 3.21 slur**. The preview takes you to the first affected page. Leave it off to keep the curve over its phrase.",
       },

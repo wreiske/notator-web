@@ -1,7 +1,7 @@
 // The same rhythm and staff layout, printed by Notator SL and the player.
 // Hold the emulator in Page Preview long enough to finish even the densest page.
 const assert = require("node:assert/strict");
-const { cases, reference } = require("./staff321.cjs");
+const { cases, narrow: stalled, reference } = require("./staff321.cjs");
 const { compare, summarize } = require("./sheet-diff.cjs");
 const probes = {};
 for (const dpi of [180, 72, 300]) {
@@ -43,36 +43,78 @@ for (const count of [4, 8, 16, 32]) {
   }
 }
 
+// Ascending pitches make repeated beat fragments individually visible.
+function limits() {
+  const out = {};
+  for (const [dpi, scale] of [
+    [72, 0.5],
+    [180, 1],
+    [300, 25 / 16],
+  ]) {
+    for (const [count, widths] of [
+      [4, [128, 152, 184, 208]],
+      [8, [144, 160, 176, 208]],
+      [16, [152, 192, 216, 256]],
+      [32, [256, 304, 352, 392]],
+    ]) {
+      for (const dots of widths) {
+        const width = Math.round((dots * scale) / 8) * 8;
+        const name = "edge" + dpi + "_" + count + "_" + width;
+        out[name] = {
+          dpi,
+          width,
+          extraVbl: dpi === 300 && count === 32 ? 2350 : 0,
+          rhythm: [count],
+          flags: [8],
+          seq: [65, 67, 69, 71, 72, 74, 76, 77],
+        };
+      }
+    }
+  }
+  return out;
+}
+
 async function main() {
   const [dir, mode, ...names] = process.argv.slice(2);
   assert(dir && ["record", "compare"].includes(mode));
-  Object.assign(cases, probes);
-  const list = names.length ? names : Object.keys(probes);
-  if (mode === "compare" && !names.length && process.env.SON_STAFF_CAPTURES)
+  const suite =
+    names[0] === "edges" || names[0] === "narrow" ? names.shift() : null;
+  const selected =
+    suite === "narrow" ? stalled : suite === "edges" ? limits() : probes;
+  Object.assign(cases, selected);
+  const list = names.length ? names : Object.keys(selected);
+  if (
+    mode === "compare" &&
+    !suite &&
+    !names.length &&
+    process.env.SON_STAFF_CAPTURES
+  )
     list.push(...Object.keys(cases).filter((key) => /^wrap(16|32)_/.test(key)));
   const pages = [],
     narrow = [];
   for (const key of list) {
     const p = cases[key];
     const path = await reference(
-      /^wrap/.test(key) ? (process.env.SON_STAFF_CAPTURES ?? dir) : dir,
+      !suite && /^wrap/.test(key)
+        ? (process.env.SON_STAFF_CAPTURES ?? dir)
+        : dir,
       key,
       mode === "record",
     );
     if (mode === "record") continue;
-    const result = await compare(path, p);
-    if (p.dpi === 72 && p.flags[0] === 10 && p.rhythm[0] >= 32) {
+    const result = await compare(path, p, { legacyNarrow: true });
+    if (suite || (p.dpi === 72 && p.flags[0] === 10 && p.rhythm[0] >= 32)) {
       // The original repeats the beginning of a beat too wide for this page.
       narrow.push(result);
+      assert.equal(summarize([result]).distance5, 0, key);
     } else {
       pages.push(result);
       assert.equal(summarize([result]).distance9, 0, key);
     }
   }
   if (mode === "compare") {
-    console.log("Stems and flags", summarize(pages));
-    if (narrow.length)
-      console.log("Repeated beat on narrow original", summarize(narrow));
+    if (pages.length) console.log("Stems and flags", summarize(pages));
+    if (narrow.length) console.log("Narrow sheet controls", summarize(narrow));
   }
 }
 if (require.main === module) void main();

@@ -148,6 +148,9 @@ test("GEM sheets use monochrome pixels in reading order, aligned per row and com
     dpi: 72,
     pixelWord: 353,
   });
+  const narrow = { width: 64, height: 712, dpi: 72, pixelWord: 97 };
+  assert.equal(imageProfile("loaded", "a4", 72, narrow).page.width, 64);
+  assert.throws(() => imageProfile("loaded", "a4", 72, { ...narrow, width: 56 }));
   assert.throws(() =>
     imageProfile("loaded", "letter", 180, {
       width: 8192,

@@ -62,6 +62,53 @@ test("Over-wide bars • every attack stays independently addressable, even when
     }
   }
 });
+test("the narrow IMG option repeats an incomplete beat only within the first sheet", async () => {
+  for (const [key, starts] of [
+    ["wrap4_128", [0, 0, 0, 0, 0, 0]],
+    ["wrap16_216", [0, 0, 192, 384, 576, 768]],
+    ["wrap8_160", [0, 0, 192, 384, 576, 576]],
+    ["wrap32_288", [0, 0, 0, 0, 0, 0]],
+  ]) {
+    const p = narrow[key];
+    const d = await song(p);
+    try {
+      const before = d.toBytes();
+      const image = surface(p);
+      const normal = sheets(d, {}, image).pages;
+      assert.ok(normal[0].systems[0].legacyNarrow, key);
+      const archive = sheets(d, {}, { ...image, legacyNarrow: true }).pages;
+      assert.deepEqual(
+        archive[0].systems.map((s) => s.firstTick),
+        starts,
+        key,
+      );
+      if (key === "wrap16_216") {
+        const attacks = archive[0].systems.map((s) =>
+          s.scores[0].measures[0].staves.treble.items.map(
+            (i) => i.notes[0].sourceTick,
+          ),
+        );
+        assert.deepEqual(attacks[0], [0, 48, 96]);
+        assert.deepEqual(attacks[1], [0, 48, 96, 144]);
+        assert.equal(archive.at(-1).systems.at(-1).endTick, 1536);
+      } else {
+        assert.equal(archive.length, 1, key);
+      }
+      assert.equal(normal.at(-1).systems.at(-1).endTick, 1536);
+      assert.deepEqual(d.toBytes(), before, key);
+      const oneLine = sheets(
+        d,
+        {},
+        { ...image, height: 216, legacyNarrow: true },
+      ).pages;
+      assert.equal(oneLine.length, 1);
+      assert.equal(oneLine[0].systems.length, 1);
+    } finally {
+      d.close();
+    }
+  }
+});
+
 test("Continuations • Fix Page saves the line ending at the bar, beams reindex and the SVG keeps the right targets", async (t) => {
   const p = cases.wrap16_352;
   const d = await song(p);

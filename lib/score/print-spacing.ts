@@ -19,6 +19,8 @@ export type PrintSurface = {
   legacyEndBracket?: boolean;
   /** Reproduce 3.21's overflow on very short slur continuations. */
   legacySlurs?: boolean;
+  /** Optional first-sheet rendering when 3.21 repeats an incomplete beat. */
+  legacyNarrow?: boolean;
 };
 
 // One unit is the minimum extra column size used by the selected printer.

@@ -36,6 +36,7 @@ export function ScoreImageDialog({ score, name, close }: Props) {
   const [dpi, setDpi] = useState<ImgPrinter["dpi"]>(180);
   const [legacyEndBracket, setLegacyEndBracket] = useState(false);
   const [legacySlurs, setLegacySlurs] = useState(false);
+  const [legacyNarrow, setLegacyNarrow] = useState(false);
   const [job, setJob] = useState<{
     profile: ImageProfile;
     sheets: SVGSVGElement[];
@@ -62,6 +63,7 @@ export function ScoreImageDialog({ score, name, close }: Props) {
           ...profile.page,
           legacyEndBracket,
           legacySlurs,
+          legacyNarrow,
         });
         const slurPage = sheets.findIndex(s => s.querySelector("[data-legacy-slur]"));
         setJob({ profile, sheets, slurPage });
@@ -72,7 +74,7 @@ export function ScoreImageDialog({ score, name, close }: Props) {
     return () => {
       disposed = true;
     };
-  }, [score, mode, paper, dpi, loaded, legacyEndBracket, legacySlurs]);
+  }, [score, mode, paper, dpi, loaded, legacyEndBracket, legacySlurs, legacyNarrow]);
 
   useEffect(() => {
     if (!job) return;
@@ -115,6 +117,7 @@ export function ScoreImageDialog({ score, name, close }: Props) {
     setJob(undefined);
     setLegacyEndBracket(false);
     setLegacySlurs(false);
+    setLegacyNarrow(false);
     showPage(0);
   }
 
@@ -269,6 +272,26 @@ export function ScoreImageDialog({ score, name, close }: Props) {
                   ? "The Atari extended the last tie past the page edge."
                   : "The Atari printed an extra 3 below this part."}{" "}
                 This mark only affects the image.
+              </span>
+            </span>
+          </label>
+        )}
+        {sheet?.hasAttribute("data-legacy-narrow") && (
+          <label className="flex w-full items-start gap-2 text-sm">
+            <input
+              type="checkbox"
+              className="mt-1"
+              checked={legacyNarrow}
+              onChange={(e) => {
+                showPage(0);
+                setLegacyNarrow(e.target.checked);
+              }}
+            />
+            <span>
+              Match the 3.21 narrow page
+              <span className="block text-xs text-notator-text-muted">
+                The Atari repeated a beat at this width. This can leave later music
+                out of the image. Leave off for a complete score.
               </span>
             </span>
           </label>

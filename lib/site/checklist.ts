@@ -445,10 +445,10 @@ export const checklist: Area[] = [
         "36 saved takes matched the complete recorded events. They cover accents, gates, fermatas, handgrips and velocity choices.",
         "note-signs-and-midi-meaning",
       ),
-      partial(
+      compared(
         "Very narrow page layouts",
-        "The original repeated notes on narrow layouts. With three bars squeezed into two display steps, parts of a bracket even changed between Atari prints.",
-        report + "#score",
+        "All 60 first sheets matched within four dots. IMG can reproduce a repeated beat on a narrow 4/4 part. The editor keeps advancing through the song.",
+        "narrow-sheets",
       ),
       compared(
         "Single-bar end brackets",
@@ -462,7 +462,7 @@ export const checklist: Area[] = [
       ),
       partial(
         "GDOS fonts and printed size",
-        "Local fonts, original print adaptations and browser scaling affect the result. The project has no pixel identity claim for every page.",
+        "Local fonts, print drivers and browser scaling affect the result. When three bars fit into two display steps, some bracket segments even changed between Atari prints.",
         report + "#score",
       ),
     ],

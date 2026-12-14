@@ -80,11 +80,11 @@ function summarize(pages) {
   };
 }
 
-async function compare(path, p) {
+async function compare(path, p, effects) {
   const { render } = require("./staff-raster.cjs");
   const size = surface(p);
   const a = bitmap(path, size),
-    b = await render(p);
+    b = await render(p, effects);
   return {
     wanted: distance(a, b, size.width),
     drawn: distance(b, a, size.width),

@@ -1,6 +1,38 @@
 import type { EngravedItem, EngravedMeasure, StaffId } from "./engraver";
 import type { PrintBar } from "./print-spacing";
 
+/** F:27494..27568. The first column whose right bearing reaches the
+ * edge is already too far. If the first beat cannot finish, rounding
+ * its last fitted tick down leaves the source position unchanged.
+ * Keep the natural columns that are at least partially on the page.
+ * Only the optional opening IMG sheet uses this non-advancing pass. */
+export function stalledBeat(
+  bar: PrintBar,
+  from: number,
+  budget: number,
+  unit: number,
+  pen: number,
+) {
+  const a = bar.anchors;
+  const first = a.findIndex((p) => p.tick === from);
+  const beat = a.find((p) => p.tick === from + 192);
+  if (first < 0 || !beat || from % 192) return;
+  const origin = from ? a[first].x - 1.5 * unit : 0;
+  // A complete bar also reserves the space before its closing rule.
+  const extent = beat === a.at(-1) ? bar.width : beat.x - 1.5 * unit;
+  if (extent - origin < budget - 1e-6) return;
+  let stop = first + 1;
+  // Even the three reserved dots at the right of a 300 dpi sheet
+  // can carry the edge of a notehead from the following column.
+  while (stop < a.length - 1 && a[stop].x - origin - unit / 2 < budget + pen)
+    stop++;
+  const anchors = a.slice(first, stop + 1).map((p) => ({
+    tick: p.tick - from,
+    x: p.x - origin,
+  }));
+  return { bar: { anchors, width: budget }, next: a[stop].tick };
+}
+
 /** Automatic Page Preview can continue a single over-wide bar. A forced
  * number of bars instead sets the whole line's justification. The extra
  * column before the closing barline is charged only on the final piece. */

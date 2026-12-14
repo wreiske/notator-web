@@ -16,7 +16,7 @@ import {
   type PrintMetrics,
   type PrintSurface,
 } from "./print-spacing";
-import { fitFirstBar, barSection } from "./bar-wrap";
+import { fitFirstBar, barSection, stalledBeat } from "./bar-wrap";
 import { staffLayout } from "./staff-layout";
 import { staffAt, type StaffChange } from "./notation";
 
@@ -45,6 +45,8 @@ export interface ScoreSystem {
   legacyEndTie?: boolean;
   /** Number of bars past the edge on a coarser-than-bar print grid. */
   legacyOverflow?: number;
+  /** The opening beat cannot advance at the original printer width. */
+  legacyNarrow?: boolean;
   /** A head past the right edge can still raise the bracket. */
   bracketItems?: EngravedItem[];
 }
@@ -509,6 +511,7 @@ export function paginateScore(
     const fixed = scores[0].lineLengths?.get(firstTick) ?? perLine;
     const compose = (start: SystemStart) => {
       let continuation = 0;
+      let legacyNarrow = false;
       let natural = 0,
         rigid = 0;
       const row: LineMeasure[] = [];
@@ -530,7 +533,13 @@ export function paginateScore(
           !row.length &&
           (from || (!fixed && prefix + bar.width > target + 1e-6))
         ) {
-          const fit = fitFirstBar(
+          const stalled = dpi && !fixed && !first && ms[0].startTick === 0 &&
+            line < capacity && scores.length === 1 && scores[0].staffIds.length === 1 &&
+            ms[0].numerator === 4 && ms[0].denominator === 4 &&
+            ms[0].lengthTicks === 768 && !ms[0].clippedEnd
+              ? stalledBeat(bar, from, target - prefix, metrics.unit, pen) : undefined;
+          legacyNarrow = !!stalled;
+          const fit = (page.legacyNarrow && stalled) || fitFirstBar(
             bar,
             from,
             fixed ? Infinity : target - prefix,
@@ -549,6 +558,19 @@ export function paginateScore(
       }
       const after = first + (continuation ? 0 : row.length);
       const final = after === ms.length;
+      if (legacyNarrow && page.legacyNarrow) {
+        // F:275b8 leaves no columns to justify. Keep the full-size
+        // heads, even if one is clipped at the edge of the strip.
+        const { anchors, prefix, fixedWidth } = row[0];
+        const tickAnchors = anchors.map(({ tick, x }) => ({
+          tick, x: (prefix + x) / metrics.scale,
+        }));
+        return {
+          placed: [{ width: target / metrics.scale, tickAnchors,
+            contentStartX: tickAnchors[0].x, meterStartX: fixedWidth / metrics.scale }],
+          scale: nominal, continuation, after, final, start, legacyNarrow, leadingDots: fixedWidth,
+        };
+      }
       const justify = fixed > 0 || !final || layout?.flag3efBit1;
       const ratio = (target - rigid) / Math.max(1, natural - rigid);
       // The printer keeps the pitch of the staff and compresses only
@@ -585,6 +607,7 @@ export function paginateScore(
         final,
         start,
         leadingDots: row[0].fixedWidth,
+        legacyNarrow,
       };
     };
     // A printer sheet has a fixed system capacity. On modern paper,
@@ -640,6 +663,7 @@ export function paginateScore(
       labels,
       leadingDots: row.leadingDots,
       legacyOverflow: overflow,
+      legacyNarrow: row.legacyNarrow,
       bracketItems: coarse
         ? scores[0].measures.flatMap(m => m.staves[scores[0].staffIds[0]].items)
         : undefined,
@@ -657,6 +681,12 @@ export function paginateScore(
       final,
     });
     top += dpi ? staffs.dots : scale * height + 20;
+    if (row.legacyNarrow && page.legacyNarrow) {
+      // The next line can fit after the time signature disappears.
+      // If even that line stalls, bound the reproduction to one sheet.
+      if (pages[0].systems.length >= capacity) break;
+      continue;
+    }
     first = after;
     from = continuation;
   }

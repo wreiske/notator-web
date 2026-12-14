@@ -1615,6 +1615,7 @@ export function ScoreView({
               data-legacy-end-bracket={page.systems[0]?.legacyEndBracket ? "available" : undefined}
               data-legacy-end-tie={page.systems[0]?.legacyEndTie ? "available" : undefined}
               data-legacy-overflow={page.systems[0]?.legacyOverflow}
+              data-legacy-narrow={page.systems.some(s => s.legacyNarrow) ? "available" : undefined}
               xmlns="http://www.w3.org/2000/svg" viewBox={`0 0 ${page.width} ${page.height}`}
               width={page.width} height={page.height} aria-label={`Score page ${page.number}`}
               ref={index===0 ? svgRef:undefined}

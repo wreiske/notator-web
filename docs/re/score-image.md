@@ -145,7 +145,11 @@ In automatic layout a single wide bar can run over several lines or pages. Page 
 
 In a synthetic 180 dpi part, a bar of sixteen sixteenth notes on a 352-dot sheet broke after the fourth and twelfth notes. The next line ended at the barline. The first Format Part event after **F** landed at tick 576. The editor keeps one event per attack as the page width changes. Hit testing, selection, note beams and text all use the offset of each continuation.
 
-A deliberate exception applies to unusually narrow pages. On a 216-dot sheet the original printed the first three sixteenths, then printed the same three again in a full beat. On a 128-dot sheet even a single quarter note could repeat without advancing the bar. The web layout advances by a shorter subdivision or one column in those cases. The [printer checks](../../tools/oracle/321.md#staff-and-continuation-positions) keep these safety cases separate.
+At `F:27494–274a4` a column whose right bearing reaches the limit is too wide. The line end first rounds back to a bar. When that gives zero, `F:27552–27568` rounds the candidate to a whole beat instead. Zero is possible again. At `F:275b8` the last column pointer can be a record before the table, leaving the natural positions on the page.
+
+On a 216-dot sheet at 180 dpi, 3.21 printed the first three sixteenths and repeated them in a complete beat on the second line. The time signature had made the opening line too narrow. At 128 dots even a quarter note could repeat indefinitely. The 160-dot eighth-note example stalled at tick 576, where the closing rule no longer fit.
+
+The editor advances by a shorter subdivision or a single column. To reproduce a [narrow original](../../tools/oracle/321.md#narrow-sheets) on a single 4/4 staff, try **IMG → Match the 3.21 narrow page**. It is offered for automatic layout when a complete beat in the opening bar cannot fit. If a beat still repeats at the bottom, export stops on that sheet. This can omit later music, so leave the option off for a full score.
 
 ### Unbeamed notes
 
