@@ -74,6 +74,7 @@ export const playbackGuide: Guide = {
         "Choose **Check recording** and select **ending.json**. The player checks the song and the timer input on this device.",
         "Compare **Recorded clock** with **Last event scan**. Choose **Use recorded end** to stop at that scan. Changing the music or choosing **Use fixed limit** clears this choice.",
       ],
+      note: "Listen for notes that cross the ending. The player releases held keys before All Notes Off. A note that starts on the last scan can end on that same tick.",
     },
     {
       title: "Narrow down a hardware issue",

@@ -145,12 +145,12 @@ export const checklist: Area[] = [
       ),
       partial(
         "Atari playback limit",
-        "The fixed limit matches the timer threshold. The Atari can stop earlier on a screen update or process more events when opening a new row. A .SON alone cannot give the exact cutoff for each run.",
-        "open-playback-and-the-atari-stop-limit",
+        "The fixed check matched 196 of 458 runs. When we repeated 382 short tests the Atari itself produced different output in 43. The exact ending depends on timing outside the .SON.",
+        "recorded-playback-limits",
       ),
       compared(
         "Recorded Atari ending",
-        "Studio check can use a recording of the original timer input. All 382 short runs matched, including 79 stops from screen updates. A saved Stop still takes precedence when it comes first.",
+        "With recorded timing, all 458 streams matched, including 87 stops from screen updates, 330 held-key releases and four runs from bar one. The fixed check alone matched 196.",
         "recorded-playback-limits",
       ),
       tested(

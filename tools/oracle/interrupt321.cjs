@@ -27,13 +27,52 @@ for (const [name, [tempo, scale, , seconds, kind]] of Object.entries(
   if (!kind && !["last", "beyond"].includes(name))
     cases[name] = { tempo, scale, placement: name, seconds };
 }
-async function source({ kind, tempo, scale, placement }) {
+for (const tempo of [80, 120, 144, 145, 192, 250])
+  for (const scale of [1, 2])
+    for (const kind of ["hold", "fresh", "change"])
+      for (const chord of [false, true])
+        cases[[kind, tempo, scale, +chord].join("_")] = {
+          tempo,
+          scale,
+          kind,
+          chord,
+        };
+
+async function source({ kind, tempo, scale, placement, chord }) {
   if (placement) return input(placement);
   const d = await openSonDocument(await input("120-" + scale));
   try {
     const edge = 1038848 / scale;
     d.setTempo(tempo);
     const first = d.arrangeEntries()[0];
+    if (chord != null) {
+      // Long keys can still be held when playback clears. Check the
+      // final scan both in the current row and across a row boundary.
+      const next = kind === "change";
+      const pat = next ? 2 : 1;
+      if (next)
+        assert(d.insertArrangeEntry({ ...first, pattern: 2, tick: edge }) >= 0);
+      const start = next ? 0 : kind === "fresh" ? edge : edge - 48;
+      for (const slot of chord ? [1, 3, 5] : [1]) {
+        d.createTrack(pat, slot);
+        const keys = chord ? [35 + slot, 71, 116 - slot] : [64];
+        d.setTrackNotes(
+          pat,
+          slot,
+          keys.map((key) => ({
+            start,
+            end: start + 126,
+            key,
+            velocity: 64 + slot,
+          })),
+        );
+        const track = d
+          .songData()
+          .patterns[pat].tracks.find((t) => t.trackIndex === slot);
+        d.setTrackParams(pat, slot, { ...track.params, channel: slot + 1 });
+      }
+      return Buffer.from(d.toBytes());
+    }
     if (kind !== "steady") {
       assert(d.insertArrangeEntry({ ...first, pattern: 2, tick: edge }) >= 0);
       for (let track = 0; track < (kind === "two" ? 2 : 1); track++) {

@@ -3467,7 +3467,21 @@ export class PlaybackEngine {
       }
     }
     clocksThrough(lastPulse);
+    // The last scan may attack a new note. Both the timer cutoff and
+    // the display Stop release every held key before the CC123 sweep.
+    if (terminal && span.base + end === this.timerLimit())
+      this.releaseAtariKeys(span, Math.max(now, this.timeAt(span, end)));
     this.touch?.flush();
+  }
+
+  /** N:14bd2 walks the tracks backwards on Stop and locate. */
+  private releaseAtariKeys(span: Span, when: number): void {
+    for (let i = span.tracks.length - 1; i >= 0; i--) {
+      const track = span.tracks[i];
+      if (!track.layer && !this.resolveOutput(track.port))
+        this.localNotes.push({ kind: "end", track, when, cycle: true });
+      if (track.active.size) this.releaseTrack(track, when, true);
+    }
   }
 
   private retainKeys(track: ScheduledTrack, keys: Map<number, number>, when: number, now: number) {
