@@ -12,7 +12,7 @@ use son_parser::upgrade::upgrade;
 #[test]
 fn synthetic_groove_edits_match_321() {
     let fixture = include_str!("fixtures/groove321.txt");
-    assert_eq!(fixture.lines().count(), 1020);
+    assert_eq!(fixture.lines().count(), 1032);
     let mut errors = Vec::new();
     for row in fixture.lines() {
         let fields: Vec<_> = row.split_whitespace().collect();
@@ -120,6 +120,61 @@ fn audition_cancel_apply_and_undo_a_user_template() {
     );
     assert_eq!(undo_track(&mut img), Some(SLOT));
     assert_eq!(img.track(SLOT), Some(&track));
+}
+
+#[test]
+fn off_preview_checks_actual_recovery_and_does_not_guess_the_source_mode() {
+    use son_parser::timing::{timing_edit, EventCounts, TimingEdit};
+    let mut img = probe(1, 32, "quantize", 4, 0);
+    let command = |index, mode| TimingEdit::Quantize {
+        index,
+        mode,
+        range: 28,
+        strength: 75,
+    };
+    let before = img.to_bytes();
+    let p = timing_edit(&mut img, SLOT, &command(4, 1), None).unwrap();
+    assert_eq!(
+        p.memory.as_ref().unwrap().back.as_ref().unwrap().changed,
+        EventCounts::default()
+    );
+    let all = timing_edit(&mut img, SLOT, &command(4, 5), None).unwrap();
+    let lossy = all.memory.unwrap().back.unwrap();
+    assert_eq!(
+        lossy.changed,
+        EventCounts {
+            attacks: 1,
+            releases: 1,
+            other: 1
+        }
+    );
+    // On / off / CC came back at 8 / 24 / 32 in the original save.
+    assert_eq!(lossy.largest, Some((1, 19, 24)));
+    assert_eq!(img.to_bytes(), before);
+    timing_edit(&mut img, SLOT, &command(4, 1), Some(&p.revision)).unwrap();
+    let after = img.to_bytes();
+    let mut alternatives = vec![];
+    for mode in 0..6 {
+        let preview = timing_edit(&mut img, SLOT, &command(10, mode), None).unwrap();
+        let mem = preview.memory.unwrap();
+        assert_eq!(mem.matching_now, Some(0));
+        assert_eq!(mem.undo_attacks, Some(1));
+        assert_eq!(mem.choices[0].matching, Some(1));
+        assert_eq!(mem.choices[1].matching, Some(0));
+        assert_eq!(mem.choices[0].remaining, 0);
+        assert_eq!(mem.choices[0].changed.attacks, 1);
+        assert_eq!(mem.choices[0].changed.releases, 1);
+        assert_eq!(preview.after[0].0, if mode < 3 { 7 } else { 8 });
+        assert_eq!(img.to_bytes(), after);
+        alternatives.push(mem.choices);
+    }
+    assert!(alternatives.windows(2).all(|w| w[0] == w[1]));
+    let capture = command(10, 2);
+    let rev = timing_edit(&mut img, SLOT, &capture, None)
+        .unwrap()
+        .revision;
+    timing_edit(&mut img, SLOT, &capture, Some(&rev)).unwrap();
+    assert_eq!(img.params[0x32d..=0x32e], after[0x32d..=0x32e]);
 }
 
 #[test]

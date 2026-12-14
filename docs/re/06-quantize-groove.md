@@ -287,9 +287,9 @@ dequantize(event):
 
 (C:3110a `lsl.w #3 / add.w #-0x80`; C:3115c `moveq -0x10,D1 / add.w (A0),D1w / add.w D1w,D3w`.)
 
-So **re-quantizing always starts from the original positions**: every event is first moved
-back by its stored displacement, then rounded to the new grid. Setting the track to index 10
-is the "undo quantize" operation. A library can recover the unquantized position of a note as
+Re-quantizing starts from **the positions implied by the remaining offsets**. A visited
+event first moves back by its displacement and then rounds to the new grid. Setting the
+track to index 10 (Off) uses a one-tick grid. For linked notes the calculation is
 
 ```
 orig_on  = pos_on  - (8*(f_on - 16) + (f_off - 16))
@@ -306,6 +306,14 @@ Caveats (program behaviour, CONFIRMED in code):
   any event (8-tick memory).
 * Events inserted or moved by the editors are written with `f = 0x10`
   (C:1fc0e, C:1ed8a, C:3100a, C:3129a), i.e. their current position becomes "original".
+
+Probe 32 starts with a note at file tick 7, its release at 19 and CC 7 at 31.
+At 192 PPQ with a sixteenth grid, All writes positions 0, 0, 48 and memories
+15, 13, 18. Off then reads 8, 24, 32. At 384 PPQ, All writes 0, 0, 0 with
+15, 13, 12 and Off again reads 8, 24, 32. Musical II at either resolution
+writes positions 0, 12, 31 with memories 15, 17, 16. The linked offset
+`8*(15-16)+(17-16) = -7` restores all three input positions exactly.
+See the [six-mode comparison](../../tools/oracle/321.md#reading-timing-memory).
 
 Corpus observation not explained by the 3.21 code (UNKNOWN origin): about 13 % of paired
 notes have `f_off` outside 16..23 in a regular pattern: `f_on >= 17` goes with

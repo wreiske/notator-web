@@ -240,7 +240,53 @@ html:has(dialog.notator-native-dialog:modal) {
   background-color: var(--color-notator-surface-hover);
 }
 
+/* The timing panels compare numbers beside long instructions. Keep
+   labels readable and reserve a full target for the navigation arrows. */
+:is(#saved-take-dialog, #groove-design-dialog) {
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
+}
+:is(#saved-take-dialog, #groove-design-dialog) .notator-btn {
+  min-height: 32px;
+  min-width: 32px;
+  padding-inline: 9px;
+  border-color: var(--color-notator-border-bright);
+  border-radius: 6px;
+  font: 600 12px/1.35 var(--font-sans);
+  letter-spacing: normal;
+  text-transform: none;
+  background: var(--color-notator-bg);
+}
+:is(#saved-take-dialog, #groove-design-dialog) .notator-btn:enabled:is(:hover, [aria-pressed="true"]) {
+  color: var(--color-notator-cyan);
+  border-color: currentColor;
+  background: var(--color-notator-surface-hover);
+}
+:is(#saved-take-dialog, #groove-design-dialog) .notator-btn:disabled {
+  opacity: .5;
+  cursor: default;
+}
+:is(#saved-take-dialog, #groove-design-dialog) .notator-btn[aria-label]:has(> svg:only-child) {
+  display: inline-grid;
+  place-items: center;
+  padding-inline: 0;
+}
+#saved-take-dialog .notator-btn[aria-pressed] {
+  padding-inline: 4px;
+}
+#saved-take-dialog #btn-saved-take-copy:enabled {
+  background: var(--color-notator-highlight);
+  color: white;
+  border-color: transparent;
+  padding-inline: 12px;
+  display: inline-flex;
+}
+
 @media (pointer: coarse) {
+  :is(#saved-take-dialog, #groove-design-dialog) .notator-btn {
+    min-width: 40px;
+    min-height: 40px;
+  }
   .notator-popup .notator-menu-item,
   .searchable-select-option,
   .searchable-select .searchable-select-input {

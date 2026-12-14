@@ -196,7 +196,7 @@ export interface SonDocument extends PlaySource {
   /**
    * QUANTIZE: 0-9 = 1/4 .. 1/96, 10 = off (original positions come back),
    * 11-18 = the song's Adaptive Groove sets.
-   * Moves the notes and remembers how far, like the program.
+   * Moves notes and writes the program's limited displacement memory.
    */
   quantizeTrack(
     pattern: number,

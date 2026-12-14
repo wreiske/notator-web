@@ -1625,7 +1625,27 @@ export type TimingChange = [
   sourceIndex: number, status: number, key: number, channel: number,
   oldTick: number, newTick: number, oldValue: number, newValue: number,
 ];
+export interface EventCounts {
+  attacks: number;
+  releases: number;
+  other: number;
+}
+export interface OffsetTrial {
+  mode: number;
+  changed: EventCounts;
+  largest?: [sourceIndex: number, currentTick: number, resultTick: number];
+  remaining: number;
+  matching?: number;
+}
+export interface TimingMemory {
+  stored: EventCounts;
+  back?: OffsetTrial;
+  choices: OffsetTrial[];
+  undoAttacks?: number;
+  matchingNow?: number;
+}
 export interface TimingPreview {
+  memory?: TimingMemory;
   fixed?: number;
   group?: {
     targets: {slot:number; name:string; linked:boolean; muted:boolean; changes:number}[];

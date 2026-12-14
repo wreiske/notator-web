@@ -66,6 +66,10 @@ def cases():
             for amount in [7, 15]:
                 yield scale, variant, 'dynamic', 1, amount
 
+    for scale in [1, 2]:
+        for mode in range(6):
+            yield scale, 32, 'quantize', 4, mode
+
 
 def capture(work, reuse, case):
     prefix = '-'.join(map(str, case))

@@ -64,7 +64,7 @@ export const differences: Table = [
   [
     "Check a setup dump",
     "A long transfer at the start can make the sequencer jump past the opening notes.",
-    "See the minimum MIDI cable time and a warning for large setups. The player keeps the opening notes.",
+    "Estimate cable time, check device replies offline and protect the opening notes from a slow setup.",
   ],
   [
     "Edit repeated notes",
@@ -74,12 +74,12 @@ export const differences: Table = [
   [
     "Compare timing",
     "Apply Quantize, Groove or Dynamic to a track.",
-    "Preview the changed attacks and group of affected tracks. Undo a grouped operation.",
+    "Hear the changes first, compare the ways to read saved offsets and download a preview without committing an edit.",
   ],
   [
     "Take the score to print",
     "Use the configured printer and fonts.",
-    "Check individual printer dots in the IMG preview, print through the browser or save SVG and Atari GEM images.",
+    "Inspect printer dots, try a local GDOS font, or download the same pages as a full-size PDF or Atari GEM images.",
   ],
   [
     "Organize a collection",
@@ -88,8 +88,8 @@ export const differences: Table = [
   ],
   [
     "Keep alternate takes",
-    "Save multiple files and keep backup copies.",
-    "Use numbered cloud revisions alongside your own downloads.",
+    "Swap the current track with the file’s Undo slot or save multiple songs.",
+    "Compare both tracks before swapping, download either version and keep numbered cloud revisions.",
   ],
   [
     "Share the arrangement",

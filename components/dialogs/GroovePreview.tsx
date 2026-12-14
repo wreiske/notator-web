@@ -289,7 +289,11 @@ export function GroovePreview({
           <h3 className="font-semibold text-notator-text">
             {comparison
               ? `${comparison.matches.toLocaleString()} matching ${comparison.matches === 1 ? "attack" : "attacks"}`
-              : `${changes.toLocaleString()} of ${preview.before.length.toLocaleString()} attacks changed`}
+              : preview.before.length === 1
+                ? changes
+                  ? "1 attack changed"
+                  : "Attack unchanged"
+                : `${changes.toLocaleString()} of ${preview.before.length.toLocaleString()} attacks changed`}
           </h3>
           <span className="text-[11px] text-notator-text-muted">
             Hear timing and accents at {Math.round(bpm)} BPM · {preview.ppq} PPQ
@@ -333,10 +337,10 @@ export function GroovePreview({
       {(["before", "after"] as const).map((side) => (
         <div
           key={side}
-          className="grid grid-cols-[92px_1fr] items-center gap-2"
+          className="grid grid-cols-[96px_minmax(0,1fr)] items-center gap-2"
         >
           <button
-            className="notator-btn flex items-center justify-center gap-1.5 rounded"
+            className="notator-btn flex items-center justify-center gap-1 whitespace-nowrap rounded"
             type="button"
             aria-pressed={playing === side}
             onClick={() => void listen(side)}

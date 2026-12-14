@@ -353,7 +353,7 @@ export const checklist: Area[] = [
       ),
       compared(
         "Synthetic and demo edits",
-        "A separate suite exercises the timing routines with 2,040 synthetic edits and 606 edits to demo songs.",
+        "A separate suite exercises the timing routines with 2,064 synthetic edits and 606 edits to demo songs.",
         "known-timing-inputs",
       ),
       compared(
@@ -361,10 +361,15 @@ export const checklist: Area[] = [
         "Nine of 16 probes reached division by zero in 3.21. The player guards against the stall. Clean copies kept the score and matched 128 test saves and 46 edits from the collection.",
         "malformed-template-loops",
       ),
-      unknown(
+      compared(
+        "Reading timing memory",
+        "All six Quantize Off modes matched 3.21 on 1,032 test saves and 93 archived tracks. On 76 of the archived tracks, the mode changed the attacks. Listen to each rhythm and download a copy.",
+        "reading-timing-memory",
+      ),
+      partial(
         "Earlier performances",
-        "A quantized file can have limited or overwritten offsets. The stored data cannot always recover the musician’s original timing or editing history.",
-        timing,
+        "Of 61 different takes, Off brought five back to an exact attack match with the Undo slot and four closer. The song can lose offsets and cannot establish which take came first.",
+        "reading-timing-memory",
       ),
     ],
   },

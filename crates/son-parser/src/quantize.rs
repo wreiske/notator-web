@@ -11,7 +11,7 @@ use crate::image::*;
 /// Header offsets of the two parameters.
 pub(crate) const H_QUANTIZE: usize = 4;
 pub(crate) const H_GROOVE: usize = 8;
-/// QUANTIZE value meaning "off": notes sit at their original positions.
+/// QUANTIZE value for reading the stored offsets on a one-tick grid.
 pub const QUANTIZE_OFF: u8 = 10;
 /// Memory value of a note that is not displaced.
 pub(crate) const F_NONE: u8 = 0x10;
@@ -234,8 +234,8 @@ pub(crate) fn paired_releases(t: &TrackBlock) -> Vec<Option<usize>> {
     map
 }
 
-/// Set a track's QUANTIZE (0-9 = 1/4 .. 1/96, 10 = off, which restores the
-/// original positions; 11-18 = the song's Adaptive Groove sets, see
+/// Set a track's QUANTIZE (0-9 = 1/4 .. 1/96, 10 = off, which reads back
+/// the saved offsets; 11-18 = the song's Adaptive Groove sets, see
 /// [`crate::adaptive`]). Clears the track's groove, as the program does.
 /// False for missing tracks and for songs without adaptive sets.
 pub fn quantize_track(img: &mut SonImage, slot: u16, index: u8, mode: QuantizeMode) -> bool {
@@ -246,16 +246,28 @@ pub(crate) fn quantize_track_tracking(img: &mut SonImage, slot: u16, index: u8, 
     if index > QUANTIZE_OFF {
         return crate::adaptive::adaptive_tracking(img, slot, index, ids).is_some();
     }
-    let Some(mut grid) = quantize_grid(img, index).map(|g| g as i64) else { return false };
+    let Some(grid) = quantize_grid(img, index).map(|g| g as i64) else { return false };
+    let range = img.param_u8(P_CAPTURE_RANGE) as i64;
+    let weak = img.param_u8(P_CAPTURE_WEAK) as i64;
     let Some(t) = img.track_mut(slot) else { return false };
+    apply_quantize(t, index, grid, mode, range, weak, ids);
+    true
+}
+
+/// Run the actual switch-off path on an isolated track. A unit grid
+/// always has zero error and zero carry, including in Capture mode.
+pub(crate) fn trial_off(t: &mut TrackBlock, mode: QuantizeMode, ids: &mut [usize]) {
+    apply_quantize(t, QUANTIZE_OFF, 1, mode, 0, 0, ids);
+}
+
+fn apply_quantize(t: &mut TrackBlock, index: u8, mut grid: i64, mode: QuantizeMode,
+                  range: i64, weak: i64, ids: &mut [usize]) {
     let old = t.header[H_QUANTIZE];
     if index != QUANTIZE_OFF {
         t.header[H_GROOVE] = 0;
     }
     t.header[H_QUANTIZE] = index;
     let fix = if old == QUANTIZE_OFF && index != QUANTIZE_OFF { 3 } else { 2 };
-    let (range, weak) = (img.param_u8(P_CAPTURE_RANGE) as i64, img.param_u8(P_CAPTURE_WEAK) as i64);
-    let t = img.track_mut(slot).unwrap();
     if grid > 0xC0 {
         grid /= 2;
     }
@@ -298,7 +310,6 @@ pub(crate) fn quantize_track_tracking(img: &mut SonImage, slot: u16, index: u8, 
         carry = (carry / 2).clamp(-quarter, quarter);
     }
     resort_tracking(t, ids);
-    true
 }
 
 /// Song header: Capture Quantize range in ticks, and 100 - strength %.

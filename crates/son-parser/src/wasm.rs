@@ -742,7 +742,7 @@ impl SonDocument {
     }
 
     /// Set a track's QUANTIZE: 0-9 = 1/4, 1/6, 1/8, 1/12, 1/16, 1/24, 1/32,
-    /// 1/48, 1/64, 1/96; 10 = off (restores the original positions).
+    /// 1/48, 1/64, 1/96; 10 = off (reads the saved offsets in this mode).
     /// `mode`: 0 Musical Quantize I, 1 II (the program's default),
     /// 2 Capture, 3 On & Off, 4 On, 5 All. 11-18 = the song's Adaptive
     /// Groove sets 1-8 (false when the song has none).

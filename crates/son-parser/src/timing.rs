@@ -5,6 +5,9 @@ use crate::image::*;
 use crate::quantize::{self, QuantizeMode, UserGrooveEntry};
 use std::hash::{Hash, Hasher};
 
+mod memory;
+pub use memory::{EventCounts, OffsetTrial, TimingMemory};
+
 #[derive(Debug, Clone)]
 #[cfg_attr(
     feature = "wasm",
@@ -44,6 +47,9 @@ pub enum TimingEdit {
     serde(rename_all = "camelCase")
 )]
 pub struct TimingPreview {
+    /// A second, read-only pass over this track's displacement fields.
+    #[cfg_attr(feature = "wasm", serde(skip_serializing_if = "Option::is_none"))]
+    pub memory: Option<TimingMemory>,
     pub revision: String,
     pub ppq: u32,
     /// Signed position from bar one, source key, channel and velocity.
@@ -140,7 +146,7 @@ impl TimingEdit {
                 if *index > 10 || *strength > 100 {
                     return Err("Invalid grid or strength.");
                 }
-                if mode == QuantizeMode::Capture {
+                if mode == QuantizeMode::Capture && *index != quantize::QUANTIZE_OFF {
                     img.set_param_u8(quantize::P_CAPTURE_RANGE, *range);
                     img.set_param_u8(quantize::P_CAPTURE_WEAK, 100 - strength);
                 }
@@ -210,6 +216,7 @@ pub fn timing_edit(
     let mut preview = track_preview(
         t,
         changed,
+        memory::report(img, slot, cmd, t, changed, &ids),
         ids,
         adaptive,
         img.ticks_per_quarter(),
@@ -247,6 +254,7 @@ pub fn timing_edit(
 fn track_preview(
     t: &TrackBlock,
     changed: &TrackBlock,
+    memory: Option<TimingMemory>,
     ids: Vec<usize>,
     adaptive: Option<AdaptiveReport>,
     ppq: u32,
@@ -270,6 +278,7 @@ fn track_preview(
     }
     changes.sort_unstable_by_key(|c| c.0);
     TimingPreview {
+        memory,
         changes,
         revision,
         ppq,
@@ -413,6 +422,7 @@ pub fn pattern_timing(
             focus = Some(track_preview(
                 track,
                 after,
+                memory::report(img, s, cmd, track, after, &ids),
                 ids,
                 adaptive,
                 img.ticks_per_quarter(),

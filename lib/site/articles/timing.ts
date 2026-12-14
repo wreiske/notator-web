@@ -34,6 +34,16 @@ export const timingGuides: Guide[] = [
         ],
       },
       {
+        title: "Recover timing from a saved song",
+        body: "Set **Grid** to **Off** to review the stored offsets. An old song can keep part of a performance without recording which mode wrote it. A note can return to a different tick depending on how you read its release.",
+        steps: [
+          "Start with **Linked notes** for a part that used a groove or Musical Quantize. Try **Note On & Off** if the release sounds wrong. **All events** also reads controller timing.",
+          "Listen to Before and After, then inspect the changed events. The memory panel covers the selected track. An available Undo track gives you a second set of attacks to compare.",
+          "Choose **Download preview as .SON** with **Selected track** to try the result without changing the open song. To hear the saved alternative directly, use [Compare Undo track](/guides/edit-piano-roll).",
+        ],
+        note: "A match means the same tick, pitch, channel and velocity. Either take can be newer. Fix or an earlier edit may have cleared the original offsets.",
+      },
+      {
         title: "Borrow the drummer’s feel",
         body: "Find a track with a strong, consistent pulse. Open **Quantize → Groove Design / User Grooves**.",
         steps: [

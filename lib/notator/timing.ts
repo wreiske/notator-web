@@ -1,4 +1,4 @@
-import type { SonDocument } from "@/lib/son-parser/wasm-adapter";
+import { openSonDocument, type SonDocument } from "@/lib/son-parser/wasm-adapter";
 import type {
   TimingEdit,
   TimingScope,
@@ -22,6 +22,20 @@ export const quantizeNames = [
   "1/64",
   "1/96",
 ];
+
+/** Commit the reviewed track on an isolated document, retaining the
+ * original's entire live Undo history and its saved alternate. */
+export async function timingPreviewCopy(
+  doc: SonDocument, pattern: number, track: number, cmd: TimingEdit, revision: string,
+) {
+  const copy = await openSonDocument(doc.toBytes().slice().buffer);
+  try {
+    copy.timingEdit(pattern, track, cmd, revision);
+    return copy.toBytes().slice();
+  } finally {
+    copy.close();
+  }
+}
 export const quantizeModes = [
   "Musical I",
   "Musical II",

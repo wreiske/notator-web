@@ -5,6 +5,7 @@ import { NativeDialog } from "@/components/ui/NativeDialog";
 import { CommitNumberInput } from "@/components/ui/CommitInput";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import { GroovePreview } from "./GroovePreview";
+import { TimingMemoryPanel } from "./TimingMemoryPanel";
 import { triggerDownload } from "@/lib/notator/download";
 import {
   adaptiveIssues,
@@ -12,6 +13,7 @@ import {
   grooveNames,
   quantizeModes,
   quantizeNames,
+  timingPreviewCopy,
 } from "@/lib/notator/timing";
 import type {
   AdaptiveGrooveSet,
@@ -295,6 +297,7 @@ export function GrooveDesignDialog({
   const [scope, setScope] = useState<TimingScope>(initialScope);
   const [status, setStatus] = useState("");
   const [issue, setIssue] = useState("");
+  const [downloading, setDownloading] = useState(false);
   const [mode, setMode] = useState(initialMode);
   const [grid, setGrid] = useState(() =>
     initialTab === "quantize" && initialIndex != null
@@ -442,6 +445,49 @@ export function GrooveDesignDialog({
       };
     }
   }, [cmd, doc, patternIndex, selectedTrack, ppq, target, destination]);
+
+  function reviewOffsets(nextMode: number) {
+    if (tab !== "quantize" || grid !== 10 || mode === 6) setScope("track");
+    setTab("quantize");
+    setMode(nextMode);
+    setGrid(10);
+    setStatus("");
+    setIssue("");
+  }
+
+  async function downloadOff() {
+    if (
+      !preview ||
+      cmd?.kind !== "quantize" ||
+      cmd.index !== 10 ||
+      destination !== "track"
+    )
+      return;
+    setIssue("");
+    setStatus("");
+    setDownloading(true);
+    try {
+      const bytes = await timingPreviewCopy(
+        doc,
+        patternIndex,
+        selectedTrack,
+        cmd,
+        preview.revision,
+      );
+      const base = filename.replace(/\.(son|bon)$/i, "");
+      triggerDownload(
+        bytes,
+        `${base}-off-P${patternIndex}-T${selectedTrack + 1}-M${mode}.SON`,
+      );
+      setStatus("Downloaded the preview. Your open song is unchanged.");
+    } catch (err) {
+      setIssue(
+        err instanceof Error ? err.message : "Could not download this preview.",
+      );
+    } finally {
+      setDownloading(false);
+    }
+  }
 
   function saveDefinition() {
     setIssue("");
@@ -651,7 +697,7 @@ export function GrooveDesignDialog({
                   </select>
                 </label>
               )}
-              {mode === 2 && (
+              {mode === 2 && grid !== 10 && (
                 <>
                   <Numeric
                     name="Range in ticks"
@@ -668,19 +714,21 @@ export function GrooveDesignDialog({
                 </>
               )}
             </div>
-            <p className="text-notator-text-muted">
-              {
-                [
-                  "Move each attack to the closest grid line and keep the note length.",
-                  "Carry part of each shift into the next note to preserve the feel of the phrase.",
-                  "Only move notes inside the capture range. Strength sets how far they move.",
-                  "Quantize attacks and releases separately.",
-                  "Move attacks while leaving the releases in place where possible.",
-                  "Quantize every event, including controllers. The rhythm preview shows note attacks.",
-                  "Shift each note by up to half the amount. Apply keeps this exact variation.",
-                ][mode]
-              }
-            </p>
+            {(grid !== 10 || mode === 6) && (
+              <p className="text-notator-text-muted">
+                {
+                  [
+                    "Move each attack to the closest grid line and keep the note length.",
+                    "Carry part of each shift into the next note to preserve the feel of the phrase.",
+                    "Only move notes inside the capture range. Strength sets how far they move.",
+                    "Quantize attacks and releases separately.",
+                    "Move attacks while leaving the releases in place where possible.",
+                    "Quantize every event, including controllers. The rhythm preview shows note attacks.",
+                    "Shift each note by up to half the amount. Apply keeps this exact variation.",
+                  ][mode]
+                }
+              </p>
+            )}
           </>
         )}
         {tab === "preset" && (
@@ -908,6 +956,16 @@ export function GrooveDesignDialog({
               }
             />
           </>
+        )}
+        {preview?.memory && !warning && (
+          <TimingMemoryPanel
+            memory={preview.memory}
+            mode={mode}
+            group={destination !== "track"}
+            onReview={reviewOffsets}
+            onDownload={destination === "track" ? downloadOff : undefined}
+            busy={downloading}
+          />
         )}
         {preview && (
           <GroovePreview preview={preview} bpm={tempo ?? song.tempo} />

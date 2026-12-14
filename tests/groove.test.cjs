@@ -23,6 +23,7 @@ const {
   rhythmGuide,
   gridChoices,
   compareAttacks,
+  timingPreviewCopy,
 } = require("../lib/notator/timing.ts");
 const {
   GrooveDesignDialog,
@@ -281,6 +282,55 @@ test("the separate Undo comparison follows the file swap and leaves the open son
     matches: 2,
     different: new Set([-10]),
   });
+});
+
+test("Quantize Off offers distinct interpretations and a download with no live edits", async (t) => {
+  const doc = await song(t);
+  const q = { kind: "quantize", mode: 1, index: 4, range: 22, strength: 55 };
+  const first = doc.timingEdit(1, 5, q);
+  doc.timingEdit(1, 5, q, first.revision);
+  const input = doc.toBytes().slice();
+  const before = doc.savedTake();
+  assert.ok(before);
+  const cmd = { ...q, index: 10 };
+  const p = doc.timingEdit(1, 5, cmd);
+  const m = p.memory;
+  assert.equal(m.back, undefined);
+  assert.ok(m.stored.attacks > 0);
+  assert.deepEqual(
+    m.choices.map((c) => c.mode),
+    [1, 3, 4, 5],
+  );
+  assert.equal(m.undoAttacks, 7);
+  assert.equal(m.choices[0].matching, 7);
+  assert.ok(m.choices[1].matching < 7);
+  const html = renderToStaticMarkup(
+    createElement(GrooveDesignDialog, {
+      doc,
+      open: true,
+      song: doc.songData(),
+      patternIndex: 1,
+      selectedTrack: 5,
+      initialTab: "quantize",
+      initialIndex: 10,
+      initialMode: 1,
+      onDocumentMutated: assert.fail,
+      onClose: assert.fail,
+    }),
+  );
+  assert.match(html, /Linked notes/);
+  assert.match(html, /7 match Undo/);
+  assert.match(html, /Download preview as .SON/);
+  const bytes = await timingPreviewCopy(doc, 1, 5, cmd, p.revision);
+  const downloaded = await openSonDocument(bytes);
+  t.after(() => downloaded.close());
+  assert.deepEqual(downloaded.savedTake().current.attacks, p.after);
+  assert.deepEqual(doc.toBytes(), input);
+  assert.deepEqual(doc.savedTake(), before);
+  await assert.rejects(timingPreviewCopy(doc, 1, 5, cmd, "outdated"));
+  const group = doc.patternTiming(1, 5, "pattern", cmd);
+  assert.deepEqual(group.memory, m);
+  assert.deepEqual(doc.toBytes(), input);
 });
 
 test("all four Groove Design panels render without triggering an edit", async (t) => {

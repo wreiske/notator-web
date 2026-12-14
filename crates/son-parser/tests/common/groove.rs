@@ -8,6 +8,17 @@ use son_parser::song::P_HIGH_RESOLUTION;
 pub const SLOT: u16 = 36; // P1 T5
 
 pub fn probe(scale: u32, variant: u32, kind: &str, value: i8, arg: u8) -> SonImage {
+    if variant == 32 {
+        // One paired note and a controller. Linked and individual reads
+        // return visibly different offsets after quantizing to sixteenths.
+        let mut img = probe(scale, 0, kind, value, arg);
+        let t = img.track_mut(SLOT).unwrap();
+        t.events.clear();
+        t.header[4] = 10;
+        t.insert_note(T + 7, 12, 52, 100, 0);
+        t.insert_event(Event::new(11, 7, T + 31, 80, 0, 16));
+        return img;
+    }
     let mut img = SonImage::parse(include_bytes!("../fixtures/AUTOLOAD.SON")).unwrap();
     img.set_param_u8(P_HIGH_RESOLUTION, (scale - 1) as u8);
     img.set_param_u8(0x32d, [1, 12, 24, 96][variant as usize % 4]);
