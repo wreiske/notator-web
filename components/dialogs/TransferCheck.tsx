@@ -2,6 +2,7 @@
 
 import { useId, useMemo, useState } from "react";
 import { parseReplies, transferCheck } from "@/lib/midi/transfer-check";
+import { TransferBytes } from "./TransferBytes";
 import type {
   AtariDumpStep,
   BulkDumpStep,
@@ -35,14 +36,15 @@ export function TransferCheck({
   );
   const [limit, setLimit] = useState(24);
   const result = useMemo(() => {
-    if (!plan.some((s) => s.action.kind !== "payload" || s.action.short))
-      return;
+    if (!plan.length) return;
     // A document refresh replaces the original steps and plan together.
     if (
       steps.length !== plan.length ||
       steps.some((s, i) => s.eventIndex !== plan[i].eventIndex)
     )
       return;
+    if (!plan.some((s) => s.action.kind !== "payload" || s.action.short))
+      return null;
     return transferCheck(
       steps,
       streams,
@@ -50,7 +52,13 @@ export function TransferCheck({
       mode === "bytes" ? (replies?.rows ?? []) : mode,
     );
   }, [mode, replies, steps, streams, plan]);
-  if (!result) return null;
+  if (result === undefined) return null;
+  if (result === null)
+    return (
+      <div className="border-b border-notator-border px-2.5 py-0.5">
+        <TransferBytes steps={steps} streams={streams} plan={plan} />
+      </div>
+    );
   const { web, error, original, serial } = result;
   const custom = mode === "bytes";
   const valid = !replies?.error;
@@ -217,6 +225,12 @@ export function TransferCheck({
                 the Atari. Standard sends require F7.
               </p>
             )}
+            <TransferBytes
+              steps={steps}
+              streams={streams}
+              plan={plan}
+              result={result}
+            />
             <p className="font-semibold text-notator-text">
               3.21 sequence · tick positions before reply delays
             </p>

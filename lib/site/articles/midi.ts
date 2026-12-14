@@ -177,6 +177,16 @@ export const midiGuides: Guide[] = [
         note: "A channel message can interrupt a SysEx reply and release the Atari’s wait for its end. The standard web transfer waits for F7. Check any missing packet warnings before sending. A final wait can cause 3.21 to treat the track end as instrument data.",
       },
       {
+        title: "Compare a MIDI capture",
+        body: "Select **Compare transfer bytes** under **Check device replies**. For ordinary packets, look directly under **Bulk Dump Sequence**.",
+        steps: [
+          "Choose **Compare capture…** and open raw SysEx (.syx or .bin) or a Hatari MIDI log (.txt) up to 4 MiB. Use this track’s output alone. The file stays on your device.",
+          "Select the first difference. The editor jumps to that byte and shows the original event and tick. A dash means the byte is missing.",
+          "Look for an extra F7, an unfinished message or data from the end of the track. Check the song for a missing packet before connecting an instrument.",
+        ],
+        note: "The check skips MIDI Clock and other realtime bytes. It compares outgoing data. A match cannot confirm that the instrument received it.",
+      },
+      {
         title: "Review a reply before continuing",
         body: "On a local song with complete packets and waits, open **Review 3.21 replies · Serial MIDI**. This needs a dedicated duplex serial MIDI adapter. Back up the instrument and check its device ID first.",
         steps: [

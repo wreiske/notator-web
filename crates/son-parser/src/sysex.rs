@@ -177,6 +177,10 @@ pub struct AtariDumpStep {
     /// reply wait can delay the actual write without advancing this cursor.
     pub tick: u32,
     pub action: AtariDumpAction,
+    /// N:148dc can treat the terminator itself as a short packet. Keep
+    /// these two bytes on the read-only comparison side of the API.
+    #[cfg_attr(feature = "wasm", serde(skip_serializing_if = "Option::is_none"))]
+    pub end_data: Option<[u8; 2]>,
 }
 
 /// Trace framing and read-ahead from the unfiltered six-byte records.
@@ -198,16 +202,18 @@ pub fn atari_dump_plan(t: &TrackBlock) -> Vec<AtariDumpStep> {
             let end = !short && !matches!(wait, Some(Wait::WaitBytesContinue { .. }));
             steps.push(AtariDumpStep {
                 event_index: i, tick, action: Action::Payload { start, end, short },
+                end_data: None,
             });
             if let Some(Wait::WaitBytesContinue { count } | Wait::WaitBytesRestart { count }) = wait {
                 let next = t.events.get(i + 2).is_some_and(|e| e.status() == 15);
                 // N:148dc tests just the status nibble. The usual 7FFFFFFF
-                // terminator can be misread as two data bytes. Keep their
-                // contents out of the plan and every live output.
+                // terminator can be misread as two data bytes. Only the
+                // offline check sees these. Never append them to a stream.
                 let reads_end = i + 2 == t.events.len() && t.end_mark[1] >> 4 == 15;
                 steps.push(AtariDumpStep {
                     event_index: i + 1, tick,
                     action: Action::Bytes { count, restart, trailing_eox: !next && !reads_end, reads_end },
+                    end_data: reads_end.then_some([t.end_mark[0] & 0x7f, t.end_mark[4] >> 1]),
                 });
                 if next {
                     resume = Some((tick, restart));
@@ -221,7 +227,7 @@ pub fn atari_dump_plan(t: &TrackBlock) -> Vec<AtariDumpStep> {
                 _ if steps.last().is_some_and(|step| step.event_index == i) => continue,
                 _ => Action::Skipped,
             };
-            steps.push(AtariDumpStep { event_index: i, tick: ev.position(), action });
+            steps.push(AtariDumpStep { event_index: i, tick: ev.position(), action, end_data: None });
         }
     }
     steps

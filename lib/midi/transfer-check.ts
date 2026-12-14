@@ -137,7 +137,7 @@ export function transferCheck(
     immediate = 0,
     extraEox = 0,
     readsEnd = 0;
-  for (const { action, eventIndex, tick } of plan) {
+  for (const { action, eventIndex, tick, endData } of plan) {
     const event = events.get(eventIndex);
     if (!event) throw new Error("The transfer has changed. Reopen the editor.");
     const saved = event.step === "packet" ? event.message.tick : event.tick;
@@ -179,6 +179,12 @@ export function transferCheck(
           readsEnd++;
           atariBytes += 2 + Number(action.restart);
           text += " · reads the track end as data";
+          if (endData) {
+            const hex = endData.map((b) =>
+              b.toString(16).padStart(2, "0").toUpperCase(),
+            );
+            text += " · " + hex.join(" ");
+          }
         }
         break;
       }

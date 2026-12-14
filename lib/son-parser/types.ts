@@ -1472,6 +1472,8 @@ export type BulkDumpStep =
 export type AtariDumpStep = {
   eventIndex: number;
   tick: number;
+  /** When the original treated the end marker as data. Offline only. */
+  endData?: [number, number];
   action:
     | { kind: "payload"; start: boolean; end: boolean; short: boolean }
     | { kind: "bytes"; count: number; restart: boolean; trailingEox: boolean; readsEnd: boolean }

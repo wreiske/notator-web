@@ -3,6 +3,10 @@
 // never submitted to the normal MIDI sender or to a real device.
 const { keys, cases, generate, input } = require("./bulk321.cjs");
 const { dumpCommands } = require("../../lib/midi/bulk-transfer.ts");
+const {
+  transferBytes,
+  readTransferCapture,
+} = require("../../lib/midi/transfer-bytes.ts");
 const { transferCheck } = require("../../lib/midi/transfer-check.ts");
 const { sendSerialDump } = require("../../lib/midi/serial-dump.ts");
 const { song } = require("./launch321.cjs");
@@ -134,10 +138,9 @@ function original(steps, plan, scale) {
         gates.push(["bytes", a.count, tick * scale]);
         if (a.count) parts.push({ at: bytes.length, count: a.count });
         if (a.trailingEox) bytes.push(247);
-        // All synthetic fixtures end with 7FFFFFFF 0000.
         if (a.readsEnd) {
           if (a.restart) bytes.push(240);
-          bytes.push(127, 0);
+          bytes.push(...plan[k].endData);
         }
         break;
       case "eox":
@@ -216,6 +219,18 @@ async function compare(folder, file, counts) {
     const check = (choice) => transferCheck(steps, streams, plan, choice);
     const all = check("all"),
       missing = check("none");
+    if (ref.length) {
+      const capture = readTransferCapture(
+        fs.readFileSync(join(folder, "midi.txt")),
+        true,
+      );
+      assert.deepEqual(Array.from(capture), ref);
+    }
+    for (const result of [all, missing]) {
+      const preview = transferBytes(steps, streams, plan, result);
+      assert.deepEqual(Array.from(preview.original), ref);
+      assert.equal(preview.browser?.length, result.web?.bytes);
+    }
     assert.equal(all.original.bytes, ref.length);
     assert.equal(missing.original.bytes, ref.length);
     assert.equal(

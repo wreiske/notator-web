@@ -236,7 +236,14 @@ fn original_dump_plan_uses_record_adjacency_and_does_not_modify_track() {
     assert_eq!(plan[3].action, Bytes { count: 2, restart: true, trailing_eox: false, reads_end: false });
     assert_eq!(plan[4].action, Payload { start: true, end: true, short: false });
     assert_eq!(plan[5].action, Bytes { count: 2, restart: true, trailing_eox: false, reads_end: true });
+    assert_eq!(plan[5].end_data, Some([127, 0]));
+    assert!(plan[..5].iter().all(|s| s.end_data.is_none()));
+    let safe = reassemble_sysex_streams(&t);
+    t.end_mark = [0x53, 0xff, 0xff, 0xff, 0x20, 0];
+    assert_eq!(atari_dump_plan(&t)[5].end_data, Some([83, 16]));
+    assert_eq!(reassemble_sysex_streams(&t), safe);
     t.end_mark = [0x00, 0x0f, 0xff, 0xff, 0, 0];
+    assert_eq!(atari_dump_plan(&t)[5].end_data, None);
     assert_eq!(atari_dump_plan(&t)[5].action,
         Bytes { count: 2, restart: true, trailing_eox: true, reads_end: false });
     t.events[0] = pack_sysex_event(TICK_ORIGIN + 6, &[0x7d, 5]).unwrap();

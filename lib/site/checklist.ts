@@ -704,6 +704,11 @@ export const checklist: Area[] = [
         "The one-send serial option matched 354 waits, 238 exceptions and 6,084 transmitted bytes with simulated adapters. The next transfer returns to manual review. Normal sends stop on timeout.",
         "reviewing-serial-replies",
       ),
+      compared(
+        "Track ends and outgoing bytes",
+        "Compare transfer bytes matched 300 bytes across 36 track endings, including 20 cases where the Atari read the end marker as instrument data. You can compare a local capture without connecting a device.",
+        "track-ends-and-outgoing-bytes",
+      ),
       partial(
         "Incomplete and ambiguous SysEx",
         "The original could leave a short message open, send an extra F7 or read past the last packet. The offline check can reproduce those bytes. The live sender requires complete messages.",

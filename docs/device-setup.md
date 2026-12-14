@@ -156,6 +156,12 @@ For two P_USER 125 waits on the same input, put `F0 7D F7` on the first line and
 
 If a wait is ignored or the end marker appears as data, check for an intervening event or missing packet in the source. Avoid sending a damaged setup. [See the chained transfer measurements](../tools/oracle/321.md#chained-and-interrupted-transfers).
 
+### Compare outgoing bytes
+
+Select **Compare transfer bytes** under **Check device replies**, or directly under **Bulk Dump Sequence** for a track with plain packets. To test a timeout, choose **No replies**. The browser row includes the closing F7 when a serial transfer would stop inside a packet. If the sequence is invalid the panel explains why the browser blocks it.
+
+Choose **Compare capture…** to read raw SysEx (.syx or .bin) or a Hatari MIDI log (.txt with a time and one hex byte per line), up to 4 MiB. Use the output of this track alone. The check ignores realtime traffic such as MIDI Clock. In a log, it also skips channel traffic. It keeps unfinished messages and extra F7s. Select the first difference to see its position in the original transfer, counting from byte 1. A dash marks a missing byte. **Clear capture** or close the byte viewer to discard the local comparison. [See the track end tests](../tools/oracle/321.md#track-ends-and-outgoing-bytes).
+
 ### Review a reply on a dedicated serial adapter
 
 **Review 3.21 replies · Serial MIDI** is a manual send for a local song. It appears on browsers with Web Serial when the track has a reply wait and complete outgoing messages. Skipped waits, short payloads, unexpected extra F7 bytes and end markers read as data remain offline. Use the offline check first. Save a backup of the instrument's memory and verify the model, channel, device ID and MIDI routing.
