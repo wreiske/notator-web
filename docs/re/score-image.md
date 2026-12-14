@@ -1,6 +1,6 @@
 # Score printer output
 
-The full score editor's **IMG** button opens a monochrome preview of the selected parts and print range. Choose the loaded printer, an original Notator size, or the A4 or Letter paper from the toolbar. Save a page as a GEM bitmap or download a ZIP of every page with numbered 8.3 filenames. All rendering and file generation happens locally. The printer's Atari path is never used as a download path.
+The full score editor's **IMG / PDF** button opens a monochrome preview of the selected parts and print range. Choose the loaded printer, an original Notator size, or the A4 or Letter paper from the toolbar. Save a page as a GEM bitmap, download a ZIP of numbered 8.3 files or save the whole range in one PDF. All rendering and file generation happens locally. The printer's Atari path is never used as a download path.
 
 ## Dimensions
 
@@ -15,6 +15,20 @@ Three original image printer adaptations produced these headers under Notator SL
 Offsets below start at the Slot 6 printer body after the 44-byte header. For a current driver (byte 9 equals 1) of type IMG (byte 2 equals 4), the width is the word at 0 rounded down to a multiple of eight. Height is the word at 4. Changing byte 11 to 02, 12, 22, 32, 42 and 52 hex at 645 × 522 yielded 640 × 522 every time. The three pixel sizes repeated in the order 300, 72, 180, 300, 300, 72 dpi.
 
 Those two header words match a sign-extended low byte of the rounded micrometre value. Keep the legacy values when matching a driver. For paper sizes use the full unsigned values 353, 141 and 85 respectively. This distinction matters to a desktop publishing package that sizes a bitmap from the metadata.
+
+## PDF page size
+
+**IMG / PDF** shows the intended dimensions in millimeters. A4 uses 210 × 297 mm and Letter uses 8.5 × 11 inches. An original or song printer uses the bitmap dimensions divided by its nominal resolution. The PDF page size therefore avoids interpreting the sign-extended pixel word as an unsigned length. At 180 dpi the 1,064 × 710 page measures 150.1 × 100.2 mm. The .IMG export still writes the original header.
+
+Each sheet embeds the preview as a one-bit grayscale image with inverted sample values so a set bit means ink. The file requests no print scaling. On dot-sized sheets the page box avoids rounding up a fractional point to the next device pixel in a single-precision viewer. A sub-dot inset prevents a transform rounded below zero from dropping a full row. Use **Actual size** or **100%** in the print dialog. An individual driver can override that choice or have unprintable margins.
+
+Nine two-page files covered A4, Letter and the three original printer sizes at 72, 180 and 300 dpi. Reading the page boxes and decompressing each embedded bitmap independently preserved all 18 arrays of source bytes. Poppler and PDFium both reproduced all six Atari-size pages dot for dot at their native resolutions with a 50% grayscale threshold. The test runs independently of the 3.21 page comparisons. It verifies digital output only.
+
+```sh
+SON_PDF_PRINT=1 node --test tests/score-pdf.test.cjs
+```
+
+The optional rendering check uses Poppler's `pdftoppm`. The other tests read the PDF object offsets, compressed or raw image streams and page dimensions directly. They also exercise invalid bitmaps and cancellation.
 
 ## Encoding and verification
 

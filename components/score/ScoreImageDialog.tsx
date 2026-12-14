@@ -10,6 +10,7 @@ import {
   type ImgMode,
 } from "@/lib/score/img";
 import { imageArchive } from "@/lib/score/image-archive";
+import { scorePdf, sheetDimensions } from "@/lib/score/print-pdf";
 import { PAPER } from "@/lib/score/pages";
 import { encodeGemImg } from "@/lib/son-parser/wasm-adapter";
 import type { ImgPrinter } from "@/lib/son-parser/types";
@@ -78,8 +79,12 @@ export function ScoreImageDialog({ score, name, close }: Props) {
           }
         }
         const reducedPage = sheets.findIndex(s => s.querySelector("[data-reduced-font]"));
+        if (!sheets.length) throw new Error("No music in the selected print range.");
+        setIndex(current => Math.min(current, sheets.length - 1));
         setJob({ profile, sheets, slurPage, missing: [...missing], reducedPage });
       } catch (error) {
+        setJob(undefined);
+        setPreview(undefined);
         setError(message(error));
       }
     });
@@ -89,7 +94,7 @@ export function ScoreImageDialog({ score, name, close }: Props) {
   }, [score, mode, paper, dpi, loaded, legacyEndBracket, legacySlurs, legacyNarrow, legacyFontReduction]);
 
   useEffect(() => {
-    if (!job) return;
+    if (!job?.sheets[index]) return;
     const request = new AbortController();
     rasterPage(job.sheets[index], job.profile, request.signal)
       .then((bits) => {
@@ -130,23 +135,32 @@ export function ScoreImageDialog({ score, name, close }: Props) {
     setLegacyEndBracket(false);
     setLegacySlurs(false);
     setLegacyNarrow(false);
+    setLegacyFontReduction(false);
     showPage(0);
   }
 
-  async function save(all: boolean) {
+  async function save(format: "page" | "zip" | "pdf") {
     if (!preview || !job || !printer || exporting.current) return;
     const request = new AbortController();
     exporting.current = request;
     setError("");
     try {
+      const readPage = async (i: number) => {
+        setBusy("Preparing page " + (i + 1) + " of " + count + "…");
+        return i === index ? preview : rasterPage(job.sheets[i], job.profile, request.signal);
+      };
+      if (format === "pdf") {
+        const file = await scorePdf(job.profile, count, readPage, request.signal);
+        request.signal.throwIfAborted();
+        const title = name.replace(/[^\p{L}\p{N}_.-]+/gu, "_").slice(0, 120);
+        triggerDownload(file, (title || "Score") + ".pdf");
+        return;
+      }
+      const all = format === "zip";
       const pages: Uint8Array[] = [];
       let total = 0;
       for (let i = all ? 0 : index; i < (all ? count : index + 1); i++) {
-        setBusy("Preparing page " + (i + 1) + " of " + count + "…");
-        const bits =
-          i === index
-            ? preview
-            : await rasterPage(job.sheets[i], job.profile, request.signal);
+        const bits = await readPage(i);
         const encoded = await encodeGemImg(bits, printer);
         request.signal.throwIfAborted();
         total += encoded.length;
@@ -178,7 +192,7 @@ export function ScoreImageDialog({ score, name, close }: Props) {
     <NativeDialog
       id="score-image"
       open
-      title="Export GEM image"
+      title="Export GEM image or PDF"
       subtitle={score.songTitle || "Notator Score"}
       onClose={() => {
         exporting.current?.abort();
@@ -202,16 +216,24 @@ export function ScoreImageDialog({ score, name, close }: Props) {
               type="button"
               className={button}
               disabled={!preview || !!busy}
-              onClick={() => save(true)}
+              onClick={() => save("zip")}
             >
               All pages (.ZIP)
             </button>
           )}
           <button
             type="button"
+            className={button}
+            disabled={!preview || !!busy}
+            onClick={() => save("pdf")}
+          >
+            {count > 1 ? "All pages (.PDF)" : "Save PDF"}
+          </button>
+          <button
+            type="button"
             className="notator-btn rounded border-notator-accent bg-notator-accent/10 px-3 py-1.5 text-notator-accent disabled:opacity-40"
             disabled={!preview || !!busy}
-            onClick={() => save(false)}
+            onClick={() => save("page")}
           >
             Save {count && index < count ? imgName(name, index, count) : ".IMG"}
           </button>
@@ -419,13 +441,11 @@ export function ScoreImageDialog({ score, name, close }: Props) {
           </div>
         )}
       </div>
-      <p className="mt-2 text-notator-text-muted">
-        {mode === "paper"
-          ? "Uses the current score and print range. Choose a Notator printer for Atari-compatible page sizes."
-          : "Keeps the original printer header, including its pixel size. Choose " +
-            PAPER[paper].name +
-            " for true physical dimensions."}
-      </p>
+      {job && <p className="mt-2 text-notator-text-muted">
+        PDF pages measure <strong className="text-notator-text">{sheetDimensions(job.profile).label}</strong>.
+        {" "}Print at actual size (100%).
+        {mode !== "paper" && " GEM images keep the original printer header."}
+      </p>}
     </NativeDialog>
   );
 }

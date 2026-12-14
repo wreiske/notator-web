@@ -42,7 +42,7 @@ export function imageProfile(
   }
   // Work in actual printer dots for legacy page geometry.
   const page = mode === "paper" ? sheet : { width, height, dpi: printer.dpi };
-  return { printer, page };
+  return { printer, page, paper: mode === "paper" ? paper : undefined };
 }
 
 export type ImageProfile = ReturnType<typeof imageProfile>;

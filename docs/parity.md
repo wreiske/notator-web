@@ -131,7 +131,7 @@ The [partbox comparison](../tools/oracle/321.md#independent-music-signs) uses 13
 
 The [GDOS comparison](../tools/oracle/321.md#gdos-lettering) checks the actual exposed ink. On 198 marked pages, 91 matched exactly and all stayed within four dots. It covers two local font families, the three built-in slots, the five scales, 72/180/300 dpi, five text anchors, chord settings and lyrics. Lettering outside these samples can differ. In **IMG** the optional 3.21 font reduction can lose strokes as it did on the original.
 
-Use the original printer adaptation and local font files when comparing stored sizes. Preview the page before printing. A modern browser or operating system may scale the print job.
+Use the original printer adaptation and local font files when comparing stored sizes. **IMG / PDF** can save a [PDF at the selected printer size](re/score-image.md#pdf-page-size). Its six Atari-size test pages rendered dot for dot in two readers. Select 100% when printing. A physical printer can still scale the result or clip the margins.
 
 [Repeat signs and multibar rests](../tools/oracle/321.md#repeats-and-multibar-rests) matched the positions of all 294 closing rules and the visible bounds of all 99 signs and 63 counts on 102 pages.
 

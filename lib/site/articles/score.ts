@@ -125,7 +125,7 @@ export const scoreGuides: Guide[] = [
     art: "score",
     title: "Print sheet music or export a score",
     description:
-      "Prepare A4 or US Letter pages, save a PDF from the print dialog, export vector SVG or make a monochrome Atari GEM .IMG.",
+      "Save a print-size PDF, export vector SVG or make a monochrome Atari GEM .IMG. Choose A4, US Letter or the dimensions of an original Notator printer.",
     keywords:
       "print score sheet music export PDF page layout engraving printer GEM IMG SVG fonts GDOS zoom margins",
     action: example,
@@ -148,7 +148,7 @@ export const scoreGuides: Guide[] = [
         body: "Open **Layout / Staff → Fonts**. The first three slots are built in. Choose **+** on another slot to attach a local GDOS .FNT file. Enable it and select its number and scale for the style you want. Choose **Save Fonts & Styles**. The song saves names and settings. Font files stay in your browser for this session.",
         steps: [
           "Match the three columns to your files. The screen and 72 dpi share one column. The 180 and 300 dpi printers have their own.",
-          "Open **IMG** and check the lettering. Look for a missing filename if a word appears in a small substitute face.",
+          "Open **IMG / PDF** and check the lettering. Look for a missing filename if a word appears in a small substitute face.",
           "If strokes look scrambled, enable **GDOS byte-order detection** and attach the file again. Leave that setting off for original Notator fonts.",
           "If the original print clipped small letters, **Match the 3.21 font reduction** reproduces that effect with a reduced local font. Leave it off for clearer words.",
         ],
@@ -164,10 +164,20 @@ export const scoreGuides: Guide[] = [
             "A single vector file containing all pages in Page mode, or the scrolling score.",
           ],
           [
-            "IMG",
-            "Monochrome Atari GEM image. Choose page size and resolution, then save a page or all pages as a ZIP.",
+            "IMG / PDF",
+            "Monochrome print preview. Save one GEM image, all images in a ZIP or the whole range in a single PDF.",
           ],
         ],
+      },
+      {
+        title: "Keep the page at its intended size",
+        body: "Choose **IMG / PDF**. For a regular sheet, select **A4** or **Letter** and choose the resolution. For a copy of an Atari page, choose a song printer or a 3.21 profile. Confirm the dimensions under the preview before saving.",
+        steps: [
+          "Select **Save PDF** for a single sheet or **All pages (.PDF)** for a longer score.",
+          "Choose **Actual size** or **100%** when printing. Check the preview for clipped edges if the printer needs margins.",
+          "If you need to enlarge an Atari part to fill a modern sheet, choose **Fit** in the print dialog. This changes the physical size.",
+        ],
+        note: "A 1064-dot line measures about 150 mm at 180 dpi and 90 mm at 300 dpi. The PDF keeps that distinction. Actual pixels zooms the preview on screen.",
       },
       {
         title: "Check a very narrow part",

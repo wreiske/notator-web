@@ -725,11 +725,11 @@ export function ScoreEditorModal({
           <button
             type="button"
             id="btn-export-score-img"
-            title="Preview and save a monochrome Atari GEM image"
+            title="Preview a monochrome Atari GEM image or save a PDF at print size"
             onClick={()=>setImgJob({name:exportName, score:{...outputProps, options:{...options, range:useLimits?savedRange:undefined}}})}
             className="notator-btn shrink-0 rounded border-notator-border bg-notator-bg px-2 py-0.5 text-[9px] text-notator-text-muted hover:border-notator-accent hover:text-notator-text"
           >
-            IMG…
+            IMG / PDF…
           </button>
           <button
             type="button"

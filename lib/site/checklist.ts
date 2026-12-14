@@ -465,9 +465,14 @@ export const checklist: Area[] = [
         "198 marked pages covered five text positions, five font scales and three resolutions. The exposed ink matched exactly on 91 pages and stayed within four dots on all 198.",
         "gdos-lettering",
       ),
+      tested(
+        "PDF at printer size",
+        "All 18 embedded page images retained every source byte. Two PDF readers rendered the six Atari-size sheets at the selected resolution with no changed dots.",
+        docs + "/re/score-image.md#pdf-page-size",
+      ),
       partial(
         "Printed size and printer differences",
-        "Other fonts, print drivers and browser scaling can change the result. When three bars fit into two display steps, some bracket segments even changed between Atari prints.",
+        "A physical printer can scale the sheet or clip edges. Other local fonts and drivers may differ. With three bars in two display steps, even some Atari prints disagreed.",
         report + "#score",
       ),
     ],
