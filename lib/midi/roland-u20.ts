@@ -1,6 +1,7 @@
 // Read-only rendering of the DT1 records decoded in roland_u20.rs.
 import type { DevicePart } from "./device-dumps";
 import type { VoiceLayer } from "./device-profile";
+import { timbreVoice, u20Layers } from "./u20-voice";
 export const U20 = "Roland U-20";
 export type U20Part = {
   timbre: number;
@@ -22,6 +23,8 @@ export type SoundPatch = Named & {
   rhythm: number;
   rhythmChannel: number;
   rhythmLevel: number;
+  rhythmReceiveVolume: boolean;
+  rhythmReceiveHold: boolean;
   boost: boolean;
   chorusType: number;
   chorusLevel: number;
@@ -34,6 +37,8 @@ export type Timbre = Named &
   PCM & {
     level: number;
     detune: number;
+    velocitySensitivity?: number | null;
+    pressureSensitivity?: number | null;
     adsr: number[];
     coarse: number;
     fine: number;
@@ -132,20 +137,26 @@ const u20Families: [number, number | "drum" | null][] = [
   [92, 73],
   [94, 77],
   [95, 88],
-  [96, null],
+  [96, 88],
   [100, 54],
   [102, 82],
-  [103, null],
+  [103, 55],
   [106, 62],
-  [107, null],
+  [107, 61],
   [110, 50],
   [111, 45],
-  [114, null],
+  [112, 98],
+  [113, 93],
+  [114, 112],
   [115, 46],
   [118, 80],
   [120, 81],
   [121, 45],
-  [127, null],
+  [122, 93],
+  [123, 121],
+  [124, 120],
+  [126, 103],
+  [127, 87],
   [128, "drum"],
 ];
 
@@ -380,13 +391,14 @@ export function timbreLayers(t: Timbre, p?: U20Part): VoiceLayer[] {
     maxVelocity,
     level,
     pan: pan(p?.pan ?? 7),
+    u20: timbreVoice(t, pan(p?.pan ?? 7), p),
     shift: t.coarse,
     cents: t.fine,
     receiveHold: p?.receiveHold,
     bendDown: t.bendDown,
     bendUp: t.bendUp,
   };
-  if (typeof gm === "number") return [{ ...layer, gm }];
+  if (typeof gm === "number") return u20Layers(t, layer, gm);
   const layers: VoiceLayer[] = [];
   for (let key = low; key <= high; key++) {
     const drumKey = u20Drum(t, key + t.coarse);
@@ -470,7 +482,21 @@ export function u20Parts(lib: Memory, patch: SoundPatch) {
   if (patch.rhythmChannel < 16 && patch.rhythmLevel) {
     const r = patchRhythm(lib, patch);
     const keys = r?.instruments.filter((k) => !silentKey(k)) ?? [];
-    const layers = keys.flatMap((k) => rhythmLayer(k, patch.rhythmLevel) ?? []);
+    const layers = keys.flatMap((k) => {
+      const layer = rhythmLayer(k, patch.rhythmLevel);
+      if (!layer) return [];
+      layer.receiveHold = patch.rhythmReceiveHold;
+      layer.u20 = {
+        level: Math.round((127 * k.level) / 31),
+        mix: {
+          level: patch.rhythmLevel,
+          pan: layer.pan,
+          receiveVolume: patch.rhythmReceiveVolume,
+          receivePan: false,
+        },
+      };
+      return [layer];
+    });
     add(patch.rhythmChannel, layers);
     if (keys.length > layers.length) missing.add(patch.rhythmChannel);
   }

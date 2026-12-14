@@ -30,13 +30,13 @@ fn dense_banks_include_card_crossings_and_odd_packet_boundaries() {
     let mut bytes = vec![0; 128 * 80];
     for (i, b) in bytes.chunks_mut(80).enumerate() {
         b[..8].copy_from_slice(format!("Test {i:03}").as_bytes());
-        b[26..29].copy_from_slice(&[3 << 5, 9, 228]);
+        b[26..29].copy_from_slice(&[3 << 5, 9 | ((i as u8 & 3) << 5), 228]);
         b[30..38].copy_from_slice(&[i as u8 | 128, 0x42, 0x67, 0x7f, 0x94, 0xe5, 9, 98]);
     }
     let mut p = bank(3 * AREA, 16, &bytes, 127);
     let mut tones = vec![0; 256 * 32];
     for (i, b) in tones.chunks_mut(32).enumerate() {
-        b[12..22].copy_from_slice(&[i as u8, 0, 0, 101, 0x24, 0x96, 51, 20, 78, 0]);
+        b[12..22].copy_from_slice(&[i as u8, 0, i as u8, 101, 0x24, 0x96, 51, 20, 78, 0]);
     }
     p.extend(bank(2 * AREA, 16, &tones, 128));
     p.extend(bank(0, 16, &[124, 0x30, 0, 0, 42, 16], 11));
@@ -55,6 +55,8 @@ fn dense_banks_include_card_crossings_and_odd_packet_boundaries() {
     assert!(control.receive_timbre && control.reverb && control.chorus);
     for (n, b) in lib.patches.iter().enumerate() {
         assert_eq!(b.name, format!("Test {n:03}"));
+        assert_eq!(b.rhythm_receive_hold, n & 1 != 0);
+        assert_eq!(b.rhythm_receive_volume, n & 2 != 0);
         assert_eq!(b.number, n as u8);
         assert_eq!(
             (b.rhythm, b.rhythm_channel, b.rhythm_level, b.boost),
@@ -78,6 +80,8 @@ fn dense_banks_include_card_crossings_and_odd_packet_boundaries() {
             ((n / 128) as u8, (n % 128 + 1) as u8, -12, -13)
         );
         assert_eq!(b.adsr, [4, 2, 6, 9]);
+        assert_eq!(b.velocity_sensitivity, ((n & 15) != 0).then_some((n & 15) as i8 - 8));
+        assert_eq!(b.pressure_sensitivity, (n >= 16).then_some((n >> 4) as i8 - 8));
         assert_eq!((b.bend_down, b.bend_up), (0, 2));
     }
 }

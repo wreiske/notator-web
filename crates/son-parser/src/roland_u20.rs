@@ -56,6 +56,8 @@ pub struct Sound {
     pub rhythm: u8,
     pub rhythm_channel: u8,
     pub rhythm_level: u8,
+    pub rhythm_receive_volume: bool,
+    pub rhythm_receive_hold: bool,
     pub boost: bool,
     pub chorus_type: u8,
     pub chorus_level: u8,
@@ -93,6 +95,9 @@ pub struct Timbre {
     pub media: u8,
     pub level: u8,
     pub detune: u8,
+    /// A zero nibble is reserved. The center of the signed range is eight.
+    pub velocity_sensitivity: Option<i8>,
+    pub pressure_sensitivity: Option<i8>,
     pub adsr: [u8; 4],
     pub coarse: i8,
     pub fine: i8,
@@ -172,6 +177,8 @@ fn sound(number: u8, b: &[u8]) -> Sound {
         rhythm: (b[26] >> 5) & 3,
         rhythm_channel: b[27] & 31,
         rhythm_level: b[28] & 127,
+        rhythm_receive_volume: b[27] & 64 != 0,
+        rhythm_receive_hold: b[27] & 32 != 0,
         boost: b[28] & 128 != 0,
         chorus_type: b[15] >> 5,
         chorus_level: ((word(b, 12) >> 6) & 31) as u8,
@@ -181,12 +188,15 @@ fn sound(number: u8, b: &[u8]) -> Sound {
 }
 
 fn timbre(number: u16, b: &[u8]) -> Timbre {
+    let sensitivity = |x: u8| (x > 0).then_some(x as i8 - 8);
     Timbre {
         number,
         name: name(b),
         tone: (b[12] & 127) + 1,
         media: ((word(b, 12) >> 7) & 31) as u8,
         detune: b[13] >> 4,
+        velocity_sensitivity: sensitivity(b[14] & 15),
+        pressure_sensitivity: sensitivity(b[14] >> 4),
         level: b[15] & 127,
         adsr: [b[16] & 15, b[16] >> 4, b[17] & 15, b[17] >> 4],
         coarse: (b[19] & 63) as i8 - 32,

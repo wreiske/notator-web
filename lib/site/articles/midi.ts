@@ -141,6 +141,17 @@ export const midiGuides: Guide[] = [
         note: "The bank picker reads the file locally. It never transmits the bank. These audition settings do not rewrite the song or clone the original instrument.",
       },
       {
+        title: "Hear a Roland U-20 or U-220 patch",
+        body: "Open **Browse sounds and part routing** under **Device setup**. Select a sound patch. The same MIDI channel can play two parts with different keys, velocities or pedal settings.",
+        steps: [
+          "Read **Receives** for each part. A part that ignores Volume or Pan keeps its saved setting when the song sends those controls. The mixer can still adjust the whole channel.",
+          "Select a timbre to see the tone and its response to velocity and pressure. Positive attack and release offsets make those stages faster. A dash means the value is unavailable.",
+          "Try a tone marked **Switch at 100**. Play the same note at velocities 99 and 100. A velocity mix blends the layers gradually instead.",
+          "Preview the selection, stage the parts you want and choose **Apply**. Check the passage again with its original dynamics.",
+        ],
+        note: "The browser uses General MIDI sounds and estimates the envelope and tuning. If you only have a program number, look for the matching bank before assuming a patch.",
+      },
+      {
         title: "Listen to the saved HR-16 kit",
         body: "Under **Device setup**, open **Browse kits, patterns and drum songs**. Choose a pattern and play a pad. Check the voice, level, pan and Tune columns, then choose **Preview** to hear the rhythm.",
         steps: [

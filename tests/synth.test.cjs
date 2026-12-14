@@ -79,6 +79,36 @@ function fixture(t) {
   return { synth, piano, other, kit, sources, decodes, requests };
 }
 
+test("U-20 layers keep live mixer moves through controller lookahead and retire together", async t => {
+  const { synth, sources } = fixture(t);
+  const { timbreLayers } = require("../lib/midi/roland-u20.ts");
+  const layers = timbreLayers({ number: 0, name: "Piano", tone: 1, media: 0, level: 127, coarse: 0, fine: 0 });
+  assert.equal(layers.length, 2);
+  await synth.init();
+  await synth.preloadForSong([0, 1]);
+  synth.setProfiles([{ channel: 0, port: 0, layers }]);
+  synth.controlChange(0, 7, 61, 1.1);
+  synth.noteOn(0, 60, 90, 1.12);
+  const strips = synth.roland.channels.get(0);
+  assert.equal(strips.size, 1);
+  const { input, pan } = [...strips.values()][0];
+  synth.setChannelMix(0, 44, 80);
+  assert.equal(input.gain.events.at(-1)[2], 1.1);
+  assert(Math.abs(input.gain.events.at(-1)[1] - (61 / 127) * (44 / 127)) < 1e-6);
+  assert.equal(pan.pan.events.at(-1)[1], 16 / 63);
+  synth.setProfiles([], true);
+  assert.equal(synth.roland.channels.size, 0);
+  assert.equal(synth.retiring.size, 1);
+  synth.noteOff(0, 60, 1.2);
+  const old = sources.filter(s => s.startTime === 1.12);
+  assert.equal(old.length, 2);
+  old[0].onended();
+  assert.equal(synth.retiring.size, 1);
+  old[1].onended();
+  assert.equal(synth.retiring.size, 0);
+  assert(!synth.player.envelopes.some(e => e.target === input));
+});
+
 test("preloading before init waits for a single decode and never replays late notes", async t => {
   const { synth, piano, sources, decodes } = fixture(t);
   delete piano.zones[0].buffer;

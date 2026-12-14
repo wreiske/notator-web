@@ -2,6 +2,7 @@
 import { useState } from "react";
 import type { RoutedProfile, VoiceLayer } from "@/lib/midi/device-profile";
 import { GM_INSTRUMENTS } from "@/lib/midi/gm-instruments";
+import { u20Offset, u20Structure } from "@/lib/midi/u20-voice";
 import {
   patchRhythm,
   patchTimbre,
@@ -66,12 +67,29 @@ function describe(v?: VoiceLayer) {
     ? GM_INSTRUMENTS[v.gm]
     : "GM drum " + v.drumKey;
 }
+const signed = (n?: number | null) =>
+  n == null ? "—" : n > 0 ? "+" + n : String(n);
+
+function structure(t: Timbre) {
+  const type = u20Structure(t);
+  if (type === "Velocity switch") return "Switch at 100";
+  if (type === "Detune") return "Detune " + t.detune;
+  if (type === "Octave") return "Lower octave";
+  return type;
+}
+function receives(volume: boolean, pan: boolean, hold: boolean) {
+  return (
+    [volume && "Volume", pan && "Pan", hold && "Hold"]
+      .filter(Boolean)
+      .join(" · ") || "None"
+  );
+}
 function Routing({ patch, lib }: { patch: SoundPatch; lib: U20Library }) {
   const kit = patchRhythm(lib, patch);
   return (
     <div>
-      <div className="overflow-auto rounded-md border border-notator-border">
-        <table className="w-full whitespace-nowrap text-left text-xs tabular-nums [&_td]:px-2 [&_td]:py-1.5 [&_th]:px-2 [&_th]:py-1.5">
+      <div className="@container overflow-auto rounded-md border border-notator-border">
+        <table className="w-full text-left text-xs tabular-nums [&_td]:px-2 [&_td]:py-1.5 [&_th]:px-2 [&_th]:py-1.5 @max-[42rem]:[&_tr>*:nth-child(n+4)]:hidden">
           <thead className="bg-notator-bg text-notator-text-muted">
             <tr>
               {[
@@ -83,6 +101,7 @@ function Routing({ patch, lib }: { patch: SoundPatch; lib: U20Library }) {
                 "Velocity",
                 "Level",
                 "Pan",
+                "Receives",
               ].map((s) => (
                 <th key={s}>{s}</th>
               ))}
@@ -91,6 +110,7 @@ function Routing({ patch, lib }: { patch: SoundPatch; lib: U20Library }) {
           <tbody>
             {patch.parts.map((p, i) => {
               const t = patchTimbre(lib, patch, i);
+              const rx = receives(p.receiveVolume, p.receivePan, p.receiveHold);
               return (
                 <tr
                   key={i}
@@ -105,6 +125,26 @@ function Routing({ patch, lib }: { patch: SoundPatch; lib: U20Library }) {
                     {t
                       ? t.name || u20Timbre(t.number)
                       : "Missing · " + (p.timbre + 1)}
+                    {t && (
+                      <div className="text-notator-text-muted">
+                        {structure(t)}
+                      </div>
+                    )}
+                    <div className="text-[11px] @[42rem]:hidden">
+                      {t && <div>{pcmName(t)}</div>}
+                      {p.channel < 16 && (
+                        <>
+                          <div>
+                            Keys {p.low}–{p.high} · Velocity {p.minVelocity}–
+                            {p.maxVelocity}
+                          </div>
+                          <div>
+                            Level {p.level} · Pan {pan(p.pan)}
+                          </div>
+                          <div>Receives {rx}</div>
+                        </>
+                      )}
+                    </div>
                   </td>
                   <td>{t ? pcmName(t) : "—"}</td>
                   <td>
@@ -115,6 +155,7 @@ function Routing({ patch, lib }: { patch: SoundPatch; lib: U20Library }) {
                   </td>
                   <td>{p.level}</td>
                   <td>{pan(p.pan)}</td>
+                  <td>{rx}</td>
                 </tr>
               );
             })}
@@ -128,11 +169,33 @@ function Routing({ patch, lib }: { patch: SoundPatch; lib: U20Library }) {
             >
               <td>R</td>
               <td>{ch(patch.rhythmChannel)}</td>
-              <td colSpan={2}>{kit?.name || "Rhythm " + (patch.rhythm + 1)}</td>
+              <td colSpan={2}>
+                {kit?.name || "Rhythm " + (patch.rhythm + 1)}
+                {patch.rhythmChannel < 16 && (
+                  <div className="text-[11px] @[42rem]:hidden">
+                    <div>Keys 35–98 · Level {patch.rhythmLevel}</div>
+                    <div>
+                      Receives{" "}
+                      {receives(
+                        patch.rhythmReceiveVolume,
+                        false,
+                        patch.rhythmReceiveHold,
+                      )}
+                    </div>
+                  </div>
+                )}
+              </td>
               <td>35–98</td>
               <td>1–127</td>
               <td>{patch.rhythmLevel}</td>
               <td>Per key</td>
+              <td>
+                {receives(
+                  patch.rhythmReceiveVolume,
+                  false,
+                  patch.rhythmReceiveHold,
+                )}
+              </td>
             </tr>
           </tbody>
         </table>
@@ -195,7 +258,7 @@ export function U20BankPanel({
   companion = false,
 }: {
   library: U20Library;
-  hint?: { channel: number; program: number; port?:number };
+  hint?: { channel: number; program: number; port?: number };
   stage: (profiles: RoutedProfile[]) => void;
   listen: (profile: RoutedProfile) => void;
   companion?: boolean;
@@ -270,8 +333,9 @@ export function U20BankPanel({
           Roland U-20 / U-220 · Unit {lib.unit}
         </h3>
         <p className="text-notator-text-muted">
-          {lib.patches.length} sound patches · {lib.timbres.length} timbres ·{" "}
-          {lib.rhythms.length} rhythm setups
+          {lib.patches.length} sound {lib.patches.length === 1 ? "patch" : "patches"} ·{" "}
+          {lib.timbres.length} {lib.timbres.length === 1 ? "timbre" : "timbres"} ·{" "}
+          {lib.rhythms.length} rhythm {lib.rhythms.length === 1 ? "setup" : "setups"}
           {required !== undefined && " · Sound control " + ch(required)}
         </p>
         {hint && (
@@ -382,11 +446,26 @@ export function U20BankPanel({
               </div>
               {patch && <Routing patch={patch} lib={lib} />}
               {tone && (
-                <p>
-                  Level {tone.level}/127 · Pitch {tone.coarse * 100 + tone.fine}
-                  ¢ · Bend {tone.bendDown} to +{tone.bendUp} · ADSR{" "}
-                  {tone.adsr.join(" / ")}
-                </p>
+                <div className="rounded border border-notator-border bg-notator-bg p-2 tabular-nums">
+                  <p className="font-semibold">
+                    {pcmName(tone)} · {structure(tone)}
+                  </p>
+                  <p>
+                    Level {tone.level}/127 · Pitch{" "}
+                    {signed(tone.coarse * 100 + tone.fine)}¢ · Bend{" "}
+                    {tone.bendDown} to +{tone.bendUp}
+                  </p>
+                  <p>
+                    Velocity {signed(tone.velocitySensitivity)} · Channel
+                    pressure {signed(tone.pressureSensitivity)}
+                  </p>
+                  <p>
+                    ADSR offsets{" "}
+                    {tone.adsr
+                      .map((v) => (v ? signed(u20Offset(v)) : "—"))
+                      .join(" / ")}
+                  </p>
+                </div>
               )}
               {kit && <KeyList kit={kit} />}
               <div className="divide-y divide-notator-border">
@@ -436,8 +515,9 @@ export function U20BankPanel({
                 </p>
               )}
               <p className="text-notator-text-muted">
-                Browser preview uses GM sounds and holds this selection fixed.
-                Original MIDI stays intact.
+                Preview holds this selection fixed. It uses GM sounds and
+                estimates envelope times, detuning and dynamics. Original MIDI
+                stays intact.
               </p>
               {status && (
                 <p role="status" className="text-notator-cyan">

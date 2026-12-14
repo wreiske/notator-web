@@ -36,52 +36,7 @@ const {
   songMap,
   localVoice,
 } = require("../lib/midi/channel-map.ts");
-const area = 128 * 128;
-function blocks(address, bytes, step = 128, unit = 16) {
-  const result = [];
-  const n = [...bytes].flatMap((x) => [x & 15, x >> 4]);
-  for (let i = 0; i < n.length; i += step) {
-    const a = address + i;
-    const body = [a >> 14, (a >> 7) & 127, a & 127, ...n.slice(i, i + step)];
-    result.push(
-      Buffer.from([
-        240,
-        65,
-        unit,
-        43,
-        18,
-        ...body,
-        -body.reduce((a, b) => a + b) & 127,
-        247,
-      ]),
-    );
-  }
-  return result;
-}
-function packets({ temp = false, control = true, card = false } = {}) {
-  const offset = card ? 64 : 0;
-  const patch = Buffer.alloc(80);
-  patch.write("Night Set");
-  patch[27] = 16;
-  for (let i = 0; i < 6; i++) patch[32 + i * 8] = 16;
-  patch.set([1, 1, 224, 127, 128, 59, 1, 127], 30);
-  patch.set([2, 2, 224, 15, 60, 127, 32, 111], 38);
-  const timbres = Buffer.alloc(64);
-  timbres.write("Low End");
-  timbres.set([46, 0, 0, 127, 136, 136, 60, 20, 78], 12);
-  timbres.write("Horns", 32);
-  timbres.set([22, 3, 0, 96, 136, 136, 69, 32, 78], 44);
-  return [
-    ...(control ? blocks(0, [125, 48, 0, 0, 0, 16]) : []),
-    ...blocks(temp ? 6 * 128 : 3 * area + (offset + 2) * 160, patch, 97),
-    ...(temp
-      ? [
-          ...blocks(16 * 128, timbres.slice(0, 32)),
-          ...blocks(17 * 128, timbres.slice(32)),
-        ]
-      : blocks(2 * area + (1 + offset * 2) * 64, timbres, 113)),
-  ];
-}
+const { area, blocks, packets } = require("./roland-u20-fixture.cjs");
 async function setup(t, options = {}, programs = [2]) {
   const d = await newSonDocument();
   t.after(() => d.close());
@@ -287,3 +242,141 @@ test(
     assert.equal(kit.profile.layers[19].drumKey, 54);
   },
 );
+
+const { timbreLayers } = require("../lib/midi/roland-u20.ts");
+const { u20Structure, u20Velocity } = require("../lib/midi/u20-voice.ts");
+const { auditionLayers } = require("../lib/midi/device-profile.ts");
+
+test("all 128 internal U-20 tones have an audition, with preset-specific detuning, octaves and velocity thresholds", () => {
+  const tone = {
+    number: 0,
+    media: 0,
+    name: "Probe",
+    fine: -3,
+    coarse: 2,
+    adsr: [8, 8, 8, 8],
+    level: 121,
+    detune: 12,
+  };
+  const structures = {};
+  for (let n = 1; n <= 128; n++) {
+    const t = { ...tone, tone: n };
+    const layers = timbreLayers(t);
+    assert(layers.length, "tone " + n);
+    assert(auditionLayers(layers).length > 0, "audition " + n);
+    const kind = u20Structure(t);
+    structures[kind] = (structures[kind] ?? 0) + 1;
+    if (kind === "Detune") {
+      assert.deepEqual(
+        layers.map((v) => v.cents),
+        [-3, 21],
+      );
+      assert.equal(timbreLayers({ ...t, detune: 0 }).length, 1);
+      assert.equal(layers[1].u20.mix, layers[0].u20.mix);
+    } else if (kind === "Octave") {
+      assert.deepEqual(
+        layers.map((v) => v.shift),
+        [2, -10],
+      );
+    } else if (kind === "Velocity switch") {
+      assert.deepEqual(
+        layers.map((v) => [v.minVelocity, v.maxVelocity]),
+        [
+          [1, 99],
+          [100, 127],
+        ],
+      );
+      assert.deepEqual(
+        auditionLayers(layers).map((h) => h.velocity),
+        [94, 100],
+      );
+      assert.deepEqual(
+        timbreLayers(t, {
+          level: 90,
+          low: 31,
+          high: 79,
+          minVelocity: 105,
+          maxVelocity: 120,
+          pan: 4,
+        }).map((v) => v.minVelocity),
+        [105],
+      );
+    } else if (kind === "Velocity mix") {
+      assert.deepEqual(
+        auditionLayers(layers).map((h) => h.velocity),
+        [40, 115],
+      );
+    }
+  }
+  assert.deepEqual(structures, {
+    "Velocity mix": 9,
+    Tone: 82,
+    Detune: 25,
+    Octave: 6,
+    "Velocity switch": 6,
+  });
+  const card = timbreLayers({ ...tone, tone: 6, media: 1 });
+  assert.equal(card.length, 1);
+  assert.equal(card[0].cents, -3);
+  assert(u20Velocity(-7, 1) > u20Velocity(-7, 127));
+  assert.equal(u20Velocity(0, 1), u20Velocity(0, 127));
+  assert(u20Velocity(7, 1) < u20Velocity(7, 127));
+  assert.equal(u20Velocity(null, 82), 82 / 127);
+});
+
+test("U-20 remembers signed pressure, envelope and controller masks independently for stacked parts", async (t) => {
+  const options = {
+    edit(p, tones) {
+      p[27] = 105;
+      p[30] |= 128;
+      p[43] |= 128;
+      tones.set([5, 0x70, 0x1f, 117, 0x8f, 0x18], 12);
+      tones.set([28, 0, 0x88, 99, 0x88, 0x88], 44);
+    },
+  };
+  const doc = await setup(t, options),
+    before = doc.toBytes();
+  const [bank] = u20Libraries(doc.songData().rolandU20);
+  const patch = bank.patches[0];
+  assert(patch.rhythmReceiveVolume && patch.rhythmReceiveHold);
+  assert.deepEqual(
+    bank.timbres.map((t) => [t.velocitySensitivity, t.pressureSensitivity]),
+    [
+      [7, -7],
+      [0, 0],
+    ],
+  );
+  const {
+    parts: [part],
+  } = u20Parts(bank, patch);
+  const layers = part.profile.layers;
+  assert.deepEqual(
+    layers.map((t) => [
+      t.u20.mix.receiveVolume,
+      t.u20.mix.receivePan,
+      t.receiveHold,
+    ]),
+    [
+      [true, false, true],
+      [true, false, true],
+      [false, true, false],
+      [false, true, false],
+    ],
+  );
+  assert.equal(layers[0].u20.mix.pressure, -7);
+  assert.deepEqual(
+    layers.slice(2).map((t) => [t.minVelocity, t.maxVelocity, t.gm]),
+    [
+      [32, 99, 28],
+      [100, 111, 27],
+    ],
+  );
+  assert(layers[0].u20.envelope.attack < 0.008);
+  assert(layers[0].u20.envelope.release > 0.5);
+  const html = renderToStaticMarkup(
+    createElement(U20BankPanel, { library: bank, stage() {}, listen() {} }),
+  );
+  for (const word of ["Detune 7", "Switch at 100", "Volume · Hold", "Receives"])
+    assert(html.includes(word), word);
+  assert.deepEqual(doc.toBytes(), before);
+});

@@ -666,3 +666,136 @@ test("modulation on held notes changes pitch at the right time, respecting filte
   });
   assert.ok(rms(cc2, 0.1, 0.14) < 1e-7);
 });
+
+test("U-20 • internal timbres, switched attacks and independent MIDI receivers", async (t) => {
+  const { timbreLayers } = require("../../lib/midi/roland-u20.ts");
+  const base = {
+    number: 0,
+    media: 0,
+    tone: 5,
+    level: 127,
+    name: "Probe",
+    coarse: 0,
+    fine: 0,
+    velocitySensitivity: 0,
+    pressureSensitivity: 0,
+    adsr: [8, 8, 8, 8],
+  };
+  const part = {
+    low: 0,
+    high: 127,
+    minVelocity: 1,
+    maxVelocity: 127,
+    receivePan: true,
+    receiveVolume: true,
+    receiveHold: true,
+    pan: 7,
+    level: 127,
+  };
+  const set = (s, layers, keep = false) =>
+    s.setProfiles([{ channel: 0, port: 0, layers }], keep);
+  const play = (tone = {}, options = {}, velocity = 104, run) =>
+    signal({
+      steady: true,
+      sequence(s) {
+        const layers = timbreLayers(
+          { ...base, ...tone },
+          { ...part, ...options },
+        );
+        set(s, layers);
+        if (run) run(s, layers);
+        else s.noteOn(0, 60, velocity, 0.1, 3);
+      },
+    });
+  const middle = rms(await play());
+  const blend = await play({ tone: 1 });
+  assert(Math.abs(rms(blend) - middle) < 1e-5);
+  assert(rms(await play({ velocitySensitivity: 7 }, {}, 20)) < middle * 0.3);
+  assert(rms(await play({ velocitySensitivity: -7 }, {}, 20)) > middle);
+  assert.equal(rms(await play({}, {}, 1)), rms(await play({}, {}, 127)));
+  const fade = (s) => {
+    s.noteOn(0, 60, 104, 0.1, 3);
+    s.channelPressure(0, 127, 0.3);
+  };
+  assert(
+    rms(await play({ pressureSensitivity: -7 }, {}, 104, fade)) < middle * 0.52,
+  );
+  assert(
+    rms(await play({ pressureSensitivity: 7 }, {}, 104, fade)) > middle * 1.48,
+  );
+  const cc = (s) => {
+    s.controlChange(0, 7, 0, 0.5);
+    s.controlChange(0, 10, 127, 0.6);
+    s.controlChange(0, 7, 127, 0.7);
+    s.noteOn(0, 60, 108, 0.1, 4);
+  };
+  const follow = await play({}, {}, 104, cc);
+  const keep = await play(
+    {},
+    { receiveVolume: false, receivePan: false },
+    104,
+    cc,
+  );
+  assert(rms(follow, 0.15, 0.4) > middle * 0.98);
+  assert(rms(follow, 0.56, 0.66) < 1e-5);
+  assert(rms([follow[1]], 0.8, 1) > middle * 0.96);
+  assert(rms([follow[0]], 0.8, 1) < 1e-6);
+  assert(rms(keep, 0.56, 0.66) > middle * 0.98);
+  assert(rms([keep[0]], 0.8, 1) > middle * 0.69);
+  const stack = await play({}, {}, 104, (s, layers) => {
+    const locked = timbreLayers(base, {
+      ...part,
+      pan: 0,
+      receiveVolume: false,
+      receivePan: false,
+    });
+    set(s, [...layers, ...locked]);
+    s.noteOn(0, 60, 108, 0.1, 3);
+    s.controlChange(0, 10, 127, 0.3);
+    s.controlChange(0, 7, 0, 0.5);
+  });
+  assert(rms([stack[0]], 0.6, 0.8) > middle * 0.96);
+  assert(rms([stack[1]], 0.35, 0.45) > middle * 0.96);
+  assert(rms([stack[1]], 0.6, 0.8) < 1e-5);
+  const hold = (s) => {
+    s.noteOn(0, 60, 100, 0.1);
+    s.controlChange(0, 64, 127, 0.22);
+    s.noteOff(0, 60, 0.3);
+  };
+  assert(rms(await play({}, {}, 100, hold)) > middle * 0.96);
+  assert.equal(rms(await play({}, { receiveHold: false }, 100, hold)), 0);
+  const off = (s) => {
+    s.noteOn(0, 60, 104, 0.1);
+    s.noteOff(0, 60, 0.4);
+  };
+  const lon = await play({ adsr: [1, 8, 12, 1] }, {}, 104, off);
+  const cut = await play({ adsr: [15, 8, 12, 15] }, {}, 104, off);
+  assert(rms(lon, 0.1, 0.108) < rms(cut, 0.1, 0.108) * 0.5);
+  assert.equal(rms(cut, 0.42, 0.75), 0);
+  assert(rms(lon, 0.42, 0.6) > middle * 0.15);
+  const slow = await play({ tone: 28 }, {}, 99),
+    fast = await play({ tone: 28 }, {}, 100);
+  assert(rms(slow, 0.1, 0.109) < rms(fast, 0.1, 0.109) * 0.4);
+  assert(
+    Math.abs(frequency(await play({ fine: 50 })) - 221 * 2 ** (50 / 1200)) <
+      0.1,
+  );
+  let attacks = 0,
+    layers = 0;
+  // The rhythm waveform deliberately leaves MIDI key 60 empty.
+  assert.equal(rms(await play({ tone: 128 })), 0);
+  for (let tone = 1; tone <= 128; tone++) {
+    const data = await play({ tone, detune: 10 }, {}, 100, (s) => {
+      const key = tone === 128 ? 36 : 60;
+      s.noteOn(0, key, 76, 0.1);
+      s.noteOn(0, key, 112, 0.7);
+      attacks += 2;
+      layers += s.voices[0].size;
+    });
+    assert(
+      rms(data, 0.115, 0.16) > 0.0001 && rms(data, 0.805, 0.86) > 0.0001,
+      "tone " + tone,
+    );
+  }
+  t.diagnostic(JSON.stringify({ attacks, layers }));
+});

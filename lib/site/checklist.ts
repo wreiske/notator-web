@@ -644,10 +644,10 @@ export const checklist: Area[] = [
         "All 4,410 scheduled messages, including 618 setup packets, matched 3.21 for 64 Singles and 32 Multis at both resolutions. Layer K1 sources lets you hear the parts separately.",
         "k1-bank-playback",
       ),
-      tested(
+      compared(
         "Roland U-20 and U-220",
-        "DT1 tests cover temporary and stored patches, timbres, rhythm setups and card references. A bank write alone cannot select a patch.",
-        bank + "roland-u-20-and-u-220",
+        "128 runs matched all 6,568 messages including 596 setup packets. Audition the 128 internal tones and check each part’s response to volume, pan and hold.",
+        "u-20-bank-playback",
       ),
       tested(
         "Roland GS and Sound Canvas",
@@ -731,7 +731,7 @@ export const checklist: Area[] = [
       ),
       partial(
         "Original instrument tone",
-        "Both K1 modes rendered 134 parts in software. Generated waves, General MIDI samples and effects approximate the original instruments. A backup may omit samples, card contents or a patch.",
+        "Offline tests rendered 134 K1 parts in each mode and 128 U-20 tones. The browser approximates the original samples, tuning, envelope times and effects. A bank may omit a patch or refer to a card.",
         report + "#hardware",
       ),
       compared(

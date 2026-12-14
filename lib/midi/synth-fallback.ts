@@ -11,6 +11,8 @@ import { gsController, gsPrograms, gsReceivesNotes, gsTuning,
 import type { DrumTrigger, RoutedProfile, VoiceLayer } from "./device-profile";
 import { k1Gain, k1Wave, shapeK1Gain } from "./k1-voice";
 import { hrAllocation, hrCents } from "./hr16";
+import { U20Mixer } from "./u20-mixer";
+import { u20Gain, u20Velocity } from "./u20-voice";
 import { yieldToBrowser } from "../playback/yield";
 
 // The internal player has a separate set of sixteen channels per Notator port.
@@ -78,6 +80,10 @@ function defaultChannel() {
     reverb: 0,
     chorus: 0,
     volume: 100,
+    mixerLevel: 100,
+    mixerPan: 64,
+    partVolume: undefined as number | undefined,
+    partPan: undefined as number | undefined,
     expression: 127,
     pan: 64,
     bend: 0,
@@ -178,6 +184,7 @@ export class SynthFallback {
   private decodeContext: OfflineAudioContext | null = null;
   private masterGain: GainNode | null = null;
   private effects?: CanvasEffects;
+  private roland = new U20Mixer();
   private retiring = new Set<() => void>();
   private vibrato = new Map<number,Vibrato>();
   private channelGains: GainNode[] = [];
@@ -308,7 +315,7 @@ export class SynthFallback {
   }
 
   private letStripRing(ch: number) {
-    const release = this.effects?.detach(ch);
+    const release = this.effects?.detach(ch) ?? this.roland.detach(ch);
     if (!release) return;
     const finish = () => {
       if (this.retiring.delete(finish)) this.retireTargets(release());
@@ -341,6 +348,7 @@ export class SynthFallback {
         const now = this.time();
         for (const voice of this.voices[ch]) this.releaseVoice(voice, now, true);
         this.retireTargets(this.effects?.remove(ch));
+        this.retireTargets(this.roland.detach(ch)?.());
       }
       if (old?.gs || profile?.gs) this.replaceChannel(ch, defaultChannel());
       this.pads.delete(ch);
@@ -533,6 +541,13 @@ export class SynthFallback {
     const state = this.channelAt(ch, t, true);
     state.volume = Math.max(0, Math.min(127, volume));
     state.pan = Math.max(0, Math.min(127, pan));
+    // A mixer edit is independent of each U-series part's CC7/10
+    // switches. Preserve it through already scheduled controller points.
+    for (const point of this.channels[ch]) {
+      point.mixerLevel = state.volume;
+      point.mixerPan = state.pan;
+      this.roland.mix(ch, point, Math.max(point.when, t));
+    }
     this.channelGains[ch]?.gain.setTargetAtTime(channelGain(state), t, 0.005);
     this.channelPanners[ch]?.pan.setTargetAtTime(channelPan(state), t, 0.005);
     this.effects?.mix(ch, sendMix(state), t);
@@ -555,6 +570,7 @@ export class SynthFallback {
     pan?.cancelScheduledValues(now);
     gain?.setValueAtTime(channelGain(state), now);
     pan?.setValueAtTime(channelPan(state), now);
+    this.roland.mix(ch, state, now, true);
   }
 
   controlChange(
@@ -585,7 +601,7 @@ export class SynthFallback {
         break;
       case 7: // Volume
       case 11: // Expression
-        if (controller === 7) state.volume = val;
+        if (controller === 7) state.partVolume = state.volume = val;
         else state.expression = val;
         this.channelGains[ch]?.gain.setTargetAtTime(
           channelGain(state),
@@ -594,7 +610,7 @@ export class SynthFallback {
         );
         break;
       case 10: // Pan
-        state.pan = val;
+        state.partPan = state.pan = val;
         this.channelPanners[ch]?.pan.setTargetAtTime(
           channelPan(state),
           t,
@@ -677,6 +693,8 @@ export class SynthFallback {
         break;
     }
     if (gs && [7, 10, 11, 91, 93, 121].includes(controller)) this.effects?.mix(ch, sendMix(state), t);
+    if (controller === 7 || controller === 10 || controller === 11 || controller === 121)
+      this.roland.mix(ch, state, t);
   }
 
   channelPressure(channel: number, value: number, when?: number): void {
@@ -689,6 +707,7 @@ export class SynthFallback {
     this.initPort(ch >> 4);
     if (gs) this.prepareEffects(ch);
     state.pressure = value & 127;
+    this.roland.mix(ch, state, t);
     this.updateExpression(ch, state, t);
   }
 
@@ -947,7 +966,8 @@ export class SynthFallback {
     // spacing under UI load and remain cancellable by mute, stop or release.
     const t = pressed + (layer?.delayMs ?? 0) / 1000;
     const pan = layer?.pan ?? pad?.pan;
-    const level = layer?.level ?? pad?.level ?? 127;
+    const u20 = layer?.u20;
+    const level = u20?.level ?? layer?.level ?? pad?.level ?? 127;
     const group = pad?.group ?? layer?.group;
     // A U-series instrument can mute one other source key without
     // requiring the target to mute it back. Shared GM samples are common.
@@ -975,6 +995,8 @@ export class SynthFallback {
     if (this.effects && gs) {
       this.prepareEffects(ch);
       target = this.effects.target(ch, target, gs, pad);
+    } else if (u20) {
+      target = this.roland.target(ch, u20.mix, ctx, this.portGains[ch >> 4], this.channels[ch]);
     } else if (pan && pan !== 64 && ctx.createStereoPanner) {
       const index = (ch << 7) | pan;
       let panner = this.padPanners.get(index);
@@ -986,8 +1008,13 @@ export class SynthFallback {
       }
       target = panner;
     }
-    const dynamics = k1 ? k1Gain(k1, key, velocity) : Math.min(127, velocity) / 127;
-    if (k1 && (!dynamics || !level)) return;
+    let dynamics = k1 ? k1Gain(k1, key, velocity)
+      : u20 ? u20Velocity(u20.velocity, velocity) : Math.min(127, velocity) / 127;
+    if (u20?.crossfade) {
+      const mix = (velocity - 1) / 126;
+      dynamics *= u20.crossfade === "soft" ? 1 - mix : mix;
+    }
+    if ((k1 || u20) && (!dynamics || !level)) return;
     const volume = dynamics * 0.8 * (level / 127);
     const percussive = drum || (layer?.rhythm && !layer.gate);
     const envelope = preset
@@ -1015,6 +1042,9 @@ export class SynthFallback {
           state: "held",
         }
       : this.localVoice(ctx, target, nn, volume, !!percussive, t, k1);
+    if (u20?.envelope && !drum) {
+      u20Gain(voice.gain, u20.envelope, voice.start, volume * (envelope ? 1 : 0.2));
+    }
     if (k1) {
       // Reuse the sample's per-strike GainNode. Allocating a new target
       // on every attack would defeat WebAudioFont's envelope pool.
@@ -1205,7 +1235,7 @@ export class SynthFallback {
     // pool reservation too, so dense passages reuse finished GainNodes.
     if (gain.cancelAndHoldAtTime) gain.cancelAndHoldAtTime(when);
     else gain.cancelScheduledValues(when);
-    const release = voice.layer?.k1?.release;
+    const release = voice.layer?.k1?.release ?? (!voice.drum ? voice.layer?.u20?.envelope?.release : undefined);
     gain.setTargetAtTime(release ? 0 : 0.0001, when, silence ? 0.002 : release ? release / 6 : 0.012);
     // Key up during the delay must cancel the source before it starts.
     // A release ramp here could make a short, unintended hit audible.
@@ -1262,6 +1292,7 @@ export class SynthFallback {
     if (this.audioContext) this.player?.cancelQueue(this.audioContext);
     for (const finish of this.retiring) finish();
     this.retireTargets(this.effects?.clear());
+    this.retireTargets(this.roland.clear());
     for(const bus of this.vibrato.values()) bus.close();
     this.vibrato.clear();
   }
