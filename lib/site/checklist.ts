@@ -100,8 +100,8 @@ export const checklist: Area[] = [
       ),
       compared(
         "Start and setup timing",
-        "Two sets of 90 starts covered 25 to 250 BPM. In a separate check with 16 setup songs, all 2,368 messages matched in order. Clock timestamps differed by at most 5.3 ms.",
-        "setup-dumps-and-overload",
+        "A virtual MIDI port matched 7,920 notes and releases in order across 90 starts. The 99th percentile timing difference fell from 25.08 to 8.52 ms. Separately, 16 setup songs matched all 2,368 messages in order.",
+        "virtual-midi-output",
       ),
       tested(
         "Busy and hidden tabs",
@@ -831,8 +831,8 @@ export const checklist: Area[] = [
       ),
       unknown(
         "Physical studio validation",
-        "Physical mixer response, synth replies, electrical signals, interface delays, tape decks and external gates still need checks on the equipment.",
-        report + "#hardware",
+        "A virtual CoreMIDI port received no extra notes or clock pulses after Stop in two sets of 96 tests. Physical mixers, synth replies, interface delays, tape decks and external gates still need tests on the equipment.",
+        "virtual-midi-output",
       ),
     ],
   },

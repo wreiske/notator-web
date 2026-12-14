@@ -377,6 +377,9 @@ export class PlaybackEngine {
   }[] = [];
   private localNotes: PendingNote[] = [];
   private performanceOffsetMs = 0;
+  /** A fully external performance has no audio render clock to follow.
+   * Keep its initial bridge to Web MIDI until we stop or change routes. */
+  private hardwareOffsetMs?: number;
   // Web MIDI can clear a port, but cannot retract one track's queued note.
   private pendingAttacks: PendingAttack[] = [];
   private dinEnabled = false;
@@ -915,8 +918,14 @@ export class PlaybackEngine {
     const out = midi && this.scheduledOutput(midi.port, undefined, "click");
     // N:15e3e triggers the sound chip before the optional N:17340
     // MIDI pair. The accented browser click stays a fallback.
-    if (this.atariClick || !midi || !out)
-      this.synth.playClick(accent, when, this.atariClick);
+    if (this.atariClick || !midi || !out) {
+      // A click can be turned on mid-song. Translate only that sound
+      // back to the audio timeline without moving the MIDI clock.
+      const audio = this.hardwareOffsetMs !== undefined && this.synth.getAudioContext();
+      const click = audio && when !== undefined
+        ? audio.currentTime + (when - this.now()) : when;
+      this.synth.playClick(accent, click, this.atariClick);
+    }
     if (midi && out) {
       // Zero is the saved default for each field independently. The ST
       // follows the attack with an immediate velocity-zero release.
@@ -992,7 +1001,7 @@ export class PlaybackEngine {
       this.song?.fileTickScale ?? 1, counter?.startup);
   }
 
-  private openWire(start: boolean, relocate = false): void {
+  private openWire(start: boolean, relocate = false, at = performance.now()): void {
     if (!this.canPaceOutput() || !this.song) return;
     let connected = false;
     for (let i = 0; i < 6; i++) if (this.resolveOutput(i)) connected = true;
@@ -1003,7 +1012,7 @@ export class PlaybackEngine {
       : { hold: 0, offset: 0, dumpByteMs: this.atariTiming ? ST_DUMP_BYTE_MS : undefined };
     // After N:17588 the scan starts at the new position. Walking from
     // tick zero a second time delays the first post-dump events.
-    this.wire = new MidiWire(performance.now(), {
+    this.wire = new MidiWire(at, {
       ...timing, ...(relocate && { scan: undefined }), runningStatus: this.runningStatus,
       counter,
       observe: (bytes, reserved, ms) => this.timingCheck.din(bytes, reserved, ms),
@@ -2829,6 +2838,8 @@ export class PlaybackEngine {
   // ─── Audio-clock scheduler ─────────────────────────────────────────
 
   private now(): number {
+    if (this.hardwareOffsetMs !== undefined)
+      return (performance.now() - this.hardwareOffsetMs) / 1000;
     return (
       this.synth.getAudioContext()?.currentTime ?? performance.now() / 1000
     );
@@ -2841,9 +2852,9 @@ export class PlaybackEngine {
       : 1;
   }
 
-  /** One audio/performance clock pair per pump, shared by notes and MIDI clock. */
+  /** Only mixed or audio playback needs a fresh audio clock pair per pump. */
   private midiTime(when: number): number {
-    return this.performanceOffsetMs + when * 1000;
+    return (this.hardwareOffsetMs ?? this.performanceOffsetMs) + when * 1000;
   }
 
   private timeAt(span: Span, tick: number): number {
@@ -2906,14 +2917,30 @@ export class PlaybackEngine {
     this.devices.cancelTransfers();
     this.stopScheduler();
     this.prepareHardware();
-    this.openWire(start && !withCountIn, !!replay);
+    // A newly resumed AudioContext can stay at zero for several pumps
+    // and advance in render blocks thereafter. Neither belongs in the
+    // note or F8 timestamps if all six routes go to Web MIDI.
+    if (!this.external && this.syncMode === "internal" && !withCountIn &&
+        !this.getRecordArmed() && !this.punchActive && !this.recordingNow &&
+        !this.tapRunning && !this.touch &&
+        [0, 1, 2, 3, 4, 5].every(port => this.resolveOutput(port))) {
+      this.hardwareOffsetMs = performance.now() - this.now() * 1000;
+    }
+    // The first packet and the wire have one origin. Even 0.1 ms of
+    // JavaScript work between reads could otherwise put a tick-zero
+    // event on the far side of a nested Atari scan at that same tick.
+    const starting = start && !withCountIn;
+    const firstMs = starting && this.canPaceOutput() ? performance.now() : undefined;
+    this.openWire(starting, !!replay, firstMs);
     if (continueAt > 0) this.continueFrom(continueAt);
     this.reportClock();
     if (this.editorLength===null)
       this.touch?.start(this.touchEnabled ?? !!this.song?.humanTouchSync, performance.now());
     const span = this.makeSpan(
       this.isUsingArrangement() ? this.currentArrangementIndex : -1,
-      from, this.now(), this.scheduledTracks, "start",
+      from, firstMs !== undefined && this.hardwareOffsetMs !== undefined
+        ? (firstMs - this.hardwareOffsetMs) / 1000
+        : this.now(), this.scheduledTracks, "start",
     );
     if (replay) span.jumps = jumpSteps(replay).map(({ position, resume, through, chase }) =>
       ({ position, resume, through, chase }));
@@ -2943,7 +2970,8 @@ export class PlaybackEngine {
       this.syncRecordingState();
       if (withCountIn && !this.recordingNow) { this.stop(true); return; }
     }
-    this.scheduleLoop();
+    this.scheduleLoop(firstMs === undefined || !this.wire
+      ? undefined : { now: span.time, nowMs: firstMs });
   }
 
   private rowStart(row: number): number {
@@ -3334,7 +3362,7 @@ export class PlaybackEngine {
     const scale = this.song.fileTickScale || 1;
     const position = Math.floor(exact * scale + 1e-7) / scale;
     const next = Math.ceil(exact * scale - 1e-7) / scale;
-    this.stopScheduler();
+    this.stopScheduler(true);
     this.silenceAll();
     this.openWire(false);
     if (tail.row >= 0) {
@@ -3359,10 +3387,10 @@ export class PlaybackEngine {
     );
   }
 
-  private scheduleLoop = (): void => {
+  private scheduleLoop = (opening?: { now: number; nowMs: number }): void => {
     if (this.state !== "playing" || !this.song || !this.spans.length) return;
-    const now = this.now();
-    const nowMs = performance.now();
+    const now = opening?.now ?? this.now();
+    const nowMs = opening?.nowMs ?? performance.now();
     this.performanceOffsetMs = nowMs - now * 1000;
     if (this.pendingAttacks.length)
       this.pendingAttacks = this.pendingAttacks.filter(
@@ -3995,7 +4023,7 @@ export class PlaybackEngine {
     this.drainEnd = undefined;
   }
 
-  private stopScheduler(): void {
+  private stopScheduler(keepTimebase = false): void {
     this.timingCheck.breakRun();
     this.closeWire();
     this.liveUntil = 0;
@@ -4004,7 +4032,11 @@ export class PlaybackEngine {
     if (this.clockSwitches.length) {
       const now = this.now();
       this.clockSwitches = this.clockSwitches.filter(s => s.time <= now).slice(-1);
+      // This switch already happened, even if a new route resumes the
+      // song on an audio clock that was behind the hardware timeline.
+      if (this.clockSwitches.length) this.clockSwitches[0].time = -Infinity;
     }
+    if (!keepTimebase) this.hardwareOffsetMs = undefined;
     this.spans = [];
     this.activity = [];
     this.localNotes = [];

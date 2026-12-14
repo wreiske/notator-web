@@ -638,3 +638,80 @@ test("an unavailable port cancels the run and reports which setting to check", a
   assert.equal(engine.getState(), "stopped");
   assert.match(warnings[0], /MIDI output/);
 });
+
+test("fully routed MIDI ignores startup stalls and quantized Web Audio time", async t => {
+  for (const din of [false, true]) await t.test(din ? "DIN" : "direct", async t => {
+    const events = Array.from({ length: 36 }, (_, i) => on(i * 16, 31 + i));
+    const { engine, pump, synth, clicks, clocks } = setup(t, [[track(events)]], 960);
+    const a = device("A");
+    let audioTime = 10;
+    synth.getAudioContext.mock.mockImplementation(() => ({ currentTime: audioTime }));
+    engine.setMidiOutput(a);
+    engine.setMidiClockEnabled(true);
+    engine.setDinTiming(din, true);
+    engine.setClickEnabled(true);
+    await engine.start();
+    for (let ms = 20; ms <= 1460; ms += 20) {
+      // Simulate a slow cold audio start followed by uneven render blocks.
+      audioTime = 10 + Math.max(0, Math.floor((ms - 57) / 12) * 0.012);
+      pump(ms / 1000);
+    }
+    assert.equal(a.notes().length, events.length);
+    assert(clocks.length > 70);
+    for (const [i, note] of a.notes().entries()) {
+      const ideal = i * 1000 / 24;
+      // When paced, the same-tick F8 owns the first 0.32 ms.
+      assert(Math.abs(note.time - ideal) <= (din ? 0.32001 : 0.00001));
+    }
+    for (const [i, at] of clocks.entries()) near(at, i / 48);
+    assert(clicks.length >= 3);
+    assert(clicks[1] >= 0.43 && clicks[1] < 0.45);
+    engine.pause();
+    assert.equal(engine.getCurrentTick(), Math.floor(1.46 * 384));
+  });
+});
+
+test("a synth route keeps the audio clock, including after a hardware switch", async t => {
+  const { engine, pump, synth } = setup(t, [[track([on(0), on(128), off(192)])]], 960);
+  const a = device("A");
+  let audioTime = 10;
+  synth.getAudioContext.mock.mockImplementation(() => ({ currentTime: audioTime }));
+  engine.setMidiOutput(a);
+  await engine.start();
+  pump(0.08);
+  assert.equal(engine.getCurrentTick(), Math.floor(0.08 * 384));
+  engine.setMidiOutput(a, port => port === 0 ? a : null);
+  const tick = engine.getCurrentTick();
+  pump(0.15);
+  near(engine.getCurrentTick(), tick);
+  audioTime += 0.1;
+  pump(0.25);
+  assert.equal(engine.getCurrentTick(), tick + Math.floor(0.1 * 384));
+});
+
+test("the wire and the first event share tick zero despite elapsed browser time", async t => {
+  for (const mixed of [false, true]) await t.test(mixed ? "mixed" : "all MIDI", async t => {
+    const { engine } = setup(t, [[track([on(0), off(24)])]], 1920);
+    const a = device("A");
+    const starts = [];
+    let wall = 1000;
+    performance.now.mock.mockImplementation(() => wall += 0.1);
+    engine.setMidiOutput(a, port => mixed && port ? null : a);
+    engine.setMidiClockEnabled(true);
+    engine.setAtariTiming(true);
+    engine.setDinTiming(true, true, new AtariServiceCounter(16, [], 0, 1, {
+      advanced: 3, scanMs: 15, opening: {
+        waitingTicks: 1,
+        earliest(due) {
+          starts.push(due);
+          return due > 1e-6 && due < 1 ? 90 : due;
+        },
+      },
+    }));
+    await engine.start();
+    assert(starts.length >= 2);
+    near(starts[0], 0);
+    near(starts[1], 0);
+    assert(a.notes()[0].time - 1000 < 30);
+  });
+});

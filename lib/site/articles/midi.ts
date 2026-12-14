@@ -330,6 +330,11 @@ export const midiGuides: Guide[] = [
         note: "DIN pacing applies when starting internal playback. Thru, manual transfers, the built-in synth, external sync and starts with recording armed use direct timing.",
       },
       {
+        title: "Stop a queued passage",
+        body: "If Stop used to leave a few notes playing, try the same passage again. On outputs without a cancel command the player keeps the future notes and clock pulses locally. Only the last 10 ms go to the driver. Stop waits for any messages already there before releasing notes. Ports with a working cancel command keep their normal buffer.",
+        note: "With all six routes set to MIDI outputs, normal internal playback uses the same clock as the MIDI driver. If a route uses the built-in synth, the player keeps following the audio clock.",
+      },
+      {
         title: "Check for running status",
         body: "Some interfaces save cable time by sending a repeated channel status byte only once. If yours does, choose **Flags → DIN running status → Assume on** with DIN cable timing enabled. The player adjusts the spacing between messages. It still gives the browser every byte.",
         note: "Leave this off if you are unsure. The player cannot switch the interface itself. A loop cut, a mixer move or a clock pulse on another port can change the spacing. With **Atari ST** timing and the saved tempo, the player also allows for a new status byte after a rest. Try a dense passage followed by a pause.",

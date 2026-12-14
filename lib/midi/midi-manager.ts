@@ -6,7 +6,7 @@
  * MIDI Thru functionality, and parses incoming MIDI messages.
  */
 
-import { clearPending } from "./web-midi";
+import { clearPending, discardStaged, sendToPort } from "./port-queue";
 
 // ─── Types ────────────────────────────────────────────────────────────
 
@@ -79,6 +79,7 @@ export class MidiManager {
   private access: MIDIAccess | null = null;
   private _inputs: MidiDeviceInfo[] = [];
   private _outputs: MidiDeviceInfo[] = [];
+  private connectedOutputs = new Set<MIDIOutput>();
   private _portInputIds: (string | null)[] = [null, null, null];
   private _selectedOutputId: string | null = null;
   /** Per-port (0..5 = Ports A..F) output overrides: null = follow default, PORT_OUTPUT_SYNTH = built-in synth, else Web MIDI output ID */
@@ -229,7 +230,9 @@ export class MidiManager {
     this._inputs = inputs;
 
     const outputs: MidiDeviceInfo[] = [];
+    const connected = new Set<MIDIOutput>();
     this.access.outputs.forEach((output) => {
+      if (output.state === "connected") connected.add(output);
       outputs.push({
         id: output.id,
         name: output.name || "Unknown MIDI Output",
@@ -238,6 +241,9 @@ export class MidiManager {
         type: "output",
       });
     });
+    for (const old of this.connectedOutputs)
+      if (!connected.has(old)) discardStaged(old);
+    this.connectedOutputs = connected;
     this._outputs = outputs;
 
     // If selected devices are no longer connected, keep the IDs
@@ -347,7 +353,7 @@ export class MidiManager {
       send: (data: number[], timestamp?: number) => {
         if (!this.sysexEnabled && data.includes(0xf0)) return false;
         try {
-          port.send(data, timestamp);
+          sendToPort(port, data, timestamp);
         } catch {
           // Disconnected or malformed messages must not stop the scheduler.
           return false;
@@ -370,7 +376,7 @@ export class MidiManager {
     )
       return false;
     try {
-      output.send(bytes, timestamp);
+      sendToPort(output, bytes, timestamp);
       this.emit("outputActivity");
       return true;
     } catch (err) {
@@ -615,9 +621,9 @@ export class MidiManager {
       clearPending(output);
       for (let ch = 0; ch < 16; ch++) {
         try {
-          output.send([0xb0 | ch, 64, 0]); // Sustain off
-          output.send([0xb0 | ch, 123, 0]); // All notes off
-          output.send([0xb0 | ch, 120, 0]); // All sound off
+          sendToPort(output, [0xb0 | ch, 64, 0]); // Sustain off
+          sendToPort(output, [0xb0 | ch, 123, 0]); // All notes off
+          sendToPort(output, [0xb0 | ch, 120, 0]); // All sound off
         } catch {
           break; // A disconnected device must not prevent clearing other ports.
         }
@@ -652,6 +658,8 @@ export class MidiManager {
 
   destroy(): void {
     this.detachInputs();
+    for (const port of this.connectedOutputs) discardStaged(port);
+    this.connectedOutputs.clear();
     this.consumeInput = undefined;
     if (this.access) {
       this.access.onstatechange = null;

@@ -5,15 +5,8 @@
  * to connected output devices.
  */
 
-/** Some Web MIDI implementations omit clear(), and ports can disconnect
- * between scheduling a note and cancelling it. */
-export function clearPending(output: MIDIOutput): void {
-  try {
-    (output as MIDIOutput & { clear?: () => void }).clear?.();
-  } catch {
-    // Disconnected ports have no usable queue.
-  }
-}
+import { clearPending, sendToPort } from "./port-queue";
+export { clearPending };
 
 export interface MidiOutput {
   name: string;
@@ -52,7 +45,7 @@ export async function getMidiAccess(): Promise<{
         id: output.id,
         clear: () => clearPending(output),
         send: (data: number[], timestamp?: number) => {
-          output.send(data, timestamp);
+          sendToPort(output, data, timestamp);
         },
       });
     });

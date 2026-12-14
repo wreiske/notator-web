@@ -12,6 +12,10 @@ This report compares the player and its Rust library with Notator SL 3.21 runnin
 
 ## Playback
 
+The [virtual MIDI output test](../tools/oracle/321.md#virtual-midi-output) runs the built web player through Chrome and a receive-only CoreMIDI destination. In the first 96 runs the port received 497 attacks and 327 clocks after Stop. Repeating those stops with the player queue yielded no late messages. On a port without cancellation, the player now retains all but the next 10 ms locally and lets Stop follow any bytes already in the driver. Ports with native cancellation keep the full lookahead. This tests the browser and operating system. It cannot establish the delay or response of physical equipment.
+
+With all routes on external MIDI, the player uses the performance clock through the whole run. On the same 90 Atari starts, the 99th percentile timestamp difference for notes and releases fell from 25.08 to 8.52 ms. With a separate set of 90 starts and their recorded 3.21 timer readings, the difference was 1.16 ms. The virtual receiver sometimes ran much later than the requested timestamp.
+
 **Flags → Click sound → Atari ST** plays the same pitch on every beat, even with MIDI Click routed to an instrument. Accented remains the default. Across [432 emulated starts](../tools/oracle/321.md#atari-metronome), the scheduler matched all 5,352 chip beats and 2,676 MIDI click pairs. Four runs had an extra position-zero message before Start. The measured click envelopes agreed within 0.1% of the peak across five offline sample rates. Speaker latency remains unverified.
 
 Across [two recordings of 129 songs](../tools/oracle/321.md#running-status-with-a-recorded-timer) the player matched all 1,837,732 channel message lengths using the recorded timer inputs. The Atari omitted 216,005 status bytes on the first pass and 215,984 on the second. Without the timer readings the estimate differed at 667 and 688 messages respectively. Those readings depend on the Atari’s workload and cannot be recovered from a song alone.
