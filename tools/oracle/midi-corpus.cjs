@@ -34,7 +34,7 @@ require("../../lib/son-parser-wasm/son_parser.js").initSync({
 const atari = process.env.NOTATOR_CLOCK !== "exact";
 const extended = process.env.NOTATOR_OPEN_RUN === "1";
 const running = process.env.NOTATOR_DIN === "running";
-// Leave one second for a retry if the capture ends inside a message.
+// About ten minutes per open run, with a one-second retry at a cut.
 const openSeconds = 599;
 const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const readJson = (path) => JSON.parse(readFileSync(path, "utf8"));
@@ -67,7 +67,7 @@ async function record(job, doc, song) {
   const { start, end, clock } = sequence(song, doc);
   const duration = clock.seconds(end) - clock.seconds(start);
   const seconds = extended ? openSeconds : Math.max(18, Math.ceil(duration) + 13);
-  assert.ok(seconds <= 599, "This piece exceeds the 600-second recorder limit");
+  assert.ok(seconds <= 1499, "This piece exceeds the 1500-second recorder limit");
   const flags = doc.notepad()?.autoOpen ? ["--dismiss"] : [];
   for (const length of [seconds, seconds + 1]) {
     const folder = join(mkdtempSync(join(job.work, ".capture-")), "recording");
@@ -87,7 +87,25 @@ async function record(job, doc, song) {
     );
     const path = join(folder, "midi.txt");
     try {
-      wire(path);
+      const { messages, clocks } = wire(path);
+      if (extended && length === seconds && clocks.length) {
+        // A capture can also finish *between* messages in its last pulse.
+        // If the next event belongs to that interval, record a fresh run
+        // with a longer tail. Compare the entire new capture as usual.
+        const end = Math.max(0, start) + clocks.length * 8;
+        const run = await playback(doc, song, start, end);
+        if (messages[0]?.bytes[0] === 242) messages.shift();
+        if (run.messages.length > messages.length &&
+            run.messages[messages.length].tick >= end - 8) {
+          for (const [i, m] of messages.entries()) {
+            const sent = run.messages[i].bytes;
+            assert.ok(sent.length === m.bytes.length && sent.every((v, k) => v === m.bytes[k]),
+              "Different prefix at " + i);
+          }
+          console.warn(job.id, "ended inside the last pulse, extending by one second");
+          continue;
+        }
+      }
     } catch (error) {
       if (length > seconds || !error.message.includes("ended during"))
         throw error;

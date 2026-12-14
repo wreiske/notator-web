@@ -765,6 +765,7 @@ pub fn build_through(img: &SonImage, last: u16) -> SongData {
         start_file_tick,
         arrangement,
         stop_tick: stop.map(|pos| to_view_tick(img, pos)),
+        atari_stop: crate::play::atari_stop(img),
         stop_file_tick: stop.map(|pos| pos as i32 - TICK_ORIGIN as i32),
         stop_mask,
         ticks_per_beat: VIEW_TPQ as u16,

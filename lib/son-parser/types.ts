@@ -195,8 +195,10 @@ export interface SongData {
   /** 3.21 START locates the bar containing the first Arrange entry. */
   startTick?: number;
   startFileTick?: number;
-  /** Explicit P_PATT 0. Missing when the last chain runs until manual Stop. */
+  /** Explicit P_PATT 0. Missing when the last chain has no saved stop. */
   stopTick?: number | null;
+  /** 3.21 display-poll and interrupt stop thresholds in view ticks. */
+  atariStop?: { pollAfter: number; lastTick: number };
   /** Chains replaced at the first P_PATT 0 in this song. */
   stopMask?: number;
   stopFileTick?: number | null;

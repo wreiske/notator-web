@@ -66,6 +66,8 @@ pub struct SongData {
     /// An explicit P_PATT 0 ends playback at this view tick. Otherwise
     /// the last visible row is an estimate of a useful listening window.
     pub stop_tick: Option<u32>,
+    /// 3.21 transport bounds, independent of a saved arrangement Stop.
+    pub atari_stop: crate::play::AtariStop,
     pub stop_file_tick: Option<i32>,
     /// Chains replaced on the stopping tick do not get the final interrupt.
     pub stop_mask: u8,

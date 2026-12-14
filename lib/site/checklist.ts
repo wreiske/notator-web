@@ -118,10 +118,15 @@ export const checklist: Area[] = [
         "Optional running status timing reduced the largest message error from 23.656 to 5.260 ms in 16 setups. It misses some Atari status resets. The player retains notes 3.21 skipped under overload.",
         "running-status-on-a-din-cable",
       ),
-      unknown(
-        "Indefinite playback",
-        "62 runs reached Stop and 67 were stopped manually in each pass. An entire unbounded performance cannot be inferred from that excerpt.",
-        report + "#playback",
+      compared(
+        "Songs without a Stop marker",
+        "Extended runs of 67 songs matched 394,416 messages and 1,662,215 clock pulses over eleven hours in total. The player also omits out-of-range position pointers.",
+        "open-playback-and-the-atari-stop-limit",
+      ),
+      partial(
+        "Atari playback limit",
+        "3.21 has a finite timer range even without a Stop marker. Atari limit includes the final timer tick. Screen updates and busy passages can shift the original cutoff.",
+        "open-playback-and-the-atari-stop-limit",
       ),
       unknown(
         "End-to-end audio latency",

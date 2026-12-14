@@ -4,13 +4,15 @@ This report compares the player and its Rust library with Notator SL 3.21 runnin
 
 | Area | What was measured | Remaining uncertainty |
 | --- | --- | --- |
-| [Playback](#playback) | Both 129-song MIDI passes matched the corresponding Atari capture in order and content. The busy and hidden timer simulations reproduced all scheduled notes in a separate 145-file test. | Physical device latency, tab suspension, bursts during startup and songs that run indefinitely |
+| [Playback](#playback) | Both 129-song MIDI passes matched their Atari capture in order and content. All 67 open songs also matched over longer windows. | Physical device latency, tab suspension, bursts during startup and the exact foreground Stop time |
 | [Editing](#editing) | Saved bytes from Matrix, Graphic, Hyper, Step Input, MIDI In, Transform and other edits were checked against the original program. | Unmeasured gesture combinations, keyboard layouts and live device input |
 | [Groove](#groove) | 876,150 complete track comparisons matched across 118 timing settings. Saved Adaptive and Groove operations also matched. | Recovering an unknown performance or reconstructing the editing history of a changed song |
 | [Score](#score) | Original screens and print output were compared for pitch spelling, rhythm, symbols, spacing, staff positions and breaks. | Exact glyph shapes, every font or printer, pathological layouts and full-page visual identity |
 | [Hardware](#hardware) | File and MIDI checks cover setup dumps, port routing, instrument banks, sync, recording and live transforms. The browser synth was rendered offline. | Physical device behavior, replies, electrical signals, ROM samples and exact hardware timbre |
 
 ## Playback
+
+Songs without a saved Stop can still end in 3.21. **Flags → Playback end → Atari limit** includes the interrupt at file tick 1,038,848. It leaves the saved song untouched. The [extended comparison](../tools/oracle/321.md#open-playback-and-the-atari-stop-limit) covered 394,416 messages and 1,662,215 pulses in 67 runs. On four additional runs from bar one, two reached that precise limit. Earlier foreground stops left a difference of up to four messages and 83 pulses in the others. **Manual stop** keeps playing beyond the Atari range. Both positions and Cycle repeats omit an out-of-range Song Position Pointer.
 
 - **Original MIDI.** The first 129-song comparison covered 919,430 messages, including 381,404 note attacks and 563 system exclusive messages, plus 1,130,821 clock pulses. A second independent capture covered 919,399 messages, 381,389 attacks, 563 dumps and 1,130,652 clocks. In each pass 62 runs reached Stop and 67 were cut off manually. Different cutoffs change the totals. Both passes matched their own reference. The test keeps the startup position preamble and additional sustain clearing separate. See [MIDI comparisons](../tools/oracle/321.md).
 - **Clock timing.** With Atari ST timing and a modeled serial MIDI link, the first pass had a 19.044 ms 99th percentile message-start difference and 21.919 ms maximum. Measured from the second beat to the last clock, the longest interval discrepancy was 2.041 ms. Raw dispatch can diverge substantially when a long setup dump occupies the cable. See [clock rate and cable time](../tools/oracle/321.md#clock-rate-and-cable-time).

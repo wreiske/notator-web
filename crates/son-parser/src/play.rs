@@ -85,6 +85,27 @@ fn tidy(mut map: Vec<TempoChange>) -> Vec<TempoChange> {
     map
 }
 
+/// Even without P_PATT 0 the original transport has a finite range.
+/// Both limits are relative to bar one in 192 PPQN display ticks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "wasm", derive(Serialize))]
+#[cfg_attr(feature = "wasm", serde(rename_all = "camelCase"))]
+pub struct AtariStop {
+    /// C:1b66e requests Stop when the foreground poll reads more than this.
+    pub poll_after: u32,
+    /// N:16410 clears Play at or beyond this position. The triggering
+    /// tick's clock and events can already have reached the output.
+    pub last_tick: u32,
+}
+
+pub fn atari_stop(img: &SonImage) -> AtariStop {
+    let scale = (img.ticks_per_quarter() / 192).max(1);
+    AtariStop {
+        poll_after: (0xff400 - TICK_ORIGIN) / scale,
+        last_tick: (0xff800 - TICK_ORIGIN) / scale,
+    }
+}
+
 // ── Cycle Precedence & Locate Chasing (`N:0x15eb6`, `N:0x16c64`, `N:0x19214`) ──
 
 /// Minimum Cycle span in file ticks (`N:0x15eb8`: `(right - left) > 0xA0`).

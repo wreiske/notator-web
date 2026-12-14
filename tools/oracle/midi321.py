@@ -98,6 +98,10 @@ def tap_inputs(log, target):
 SETUP = {0x148ac: 'queued', 0x15be8: 'lag', 0x15c06: 'watchdog',
          0x14bc2: 'release', 0x15c7c: 'locate'}
 
+# Stop reasons at the end of an open run. Sample the live and processed
+# counters before each branch clears PLAY. Leave the interrupt untouched.
+LIMIT = {0x16418: 'limit', 0x171b6: 'stop', 0x1b676 + 0x130ba - 0x5f94: 'poll'}
+
 # The byte counter at 148b8 changes on partial responses. Capture the
 # EOX budget at 1448e, after 145be has merged bit 7, before the shift.
 BULK = {0x14548: 'ignore', 0x1448e: 'eox', 0x144a2: 'eoxTimeout',
@@ -110,7 +114,8 @@ def setup_trace(init, root, branches):
     marker.write_text('m $2013e-$2014a\n' + ('r\n' if branches is BULK else ''))
     for address in branches:
         runtime = address + 0x5f94
-        init.write(f'b pc = ${runtime:x} && VBL > {START_FRAME} :trace :file {marker} :noinit\n')
+        once = ' :once' if branches is LIMIT else ''
+        init.write(f'b pc = ${runtime:x} && VBL > {START_FRAME} :trace{once} :file {marker} :noinit\n')
 
 
 def setup_positions(log, target, branches):
@@ -304,7 +309,8 @@ def instrument(hatari, work, options):
             touch = bool(os.getenv('ORACLE_TOUCH'))
             record = bool(os.getenv('ORACLE_RECORD'))
             faders = bool(os.getenv('ORACLE_FADERS'))
-            setup = BULK if os.getenv('ORACLE_BULK') else SETUP if os.getenv('ORACLE_SETUP') else None
+            setup = (BULK if os.getenv('ORACLE_BULK') else LIMIT if os.getenv('ORACLE_LIMIT')
+                     else SETUP if os.getenv('ORACLE_SETUP') else None)
             if setup:
                 setup_trace(init, root, setup)
             if faders:
@@ -449,8 +455,8 @@ def main():
     if args.preview:
         os.environ['ORACLE_PREVIEW'] = '1'
         args.score = True
-    if not 5 <= args.seconds <= 600 or not args.song.is_file():
-        parser.error('Provide a .SON and between 5 and 600 seconds')
+    if not 5 <= args.seconds <= 1500 or not args.song.is_file():
+        parser.error('Provide a .SON and between 5 and 1500 seconds')
     if not RESAVE.is_file():
         parser.error('Set NOTATOR321_RESAVE to the local notator321_oracle.py adapter')
     spec = importlib.util.spec_from_file_location('adapter', RESAVE)

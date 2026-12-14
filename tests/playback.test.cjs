@@ -381,6 +381,7 @@ function streaming(t, arrangeMode, stopTick) {
   const tracks = [{ ...track([on(0, 42), off(24, 42)]), loopTicks: 192, trackIndex: 0, params: {} }];
   const result = setup(t, [tracks], 192, {
     stopTick, arrangeMode, fileTickScale: 2,
+    atariStop: { pollAfter: 518912, lastTick: 519424 },
     patterns: [{ index: 0, tracks: [] }, { index: 1, totalTicks: 192, tracks }],
     arrangement: [{ patternIndex: 1, tickPosition: 0, lengthTicks: 192, chains: [{
       chain: 0, pattern: 1, offsetTicks: 0, muteMask: 0,
@@ -421,6 +422,45 @@ for (const arrange of [true, false]) {
     assert.equal(engine.getState(), "stopped");
   });
 }
+
+for (const arrange of [true, false]) {
+  test(`Atari limit includes the final interrupt in ${arrange ? "Arrange" : "Pattern"} mode`, async t => {
+    const { engine, pump, clocks } = streaming(t, arrange);
+    engine.setEndingMode("atari");
+    engine.setMidiClockEnabled(true);
+    engine.seekSongTick(519408);
+    assert.equal(engine.getSongTick(), 519408);
+    await engine.play();
+    pump(0.02);
+    assert.equal(engine.getState(), "playing");
+    pump(0.05);
+    assert.equal(engine.getState(), "stopped");
+    assert.equal(clocks.length, 3);
+    engine.seekSongTick(519600);
+    assert.equal(engine.getSongTick(), 519424);
+    engine.setEndingMode("untilStop");
+    engine.seekSongTick(519600);
+    assert.equal(engine.getSongTick(), 519600);
+  });
+}
+
+test("a locate beyond SPP range keeps Continue without claiming the last representable bar", async t => {
+  const { engine } = streaming(t, true);
+  const log = [];
+  engine.setMidiClockTransport({
+    sendSpp: n => log.push(n),
+    sendRealtime: b => { if (b !== 248) log.push(b); },
+  });
+  engine.setMidiClockEnabled(true);
+  engine.seekSongTick(16383 * 48);
+  await engine.play();
+  assert.deepEqual(log, [16383, 251]);
+  engine.pause();
+  log.length = 0;
+  engine.seekSongTick(16384 * 48);
+  await engine.play();
+  assert.deepEqual(log, [251]);
+});
 
 test("manual stop never overrides a real P_PATT 0 or an editor audition", async t => {
   const { engine, pump, calls, output } = streaming(t, true, 192);

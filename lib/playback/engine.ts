@@ -102,7 +102,7 @@ export interface PlaybackCallbacks {
 export type SongChange = "music" | "notation" | "mutes" | { notes: number | number[] };
 export type PlaybackBuffer = "auto" | "live";
 /** Manual stop is useful when using Notator as the clock master. */
-export type EndingMode = "auto" | "untilStop" | "finite";
+export type EndingMode = "auto" | "untilStop" | "atari" | "finite";
 const WINDOW_TICKS = 1536;
 const windowStart = (tick: number) => Math.max(0, Math.floor(tick / WINDOW_TICKS)) * WINDOW_TICKS;
 
@@ -535,7 +535,7 @@ export class PlaybackEngine {
       const abs = this.currentEntryTickPosition + tick;
       this.applyLocateChase(abs);
       if (this.midiClockEnabled) {
-        this.midiClockTransport?.sendSpp(Math.floor(abs / 48));
+        this.sendPosition(abs);
         this.midiClockTransport?.sendRealtime(0xfb);
       }
       this.beginScheduling(tick);
@@ -790,7 +790,7 @@ export class PlaybackEngine {
     this.state = "playing";
     this.callbacks.onStateChange?.("playing");
     if (this.midiClockEnabled && this.midiClockTransport) {
-      if (latest.window.tick) this.midiClockTransport.sendSpp(Math.floor(latest.window.tick / 48));
+      if (latest.window.tick) this.sendPosition(latest.window.tick);
       this.midiClockTransport.sendRealtime(latest.window.tick ? 0xfb : 0xfa);
     }
     this.beginScheduling(this.pausePosition);
@@ -944,7 +944,15 @@ export class PlaybackEngine {
     return out && this.wire ? this.wire.output(out, slot, click) : out;
   }
 
+  // N:17544 skips an out-of-range SPP. Clamping to the last 14-bit
+  // position would cue a different bar on the receiving sequencer.
+  private sendPosition(tick: number) {
+    const position = Math.floor(Math.max(0, tick) / 48);
+    if (position <= 0x3fff) this.midiClockTransport?.sendSpp(position);
+  }
+
   private scheduleClock(at: number, position?: number) {
+    if (position !== undefined && position > 0x3fff) return;
     const clock = this.midiClockTransport;
     if (!clock) return;
     const send = (time: number) => position === undefined
@@ -2024,7 +2032,7 @@ export class PlaybackEngine {
         const absTick = this.isUsingArrangement()
           ? this.currentEntryTickPosition + clampedTick
           : clampedTick;
-        this.midiClockTransport.sendSpp(Math.floor(absTick / 48));
+        this.sendPosition(absTick);
       }
       this.emitPosition(clampedTick);
       this.beginScheduling(clampedTick);
@@ -2073,9 +2081,7 @@ export class PlaybackEngine {
     if (wasPlaying) {
       this.state = "playing";
       if (this.midiClockEnabled && this.midiClockTransport) {
-        this.midiClockTransport.sendSpp(
-          Math.max(0, Math.floor((this.currentEntryTickPosition + relClamped) / 48)),
-        );
+        this.sendPosition(this.currentEntryTickPosition + relClamped);
       }
       this.emitPosition(relClamped);
       this.beginScheduling(relClamped);
@@ -2332,7 +2338,7 @@ export class PlaybackEngine {
     const position = Math.floor(tick / 48);
     if (clock) {
       if (this.wire && out) this.scheduleClock(at, position);
-      else clock.sendSpp(position);
+      else this.sendPosition(tick);
     }
     this.applyLocateChase(tick, this.wire ? when : undefined);
     if (clock) {
@@ -2690,7 +2696,8 @@ export class PlaybackEngine {
     }
     if (this.external?.timecode) return true;
     if (this.loopEnabled || this.endingMode === "finite") return false;
-    if (this.endingMode === "untilStop" || this.recordArmed || this.recordingNow) return true;
+    if (this.endingMode === "untilStop" || this.endingMode === "atari" ||
+        this.recordArmed || this.recordingNow) return true;
     // A cycle can intentionally contain silence past the last note.
     const base = song.arrangement[row]?.tickPosition ?? 0;
     if (this.cycleEnd !== null && this.cycleEnd > base + this.rowLength(row)) return true;
@@ -2706,7 +2713,10 @@ export class PlaybackEngine {
   }
 
   private playUntil(row: number): number {
-    return this.openEnd(row) ? Infinity : this.rowLength(row) || Infinity;
+    if (!this.openEnd(row)) return this.rowLength(row) || Infinity;
+    const limit = this.song?.atariStop;
+    if (this.endingMode !== "atari" || !limit || this.external?.timecode) return Infinity;
+    return Math.max(0, limit.lastTick - (this.song?.arrangement[row]?.tickPosition ?? 0));
   }
 
   private windowed(row: number): boolean {
@@ -3037,7 +3047,7 @@ export class PlaybackEngine {
     this.resetTrackStateFromTick(from);
     this.applyLocateChase(position);
     if (this.midiClockEnabled)
-      this.midiClockTransport?.sendSpp(Math.floor(position / 48));
+      this.sendPosition(position);
     const time =
       now + (this.clock.seconds(next) - seconds) / this.getTempoScale();
     this.spans.push(
@@ -3188,9 +3198,10 @@ export class PlaybackEngine {
     const absEnd = span.base + Math.min(until, end - step);
     const nextRow = linear && this.editorLength === null && span.row >= 0 &&
       until >= end && this.song?.arrangement[span.row + 1]?.tickPosition === span.base + end;
-    const terminal = span.row >= 0 && this.editorLength === null && !this.loopEnabled &&
-      linear &&
-      this.song?.stopTick === span.base + end && until >= end;
+    const terminal = this.editorLength === null && !this.loopEnabled && linear && until >= end &&
+      ((span.row >= 0 && this.song?.stopTick === span.base + end) ||
+       (this.endingMode === "atari" && this.song?.atariStop?.lastTick === span.base + end &&
+        !this.external?.timecode && this.openEnd(span.row)));
     const cut = !linear && until >= end && this.classicTiming?.release === span.base + end;
     const lastPulse = terminal || nextRow || cut ? span.base + end : absEnd;
     // START may sound a pickup before bar one. F8 begins at zero.

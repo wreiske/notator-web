@@ -733,7 +733,7 @@ export function TransportBar({
           },
           ...(endingMode ? [{
             label: "Playback end",
-            suffix: { auto: "Follow track loops", untilStop: "Manual stop", finite: "Play once" }[endingMode],
+            suffix: { auto: "Follow track loops", untilStop: "Manual stop", atari: "Atari limit", finite: "Play once" }[endingMode],
             onClick: onCycleEnding,
             disabled: loopEnabled || !onCycleEnding,
           }] : []),

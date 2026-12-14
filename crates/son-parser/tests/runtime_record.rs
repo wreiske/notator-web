@@ -23,6 +23,21 @@ fn demo(name: &str) -> SonImage {
 }
 
 #[test]
+fn an_open_song_has_two_transport_bounds_without_inserting_a_stop() {
+    let mut img = new_song();
+    for hi in [false, true] {
+        if hi {
+            assert!(son_parser::options::set_hi_res_1536(&mut img, true));
+        }
+        let song = build_song_data(&img);
+        assert_eq!(song.stop_tick, None);
+        let scale = if hi { 2 } else { 1 };
+        assert_eq!(song.atari_stop.poll_after * scale, 1_037_824);
+        assert_eq!(song.atari_stop.last_tick * scale, 1_038_848);
+    }
+}
+
+#[test]
 fn locate_chase_matches_notator_321_rules() {
     let mut img = new_song();
     // Enable TRUE Program (bit 5) and TRUE Volume (bit 6).

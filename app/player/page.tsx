@@ -1252,12 +1252,13 @@ function PlayerContent() {
   }, [arrangeMode, captureEdit, currentArrangementIndex, selectedChain]);
 
   const handleCycleEnding = useCallback(() => {
-    const next = endingMode === "auto" ? "untilStop" : endingMode === "untilStop" ? "finite" : "auto";
+    const next = ({ auto: "untilStop", untilStop: "finite", finite: "atari", atari: "auto" } as const)[endingMode];
     setEndingMode(next);
     engineRef.current?.setEndingMode(next);
     showNotice({
       auto: "Follow track loops until you press Stop.",
       untilStop: "Keep the clock running until you press Stop.",
+      atari: "Stop at the 3.21 timer limit. The Atari screen could request Stop a little earlier.",
       finite: "Stop after one pass, including the final track loops.",
     }[next]);
   }, [endingMode, showNotice]);
