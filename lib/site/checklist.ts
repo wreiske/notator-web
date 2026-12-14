@@ -120,7 +120,7 @@ export const checklist: Area[] = [
       ),
       compared(
         "Songs without a Stop marker",
-        "Extended runs of 67 songs matched 394,416 messages and 1,662,215 clock pulses over eleven hours in total. The player also omits out-of-range position pointers.",
+        "Two extended runs of 67 songs matched 788,834 messages and 3,324,428 clock pulses over 22 hours in total. The player also omits out-of-range position pointers.",
         "open-playback-and-the-atari-stop-limit",
       ),
       partial(
