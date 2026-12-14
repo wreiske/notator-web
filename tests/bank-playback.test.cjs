@@ -21,6 +21,15 @@ for (const [model, hash] of Object.entries(banks)) {
   );
 }
 
+test("K1 AM and mutes preserve all 288 original setup and pedal streams", async () => {
+  const { input, slots } = require("../tools/oracle/k1-am321.cjs");
+  for (const scale of [1, 2])
+    assert.equal(
+      await replayBank(input, scale, slots),
+      "e9fbde4d140f9ff8e9b450a0e2fe4c0113098d5e11e87e964ab8bff6353a2643",
+    );
+});
+
 test("M1 full and separate banks preserve three MULTI channels and both overload endings", async () => {
   const { input } = require("../tools/oracle/korg-voices321.cjs");
   const { overload } = require("../tools/oracle/korg-overload321.cjs");

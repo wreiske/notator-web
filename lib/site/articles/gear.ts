@@ -71,12 +71,17 @@ export const gearGuides: Guide[] = [
         note: "Saw 1–19 and Square 1–5 have distinct harmonic shapes. Select two sources in turn to compare them. If they sound almost identical, check the Fine column. A small pitch difference makes the combined sound pulse.",
       },
       {
+        title: "Hear how two sources work together",
+        body: "Try factory Single C-3, **AnalogBras**. In **Layer K1 sources**, look for **AM S1 → S2**. Play S1 and S2 alone, then play the channel. S1 changes the volume of S2 as the note sounds. Listen for a brighter edge at the attack. Slow modulation can sound like tremolo.",
+        note: "The arrows show active pairs. If a partner is muted or outside the key range, the remaining source plays on its own.",
+      },
+      {
         title: "Try a Multi on the song",
         body: "Preview the patch, then check the channels in use. Retarget a single-channel patch if needed. Stage the desired parts and choose **Apply**. Listen to the same passage with and without the selection. Use **Reset all** and **Apply** to return to original assignments.",
       },
       {
         title: "Interpret what you hear",
-        body: "The default preview uses the patch name and wave family. Layered playback uses generated waves, noise and General MIDI samples. Timing and velocity curves are estimates. Omnibus loops, amplitude modulation and original PCM still need the instrument. MIDI output and export keep the song’s original data.",
+        body: "The default preview uses the patch name and wave family. Layered playback uses generated waves, noise and General MIDI samples. Timing, velocity curves and amplitude modulation are estimates. Omnibus loops and original PCM still need the instrument. MIDI output and export keep the song’s original data.",
       },
     ],
     related: ["sysex-and-banks", "korg-m1", "roland-u20"],

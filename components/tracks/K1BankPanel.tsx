@@ -223,7 +223,7 @@ export function K1BankPanel({
                 </label>
                 <p className="text-notator-text-muted">
                   {layered
-                    ? "Play the channel together or tap a source to hear it alone. Tuning, delays and envelopes follow the patch. Timing and wave sounds are approximate."
+                    ? "Play the channel to hear the layered sound. AM shows which source changes its partner’s volume. Tap any source to hear it alone."
                     : "Use separate sounds and envelopes for each active source when you preview or apply this patch."}
                 </p>
               </div>
@@ -433,6 +433,11 @@ export function K1BankPanel({
                             ≈{layer.delayMs} ms
                           </span>
                         )}
+                        {layer.k1?.am && layer.k1.source === layer.k1.am.modulator && (
+                          <span className="ml-1 inline-block whitespace-nowrap text-notator-cyan">
+                            AM S{layer.k1.source} → S{layer.k1.am.carrier}
+                          </span>
+                        )}
                       </li>
                     ))}
                   </ul>
@@ -459,7 +464,7 @@ export function K1BankPanel({
               </p>
               <p className="text-notator-text-muted">
                 {layered
-                  ? "Saw 1–19 and Square 1–5 use separate harmonic shapes. Other sources include sine waves, noise and GM approximations. Omnibus loops and amplitude modulation are omitted. "
+                  ? "Saw 1–19 and Square 1–5 use separate harmonic shapes. Other sources include sine waves, noise and GM approximations. Timing and AM depth are estimates. Omnibus loops are omitted. "
                   : "The browser uses a fixed GM approximation. "}
                 Soft and loud split at velocity 64. MIDI output and export keep
                 the original program changes.

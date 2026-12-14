@@ -165,6 +165,7 @@ interface Voice {
   m1Pitch?: ReturnType<typeof m1Pitch>;
   m1Motion?: ReturnType<M1Generators["connect"]>;
   m1Release?: number;
+  k1Am?: GainNode;
   /** Original pitch for releases and aftertouch, sounding pitch for choke groups. */
   note: number;
   sounding?: number;
@@ -990,6 +991,36 @@ export class SynthFallback {
     voice.hrPool = pool;
   }
 
+  /** Connect only this key-down's two K1 sources. Route before the
+   * pooled sample gain so it remains reusable on a later strike. */
+  private pairK1(ctx: AudioContext, voices: Set<Voice>, voice: Voice, velocity: number) {
+    const k1 = voice.layer?.k1;
+    const am = k1?.am;
+    if (!am || voice.strike === undefined) return;
+    for (const other of voices) {
+      if (other.strike !== voice.strike || other.state !== "held" || other.k1Am) continue;
+      const sibling = other.layer?.k1;
+      if (sibling?.am?.pair !== am.pair || sibling.source === k1.source) continue;
+      const [base, mod] = k1.source === am.carrier ? [voice, other] : [other, voice];
+      const control = mod.layer!.k1!;
+      // Estimate base × (1 + depth × modulator). When the modulator
+      // decays the dry carrier keeps its own pitch, gate and envelope.
+      const mix = base.k1Am = ctx.createGain();
+      const depth = mod.k1Am = ctx.createGain();
+      mix.gain.value = 1;
+      depth.gain.value = 0;
+      mod.gain = depth.gain;
+      shapeK1Gain(mod.gain, control, mod.start, am.depth * k1Gain(control, mod.note, velocity));
+      base.source.disconnect();
+      base.source.connect(mix);
+      mix.connect(base.output);
+      mod.source.disconnect();
+      mod.source.connect(depth);
+      depth.connect(mix.gain);
+      return;
+    }
+  }
+
   private startVoice(
     { ctx, ch, key, velocity, t: pressed, slot, state }: Attack,
     nn: number, drum: boolean, id: number, tuning: number,
@@ -1151,6 +1182,7 @@ export class SynthFallback {
       this.vibratoBus(ch,state.motion,t);
     const bus=this.vibrato.get(ch);
     if (bus) this.attachVibrato(ch,bus,voice);
+    if (k1?.am) this.pairK1(ctx, voices, voice, velocity);
     voices.add(voice);
     if (pad?.hrPad !== undefined) this.assignHrVoice(ch, pad.hrPad, voice);
     voice.source.onended = () => {
@@ -1159,6 +1191,7 @@ export class SynthFallback {
       voice.m1Pitch?.close();
       voice.m1Motion?.close();
       voice.m1Filter?.close();
+      voice.k1Am?.disconnect();
       voice.finishStrip?.();
       if (voice.source.detune) this.vibrato.get(ch)?.disconnect(voice.source.detune);
     };

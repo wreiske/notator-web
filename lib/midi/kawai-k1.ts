@@ -270,7 +270,7 @@ export const k1SectionOn = (s: K1Section) =>
 /** The K1 frequency window starts at C-4, two octaves below the
  * beginning of its MIDI zone window (C-2). Both Single FINE and
  * Multi TUNE use 50 units per semitone. Keep raw values in the editor. */
-function sourceZones(p: K1Single): Zone[] {
+function sourceZones(p: K1Single, section: number, range?: K1Section): Zone[] {
   const zones: Zone[] = [];
   for (const [index, source] of p.sources.entries()) {
     if (source.muted || !source.level) continue;
@@ -303,6 +303,27 @@ function sourceZones(p: K1Single): Zone[] {
       },
     });
   }
+  // 1 = S2 into S1 (or S4 into S3). REV exchanges their roles. Each
+  // remaining source plays normally if its partner is muted or absent.
+  for (const i of [0, 1]) {
+    const direction = p.modulation?.[i];
+    if (direction !== 1 && direction !== 2) continue;
+    const carrier = 2 * i + direction;
+    const modulator = 2 * i + 3 - direction;
+    const base = zones.find((z) => z.k1?.source === carrier);
+    const mod = zones.find((z) => z.k1?.source === modulator);
+    if (!base?.k1 || !mod?.k1) continue;
+    if (
+      Math.max(base.low, mod.low, range?.low ?? 0) >
+      Math.min(base.high, mod.high, range?.high ?? 127)
+    ) continue;
+    base.k1.am = mod.k1.am = {
+      pair: 2 * section + i,
+      carrier,
+      modulator,
+      depth: mod.source!.level / 100,
+    };
+  }
   // Allow headroom only for sources that can overlap. Preserve the
   // balance between quiet sources and don't boost a quiet Single.
   for (const zone of zones) {
@@ -324,6 +345,7 @@ export function k1Parts(
 ) {
   const groups = new Map<number, VoiceLayer[]>(),
     missing = new Set<number>();
+  let section = 0;
   function add(ch: number, p?: K1Single, s?: K1Section) {
     if (!p?.level) {
       missing.add(ch);
@@ -332,7 +354,7 @@ export function k1Parts(
     const sound = mode === "patch" ? k1Sound(p) : undefined;
     const zones: Zone[] =
       mode === "sources"
-        ? sourceZones(p)
+        ? sourceZones(p, section++, s)
         : sound && !sound.drumKey
           ? [{ ...sound, low: 0, high: 127 }]
           : k1DrumZones(p);

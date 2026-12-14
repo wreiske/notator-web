@@ -706,7 +706,7 @@ export const checklist: Area[] = [
       ),
       compared(
         "Kawai K1 and K1m",
-        "All 4,410 scheduled messages matched 3.21 for 64 Singles and 32 Multis at both resolutions. Twelve full bank transfers also matched all 32,364 bytes, including six split over waits. Layer K1 sources lets you hear the parts separately.",
+        "All 4,410 scheduled messages matched 3.21 for 64 Singles and 32 Multis at both resolutions. Twelve full bank transfers also matched all 32,364 bytes, including six split over waits. The two AM switches and all mute combinations preserved MIDI in 288 additional runs.",
         "k1-bank-playback",
       ),
       compared(

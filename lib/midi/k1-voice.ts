@@ -3,6 +3,8 @@
 export interface K1Voice {
   source: number;
   wave: number;
+  /** Each Single in a Multi gets its own two AM pairs, even if repeated. */
+  am?: { pair: number; modulator: number; carrier: number; depth: number };
   oscillator?: OscillatorType | "noise";
   attack: number;
   decay: number;

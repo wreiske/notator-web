@@ -477,6 +477,65 @@ test("Delayed percussion • preserve both strikes and hold preview through the 
   );
 });
 
+test("K1 AM is local to one Multi section and requires two overlapping sources", () => {
+  const source = {
+    wave: 1,
+    level: 90,
+    keyTrack: true,
+    coarse: 0,
+    fine: 0,
+    attack: 0,
+    decay: 0,
+    sustain: 100,
+    release: 0,
+    delay: 0,
+    velocityLevel: 0,
+    velocityCurve: 1,
+    keyLevel: 0,
+  };
+  const p = {
+    level: 100,
+    number: 1,
+    keyCurve: 5,
+    modulation: [1, 2],
+    sources: [source, { ...source, keyLevel: 50 }, source, source],
+  };
+  const s = {
+    single: 1,
+    poly: 0,
+    mode: 1,
+    level: 100,
+    transpose: 0,
+    tune: 0,
+    output: 1,
+    channel: 0,
+    low: 0,
+    high: 127,
+  };
+  const lib = { channel: 0, singles: [p] };
+  const layers = k1Parts(
+    lib,
+    { number: 64, level: 100, sections: [s, s, { ...s, high: 65 }] },
+    0,
+    "sources",
+  ).parts[0].profile.layers;
+  assert.deepEqual(
+    layers.map((l) => l.k1.am?.pair),
+    [0, 0, 1, 1, 2, 2, 3, 3, undefined, 5, 5],
+  );
+  for (const modulation of [[0, 0], [3, 3], undefined]) {
+    const layers = k1Parts(lib, { ...p, modulation }, 0, "sources").parts[0]
+      .profile.layers;
+    assert(layers.every((l) => !l.k1.am));
+  }
+  const split = { ...p, sources: [{ ...source, keyLevel: -50 }, p.sources[1]] };
+  assert(
+    k1Parts(lib, split, 0, "sources").parts[0].profile.layers.every(
+      (l) => !l.k1.am,
+    ),
+  );
+});
+
 test("K1 saw and square sources keep distinct spectra and share only within an audio context", () => {
   const { k1Wave, k1Oscillator } = require("../lib/midi/k1-voice.ts");
   let built = 0;
