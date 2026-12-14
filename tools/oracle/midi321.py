@@ -102,6 +102,48 @@ SETUP = {0x148ac: 'queued', 0x15be8: 'lag', 0x15c06: 'watchdog',
 # counters before each branch clears PLAY. Leave the interrupt untouched.
 LIMIT = {0x16418: 'limit', 0x171b6: 'stop', 0x1b676 + 0x130ba - 0x5f94: 'poll'}
 
+# Identify messages which bypass the channel writer and internal
+# resets which need not have a corresponding byte on the cable.
+STATUS = {0x14786: 'channel', 0x157c0: 'wrap', 0x16a82: 'arrange',
+          0x14d98: 'release', 0x1736c: 'click', 0x189da: 'sweep',
+          0x17cf2: 'port', 0x17b8c: 'select', 0x19264: 'program',
+          0x19290: 'volume', 0x141a6: 'template'}
+
+
+def status_trace(init, root):
+    marker = root / 'status.ini'
+    marker.write_text('e D0\nm $20006-$20008\n')
+    for address, kind in STATUS.items():
+        extra = f' :file {marker}' if kind in ('channel', 'template') else ''
+        init.write(f'b pc = ${address+0x5f94:x} && VBL > {START_FRAME} :trace{extra} :noinit\n')
+
+
+def status_events(log, target):
+    # No timing inference from the outgoing bytes. Keep dispatch order
+    # even while a queued message is still waiting for the transmitter.
+    with log.open('rb') as source, target.open('w') as output:
+        pending = False
+        for line in source:
+            if line.startswith(b'\tpc = $') and b' :trace' in line:
+                address = int(line.split()[2][1:], 16) - 0x5f94
+                branch = STATUS.get(address)
+                if branch in ('channel', 'template'):
+                    pending = branch
+                    value = None
+                elif branch:
+                    print(branch, file=output)
+            elif pending and line.startswith(b'= %'):
+                value = int(line.split(b'(dec), $')[1].split()[0], 16) & 255
+            elif pending and line.startswith(b'00020006:'):
+                if pending == 'channel':
+                    print(f'{value:02x}', line.split()[1].decode(), file=output)
+                elif 0x80 <= value < 0xf0:
+                    print('template', file=output)
+                pending = False
+        if pending:
+            raise RuntimeError('Incomplete channel status trace')
+
+
 # The byte counter at 148b8 changes on partial responses. Capture the
 # EOX budget at 1448e, after 145be has merged bit 7, before the shift.
 BULK = {0x14548: 'ignore', 0x1448e: 'eox', 0x144a2: 'eoxTimeout',
@@ -345,6 +387,9 @@ def instrument(hatari, work, options):
             signals.sort()
         boot = Path(options[options.index('--parse')+1])
         with boot.open('a') as init:
+            status = bool(os.getenv('ORACLE_STATUS'))
+            if status:
+                status_trace(init, root)
             taps = bool(os.getenv('ORACLE_TAPS'))
             touch = bool(os.getenv('ORACLE_TOUCH'))
             record = bool(os.getenv('ORACLE_RECORD'))
@@ -384,7 +429,7 @@ def instrument(hatari, work, options):
             server.settimeout(10)
             log = root / 'debug'
             with log.open('wb') as debug:
-                process = subprocess.Popen(cmd, stderr=debug if taps or touch or record or faders or setup else None)
+                process = subprocess.Popen(cmd, stderr=debug if taps or touch or record or faders or setup or status else None)
             try:
                 conn, _ = server.accept()
                 with conn:
@@ -414,6 +459,8 @@ def instrument(hatari, work, options):
             image = drive / 'PROBE.IMG'
             if image.is_file() and not image.is_symlink():
                 (work / 'PROBE.IMG').write_bytes(image.read_bytes())
+        if status:
+            status_events(log, work / 'status.txt')
         if setup:
             setup_positions(log, work / 'setup.json', setup)
         if touch:

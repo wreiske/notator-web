@@ -347,6 +347,7 @@ fn chords_fit_one_interrupt_but_each_stored_release_needs_its_own_file_tick() {
                     let j = (i - 6) as u32;
                     assert_eq!(tick, (384 - lead + j).min(384));
                     assert_eq!(off.via_note_on, j >= lead);
+                    assert_eq!(off.forced, j >= lead);
                     assert_eq!(off.velocity, if j < lead { 64 } else { 0 });
                     assert_eq!(off.note as u32, if j < lead { 60 + j } else { 65 - j + lead });
                 } else {

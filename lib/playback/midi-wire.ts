@@ -66,11 +66,12 @@ export type PendingAttack = {
   channel: number;
   note: number;
 };
+export type OutputFraming = "click" | "release" | "explicit";
 type Packet = {
   at: number;
   size: number;
   status?: number;
-  click?: "start" | "end";
+  framing?: "start" | "end" | "release" | "explicit";
   send: (at: number) => boolean | void;
   slot?: number;
   dump?: boolean;
@@ -104,11 +105,22 @@ export class AtariRunningStatus {
     this.last = 0;
   }
 
-  size(status: number | undefined, bytes: number, click?: Packet["click"]) {
+  size(status: number | undefined, bytes: number, framing?: Packet["framing"]) {
     if (!bytes) return 0; // A reply gate puts no bytes on the link.
+    // RMG and Locate write the literal status (N:141a6, 11602, 19264).
+    if (framing === "explicit") {
+      this.reset();
+      return bytes;
+    }
     const channel = status && status >= 0x80 && status < 0xf0 ? status : 0;
-    const repeat = channel !== 0 && this.last === channel && click !== "start";
-    this.last = click === "end" ? 0 : channel;
+    // N:14d98 writes all three bytes without updating the saved status.
+    // Only reuse it later if the actual channel on the cable still agrees.
+    if (framing === "release") {
+      if (channel !== this.last) this.reset();
+      return bytes;
+    }
+    const repeat = channel !== 0 && this.last === channel && framing !== "start";
+    this.last = framing === "end" ? 0 : channel;
     return repeat ? bytes - 1 : bytes;
   }
 }
@@ -181,11 +193,25 @@ export class MidiWire {
     return true;
   }
 
+  /** Queue the ST's status reset with the events it separates. Older
+   * packets may still be waiting to leave the same physical cable. */
+  resetStatus(at: number, except?: string) {
+    if (!this.timing.runningStatus) return;
+    for (const [id, cable] of this.cables) {
+      if (id !== except && cable.running) {
+        const status = cable.running;
+        this.queue(id, { at, size: 0, send: () => status.reset() });
+      }
+    }
+  }
+
   transport(id: string, at: number, size: number, send: Packet["send"]) {
+    // N:17d1e also clears the shared status when F8 goes to another port.
+    this.resetStatus(at, id);
     this.queue(id, { at, size, send });
   }
 
-  output(out: MidiOutput, slot?: number, click = false): MidiOutput {
+  output(out: MidiOutput, slot?: number, framing?: OutputFraming): MidiOutput {
     const write = (data: number[], at?: number, source = slot) => {
       if (this.closed) return false;
       if (at === undefined) {
@@ -199,7 +225,7 @@ export class MidiWire {
         slot: source,
         size: data.length,
         status: data[0],
-        click: click ? (data[2] ? "start" : "end") : undefined,
+        framing: framing === "click" ? (data[2] ? "start" : "end") : framing,
         dump: data[0] === 0xf0,
         keepRelease: kind === 8 || (kind === 9 && data[2] === 0),
         send: (timestamp) => {
@@ -285,7 +311,7 @@ export class MidiWire {
         const byteMs = p.dump
           ? (this.timing.dumpByteMs ?? MIDI_BYTE_MS)
           : MIDI_BYTE_MS;
-        const size = cable.running?.size(p.status, p.size, p.click) ?? p.size;
+        const size = cable.running?.size(p.status, p.size, p.framing) ?? p.size;
         cable.ready = at + size * byteMs;
         if (
           costs &&

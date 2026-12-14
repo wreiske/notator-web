@@ -189,6 +189,7 @@ impl Voice<'_> {
                 note,
                 velocity: 0,
                 via_note_on: true,
+                forced: true,
             };
             out.send(TrackEvent::NoteOff(off), ch, t, self.w.scale);
         }

@@ -278,6 +278,8 @@ export interface NoteOffEvent {
   note: number;
   velocity?: number;
   viaNoteOn?: boolean;
+  /** Held-key scan at a loop, mute or pattern change, outside the normal channel writer. */
+  forced?: boolean;
 }
 export interface AftertouchEvent {
   type: "aftertouch";

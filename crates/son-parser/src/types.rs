@@ -399,8 +399,8 @@ pub enum TrackEvent {
 impl TrackEvent {
     pub(crate) fn channel_message(tick: u32, kind: u8, a: u8, b: u8) -> Self {
         match kind {
-            8 => TrackEvent::NoteOff(NoteOffEvent { tick, note: a, velocity: b, via_note_on: false }),
-            9 if b == 0 => TrackEvent::NoteOff(NoteOffEvent { tick, note: a, velocity: 0, via_note_on: true }),
+            8 => TrackEvent::NoteOff(NoteOffEvent { tick, note: a, velocity: b, via_note_on: false, forced: false }),
+            9 if b == 0 => TrackEvent::NoteOff(NoteOffEvent { tick, note: a, velocity: 0, via_note_on: true, forced: false }),
             9 => TrackEvent::NoteOn(NoteOnEvent { tick, note: a, velocity: b }),
             0xA => TrackEvent::Aftertouch(AftertouchEvent { tick, note: a, pressure: b }),
             0xB => TrackEvent::ControlChange(ControlChangeEvent { tick, controller: a, value: b }),
@@ -485,6 +485,10 @@ pub struct NoteOffEvent {
     /// The original release velocity (0x8n) or zero for a 0x9n release.
     pub velocity: u8,
     pub via_note_on: bool,
+    /// Synthesized by the held-key scan (N:14d98). Even with running
+    /// status, the original sends the full three bytes for each key.
+    #[cfg_attr(feature = "wasm", serde(skip_serializing_if = "std::ops::Not::not"))]
+    pub forced: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]

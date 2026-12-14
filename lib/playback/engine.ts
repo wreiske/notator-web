@@ -35,7 +35,7 @@ import { MIDI_BYTE_MS, type DumpCommand } from "@/lib/midi/bulk-transfer";
 import { drumDefaults, GM_KIT, sharedPatchWarning } from "@/lib/midi/channel-map";
 import { MIDI_SOURCES, sourceIndex } from "@/lib/midi/source";
 import { TempoClock, stDoubleStep } from "./tempo-clock";
-import { MidiWire, ST_DUMP_BYTE_MS, stStartTiming, type PendingAttack } from "./midi-wire";
+import { MidiWire, ST_DUMP_BYTE_MS, stStartTiming, type OutputFraming, type PendingAttack } from "./midi-wire";
 import { scrubNotes } from "./scrub";
 import {
   MidiPulseClock, PULSE_TICKS, type ClockState, type ExternalRun, type PulseWindow, type TimecodeRun,
@@ -888,7 +888,7 @@ export class PlaybackEngine {
   private playClick(accent: boolean, when?: number): void {
     const transport = this.song?.transport;
     const midi = transport?.midiClick && transport.midiTiming;
-    const out = midi && this.scheduledOutput(midi.port, undefined, true);
+    const out = midi && this.scheduledOutput(midi.port, undefined, "click");
     if (!midi || !out) {
       this.synth.playClick(accent, when);
     } else {
@@ -939,9 +939,9 @@ export class PlaybackEngine {
       (attack) => this.pendingAttacks.push(attack));
   }
 
-  private scheduledOutput(port: number, slot?: number, click = false): MidiOutput | null {
+  private scheduledOutput(port: number, slot?: number, framing?: OutputFraming): MidiOutput | null {
     const out = this.resolveOutput(port);
-    return out && this.wire ? this.wire.output(out, slot, click) : out;
+    return out && this.wire ? this.wire.output(out, slot, framing) : out;
   }
 
   // N:17544 skips an out-of-range SPP. Clamping to the last 14-bit
@@ -1012,13 +1012,13 @@ export class PlaybackEngine {
       if (!msg.bytes || msg.bytes.length === 0) continue;
       if (msg.kind === "rmgSwitch") {
         if (this.allowSongSysEx) {
-          this.devices.chaseMixer(msg.bytes, this.scheduledOutput(0),
+          this.devices.chaseMixer(msg.bytes, this.scheduledOutput(0, undefined, "explicit"),
             when === undefined ? undefined : this.midiTime(when));
         }
         continue;
       }
       const parsed = templateMessage(msg.bytes, 0);
-      if (parsed) this.dispatchEvent(parsed.channel, parsed.event, when, msg.port);
+      if (parsed) this.dispatchEvent(parsed.channel, parsed.event, when, msg.port, undefined, "explicit");
     }
   }
 
@@ -2965,6 +2965,9 @@ export class PlaybackEngine {
         if (old.active.size) this.releaseTrack(old, time, !!timing);
       }
     }
+    // N:16a82 starts the new pattern with a fresh status even if no
+    // MIDI clock is on this cable. A streaming window is not a P_PATT.
+    if (transition === "row" && this.wire) this.wire.resetStatus(this.midiTime(time));
     // 3.21 chases on Start and on a manual locate. The Cycle interrupt
     // rewinds silently (N:115ba, 19254, 19280). Keep the last pass's levels,
     // mutes and programs, including the level restored by the next unmute.
@@ -3265,6 +3268,7 @@ export class PlaybackEngine {
       track: ScheduledTrack;
       event: TrackEvent;
       channel: number;
+      framing?: OutputFraming;
     }[] = [];
     const armed = this.punchActive && this.autodropEnabled && !this.take &&
       this.leftLocator < this.rightLocator && absEnd >= this.leftLocator && absStart < this.rightLocator;
@@ -3297,7 +3301,7 @@ export class PlaybackEngine {
         } else if (replace) continue;
         if (event.type === "hardware" && event.message.kind === "rmg") {
           const parsed = templateMessage(event.message.bytes, event.tick);
-          if (parsed) events.push({track, ...parsed});
+          if (parsed) events.push({track, ...parsed, framing: "explicit"});
         } else {
           events.push({track, event, channel:track.eventChannels?.[idx] ?? track.channel});
         }
@@ -3307,7 +3311,7 @@ export class PlaybackEngine {
     // when converting 1/1536 file ticks has collapsed them to one view tick.
     events.sort((a, b) => a.event.tick - b.event.tick ||
       (terminal && a.event.tick === end ? Number(!!b.track.stopFirst) - Number(!!a.track.stopFirst) : 0));
-    for (const { track, event, channel } of events) {
+    for (const { track, event, channel, framing } of events) {
       if (pulse <= span.base + event.tick) clocksThrough(span.base + event.tick);
       const when = this.timeAt(span, event.tick);
       // A long tab suspension must not replay a burst of stale attacks.
@@ -3318,7 +3322,7 @@ export class PlaybackEngine {
         this.localNotes.push({ kind: "note", when, track, row: span.row, event, channel });
       }
       if (this.isTrackAudible(track.slot))
-        this.emitScheduled(track, event, channel, span.row, when, now);
+        this.emitScheduled(track, event, channel, span.row, when, now, framing);
     }
     clocksThrough(lastPulse);
     this.touch?.flush();
@@ -3340,6 +3344,7 @@ export class PlaybackEngine {
     row: number,
     when: number,
     now: number,
+    framing?: OutputFraming,
   ): void {
     if (event.type === "note_on" || event.type === "note_off") {
       const key = (channel << 7) | (event.note & 0x7f);
@@ -3358,6 +3363,7 @@ export class PlaybackEngine {
       Math.max(now, when),
       track.port,
       track.slot,
+      framing,
     );
     if (
       track.uiIndex >= 0 &&
@@ -3489,6 +3495,7 @@ export class PlaybackEngine {
     whenSecs?: number,
     port: number = 0,
     slot?: number,
+    framing?: OutputFraming,
   ): void {
     const source = this.midiSource(channel, port);
     if (this.programOverrides.has(source) && (event.type === "program_change" ||
@@ -3509,7 +3516,7 @@ export class PlaybackEngine {
         if (this.syncMode !== "midiClock" && [0xf8, 0xfa, 0xfb, 0xfc].includes(message.value))
           this.scheduledOutput(port, slot)?.send([message.value], time);
       } else if (message.kind === "mixer") {
-        this.devices.mixer(message.event, this.source, this.scheduledOutput(0, slot), time);
+        this.devices.mixer(message.event, this.source, this.scheduledOutput(0, slot, "explicit"), time);
       } else {
         const out = this.scheduledOutput(port, slot);
         if (!out) return;
@@ -3518,7 +3525,8 @@ export class PlaybackEngine {
       }
       return;
     }
-    const out = this.scheduledOutput(port, slot);
+    const out = this.scheduledOutput(port, slot,
+      event.type === "note_off" && event.forced ? "release" : framing);
     if (out) {
       // Track state remains keyed by the source, including synthetic note-offs.
       channel = this.channelConfig?.channels[source] ?? channel;
@@ -3780,7 +3788,7 @@ export class PlaybackEngine {
       for (let i = 0; i < count; i++) {
         this.dispatchEvent(
           ch,
-          { type: "note_off", tick: 0, note, viaNoteOn: atCycle },
+          { type: "note_off", tick: 0, note, viaNoteOn: atCycle, forced: atCycle },
           when,
           track.port,
           track.slot,

@@ -16,6 +16,7 @@ const execFile = promisify(require("node:child_process").execFile);
 const assert = require("node:assert/strict");
 require("../../tests/register.cjs");
 const { wire } = require("./midi-reference.cjs");
+const { checkStatus } = require("./status321.cjs");
 const { PlaybackEngine } = require("../../lib/playback/engine.ts");
 const { AtariRunningStatus } = require("../../lib/playback/midi-wire.ts");
 const { drumDefaults } = require("../../lib/midi/channel-map.ts");
@@ -214,6 +215,9 @@ async function playback(doc, song, start, end, trace, configure, pacedLike, incl
   const engine = new PlaybackEngine(),
     synth = engine.getSynth(),
     old = performance.now;
+  const measure = pacedLike && running;
+  const size = AtariRunningStatus.prototype.size;
+  let sent;
   const actual = [],
     immediate = [],
     transport = [],
@@ -234,13 +238,27 @@ async function playback(doc, song, start, end, trace, configure, pacedLike, incl
         when = time;
       }
       if (when + 0.00001 < time) late++;
-      actual.push({ time: when, bytes });
-      trace?.push({ time: when, bytes });
+      const packet = { time: when, bytes };
+      if (measure && bytes[0] < 0xf0) sent = packet;
+      actual.push(packet);
+      trace?.push(packet);
     },
   };
   const spare = { id: "other", send() {}, clear() {} };
   try {
     performance.now = () => time;
+    // The virtual sink runs immediately before the reservation in flush().
+    // Observe the player's decisions, including forced releases, without
+    // adding any test callback to production. This replay runs serially.
+    if (measure) AtariRunningStatus.prototype.size = function (...args) {
+      const result = size.apply(this, args);
+      if (sent) {
+        assert.equal(args[0], sent.bytes[0], "Unexpected output before reservation");
+        sent.reserved = result;
+        sent = null;
+      }
+      return result;
+    };
     for (const key of [
       "init",
       "panic",
@@ -261,7 +279,9 @@ async function playback(doc, song, start, end, trace, configure, pacedLike, incl
     );
     engine.setEndingMode("untilStop");
     engine.setMidiClockEnabled(!doc.songFlags().midiClockTxOff);
-    if (!song.transport.midiTiming?.clockPort)
+    if (song.transport.midiTiming?.clockPort)
+      engine.setMidiClockTransport({ sendSpp() {}, sendRealtime() {} });
+    else
       engine.setMidiClockTransport({
         sendSpp: (b, ts) => {
           spp.push(b);
@@ -312,16 +332,19 @@ async function playback(doc, song, start, end, trace, configure, pacedLike, incl
           pacedLike.messages[i].bytes,
           "Cable message " + i,
         );
-      let ready = 0, previous = 0;
-      for (const { time, bytes } of trace) {
+      let ready = 0;
+      for (const { time, bytes, reserved } of trace) {
         if (bytes[0] !== 0xf8 && bytes[0] > 0xf0 &&
             !(includeLocate && [0xf2, 0xfb].includes(bytes[0]))) continue;
         assert.ok(time >= ready - 1e-6, "Overlapping cable packets");
-        const compressed = running && bytes[0] < 0xf0 && previous === bytes[0];
-        ready = time + (bytes.length - Number(compressed)) * 0.32;
-        previous = bytes[0];
+        if (measure && bytes[0] < 0xf0)
+          assert.ok(reserved === bytes.length || reserved === bytes.length - 1);
+        ready = time + (reserved ?? bytes.length) * 0.32;
       }
-      return { packets: actual.map((m) => m.time), pulses: clocks };
+      return {
+        packets: actual.map((m) => m.time), pulses: clocks,
+        reserved: measure ? actual.filter(m => m.bytes[0] < 0xf0).map(m => m.reserved) : undefined,
+      };
     }
     const scale = song.fileTickScale || 1;
     for (const m of actual) {
@@ -348,6 +371,7 @@ async function playback(doc, song, start, end, trace, configure, pacedLike, incl
       closed,
     };
   } finally {
+    if (measure) AtariRunningStatus.prototype.size = size;
     engine.destroy();
     performance.now = old;
   }
@@ -410,6 +434,8 @@ async function compare(jobs) {
   };
   const checkCable = !!process.env.NOTATOR_DIN;
   const statusBytes = { channelMessages: 0, omitted: 0, extraStatus: 0, missedStatus: 0 };
+  const scheduled = { channelMessages: 0, omitted: 0, extraStatus: 0, missedStatus: 0 };
+  const dispatch = running && process.env.ORACLE_STATUS ? { totals: {}, inferred: {}, missed: {} } : null;
   const cableErrors = [],
     cableClocks = [],
     directErrors = [],
@@ -434,9 +460,11 @@ async function compare(jobs) {
         // The independent decoder sees the status byte on the raw ACIA
         // trace, before it restores the complete channel message.
         const model = new AtariRunningStatus();
+        const lengths = [];
         const original = wire(path, running ? (status, size, sent) => {
           if (status >= 0xf0) return model.reset();
           const expected = model.size(status, size) === size;
+          lengths.push([size, sent, status, !expected]);
           statusBytes.channelMessages++;
           if (!sent) statusBytes.omitted++;
           if (expected && !sent) statusBytes.extraStatus++;
@@ -531,6 +559,24 @@ async function compare(jobs) {
             null,
             browser,
           );
+          if (running) {
+            // The live Stop controller sweep is sent immediately, outside
+            // the queued stream. Compare only scheduled channel messages.
+            assert.equal(paced.reserved.length, lengths.length - (browser.closed ? 16 : 0));
+            for (const [i, reserved] of paced.reserved.entries()) {
+              const [full, sent] = lengths[i];
+              scheduled.channelMessages++;
+              if (!sent) scheduled.omitted++;
+              if (reserved === full && !sent) scheduled.extraStatus++;
+              if (reserved < full && sent) scheduled.missedStatus++;
+            }
+            if (dispatch) {
+              const audit = checkStatus(dest, lengths, paced.reserved);
+              for (const [key, totals] of Object.entries(dispatch))
+                for (const [name, count] of Object.entries(audit[key]))
+                  totals[name] = (totals[name] ?? 0) + count;
+            }
+          }
           for (const [times, errors, periods] of [
             [paced, cableErrors, cableClocks],
             [{ packets, pulses }, directErrors, directClocks],
@@ -624,7 +670,8 @@ async function compare(jobs) {
         dinClockMs: summarize(serialClocks),
         dinAfterFirstBeatToLastPulseMs: summarize(serialAfterBeat),
         withoutClockMs: summarize(clockless),
-        ...(running ? { statusBytes } : {}),
+        ...(running ? { statusBytes, scheduled } : {}),
+        ...(dispatch ? { dispatch } : {}),
         ...(checkCable
           ? {
               directFromFirstPulseMs: summarize(directErrors),

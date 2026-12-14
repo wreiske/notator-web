@@ -113,9 +113,14 @@ export const checklist: Area[] = [
         "An independent file reader checked 888,040 messages against a finite player pass. Separate generated tests exercise all six ports.",
         "ordered-standard-midi-file-export",
       ),
+      compared(
+        "Mixer and template status bytes",
+        "The Atari sent full status bytes for 3,072 repeated fader, program and controller writes. DIN timing now reserves all of them, even with running status on.",
+        "held-keys-and-literal-status-bytes",
+      ),
       partial(
         "Overload and running status",
-        "Optional running status timing reduced the largest message error from 23.656 to 5.260 ms in 16 setups. It misses some Atari status resets. The player retains notes 3.21 skipped under overload.",
+        "In two archive runs the player predicted every omitted byte and about 0.07% extra omissions. The Atari can reset its status between messages and skip notes under overload.",
         "running-status-on-a-din-cable",
       ),
       compared(

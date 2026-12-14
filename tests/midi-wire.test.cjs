@@ -66,7 +66,7 @@ test("the MIDI click pair frames itself and a removed packet never changes runni
   const a = device("a");
   const wire = new MidiWire(0, { ...direct, runningStatus: true }, () => {});
   const out = wire.output(a, 1);
-  const click = wire.output(a, undefined, true);
+  const click = wire.output(a, undefined, "click");
   out.send([144, 55, 75], 0);
   wire.output(a, 2).send([145, 64, 78], 0);
   out.send([144, 57, 99], 0);
@@ -78,6 +78,85 @@ test("the MIDI click pair frames itself and a removed packet never changes runni
   wire.flush(0);
   assert.equal(a.packets.length, 6);
   [0,3,5,8,10,13].forEach((n, i) => near(a.packets[i].time, n * 0.32));
+});
+
+test("a held-key flush reserves a full status per note even between compressed releases", () => {
+  const a = device("A");
+  const wire = new MidiWire(0, { ...direct, runningStatus: true }, () => {});
+  const channel = wire.output(a, 1);
+  const held = wire.output(a, 1, "release");
+  channel.send([144, 64, 90], 0);
+  channel.send([144, 60, 90], 0);
+  held.send([144, 64, 0], 0);
+  held.send([144, 60, 0], 0);
+  channel.send([144, 66, 80], 0);
+  channel.send([144, 66, 0], 0);
+  held.send([145, 72, 0], 0);
+  channel.send([145, 77, 80], 0);
+  channel.send([145, 77, 0], 0);
+  wire.flush(0);
+  assert.equal(a.packets.length, 9);
+  [0, 3, 5, 8, 11, 13, 15, 18, 21].forEach((n, i) =>
+    near(a.packets[i].time, n * 0.32));
+});
+
+test("an Arrange reset and clock on a second cable take effect in queue order", () => {
+  const a = device("A"), clock = device("B");
+  const wire = new MidiWire(0, { ...direct, runningStatus: true }, () => {});
+  const track = wire.output(a, 1);
+  track.send([144, 62, 80], 0);
+  track.send([144, 64, 80], 0);
+  track.send([144, 69, 80], 1);
+  // Queue the pulse last, between the second and third attacks.
+  wire.transport(clock.id, 0.5, 1, t => clock.send([248], t));
+  track.send([144, 71, 80], 1);
+  wire.resetStatus(1);
+  track.send([144, 73, 80], 1);
+  track.send([144, 75, 80], 1);
+  wire.flush(0);
+  assert.equal(a.packets.length, 6);
+  [0, 3, 5, 8, 10, 13].forEach((n, i) => near(a.packets[i].time, n * 0.32));
+  assert.deepEqual(clock.packets, [{ time: 0.5, bytes: [248] }]);
+});
+
+test("the player distinguishes a forced cut from a stored 9n release at the same tick", async t => {
+  const a = device("A");
+  const { engine } = setup(t, [[track([
+    on(0, 60), on(0, 64),
+    { ...off(0, 64), viaNoteOn: true, forced: true },
+    { ...off(0, 60), viaNoteOn: true },
+    on(0, 69),
+  ])]]);
+  engine.setMidiOutput(a);
+  engine.setDinTiming(true, true);
+  await engine.start();
+  const notes = a.packets.filter(p => p.bytes[0] === 144);
+  assert.deepEqual(notes.map(p => p.bytes[1]), [60, 64, 64, 60, 69]);
+  [0, 3, 5, 8, 10].forEach((n, i) => near(notes[i].time - notes[0].time, n * 0.32));
+});
+
+test("RMG templates and mixer faders always write their complete status", async t => {
+  const a = device("A");
+  const events = [
+    ...[[198, 11], [198, 24], [182, 10, 11], [182, 10, 24]].map(bytes => ({
+      type: "hardware", tick: 0, message: { kind: "rmg", bytes },
+    })),
+    ...[22, 48].map(level => ({
+      type: "hardware", tick: 0,
+      message: { kind: "mixer", event: { kind: "level", index: 1, level } },
+    })),
+    on(0, 60),
+  ];
+  const { engine } = setup(t, [[track(events)]], 192, {}, {
+    mixerBytes: event => [224, 0, event.level / 2],
+  });
+  engine.setMidiOutput(a);
+  engine.setDinTiming(true, true);
+  await engine.start();
+  const data = a.packets.filter(p => p.time !== undefined);
+  assert.deepEqual(data.map(p => p.bytes[0]), [198, 198, 182, 182, 224, 224, 144]);
+  [0, 2, 4, 7, 10, 13, 16].forEach((n, i) =>
+    near(data[i].time - data[0].time, n * 0.32));
 });
 
 test("the ST opening scan holds tracks, leaves the MIDI click ahead of F8 and drains a dump independently", () => {
