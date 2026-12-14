@@ -436,6 +436,7 @@ export class SonDocument {
      * Tempo changes from the same bounded banks as openRowTracks and openPatternTracks.
      */
     openTempoMap(pattern: number | null | undefined, from: number, length: number): any;
+    openingTiming(entries: any, scan_events: number): any;
     /**
      * Put the remembered track into a slot, replacing what is there.
      */
@@ -1157,6 +1158,7 @@ export interface InitOutput {
     readonly sondocument_openPatternTracks: (a: number, b: number, c: number, d: number) => [number, number, number];
     readonly sondocument_openRowTracks: (a: number, b: number, c: number) => [number, number, number];
     readonly sondocument_openTempoMap: (a: number, b: number, c: number, d: number) => [number, number, number];
+    readonly sondocument_openingTiming: (a: number, b: any, c: number) => [number, number, number];
     readonly sondocument_pasteTrack: (a: number, b: number, c: number) => [number, number, number];
     readonly sondocument_patternMuteSource: (a: number, b: number, c: number) => void;
     readonly sondocument_patternTempoMap: (a: number, b: number) => [number, number, number];

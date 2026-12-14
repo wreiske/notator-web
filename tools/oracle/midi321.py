@@ -97,6 +97,12 @@ def tap_inputs(log, target):
 # from the interrupt watchdog and the separate note-off relocation.
 SETUP = {0x148ac: 'queued', 0x15be8: 'lag', 0x15c06: 'watchdog',
          0x14bc2: 'release', 0x15c7c: 'locate'}
+# N:163fc clears the nested interrupt count at the end of a scan.
+# Sample only the first long scan after Start.
+SETUP_TIMER = {**SETUP, 0x163fc: 'done', 0x17514: 'align'}
+# Compare the branch predicate on the first locate with the same words
+# at each ordinary release. Observe only, without modifying either word.
+SETUP_OFF = {**SETUP, 0x14bac: 'off'}
 
 # Stop reasons at the end of an open run. Sample the live and processed
 # counters before each branch clears PLAY. Leave the interrupt untouched.
@@ -153,11 +159,16 @@ BULK = {0x14548: 'ignore', 0x1448e: 'eox', 0x144a2: 'eoxTimeout',
 
 def setup_trace(init, root, branches):
     marker = root / 'setup.ini'
-    marker.write_text('m $2013e-$2014a\n' + ('r\n' if branches is BULK else ''))
+    extra = ('m $200c2-$200c6\n' if branches is SETUP_TIMER
+             else 'm $2002e-$20034\n' if branches is SETUP_OFF
+             else 'r\n' if branches is BULK else '')
+    marker.write_text('m $2013e-$2014a\n' + extra)
     for address in branches:
         runtime = address + 0x5f94
-        once = ' :once' if branches is LIMIT else ''
-        init.write(f'b pc = ${runtime:x} && VBL > {START_FRAME} :trace{once} :file {marker} :noinit\n')
+        long_scan = branches is SETUP_TIMER and address == 0x163fc
+        predicate = ' && ($200c2).w > $200' if long_scan else ''
+        once = ' :once' if branches is LIMIT or long_scan else ''
+        init.write(f'b pc = ${runtime:x} && VBL > {START_FRAME}{predicate} :trace{once} :file {marker} :noinit\n')
 
 
 def setup_positions(log, target, branches):
@@ -172,6 +183,12 @@ def setup_positions(log, target, branches):
             live = int(b''.join(values[1:5]), 16)
             processed = int(b''.join(values[9:13]), 16)
             reports.append(dict(branch=branch, live=live - 7680, processed=processed - 7680))
+        elif branch and branches is SETUP_TIMER and line.startswith(b'000200C2:') and reports:
+            reports[-1]['carries'] = int(b''.join(line.split()[1:3]), 16)
+        elif branch and branches is SETUP_OFF and line.startswith(b'0002002E:') and reports:
+            values = line.split()
+            reports[-1]['releaseSeek'] = values[1:3] != values[5:7]
+            branch = None
         elif branch and branches is BULK and line.startswith(b'  D0 ') and reports:
             reports[-1]['value'] = int(line.split()[5], 16) & 255
             branch = None
@@ -395,6 +412,8 @@ def instrument(hatari, work, options):
             record = bool(os.getenv('ORACLE_RECORD'))
             faders = bool(os.getenv('ORACLE_FADERS'))
             setup = (BULK if os.getenv('ORACLE_BULK') else LIMIT if os.getenv('ORACLE_LIMIT')
+                     else SETUP_TIMER if os.getenv('ORACLE_SETUP') == 'timer'
+                     else SETUP_OFF if os.getenv('ORACLE_SETUP') == 'releases'
                      else SETUP if os.getenv('ORACLE_SETUP') else None)
             if setup:
                 setup_trace(init, root, setup)

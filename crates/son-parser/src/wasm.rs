@@ -3325,6 +3325,12 @@ impl SonDocument {
         to_js(&self.image.track(slot).map(|t| sysex::setup_timing(&self.image, t)))
     }
 
+    #[wasm_bindgen(js_name = openingTiming)]
+    pub fn opening_timing(&self, entries: JsValue, scan_events: usize) -> Result<JsValue, JsError> {
+        let packets: Vec<sysex::OpeningPacket> = from_js(entries)?;
+        to_js(&sysex::opening_timing(&self.image, &packets, scan_events))
+    }
+
     // ── Loop 12: Batch Score Engraver Metadata, Groove Design & MIDI Mixer ──
 
     #[wasm_bindgen(js_name = deleteScoreNote)]

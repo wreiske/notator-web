@@ -1,16 +1,31 @@
-import type { SysExTiming, TrackEvent } from "@/lib/son-parser/types";
+import type {
+  PlaySource,
+  SysExTiming,
+  TrackEvent,
+} from "@/lib/son-parser/types";
 import { validSysEx } from "@/lib/midi/bulk-transfer";
+import { stDoubleStep } from "./tempo-clock";
 
-/** Local to one launch. The file, loop settings and follow-up starts stay intact. */
-export interface SetupJump {
-  pattern: number;
-  track: number;
+type Packet = { tick: number; slot: number; data: Uint8Array };
+
+export interface Landing {
   position: number;
   resume: number;
   attacks: number;
   releases: number;
+}
+
+/** Local to one launch. The file, loop settings and follow-up starts stay intact. */
+export interface SetupJump extends Landing {
+  pattern: number;
+  track: number;
+  through: number;
+  primary: number;
+  alternate?: Landing;
   bpm: number;
-  packet: Uint8Array;
+  packets: Packet[];
+  bytes: number;
+  skipped: number;
   output?: { id: string; name: string };
 }
 export type JumpCheck = SetupJump | { reason: string };
@@ -18,9 +33,9 @@ export type JumpCheck = SetupJump | { reason: string };
 type Part = { slot: number; port: number; events: TrackEvent[] };
 
 /** N:15bc8 requests a locate once lag reaches 0x600 file ticks.
- * N:17514..17588 aligns to the previous sixteenth. Restrict the replay
- * to a single opening packet followed by music on the same port. In
- * particular, never skip another setup, controller, or waiting device. */
+ * N:17514..17588 aligns to the previous sixteenth. Only model a burst
+ * on port A before the second clock and uninterrupted music after it.
+ * If the ST skips part of a setup, replay is synth-only. */
 export function checkOpening(
   timing: SysExTiming | undefined,
   slot: number,
@@ -28,63 +43,132 @@ export function checkOpening(
   end: number,
   pattern: number,
   track: number,
+  estimate: PlaySource["openingTiming"],
+  muted: TrackEvent[][] = [],
 ): JumpCheck {
-  const position = timing?.songPosition;
-  if (timing?.risk !== "likely" || !position || position > 0x3fff)
+  if (!timing?.bytes || !estimate || timing.risk === "waitForReply")
     return {
-      reason: "This transfer has no clear opening jump at the saved tempo.",
+      reason: "Choose a setup track that does not wait for device replies.",
     };
-  const resume = position * 48;
-  if (resume >= end)
-    return {
-      reason:
-        "The jump crosses the end of the opening pattern or playback window.",
-    };
-  let attacks = 0,
-    releases = 0;
-  let packet: Uint8Array | undefined;
+  const scale = timing.ppqn / 192;
+  const timerEnd = (3000 * (stDoubleStep(timing.bpm, scale) ? 2 : 1)) / scale;
+  let scanEvents = 0;
+  for (const events of muted) {
+    for (const e of events) {
+      if (e.tick >= timerEnd) break;
+      scanEvents++;
+    }
+  }
+  const packets: Packet[] = [];
   for (const part of parts) {
     for (const event of part.events) {
-      if (event.tick >= resume) break;
+      if (event.tick >= timerEnd) break;
+      if (event.type !== "sysex") {
+        scanEvents++;
+        continue;
+      }
+      if (event.tick >= 8) continue;
       if (part.port !== 0)
         return {
           reason: "The opening uses more than the Atari’s built-in port A.",
         };
-      if (
-        event.type === "sysex" &&
-        part.slot === slot &&
-        event.tick === 0 &&
-        !event.waits?.length &&
-        !packet &&
-        timing.bytes === event.data.length &&
-        validSysEx(Array.from(event.data))
-      ) {
-        packet = Uint8Array.from(event.data);
-      } else if (
-        event.tick <= 0 ||
-        (event.type !== "note_on" && event.type !== "note_off")
-      ) {
+      if (event.waits?.length || !validSysEx(Array.from(event.data)))
         return {
-          reason:
-            "Replay needs one dump at the start, followed only by notes before the jump.",
+          reason: "Replay requires complete setup packets without reply gates.",
         };
-      } else if (event.type === "note_on" && event.velocity > 0) attacks++;
-      else releases++;
+      if (event.tick < 0 || !Number.isInteger(event.tick * scale))
+        return { reason: "The setup has a pickup or a fractional file tick." };
+      packets.push({
+        tick: event.tick,
+        slot: part.slot,
+        data: Uint8Array.from(event.data),
+      });
     }
   }
-  if (!packet)
+  // Preserve the scheduler's slot order for writes on the same file tick.
+  packets.sort((a, b) => a.tick - b.tick);
+  if (packets[0]?.tick !== 0 || !packets.some((p) => p.slot === slot))
+    return { reason: "Choose an unmuted setup track that plays at bar one." };
+  const plan = estimate(
+    packets.map((p) => ({ tick: p.tick * scale, bytes: p.data.length })),
+    scanEvents,
+  );
+  if (!plan?.packets || plan.packets > packets.length)
+    return { reason: "This opening could not be measured." };
+  const prefix = `${packets.length} opening packet${packets.length === 1 ? "" : "s"} on port A.`;
+  if (plan.watchdog)
     return {
-      reason: "Choose the unmuted setup track that plays first at bar one.",
+      reason:
+        prefix +
+        " The 3.21 timer could stop playback during or just after setup. There is no reliable restart point.",
+    };
+  const position = plan.songPosition;
+  if (plan.risk !== "likely" || !position || position > 0x3fff)
+    return {
+      reason:
+        prefix +
+        ` Estimated lag of ${plan.peakLag.toLocaleString("en-US")} file ticks. ` +
+        (plan.risk === "nearLimit"
+          ? "Too close to the jump threshold to predict a landing."
+          : "No opening jump expected at the saved tempo."),
+    };
+  if (position * 48 >= end)
+    return {
+      reason:
+        "The jump crosses the end of the opening pattern or playback window.",
+    };
+  const through = packets[plan.packets - 1].tick;
+  function landing(position: number): Landing | undefined {
+    const resume = position * 48;
+    if (resume >= end) return;
+    let attacks = 0,
+      releases = 0;
+    for (const part of parts) {
+      for (const event of part.events) {
+        if (event.tick >= resume) break;
+        if (event.type === "sysex" && event.tick < 8) continue;
+        if (
+          part.port !== 0 ||
+          event.tick <= through ||
+          (event.type !== "note_on" && event.type !== "note_off")
+        )
+          return;
+        if (event.type === "note_on" && event.velocity > 0) attacks++;
+        else releases++;
+      }
+    }
+    return { position, resume, attacks, releases };
+  }
+  const primary = landing(position);
+  if (!primary)
+    return {
+      reason:
+        "Replay needs opening packets on port A, then only notes on that port before the jump.",
     };
   return {
     pattern,
     track,
-    position,
-    resume,
-    attacks,
-    releases,
+    ...primary,
+    primary: position,
+    through,
+    alternate: plan.alternatePosition
+      ? landing(plan.alternatePosition)
+      : undefined,
     bpm: timing.bpm,
-    packet,
+    packets,
+    bytes: plan.bytes,
+    skipped: packets.length - plan.packets,
+  };
+}
+
+/** Switch only between the two landings validated for this exact opening. */
+export function chooseLanding(plan: SetupJump, position: number): SetupJump {
+  if (position !== plan.alternate?.position) return plan;
+  const { resume, attacks, releases } = plan;
+  return {
+    ...plan,
+    ...plan.alternate,
+    alternate: { position: plan.position, resume, attacks, releases },
   };
 }
 
@@ -95,10 +179,22 @@ export function sameOpening(check: SetupJump, current: SetupJump) {
     check.track === current.track &&
     check.output?.id === current.output?.id &&
     check.position === current.position &&
+    check.primary === current.primary &&
+    check.resume === current.resume &&
     check.bpm === current.bpm &&
     check.attacks === current.attacks &&
     check.releases === current.releases &&
-    check.packet.length === current.packet.length &&
-    check.packet.every((byte, i) => byte === current.packet[i])
+    check.through === current.through &&
+    check.skipped === current.skipped &&
+    check.packets.length === current.packets.length &&
+    check.packets.every((p, i) => {
+      const now = current.packets[i];
+      return (
+        p.tick === now.tick &&
+        p.slot === now.slot &&
+        p.data.length === now.data.length &&
+        p.data.every((byte, j) => byte === now.data[j])
+      );
+    })
   );
 }

@@ -4,15 +4,27 @@ const {
 } = require("../components/dialogs/SysexEditorDialog.tsx");
 const { cases, input } = require("../tools/oracle/setup321.cjs");
 const {
+  source,
+  burst,
+  timer,
+  scan,
+  muted,
+} = require("../tools/oracle/burst321.cjs");
+const {
   openSonDocument,
   playback,
 } = require("../tools/oracle/midi-corpus.cjs");
 const { livePlaybackSource } = require("../lib/son-parser/wasm-adapter.ts");
-const { checkOpening } = require("../lib/playback/setup-jump.ts");
+const {
+  checkOpening,
+  chooseLanding,
+} = require("../lib/playback/setup-jump.ts");
 const { PlaybackEngine } = require("../lib/playback/engine.ts");
 
 async function local(t, key = "bank_120_2") {
-  const doc = await openSonDocument(await input(cases[key]));
+  const doc = await openSonDocument(
+    typeof key === "string" ? await input(cases[key]) : await source(key),
+  );
   const song = doc.songData(),
     engine = new PlaybackEngine(),
     synth = engine.getSynth(),
@@ -91,7 +103,7 @@ test("one synth replay cuts only the opening notes and a normal Start plays them
 test("setup replay refuses a different packet, output or session before any MIDI is sent", async (t) => {
   const { engine, clock, attacks } = await local(t);
   const plan = engine.inspectSetupJump(1, 0);
-  plan.packet[2] ^= 1;
+  plan.packets[0].data[2] ^= 1;
   await assert.rejects(engine.start(false, plan), /changed/);
   assert.deepEqual(clock, []);
   assert.deepEqual(attacks, []);
@@ -115,18 +127,18 @@ test("setup replay refuses a different packet, output or session before any MIDI
   engine.setTempo(135);
   assert.match(engine.inspectSetupJump(1, 0).reason, /saved tempo/);
 });
-test("a second packet, malformed packet, controller, reply gate or crossed window prevents replay", async (t) => {
+test("a later packet, malformed packet, controller, reply gate or crossed window prevents replay", async (t) => {
   const { doc } = await local(t);
   const timing = doc.sysexTiming(1, 0),
     parts = doc.rowTracks(0),
     slot = parts[0].slot;
   const check = (tracks, end = 6144) =>
-    checkOpening(timing, slot, tracks, end, 1, 0);
+    checkOpening(timing, slot, tracks, end, 1, 0, doc.openingTiming);
   const sysex = parts[0].events[0];
   assert.equal(check(parts).attacks, 15);
   assert(check(parts, 911).reason);
   for (const event of [
-    sysex,
+    { ...sysex, tick: 10 },
     { type: "control_change", tick: 48, controller: 7, value: 120 },
     { type: "note_on", tick: 0, note: 64, velocity: 75 },
   ])
@@ -139,6 +151,146 @@ test("a second packet, malformed packet, controller, reply gate or crossed windo
   ])
     assert(check([{ ...parts[0], events: [part] }, parts[1]]).reason);
 });
+test("opening tracks share one ring and recheck every packet and mute before send", async (t) => {
+  const { engine, clock, doc } = await local(t, burst["120_2_50-50_tracks"]);
+  assert.equal(doc.sysexTiming(1, 0).risk, "low");
+  assert.equal(doc.sysexTiming(1, 2).risk, "low");
+  const jump = engine.inspectSetupJump(1, 0);
+  assert.equal(jump.position, 19);
+  assert.equal(jump.bytes, 8192);
+  assert.equal(jump.packets.length, 2);
+  assert.equal(jump.skipped, 0);
+  jump.packets[1].data[3] ^= 1;
+  await assert.rejects(engine.start(false, jump), /changed/);
+  assert.equal(clock.length, 0);
+  const next = engine.inspectSetupJump(1, 2);
+  engine.toggleMute(next.packets[0].slot);
+  await assert.rejects(engine.start(false, next), /No opening jump/);
+  assert.equal(clock.length, 0);
+});
+
+test("a later packet the Atari missed is synth-only, including when routing changes during inspection", async (t) => {
+  const { engine, clock } = await local(t, burst["120_2_90-10_steps"]);
+  const plan = engine.inspectSetupJump(1, 0);
+  assert.equal(plan.skipped, 1);
+  assert.equal(plan.bytes, 7372);
+  assert.equal(plan.position, 17);
+  const sent = [];
+  engine.setMidiOutput({ id: "A", send: (b) => sent.push(b) });
+  engine.setDinTiming(true);
+  sent.length = 0;
+  const refusal = engine.inspectSetupJump(1, 0);
+  assert.match(refusal.reason, /incomplete setup/);
+  await assert.rejects(engine.start(false, plan), /incomplete setup/);
+  assert.equal(clock.length + sent.length, 0);
+});
+
+test("a timer stop withholds replay for a long setup", async (t) => {
+  const { doc, engine } = await local(t, timer["120_2_50"]);
+  const timing = doc.sysexTiming(1, 0);
+  assert.equal(timing.watchdog, "likely");
+  assert.equal(timing.songPosition, undefined);
+  assert.match(engine.inspectSetupJump(1, 0).reason, /stop playback/);
+});
+test("the same setup may overrun the stop timer only with a dense note scan", async (t) => {
+  const { engine, doc } = await local(t, scan["220.21_1_-115_5"]);
+  const plan = engine.inspectSetupJump(1, 0);
+  assert.equal(doc.sysexTiming(1, 0).watchdog, undefined);
+  assert.match(plan.reason, /stop playback/);
+  const track = doc
+    .songData()
+    .patterns.find((p) => p.index === 1)
+    .tracks.find((t) => t.trackIndex === 1);
+  engine.toggleMute(track.slot);
+  assert.match(engine.inspectSetupJump(1, 0).reason, /stop playback/);
+});
+
+test("a stored mute still costs interrupt time without sending its notes", async (t) => {
+  const { engine, doc } = await local(t, muted["143.8_2_-115_5"]);
+  assert.equal(doc.rowTracks(0).length, 1);
+  assert.match(engine.inspectSetupJump(1, 0).reason, /stop playback/);
+});
+
+test("only the two predicted restart positions can be selected and each has its own note count", async (t) => {
+  const { engine, clock, doc, song, advance } = await local(
+    t,
+    scan["152_2_-115_43"],
+  );
+  const primary = engine.inspectSetupJump(1, 0);
+  assert.equal(primary.position, 60);
+  assert.equal(primary.alternate.position, 59);
+  const second = chooseLanding(primary, 59);
+  assert(second.attacks < primary.attacks);
+  assert.deepEqual(chooseLanding(second, 60), primary);
+  assert.equal(chooseLanding(primary, 45), primary);
+  await assert.rejects(
+    engine.start(false, { ...primary, position: 58, resume: 58 * 48 }),
+    /changed/,
+  );
+  assert.equal(clock.length, 0);
+  let selected;
+  await mount(
+    t,
+    h(SysexEditorDialog, {
+      open: true,
+      song,
+      doc,
+      local: true,
+      patternIndex: 1,
+      selectedTrack: 0,
+      onSendDump: () => assert.fail(),
+      onEnableSysex: () => assert.fail(),
+      onCheckJump: () => engine.inspectSetupJump(1, 0),
+      onPlayJump: async (p) => {
+        selected = p;
+      },
+      onClose() {},
+    }),
+  );
+  await click(button("Compare Atari jump"));
+  const selector =
+    'section[aria-label="Atari jump replay"] button[aria-pressed="false"]';
+  assert($(selector));
+  await click($(selector));
+  await act(async () => button("Play Atari jump").click());
+  assert.equal(selected.position, 59);
+  assert.equal(clock.length, 0);
+  await engine.start(false, selected);
+  advance(6500);
+  assert(clock.includes(59));
+  assert(!clock.includes(60));
+});
+
+test("the multi-track inspection lists source lanes even if a packet alone is short", async (t) => {
+  const { engine, doc, song, clock } = await local(
+    t,
+    burst["120_2_50-50_tracks"],
+  );
+  await mount(
+    t,
+    h(SysexEditorDialog, {
+      open: true,
+      song,
+      doc,
+      local: true,
+      patternIndex: 1,
+      selectedTrack: 0,
+      onSendDump: () => assert.fail(),
+      onEnableSysex: () => assert.fail(),
+      onCheckJump: () => engine.inspectSetupJump(1, 0),
+      onPlayJump: () => assert.fail(),
+      onClose() {},
+    }),
+  );
+  await click(button("Check opening tracks"));
+  const panel = $('section[aria-label="Atari jump replay"]');
+  assert.match(panel.textContent, /2 opening packets on port A/);
+  assert.match(panel.textContent, /8,192 bytes/);
+  assert.match(panel.textContent, /P1 T1/);
+  assert.match(panel.textContent, /P1 T3/);
+  assert.equal(clock.length, 0);
+});
+
 for (const [tempo, spp, count] of [
   [120, 19, 3],
   [180, 29, 0],

@@ -316,6 +316,16 @@ pub enum SetupRisk {
     WaitForReply,
 }
 
+/// N:15b56 counts timer entries until the scan completes. At 3,000
+/// N:15c06 requests Stop even if N:15be8 already requested a locate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "wasm", derive(Serialize))]
+#[cfg_attr(feature = "wasm", serde(rename_all = "camelCase"))]
+pub enum SetupWatchdog {
+    Possible,
+    Likely,
+}
+
 /// Read-only estimate for an isolated track played from the pattern
 /// start on the built-in MIDI port. No driver or hardware is involved.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -330,23 +340,168 @@ pub struct SetupTiming {
     pub peak_lag: Option<u32>,
     pub risk: SetupRisk,
     /// Estimated MIDI Song Position in sixteenths for a single opening
-    /// dump well beyond the limit. Never used to seek during playback.
+    /// dump well beyond the limit. Normal playback never skips notes.
     pub song_position: Option<u16>,
+    pub watchdog: Option<SetupWatchdog>,
 }
 
-/// 3.21 Timer A, N:17276..172da. Return file ticks per second and the
-/// estimated lead of the timer when the initial track scan starts. Keep
-/// in sync with atariTickRate and stStartTiming in lib/playback.
-fn setup_clock(bpm100: u16, ppqn: u32) -> (f64, f64) {
-    let twice = ppqn == 384 && bpm100 <= crate::tempo::BPM100_1536_DUAL_STEP;
-    let multiplier = if twice { 2 } else { 1 };
-    let increment = u32::from(bpm100) * multiplier * 0x3aaa / 10_000;
-    let carries_per_sec = (2_457_600.0 / (16.0 * 110.0)) * (f64::from(increment) / 65536.0);
-    let rate = carries_per_sec * f64::from(ppqn / 192 / multiplier);
-    let interval = 1000.0 / carries_per_sec;
-    let carries = (10.35 / interval).floor();
-    let offset = (carries * interval - 0.2).max(0.0);
-    (rate, 13.6 + 0.19 * carries + 2.95 - offset)
+fn lag_risk(peak: u32) -> SetupRisk {
+    // The branch is deterministic but the timer phase at F7 can vary.
+    if peak.abs_diff(RELOCATE_LAG) <= 8 {
+        SetupRisk::NearLimit
+    } else if peak >= RELOCATE_LAG {
+        SetupRisk::Likely
+    } else {
+        SetupRisk::Low
+    }
+}
+
+/// 3.21 Timer A, N:17276..172da. The live position is reset partway
+/// through START, but the interrupt count runs from the beginning.
+/// Keep in sync with atariTickRate and stStartTiming in lib/playback.
+struct SetupQueue {
+    bpm100: u16,
+    ppqn: u32,
+    ticks_per_ms: f64,
+    carries_per_ms: f64,
+    reset_ms: f64,
+    ready_ms: f64,
+}
+
+impl SetupQueue {
+    fn new(img: &SonImage) -> Self {
+        use crate::tempo::{BPM100_MAX, BPM100_MIN};
+        let bpm100 = ((img.tempo_bpm() * 100.0 + 1e-8) as u16).clamp(BPM100_MIN, BPM100_MAX);
+        let ppqn = img.ticks_per_quarter();
+        let twice = ppqn == 384 && bpm100 <= crate::tempo::BPM100_1536_DUAL_STEP;
+        let multiplier = if twice { 2 } else { 1 };
+        let increment = u32::from(bpm100) * multiplier * 0x3aaa / 10_000;
+        let carries_per_ms = (2_457.6 / (16.0 * 110.0)) * (f64::from(increment) / 65536.0);
+        let carries = (10.35 * carries_per_ms).floor();
+        let reset_ms = (carries / carries_per_ms - 0.2).max(0.0);
+        Self {
+            bpm100,
+            ppqn,
+            ticks_per_ms: carries_per_ms * f64::from(ppqn / 192 / multiplier),
+            carries_per_ms,
+            reset_ms,
+            ready_ms: 13.6 + 0.19 * carries + 2.95 - reset_ms,
+        }
+    }
+
+    fn queued_ms(&self) -> f64 {
+        (self.ready_ms - TX_CAPACITY as f64 * ST_BYTE_MS).max(0.0)
+    }
+
+    fn enqueue(&mut self, tick: u32, bytes: usize) -> u32 {
+        let when = f64::from(tick) / self.ticks_per_ms;
+        self.ready_ms = self.ready_ms.max(when) + bytes as f64 * ST_BYTE_MS;
+        ((self.queued_ms() - when).max(0.0) * self.ticks_per_ms) as u32
+    }
+
+    // N:15c7c requests a seek. N:17514 samples the timer again shortly after
+    // queuing F7 at N:148ac. The median difference from the queue
+    // estimate in 132 boundary probes was 1.56 ms. Round to a carry,
+    // including two-tick carries above 144 BPM at 384 PPQN.
+    fn locate_tick(&self) -> u32 {
+        let carries = ((self.queued_ms() + 1.6) * self.carries_per_ms).round() as u32;
+        let step = if self.ticks_per_ms > self.carries_per_ms { 2 } else { 1 };
+        carries.saturating_mul(step)
+    }
+
+    // The watchdog counts carries even in double-step mode. The locate
+    // can keep scanning after F7 is queued. Sparse passes take roughly
+    // 60–90 ms. Add a conservative allowance for busy passages. This is
+    // a warning margin, never added to playback or a device timestamp.
+    fn watchdog(&self, scan_events: usize) -> Option<SetupWatchdog> {
+        let at_queue = (self.reset_ms + self.queued_ms()) * self.carries_per_ms;
+        let scan_ms = 90.0 + 0.14 * scan_events.saturating_sub(160) as f64;
+        if at_queue >= 3000.0 + 8.0 {
+            Some(SetupWatchdog::Likely)
+        } else if at_queue + scan_ms * self.carries_per_ms >= 3000.0 - 8.0 {
+            Some(SetupWatchdog::Possible)
+        } else {
+            None
+        }
+    }
+}
+
+/// One already framed packet on the active ST port. Only lengths and
+/// raw file ticks are needed, never the contents of a musician's bank.
+#[derive(Debug, Clone, Copy)]
+#[cfg_attr(feature = "wasm", derive(Deserialize))]
+pub struct OpeningPacket {
+    pub tick: u32,
+    pub bytes: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "wasm", derive(Serialize))]
+#[cfg_attr(feature = "wasm", serde(rename_all = "camelCase"))]
+pub struct OpeningTiming {
+    pub packets: usize,
+    pub bytes: u64,
+    pub live_tick: u32,
+    pub peak_lag: u32,
+    pub risk: SetupRisk,
+    pub song_position: Option<u16>,
+    pub alternate_position: Option<u16>,
+    pub watchdog: Option<SetupWatchdog>,
+}
+
+/// Between the first two F8 pulses, the track scan finishes *all* writes
+/// on a file tick before servicing a jump. It can therefore send another
+/// lane's packet at that tick and skip the very next packet on this lane.
+/// The caller merges audible parts, counts events up to the first
+/// possible timer stop and rules out waits or other commands.
+pub fn opening_timing(img: &SonImage, packets: &[OpeningPacket], scan_events: usize) -> Option<OpeningTiming> {
+    let mut queue = SetupQueue::new(img);
+    if packets.first()?.tick != 0
+        || packets.iter().any(|p| p.bytes < 3 || p.tick >= queue.ppqn / 24)
+        || packets.windows(2).any(|p| p[0].tick > p[1].tick)
+    {
+        return None;
+    }
+    let mut bytes = 0;
+    let mut peak = 0;
+    let mut count = 0;
+    for (i, p) in packets.iter().enumerate() {
+        bytes += u64::from(p.bytes);
+        count += 1;
+        peak = peak.max(queue.enqueue(p.tick, p.bytes as usize));
+        if packets.get(i + 1).is_some_and(|next| next.tick == p.tick) {
+            continue;
+        }
+        if lag_risk(peak) != SetupRisk::Low {
+            break;
+        }
+    }
+    let live_tick = queue.locate_tick();
+    let risk = lag_risk(peak);
+    let watchdog = if risk == SetupRisk::Low { None } else { queue.watchdog(scan_events) };
+    let step = queue.ppqn / 4;
+    let position = live_tick / step;
+    let clear = risk == SetupRisk::Likely && watchdog.is_none() && position < 0x4000;
+    // A few file ticks of interrupt phase can change the aligned
+    // sixteenth. Offer both candidates inside the same eight-tick band
+    // used for the lag decision. Never invent an out-of-range pointer.
+    let alternate = if clear && live_tick % step <= 8 && position > 1 {
+        Some((position - 1) as u16)
+    } else if clear && step - live_tick % step <= 8 && position < 0x3fff {
+        Some((position + 1) as u16)
+    } else {
+        None
+    };
+    Some(OpeningTiming {
+        packets: count,
+        bytes,
+        live_tick,
+        peak_lag: peak,
+        risk,
+        song_position: clear.then_some(position as u16),
+        alternate_position: alternate,
+        watchdog,
+    })
 }
 
 /// Count framed bytes after joining P_USER 126 continuations. DIN time
@@ -354,10 +509,7 @@ fn setup_clock(bpm100: u16, ppqn: u32) -> (f64, f64) {
 /// at header tempo, allowing a gap to drain earlier packets. The lag
 /// estimate excludes other tracks, tempo edits, loops and device delays.
 pub fn setup_timing(img: &SonImage, track: &TrackBlock) -> SetupTiming {
-    use crate::tempo::{BPM100_MAX, BPM100_MIN};
-    let bpm100 = ((img.tempo_bpm() * 100.0 + 1e-8) as u16).clamp(BPM100_MIN, BPM100_MAX);
-    let ppqn = img.ticks_per_quarter();
-    let (rate, launch_ms) = setup_clock(bpm100, ppqn);
+    let mut queue = SetupQueue::new(img);
     let waits = track.events.iter().any(|ev| match decode_sysex_handshake(ev) {
         Some(SysExHandshake::WaitEox { .. }) => true,
         Some(SysExHandshake::WaitBytesContinue { count } | SysExHandshake::WaitBytesRestart { count }) => count > 0,
@@ -365,7 +517,6 @@ pub fn setup_timing(img: &SonImage, track: &TrackBlock) -> SetupTiming {
     });
     let mut bytes = 0;
     let mut peak = 0;
-    let mut ready_ms = launch_ms;
     let mut opening_only = false;
     let mut chain = RestartChain::default();
     for (index, (first, stream, last)) in transmissions(track).enumerate() {
@@ -373,32 +524,22 @@ pub fn setup_timing(img: &SonImage, track: &TrackBlock) -> SetupTiming {
         chain.after(&track.events, last, at);
         opening_only = index == 0 && at == TICK_ORIGIN;
         bytes += stream.data.len();
-        let when = f64::from(at.saturating_sub(TICK_ORIGIN)) * 1000.0 / rate;
-        ready_ms = ready_ms.max(when) + stream.data.len() as f64 * ST_BYTE_MS;
-        let blocked_ms = (ready_ms - when - TX_CAPACITY as f64 * ST_BYTE_MS).max(0.0);
-        peak = peak.max((blocked_ms * rate / 1000.0) as u32);
+        peak = peak.max(queue.enqueue(at.saturating_sub(TICK_ORIGIN), stream.data.len()));
     }
-    // The exact branch is deterministic, but the timer phase at F7 is
-    // not. Show a margin around it rather than promising an exact jump.
-    let risk = if waits {
-        SetupRisk::WaitForReply
-    } else if peak.abs_diff(RELOCATE_LAG) <= 8 {
-        SetupRisk::NearLimit
-    } else if peak >= RELOCATE_LAG {
-        SetupRisk::Likely
-    } else {
-        SetupRisk::Low
-    };
-    let position = peak / (ppqn / 4);
+    let risk = if waits { SetupRisk::WaitForReply } else { lag_risk(peak) };
+    let position = queue.locate_tick() / (queue.ppqn / 4);
+    let watchdog = if opening_only && !waits { queue.watchdog(0) } else { None };
+    let clear = opening_only && risk == SetupRisk::Likely && watchdog.is_none() && position < 0x4000;
     SetupTiming {
         bytes,
         din_ms: bytes as f64 * 0.32,
-        bpm: f64::from(bpm100) / 100.0,
-        ppqn,
+        bpm: f64::from(queue.bpm100) / 100.0,
+        ppqn: queue.ppqn,
         lag_limit: RELOCATE_LAG,
         peak_lag: (!waits).then_some(peak),
         risk,
-        song_position: (opening_only && risk == SetupRisk::Likely && position < 0x4000).then_some(position as u16),
+        song_position: clear.then_some(position as u16),
+        watchdog,
     }
 }
 

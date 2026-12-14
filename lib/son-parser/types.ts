@@ -411,6 +411,8 @@ export type HeldKey = [chain: number, slot: number, channel: number, note: numbe
 export interface PlaySource {
   /** Read the ST transmit-queue estimate without opening a MIDI port. */
   setupTiming?(pattern: number, track: number): SysExTiming | undefined;
+  /** Merge scheduled port A setup lengths in file-tick order. */
+  openingTiming?(packets: OpeningPacket[], scanEvents: number): OpeningTiming | undefined;
   /** Key state just before a row-relative file tick. Pass source slot 0 to read all parts. */
   heldBefore?(row: number | undefined, pattern: number, fileTick: number, sourceSlot: number): HeldKey[];
   cycleTiming?(left: number, right: number): CycleTiming | null;
@@ -1465,6 +1467,23 @@ export interface SysExTiming {
   peakLag?: number;
   risk: "low" | "nearLimit" | "likely" | "waitForReply";
   songPosition?: number;
+  watchdog?: "possible" | "likely";
+}
+
+/** Values use raw file ticks relative to bar one. */
+export interface OpeningPacket {
+  tick: number;
+  bytes: number;
+}
+export interface OpeningTiming {
+  packets: number;
+  bytes: number;
+  liveTick: number;
+  peakLag: number;
+  risk: SysExTiming["risk"];
+  songPosition?: number;
+  alternatePosition?: number;
+  watchdog?: SysExTiming["watchdog"];
 }
 
 // ── Loop 12: Batch Score Metadata, Groove Design & MIDI Mixer ──

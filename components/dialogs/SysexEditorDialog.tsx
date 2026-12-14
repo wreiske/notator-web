@@ -25,7 +25,7 @@ import {
 } from "@/lib/son-parser/wasm-adapter";
 import { getMidiManager } from "@/lib/midi/midi-manager";
 import { formatNotatorPos } from "@/lib/notator/format";
-import type { JumpCheck, SetupJump } from "@/lib/playback/setup-jump";
+import { chooseLanding, type JumpCheck, type SetupJump } from "@/lib/playback/setup-jump";
 import { NativeDialog } from "@/components/ui/NativeDialog";
 import { TransferCheck } from "./TransferCheck";
 
@@ -71,6 +71,43 @@ function parseHex(str: string): number[] {
     .map((t) => (/^(?:0x)?[0-9a-f]{1,2}$/i.test(t) ? parseInt(t, 16) : NaN));
 }
 
+function OpeningPackets({ song, jump }: { song: SongData; jump: SetupJump }) {
+  if (jump.packets.length < 2) return null;
+  const lanes = new Map<number, string>();
+  for (const packet of jump.packets) {
+    if (lanes.has(packet.slot)) continue;
+    for (const pattern of song.patterns) {
+      const track = pattern.tracks.find(t => t.slot === packet.slot);
+      if (track) {
+        lanes.set(packet.slot, `P${pattern.index} T${track.trackIndex + 1} ${track.name}`.trim());
+        break;
+      }
+    }
+  }
+  const count = jump.packets.length;
+  return (
+    <details className="rounded border border-notator-border bg-notator-surface p-2"
+      onToggle={e => {
+        if (e.currentTarget.open)
+          e.currentTarget.closest("section")?.scrollIntoView({ block: "nearest" });
+      }}>
+      <summary className="cursor-pointer text-notator-cyan">
+        {count} opening packets on port A · {jump.bytes.toLocaleString("en-US")} bytes before the jump
+      </summary>
+      <ol aria-label="Opening packets in playback order" tabIndex={0} className="mt-1 max-h-[min(9rem,17dvh)] overflow-y-auto text-[11px]">
+        {jump.packets.map((p,i) => (
+          <li key={i} className="flex flex-wrap justify-between gap-x-2 border-t border-notator-border py-1">
+            <span className="wrap-anywhere">{lanes.get(p.slot) ?? "Setup track"}</span>
+            <span className="tabular-nums">{p.data.length.toLocaleString("en-US")} bytes
+              {i >= count - jump.skipped && <strong className="text-notator-amber"> · skipped</strong>}
+            </span>
+          </li>
+        ))}
+      </ol>
+    </details>
+  );
+}
+
 function TransferEstimate({ timing }: { timing: SysExTiming }) {
   const { bytes, dinMs, risk, peakLag, lagLimit, songPosition } = timing;
   if (!bytes) return null;
@@ -92,7 +129,9 @@ function TransferEstimate({ timing }: { timing: SysExTiming }) {
       {warning && (
         <div className="rounded border border-notator-amber/40 bg-notator-amber/10 px-2 py-1.5">
           <strong className="text-notator-amber">
-            {risk === "likely"
+            {timing.watchdog
+              ? "Notator 3.21 could stop during setup"
+              : risk === "likely"
               ? "Notator 3.21 could skip notes"
               : "Near the Notator 3.21 timing limit"}
           </strong>
@@ -101,6 +140,7 @@ function TransferEstimate({ timing }: { timing: SysExTiming }) {
             put the ST about {peakLag?.toLocaleString("en-US")} file ticks
             behind. Notator can jump ahead at {lagLimit.toLocaleString("en-US")}{" "}
             ticks.
+            {timing.watchdog && " The interrupt timer can stop playback even after the jump."}
             {songPosition !== undefined &&
               ` The estimated landing point is MIDI song position ${songPosition}.`}{" "}
             Normal Start keeps all notes. Allow time for setup before the
@@ -142,7 +182,8 @@ export function SysexEditorDialog({
   const jumpPanel = useRef<HTMLElement>(null);
   useEffect(() => {
     if (!jump || !jumpPanel.current) return;
-    jumpPanel.current.focus({ preventScroll: true });
+    if (!jumpPanel.current.contains(document.activeElement))
+      jumpPanel.current.focus({ preventScroll: true });
     jumpPanel.current.scrollIntoView({ block: "nearest" });
   }, [jump]);
   const [status, setStatus] = useState<string | null>(null);
@@ -495,19 +536,42 @@ export function SysexEditorDialog({
             )}
           </div>
           {timing && <TransferEstimate timing={timing} />}
-          {local && timing?.songPosition !== undefined && onCheckJump && onPlayJump && (
+          {local && !!timing?.bytes && timing.risk !== "waitForReply" && onCheckJump && onPlayJump && (
             <section aria-label="Atari jump replay" ref={jumpPanel} tabIndex={-1}
               className="scroll-my-2 space-y-2 border-b border-notator-border bg-notator-bg/60 p-2.5 text-xs leading-relaxed text-notator-text">
               {jump && !("reason" in jump) ? (
                 <>
+                  {jump.alternate && (
+                    <fieldset className="space-y-1">
+                      <legend>Timer phase can move this jump by a sixteenth. Choose a restart to compare.</legend>
+                      <div className="flex flex-wrap gap-1.5">
+                        {[jump, jump.alternate].sort((a,b) => a.position - b.position).map(option => (
+                          <button key={option.position} type="button" disabled={busy}
+                            aria-pressed={option.position === jump.position}
+                            className="notator-btn flex-1 rounded px-2 py-1.5 text-xs aria-pressed:border-notator-cyan aria-pressed:bg-notator-cyan/10 aria-pressed:text-notator-cyan"
+                            onClick={() => setJump(chooseLanding(jump, option.position))}>
+                            {formatNotatorPos(option.resume, song.signatures).compact}
+                            {option.position === jump.primary && <span className="block text-[10px]">Estimated</span>}
+                          </button>
+                        ))}
+                      </div>
+                    </fieldset>
+                  )}
                   <p role="status">
-                    <strong>Estimated restart at {formatNotatorPos(jump.resume, song.signatures).compact}</strong>
+                    <strong>{jump.alternate ? "Restart" : "Estimated restart"} at {formatNotatorPos(jump.resume, song.signatures).compact}</strong>
                     {" · "}{jump.attacks} note starts and {jump.releases} releases skipped.
-                    The original can land a sixteenth earlier or later.
+                    {!jump.alternate && " Timing can vary on the original."}
                   </p>
+                  <OpeningPackets song={song} jump={jump} />
+                  {jump.skipped > 0 && (
+                    <p className="text-notator-amber">
+                      The ST could skip {jump.skipped} of {jump.packets.length} packets.
+                      Replay is limited to the built-in synth.
+                    </p>
+                  )}
                   <p className="break-words text-notator-text-muted">
                     {jump.output
-                      ? `This starts playback and sends the ${jump.packet.length.toLocaleString("en-US")}-byte setup to ${jump.output.name}. Check the destination first.`
+                      ? `This starts playback and sends the ${jump.bytes.toLocaleString("en-US")}-byte setup to ${jump.output.name}. Check the destination first.`
                       : "Listen on the built-in synth. It skips the missing notes without transmitting the setup."}
                     {" "}The rest of the song plays with your current routing. This comparison lasts one pass.
                   </p>
@@ -532,7 +596,7 @@ export function SysexEditorDialog({
                       try { setJump(onCheckJump()); }
                       catch { setJump({ reason: "This setup could not be checked. Reopen the song and try again." }); }
                     }}>
-                    {jump ? "Check again" : "Compare Atari jump"}
+                    {jump ? "Check again" : timing.songPosition ? "Compare Atari jump" : "Check opening tracks"}
                   </button>
                 </>
               )}

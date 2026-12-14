@@ -146,10 +146,11 @@ export const midiGuides: Guide[] = [
         steps: [
           "Read the minimum DIN time. An 8,192-byte bank takes about 2.62 seconds, even before gaps or replies.",
           "Look for a 3.21 warning. At 120 BPM and 384 ticks per quarter note, that bank made the original sequencer jump to MIDI song position 19. The web player keeps the notes, so they can arrive late.",
-          "For a local song with one large opening packet, choose **Compare Atari jump**. Check the estimated restart and skipped notes. With the built-in synth, choose **Play Atari jump** to hear one pass. Press Start afterward to hear all the notes.",
+          "On a local song, choose **Check opening tracks** or **Compare Atari jump**. The check combines the active tracks. Expand the list to see which packets could go missing. If the Atari might stop during setup, the comparison stays off.",
+          "Read the restart and skipped note counts. Near a sixteenth boundary, try both positions. With the built-in synth, choose **Play Atari jump** to hear one pass. Press Start afterward to hear all the notes.",
           "Leave enough time between the setup and the first notes. If the instrument needs to reply, allow extra time. Test a copy before changing the original.",
         ],
-        note: "Opening the editor sends nothing. With a device selected, **Send setup & play Atari jump** transmits the setup to the named output. Check the device first. Use DIN cable timing, the Atari ST clock and the saved tempo. Reply waits or tempo changes can prevent a reliable estimate.",
+        note: "Inspection sends nothing. **Send setup & play Atari jump** transmits the setup to the named output. Check the device first. Use DIN cable timing, the Atari ST clock and the saved tempo. If the Atari could skip packets, use the built-in synth. Reply waits or tempo changes can prevent a reliable estimate.",
       },
       {
         title: "Read the waits between packets",

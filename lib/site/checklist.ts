@@ -123,6 +123,11 @@ export const checklist: Area[] = [
         "Compare Atari jump matched all 96 captured landings after large setup dumps. Each pass skipped 1,853 note starts and 1,829 releases. Normal Start keeps them.",
         "replaying-an-opening-jump",
       ),
+      compared(
+        "Multiple opening packets",
+        "Two runs matched all 192 packets sent by 3.21, including setups spread across tracks. The player shows which packets the Atari could skip and limits those comparisons to the built-in synth.",
+        "multiple-packets-and-timer-stops",
+      ),
       partial(
         "Overload and running status",
         "An internal Atari counter can reset the status between messages. Across two runs, the player predicted every omission and about 0.07% extra. Mixed setup commands and later overloads can still behave differently.",

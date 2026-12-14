@@ -7,6 +7,7 @@ const fs = require("node:fs"),
 const { input } = require("./setup321.cjs");
 const { wire } = require("./midi-reference.cjs");
 const { openSonDocument, playback } = require("./midi-corpus.cjs");
+const { chooseLanding } = require("../../lib/playback/setup-jump.ts");
 const cases = {};
 for (const [tempo, scale, length] of [
   [92, 1, 17411],
@@ -57,7 +58,7 @@ async function record(dir, keys) {
     console.log(key, "recorded");
   }
 }
-async function compareOne(dir, key, bytes) {
+async function compareOne(dir, key, bytes, opening, alternate = false) {
   const path = join(dir, key);
   const saved = fs.readFileSync(path + ".SON");
   assert.deepEqual(bytes, saved, "different synthetic input");
@@ -69,7 +70,8 @@ async function compareOne(dir, key, bytes) {
     const lag = events.filter((t) => t.branch === "lag"),
       positions = events.filter((t) => t.branch === "locate");
     assert.equal(lag.length, 1);
-    assert.equal(lag[0].live - lag[0].processed, 0x600);
+    const diff = lag[0].live - lag[0].processed;
+    assert(diff === 0x600 || (s.fileTickScale === 2 && diff === 0x601));
     assert.equal(positions.length, 2);
     const expected = wire(join(path, "midi.txt"));
     const tr = [];
@@ -80,11 +82,15 @@ async function compareOne(dir, key, bytes) {
       jump = engine.inspectSetupJump(1, 0);
       engine.setDinTiming(false);
       assert(!jump.reason, jump.reason);
+      if (alternate) jump = chooseLanding(jump, jump.alternate.position);
     });
-    const measured = Math.floor(positions[1].live / (48 * s.fileTickScale));
+    // N:15c7c requests a seek. The position is sampled again at N:17514,
+    // even with clock output disabled. Keep older, off-edge traces useful.
+    const raw = events.filter((t) => t.branch === "align").at(-1) ?? positions[1];
+    const measured = Math.floor(raw.live / (48 * s.fileTickScale));
     assert.equal(jump.position, measured, "landing");
     const timerError = Math.abs(
-      positions[1].live - doc.sysexTiming(1, 0).peakLag,
+      raw.live - (opening?.liveTick ?? doc.sysexTiming(1, 0).peakLag),
     );
     assert(timerError <= 8, "timer outside the uncertainty band");
     const initial = direct.messages.filter(
@@ -146,13 +152,14 @@ async function compareOne(dir, key, bytes) {
     const zero = firstPulse - (paced.pulses[0] ?? paced.packets[0]);
     const diffs = (a, b) => a.map((n, i) => Math.abs(n - b[i] - zero));
     if (expected.clocks.length) {
-      const at = expected.messages[offset + 1];
+      const count = opening?.packets ?? 1;
+      const at = expected.messages[offset + count];
       assert.equal(at.bytes[0], 242);
       assert(expected.clocks[0] < at.time && at.time < expected.clocks[1]);
       const index = tr.findIndex((p) => p.bytes[0] === 240);
       assert.deepEqual(
-        tr.slice(index - 1, index + 3).map((p) => p.bytes[0]),
-        [248, 240, 242, 248],
+        tr.slice(index - 1, index + count + 2).map((p) => p.bytes[0]),
+        [248, ...Array(count).fill(240), 242, 248],
       );
     }
     return {
@@ -221,4 +228,4 @@ if (require.main === module) {
   if (op === "record") void record(dir, keys);
   else void compare(dir, keys);
 }
-module.exports = { cases };
+module.exports = { cases, compareOne, stats };

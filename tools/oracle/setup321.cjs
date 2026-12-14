@@ -87,10 +87,10 @@ for (const [tempo, scale, length] of [
   }
 }
 const end = 1920;
-function startsFor({ dense, stride }) {
+function startsFor({ dense, stride, until = 1800 }) {
   if (stride !== undefined) {
     const starts = [];
-    if (stride) for (let t = 4; t < 1800; t += stride) starts.push(t);
+    if (stride) for (let t = 4; t < until; t += stride) starts.push(t);
     return starts;
   }
   const starts = dense
@@ -148,7 +148,7 @@ async function record(dir, key) {
       "--seconds",
       String(seconds),
     ],
-    { timeout: 40000, env: { ...process.env, ORACLE_SETUP: "1" } },
+    { timeout: 40000, env: { ...process.env, ORACLE_SETUP: "releases" } },
   );
 }
 
@@ -188,6 +188,13 @@ async function compare(dir, keys) {
     const queued = hits("queued");
     const lag = hits("lag")[0];
     const releases = hits("release");
+    if (hits("locate")[0]?.releaseSeek !== undefined) {
+      // Distinguish a seek already pending on every note-off at Start
+      // from the lag branch that can be triggered by the setup itself.
+      const seek = hits("locate")[0].releaseSeek;
+      for (const point of trace) assert.equal(point.releaseSeek, seek, key);
+      assert.equal(releases.length, seek ? hits("off").length : 0, key);
+    }
     assert.equal(hits("watchdog").length, 0, key);
     assert(queued.length && hits("locate").length, key);
     const doc = await openSonDocument(b);

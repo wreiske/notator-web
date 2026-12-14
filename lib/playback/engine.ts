@@ -31,7 +31,7 @@ import type {
 } from "@/lib/son-parser/types";
 import { updateCycleCursor, type CycleUpdate } from "./cycle-timing";
 import { PlaybackTiming } from "./timing-check";
-import { checkOpening, sameOpening, type JumpCheck, type SetupJump } from "./setup-jump";
+import { checkOpening, chooseLanding, sameOpening, type JumpCheck, type SetupJump } from "./setup-jump";
 import { MidiPerformance, templateMessage } from "@/lib/midi/performance";
 import { MIDI_BYTE_MS, type DumpCommand } from "@/lib/midi/bulk-transfer";
 import { drumDefaults, GM_KIT, sharedPatchWarning } from "@/lib/midi/channel-map";
@@ -207,7 +207,7 @@ type PendingNote = { track: ScheduledTrack; when: number } & (
 /** One uninterrupted part of a row, pattern or tempo change, on the audio clock. */
 interface Span {
   /** Single-launch replay of a 3.21 setup relocation. Never inherited by a loop. */
-  jump?: Pick<SetupJump, "position" | "resume">;
+  jump?: Pick<SetupJump, "position" | "resume" | "through">;
   /** A timestamped MIDI callback may reach the wrap before the UI timer. */
   recordedWrap?: boolean;
   bufferReset?: boolean;
@@ -2279,8 +2279,9 @@ export class PlaybackEngine {
     this.cancelCountIn();
     if (!(await this.initSynth()) || id !== this.launchId || signal?.aborted) return;
     if (replay) {
-      const current = this.inspectSetupJump(replay.pattern, replay.track);
-      if ("reason" in current) throw new Error(current.reason);
+      const fresh = this.inspectSetupJump(replay.pattern, replay.track);
+      if ("reason" in fresh) throw new Error(fresh.reason);
+      const current = chooseLanding(fresh, replay.position);
       if (!sameOpening(replay, current))
         throw new Error("The setup, song or MIDI output changed. Check the jump again.");
       replay = current;
@@ -2348,14 +2349,31 @@ export class PlaybackEngine {
       return { reason: "The comparison needs an arrangement that starts at bar one without a pickup." };
     const source = song.patterns.find(p => p.index === this.currentPatternIndex);
     if (row === -1 && !source) return { reason: "Select the opening pattern." };
-    const parts = row === 0 ? this.entryTracks(first) : this.patternTracks(source!);
+    const parts = row === 0 ? this.entryTracks(first) : this.patternTracks(source!, undefined, 0, true);
+    // Muted lanes still take time to scan on the Atari. The Rust play
+    // view already excludes saved mutes. Count their source events too,
+    // without redispatching them or including their packets in the queue.
+    const playing = row === 0
+      ? (first.chains?.length ? first.chains.map(c => c.pattern) : [first.patternIndex])
+      : [source!.index];
+    const extra = playing.flatMap(index =>
+      song.patterns.find(p => p.index === index)?.tracks
+        .filter(t => !parts.some(p => p.slot === t.slot))
+        .map(t => t.events) ?? [],
+    );
+    const audible = parts.filter(p => this.isTrackAudible(p.slot));
+    for (const part of parts) if (!this.isTrackAudible(part.slot)) extra.push(part.events);
     const end = Math.min(this.playUntil(row), this.windowed(row) ? WINDOW_TICKS : Infinity);
     const timing = this.source.setupTiming?.(pattern, track);
-    const check = checkOpening(timing, lane.slot, parts.filter(p => this.isTrackAudible(p.slot)), end, pattern, track);
+    const check = checkOpening(timing, lane.slot, audible, end, pattern, track, this.source.openingTiming, extra);
     if ("reason" in check) return check;
+    if (out && check.skipped)
+      return { reason: `The Atari could skip ${check.skipped} of ${check.packets.length} setup packets. Choose the built-in synth to compare without sending an incomplete setup.` };
     const map = row === 0 ? song.tempoMap : this.source.patternTempoMap(this.currentPatternIndex);
     if (check.bpm !== song.tempo || map.some(p => p.tick < check.resume && p.bpm !== check.bpm))
       return { reason: "The tempo changes before this jump." };
+    const alternate = check.alternate;
+    if (alternate && map.some(p => p.tick < alternate.resume && p.bpm !== check.bpm)) check.alternate = undefined;
     if (out) check.output = { id: out.id, name: out.name || "MIDI port A" };
     return check;
   }
@@ -2707,7 +2725,7 @@ export class PlaybackEngine {
       this.isUsingArrangement() ? this.currentArrangementIndex : -1,
       from, this.now(), this.scheduledTracks, "start",
     );
-    if (replay) span.jump = { position: replay.position, resume: replay.resume };
+    if (replay) span.jump = { position: replay.position, resume: replay.resume, through: replay.through };
     if (withCountIn && !this.external) this.prepareCountIn(span, from);
     if (this.external?.ready) {
       const tape = this.external.timecode;
@@ -3366,7 +3384,8 @@ export class PlaybackEngine {
         if (event.tick > until) break;
         track.nextEventIndex++;
         if (span.jump && event.tick < span.jump.resume &&
-            (event.type === "note_on" || event.type === "note_off")) continue;
+            (event.type === "note_on" || event.type === "note_off" ||
+             (event.type === "sysex" && event.tick > span.jump.through))) continue;
         if (!terminal && event.tick >= end && (cut || event.type !== "note_off"))
           continue;
         if (inRange) {

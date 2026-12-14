@@ -84,6 +84,8 @@ import type {
   SysExHandshake,
   SysExStream,
   SysExTiming,
+  OpeningPacket,
+  OpeningTiming,
   TapTempoResult,
   TempoChange,
   TempoInterpreterConfig,
@@ -696,6 +698,7 @@ export interface SonDocument extends PlaySource {
   ): number;
   reassembleSysexStreams(pattern: number, track: number): SysExStream[];
   sysexTiming(pattern: number, track: number): SysExTiming | undefined;
+  openingTiming(packets: OpeningPacket[], scanEvents: number): OpeningTiming | undefined;
 
   // ── Loop 12: Batch Score Metadata, Groove Design & MIDI Mixer ──
   trackScoreMetadata(pattern: number, track: number): TrackScoreMetadata;
@@ -775,6 +778,7 @@ function playTracks(tracks: PlayTrack[], scale: number): PlayTrack[] {
 export function livePlaybackSource(current: () => SonDocument | null): Required<PlaySource> {
   return {
     setupTiming: (pattern, track) => current()?.sysexTiming(pattern, track),
+    openingTiming: (packets, count) => current()?.openingTiming(packets, count),
     cycleTiming: (left, right) => current()?.cycleTiming(left, right) ?? null,
     mixerBytes: (event, muted, level) => current()?.mixerBytes?.(event, muted, level) ?? null,
     heldBefore: (row, pattern, tick, slot) => current()?.heldBefore(row, pattern, tick, slot) ?? [],
@@ -1447,6 +1451,7 @@ function wrapDoc(doc: InstanceType<WasmModule["SonDocument"]>, mod: WasmModule):
       doc.reassembleSysexStreams(pattern, track) as SysExStream[],
     sysexTiming: (pattern, track) =>
       doc.sysexTiming(pattern, track) as SysExTiming | undefined,
+    openingTiming: (packets, count) => doc.openingTiming(packets, count) as OpeningTiming | undefined,
 
     // Loop 12
     markNotes: (pattern, track, targets, mark) => doc.markNotes(pattern, track, targets, mark),
