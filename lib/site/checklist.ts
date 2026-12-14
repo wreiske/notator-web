@@ -254,7 +254,7 @@ export const checklist: Area[] = [
       ),
       compared(
         "Matrix holds with controllers",
-        "When a lift moves the cursor, it can land on a controller, pressure or pitch wheel event. With 15,041 recorded mouse samples, the editor matched every saved event in 2,000 holds at both resolutions.",
+        "When a lift moves the cursor, it can land on a controller, pressure or pitch wheel event. With 16,926 recorded mouse samples, the editor matched every saved event in 2,320 holds at both resolutions.",
         "matrix-holds-with-controllers",
       ),
       compared(
@@ -429,7 +429,7 @@ export const checklist: Area[] = [
       ),
       partial(
         "Original mouse and keyboard behavior",
-        "The editor estimates how long Notator takes to redraw the list, scrollbar and notes. From the hold duration alone, 147 of 2,000 saves differed, down from 776. Keyboard layout and system shortcuts also matter.",
+        "Using hold duration alone, 86 of 2,320 saves differed, down from 202. The new timing matched 303 of 320 fresh holds. Ctrl now accounts for both pages when a lift scrolls. Keyboard layout and system shortcuts still matter.",
         "matrix-holds-with-controllers",
       ),
       compared(

@@ -24,8 +24,8 @@ const {
 const delay = repeatDelay(1, false, false);
 const afterLift = repeatDelay(1, false, false, true);
 
-async function matrix(t, hi = false, apply = false) {
-  const doc = await openSonDocument(await source({ hi }));
+async function matrix(t, hi = false, apply = false, bytes) {
+  const doc = await openSonDocument(bytes ?? await source({ hi }));
   t.after(() => doc.close());
   let snapshot = doc.eventSnapshot(1, 0);
   const edits = [],
@@ -469,6 +469,48 @@ test("Matrix keys stay local to the editor, respect text fields and preserve the
   assert.match(keys(), /1\/64/);
   await keypress(grid, "KeyC");
   assert.match(keys(), /Bar 2/);
+});
+
+test("a Ctrl hold measures the first draw at the old cursor, then follows the lift to the new page", async (t) => {
+  const density = require("../tools/oracle/matrix-density321.cjs");
+  const { body } = require("../tools/oracle/mark321.cjs");
+  const { digest, gesture } = require("../tools/oracle/matrix321.cjs");
+  const name = "48_1_1_1";
+  const p = density.cases[name];
+  const bytes = await density.source(p);
+  const { pointer, toggle, edits, wait, doc, snapshot } = await matrix(
+    t,
+    true,
+    true,
+    bytes,
+  );
+  await setValue(toggle, "atari");
+  const [[x, y]] = p.points;
+  const opts = { clientX: x - 65 + 32, clientY: y - 228, ctrlKey: true };
+  let clock = 0;
+  t.mock.method(performance, "now", () => clock);
+  await pointer("pointerdown", undefined, opts);
+  assert.equal($(".matrix-readout").textContent, "No change");
+  // The Atari paints two notes on the original page, then eleven
+  // after scrolling. Wait for each timer at its own deadline.
+  const at = (frames) => Math.floor((frames * 501 * 224 * 1000) / 8021247);
+  for (const end of [at(58), at(65), at(p.held)]) {
+    while (clock < end) {
+      clock += 1;
+      await wait(1);
+    }
+    if (end === at(58))
+      assert.equal($(".matrix-readout").textContent, "No change");
+    if (end === at(65))
+      assert.match($(".matrix-readout").textContent, /A3 · 2\.1\.4\.1/);
+  }
+  await pointer("pointerup", undefined, opts);
+  const predicted = gesture(p, snapshot);
+  assert.equal(edits.length, 1);
+  assert.deepEqual(edits[0].notes, predicted.notes);
+  assert.equal(edits[0].notes[0].fileTick, 1536 + 288);
+  const [, hash] = require("./fixtures/matrix-density321.json").cases[name];
+  assert.equal(digest(body(Buffer.from(doc.toBytes()))), hash);
 });
 
 test("Ctrl-click tests the original pointer row again even when snapping puts the note three rows below it", async (t) => {

@@ -10,7 +10,7 @@ const matrix = require("./matrix321.cjs");
 const { cases, lags } = require("./mouse321.cjs");
 const g = require("../../lib/notator/event-graphics.ts");
 const m = require("../../lib/notator/matrix-mouse.ts");
-async function inputEdit(p, trail, bytes) {
+async function inputEdit(p, trail, bytes, observe) {
   const d = await openSonDocument(bytes ?? await matrix.source(p));
   try {
     const s = d.eventSnapshot(1, 0);
@@ -65,6 +65,7 @@ async function inputEdit(p, trail, bytes) {
           };
         } else if (!p.right) break;
       }
+      if (brush) observe?.(brush, cursor);
     }
     const op =
       brush?.edit ??

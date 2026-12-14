@@ -582,7 +582,7 @@ export function EventMatrix({
 
   function hold(drag: Gesture, cursor: MatrixCursor, initial: MatrixBrush, control: boolean) {
     let brush = initial;
-    const initialWait = repeatDelay(scale, !!sampled.current, control, !!drag.source, initial.view, cursor, initial.stamp.length);
+    const initialWait = repeatDelay(scale, !!sampled.current, control, !!drag.source, initial, cursor);
     let due = performance.now() + initialWait;
     const tick = () => {
       if (gesture.current !== drag || !drag.hold) return;

@@ -252,16 +252,17 @@ test("Matrix right holds account for gate density and the page after a lift", as
   const { inputEdit } = require("../tools/oracle/matrix-input321.cjs");
   const saved = require("./fixtures/matrix-density321.json");
   for (const [tag, total, samples, tolerance] of [
-    ["cases", 176, 1982, 15],
+    ["cases", 176, 1982, 10],
     ["mixed", 144, 1011, 8],
-    ["varied", 240, 1493, 15],
+    ["varied", 240, 1493, 12],
     ["via", 16, 88, 0],
-    ["zooms", 192, 1173, 7],
-    ["controls", 288, 2216, 21],
-    ["scramble", 192, 1295, 15],
-    ["lists", 224, 2077, 9],
-    ["scroll", 288, 1840, 39],
-    ["cursor", 240, 1866, 18],
+    ["zooms", 192, 1173, 0],
+    ["controls", 288, 2216, 5],
+    ["scramble", 192, 1295, 5],
+    ["lists", 224, 2077, 6],
+    ["scroll", 288, 1840, 14],
+    ["cursor", 240, 1866, 9],
+    ["repeat", 320, 1885, 17],
   ]) {
     let misses = 0, inputs = 0;
     assert.equal(Object.keys(saved[tag]).length, total);
@@ -271,8 +272,8 @@ test("Matrix right holds account for gate density and the page after a lift", as
       const bytes = await density.source(p);
       const [x, y] = p.points[0];
       if (row !== undefined) {
-        assert.equal(tag, "varied");
-        assert(density.via[name] && Math.abs(row - y) <= 4);
+        assert(tag === "repeat" || (tag === "varied" && density.via[name]));
+        assert(Math.abs(row - y) <= 4);
       }
       const hit = { ...p, points: [[x, row ?? y]] };
       const trail = Array.from({ length: count }, () => [...hit.points[0], 2]);
@@ -283,6 +284,52 @@ test("Matrix right holds account for gate density and the page after a lift", as
     assert.equal(inputs, samples);
     assert(misses <= tolerance, tag + " mismatched " + misses + " saves");
   }
+});
+
+test("the Matrix predicts release walks and both GEM scrollbar updates at each dispatch", async () => {
+  const density = require("../tools/oracle/matrix-density321.cjs");
+  const { inputEdit } = require("../tools/oracle/matrix-input321.cjs");
+  const { matrixRedraw } = require("../lib/notator/matrix-redraw.ts");
+  const layouts = require("./fixtures/matrix-density321.json");
+  const saved = require("./fixtures/matrix-redraw321.json");
+  let holds = 0,
+    draws = 0,
+    walks = 0,
+    sameSize = 0,
+    samePosition = 0;
+  for (const [tag, entries] of Object.entries(saved)) {
+    for (const [name, expected] of Object.entries(entries)) {
+      const p = density[tag][name],
+        [[x, y]] = p.points;
+      // Each instrumented run has its own duration. Replay just the
+      // input, never pass the search counts or GEM calls to the editor.
+      const row = layouts[tag][name][2] ?? y;
+      const trail = expected.map(() => [x, row, 2]);
+      const actual = [];
+      await inputEdit(p, trail, await density.source(p), (brush, cursor) => {
+        const phase = !actual.length
+          ? "first"
+          : actual.length === 1 && p.control
+            ? "second"
+            : "repeat";
+        const work = matrixRedraw(brush, cursor, p.control, phase);
+        actual.push([
+          work.gates,
+          Number(work.resize) + 2 * Number(work.scroll),
+        ]);
+        walks += work.gates;
+        if (!work.resize) sameSize++;
+        if (!work.scroll) samePosition++;
+      });
+      assert.deepEqual(actual, expected, tag + " " + name);
+      holds++;
+      draws += actual.length;
+    }
+  }
+  assert.deepEqual(
+    { holds, draws, walks, sameSize, samePosition },
+    { holds: 175, draws: 1403, walks: 47612, sameSize: 347, samePosition: 12 },
+  );
 });
 
 test("all 17 Matrix heights place the divider and notes like the 3.21 screen and save", async () => {

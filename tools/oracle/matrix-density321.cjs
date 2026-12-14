@@ -232,6 +232,31 @@ for (const count of [2, 14, 50])
                 244),
           };
         }
+// Leave these layouts out of calibration. Vary the chord, controller
+// traffic, cursor and release independently, including below the fold.
+const repeat = {};
+for (let i = 0; i < 80; i++)
+  for (const hi of [false, true])
+    for (const control of [false, true]) {
+      const key = [i, +hi, +control].join("_");
+      const y = 246 + 2 * ((i * 31) % 54);
+      const z = ((i * 7) % 3) - 1;
+      repeat[key] = {
+        count: 5 + ((i * 53 + 11) % 157),
+        traffic: (i * 73) % 167,
+        grid: 1 + ((i * 19) % 8),
+        region: ["stream", "split", "later", "page", "gate"][i % 5],
+        target: i % 5 < 2 ? 5 * (y - 228) : undefined,
+        z,
+        hi,
+        control,
+        right: true,
+        index: null,
+        points: [[354, y]],
+        via: y >= 328 && z ? [186, 236] : undefined,
+        held: 85 + ((i * 29 + hi * 19 + control * 41) % 315),
+      };
+    }
 async function source(p) {
   const d = await openSonDocument(await base(p));
   try {
@@ -328,6 +353,7 @@ async function main() {
   const [folder, mode = "record", ...selection] = process.argv.slice(2);
   assert(folder && ["record", "compare", "progress", "export"].includes(mode));
   const groups = {
+    cases,
     mixed,
     varied,
     via,
@@ -337,10 +363,12 @@ async function main() {
     lists,
     scroll,
     cursor,
+    repeat,
   };
   const tracks = groups[selection[0]] ? groups[selection.shift()] : cases;
   const root = resolve(folder);
-  process.env.ORACLE_MATRIX_INPUT = "1";
+  const redraw = process.env.ORACLE_MATRIX_INPUT === "redraw";
+  process.env.ORACLE_MATRIX_INPUT = redraw ? "redraw" : "1";
   let count = 0,
     failed = 0,
     miss = 0,
@@ -365,11 +393,16 @@ async function main() {
       assert(pt.length > 0, "no press");
       const y = pt[0][1];
       const drift = y - p.points[0][1];
-      if (tracks === varied && via[k]) assert(Math.abs(drift) <= 4);
+      if ((tracks === varied && via[k]) || tracks === repeat) assert(Math.abs(drift) <= 4);
       else assert.equal(drift, 0);
       for (const sample of pt) assert.deepEqual(sample, [p.points[0][0], y, 2]);
       const r = digest(ref);
       out[k] = drift ? [pt.length, r, y] : [pt.length, r];
+      if (redraw) {
+        const work = JSON.parse(readFileSync(join(root, k, "redraw.json")));
+        assert.equal(work.length, pt.length);
+        out[k] = work;
+      }
       const hit = drift ? { ...p, points: [pt[0].slice(0, 2)] } : p;
       const predicted = digest(await simulate(hit, bytes));
       if (predicted !== r) miss++;
@@ -400,6 +433,7 @@ module.exports = {
   lists,
   scroll,
   cursor,
+  repeat,
   simulate,
 };
 if (require.main === module) void main();

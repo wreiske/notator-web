@@ -149,6 +149,8 @@ export const editingGuides: Guide[] = [
         table: [
           ["In Atari mouse", "Action"],
           ["Hold the right button on a busy page", "Watch the preview before releasing. Note lengths, controller rows and the scrollbar can all change the repeat interval. Use a quick click for a single change."],
+          ["Ctrl + right-click near a page change", "The first action can land on one page and the second on another. The next repeat uses the new page. Check the bar and pitch before letting go."],
+          ["Lift the last note after a chord", "The cursor returns to the last visible note in the chord. The next stamp starts from that cursor."],
           ["Lift a note followed by controllers", "The cursor can follow a controller onto a later page. Check the bar number before the next stamp. Esc cancels the stroke."],
           ["Click the lowest pitch or zoom value", "Left raises, right lowers. Hold to repeat. You can also focus the value and press an arrow key."],
           ["Drag the body with the left button", "Move across for pitch or vertically for time. The first four pixels set the direction."],

@@ -412,12 +412,34 @@ def matrix_trace(init, root):
         for pc in (0x22d7e, 0x22d88):
             runtime = pc + 0x130ba
             init.write(f'b pc = ${runtime:x} && VBL > 1850 :trace :file {marker} :noinit\n')
+    if os.getenv('ORACLE_MATRIX_INPUT') == 'redraw':
+        # Count release searches and GEM calls separately from the
+        # input. No event values or rendered notes enter the replay.
+        marker = root / 'redraw.ini'
+        marker.write_text('e VBL\n')
+        for pc in (0x4114c, 0x41172, 0x3e1de, 0x3e292):
+            runtime = pc + 0x130ba
+            init.write(f'b pc = ${runtime:x} && VBL > 1850 :trace :file {marker} :noinit\n')
 
 
 def matrix_events(log, target):
     events = []
+    redraws = []
+    counting = os.getenv('ORACLE_MATRIX_INPUT') == 'redraw'
+    active = False
     pending = None
     for line in log.read_text(errors='replace').splitlines():
+        if active and (m := re.search(r'pc = \$([a-f0-9]+) && VBL > 1850 :trace :noinit', line)):
+            pc = int(m[1], 16) - 0x130ba
+            if pc == 0x4114c:
+                updates |= 1
+            elif pc == 0x41172:
+                updates |= 2
+            elif pc == 0x3e1de:
+                gates += 1
+            elif pc == 0x3e292:
+                redraws.append([gates, updates])
+                active = False
         if m := re.search(r'pc = \$(49c6e|506a2) && VBL > 1850 :trace :noinit', line):
             pending = 'poll' if m[1] == '49c6e' else 'matrix'
             time = []
@@ -435,12 +457,17 @@ def matrix_events(log, target):
             vbl, hbl = time
             b = bytes.fromhex(''.join(line.split()[1:11]))
             button, modifiers, _, x, y = [int.from_bytes(b[i:i+2], 'big') for i in range(0, 10, 2)]
+            if counting and pending == 'matrix':
+                active = button == 2
+                gates = updates = 0
             if button or (pending == 'matrix' and os.getenv('ORACLE_MATRIX_HOVER')):
                 # gesture321 starts at (320,200). The observed GEM
                 # position for that point is zero-based (319,199).
                 events.append([vbl, hbl, pending, button, modifiers, x + 1, y + 1])
             pending = None
     target.write_text(json.dumps(events) + '\n')
+    if counting:
+        target.with_name('redraw.json').write_text(json.dumps(redraws) + '\n')
 
 
 def fader_trace(init, root):
