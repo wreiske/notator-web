@@ -1,4 +1,4 @@
-// The debugger supplies elapsed timer inputs before the first scan.
+// The debugger supplies timer inputs before and during the first scan.
 // Only after playing do we compare timestamps to actual ACIA writes.
 const fs = require("node:fs");
 const { join, resolve } = require("node:path");
@@ -83,7 +83,7 @@ function measured(dir, run) {
   });
   return { pointer, notes, clock: clocks.slice(0, 24).map((x) => x - t) };
 }
-async function compare(key, input, dir, baseline, recorded) {
+async function compare(key, input, dir, baseline, rewind, recorded, op) {
   const doc = await openSonDocument(input);
   try {
     const s = doc.songData();
@@ -93,6 +93,23 @@ async function compare(key, input, dir, baseline, recorded) {
     const direct = await playback(doc, s, 0, 192, []);
     const options = { ...direct, runningStatus: true };
     const ordinary = await playback(doc, s, 0, 192, [], null, options);
+    const { openingScan, ...initial } = JSON.parse(text);
+    const timing = await counterSchedule(
+      JSON.stringify(initial),
+      doc.toBytes(),
+      s,
+      s.tempoMap,
+    );
+    const registration = { ...options, spp: p.launchTick >= 2 ? [0] : [] };
+    const first = await playback(
+      doc,
+      s,
+      0,
+      192,
+      [],
+      (e) => e.useDinCounter(timing),
+      registration,
+    );
     const trace = [];
     const replay = await playback(
       doc,
@@ -101,7 +118,7 @@ async function compare(key, input, dir, baseline, recorded) {
       192,
       trace,
       (e) => e.useDinCounter(p),
-      { ...options, spp: p.launchTick >= 2 ? [0] : [] },
+      registration,
     );
     const actual = measured(dir, direct);
     assert.deepEqual(
@@ -109,11 +126,27 @@ async function compare(key, input, dir, baseline, recorded) {
       actual.pointer ? [[242, 0, 0], [250]] : [[250]],
     );
     baseline.add(ordinary.pulses, ordinary.packets, actual);
+    rewind.add(first.pulses, first.packets, actual);
     recorded.add(replay.pulses, replay.packets, actual);
-    const { launchTick, rewindTick, scanCycles } = JSON.parse(text);
+    const { seed, launchTick, rewindTick, scanCycles, skips } = initial;
     // Only the first and last F8 timestamps from each synthetic launch
     // are needed by the portable regression, in integer scanlines.
     const lines = (t) => Math.round((t * 8021247) / 224000);
+    if (op === "scan") {
+      assert(openingScan, "Missing nested timer readings for " + key);
+      return [
+        {
+          seed,
+          launchTick,
+          rewindTick,
+          scanCycles,
+          openingScan,
+          skips: skips.filter(([tick]) => tick < 192 * s.fileTickScale),
+        },
+        actual.clock.map(lines),
+        actual.notes.map(lines),
+      ];
+    }
     return [
       launchTick,
       rewindTick,
@@ -127,9 +160,12 @@ async function compare(key, input, dir, baseline, recorded) {
 }
 async function main() {
   const [out, op, part = "0", parts = "1"] = process.argv.slice(2);
-  assert(out && ["record", "progress", "compare", "export"].includes(op));
+  assert(
+    out && ["record", "progress", "compare", "export", "scan"].includes(op),
+  );
   const dir = resolve(out),
     initial = stats(),
+    rewind = stats(),
     recorded = stats(),
     results = {};
   fs.mkdirSync(dir, { recursive: true });
@@ -161,17 +197,29 @@ async function main() {
       continue;
     }
     assert.deepEqual(fs.readFileSync(source), input);
-    results[key] = await compare(key, input, path, initial, recorded);
+    results[key] = await compare(
+      key,
+      input,
+      path,
+      initial,
+      rewind,
+      recorded,
+      op,
+    );
   }
   if (op === "record") return;
   console.error(
     JSON.stringify(
-      { estimate: initial.report(), recorded: recorded.report() },
+      {
+        estimate: initial.report(),
+        rewind: rewind.report(),
+        recorded: recorded.report(),
+      },
       null,
       2,
     ),
   );
-  if (op === "export")
+  if (op === "export" || op === "scan")
     console.log(
       "{\n" +
         Object.entries(results)

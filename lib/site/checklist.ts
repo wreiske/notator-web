@@ -130,8 +130,13 @@ export const checklist: Area[] = [
       ),
       compared(
         "Opening beat after the Atari rewind",
-        "Across 90 recorded starts, the first MIDI clock pulse was within 0.59 ms and the 24th within 0.22 ms. Busy passages can still differ between them.",
+        "In the first 90 recorded starts, the first MIDI clock pulse was within 0.59 ms and the 24th within 0.22 ms. A different keypress delay can shift the whole beat.",
         "rewind-before-the-opening-beat",
+      ),
+      compared(
+        "Interrupts during the first scan",
+        "With the recorded timer and scan, the worst note difference fell from 13.45 to 1.31 ms. Repeating the 90 starts with a later keypress brought the worst difference from 13.51 to 3.39 ms.",
+        "interrupts-during-the-first-scan",
       ),
       compared(
         "Running status with a recorded timer",

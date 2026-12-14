@@ -31,6 +31,10 @@ export type AtariStartup = {
   readonly advanced: number;
   /** Elapsed CPU time from that first read to N:15e14. */
   readonly scanMs: number;
+  readonly opening?: {
+    readonly earliest: (dueMs: number) => number;
+    readonly waitingTicks: number;
+  };
 };
 
 /** Milliseconds from Start to the first dispatch and the subsequent
@@ -360,6 +364,7 @@ export class MidiWire {
     if (this.closed) return;
     const firstData =
       this.start + this.timing.hold + (this.timing.dataDelay ?? 0);
+    const opening = this.counter?.startup?.opening;
     for (const cable of this.cables.values()) {
       if (cable.unsorted) {
         cable.packets.sort((a, b) => a.at - b.at);
@@ -368,7 +373,12 @@ export class MidiWire {
       let count = 0;
       for (const p of cable.packets) {
         const costs = this.timing.scan;
-        const target = p.at + this.timing.offset;
+        // Delay unread ticks without changing their musical timestamp,
+        // port order or the service used for the running-status counter.
+        const readAt = opening
+          ? this.start + opening.earliest(p.at - this.start)
+          : p.at;
+        const target = readAt + this.timing.offset;
         let scan = 0;
         if (cable.scan && costs) {
           const queued =

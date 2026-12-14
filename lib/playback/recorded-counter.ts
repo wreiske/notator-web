@@ -13,8 +13,15 @@ export async function counterSchedule(
   song: SongData,
   changes: TempoChange[],
 ) {
-  const { seed, start, skips, launchTick, rewindTick, scanCycles } =
-    await readTimingRecording(text, document, "counter");
+  const {
+    seed,
+    start,
+    skips,
+    launchTick,
+    rewindTick,
+    scanCycles,
+    openingScan,
+  } = await readTimingRecording(text, document, "counter");
   const scale = song.fileTickScale;
   const first =
     song.arrangeMode && song.arrangement.length ? (song.startTick ?? 0) : 0;
@@ -95,5 +102,98 @@ export async function counterSchedule(
     previous = tick;
     services.push(clock.services(tick / scale) - origin);
   }
+  if (openingScan !== undefined) {
+    if (!startup) throw new Error("Missing the Start rewind for this scan.");
+    startup = {
+      ...startup,
+      opening: openingWindow(
+        openingScan,
+        skips,
+        clock,
+        scale,
+        stDoubleStep(song.tempo, scale) ? 2 : 1,
+      ),
+    };
+  }
   return new AtariServiceCounter(seed, services, origin, launchTick, startup);
+}
+
+/** At nested N:15b56 entries the processed cursor tells us the
+ * earliest tick that might still be in progress. Once N:16074 starts
+ * draining, any further file ticks wait for the next outer interrupt.
+ * Keep only this initial contiguous group, never a later pause. */
+function openingWindow(
+  data: unknown,
+  skips: readonly (readonly unknown[])[],
+  clock: TempoClock,
+  scale: number,
+  stride: number,
+) {
+  const invalid = new Error("Invalid Atari opening scan.");
+  if (
+    !data ||
+    typeof data !== "object" ||
+    !("drain" in data) ||
+    !("heads" in data)
+  )
+    throw invalid;
+  const { drain, heads } = data;
+  if (
+    typeof drain !== "number" ||
+    !Number.isSafeInteger(drain) ||
+    !Array.isArray(heads) ||
+    !heads.length ||
+    heads.length > 192 ||
+    heads.length > skips.length
+  )
+    throw invalid;
+  const last = heads.length * stride;
+  const next = last + stride;
+  const ms = (tick: number) => clock.seconds(tick / scale) * 1000;
+  if (
+    drain < 1 ||
+    drain > last + 1 ||
+    ms(next) > 250 ||
+    // The service guard can survive the return to zero depth. That
+    // interrupt still scans the next batch of notes (N:163fc–16402).
+    (skips[heads.length]?.[0] === next && skips[heads.length]?.[1])
+  )
+    throw invalid;
+  const positions: number[] = [],
+    times: number[] = [];
+  let prev = 0;
+  for (const [i, q] of heads.entries()) {
+    const t = (i + 1) * stride;
+    if (
+      skips[i][0] !== t ||
+      !skips[i][1] ||
+      !Number.isSafeInteger(q) ||
+      q < prev ||
+      q > t ||
+      q > drain
+    )
+      throw invalid;
+    positions.push(ms(q));
+    times.push(ms(t));
+    prev = q;
+  }
+  const resume = ms(next),
+    cutoff = ms(drain);
+  return {
+    waitingTicks: Math.max(0, last - drain + 1),
+    earliest(due: number) {
+      if (due >= resume || due <= 0) return due;
+      if (due >= cutoff - 1e-6) return resume;
+      // Use the last reading strictly before this tick. At equality a
+      // clock or part of a chord may already have left the player.
+      let lo = 0,
+        hi = positions.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if (positions[mid] < due - 1e-6) lo = mid + 1;
+        else hi = mid;
+      }
+      return lo === 0 ? due : Math.max(due, times[lo - 1]);
+    },
+  };
 }

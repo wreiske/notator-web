@@ -147,13 +147,37 @@ def status_trace(init, root):
         scan = root / 'scan.ini'
         scan.write_text('e VBL\ne FrameCycles\n')
         init.write(f'b pc = $1bda8 && VBL > {START_FRAME} :trace :once :file {scan} :noinit\n')
+        # N:16074 drains deferred work. Arm only after the rewind to
+        # exclude idle scans. Read the next file tick, never the data.
+        drain = root / 'drain.ini'
+        drain.write_text('m $20146-$2014a\n')
         seed = root / 'seed.ini'
-        seed.write_text('m w $20abe-$20ac0\nm $2013e-$20142\n')
+        seed.write_text('m w $20abe-$20ac0\nm $2013e-$20142\n'
+                        f'b pc = $1c008 :trace :once :file {drain} :noinit\n')
         init.write(f'b pc = $1d562 && VBL > {START_FRAME} :trace :once :file {seed} :noinit\n')
         busy = root / 'busy.ini'
-        busy.write_text('m $2013e-$20142\nm w $200c2-$200c4\nm $20010-$20012\n')
+        busy.write_text('m $2013e-$2014a\nm w $200c2-$200c4\nm $20010-$20012\n')
         for test in ['($200c2).w > 0', '($200c2).w = 0 && ($20010).b & 2 = 2']:
             init.write(f'b pc = $1baea && VBL > {START_FRAME} && {test} :trace :file {busy} :noinit\n')
+
+
+def opening_scan(skips, heads, drain):
+    """Only a contiguous first group of same-stride, nested timer entries."""
+    if not skips or drain is None or skips[0][0] not in (1, 2):
+        return
+    stride = skips[0][0]
+    samples = []
+    for (tick, depth, _), position in zip(skips, heads):
+        # N:163fc clears depth before the service guard at N:16402.
+        # A guarded tick at depth zero can still begin a new event scan.
+        if not depth or tick != stride * (len(samples) + 1):
+            break
+        if (len(samples) >= 192 or position > min(tick, drain)
+                or position < (samples[-1] if samples else 0)):
+            return
+        samples.append(position)
+    if samples and 1 <= drain <= stride * len(samples) + 1:
+        return dict(heads=samples, drain=drain)
 
 
 def counter_inputs(log, target):
@@ -161,7 +185,8 @@ def counter_inputs(log, target):
     rewinding = False
     launch, scan = [], []
     readings = None
-    skips = []
+    skips, heads = [], []
+    drain = None
     with log.open('rb') as source:
         for line in source:
             # A removed one-shot echoes the same PC a second time.
@@ -185,6 +210,12 @@ def counter_inputs(log, target):
                 tick = int(b''.join(line.split()[1:5]), 16) - 7680
                 if start is None:
                     start = tick
+                elif len(heads) < 193:
+                    # N:16eca temporarily increments the locate cursor.
+                    # No file ticks have been scanned before N:15e14.
+                    heads.append(int(b''.join(line.split()[9:13]), 16) - 7680 if scan else 0)
+            elif seed is not None and line.startswith(b'00020146:'):
+                drain = int(b''.join(line.split()[1:5]), 16) - 7680
             elif seed is not None and line.startswith(b'000200C2:'):
                 depth = int(line.split()[1], 16)
             elif seed is not None and line.startswith(b'00020010:'):
@@ -202,6 +233,8 @@ def counter_inputs(log, target):
             end_vbl, end_cycles = scan
             data['rewindTick'] = rewind_tick
             data['scanCycles'] = (end_vbl - vbl) * LINES_PER_FRAME * 224 + end_cycles - cycles
+            if window := opening_scan(skips, heads, drain):
+                data['openingScan'] = window
     target.write_text(json.dumps(data) + '\n')
 
 

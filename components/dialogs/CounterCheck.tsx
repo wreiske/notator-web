@@ -118,6 +118,12 @@ export function CounterCheck({
                 </dd>
               </div>
             )}
+            {result.startup?.opening && (
+              <div className="flex flex-wrap justify-between gap-x-2">
+                <dt>File ticks held for the next scan</dt>
+                <dd>{result.startup.opening.waitingTicks}</dd>
+              </div>
+            )}
           </dl>
         )}
         <p role="status" className="text-notator-text-muted">

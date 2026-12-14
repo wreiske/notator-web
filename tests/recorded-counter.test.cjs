@@ -229,6 +229,123 @@ test("90 Start rewinds predict the first and 24th Atari clock pulses from the fi
   }
 });
 
+test("a scan must agree with the contiguous interrupted services and stop when depth clears", async (t) => {
+  const { bytes, song } = await fixture(t);
+  const input = { launchTick: 1, rewindTick: 4, scanCycles: 123864 };
+  const read = (openingScan, more = {}) =>
+    counterSchedule(
+      capture(bytes, { ...input, openingScan, ...more }),
+      bytes,
+      song,
+      song.tempoMap,
+    );
+  const trace = { heads: [0, 0, 2, 3, 3], drain: 3 };
+  const full = (await read(trace)).startup.opening;
+  assert.equal(full.waitingTicks, 3);
+  assert.equal(full.earliest(0), 0);
+  assert(full.earliest(3) > 3);
+  assert.equal(full.earliest(27), 27);
+  const short = { heads: [0, 1], drain: 2 };
+  const pending = await read(short, {
+    skips: [
+      [1, 5, false],
+      [2, 6, false],
+      [3, 0, true],
+      [4, 1, true],
+    ],
+  });
+  assert.equal(pending.startup.opening.waitingTicks, 1);
+  const partial = { heads: [0, 1, 2, 3, 4], drain: 6 };
+  assert.equal((await read(partial)).startup.opening.waitingTicks, 0);
+  await assert.rejects(
+    read(trace, { rewindTick: undefined, scanCycles: undefined }),
+  );
+  await assert.rejects(
+    read(trace, {
+      skips: [
+        [1, 4, false],
+        [2, 5, false],
+        [3, 0, true],
+        [4, 1, true],
+        [5, 2, true],
+      ],
+    }),
+  );
+  for (const value of [
+    short,
+    {},
+    null,
+    [],
+    { heads: [], drain: 1 },
+    { ...trace, drain: 2 },
+    { ...trace, drain: 2.5 },
+    { ...trace, drain: 7 },
+    { ...trace, heads: [0, 2, 1, 2, 3] },
+    { ...trace, heads: [0, 3, 3, 3, 3] },
+    { ...trace, heads: [0, -1, 2, 2, 3] },
+    { ...trace, heads: [0, 0.2, 2, 2, 3] },
+    { ...trace, heads: [0, 0, 0, 0, 1, 1] },
+  ])
+    await assert.rejects(read(value), /opening scan/);
+});
+
+test("first-scan positions bound all 2,160 clock and 6,660 channel writes without supplying MIDI to the engine", async () => {
+  const { song } = require("../tools/oracle/launch321.cjs");
+  const { cases } = require("../tools/oracle/rewind321.cjs");
+  const fixture = require("./fixtures/first-scan321.json");
+  assert.deepEqual(Object.keys(fixture), cases);
+  let deferred = 0,
+    clocks = 0,
+    notes = 0;
+  for (const key of cases) {
+    const [inputs, clockRef, noteRef] = fixture[key];
+    const bytes = await song(...key.split("_").map(Number));
+    const doc = await openSonDocument(bytes);
+    try {
+      const s = doc.songData();
+      const counter = await counterSchedule(
+        capture(bytes, inputs),
+        bytes,
+        s,
+        s.tempoMap,
+      );
+      deferred += counter.startup.opening.waitingTicks;
+      const direct = await playback(doc, s, 0, 192, []);
+      const { pulses, packets } = await playback(
+        doc,
+        s,
+        0,
+        192,
+        [],
+        (e) => e.useDinCounter(counter),
+        {
+          ...direct,
+          runningStatus: true,
+          spp: inputs.launchTick >= 2 ? [0] : [],
+        },
+      );
+      const check = (actual, lines, max) => {
+        assert.equal(actual.length, lines.length);
+        for (const [i, value] of actual.entries())
+          assert(
+            Math.abs(value - (lines[i] * 224000) / 8021247) < max,
+            key + " index " + i,
+          );
+      };
+      check(pulses, clockRef, 1.24);
+      check(packets, noteRef, 1.31);
+      clocks += pulses.length;
+      notes += packets.length;
+    } finally {
+      doc.close();
+    }
+  }
+  assert.deepEqual(
+    { clocks, notes, deferred },
+    { clocks: 2160, notes: 6660, deferred: 174 },
+  );
+});
+
 test("the timer recording is scoped to this playback and clears on music or clock changes", async (t) => {
   const { engine, profile, song } = await fixture(t);
   assert.equal(engine.counterBlocker(), undefined);
@@ -290,12 +407,18 @@ test("Studio check verifies and applies a local counter without sending, and res
   await read(capture(bytes, { songSha256: "0000" }));
   assert.match($('[role="alert"]').textContent, /different song/);
   await read(
-    capture(bytes, { launchTick: 2, rewindTick: 4, scanCycles: 123864 }),
+    capture(bytes, {
+      launchTick: 2,
+      rewindTick: 4,
+      scanCycles: 123864,
+      openingScan: { heads: [0, 0, 2, 3, 3], drain: 3 },
+    }),
   );
   assert(!engine.getDinCounter());
   assert.match($("dl").textContent, /432/);
   assert.match($("dl").textContent, /2 ticks · Clock off/);
   assert.match($("dl").textContent, /2 ticks · 15.44 ms to scan/);
+  assert.match($("dl").textContent, /File ticks held for the next scan3/);
   await run(() => button("Use recorded counter").click());
   assert.equal(engine.getDinCounter().missed, 5);
   assert.equal(engine.getState(), "stopped");
