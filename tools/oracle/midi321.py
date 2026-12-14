@@ -348,7 +348,7 @@ def matrix_events(log, target):
             vbl, hbl = time
             b = bytes.fromhex(''.join(line.split()[1:11]))
             button, modifiers, _, x, y = [int.from_bytes(b[i:i+2], 'big') for i in range(0, 10, 2)]
-            if button:
+            if button or (pending == 'matrix' and os.getenv('ORACLE_MATRIX_HOVER')):
                 # gesture321 starts at (320,200). The observed GEM
                 # position for that point is zero-based (319,199).
                 events.append([vbl, hbl, pending, button, modifiers, x + 1, y + 1])
@@ -523,6 +523,10 @@ def instrument(hatari, work, options):
             signals.append((START_FRAME + 240, 'keypress 25'))  # P opens Page Preview
         edits = editor_plan(os.getenv('ORACLE_EDITOR'))
         if edits:
+            # Long pointer scripts can span the MIDI baseline. Keep the
+            # screenshot and time origin without injecting keypad 0 mid-drag.
+            if os.getenv('ORACLE_NO_ENTRY_KEY') and not score:
+                signals[0] = (START_FRAME, 'capture')
             signals.extend(edits)
             signals.sort()
         boot = Path(options[options.index('--parse')+1])

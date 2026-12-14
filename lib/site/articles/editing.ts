@@ -126,7 +126,7 @@ export const editingGuides: Guide[] = [
       },
       {
         title: "Work by shape in Matrix",
-        body: "Press **K** inside the event list. In Matrix you can see the notes against pitch and time. Use **Velocity** and drag vertically to alter the strength of a note. Check the edited record in the list afterward.",
+        body: "Press **K** inside the event list. In Matrix you can see the notes against pitch and time. With the default mouse setting, choose **Velocity** and drag up for a stronger attack or down for a softer one. Check the edited record in the list afterward.",
         note: "Choose **Right-button repeat** to alternate between placing and lifting while the mouse stays still. For single taps, **Draw** and **Erase** also work on touchscreens.",
         table: [
           ["In Matrix", "Action"],
@@ -145,6 +145,8 @@ export const editingGuides: Guide[] = [
           ["Drag the body with the left button", "Move across for pitch or vertically for time. The first four pixels set the direction."],
           ["Hold the right button during a left drag", "Move in both directions. Release both buttons to commit one edit."],
           ["Pull the tip of a note", "Change its length. The next right-click uses the new length."],
+          ["Velocity, then hold left or right", "The first click can select the note or field. Hold left to raise velocity or right to lower it. Move across several notes in one edit."],
+          ["Hold both in Velocity", "Continue in steps of ten. Ctrl + click sets velocity to 1. Touch and pen still drag up or down."],
           ["Page Up / Page Down or keypad parentheses", "Move back / forward by one bar"],
           ["Hold Shift while moving", "Move by 16 rows"],
           ["Shift + A", "Raise the pitch range by an octave"],

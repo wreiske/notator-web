@@ -59,6 +59,12 @@ import {
   type MatrixMotion,
   type MatrixStamp,
 } from "@/lib/notator/matrix-mouse";
+import {
+  sampleVelocity,
+  velocityCursor,
+  velocityDelay,
+  velocityInterval,
+} from "@/lib/notator/matrix-velocity";
 import type {
   EventEdit,
   EventInfo,
@@ -125,8 +131,19 @@ interface Gesture {
   auditioned?: number;
   initialTop?: number;
   hold?: { cursor: MatrixCursor; timer: number; follow: boolean };
+  veloc?: {
+    timer: number;
+    note?: Attack;
+    buttons: number;
+    control: boolean;
+    reset: boolean;
+  };
 }
 function stopRepeat(drag: Gesture | null) {
+  if (drag?.veloc) {
+    window.clearTimeout(drag.veloc.timer);
+    drag.veloc = undefined;
+  }
   if (!drag?.hold) return;
   window.clearTimeout(drag.hold.timer);
   drag.hold = undefined;
@@ -399,10 +416,11 @@ export function EventMatrix({
   const [mouse, setMouse] = useState("direct");
   const atari = mouse === "atari";
   const [preview, setPreview] = useState<MatrixStroke>();
-  const [hover, setHover] = useState<MatrixPoint & { handle?: string }>();
+  const [hover, setHover] = useState<MatrixPoint & { handle?: string; velocity?: number }>();
   const gesture = useRef<Gesture | null>(null);
   const pan = useRef<{ id: number; x: number; y: number; left: number; top: number } | null>(null);
   const sampled = useRef<MatrixStamp | undefined>(undefined);
+  const field = useRef(velocityCursor(-1));
   const pendingStamp = useRef<{ revision: string; stamp: MatrixStamp } | undefined>(undefined);
   const scroller = useRef<HTMLDivElement>(null);
   const bar = barAt(signatures, scale, top);
@@ -537,6 +555,9 @@ export function EventMatrix({
     sampled.current = undefined;
   }, [snapshot.sourceSlot, channel, mouse, scale]);
   useLayoutEffect(() => {
+    field.current = velocityCursor(-1);
+  }, [snapshot.sourceSlot, channel, mouse, scale, velocity, tool]);
+  useLayoutEffect(() => {
     synchronize();
     // The parent dialog calls showModal after this layout effect. Wait
     // for its first measurable frame so a phone can see the focused key.
@@ -568,6 +589,58 @@ export function EventMatrix({
     };
   }
 
+  function holdVelocity(drag: Gesture, buttons: number, control: boolean) {
+    const cursor = field.current;
+    cursor.index = focused?.index ?? notes[0]?.index ?? -1;
+    const delay = velocityDelay(scale, cursor.active, buttons);
+    const changes = new Map<number, Attack>();
+    drag.veloc = {
+      timer: 0,
+      buttons,
+      control,
+      reset: false,
+      note: drag.source,
+    };
+    const sample = () => {
+      const input = drag.veloc;
+      if (!input?.buttons || !input.note || input.reset) return;
+      const { note, buttons, control } = input;
+      const entering = cursor.index !== note.index || drag.auditioned == null;
+      // A confirmed Ctrl click can reach the numeric editor through
+      // successive focus and field dispatches. Don't reset on key hover.
+      if (control) {
+        if (cursor.index !== note.index)
+          sampleVelocity(cursor, changes, note, buttons, false);
+        if (!cursor.active)
+          sampleVelocity(cursor, changes, note, buttons, false);
+        input.reset = true;
+      }
+      const value = sampleVelocity(cursor, changes, note, buttons, control);
+      const current = value ?? changes.get(note.index) ?? note;
+      if (entering) {
+        select(note.index);
+        drag.auditioned = note.key;
+        audition?.(note.key, current.velocity);
+      }
+      if (entering || value) setHover(current);
+      drag.stamp = nextStamp(current);
+      if (value) {
+        drag.current = stroke(...changes.values());
+        setPreview(drag.current);
+      }
+    };
+    const tick = () => {
+      if (gesture.current !== drag || !drag.veloc) return;
+      sample();
+      drag.veloc.timer = window.setTimeout(
+        tick,
+        velocityInterval(scale, drag.veloc.buttons),
+      );
+    };
+    sample();
+    drag.veloc.timer = window.setTimeout(tick, delay);
+  }
+
   function start(e: PointerEvent<SVGSVGElement>) {
     if (gesture.current || pan.current || !e.isPrimary || ![0, 2].includes(e.button)) return;
     const { x, y } = pointer(e);
@@ -596,8 +669,9 @@ export function EventMatrix({
     const note = useGrab ? grab?.note : mark
       ? matrixSource(events, Number(mark.getAttribute("data-note")))
       : undefined;
-    let mode = e.button === 2 ? "draw" : tool;
-    if (mode === "select" && !note) {
+    const veloc = native && tool === "select" && velocity;
+    let mode = !veloc && e.button === 2 ? "draw" : tool;
+    if (mode === "select" && !note && !veloc) {
       if (e.detail < 2) return;
       mode = "draw";
     }
@@ -618,6 +692,10 @@ export function EventMatrix({
     };
     e.currentTarget.setPointerCapture(e.pointerId);
     gesture.current = drag;
+    if (veloc) {
+      holdVelocity(drag, e.buttons || (e.button === 2 ? 2 : 1), e.ctrlKey);
+      return;
+    }
     if (mode === "select" && note) {
       if (velocityDrag(velocity, e.altKey, native)) drag.axis = "velocity";
       else if (native ? grab?.handle === "length" : (e.target as Element).closest("[data-resize]"))
@@ -667,14 +745,28 @@ export function EventMatrix({
     const drag = gesture.current;
     const p = point(x, y, atari && e.pointerType === "mouse" && (!drag || drag.toggle));
     if (!drag) {
-      const handle = atari && e.pointerType === "mouse" && tool === "select" &&
+      const grab = atari && e.pointerType === "mouse" && tool === "select" &&
         x >= 0 && x < keys * 8 && y >= 0 && y < rows
-        ? matrixGrab(notes, p.key, top + Math.floor(y) * step, top, step)?.handle
+        ? matrixGrab(notes, p.key, top + Math.floor(y) * step, top, step)
         : undefined;
-      setHover(x < 0 ? undefined : { ...p, handle });
+      setHover(x < 0 ? undefined : {
+        ...(velocity && grab ? grab.note : p),
+        handle: grab?.handle,
+      });
       return;
     }
     if (e.pointerId !== drag.pointer || drag.revision !== revision) return;
+    if (drag.veloc) {
+      const inside = x >= 0 && x < keys * 8 && y >= 0 && y < rows;
+      drag.veloc.note = inside
+        ? matrixGrab(notes, p.key, top + Math.floor(y) * step, top, step)?.note
+        : undefined;
+      drag.veloc.buttons = e.buttons & 3;
+      drag.veloc.control = e.ctrlKey;
+      if (!e.ctrlKey) drag.veloc.reset = false;
+      setHover(inside ? p : undefined);
+      return;
+    }
     if (drag.hold) {
       const start = drag.hold.cursor.point;
       const inside = x >= 0 && x < keys * 8 && y >= 0 && y < rows;
@@ -811,7 +903,7 @@ export function EventMatrix({
         <button
           className={button}
           type="button"
-          title={atari ? "Drag vertically to change velocity." : "Drag vertically to change velocity. Or hold Alt in Select."}
+          title={atari ? "Hold left for louder, right for softer. Hold both for steps of ten." : "Drag vertically to change velocity. Or hold Alt in Select."}
           aria-pressed={velocity && tool === "select"}
           onClick={() => {
             setTool("select");
@@ -906,7 +998,9 @@ export function EventMatrix({
             : readout
               ? describe(readout)
               : null}
-          {last ? ` · v${last.velocity} · ${last.length ?? "?"} ticks` : ""}
+          {last
+            ? ` · v${last.velocity} · ${last.length ?? "?"} ticks`
+            : velocity && readout?.velocity != null && !preview ? ` · v${readout.velocity}` : ""}
           {preview && last && (preview.notes.length > 1 || preview.erase.length > 1)
             ? ` · +${preview.notes.length} −${preview.erase.length}`
             : null}
@@ -922,7 +1016,7 @@ export function EventMatrix({
           preserveAspectRatio="none"
           data-grab={hover?.handle}
           style={{ cursor: tool === "pan" ? "grab"
-            : hover?.handle ? velocity || hover.handle === "length" ? "ns-resize" : "grab"
+            : hover?.handle ? velocity ? "pointer" : hover.handle === "length" ? "ns-resize" : "grab"
             : undefined }}
           onContextMenu={(e) => e.preventDefault()}
           onPointerDown={start}
@@ -932,10 +1026,16 @@ export function EventMatrix({
           onPointerCancel={(e) => finish(e, false)}
           onLostPointerCapture={(e) => finish(e, false)}
           onKeyDown={(e) => {
+            if (e.key === "Control" && gesture.current?.veloc)
+              gesture.current.veloc.control = true;
             if (e.key !== "Escape" || !gesture.current) return;
             e.preventDefault();
             e.stopPropagation();
             cancel();
+          }}
+          onKeyUp={(e) => {
+            const held = gesture.current?.veloc;
+            if (e.key === "Control" && held) held.control = held.reset = false;
           }}
         >
           <MatrixGrid first={first} lines={lines} step={step} top={top} />
@@ -1003,11 +1103,15 @@ export function EventMatrix({
             : tool === "erase"
               ? "Drag over notes to erase. Undo restores the whole stroke."
               : velocity
-                ? "Drag up for louder, down for softer."
+                ? atari
+                  ? "Hold left for louder, right for softer. Hold both for steps of ten. Touch and pen drag vertically."
+                  : "Drag up for louder, down for softer."
                 : "Drag across for pitch, down for time, or pull the tip to change length."}
           {tool !== "pan" && (
             <span className="matrix-pointer-hint">
-              {atari
+              {atari && velocity
+                ? " Ctrl + click sets velocity to 1. Esc cancels."
+                : atari
                 ? " Hold right to lift or place. Ctrl + right acts twice. Hold both during a left drag to change pitch and time. Esc cancels."
                 : mouse === "repeat"
                 ? " Hold the right button still to place and lift. Release to keep the preview. Esc cancels."

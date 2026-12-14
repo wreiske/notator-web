@@ -6,6 +6,8 @@ const {
   act,
   h,
   $,
+  button,
+  click,
   setValue,
   press,
   mount,
@@ -489,4 +491,110 @@ test("Ctrl-click tests the original pointer row again even when snapping puts th
   );
   doc.applyEventEdit(1, 0, snapshot, { kind: "undo" });
   assert.equal(doc.eventSnapshot(1, 0).events.length, 6);
+});
+
+const {
+  velocityDelay,
+  velocityInterval,
+} = require("../lib/notator/matrix-velocity.ts");
+const leftKey = { clientX: 267, clientY: 10, button: 0, buttons: 1 };
+const rightKey = { ...leftKey, button: 2, buttons: 2 };
+
+test("VELOC selects, repeats in ones or tens across notes and saves one undoable edit", async (t) => {
+  const { pointer, toggle, edits, wait, sounds, doc, snapshot } = await matrix(
+    t,
+    false,
+    true,
+  );
+  await setValue(toggle, "atari");
+  await click(button("Velocity"));
+  const delay = velocityDelay(1, false, 1);
+  const repeat = velocityInterval(1, 1);
+  await pointer("pointerdown", undefined, leftKey);
+  await wait(delay - 1);
+  assert.deepEqual(sounds, [[65, 55]]);
+  await wait(1);
+  assert.match($(".matrix-readout").textContent, /v56/);
+  await pointer("pointermove", undefined, { ...leftKey, buttons: 3 });
+  await wait(repeat);
+  assert.match($(".matrix-readout").textContent, /v66/);
+  // Blank space makes no new note. Moving onto D changes the selection
+  // before changing velocity. Right and both then lower it by 11.
+  await pointer("pointermove", undefined, { ...rightKey, clientX: 288 });
+  await wait(repeat);
+  const d = { ...rightKey, clientX: 243, clientY: 52 };
+  await pointer("pointermove", undefined, d);
+  await wait(velocityInterval(1, 2));
+  assert.deepEqual(sounds, [
+    [65, 55],
+    [62, 60],
+  ]);
+  await wait(velocityInterval(1, 2));
+  await pointer("pointermove", undefined, { ...d, buttons: 3 });
+  await wait(velocityInterval(1, 2));
+  assert.equal(edits.length, 0);
+  await pointer("pointerup");
+  await wait(1000);
+  assert.equal(edits.length, 1);
+  assert.deepEqual(edits[0].erase, []);
+  assert.deepEqual(
+    edits[0].notes.map((n) => [n.key, n.velocity]),
+    [
+      [65, 66],
+      [62, 49],
+    ],
+  );
+  const next = doc.eventSnapshot(1, 0);
+  assert.equal(next.events.length, 6);
+  doc.applyEventEdit(1, 0, next, { kind: "undo" });
+  assert.deepEqual(doc.eventSnapshot(1, 0).events, snapshot.events);
+});
+
+test("VELOC never lifts on right click or changes a velocity on hover, blur, Esc, stale revision or a reversed stroke", async (t) => {
+  const { pointer, toggle, wait, edits, grid, change } = await matrix(t, true);
+  await setValue(toggle, "atari");
+  await click(button("Velocity"));
+  await pointer("pointermove", undefined, {
+    ...rightKey,
+    buttons: 0,
+    ctrlKey: true,
+  });
+  await press(grid, "Control", { ctrlKey: true });
+  await pointer("pointerdown", undefined, rightKey);
+  await pointer("pointerup");
+  await pointer("pointerdown", undefined, rightKey);
+  await pointer("pointermove", undefined, leftKey);
+  await wait(velocityDelay(2, true, 2));
+  await pointer("pointerup");
+  for (const stop of [
+    () => press(grid, "Escape"),
+    () => act(() => window.dispatchEvent(new window.Event("blur"))),
+    change,
+  ]) {
+    await pointer("pointerdown", undefined, rightKey);
+    assert.match($(".matrix-readout").textContent, /v54/);
+    await stop();
+    await wait(400);
+    await pointer("pointerup");
+  }
+  assert.deepEqual(edits, []);
+});
+
+test("VELOC only resets the clicked note, while pen and Direct keep the vertical drag", async (t) => {
+  const { pointer, toggle, edits } = await matrix(t);
+  await setValue(toggle, "atari");
+  await click(button("Velocity"));
+  await pointer("pointerdown", undefined, { ...rightKey, ctrlKey: true });
+  await pointer("pointerup");
+  for (const mode of ["atari", "direct"]) {
+    await setValue(toggle, mode);
+    const p = { ...leftKey, pointerType: mode === "atari" ? "pen" : "mouse" };
+    await pointer("pointerdown", $('[data-note="0"]'), p);
+    await pointer("pointermove", undefined, { ...p, clientY: 14 });
+    await pointer("pointerup");
+  }
+  assert.deepEqual(
+    edits.map((e) => e.notes.map((n) => [n.key, n.velocity])),
+    [[[65, 1]], [[65, 51]], [[65, 51]]],
+  );
 });

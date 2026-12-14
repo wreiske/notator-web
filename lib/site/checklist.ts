@@ -208,6 +208,11 @@ export const checklist: Area[] = [
         "matrix-drags-and-stamps",
       ),
       compared(
+        "Matrix velocity buttons",
+        "In Atari mouse mode, choose Velocity and hold left to raise or right to lower. All 248 saves matched when replaying the original pointer samples. Repeat speed depends on the browser.",
+        "matrix-velocity-buttons",
+      ),
+      compared(
         "Matrix modifier keys",
         "All combinations of Shift, Ctrl and Alt were compared at both resolutions. 155 of 160 matched on the first run. All 32 drags released farther from a repeat matched on the first run.",
         "matrix-mouse-and-keyboard",
