@@ -447,7 +447,7 @@ export const checklist: Area[] = [
       ),
       partial(
         "Very narrow page layouts",
-        "The original repeated notes on two narrow layouts. The browser advances through the music once. One short slur continuation also stays inside the phrase.",
+        "The original repeated notes on two narrow layouts. One short slur differs. With three bars squeezed into two display steps, parts of a bracket even changed between Atari prints.",
         report + "#score",
       ),
       compared(
@@ -455,10 +455,10 @@ export const checklist: Area[] = [
         "On 72 pages the Atari printed an extra 3 below the staff. IMG can reproduce it on a fixed one-bar part with a straight 1/64 display. The option starts off.",
         "rests-compound-pulses-and-ties",
       ),
-      partial(
-        "Other end brackets and spacing",
-        "Longer parts and other display grids can change both column spacing and the extra mark. The opening single-bar comparison does not cover those cases.",
-        "rests-compound-pulses-and-ties",
+      compared(
+        "Triplet meters, spacing and end ties",
+        "Across five previously different prints and 137 more pages, all ink fell within four dots of the other print. The checks include one to three bars and eight display choices.",
+        "triplet-meters-and-end-marks",
       ),
       partial(
         "GDOS fonts and printed size",

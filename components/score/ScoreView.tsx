@@ -27,6 +27,7 @@ import {
   engraveTrack,
   drumKeyAt,
   scoreXToTick,
+  firstColumnTick,
   staffPosToMidiPitch,
   tickToScoreX,
   tickInMeasureToX,
@@ -1064,9 +1065,12 @@ export function ScoreView({
                           })}
 
                           {/* Bracketed N-Tuplets (unbeamed or mixed-duration tuplets 2..15) */}
-                          {system?.legacyEndBracket && imagePage?.legacyEndBracket && (
-                            <TupletBracket {...system.legacyEndBracket} items={[]} beams={[]}
-                              count={3} dir={-1} top={sTopY} step={printStep}
+                          {system?.legacyEndBracket && imagePage?.legacyEndBracket && !mIdx && (
+                            <TupletBracket {...system.legacyEndBracket}
+                              items={system.bracketItems ?? []}
+                              beams={[]} count={3}
+                              dir={system.legacyOverflow != null && staffData.items[0]?.kind === "chord" ?
+                                staffData.items[0].stemDir : -1} top={sTopY} step={printStep}
                               lowResolution={dpi===72} color={pal.ink}/>
                           )}
                           {(staffData.tuplets ?? []).map((tup, ti) => {
@@ -1165,11 +1169,14 @@ export function ScoreView({
                             // A tie can continue through a rule to the next
                             // measure. Follow just this voice across the bar.
                             const bar = score.measures[mIdx+1];
+                            // A rule may cut through a display column. Its
+                            // continuation starts on the following grid point.
+                            const firstColumn = bar ? firstColumnTick(bar) : 0;
                             const next = staffData.items[itemIdx+1];
                             const within = next?.kind==="chord" && next.voiceIndex===chord.voiceIndex ? next : undefined;
                             const across = !within && chord.notes.some(h=>h.tiedToNext)
                               ? bar?.staves[staffId]?.items.find((it):it is EngravedChord=>
-                                it.kind==="chord" && it.tickInMeasure===0 && it.voiceIndex===chord.voiceIndex && it.notes.some(h=>h.tiedFromPrev))
+                                it.kind==="chord" && it.tickInMeasure===firstColumn && it.voiceIndex===chord.voiceIndex && it.notes.some(h=>h.tiedFromPrev))
                               : undefined;
                             const target = within ?? across;
                             const dotColumn = cx + (chord.hasSeconds ? 2*stemOffset : 0);
@@ -1360,10 +1367,12 @@ export function ScoreView({
                                       }}
                                     >
                                       {shape}
-                                      {head.tiedFromPrev && chord.tickInMeasure === 0 && !mIdx &&
+                                      {head.tiedFromPrev && !mIdx && chord.tickInMeasure === firstColumnTick(measure) &&
                                         <NoteTie x1={incomingX} x2={cx-stemOffset} y={hy}
                                           side={side} color={pal.ink} step={printStep} lowResolution={dpi===72}/>}
-                                      {head.tiedToNext &&
+                                      {(head.tiedToNext ||
+                                        (imagePage?.legacyEndBracket && system?.legacyEndTie &&
+                                         isSystemEnd && itemIdx === staffData.items.length - 1)) &&
                                         <NoteTie x1={startTie} x2={endTie} y={hy}
                                           side={side} color={pal.ink} step={printStep} lowResolution={dpi===72}/>}
                                     </g>
@@ -1603,6 +1612,8 @@ export function ScoreView({
           return (
             <svg key={index} data-score-page={index+1}
               data-legacy-end-bracket={page.systems[0]?.legacyEndBracket ? "available" : undefined}
+              data-legacy-end-tie={page.systems[0]?.legacyEndTie ? "available" : undefined}
+              data-legacy-overflow={page.systems[0]?.legacyOverflow}
               xmlns="http://www.w3.org/2000/svg" viewBox={`0 0 ${page.width} ${page.height}`}
               width={page.width} height={page.height} aria-label={`Score page ${page.number}`}
               ref={index===0 ? svgRef:undefined}

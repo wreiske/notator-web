@@ -193,10 +193,14 @@ function tupletSpans(notes: RawScoreNote[], grids: number[]): TupletSpan[] {
 
 // F:10510 builds a table of divisors against the 768-tick whole note.
 // The alignment of an off-beat start decides the shorter candidate.
-function pulseAt(tick: number, grid: number) {
+function alignmentAt(tick: number) {
   let a = 768,
     b = Math.abs(Math.floor(tick)) % 768;
   while (b) [a, b] = [b, a % b];
+  return a;
+}
+function pulseAt(tick: number, grid: number) {
+  const a = alignmentAt(tick);
   return a % 3 ? grid : a;
 }
 
@@ -233,7 +237,17 @@ export function notateRhythm(
   }
   const result: WrittenNote[] = [];
   for (const list of voices.values()) {
-    const spans = tupletSpans(list, grids);
+    // Implicit triplets are beat-local. Consecutive 1/6 downbeats,
+    // for example, are not three subdivisions of a single half note.
+    let meter = 0;
+    const spans = tupletSpans(list, grids).filter(g => {
+      if (g.explicit) return true;
+      while (meter + 1 < signatures.length && signatures[meter + 1].tick <= g.start) meter++;
+      const sig = signatures[meter];
+      if (!sig || ![6, 12, 24, 48].includes(sig.denominator) || !(sig.barTicks > 0)) return true;
+      const start = sig.tick + Math.floor((g.start - sig.tick) / sig.barTicks) * sig.barTicks;
+      return g.end <= start + sig.barTicks;
+    });
     const written = list
       .map((n): WrittenNote => {
         const independent = n.attrs?.independentNote;
@@ -365,6 +379,7 @@ export function rhythmAtoms(
     originTick?: number;
     numerator: number;
     denominator: number;
+    columnStep?: number;
   },
   previousColumn = 0,
   manualRest = false,
@@ -454,11 +469,25 @@ export function rhythmAtoms(
     } else if (bar && offset) {
       limit = Math.min(limit, 192, beat - offset);
     }
-    const exponent = Math.min(
+    let exponent = Math.min(
       6,
       Math.max(0, Math.ceil(Math.log2(768 / limit))),
     );
-    const ticks = Math.min(768 >> exponent, limit);
+    let ticks = Math.min(768 >> exponent, limit);
+    // F:20e06..20f18. On a rule that cuts through a display
+    // subdivision, finish the whole cell. The next column starts at
+    // that position, even on the other side of the rule. A divisor
+    // outside the binary pulse table advances by one grid step.
+    const step = bar?.columnStep;
+    if (step && !g && !manualRest) {
+      const alignment = alignmentAt(elapsed);
+      ticks = alignment % 3 ? step : rest || !offset ? alignment : beat;
+      const available = offset && !rest ? Math.min(left, beat - offset) : left;
+      while (ticks > available && ticks > 3 * step) ticks /= 2;
+      if (ticks > available) ticks = step;
+      const value = Math.min(ticks, 768 * bar.numerator / bar.denominator);
+      exponent = Math.min(NAMES.length - 1, Math.max(0, Math.floor(Math.log2(768 / value))));
+    }
     // F:209DE..20A78. At a pulse the previous value must span at
     // least one pulse. Keep the midpoint of a bar clear of short dots.
     const length = bar ? (768 * bar.numerator) / bar.denominator : 0;
@@ -466,6 +495,7 @@ export function rhythmAtoms(
     if (
       last &&
       !rest &&
+      (!step || ticks % 3 === 0) &&
       ticks * 2 === previous &&
       (!bar ||
         ((offset || previous >= beat) &&
@@ -480,7 +510,7 @@ export function rhythmAtoms(
         type: NAMES[exponent],
         dotted: false,
         dots: 0,
-        triplet: false,
+        triplet: !!step && ticks % 3 !== 0,
       });
     }
     previous = ticks;

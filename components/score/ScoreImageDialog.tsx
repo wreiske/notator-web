@@ -150,6 +150,10 @@ export function ScoreImageDialog({ score, name, close }: Props) {
     }
   }
 
+  const sheet = job?.sheets[0];
+  const overflow = sheet?.getAttribute("data-legacy-overflow");
+  const hasTie = sheet?.hasAttribute("data-legacy-end-tie");
+  const mark = overflow != null ? "print grid" : hasTie ? "end tie" : "end bracket";
   return (
     <NativeDialog
       id="score-image"
@@ -238,7 +242,7 @@ export function ScoreImageDialog({ score, name, close }: Props) {
             </select>
           </label>
         )}
-        {job?.sheets[0]?.hasAttribute("data-legacy-end-bracket") && (
+        {(sheet?.hasAttribute("data-legacy-end-bracket") || hasTie || overflow != null) && (
           <label className="flex w-full items-start gap-2 text-sm">
             <input
               type="checkbox"
@@ -250,10 +254,16 @@ export function ScoreImageDialog({ score, name, close }: Props) {
               }}
             />
             <span>
-              Match the 3.21 end bracket
+              Match the 3.21 {mark}
               <span className="block text-xs text-notator-text-muted">
-                The Atari printed an extra 3 below this part. This mark only
-                affects the image.
+                {overflow === "1"
+                  ? "The Atari placed the last bar off the page. Leave this off to include all three bars."
+                  : overflow === "0"
+                  ? "The original display step is longer than a bar. This adds its bracket and spacing."
+                  : hasTie
+                  ? "The Atari extended the last tie past the page edge."
+                  : "The Atari printed an extra 3 below this part."}{" "}
+                This mark only affects the image.
               </span>
             </span>
           </label>

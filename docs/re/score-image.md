@@ -81,7 +81,7 @@ F:24FF8–25158 uses the tie side, the two stem columns and the printer resoluti
 
 ### The extra 3 at the end of a part
 
-Select the part. If the single bar comes from the stored print range, switch **Pages and print range** to **Saved ticks** first (under **More** on a phone). Use **IMG** with a 3.21 printer or a song printer. For an eligible image, **Match the 3.21 end bracket** adds the stray bracket and number seen on some original printouts. Leave it off to read the musical groups alone. The setting belongs to this export and resets when the printer changes. It never writes notes or display events.
+Select the part. If the bars come from the stored print range, switch **Pages and print range** to **Saved ticks** first (under **More** on a phone). Use **IMG** with a 3.21 printer or a song printer. For an eligible image, **Match the 3.21 end bracket** adds the stray bracket and number seen on some original printouts. Leave it off to read the musical groups alone. The setting belongs to this export and resets when the printer changes. It never writes notes or display events.
 
 **Fit page** counts the black printer dots in each screen pixel and boosts the contrast of thin strokes. **Actual pixels** shows each dot at one CSS pixel and lets you scroll to the mark. Both views use the same packed bitmap for the one-bit GEM download.
 
@@ -91,7 +91,13 @@ The [printed rest comparisons](../../tools/oracle/321.md#rests-compound-pulses-a
 - At a 12-tick display step the first aligned whole-bar silence after the music starts three bars in. The editor walks intervening columns and subsequent blank bars across its 576-pixel pane. The last aligned silence leaves a screen position behind. A long bar can leave zero here.
 - The extra column in the preview and then the printer has a whole-bar duration but starts past the rule. In 1/6 it starts at 132. At `F:26232–26384` the left edge is still 566 from the screen. On a 1,144-dot sheet at 180 dpi the right edge is 1,183. Centering the 3 before clipping puts it at 874.
 
-The reconstruction is scoped to the opening part and display step above. Other grids, longer scores and a different history of screen redraws can change the mark. The comparison found additional spacing differences on multi-bar and mixed-grid examples.
+The [additional part prints](../../tools/oracle/321.md#triplet-meters-and-end-marks) include fixed opening lines up to three bars long and straight, triplet and inherited grids. A second partial bar can leave the mark. A third 1/6 bar brings the grid back into alignment.
+
+- At `F:20e06–20f18` the rhythm writer finishes the display cell that crosses a rule. At a 12-tick step the second and third 1/6 bars start at ticks 128 and 256. Their first columns land at 132 and 264. There is no extra four- or eight-tick rest. A written head can start before the attack while the performed interval stays attached to its source.
+- At `F:22efc–22f44` a held note can have its written release rounded against the new bar. If an extra tie goes past the page edge, **Match the 3.21 end tie** can add that stroke to the IMG.
+- At `F:27390–27430` the spacing threshold advances from the column that reached it. The barline and the extra clearance can fall at different positions.
+
+For a display step one and a half bars long, the editor keeps one downbeat per bar. On eligible two- or three-bar parts **Match the 3.21 print grid** can reproduce the older spacing. **It can leave the third bar off the page.** Check the preview first. Some original prints change the side of the bracket partway across the sheet, even on a repeat print. The browser keeps it continuous.
 
 ### Tuplets
 

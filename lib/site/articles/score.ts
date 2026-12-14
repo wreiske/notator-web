@@ -160,9 +160,9 @@ export const scoreGuides: Guide[] = [
         ],
       },
       {
-        title: "Match an old print with an extra 3",
-        body: "On some one-bar parts the Atari printed an extra triplet bracket below the music. Select the part. If the song has a saved one-bar print range, choose **Saved ticks** under **Pages and print range**. On a phone, open **More** first.",
-        note: "Open **IMG** and choose a Notator 3.21 or song printer. **Match the 3.21 end bracket** appears on eligible parts with one bar per line and a straight 1/64 display. Choose **Actual pixels** to inspect the mark, then **Fit page** to see the whole sheet. The switch affects only this image.",
+        title: "Match the end of an old printout",
+        body: "Some Atari prints have an extra 3 below the music or a tie running off the page. Select the part. To use the original range, choose **Saved ticks** under **Pages and print range**. On a phone, open **More** first. Open **IMG** and choose a Notator 3.21 or song printer.",
+        note: "On eligible parts, choose **Match the 3.21 end bracket** or **Match the 3.21 end tie**. If a display step is longer than a bar, **Match the 3.21 print grid** can leave the last bar off the page. Check **Fit page** before downloading. Leave the switch off to keep all the music visible. These settings affect only this image.",
       },
       {
         title: "Check the physical size",

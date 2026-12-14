@@ -15,7 +15,7 @@ export type PrintSurface = {
   width: number;
   height: number;
   dpi?: ImgPrinter["dpi"];
-  /** Reproduce 3.21's stray end bracket on eligible IMG pages only. */
+  /** Reproduce 3.21's stray end bracket or tie on eligible IMG pages only. */
   legacyEndBracket?: boolean;
 };
 
@@ -199,7 +199,13 @@ export function printBar(
     }
     return c;
   };
-  column(0);
+  const bar = scores[0].measures[index];
+  const step = scores.length === 1 ? bar.columnStep : undefined;
+  const carry = step && bar.startTick % step;
+  // F:27390..273cc resets the spacing threshold from the column
+  // that reached it, rather than from the nominal barline.
+  const stride = step && Math.ceil(length / step) * step;
+  if (!carry) column(0);
   let tail = 0;
   let lead = unit;
   for (const [i, score] of scores.entries()) {
@@ -288,6 +294,7 @@ export function printBar(
       }
     }
   }
+  if (!columns.size) column(0);
   const ticks = [...columns.keys()].sort((a, b) => a - b);
   const anchors: TickAnchor[] = [];
   let x = lead;
@@ -299,7 +306,14 @@ export function printBar(
     anchors.push({ tick, x: x + unit / 2 });
     const interval = (ticks[i + 1] ?? writtenEnd) - tick;
     const minimum = minimumDistance(interval, distance, unit);
-    if (scores[0].measures[index].clippedEnd && i === ticks.length - 1) {
+    const end = bar.startTick + length;
+    if (step && stride && end % step && i === ticks.length - 1 &&
+        scores[0].measures[index + 1]?.columnStep === step) {
+      // F:273d2..27430. An intervening rule has no leading silence
+      // column when the display grid continues across it.
+      const next = Math.ceil(end / step) * step;
+      x += advance + (next % stride === 0 ? minimumDistance(step, distance, unit) : 0);
+    } else if (scores[0].measures[index].clippedEnd && i === ticks.length - 1) {
       // An explicit cut inside a measure has no following bar column.
       // Leave at least a head and a flag for a visible last attack.
       const tie = c.openTie ? Math.ceil(unit / 2) : 0;
@@ -314,6 +328,8 @@ export function printBar(
       // The dot has half a head on the left and no right bearing,
       // unless another part attacks in the same column.
       const after = Math.max(c.extension && !c.attack ? 0 : advance, c.right);
+      if (stride && stride !== length && ticks[i + 1] != null &&
+          (bar.startTick + ticks[i + 1]) % stride === 0) x += minimum;
       x +=
         // Minimum spacing follows the largest staff, but the advance
         // uses the last staff size even if its note is held or absent.

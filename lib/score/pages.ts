@@ -2,6 +2,7 @@ import type { PrintPageLayout, ScoreRepeatScope } from "@/lib/son-parser/types";
 import {
   tickInMeasureToX,
   type TickAnchor,
+  type EngravedItem,
   type EngravedMeasure,
   type EngravedTrackScore,
 } from "./engraver";
@@ -40,6 +41,12 @@ export interface ScoreSystem {
   final: boolean;
   /** Optional non-musical print mark, relative to the system in SVG units. */
   legacyEndBracket?: { left: number; right: number };
+  /** Last tie runs into the extra column outside the saved print range. */
+  legacyEndTie?: boolean;
+  /** Number of bars past the edge on a coarser-than-bar print grid. */
+  legacyOverflow?: number;
+  /** A head past the right edge can still raise the bracket. */
+  bracketItems?: EngravedItem[];
 }
 
 export interface ScorePage {
@@ -258,8 +265,8 @@ function barPrefix(
 
 /** F:2607e–26384. On a fresh part print, an off-grid whole rest just beyond
  * the last fixed bar advances the implicit triplet twice (preview, print).
- * Its start is still in screen pixels. Model only the opening single-staff
- * layout we can reconstruct, without adding a tuplet to the music. */
+ * Its start is still in screen pixels. Reconstruct an opening line
+ * without adding a tuplet to the music. */
 function legacyEndBracket(
   scores: EngravedTrackScore[],
   distance: number,
@@ -268,16 +275,20 @@ function legacyEndBracket(
   const [part] = scores;
   const [bar] = part.measures;
   const ticks = bar.lengthTicks;
-  const grid = 12; // Straight 1/64 display at 192 ticks per quarter.
+  const grid = bar.columnStep;
+  const bars = part.measures.length;
   if (
     scores.length !== 1 || part.staffIds.length !== 1 ||
-    part.measures.length !== 1 || bar.startTick !== 0 || bar.clippedEnd ||
-    !ticks || ticks % 3 === 0 || (3 * ticks) % grid !== 0 ||
-    part.displayGrids.length !== 1 || part.displayGrids[0] !== grid ||
+    bars > 2 || bar.startTick !== 0 || !grid || grid % 3 !== 0 ||
+    ticks < grid || ticks % 3 === 0 || (3 * ticks) % grid !== 0 ||
     ((part.staffStyle?.raw25 ?? 0) & 3) || part.singleLine
   ) return;
-  const items = bar.staves[part.staffIds[0]].items;
-  if (!items.length || items.some((i) => i.group || (i.kind === "rest" && i.wholeBar))) return;
+  for (const m of part.measures) {
+    const items = m.staves[part.staffIds[0]].items;
+    if (m.columnStep !== grid || m.lengthTicks !== ticks || m.clippedEnd ||
+      !items.length || items.some((i) => i.group || (i.kind === "rest" && i.wholeBar))) return;
+  }
+  const items = part.measures[bars - 1].staves[part.staffIds[0]].items;
 
   // The editor starts 64 pixels into the 640-pixel screen. Its first
   // fully aligned blank bar starts at 3 * ticks. Until then, silence is
@@ -285,15 +296,19 @@ function legacyEndBracket(
   const screen = PRINT_METRICS[72];
   const u = screen.unit;
   const prefix = barPrefix(scores, bar, true, "score", screen).prefix;
-  const first = printBar(scores, 0, distance, screen);
+  const width = part.measures.reduce(
+    (sum, _, i) => sum + printBar(scores, i, distance, screen).width, 0,
+  );
   const gap = minimumDistance(grid, distance, u);
   const cells = (3 * ticks) / grid;
-  const remaining = cells - Math.ceil(ticks / grid);
-  const secondRule = Math.ceil((2 * ticks) / grid) + 1 < cells ? gap : 0;
-  const x = prefix + first.width + (items.at(-1)?.dots ? u : gap) +
+  const remaining = cells - Math.ceil((bars * ticks) / grid);
+  const secondRule = bars < 2 && Math.ceil((2 * ticks) / grid) + 1 < cells ? gap : 0;
+  const x = prefix + width + (items.at(-1)?.dots ? u : remaining <= 1 ? 0 : gap) +
     remaining * Math.max(2 * u, u + gap) + secondRule;
   const blank = Math.max(3 * u, 2 * u + minimumDistance(ticks, distance, u));
-  const last = Math.floor((640 - 64 - 1 - x) / blank);
+  // F:27494 checks the right bearing against 559 on the 640-wide
+  // editor. The following whole silence can lie past the visible area.
+  const last = x >= 640 - 64 ? -1 : Math.max(0, Math.ceil((559 - 2 * u - x) / blank));
   const left = last < 0 ? 0 : x + last * blank + Math.floor((blank + u) / 2);
 
   // The other endpoint uses the actual printer's pitch. Center the
@@ -301,6 +316,55 @@ function legacyEndBracket(
   const { unit, scale } = metrics;
   const rest = Math.floor((unit + minimumDistance(ticks, distance, unit)) / 2);
   return { left: left / scale, right: part.totalWidth + (rest + unit) / scale };
+}
+
+/** In the final print column 3.21 can still connect the last head to
+ * the off-paper sentinel. Keep the extra stroke out of musical ties. */
+function legacyEndTie(scores: EngravedTrackScore[]) {
+  const [part] = scores;
+  const last = part.measures.at(-1)!;
+  const step = last.columnStep;
+  if (scores.length !== 1 || part.staffIds.length !== 1 || !step ||
+      step > last.lengthTicks || last.clippedEnd || part.singleLine) return false;
+  const items = last.staves[part.staffIds[0]].items;
+  const it = items.at(-1);
+  if (it?.kind !== "chord" || it.notes.length !== 1 || it.group ||
+      it.tickInMeasure + it.durationTicks !== last.lengthTicks) return false;
+  const [head] = it.notes;
+  if (head.tiedToNext || head.isLoopRepeat) return false;
+  const before = items.at(-2);
+  if (it.triplet) {
+    return head.tiedFromPrev && before?.kind === "chord" && !before.triplet;
+  }
+  // F:22efc calculates an end relative to the new bar at the original
+  // gate length. It can fall outside the part even when the release
+  // was stored at exactly the final rule.
+  const end = last.startTick + last.lengthTicks;
+  if (head.playEndTick !== end || last.startTick % step === 0) return false;
+  const start = Math.round(head.sourceTick / step) * step;
+  const gate = head.playEndTick - head.sourceTick;
+  return Math.round((start + gate - last.startTick) / step) * step > last.lengthTicks;
+}
+
+// When a straight display step is longer than a triplet-denominator
+// bar, the ST can advance into the next bar once per column. Model the
+// two-column group ending in the print sentinel only for a simple part.
+// Normal output always prints every bar.
+function coarsePart(scores: EngravedTrackScore[], fixed: number) {
+  const [part] = scores;
+  const { measures, staffIds } = part;
+  const ticks = measures[0].lengthTicks;
+  if (scores.length !== 1 || staffIds.length !== 1 || part.singleLine ||
+      measures[0].startTick !== 0 || fixed !== measures.length || fixed < 2 || fixed > 3 ||
+      Math.max(...part.displayGrids) * 2 !== ticks * 3) return;
+  for (const m of measures) {
+    const items = m.staves[staffIds[0]].items;
+    if (m.columnStep !== ticks || m.lengthTicks !== ticks || m.clippedEnd ||
+        m.symbols.length || items.length !== 1 || items[0].kind !== "chord" ||
+        items[0].notes.length !== 1 || items[0].notes[0].sourceTick !== m.startTick ||
+        items[0].notes[0].playEndTick !== m.startTick + ticks) return;
+  }
+  return fixed - 2;
 }
 
 function placeBar(
@@ -368,7 +432,7 @@ export function paginateScore(
   layout?: PrintPageLayout | null,
   minDistance = 50,
 ): ScorePage[] {
-  const ms = scores[0]?.measures;
+  let ms = scores[0]?.measures;
   if (!ms?.length) return [];
   const page: PrintSurface = typeof paper === "string" ? PAPER[paper] : paper;
   const dpi = page.dpi;
@@ -409,9 +473,31 @@ export function paginateScore(
     : Math.min(0.8, (bottom - topEdge - heading - 2) / height);
   const endPad = dpi ? 0 : 6;
   const target = (available / nominal - labels - endPad) * metrics.scale;
+  const overflow = dpi ? coarsePart(scores, scores[0].lineLengths?.get(0) ?? perLine) : undefined;
+  const coarse = overflow != null && page.legacyEndBracket;
+  if (coarse) ms = ms.slice(0, ms.length - overflow);
   const bars = ms.map((_, i) =>
     printBar(scores, i, minDistance, metrics, dpi ? staffs.parts : undefined, dpi),
   );
+  if (coarse) {
+    const bar = bars[0];
+    bar.width = bar.anchors[0].x + metrics.unit / 2 +
+      minimumDistance(ms[0].lengthTicks, minDistance, metrics.unit);
+    bar.anchors[bar.anchors.length - 1].x = bar.width;
+    // A second sounding at the last visible column reserves a head
+    // even when the next pass places it outside the print range.
+    if (overflow) {
+      const [score] = scores;
+      const positions = score.measures.slice(-2).map((m) => {
+        const it = m.staves[score.staffIds[0]].items[0];
+        return it.kind === "chord" ? it.notes[0].staffPos : NaN;
+      });
+      if (Math.abs(positions[0] - positions[1]) === 1) {
+        bars[1].width += metrics.unit;
+        bars[1].anchors[bars[1].anchors.length - 1].x = bars[1].width;
+      }
+    }
+  }
   const pages: ScorePage[] = [];
   let top = 0,
     line = 0,
@@ -553,9 +639,18 @@ export function paginateScore(
       endTick: last.startTick + last.lengthTicks,
       labels,
       leadingDots: row.leadingDots,
-      legacyEndBracket: dpi && !line && final && fixed === 1
-        ? legacyEndBracket(printed, minDistance, metrics)
+      legacyOverflow: overflow,
+      bracketItems: coarse
+        ? scores[0].measures.flatMap(m => m.staves[scores[0].staffIds[0]].items)
         : undefined,
+      legacyEndBracket: coarse ? {
+        left: printed[0].measures[0].contentStartX - metrics.unit / (2 * metrics.scale),
+        right: printed[0].totalWidth + (metrics.unit + (overflow ? metrics.unit :
+          Math.floor((metrics.unit + minimumDistance(ms[0].lengthTicks, minDistance, metrics.unit)) / 2))) / metrics.scale,
+      } : dpi && !line && final && fixed === printed[0].measures.length
+          ? legacyEndBracket(printed, minDistance, metrics) : undefined,
+      legacyEndTie: !!dpi && !line && final && fixed === printed[0].measures.length &&
+        legacyEndTie(printed),
       scale,
       x: left,
       y: top,

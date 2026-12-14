@@ -178,17 +178,17 @@ async function main() {
       const step = { 72: 6, 180: 12, 300: 20 }[size.dpi];
       const n = (size.width / 8) * (Math.floor(p.gaps[0] * step / 6) + 5 * step);
       assert.deepEqual(b.subarray(0, n), legacy.subarray(0, n), key);
-      if (other) assert.deepEqual(b, legacy, key);
-      else {
-        assert.equal(normal.drawn[9], 0, key);
-        assert.equal(normal.wanted[9] > 0, p.fixed === 1 && p.ticks % 3 !== 0, key);
-      }
+      const marked = other ? ["q16", "qdef", "m2"].includes(key)
+        : p.fixed === 1 && p.ticks % 3 !== 0;
+      assert.equal(normal.drawn[9], 0, key);
+      assert.equal(normal.wanted[9] > 0, marked, key);
+      if (!marked) assert.deepEqual(b, legacy, key);
     } else result = await compare(path, p);
     if (!groups.has(category)) groups.set(category, []);
     groups.get(category).push(result);
     const stats = summarize([result]);
     if (process.env.SON_PRINT_DETAILS) console.log(key, stats);
-    if (!other) assert.equal(stats.distance5, 0, key);
+    assert.equal(stats.distance5, 0, key);
   }
   for (const [category, pages] of groups)
     console.log(category, summarize(pages));
@@ -196,4 +196,4 @@ async function main() {
     console.log("Triplet denominators without the extra mark", summarize(clean));
 }
 if (require.main === module) void main();
-module.exports = { entries };
+module.exports = { entries, endMarks };

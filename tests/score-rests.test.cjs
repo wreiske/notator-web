@@ -1,7 +1,8 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { song, surface } = require("../tools/oracle/staff321.cjs");
-const { entries } = require("../tools/oracle/rests321.cjs");
+const { entries, endMarks } = require("../tools/oracle/rests321.cjs");
+const { suites } = require("../tools/oracle/off-grid321.cjs");
 const { sheets } = require("../tools/oracle/format321.cjs");
 const { tieSide, tieStrokes } = require("../lib/score/spans.ts");
 const { scorePulse, rhythmAtoms } = require("../lib/score/rhythm.ts");
@@ -158,12 +159,58 @@ test("a 3.21 end bracket is an optional printer mark, never a musical triplet", 
     entries.restM3d6, entries.restM1d4, { ...p, fixed: 0 },
     { ...p, staff: { ...p.staff, displayQuantize: 12 } },
     { ...p, flags: [1] }, { ...p, ticks: 120 },
-    { ...p, bars: 2, fixed: 2, ticks: 256 },
   ]) {
     const { markup, bracket } = await render(other, true);
     assert.equal(bracket, undefined);
     assert.doesNotMatch(markup, /data-legacy-end-bracket/);
   }
+});
+test("the display column continues across 1/6 bars while sounding times stay on the source", async () => {
+  const { m2, m3, q16, qdef } = endMarks();
+  for (const [p, ties] of [[m2, 7], [m3, 11]]) {
+    const { markup, measures } = await render(p);
+    assert.equal(markup.match(/data-tie=/g)?.length, ties);
+    assert.deepEqual(measures.map(m => m.staves.treble.items[0].tickInMeasure),
+      p.bars === 2 ? [0, 4] : [0, 4, 8]);
+    const heads = measures.flatMap(m => m.staves.treble.items.flatMap(i => i.notes ?? []));
+    for (const [tick, end] of [[0, 24], [128, 224], ...(p.bars === 3 ? [[256, 320]] : [])]) {
+      const slices = heads.filter(h => h.sourceTick === tick);
+      let cursor = tick;
+      for (const h of slices) {
+        assert.equal(h.playStartTick, cursor);
+        assert.ok(h.playEndTick >= cursor);
+        cursor = h.playEndTick;
+      }
+      assert.equal(cursor, end);
+    }
+  }
+  const q = (await render(q16)).measures[0].staves.treble.items;
+  assert.deepEqual(q.map(i => i.durationTicks), [96, 24, 24]);
+  assert.equal(q.at(-1).kind, "rest");
+  const [dotted] = (await render(qdef)).measures[0].staves.treble.items;
+  assert.equal(dotted.durationTicks, 144);
+  assert.equal(dotted.notes[0].playEndTick, 128);
+  for (const p of [qdef, q16, m2, suites.attacks.silence6]) {
+    const { markup } = await render(p, true);
+    assert.equal(markup.match(/data-tuplet="3"/g)?.length, 1);
+  }
+});
+test("an off-page tie or downbeat requires explicit archival output", async () => {
+  const p = suites.grid.q9_1d6;
+  const normal = await render(p);
+  const matched = await render(p, true);
+  assert.match(normal.markup, /data-legacy-end-tie="available"/);
+  assert.equal(normal.markup.match(/data-tie=/g)?.length, 1);
+  assert.equal(matched.markup.match(/data-tie=/g)?.length, 2);
+  assert.deepEqual(matched.measures, normal.measures);
+  const wide = suites.coarse.coarse24_3_180;
+  const all = await render(wide);
+  const clipped = await render(wide, true);
+  assert.match(all.markup, /data-legacy-overflow="1"/);
+  assert.equal(all.markup.match(/data-head=/g)?.length, 3);
+  assert.equal(clipped.markup.match(/data-head=/g)?.length, 2);
+  assert.equal(clipped.markup.match(/data-tuplet="3"/g)?.length, 1);
+  assert.deepEqual(clipped.measures, all.measures);
 });
 test("the end bracket retains the screen start but centers across the entire printer span", async () => {
   for (const [p, left, right] of [

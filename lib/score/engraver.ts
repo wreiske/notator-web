@@ -230,6 +230,8 @@ export interface EngravedMeasure {
   keyFifths: number;
   /** Last position on the sheet falls inside a source measure. */
   clippedEnd?: boolean;
+  /** A complete display column can straddle a triplet-denominator rule. */
+  columnStep?: number;
   /** Automatic page wrapping continued this measure from the preceding system. */
   continued?: boolean;
   /** A following system contains the rest of this measure and its closing barline. */
@@ -596,10 +598,16 @@ interface MeasureSpan {
   barNumber: number;
   startTick: number;
   originTick: number;
+  columnStep?: number;
   lengthTicks: number;
   numerator: number;
   denominator: number;
   showTimeSig: boolean;
+}
+
+/** Offset of the first column after a rule that fell between display cells. */
+export function firstColumnTick({ startTick, columnStep }: Pick<MeasureSpan, "startTick" | "columnStep">) {
+  return columnStep ? Math.ceil(startTick / columnStep) * columnStep - startTick : 0;
 }
 
 function buildMeasureSpans(
@@ -707,7 +715,13 @@ export function engraveTrack(
     ? options.displayQuantize
     : options.displayQuantize > 0 ? [options.displayQuantize]
       : meta?.displayGrids?.length ? meta.displayGrids : [48, 32];
-  const quantized = notateRhythm(rawNotes, displayGrids, staffStyle, signatures);
+  // A coarser display than the entire bar can merge consecutive
+  // downbeats. Retain at least one column per bar in the editor.
+  const only = signatures?.length === 1 ? signatures[0] : undefined;
+  const ordinary = Math.max(...displayGrids);
+  const grids = only && [6, 12, 24, 48].includes(only.denominator) &&
+    only.barTicks > 0 && only.barTicks < ordinary ? [only.barTicks] : displayGrids;
+  const quantized = notateRhythm(rawNotes, grids, staffStyle, signatures);
 
   const lastNoteEnd = quantized.reduce((m, n) => Math.max(m, n.end), 0);
   const effectiveTotalTicks = Math.max(totalTicks, lastNoteEnd);
@@ -807,7 +821,26 @@ export function engraveTrack(
   }
 
   const slicesByMeasure: MeasureNoteSlice[][] = spans.map(() => []);
-  const displayStep = Math.min(...displayGrids);
+  const displayStep = Math.min(...grids);
+  // On mixed grids the ordinary notes use the straight step. An actual
+  // tuplet or independent note supplies its own written positions.
+  const straight = Math.max(...grids);
+  if (straight >= 8 && straight <= 192 && 768 % straight === 0 &&
+      spans.some(sp => [6, 12, 24, 48].includes(sp.denominator))) {
+    // Choose the grid for the entire bar before assigning any slices.
+    // A later tuplet mustn't change the grid beneath an earlier sustain.
+    const exceptions = quantized.filter(n =>
+      (n.group && !n.group.fixedGrid) || n.attrs?.independentNote);
+    let first = 0;
+    for (const sp of spans) {
+      while (first < exceptions.length && exceptions[first].end <= sp.startTick) first++;
+      if (first < exceptions.length && exceptions[first].start < sp.startTick + sp.lengthTicks) continue;
+      if (sp.startTick === sp.originTick &&
+          sp.lengthTicks === 768 * sp.numerator / sp.denominator &&
+          [6, 12, 24, 48].includes(sp.denominator) &&
+          sp.lengthTicks >= straight) sp.columnStep = straight;
+    }
+  }
   // Quantized attacks are sorted. Only revisit bars crossed by a sustain.
   let firstMeasure = 0;
   for (const note of quantized) {
@@ -838,15 +871,26 @@ export function engraveTrack(
       if (note.end <= sp.startTick) break;
       if (note.start >= barEnd) continue;
 
-      const segStart = Math.max(note.start, sp.startTick);
+      const step = sp.columnStep ?? displayStep;
+      const segStart = Math.max(note.start, sp.startTick + firstColumnTick(sp));
       // A release on an off-grid barline can round a partial cell up.
       // Keep that written value in this bar, with no phantom continuation
       // in the next bar. The sounding release and range remain unchanged.
-      const roundedRelease = note.end > barEnd && note.playEnd <= barEnd &&
-        note.end - barEnd <= displayStep / 2 &&
-        barEnd - sp.originTick === 768 * sp.numerator / sp.denominator &&
-        (barEnd - sp.originTick) % displayStep !== 0;
-      const segEnd = roundedRelease ? note.end : Math.min(note.end, barEnd);
+      let writtenEnd = note.end;
+      if (sp.columnStep && note.start < sp.startTick && !staffStyle?.interpretation &&
+          !staffStyle?.showRests && note.soundEnd == null) {
+        // F:22efc..22f44 rounds the release again against the new
+        // bar. The cursor still advances from the preceding column.
+        const release = note.start + note.playEnd - note.playStart;
+        const local = sp.originTick + Math.round((release - sp.originTick) / step) * step;
+        writtenEnd = Math.round(local / step) * step;
+      }
+      const roundedRelease = writtenEnd > barEnd && (sp.columnStep
+        ? writtenEnd <= Math.ceil(barEnd / step) * step
+        : note.playEnd <= barEnd && writtenEnd - barEnd <= step / 2 &&
+          barEnd - sp.originTick === 768 * sp.numerator / sp.denominator &&
+          (barEnd - sp.originTick) % step !== 0);
+      const segEnd = roundedRelease ? writtenEnd : Math.min(writtenEnd, barEnd);
       if (segEnd <= segStart) continue;
 
       slicesByMeasure[m].push({
@@ -862,17 +906,16 @@ export function engraveTrack(
         startInBar: segStart - sp.startTick,
         endInBar: segEnd - sp.startTick,
         absStart: segStart,
-        playStart:
-          note.start < sp.startTick ? sp.startTick : note.playStart,
-        playEnd: note.end > barEnd ? Math.min(barEnd, note.playEnd) : note.playEnd,
+        playStart: note.start < sp.startTick ? Math.max(note.playStart, sp.startTick) : note.playStart,
+        playEnd: writtenEnd > barEnd && !roundedRelease ? Math.min(barEnd, note.playEnd) : note.playEnd,
         isLoopRepeat: note.isLoopRepeat,
         tiedFromPrev: note.start < sp.startTick,
-        tiedToNext: note.end > barEnd && !roundedRelease,
+        tiedToNext: writtenEnd > barEnd && !roundedRelease,
         staff,
         voiceIndex,
         attrs: note.attrs,
       });
-      if (roundedRelease) break;
+      if (roundedRelease || writtenEnd <= barEnd) break;
     }
   }
 
@@ -937,7 +980,8 @@ export function engraveTrack(
       const staffVoices=enabledVoices.filter(v=>onStaff(v.idx,staff));
       const globalShowRests = isPolyphonic ? staffVoices.some(v=>v.showRests): mainVoice?.showRests ?? true;
       const restPosition=(index:number,count:number)=>count<2?0:count===3?[6,-6,0][index]:index===0?4:-4;
-      if (staffSlices.length === 0) {
+      const partialSilence = sp.columnStep && sp.startTick % sp.columnStep && !isPolyphonic;
+      if (staffSlices.length === 0 && !partialSilence) {
         const fullRests = isPolyphonic?staffVoices:[mainVoice];
         for(const [index,voice] of fullRests.entries()){
           if(!(voice?.showRests??globalShowRests))continue;
@@ -967,7 +1011,7 @@ export function engraveTrack(
           const vSlices = isPolyphonic
             ? staffSlices.filter((s) => s.voiceIndex === voiceCfg.idx)
             : staffSlices;
-          if (vSlices.length === 0) continue;
+          if (vSlices.length === 0 && !partialSilence) continue;
 
           const voiceShowRests = voiceCfg.showRests;
           const groups = [...new Set(vSlices.flatMap(s => s.group ? [s.group] : []))].sort((a,b)=>a.start-b.start);
@@ -1002,7 +1046,7 @@ export function engraveTrack(
               tick+=atom.ticks;
             }
           };
-          let curTick = 0;
+          let curTick = firstColumnTick(sp);
 
           for (let oi = 0; oi < onsets.length; oi++) {
             const onset = onsets[oi];
@@ -1042,8 +1086,12 @@ export function engraveTrack(
                 const na = sl.attrs;
                 const attached = isFirst && !sl.tiedFromPrev &&
                   (na?.velArticulation || na?.gateArticulation || na?.e2Hi || na?.e3Hi) ? na : undefined;
-                const headPlayStart = isFirst ? sl.playStart : Math.max(sl.playStart,sp.startTick+atomTick);
-                const headPlayEnd = isLast ? sl.playEnd : Math.min(sl.playEnd,sp.startTick+atomTick+atom.ticks);
+                // A quantized attack can move to the previous bar. Keep
+                // that head editable without playing the strike early.
+                const headPlayStart = isFirst ? sl.playStart :
+                  Math.max(sl.playStart, Math.min(sl.playEnd, sp.startTick + atomTick));
+                const headPlayEnd = Math.max(headPlayStart, isLast ? sl.playEnd :
+                  Math.min(sl.playEnd, sp.startTick + atomTick + atom.ticks));
                 if (staff === "drums" && !drumMap) {
                   const dm = mapDrumPitch(sl.displayPitch);
                   heads.push({
@@ -1333,6 +1381,7 @@ export function engraveTrack(
       index: m,
       barNumber: sp.barNumber,
       startTick: sp.startTick,
+      columnStep: sp.columnStep,
       lengthTicks: sp.lengthTicks,
       clippedEnd: options.range?.end === sp.startTick + sp.lengthTicks && sp.startTick + sp.lengthTicks < sp.originTick + sp.numerator * 768 / sp.denominator,
       numerator: sp.numerator,
@@ -1505,7 +1554,7 @@ function computeBeamGroups(
       const previous = current.length ? items[current[current.length - 1]] as EngravedChord : undefined;
       if (previous && (previous.beamMode === "breakBeam" ||
           (previous.beamMode !== "beamOn" &&
-           (vocal || previous.group !== it.group ||
+           (vocal || previous.group !== it.group || previous.triplet !== it.triplet ||
             (beat !== currentBeat && !it.group?.explicit))))) {
         flush();
       }
@@ -1560,6 +1609,7 @@ export function tickInMeasureToX(
       frac * Math.max(1, measure.width - measure.contentStartX - 10)
     );
   }
+  if (clamped < anchors[0].tick) return anchors[0].x;
   for (let i = 0; i < anchors.length - 1; i++) {
     const a = anchors[i];
     const b = anchors[i + 1];
