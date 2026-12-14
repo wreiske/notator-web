@@ -654,10 +654,10 @@ export const checklist: Area[] = [
         "128 runs matched all 6,568 messages including 596 setup packets. Audition the 128 internal tones and check each part’s response to volume, pan and hold.",
         "u-20-bank-playback",
       ),
-      tested(
+      compared(
         "Roland GS and Sound Canvas",
-        "Selected SC-55 layouts, parts, drum maps, tone selections, receive flags, level, pitch and effect sends are covered. Offline renders check the signal.",
-        "offline-sound-canvas-listening-checks",
+        "Across 128 runs, the player matched 6,784 scheduled messages, including all 528 Roland writes. The editor checked 784 packets, including 256 continuations. Parts and drum maps play locally.",
+        "sound-canvas-bank-playback",
       ),
       tested(
         "Korg M1",

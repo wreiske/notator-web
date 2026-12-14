@@ -98,6 +98,7 @@ async function input(n, scale) {
     d.close();
   }
 }
+module.exports = { input };
 if (require.main === module)
   void checkBank(
     Array.from({ length: 64 }, (_, i) => i),

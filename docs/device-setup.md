@@ -108,6 +108,8 @@ The synthetic tests generate both internal and card locations. For independent d
 
 ## Roland Sound Canvas
 
+The [Sound Canvas comparison](../tools/oracle/321.md#sound-canvas-bank-playback) covers 128 runs on 3.21 with two parts, controller changes and selected drum maps. For a patch split across packets, [check the complete Roland message](#check-a-roland-data-message) before you edit its last byte.
+
 **MIDI Map → Device setup → Sound Canvas** opens one unit on one physical track and MIDI port. Choose a part or a drum map. Search a map by sound or key, play individual keys or preview a part in a separate local synth. Use a single part or stage the unambiguous channels on a port, then **Apply**. The companion bank picker also accepts a Standard MIDI file or a group of complete DT1 files. A standalone drum map needs a receive channel. A device ID never chooses one. Unit numbers in the panel are one-based, PC and bank values are raw MIDI numbers.
 
 - The [native reader](../crates/son-parser/src/sound_canvas.rs) assembles the later Sound Canvas system, common, part and drum memory images. Incoming packets are checked for address, size, nibble range and Roland checksum. Identical overlaps are safe. Holes, contradictory writes, simultaneous bulk and live edits of the same part and malformed records are isolated. The reader also accepts individual part settings at `40 1n` and labels assumed routing defaults. It does not treat every GS model as having the same bulk format.
