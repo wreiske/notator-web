@@ -129,6 +129,11 @@ export const checklist: Area[] = [
         "midi-position-before-start",
       ),
       compared(
+        "Opening beat after the Atari rewind",
+        "Across 90 recorded starts, the first MIDI clock pulse was within 0.59 ms and the 24th within 0.22 ms. Busy passages can still differ between them.",
+        "rewind-before-the-opening-beat",
+      ),
+      compared(
         "Running status with a recorded timer",
         "With the timer readings from 129 songs, the player matched all 918,866 message lengths, including 216,005 omitted status bytes. The ordinary estimate differed 667 times. A song file alone lacks these clock readings.",
         "running-status-with-a-recorded-timer",

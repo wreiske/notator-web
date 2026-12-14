@@ -97,9 +97,24 @@ export function CounterCheck({
               <div className="flex flex-wrap justify-between gap-x-2">
                 <dt>Timer before Start</dt>
                 <dd>
-                  {result.launchTick} {result.launchTick === 1 ? "tick" : "ticks"}
-                  {doc.songFlags().midiClockTxOff ? " · Clock off" :
-                    result.launchTick >= 2 ? " · Position 0 first" : " · Start directly"}
+                  {result.launchTick}{" "}
+                  {result.launchTick === 1 ? "tick" : "ticks"}
+                  {doc.songFlags().midiClockTxOff
+                    ? " · Clock off"
+                    : result.launchTick >= 2
+                      ? " · Position 0 first"
+                      : " · Start directly"}
+                </dd>
+              </div>
+            )}
+            {result.startup && (
+              <div className="flex flex-wrap justify-between gap-x-2">
+                <dt>Start rewind</dt>
+                <dd>
+                  {result.startup.advanced}{" "}
+                  {result.startup.advanced === 1 ? "tick" : "ticks"}
+                  {" · "}
+                  {result.startup.scanMs.toFixed(2)} ms to scan
                 </dd>
               </div>
             )}

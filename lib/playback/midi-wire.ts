@@ -26,6 +26,13 @@ function scanCosts(bpm: number, fileScale: number) {
   };
 }
 
+export type AtariStartup = {
+  /** Number of file ticks advanced between N:174a8 and N:175c6. */
+  readonly advanced: number;
+  /** Elapsed CPU time from that first read to N:15e14. */
+  readonly scanMs: number;
+};
+
 /** Milliseconds from Start to the first dispatch and the subsequent
  * clock's origin. 3.21 continues to take interrupts during START. At
  * N:175c6 the running tick is restored, then N:15e14 drains overdue
@@ -35,13 +42,17 @@ export function stStartTiming(
   header: number,
   opening: number,
   fileScale: number,
+  startup?: AtariStartup,
 ) {
   const rate = atariTickRate(header, fileScale);
   const double = fileScale === 2 && !stDoubleStep(header, fileScale);
   const interrupt = 1000 / (rate * (double ? 2 : 1));
-  const carries = Math.floor(10.35 / interrupt);
+  const stride = stDoubleStep(header, fileScale) ? 2 : 1;
+  const carries = startup ? startup.advanced / stride : Math.floor(10.35 / interrupt);
   const reset = carries * interrupt - 0.2;
-  const release = 13.6 + 0.19 * carries;
+  // N:174a8 precedes the first transport byte. N:15e14 precedes the
+  // first dispatch. Their net lead averages 1.05 ms on the mono STE.
+  const release = startup ? startup.scanMs - 1.05 : 13.6 + 0.19 * carries;
   // A tempo event at the start takes effect while draining this first
   // batch. The pending ticks accumulated at the tempo in the header.
   const dataDelay = 2.95;
@@ -115,6 +126,7 @@ export class AtariServiceCounter {
     readonly origin = 0,
     // File tick before the low-bit test at N:174d4, on a bar-one Start.
     readonly launchTick?: number,
+    readonly startup?: AtariStartup,
   ) {
     if (!Number.isInteger(startWord) || startWord < 8 || startWord >= 0x400 || startWord % 4)
       throw new RangeError("Invalid ST service counter at Start.");

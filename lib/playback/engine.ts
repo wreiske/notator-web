@@ -987,9 +987,9 @@ export class PlaybackEngine {
       !this.touch && !this.tapRunning;
   }
 
-  private launchTiming() {
+  private launchTiming(counter?: AtariServiceCounter) {
     return stStartTiming(this.getTempo(), this.clock.bpm(0, 192) * this.getTempoScale(),
-      this.song?.fileTickScale ?? 1);
+      this.song?.fileTickScale ?? 1, counter?.startup);
   }
 
   private openWire(start: boolean, relocate = false): void {
@@ -997,14 +997,15 @@ export class PlaybackEngine {
     let connected = false;
     for (let i = 0; i < 6; i++) if (this.resolveOutput(i)) connected = true;
     if (!connected) return;
+    const counter = start && this.atariTiming && !relocate ? this.dinCounter : undefined;
     const timing = start && this.atariTiming
-      ? this.launchTiming()
+      ? this.launchTiming(counter)
       : { hold: 0, offset: 0, dumpByteMs: this.atariTiming ? ST_DUMP_BYTE_MS : undefined };
     // After N:17588 the scan starts at the new position. Walking from
     // tick zero a second time delays the first post-dump events.
     this.wire = new MidiWire(performance.now(), {
       ...timing, ...(relocate && { scan: undefined }), runningStatus: this.runningStatus,
-      counter: start && this.atariTiming && !relocate ? this.dinCounter : undefined,
+      counter,
       observe: (bytes, reserved, ms) => this.timingCheck.din(bytes, reserved, ms),
     },
       (attack) => this.pendingAttacks.push(attack));
@@ -2406,7 +2407,7 @@ export class PlaybackEngine {
         this.midiClockTransport.sendSpp(0);
       const paced = position && this.atariTiming && this.canPaceOutput() &&
         this.resolveOutput(this.song.transport?.midiTiming?.clockPort ?? 0);
-      const at = paced ? performance.now() + this.launchTiming().hold - MIDI_BYTE_MS : undefined;
+      const at = paced ? performance.now() + this.launchTiming(replay ? undefined : this.dinCounter).hold - MIDI_BYTE_MS : undefined;
       this.midiClockTransport.sendRealtime(0xfa, at); // MIDI Start
     }
     this.callbacks.onStateChange?.("playing");

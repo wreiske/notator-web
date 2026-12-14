@@ -137,8 +137,16 @@ def status_trace(init, root):
         # At N:174a8, D0 holds the live timer read by N:174a2, before
         # alignment, the low-bit mask and any position or Start bytes.
         launch = root / 'launch.ini'
-        launch.write_text('e D0\n')
+        launch.write_text('e D0\ne VBL\ne FrameCycles\n')
         init.write(f'b pc = $1d43c && VBL > {START_FRAME} :trace :once :file {launch} :noinit\n')
+        # Sample the live tick before the rewind and elapsed CPU cycles
+        # before the first scan. Neither reads MIDI output.
+        rewind = root / 'rewind.ini'
+        rewind.write_text('m $2013e-$20142\n')
+        init.write(f'b pc = $1d55a && VBL > {START_FRAME} :trace :once :file {rewind} :noinit\n')
+        scan = root / 'scan.ini'
+        scan.write_text('e VBL\ne FrameCycles\n')
+        init.write(f'b pc = $1bda8 && VBL > {START_FRAME} :trace :once :file {scan} :noinit\n')
         seed = root / 'seed.ini'
         seed.write_text('m w $20abe-$20ac0\nm $2013e-$20142\n')
         init.write(f'b pc = $1d562 && VBL > {START_FRAME} :trace :once :file {seed} :noinit\n')
@@ -149,23 +157,30 @@ def status_trace(init, root):
 
 
 def counter_inputs(log, target):
-    seed = tick = start = launch_tick = None
-    launching = False
+    seed = tick = start = rewind_tick = None
+    rewinding = False
+    launch, scan = [], []
+    readings = None
     skips = []
     with log.open('rb') as source:
         for line in source:
-            # Removal of a one-shot breakpoint echoes the same PC a
-            # second time. Keep only the first D0, before the seed.
-            if seed is None and launch_tick is None and line.startswith(b'\tpc = $1d43c ') and b' :trace' in line:
-                launching = True
-            elif launching and line.startswith(b'= %') and (match := re.search(rb'#(\d+) \(dec\)', line)):
-                launch_tick = int(match[1]) - 7680
-                launching = False
+            # A removed one-shot echoes the same PC a second time.
+            if line.startswith(b'\tpc = $') and b' :trace' in line:
+                readings = None
+                rewinding = rewind_tick is None and line.startswith(b'\tpc = $1d55a ')
+                if not launch and line.startswith(b'\tpc = $1d43c '):
+                    readings = launch
+                elif not scan and line.startswith(b'\tpc = $1bda8 '):
+                    readings = scan
+            elif readings is not None and line.startswith(b'= %') and (match := re.search(rb'#(\d+) \(dec\)', line)):
+                readings.append(int(match[1]))
             elif line.startswith(b'00020ABE:'):
-                launching = False
                 if seed is not None:
                     raise ValueError('Duplicate ST counter seed')
                 seed = int(line.split()[1], 16)
+            elif rewinding and line.startswith(b'0002013E:'):
+                rewind_tick = int(b''.join(line.split()[1:5]), 16) - 7680
+                rewinding = False
             elif seed is not None and line.startswith(b'0002013E:'):
                 tick = int(b''.join(line.split()[1:5]), 16) - 7680
                 if start is None:
@@ -180,8 +195,13 @@ def counter_inputs(log, target):
     if start is None:
         raise ValueError('No counter input at Start')
     data = dict(seed=seed, start=start, skips=skips)
-    if start == 0 and launch_tick is not None:
-        data['launchTick'] = launch_tick
+    if start == 0 and launch:
+        raw, vbl, cycles = launch
+        data['launchTick'] = raw - 7680
+        if rewind_tick is not None and scan:
+            end_vbl, end_cycles = scan
+            data['rewindTick'] = rewind_tick
+            data['scanCycles'] = (end_vbl - vbl) * LINES_PER_FRAME * 224 + end_cycles - cycles
     target.write_text(json.dumps(data) + '\n')
 
 

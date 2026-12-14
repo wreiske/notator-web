@@ -22,6 +22,8 @@ For a repeatable comparison with a specific launch, use **Atari ST** timing and 
 
 For a bar-one start, **Timer before Start** shows whether the Atari would first tell a connected sequencer to go to position zero. In [384 launches of 48 songs](../tools/oracle/321.md#midi-position-before-start), the player matched the order every time with this reading. The same song could send either sequence depending on keypress timing. Older recordings use the tempo estimate.
 
+**Start rewind** shows how many file ticks elapsed before the Atari reset its position and how long it took to reach the first event scan. In [90 starts with chords](../tools/oracle/321.md#rewind-before-the-opening-beat), the mean difference at the 24th clock pulse fell from 0.210 to 0.032 ms with the recording. Notes inside that beat can still differ while the Atari is busy.
+
 The [recorded timer check](../tools/oracle/321.md#running-status-with-a-recorded-timer) reconstructs the 3.21 service counter from its initial value and interrupted scans. In 90 uninterrupted captures, all 5,370 scheduled channel lengths matched, including 4,395 omitted status bytes. The normal player has to estimate the counter from the song. The same runs had 415 one-byte differences with this estimate. Six other captures took a different playback path at note release.
 
 Play a passage and open **MIDI → Studio check**. The Playback panel reports scheduler gaps, late starts, skipped attacks and recoveries since load or reset. A gap past the previous target queue can land in a rest. A long-stall position recovery can jump past many starts without visiting each one. Neither counter alone measures what you heard.
