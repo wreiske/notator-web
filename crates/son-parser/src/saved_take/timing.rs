@@ -32,6 +32,62 @@ fn payload(e: &Event) -> (Record, &[Record]) {
     (lead, &e.ext)
 }
 
+fn dynamics_key(e: &Event) -> ((Record, &[Record]), u8) {
+    let (mut lead, ext) = payload(e);
+    let velocity = if e.is_note_on() {
+        // Keep attacks distinct from a zero-velocity note-on release.
+        lead[4] = 2;
+        e.data2()
+    } else {
+        0
+    };
+    ((lead, ext), velocity)
+}
+
+/// Minimum number of attacks whose velocities must differ. Equal attacks
+/// on a repeated key need not have the same identity in the two takes.
+pub(super) fn velocity_changes(current: Option<&TrackBlock>, saved: &TrackBlock) -> Option<usize> {
+    let now = current?;
+    if now.events.len() != saved.events.len() || !comparable(now) || !comparable(saved) {
+        return None;
+    }
+    // Keep every non-note record in its original sequence, including
+    // controllers, score commands, setup messages and their waits.
+    let other = |e: &&Event| !matches!(e.status(), 8 | 9);
+    if !now.events.iter().filter(other).map(payload).eq(saved
+        .events
+        .iter()
+        .filter(other)
+        .map(payload))
+    {
+        return None;
+    }
+    let notes = |e: &&Event| matches!(e.status(), 8 | 9);
+    let mut a: Vec<_> = now.events.iter().filter(notes).map(dynamics_key).collect();
+    let mut b: Vec<_> = saved
+        .events
+        .iter()
+        .filter(notes)
+        .map(dynamics_key)
+        .collect();
+    a.sort_unstable();
+    b.sort_unstable();
+    if a.len() != b.len() || a.iter().zip(&b).any(|(x, y)| x.0 != y.0) {
+        return None;
+    }
+    // Multiset intersection. Count a duplicate only as often as it
+    // appears on both sides, even if a chord was resorted.
+    let mut source = b.iter().peekable();
+    let mut changed = 0;
+    for attack in &a {
+        while source.next_if(|row| *row < attack).is_some() {}
+        if source.next_if(|row| *row == attack).is_none() {
+            changed += 1;
+        }
+    }
+    (changed != 0).then_some(changed)
+}
+
 pub(super) fn comparable(t: &TrackBlock) -> bool {
     !t.events.is_empty()
         && t.leading_ext.is_empty()
@@ -137,6 +193,7 @@ pub fn compare_backup(
         current: Take::from(now),
         saved: Take::from(saved),
         timing: timing_match(Some(now), saved),
+        velocity_changes: velocity_changes(Some(now), saved),
         replay: super::replay::check(img, slot, Some(now), saved, Some(other)),
     })
 }
@@ -149,6 +206,25 @@ pub fn export_timing(
     img: &SonImage,
     backup: Option<(u16, &SonImage)>,
     expected: &str,
+) -> Result<Vec<u8>, &'static str> {
+    export_records(img, backup, expected, false)
+}
+
+/// A distinct download for changes of attack velocity, including Dynamic.
+/// Never widen the eligibility of a timing-only download.
+pub fn export_dynamics(
+    img: &SonImage,
+    backup: Option<(u16, &SonImage)>,
+    expected: &str,
+) -> Result<Vec<u8>, &'static str> {
+    export_records(img, backup, expected, true)
+}
+
+fn export_records(
+    img: &SonImage,
+    backup: Option<(u16, &SonImage)>,
+    expected: &str,
+    dynamics: bool,
 ) -> Result<Vec<u8>, &'static str> {
     let (slot, now, saved, version) = if let Some((slot, other)) = backup {
         let (now, saved) = pair(img, slot, other)?;
@@ -165,7 +241,13 @@ pub fn export_timing(
     if version != expected {
         return Err("A track changed. Compare both versions again.");
     }
-    if !matches!(
+    if dynamics {
+        if velocity_changes(now, saved).is_none() {
+            return Err(
+                "The dynamics copy requires matching events with different attack velocities.",
+            );
+        }
+    } else if !matches!(
         timing_match(now, saved),
         TimingMatch::Available | TimingMatch::OffsetsOnly
     ) {

@@ -51,8 +51,9 @@ export const timingGuides: Guide[] = [
           "If the song already contains a second version in its Undo slot, use **Edit → Compare Undo track**. Listen to the two rhythms and use **Next difference** to find changed attacks.",
           "Open **Timing command check** when it appears. Read each arrow from the starting take to the result. If Backup → Current shows Quantize 1/16, that command reproduces the current event sequence from the backup. More than one mode or direction can match. In 34 of our test edits, a command could also recreate the backup from the edited track.",
           "Choose **Download timing copy** to take the other version’s positions, order, offsets and grid settings. The track keeps its name, routing and loop. The current Undo slot stays available in the copy.",
+          "If the accents changed, look for **Download timing and dynamics**. This restores the other version’s note velocities as well. Try it after **Dynamic** to bring back the drummer’s accents. Listen to both takes before choosing.",
         ],
-        note: "The two versions must contain the same events, down to velocities, releases and other MIDI data. A template number still refers to the current song’s template. Review the copy before saving it to your library.",
+        note: "Both downloads require matching pitches, channels, release data and other MIDI content. The timing-only copy also requires matching velocities. A template number still refers to the current song’s template. Review the copy before saving it to your library.",
       },
       {
         title: "Borrow the drummer’s feel",

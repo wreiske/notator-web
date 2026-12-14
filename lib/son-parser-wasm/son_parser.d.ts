@@ -88,6 +88,7 @@ export class SonDocument {
      */
     atariDumpPlan(pattern: number, track: number): any;
     audioTrigger(ms: number): number;
+    backupDynamicsCopy(pattern: number, track: number, data: Uint8Array, expected: string): Uint8Array;
     /**
      * Recheck both versions before producing a separate file.
      */
@@ -657,6 +658,7 @@ export class SonDocument {
      * Save a single track as raw `.SEQ` bytes (`C:0x1921a`).
      */
     saveSeq(pattern: number, track: number): Uint8Array;
+    savedDynamicsCopy(expected: string): Uint8Array;
     /**
      * Inspect both physical tracks without disturbing any Undo history.
      */
@@ -1100,6 +1102,7 @@ export interface InitOutput {
     readonly sondocument_arrangementSnapshot: (a: number) => [number, number, number];
     readonly sondocument_atariDumpPlan: (a: number, b: number, c: number) => [number, number, number];
     readonly sondocument_audioTrigger: (a: number, b: number) => number;
+    readonly sondocument_backupDynamicsCopy: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number, number, number];
     readonly sondocument_backupTimingCopy: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number, number, number];
     readonly sondocument_batchEdit: (a: number, b: number, c: number, d: any, e: number, f: number) => [number, number, number];
     readonly sondocument_bufferClear: (a: number) => void;
@@ -1259,6 +1262,7 @@ export interface InitOutput {
     readonly sondocument_savePrt: (a: number, b: any) => [number, number, number, number];
     readonly sondocument_saveRef: (a: number) => [number, number, number, number];
     readonly sondocument_saveSeq: (a: number, b: number, c: number) => [number, number, number, number];
+    readonly sondocument_savedDynamicsCopy: (a: number, b: number, c: number) => [number, number, number, number];
     readonly sondocument_savedTake: (a: number) => [number, number, number];
     readonly sondocument_savedTakeCopy: (a: number, b: number, c: number) => [number, number, number, number];
     readonly sondocument_savedTimingCopy: (a: number, b: number, c: number) => [number, number, number, number];

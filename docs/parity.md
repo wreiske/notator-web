@@ -154,6 +154,8 @@ Use the keypad parentheses or **Page Up / Page Down** for a bar and hold Shift f
 
 ## Groove
 
+When accents have changed, **Download timing and dynamics** can bring back the other take’s attack velocities along with its timing. It needs matching note and release data apart from timing and attack velocity, and the same other events in order. Notator 3.21 [opened and saved all 124 copies](../tools/oracle/321.md#timing-and-dynamics-from-a-second-take) from 114 Dynamic edits and 10 archived Undo pairs. The target headers, 20,919 event records and Undo slots stayed intact. The minimum number of velocity changes accounts for repeated pitches.
+
 Use **Edit → Compare backup** with a selected source track to check the same position in a local .SON. **Edit → Compare Undo track** checks the saved alternative within one file. When both versions contain the same events, **Download timing copy** takes the positions, order, displacements and two grid settings from the other version, preserving the name, routing and current Undo slot. The player leaves both originals alone.
 
 **Timing command check** tries to reproduce one take from the other in both directions. The [two-way replay](../tools/oracle/321.md#replaying-timing-commands-in-both-directions) found the command in all 948 changed Quantize, Adaptive, Groove and Dynamic examples. In 98 of them a different command could make the same change. Two Humanize examples matched Fix. The individual trials agreed with 12,977 distinct Atari saves across three sets. Only one of 44 eligible archive pairs had any single-command match. Even matching every record cannot prove when a performance was recorded.

@@ -492,13 +492,18 @@ export const checklist: Area[] = [
         "timing-from-a-second-take",
       ),
       compared(
+        "Recover timing and dynamics",
+        "The player recovered both from 114 Dynamic edits and 10 archived Undo pairs. Notator 3.21 opened and saved all 124 copies with the same target headers, 20,919 records and all Undo slots intact.",
+        "timing-and-dynamics-from-a-second-take",
+      ),
+      compared(
         "Replaying a timing edit",
         "Timing command check agreed with 12,977 Atari saves across three tests. It found the recorded operation in all 948 changed grid and Dynamic examples. In 98 cases another command also worked.",
         "replaying-timing-commands-in-both-directions",
       ),
       partial(
         "Earlier performances",
-        "Of 61 different takes, Off brought five back to an exact attack match with the Undo slot and four closer. A backup may preserve more. Neither take proves which was recorded first.",
+        "Of 61 different takes, Off brought five back to an exact attack match with Undo and four closer. Another take can supply exact timing and accents. The file still cannot prove which version came first.",
         "reading-timing-memory",
       ),
     ],

@@ -136,32 +136,39 @@ export function SavedTakeDialog({
     }
   }
 
-  function download(timing: boolean) {
+  function download(kind: "undo" | "timing" | "dynamics") {
     if (!take || !position) return;
     setStatus("");
     try {
       let bytes: Uint8Array;
       if (backupTarget) {
-        if (!backup || !timing) return;
-        bytes = doc.backupTimingCopy(
+        if (!backup || kind === "undo") return;
+        const copy =
+          kind === "dynamics" ? doc.backupDynamicsCopy : doc.backupTimingCopy;
+        bytes = copy(
           backupTarget.pattern,
           backupTarget.track,
           backup.data,
           take.revision,
         );
       } else {
-        bytes = timing
-          ? doc.savedTimingCopy(take.revision)
-          : doc.savedTakeCopy(take.revision);
+        bytes =
+          kind === "dynamics"
+            ? doc.savedDynamicsCopy(take.revision)
+            : kind === "timing"
+              ? doc.savedTimingCopy(take.revision)
+              : doc.savedTakeCopy(take.revision);
       }
       triggerDownload(
         bytes,
-        `${filename.replace(/\.(son|bon)$/i, "")}-${timing ? "timing" : "undo"}-${position.replace(" ", "-")}.SON`,
+        `${filename.replace(/\.(son|bon)$/i, "")}-${kind}-${position.replace(" ", "-")}.SON`,
       );
       setStatus(
-        timing
-          ? "Downloaded a timing copy."
-          : "Downloaded a copy with the tracks swapped.",
+        kind === "dynamics"
+          ? "Downloaded a copy with timing and velocities."
+          : kind === "timing"
+            ? "Downloaded a timing copy."
+            : "Downloaded a copy with the tracks swapped.",
       );
     } catch (err) {
       setError(
@@ -198,7 +205,7 @@ export function SavedTakeDialog({
               type="button"
               id="btn-saved-take-copy"
               className="notator-btn inline-flex items-center gap-2 rounded px-3 text-xs"
-              onClick={() => download(false)}
+              onClick={() => download("undo")}
               disabled={!!error}
             >
               <Download aria-hidden size={15} />
@@ -210,7 +217,7 @@ export function SavedTakeDialog({
               type="button"
               id="btn-timing-take-copy"
               className="notator-btn inline-flex items-center gap-2 rounded px-3 text-xs text-notator-cyan"
-              onClick={() => download(true)}
+              onClick={() => download("timing")}
               disabled={!!error}
             >
               <Download aria-hidden size={15} />
@@ -296,9 +303,43 @@ export function SavedTakeDialog({
             ) : (
               <p>Neither track contains note attacks.</p>
             )}
-            <p role="status">{timingInfo[take.timing]}</p>
+            {take.velocityChanges ? (
+              <section
+                aria-label="Timing and dynamics"
+                className="space-y-2 rounded-lg border border-notator-cyan/40 bg-notator-cyan/5 p-3"
+              >
+                <p className="font-semibold text-notator-text">
+                  At least {take.velocityChanges.toLocaleString("en-US")} of{" "}
+                  {take.saved.attacks.length.toLocaleString("en-US")} note
+                  velocities differ
+                </p>
+                <p>
+                  The pitches, channels and releases match. Repeated notes can
+                  make individual changes hard to identify. This copy uses the{" "}
+                  {backupTarget ? "backup’s" : "Undo slot’s"} velocities, event
+                  order, timing and grid settings. It keeps your current track
+                  name, routing and Undo slot.
+                </p>
+                <button
+                  type="button"
+                  id="btn-dynamics-take-copy"
+                  className="notator-btn inline-flex min-h-10 max-w-full items-center gap-2 whitespace-normal rounded px-3 text-xs text-notator-cyan"
+                  onClick={() => download("dynamics")}
+                  disabled={!!error}
+                >
+                  <Download aria-hidden size={15} />
+                  Download timing and dynamics
+                </button>
+              </section>
+            ) : (
+              <p role="status">{timingInfo[take.timing]}</p>
+            )}
             {take.replay && (
-              <TakeReplay key={take.revision} replay={take.replay} other={other} />
+              <TakeReplay
+                key={take.revision}
+                replay={take.replay}
+                other={other}
+              />
             )}
             <p>
               {!backupTarget &&

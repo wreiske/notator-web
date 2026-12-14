@@ -1305,6 +1305,11 @@ impl SonDocument {
         crate::saved_take::export_timing(&self.image, None, expected).map_err(err)
     }
 
+    #[wasm_bindgen(js_name = savedDynamicsCopy)]
+    pub fn saved_dynamics_copy(&self, expected: &str) -> Result<Vec<u8>, JsError> {
+        crate::saved_take::export_dynamics(&self.image, None, expected).map_err(err)
+    }
+
     /// Compare one physical slot across two songs, without loading the other song.
     #[wasm_bindgen(js_name = compareBackup)]
     pub fn compare_backup(&self, pattern: u16, track: u16, data: &[u8]) -> Result<JsValue, JsError> {
@@ -1321,6 +1326,15 @@ impl SonDocument {
         let slot = self.slot(pattern, track)?;
         let other = SonImage::parse(data).map_err(|e| JsError::new(&e.to_string()))?;
         crate::saved_take::export_timing(&self.image, Some((slot, &other)), expected).map_err(err)
+    }
+
+    #[wasm_bindgen(js_name = backupDynamicsCopy)]
+    pub fn backup_dynamics_copy(
+        &self, pattern: u16, track: u16, data: &[u8], expected: &str,
+    ) -> Result<Vec<u8>, JsError> {
+        let slot = self.slot(pattern, track)?;
+        let other = SonImage::parse(data).map_err(|e| JsError::new(&e.to_string()))?;
+        crate::saved_take::export_dynamics(&self.image, Some((slot, &other)), expected).map_err(err)
     }
 
     /// Notator 3.21 Track Undo (`0x8E`): swaps Undo slot 2 back into the track

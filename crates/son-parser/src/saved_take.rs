@@ -4,7 +4,7 @@ use crate::image::*;
 mod replay;
 mod timing;
 pub use replay::{Command, Replay, Trials};
-pub use timing::{compare_backup, export_timing, TimingMatch};
+pub use timing::{compare_backup, export_dynamics, export_timing, TimingMatch};
 
 #[derive(Debug, PartialEq, Eq, Default)]
 #[cfg_attr(
@@ -49,6 +49,8 @@ pub struct Comparison {
     pub current: Take,
     pub saved: Take,
     pub timing: TimingMatch,
+    #[cfg_attr(feature = "wasm", serde(skip_serializing_if = "Option::is_none"))]
+    pub velocity_changes: Option<usize>,
     pub replay: Option<Replay>,
 }
 
@@ -94,6 +96,7 @@ pub fn compare(img: &SonImage) -> Option<Comparison> {
         current: current.map(Take::from).unwrap_or_default(),
         saved: Take::from(saved),
         timing: timing::timing_match(current, saved),
+        velocity_changes: timing::velocity_changes(current, saved),
         replay: replay::check(img, slot, current, saved, None),
     })
 }
@@ -198,6 +201,72 @@ mod tests {
         assert!(export_timing(&song, Some((ACTIVE, &other)), &again.revision).is_ok());
         other.track_mut(ACTIVE).unwrap().set_name("CHANGED");
         assert!(export_timing(&song, Some((ACTIVE, &other)), &again.revision).is_err());
+    }
+
+    #[test]
+    fn dynamics_recovery_preserves_repeats_and_excludes_unrelated_changes() {
+        let mut song = sample();
+        let saved = song.track_mut(SLOT_UNDO).unwrap();
+        saved.header[4] = 3;
+        saved.header[8] = 2;
+        for (i, v) in [60, 60, 70].into_iter().enumerate() {
+            saved.insert_note(TICK_ORIGIN + 48 + i as u32 * 24, 12, 49, v, 11);
+        }
+        for cc in [7, 10] {
+            saved.insert_event(Event::new(11, cc, TICK_ORIGIN + 144, 78, 3, 16));
+        }
+        let mut expected = saved.clone();
+        expected.set_name("CURRENT");
+        expected.header[6] ^= 1;
+        expected.end_mark[4] = 51;
+        let live = song.track_mut(ACTIVE).unwrap();
+        *live = expected.clone();
+        live.header[4] = 11;
+        live.header[8] = 0;
+        // Compare [60,60,70] with [70,61,60] on the same channel and key.
+        // Only one velocity needs to differ. Do not pair these by index.
+        live.events[2].set_data2(70);
+        live.events[4].set_data2(61);
+        live.events[6].set_data2(60);
+        live.events[4].set_position(TICK_ORIGIN + 73);
+        let view = compare(&song).unwrap();
+        assert_eq!(view.velocity_changes, Some(1));
+        assert_eq!(view.timing, TimingMatch::DifferentEvents);
+        assert!(export_timing(&song, None, &view.revision).is_err());
+        let before = song.to_bytes();
+        let bytes = export_dynamics(&song, None, &view.revision).unwrap();
+        assert_eq!(song.to_bytes(), before);
+        let mut target = song.clone();
+        *target.track_mut(ACTIVE).unwrap() = expected;
+        assert_eq!(bytes, target.to_bytes());
+        let other = compare_backup(&song, ACTIVE, &target).unwrap();
+        assert_eq!(other.velocity_changes, Some(1));
+        let backup = Some((ACTIVE, &target));
+        assert_eq!(
+            export_dynamics(&song, backup, &other.revision).unwrap(),
+            bytes
+        );
+        assert!(export_dynamics(&song, backup, &view.revision).is_err());
+        assert!(export_dynamics(&target, None, &compare(&target).unwrap().revision).is_err());
+        for i in 0..9 {
+            let mut bad = song.clone();
+            let events = &mut bad.track_mut(SLOT_UNDO).unwrap().events;
+            match i {
+                0 => events[2].set_data1(55),
+                1 => events[2].set_data2(0),
+                2 => events[2].set_channel(1),
+                3 => events[0].ext[0][2] ^= 1,
+                4 => events[3].set_status(8),
+                5 => events[8].set_data2(79),
+                6 => events.swap(8, 9),
+                7 => events[4].set_position(TICK_ORIGIN + 200),
+                _ => events.truncate(9),
+            }
+            let check = compare(&bad).unwrap();
+            assert_eq!(check.velocity_changes, None, "case {i}");
+            assert!(export_dynamics(&bad, None, &check.revision).is_err());
+            assert!(export_dynamics(&bad, None, &view.revision).is_err());
+        }
     }
 
     #[test]

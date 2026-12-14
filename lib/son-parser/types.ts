@@ -1706,6 +1706,8 @@ export interface SavedTakeComparison {
   saved: SavedTake;
   replay?: { toCurrent: TakeTrials; toSaved: TakeTrials };
   timing: "available" | "offsetsOnly" | "same" | "differentEvents" | "unavailable";
+  /** Minimum number of Note On velocities that differ between matching parts. */
+  velocityChanges?: number;
 }
 export type TimingChange = [
   sourceIndex: number, status: number, key: number, channel: number,

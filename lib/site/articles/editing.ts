@@ -87,6 +87,7 @@ export const editingGuides: Guide[] = [
           "Choose **Download Undo copy** to save a separate song with the other take in place. The open song stays unchanged.",
           "Expand **Timing command check** to see which single commands reproduce the other take, including releases and stored offsets. Even a perfect match cannot date the two versions.",
           "To keep the current track name and routing, choose **Download timing copy** when the events match. **Edit → Compare backup** checks the selected track against a local .SON. See [recovering timing](/guides/quantize-groove).",
+          "If the other take also has different note velocities, **Download timing and dynamics** can recover both. The count is a minimum because repeated notes can be hard to tell apart. Your open song stays unchanged.",
         ],
         note: "The file has one shared Undo slot. A new edit can replace it. [Cloud revisions](/guides/revision-history) keep separate versions of the whole song.",
       },

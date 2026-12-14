@@ -347,6 +347,13 @@ test("a local backup can supply exact timing for a matching track while preservi
   earlier[0].velocity++;
   other.setTrackNotes(1, 4, earlier);
   const mismatch = other.toBytes();
+  const velocity = current.compareBackup(1, 4, mismatch);
+  assert.equal(velocity.velocityChanges, 1);
+  assert.throws(() => current.backupDynamicsCopy(1, 4, mismatch, view.revision), /changed/);
+  assert.throws(() => current.backupDynamicsCopy(1, 4, ref, view.revision), /matching events/);
+  const dynamics = await compare(Buffer.from(before), Buffer.from(mismatch), undefined, true);
+  assert.equal(dynamics.changed, 1);
+  assert(dynamics.hash);
   assert.throws(() => current.backupTimingCopy(1, 4, mismatch, view.revision), /changed/);
   assert.equal((await compare(Buffer.from(before), Buffer.from(mismatch))).result, "differentEvents");
   assert.throws(() => current.backupTimingCopy(1, 4, ref, again.revision), /changed/);
@@ -423,6 +430,24 @@ test("Fix and velocity changes use the source template, and no command changes t
   doc.timingEdit(1, 5, dynamic, first.revision);
   const view = doc.compareBackup(1, 5, prior);
   assert.equal(view.timing, "differentEvents");
+  assert(view.velocityChanges > 0);
+  const undo = doc.savedTake();
+  assert.equal(undo.velocityChanges, view.velocityChanges);
+  const bytesBefore = doc.toBytes().slice();
+  const exported = doc.savedDynamicsCopy(undo.revision);
+  assert.deepEqual(exported, doc.backupDynamicsCopy(1, 5, prior, view.revision));
+  const restored = await openSonDocument(exported);
+  t.after(() => restored.close());
+  assert.equal(restored.compareBackup(1, 5, prior).timing, "same");
+  assert.deepEqual(restored.savedTake().saved, undo.saved);
+  assert.deepEqual(doc.toBytes(), bytesBefore);
+  const { SavedTakeDialog } = require("../components/dialogs/SavedTakeDialog.tsx");
+  const rendered = renderToStaticMarkup(createElement(SavedTakeDialog, {
+    doc, tempo: 120, filename: "DYNAMIC.SON", onClose: assert.fail,
+  }));
+  assert.match(rendered, /Download timing and dynamics/);
+  assert.match(rendered, /At least [0-9,]+ of [0-9,]+ note velocities differ/);
+  assert.doesNotMatch(rendered, /Download timing copy/);
   assert.ok(
     view.replay.toCurrent.matches.some(
       (m) => m.kind === "dynamic" && m.index === 1,
