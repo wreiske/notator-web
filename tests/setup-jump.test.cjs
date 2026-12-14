@@ -25,6 +25,10 @@ const later = require("../tools/oracle/later321.cjs");
 const series = require("../tools/oracle/transfer-series321.cjs");
 const nearby = require("../tools/oracle/close-transfers321.cjs");
 const controls = require("../tools/oracle/jump-controls321.cjs");
+const rows = require("../tools/oracle/row-jump321.cjs");
+const chainJumps = require("../tools/oracle/chain-jump321.cjs");
+const arrangeJumps = require("../tools/oracle/arrange-jump321.cjs");
+const arrange = require("../tools/oracle/arrange-jump321.cjs");
 
 async function local(t, key = "bank_120_2") {
   const doc = await openSonDocument(
@@ -117,6 +121,60 @@ async function checkCapturedJumps(generator, fixture, peak) {
   }
   return { ...totals, synthOnly, strikes };
 }
+
+test("72 Atari transfers cross row changes, including the exact boundary and synth-only skips", async () => {
+  const fixture = require("./fixtures/row-jump321.json");
+  const totals = await checkCapturedJumps(rows, fixture, 2);
+  assert.deepEqual(totals, {
+    jumps: 72,
+    alternate: 0,
+    held: 224,
+    changes: 48,
+    restores: 16,
+    attacks: 3012,
+    releases: 3204,
+    messages: 8318,
+    clocks: 13856,
+    synthOnly: 8,
+    strikes: 456,
+  });
+});
+
+test("96 later setup tracks keep earlier transfers and up to three jump destinations", async () => {
+  const fixture = require("./fixtures/arrange-jump321.json");
+  const totals = await checkCapturedJumps(arrangeJumps, fixture, 4);
+  assert.deepEqual(totals, {
+    jumps: 160,
+    alternate: 0,
+    held: 376,
+    changes: 400,
+    restores: 128,
+    attacks: 6574,
+    releases: 6864,
+    messages: 11832,
+    clocks: 13860,
+    synthOnly: 16,
+    strikes: 1000,
+  });
+});
+
+test("104 multi-chain jumps release keys per track, even when the channels and pitches agree", async () => {
+  const fixture = require("./fixtures/chain-jump321.json");
+  const totals = await checkCapturedJumps(chainJumps, fixture, 4);
+  assert.deepEqual(totals, {
+    jumps: 104,
+    alternate: 0,
+    held: 1016,
+    changes: 120,
+    restores: 64,
+    attacks: 7636,
+    releases: 8536,
+    messages: 21838,
+    clocks: 22472,
+    synthOnly: 0,
+    strikes: 0,
+  });
+});
 
 test("delayed jumps reproduce the message order and clocks in 336 original 3.21 runs", async () => {
   const fixture = require("./fixtures/later321.json");
@@ -245,6 +303,94 @@ test("a later dump keeps the opening, closes held keys without Clock Tx, and nee
   assert(attacks.length > starts);
   assert.deepEqual(clock, []);
   assert(Buffer.from(doc.toBytes()).equals(bytes));
+});
+
+test("a jump across four rows releases the original chord at SPP and resumes in the shown pattern", async (t) => {
+  const bytes = await rows.source(rows.cases.held_120_1);
+  const { engine, doc, song, advance, attacks, releases, clock } = await local(
+    t,
+    bytes,
+  );
+  let selected;
+  await mount(
+    t,
+    h(SysexEditorDialog, {
+      open: true,
+      song,
+      doc,
+      local: true,
+      patternIndex: 1,
+      selectedTrack: 0,
+      onCheckJump: () => engine.inspectSetupJump(1, 0),
+      onPlayJump: async (p) => {
+        selected = p;
+      },
+      onSendDump: () => assert.fail(),
+      onEnableSysex: () => assert.fail(),
+      onClose() {},
+    }),
+  );
+  await click(button("Compare Atari jump"));
+  const panel = $('section[aria-label="Atari jump replay"]');
+  assert.match(panel.textContent, /Arrange row 5 · Pattern 5/);
+  assert.match(panel.textContent, /56 note starts and 60 releases/);
+  assert.equal(clock.length + attacks.length, 0);
+  await act(async () => button("Play Atari jump").click());
+  await engine.start(false, selected);
+  advance(3600);
+  assert.deepEqual(attacks.slice(-4), [43, 23, 63, 94]);
+  assert.equal(releases.includes(94), false);
+  advance(1650);
+  assert.deepEqual(releases.slice(3, 7), [94, 63, 43, 23]);
+  assert.equal(attacks[7], 80);
+  assert(clock.includes(40));
+  engine.stop();
+  attacks.length = 0;
+  clock.length = 0;
+  await engine.start();
+  advance(3600);
+  assert(attacks.length > 40);
+  assert(!clock.includes(40));
+  assert(Buffer.from(doc.toBytes()).equals(bytes));
+});
+
+test("later pattern inspection includes earlier jumps, validates the destination and restores both TRUE settings", async (t) => {
+  const p = arrange.cases.chase_120_1;
+  const { engine, clock } = await local(t, await arrange.source(p));
+  const check = () => engine.inspectSetupJump(p.pattern, 0);
+  const jump = check();
+  assert.deepEqual(
+    jumpSteps(jump).map((s) => [s.through, s.destination.row, s.chase.length]),
+    [
+      [58, 5, 2],
+      [3130, 13, 2],
+    ],
+  );
+  const swapped = chooseLanding(jump, jump.following[0].alternate.position, 1);
+  assert.equal(swapped.following[0].destination.pattern, 13);
+  const stale = structuredClone(swapped);
+  stale.following[0].destination.pattern++;
+  await assert.rejects(engine.start(false, stale), /changed/);
+  assert.equal(clock.length, 0);
+});
+
+test("a setup packet in a skipped row blocks a device even if routing changes after inspection", async (t) => {
+  const { engine, clock } = await local(
+    t,
+    await rows.source(rows.cases.skip_120_1),
+  );
+  const check = () => engine.inspectSetupJump(1, 0);
+  const jump = check();
+  assert.equal(jump.skipped, 1);
+  assert.equal(jump.packets[1].tick, 416);
+  assert(jump.packets[1].skipped);
+  const sent = [];
+  engine.setMidiOutput({ id: "A", send: (b) => sent.push(b) });
+  engine.setDinTiming(true);
+  sent.length = 0;
+  assert.match(check().reason, /incomplete setup/);
+  await assert.rejects(engine.start(false, jump), /incomplete setup/);
+  assert.equal(clock.length + sent.length, 0);
 });
 
 test("one synth replay cuts only the opening notes and a normal Start plays them again", async (t) => {

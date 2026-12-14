@@ -256,7 +256,7 @@ async function record(dir, cases, ids) {
   }
 }
 
-function inspect(doc, song, device) {
+function inspect(doc, song, device, pattern = 1) {
   const engine = new PlaybackEngine();
   try {
     engine.setAtariTiming(true);
@@ -275,7 +275,7 @@ function inspect(doc, song, device) {
       });
       engine.setDinTiming(true);
     }
-    return engine.inspectSetupJump(1, 0);
+    return engine.inspectSetupJump(pattern, 0);
   } finally {
     // Don't count normal Panic on teardown as an inspection.
     engine.setMidiOutput(null);

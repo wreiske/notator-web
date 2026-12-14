@@ -209,6 +209,8 @@ type PendingNote = { track: ScheduledTrack; when: number } & (
 interface Span {
   /** Single-launch replay of a 3.21 setup relocation. Never inherited by a loop. */
   jumps?: Pick<SetupJump, "position" | "resume" | "through" | "chase">[];
+  /** A skipped Arrange command did not get a chance to release these keys. */
+  jumpTracks?: ScheduledTrack[];
   /** A timestamped MIDI callback may reach the wrap before the UI timer. */
   recordedWrap?: boolean;
   bufferReset?: boolean;
@@ -2285,7 +2287,7 @@ export class PlaybackEngine {
     const audible = (slot: number) => slot !== replacing && this.isTrackAudible(slot);
     const slots = new Set<number>();
     for (const span of this.spans) {
-      for (const track of span.tracks) {
+      for (const track of span.jumpTracks ? span.tracks.concat(span.jumpTracks) : span.tracks) {
         if (audible(track.slot)) continue;
         slots.add(track.slot);
         this.releaseTrack(track);
@@ -2422,26 +2424,69 @@ export class PlaybackEngine {
     const first = song.arrangement[0];
     if (row === 0 && (first.tickPosition !== 0 || song.startTick !== 0))
       return { reason: "The comparison needs an arrangement that starts at bar one without a pickup." };
+    const selectedRow = row === 0 ? song.arrangement.findIndex(entry =>
+      entry.patternIndex === pattern || entry.chains?.some(c => c.pattern === pattern)) : -1;
+    if (row === 0 && selectedRow === -1)
+      return { reason: "Choose a setup track in a pattern that plays in Arrange." };
     const source = song.patterns.find(p => p.index === this.currentPatternIndex);
     if (row === -1 && !source) return { reason: "Select the opening pattern." };
-    const parts = row === 0 ? this.entryTracks(first) : this.patternTracks(source!, undefined, 0, true);
+    const audible: ScheduledTrack[] = [];
+    const extra: TrackEvent[][] = [];
     // Muted lanes still take time to scan on the Atari. The Rust play
     // view already excludes saved mutes. Count their source events too,
     // without redispatching them or including their packets in the queue.
-    const playing = row === 0
-      ? (first.chains?.length ? first.chains.map(c => c.pattern) : [first.patternIndex])
-      : [source!.index];
-    const extra = playing.flatMap(index =>
-      song.patterns.find(p => p.index === index)?.tracks
-        .filter(t => !parts.some(p => p.slot === t.slot))
-        .map(t => t.events) ?? [],
-    );
-    const audible = parts.filter(p => this.isTrackAudible(p.slot));
-    for (const part of parts) if (!this.isTrackAudible(part.slot)) extra.push(part.events);
-    const end = Math.min(this.playUntil(row), this.windowed(row) ? WINDOW_TICKS : Infinity);
+    const collect = (entry?: ArrangementEntry) => {
+      const parts = entry ? this.entryTracks(entry) : this.patternTracks(source!, undefined, 0, true);
+      const playing = entry
+        ? (entry.chains?.length ? entry.chains.map(c => c.pattern) : [entry.patternIndex])
+        : [source!.index];
+      const base = entry?.tickPosition ?? 0;
+      const absolute = (events: TrackEvent[]) =>
+        base ? events.map(e => ({ ...e, tick: base + e.tick })) : events;
+      for (const index of playing) {
+        for (const t of song.patterns.find(p => p.index === index)?.tracks ?? []) {
+          if (!parts.some(p => p.slot === t.slot)) extra.push(absolute(t.events));
+        }
+      }
+      for (const part of parts) {
+        if (this.isTrackAudible(part.slot)) audible.push({ ...part, events: absolute(part.events) });
+        else extra.push(absolute(part.events));
+      }
+    };
+    const rowEnd = (r: number) => (song.arrangement[r]?.tickPosition ?? 0) +
+      Math.min(this.playUntil(r), this.windowed(r) ? WINDOW_TICKS : Infinity);
     const timing = this.source.setupTiming?.(pattern, track);
-    const check = checkOpening(timing, lane.slot, audible, end, pattern, track,
-      this.source.openingTiming, extra, this.midiClockEnabled, this.channelConfig?.channels);
+    const estimate = this.source.openingTiming;
+    const inspect = (end: number) => checkOpening(timing, lane.slot, audible, end, pattern, track,
+      estimate, extra, this.midiClockEnabled, this.channelConfig?.channels);
+    // Include the intro when checking a later pattern. An earlier
+    // transfer can itself jump over the selected track.
+    let end = 0;
+    let nextRow = row;
+    const appendRow = () => {
+      const entry = song.arrangement[nextRow];
+      if (!entry || entry.tickPosition !== end || (!entry.patternIndex && !entry.chains?.length))
+        return false;
+      collect(entry);
+      end = rowEnd(nextRow++);
+      return true;
+    };
+    if (row < 0) {
+      collect();
+      end = rowEnd(-1);
+    } else {
+      while (nextRow <= selectedRow) {
+        if (!appendRow()) return { reason: "This setup follows a stop or a gap in Arrange." };
+      }
+    }
+    let check = inspect(end);
+    if (row === 0 && "reason" in check && check.needed !== undefined) {
+      // Expand only as far as the proposed landing. Scan again with
+      // all intervening events, including packets a jump could omit.
+      const target = check.needed;
+      while (end <= target) if (!appendRow()) break;
+      check = inspect(Math.min(end, target + 1 / (song.fileTickScale || 1)));
+    }
     if ("reason" in check) return check;
     if (out && check.skipped)
       return { reason: `The Atari could skip ${check.skipped} of ${check.packets.length} setup packets. Choose the built-in synth to compare without sending an incomplete setup.` };
@@ -2451,11 +2496,13 @@ export class PlaybackEngine {
       if (check.bpm !== song.tempo || changed < step.resume)
         return { reason: "The tempo changes before this jump." };
       if (step.alternate && changed < step.alternate.resume) step.alternate = undefined;
-      if (!song.trueProgram && !song.trueVolume) continue;
       // N:175ce calls the ordinary locate reader, after releasing held
       // keys. Check both possible targets before offering either choice.
       for (const landing of [step, step.alternate]) {
         if (!landing) continue;
+        const dest = row === 0 ? this.rowAt(landing.resume) : 0;
+        if (dest) landing.destination = { row: dest + 1, pattern: song.arrangement[dest].patternIndex };
+        if (!song.trueProgram && !song.trueVolume) continue;
         const chase = this.locateChaseProvider?.(landing.resume, row === 0, this.currentPatternIndex);
         if (!chase || chase.stoppedByPat0)
           return { reason: "The saved program and volume at the restart could not be checked." };
@@ -3143,7 +3190,12 @@ export class PlaybackEngine {
       }
     }
     if (from > 0 || tracks.some(t => t.layer)) this.resetTrackStateFromTick(from, tracks);
-    for (const old of span.tracks) {
+    const forward = transition === "row" || transition === "window";
+    const boundary = span.base + end;
+    const skipping = forward && span.jumps?.some(j => j.through < boundary && boundary < j.resume);
+    // An ST relocate walks the new rows without playing them. Keep
+    // the original held keys until SPP, including across empty rows.
+    for (const old of skipping ? [] : (span.jumpTracks ?? span.tracks)) {
       // A currently muted part can become audible within this span.
       // Carry the key counts across its boundary even when still empty.
       const carry =
@@ -3159,7 +3211,7 @@ export class PlaybackEngine {
     }
     // N:16a82 starts the new pattern with a fresh status even if no
     // MIDI clock is on this cable. A streaming window is not a P_PATT.
-    if (transition === "row" && this.wire) this.wire.resetStatus(this.midiTime(time));
+    if (!skipping && transition === "row" && this.wire) this.wire.resetStatus(this.midiTime(time));
     // 3.21 chases on Start and on a manual locate. The Cycle interrupt
     // rewinds silently (N:115ba, 19254, 19280). Keep the last pass's levels,
     // mutes and programs, including the level restored by the next unmute.
@@ -3170,6 +3222,8 @@ export class PlaybackEngine {
       }
     }
     const next = this.makeSpan(row, from, time, tracks, transition);
+    if (forward && span.jumps?.some(j => boundary < j.resume)) next.jumps = span.jumps;
+    if (skipping) next.jumpTracks = span.jumpTracks ?? span.tracks;
     if (timing?.lead) {
       // The stored right locator fires early. Positioning at the previous
       // sixteenth can put the first few messages in the catch-up interval.
@@ -3309,7 +3363,7 @@ export class PlaybackEngine {
       if (!tail.pulse && (tail.scale !== this.getTempoScale() || tap?.pending) && tail.nextTick < end) {
         // Already queued events cannot be retimed. Apply live changes at the
         // first unscheduled tick, preserving phase without dropping voices.
-        const jumps = tail.jumps;
+        const { jumps, jumpTracks } = tail;
         tail = this.makeSpan(
           tail.row,
           tail.nextTick,
@@ -3318,6 +3372,7 @@ export class PlaybackEngine {
           "tempo",
         );
         tail.jumps = jumps;
+        tail.jumpTracks = jumpTracks;
         if (tap?.pending) {
           tap.pending = false;
           const target = tap.origin + this.clock.seconds(tail.base + tail.nextTick) / tail.scale;
@@ -3502,7 +3557,7 @@ export class PlaybackEngine {
         const event = track.events[idx];
         if (event.tick > until) break;
         track.nextEventIndex++;
-        if (span.jumps?.some(step => event.tick > step.through && event.tick < step.resume)) continue;
+        if (span.jumps?.some(step => span.base + event.tick > step.through && span.base + event.tick < step.resume)) continue;
         if (!terminal && event.tick >= end && (cut || event.type !== "note_off"))
           continue;
         if (inRange) {
@@ -3552,8 +3607,10 @@ export class PlaybackEngine {
 
   /** N:14bd2 walks the tracks backwards on Stop and locate. */
   private releaseAtariKeys(span: Span, when: number): void {
-    for (let i = span.tracks.length - 1; i >= 0; i--) {
-      const track = span.tracks[i];
+    const tracks = span.jumpTracks ?? span.tracks;
+    span.jumpTracks = undefined;
+    for (let i = tracks.length - 1; i >= 0; i--) {
+      const track = tracks[i];
       if (!track.layer && !this.resolveOutput(track.port))
         this.localNotes.push({ kind: "end", track, when, cycle: true });
       if (track.active.size) this.releaseTrack(track, when, true);
@@ -4013,7 +4070,8 @@ export class PlaybackEngine {
 
   /** Send note-offs for whatever a track still has sounding (exact per-event channel!) */
   private releaseTrack(track: ScheduledTrack, when?: number, atCycle = false): void {
-    // N:14db8 uses one rotated bitset per MIDI channel.
+    // N:14db8 walks one rotated bitset per track, high bit first. Keep
+    // distinct keys even when two channels would alias in that bitset.
     const bit = (key: number) => ((key >> 7) * 16 + key) & 127;
     const active = atCycle
       ? [...track.active].sort(([a], [b]) => bit(b) - bit(a))

@@ -162,10 +162,10 @@ async function source(p) {
     doc.close();
   }
 }
-async function observe(dir, key, p, record) {
+async function observe(dir, key, p, record, generate = source) {
   const name = join(dir, key),
     file = name + ".SON",
-    bytes = await source(p);
+    bytes = await generate(p);
   if (record && !fs.existsSync(join(name, "setup.json"))) {
     if (fs.existsSync(file)) assert.deepEqual(fs.readFileSync(file), bytes);
     else fs.writeFileSync(file, bytes, { flag: "wx" });
@@ -190,7 +190,7 @@ async function observe(dir, key, p, record) {
   assert.deepEqual(fs.readFileSync(file), bytes);
   return { bytes, ref: read(name) };
 }
-async function main(items = cases) {
+async function main(items = cases, generate = source) {
   const [d, mode = "record", ix = "0", step = "1", ...names] =
     process.argv.slice(2);
   assert(d && ["record", "progress", "compare", "export"].includes(mode));
@@ -219,7 +219,7 @@ async function main(items = cases) {
       continue;
     try {
       const p = items[key],
-        { bytes, ref } = await observe(dir, key, p, mode === "record");
+        { bytes, ref } = await observe(dir, key, p, mode === "record", generate);
       // A zero SPP during FA can also reach the align branch. Match that
       // byte separately and take each subsequent sample after a lag request.
       const samples = ref.reports

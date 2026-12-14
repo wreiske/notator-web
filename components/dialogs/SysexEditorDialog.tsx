@@ -212,6 +212,12 @@ function RestartChoices({
               <strong>
                 {step.alternate ? "Restart" : "Estimated restart"} at{" "}
                 {pos(step.resume)}
+                {step.destination && (
+                  <>
+                    {" · "}<span className="whitespace-nowrap">Arrange row {step.destination.row}</span>
+                    {" · "}<span className="whitespace-nowrap">Pattern {step.destination.pattern}</span>
+                  </>
+                )}
               </strong>
               {" · "}
               {step.attacks} note starts and {step.releases} releases skipped.

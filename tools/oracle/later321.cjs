@@ -173,13 +173,13 @@ async function compare(bytes, p, live, ref) {
     let initial;
     const direct = await playback(doc, s, 0, end, [], (engine) => {
       engine.setDinTiming(true);
-      initial = engine.inspectSetupJump(1, 0);
+      initial = engine.inspectSetupJump(p.pattern ?? 1, 0);
       engine.setDinTiming(false);
     });
     const missed = p.transfers?.filter((t) => t.skipped).length ?? 0;
     if (missed) {
       assert.match(initial.reason ?? "", /incomplete setup/);
-      initial = require("./burst321.cjs").inspect(doc, s, false);
+      initial = require("./burst321.cjs").inspect(doc, s, false, p.pattern);
     }
     assert(!initial.reason, initial.reason);
     assert.equal(initial.skipped, missed);
@@ -232,7 +232,7 @@ async function compare(bytes, p, live, ref) {
         if (vel) keys.set((status << 7) + key, { bytes: [status, key, 0] });
         else keys.delete((status << 7) + key);
       }
-      const down = Array.from(keys.values()).sort((a, b) => {
+      const down = p.heldAt ? p.heldAt(doc, step.through) : Array.from(keys.values()).sort((a, b) => {
         const index = ({ bytes: [status, key] }) =>
           status * 128 + ((key + 16 * status) & 127);
         return index(b) - index(a);

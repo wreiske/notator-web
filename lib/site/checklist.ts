@@ -144,6 +144,11 @@ export const checklist: Area[] = [
         "nearby-transfers-on-a-busy-cable",
       ),
       compared(
+        "Setup jumps across Arrange rows",
+        "The player predicted all 336 restarts across 272 captures, including 1,616 key releases on up to four chains. Check the destination row and pattern before trying a jump. A skipped packet limits replay to the built-in synth.",
+        "setup-jumps-across-arrange-rows",
+      ),
+      compared(
         "Program and volume after a setup jump",
         "In 256 runs the first estimate matched 245 of 288 restarts. Choosing the recorded position matched all 880 held-key releases and 448 program or volume restores. The TRUE switches control which settings come back.",
         "channel-messages-during-a-jump",

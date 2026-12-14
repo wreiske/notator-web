@@ -18,6 +18,8 @@ type Packet = {
 export interface Landing {
   position: number;
   resume: number;
+  /** 1-based Arrange row and pattern after crossing a row boundary. */
+  destination?: { row: number; pattern: number };
   attacks: number;
   releases: number;
   changes: number;
@@ -43,7 +45,7 @@ export interface SetupJump extends JumpStep {
   following?: JumpStep[];
   output?: { id: string; name: string };
 }
-export type JumpCheck = SetupJump | { reason: string };
+export type JumpCheck = SetupJump | { reason: string; needed?: number };
 
 type Part = {
   slot: number;
@@ -117,8 +119,8 @@ function countBefore(ticks: number[], before: number) {
 }
 
 /** N:15bc8 requests a locate once lag reaches 0x600 file ticks.
- * N:17514..17588 aligns to the previous sixteenth. Analyze the first
- * playback window only. Nearby writes share a ring. Require time for
+ * N:17514..17588 aligns to the previous sixteenth. Use absolute ticks
+ * within the checked rows. Nearby writes share a ring. Require time for
  * it to drain between groups, even at the later possible landing. */
 export function checkOpening(
   timing: SysExTiming | undefined,
@@ -195,7 +197,7 @@ export function checkOpening(
     }
   }
   if (!packets.some((p) => p.slot === slot))
-    return { reason: "Choose an unmuted setup track in the opening pattern." };
+    return { reason: "Choose an unmuted setup track that plays in the selected pattern." };
   // Stable sort retains scheduler order for simultaneous writes.
   packets.sort((a, b) => a.tick - b.tick);
   if (packets.length > 1) countTraffic(writes, clock);
@@ -298,9 +300,12 @@ export function checkOpening(
     const primary = landing(plan.songPosition);
     if (!primary)
       return {
+        needed: plan.songPosition * 48 >= end
+          ? Math.max(plan.songPosition, plan.alternatePosition ?? 0) * 48
+          : undefined,
         reason:
           plan.songPosition * 48 >= end
-            ? "The jump crosses the end of the opening pattern or playback window."
+            ? "The jump crosses the end of the song or playback window."
             : "Replay needs channel messages and complete setup packets on port A before the restart.",
       };
     const alternate = plan.alternatePosition
@@ -341,19 +346,22 @@ export function checkOpening(
 
 function selectStep<T extends JumpStep>(plan: T, position: number): T {
   if (position !== plan.alternate?.position) return plan;
-  const { resume, attacks, releases, changes, chase } = plan;
-  return {
+  const { resume, destination, attacks, releases, changes, chase } = plan;
+  const next = {
     ...plan,
     ...plan.alternate,
     alternate: {
       position: plan.position,
       resume,
+      ...(destination ? { destination } : {}),
       attacks,
       releases,
       changes,
       chase,
     },
   };
+  if (!plan.alternate.destination) delete next.destination;
+  return next;
 }
 
 /** Switch only between the two landings validated for this transfer. */
@@ -399,6 +407,8 @@ export function sameOpening(check: SetupJump, current: SetupJump) {
         step.position === now.position &&
         step.primary === now.primary &&
         step.resume === now.resume &&
+        step.destination?.row === now.destination?.row &&
+        step.destination?.pattern === now.destination?.pattern &&
         step.attacks === now.attacks &&
         step.releases === now.releases &&
         step.changes === now.changes &&
