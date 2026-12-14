@@ -138,9 +138,9 @@ export function PacketRecovery({
           </p>
           {guessed ? (
             <p>
-              Each complete GS, U-20/U-220 or MT-32 message can have up to three
-              damaged counts. A checksum can match different lengths, especially
-              with zero padding.
+              The check tries all damaged lengths together in each complete
+              GS, U-20/U-220 or MT-32 message. Zero padding can leave several
+              possible answers.
             </p>
           ) : (
             <p>

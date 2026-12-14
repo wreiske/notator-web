@@ -3,6 +3,7 @@ const assert = require("node:assert/strict");
 const {
   matrix,
   frames,
+  choices,
   damage,
 } = require("../tools/oracle/packet-recovery321.cjs");
 const { input } = require("../tools/oracle/gs-voices321.cjs");
@@ -43,7 +44,7 @@ test("Check all 31,760 damaged copies of the Atari GS, U-20 and packing inputs, 
   });
 });
 
-test("Require a matching track above three bad counts per frame and recheck the selection", async () => {
+test("Check four bad counts in each frame together, block ambiguous answers and recheck the selection", async () => {
   const { bytes } = await input(0, 1);
   const groups = frames(bytes);
   const bad = groups
@@ -53,7 +54,18 @@ test("Require a matching track above three bad counts per frame and recheck the 
   const d = await openSonDocument(broken);
   try {
     const r = d.packetRecovery(1, 0);
-    assert.equal(r.unmatched, 8);
+    const expected = groups
+      .slice(0, 2)
+      .flatMap((frame) =>
+        choices(frame, frame.filter((b) => b.block).slice(0, 4)),
+      );
+    assert.equal(r.invalid, 8);
+    assert.equal(r.ambiguous, 2);
+    assert.equal(r.unmatched, 0);
+    assert.deepEqual(
+      r.examples.map((e) => e.choices),
+      expected,
+    );
     assert.throws(() => d.packetRecoveryCopy(1, 0, r.revision), /exactly one/);
     assert.equal(d.reassembleSysexStreams(1, 0).length, 0);
     const other = await input(0, 2);

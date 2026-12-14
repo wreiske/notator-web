@@ -1,6 +1,8 @@
 //! Offline lengths for damaged SysEx blocks. N:18bce reads three bits per
 //! extension, independently of the marker. Never run a damaged count through
 //! the original transmitter. The guesses here are a preservation aid only.
+mod lengths;
+
 use super::{atari_dump_plan, roland_checksum, transmission, valid_dump, AtariDumpAction};
 use crate::image::*;
 use crate::roll::revision;
@@ -92,46 +94,27 @@ fn dt1(data: &[u8]) -> bool {
         && roland_checksum(&data[5..data.len() - 2]) == data[data.len() - 2]
 }
 
-/// Try *all* assignments together. An independent choice per extension
-/// could otherwise combine counts from two mutually exclusive solutions.
 fn trial(track: &mut TrackBlock, first: usize, last: usize, bad: &mut [Damage]) {
-    if bad.is_empty() || bad.len() > 3 {
+    if bad.is_empty() {
         return;
     }
-    let mut min_len = 0;
-    for event in track.events[first..=last].iter().step_by(2) {
-        if event.status() != 15 || event.ext.is_empty() {
-            return;
-        }
-        min_len += 2;
-        for i in 0..event.ext.len() {
-            let (data, n) = event.ext_payload(i);
-            min_len += if (1..=6).contains(&n) {
-                usize::from(n)
-            } else {
-                1
-            };
-            if min_len > 136 || (data[3] & 128 != 0) != (i + 1 == event.ext.len()) {
-                return;
-            }
-        }
+    lengths::solve(&track.events[first..=last], bad);
+    if bad.iter().any(|d| d.mask.count_ones() != 1) {
+        return;
     }
-    for mut choice in 0..6usize.pow(bad.len() as u32) {
-        for item in bad.iter() {
-            item.set(track, (choice % 6) as u8 + 1);
-            choice /= 6;
-        }
-        let events = &track.events[first..=last];
-        if let Some((packet, n)) = transmission(events, 0) {
-            if n == events.len() && dt1(&packet.data) {
-                for item in bad.iter_mut() {
-                    item.mask |= 1 << track.events[item.event].ext_payload(item.index).1;
-                }
-            }
-        }
+    // Always run a unique proposed solution through the real packet builder.
+    // Do not export counts based on the search alone.
+    for item in bad.iter() {
+        item.set(track, item.mask.trailing_zeros() as u8);
     }
+    let events = &track.events[first..=last];
+    let verified =
+        transmission(events, 0).is_some_and(|(packet, n)| n == events.len() && dt1(&packet.data));
     for item in bad {
         item.set(track, item.stored);
+        if !verified {
+            item.mask = 0;
+        }
     }
 }
 
@@ -362,6 +345,77 @@ mod tests {
         assert!(inspect(&img, TRACK, Some(&img)).is_err());
         assert!(inspect(&img, 0, None).is_err());
         assert!(inspect(&correct, TRACK, None).is_err());
+    }
+
+    #[test]
+    fn all_134_counts_can_be_forced_by_the_longest_frame() {
+        // The header straddles the first two one-byte extensions. Any
+        // additional byte, even zero padding, exceeds the DT1 size limit.
+        for total in [133, 134, 135] {
+            let mut img = setup();
+            let e = &mut img.track_mut(TRACK).unwrap().events[0];
+            e.ext = (0..total)
+                .map(|i| {
+                    let first = match i {
+                        0 => 0x42,
+                        1 => 0x12,
+                        _ => 0,
+                    };
+                    Event::pack_ext([first, 0, 0, if i + 1 == total { 128 } else { 0 }, 0, 0], 1)
+                })
+                .collect();
+            let saved = img.to_bytes();
+            for i in 0..total {
+                count(&mut img, 0, i, if i % 2 == 0 { 0 } else { 7 });
+            }
+            let r = inspect(&img, TRACK, None).unwrap();
+            assert_eq!(r.invalid, total);
+            assert_eq!(r.examples.len(), 16);
+            match total {
+                133 => {
+                    assert_eq!(r.ambiguous, 132);
+                    assert_eq!(r.examples[0].choices, [1]);
+                    assert_eq!(r.examples[1].choices, [1, 2]);
+                }
+                134 => {
+                    assert_eq!(r.unmatched + r.ambiguous, 0);
+                    assert_eq!(export(&img, TRACK, None, &r.revision).unwrap(), saved);
+                    continue;
+                }
+                _ => assert_eq!(r.unmatched, 135),
+            }
+            assert!(export(&img, TRACK, None, &r.revision).is_err());
+        }
+    }
+
+    #[test]
+    fn split_header_and_twenty_missing_lengths_with_nonzero_sums() {
+        // P_USER 126 continues after the model byte. The checksum is in a
+        // final intact block. Omitting even one byte loses 1..100 from a
+        // sum of 128, so exactly one joint solution should survive.
+        let mut img = setup();
+        let mut tail = vec![0x12];
+        tail.extend([1; 121]);
+        tail.push(7);
+        let t = img.track_mut(TRACK).unwrap();
+        t.events = vec![
+            pack_sysex_event(TICK_ORIGIN, &[0x41, 0, 0x16]).unwrap(),
+            encode_sysex_handshake(TICK_ORIGIN, SysExHandshake::WaitBytesContinue { count: 2 }),
+            pack_sysex_event(TICK_ORIGIN, &tail).unwrap(),
+        ];
+        let expected = img.to_bytes();
+        count(&mut img, 0, 0, 0);
+        for i in 0..20 {
+            count(&mut img, 2, i, 7);
+        }
+        let r = inspect(&img, TRACK, None).unwrap();
+        assert_eq!(r.invalid, 21);
+        assert_eq!(r.examples[0].choices, [1]);
+        assert_eq!(r.examples[1].choices, [6]);
+        assert_eq!(export(&img, TRACK, None, &r.revision).unwrap(), expected);
+        img.track_mut(TRACK).unwrap().events[1] =
+            encode_sysex_handshake(TICK_ORIGIN, SysExHandshake::WaitBytesRestart { count: 2 });
+        assert_eq!(inspect(&img, TRACK, None).unwrap().unmatched, 21);
     }
 
     #[test]

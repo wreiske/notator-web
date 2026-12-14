@@ -138,9 +138,9 @@ async function verify(bytes, bad, start, expected, stats) {
   }
 }
 
-async function matrix(root, quick = false) {
+async function matrix(root, quick = false, large = false) {
   const results = {};
-  for (const key of ["gs", "u20", "layout"]) {
+  for (const key of large ? ["gs", "u20"] : ["gs", "u20", "layout"]) {
     const stats = (results[key] = {
       songs: 0,
       frames: 0,
@@ -194,6 +194,17 @@ async function matrix(root, quick = false) {
       }
       for (const frame of groups) {
         const ext = frame.filter((b) => b.block);
+        if (large) {
+          if (ext.length < 4) continue;
+          // Brute force in JS at both ends of the packet. The first
+          // group covers the model/command, the last includes padding.
+          for (const end of ext.length === 4 ? [false] : [false, true]) {
+            const bad = end ? ext.slice(-4) : ext.slice(0, 4);
+            const expected = choices(frame, bad);
+            await verify(bytes, bad, (ix + Number(end)) % 2, expected, stats);
+          }
+          continue;
+        }
         for (const item of ext) {
           const expected = choices(frame, [item]);
           assert(expected[0].includes(item.length));
@@ -218,6 +229,8 @@ async function matrix(root, quick = false) {
 }
 module.exports = { matrix, frames, choices, damage };
 if (require.main === module)
-  matrix(process.argv[2], process.argv[3] === "quick").then((r) =>
-    console.log(JSON.stringify(r, null, 2)),
-  );
+  matrix(
+    process.argv[2],
+    process.argv[3] === "quick",
+    process.argv[3] === "large",
+  ).then((r) => console.log(JSON.stringify(r, null, 2)));

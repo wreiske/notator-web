@@ -796,7 +796,7 @@ export const checklist: Area[] = [
       ),
       partial(
         "Incomplete and ambiguous SysEx",
-        "A matching backup restored 31,760 damaged test copies. Checksums alone gave one answer for 7,996. Missing endings, skipped waits, damaged payloads and ambiguous lengths can still require the original records.",
+        "A matching backup restored 33,724 damaged test copies. Checksums alone gave one answer for 7,998. Missing endings, skipped waits, damaged payloads and ambiguous lengths can still require the original records.",
         "recovering-damaged-sysex-counts",
       ),
       compared(
