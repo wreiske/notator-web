@@ -131,6 +131,8 @@ Use the original printer adaptation and local font files when comparing stored s
 
 ## Hardware
 
+The [64-fader comparison](../tools/oracle/321.md#midi-mixer-and-cycle-chase) matched 9,539 proprietary mixer messages on port A, including muted level changes and restores. **Notator 3.21** Cycle timing retains the previous pass’s mix on a rewind. A manual locate restores earlier settings. The first position, program, volume and fader messages now share the paced output with Continue and the first notes. Hardware response remains unmeasured.
+
 The [bulk dump comparison](../tools/oracle/321.md#bulk-dump-replies) replayed 62 cases twice on the emulated ST. Each run matched the reconstructed bytes of 166 complete packets. P_USER 127 can send the following packet early while its saved position stays put. Response timeouts, two-byte payloads and effects on other tracks differ. In particular, the web transfer stops on timeout. Use the [device guide](device-setup.md#playback-and-live-connections) to choose a wait or inspect a song without enabling output.
 
 Use **M → Name** to change a channel label for a specific port. All [96 names](../tools/oracle/321.md#midi-port-labels) were checked against 3.21. Auto Map considers labels on ports that play notes. [MIDI Map](device-setup.md#port-assignments) keeps the six sets of sixteen channels separate through playback, live input, cueing and studio export. The 129 archived songs exercise single-port output. An additional generated song plays six instruments at once on A1 through F1. Tests check its program changes, bank selection, attacks, releases, chase, kit routing, volume, pan and reset with simulated devices.

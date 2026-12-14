@@ -232,6 +232,49 @@ for (const st of [false, true])
       assert.equal(a.notes().length, 0);
       if (op === "disconnect") assert.equal(b.notes().length, 1);
     });
+for (const paced of [false, true]) {
+  test(`locate chases between SPP and Continue, then keeps the mix on ST repeats (paced=${paced})`, async (t) => {
+    const { engine, pump } = setup(t, [[track([on(96), off(120)])]], 768, {
+      transport: { cycle: true, leftLocator: 96, rightLocator: 480 },
+    }, {
+      cycleTiming: () => ({ start: 96, release: 463, rewind: 96, lead: 16 }),
+    });
+    const out = device("A");
+    engine.setMidiOutput(out);
+    engine.setMidiClockEnabled(true);
+    engine.setDinTiming(paced);
+    engine.setMidiClockTransport({
+      sendSpp: (pos, at) => out.send([242, pos, 0], at),
+      sendRealtime: (b, at) => out.send([b], at),
+    });
+    const levels = Array.from({ length: 64 }, (_, i) => ({
+      kind: "rmgSwitch", port: 0,
+      bytes: [0xef - (i & 15), 3 - (i >> 4), 64 - i],
+    }));
+    const chases = [];
+    engine.setLocateChaseProvider((tick) => {
+      chases.push(tick);
+      return { messages: levels };
+    });
+    await engine.start();
+    for (let i = 1; i <= 115; i++) pump(i / 50);
+    assert.deepEqual(chases, [96]);
+    assert.deepEqual(out.packets.slice(0, 66).map((p) => p.bytes), [
+      [242, 2, 0], ...levels.map((m) => m.bytes), [251],
+    ]);
+    assert.equal(out.packets.filter((p) => p.bytes[0] === 242).length, 3);
+    assert.equal(out.notes().length, 3);
+    if (paced) {
+      near(out.packets[65].time - out.packets[0].time, 65 * 0.96);
+      assert.ok(out.notes()[0].time >= out.packets[65].time + 0.32);
+    }
+    engine.pause();
+    await engine.play();
+    assert.equal(chases.length, 2);
+    assert.ok(chases[1] > 96);
+  });
+}
+
 test("above 144.00 high resolution starts with the 3.21 zero position preamble", async (t) => {
   assert.equal(stDoubleStep(144, 2), false);
   assert.equal(stDoubleStep(144.01, 1), false);

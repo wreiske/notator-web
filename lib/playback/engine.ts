@@ -2255,39 +2255,33 @@ export class PlaybackEngine {
 
     if (this.isUsingArrangement()) {
       this.state = "stopped";
-      this.seekSongTick(startTarget);
+      this.seekSongTick(startTarget, false);
     } else {
       const clamped = Math.max(0, startTarget);
       this.pausePosition = clamped;
       this.resetTrackState();
       if (clamped > 0) this.resetTrackStateFromTick(clamped);
-      this.applyLocateChase(clamped);
     }
 
     this.tapRunning = fromTap;
+    const start = this.getSongTick();
+    if (start <= 0) this.applyLocateChase(start);
     this.state = "playing";
-    if (this.midiClockEnabled && this.midiClockTransport) {
-      // A song may begin with its first row at a later bar. The ST
-      // locates the actual start position and sends Continue there.
-      const start = this.getSongTick();
-      if (start <= 0) {
-        // N:15b22 advances two file ticks before N:174d4 masks bit
-        // zero. The result takes the position path even at bar one.
-        const doubleStep = start === 0 && !fromTap && !this.recordArmed &&
-          stDoubleStep(this.getTempo(), this.song.fileTickScale);
-        if (doubleStep || (this.classicTiming && this.leftLocator > 0))
-          this.midiClockTransport.sendSpp(0);
-        const paced = doubleStep && this.atariTiming && this.canPaceOutput() &&
-          this.resolveOutput(this.song.transport?.midiTiming?.clockPort ?? 0);
-        const at = paced ? performance.now() + this.launchTiming().hold - MIDI_BYTE_MS : undefined;
-        this.midiClockTransport.sendRealtime(0xfa, at); // MIDI Start
-      } else {
-        this.midiClockTransport.sendSpp(Math.floor(start / 48));
-        this.midiClockTransport.sendRealtime(0xfb); // MIDI Continue
-      }
+    if (start <= 0 && this.midiClockEnabled && this.midiClockTransport) {
+      // N:15b22 advances two file ticks before N:174d4 masks bit
+      // zero. The result takes the position path even at bar one.
+      const doubleStep = start === 0 && !fromTap && !this.recordArmed &&
+        stDoubleStep(this.getTempo(), this.song.fileTickScale);
+      if (doubleStep || (this.classicTiming && this.leftLocator > 0))
+        this.midiClockTransport.sendSpp(0);
+      const paced = doubleStep && this.atariTiming && this.canPaceOutput() &&
+        this.resolveOutput(this.song.transport?.midiTiming?.clockPort ?? 0);
+      const at = paced ? performance.now() + this.launchTiming().hold - MIDI_BYTE_MS : undefined;
+      this.midiClockTransport.sendRealtime(0xfa, at); // MIDI Start
     }
     this.callbacks.onStateChange?.("playing");
-    this.beginScheduling(this.pausePosition, !fromTap && this.recordArmed && this.countInTicks > 0, startTarget === 0 && !fromTap);
+    this.beginScheduling(this.pausePosition, !fromTap && this.recordArmed && this.countInTicks > 0,
+      startTarget === 0 && !fromTap, start);
   }
 
   /**
@@ -2316,19 +2310,36 @@ export class PlaybackEngine {
     const chaseTick = this.isUsingArrangement()
       ? this.currentEntryTickPosition + this.pausePosition
       : this.pausePosition;
-    this.applyLocateChase(chaseTick);
+    if (chaseTick <= 0) this.applyLocateChase(chaseTick);
 
     this.state = "playing";
-    if (this.midiClockEnabled && this.midiClockTransport) {
-      if (chaseTick <= 0) {
-        this.midiClockTransport.sendRealtime(0xfa); // MIDI Start
-      } else {
-        this.midiClockTransport.sendSpp(Math.floor(chaseTick / 48));
-        this.midiClockTransport.sendRealtime(0xfb); // MIDI Continue
-      }
-    }
+    if (chaseTick <= 0 && this.midiClockEnabled && this.midiClockTransport)
+      this.midiClockTransport.sendRealtime(0xfa);
     this.callbacks.onStateChange?.("playing");
-    this.beginScheduling(this.pausePosition);
+    this.beginScheduling(this.pausePosition, false, false, chaseTick);
+  }
+
+  /** Send position, then remembered device settings, then Continue.
+   * A full 64-fader restore can occupy a single DIN link for over 120 ms.
+   * Enqueue it on the same link as the first notes and F8. */
+  private continueFrom(tick: number) {
+    const clock = this.midiClockEnabled ? this.midiClockTransport : null;
+    const port = this.song?.transport?.midiTiming?.clockPort ?? 0;
+    const out = this.wire && this.resolveOutput(port);
+    const when = this.now();
+    this.performanceOffsetMs = performance.now() - when * 1000;
+    const at = this.midiTime(when);
+    const position = Math.floor(tick / 48);
+    if (clock) {
+      if (this.wire && out) this.scheduleClock(at, position);
+      else clock.sendSpp(position);
+    }
+    this.applyLocateChase(tick, this.wire ? when : undefined);
+    if (clock) {
+      if (this.wire && out)
+        this.wire.transport(out.id, at, 1, time => clock.sendRealtime(0xfb, time));
+      else clock.sendRealtime(0xfb);
+    }
   }
 
   /** Pause playback in place */
@@ -2607,11 +2618,12 @@ export class PlaybackEngine {
     };
   }
 
-  private beginScheduling(from = 0, withCountIn = false, start = false): void {
+  private beginScheduling(from = 0, withCountIn = false, start = false, continueAt = 0): void {
     this.devices.cancelTransfers();
     this.stopScheduler();
     this.prepareHardware();
     this.openWire(start && !withCountIn);
+    if (continueAt > 0) this.continueFrom(continueAt);
     this.reportClock();
     if (this.editorLength===null)
       this.touch?.start(this.touchEnabled ?? !!this.song?.humanTouchSync, performance.now());
@@ -2933,9 +2945,12 @@ export class PlaybackEngine {
         if (old.active.size) this.releaseTrack(old, time, !!timing);
       }
     }
-    if (transition === "cycle") {
-      this.applyLocateChase(timing?.rewind ?? this.leftLocator, time, rows[row]?.patternIndex);
-      if (!timing && this.midiClockEnabled) {
+    // 3.21 chases on Start and on a manual locate. The Cycle interrupt
+    // rewinds silently (N:115ba, 19254, 19280). Keep the last pass's levels,
+    // mutes and programs, including the level restored by the next unmute.
+    if (transition === "cycle" && !timing) {
+      this.applyLocateChase(this.leftLocator, time, rows[row]?.patternIndex);
+      if (this.midiClockEnabled) {
         this.scheduleClock(this.midiTime(time), Math.floor(this.leftLocator / 48));
       }
     }

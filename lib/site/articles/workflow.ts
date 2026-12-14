@@ -90,6 +90,7 @@ export const thruGuide: Guide = {
     {
       title: "Start in the middle of a song",
       body: "If playback sounds different after jumping to a chorus, check the **Flags** tab. **TRUE Program** chases earlier Program Changes and **TRUE Volume** chases controller 7. Choose **Apply Song Flags**. Compare a start at the chorus with a run from the beginning. A sound bank sent by SysEx may still require its setup track.",
+      note: "With **Flags → Cycle timing → Notator 3.21**, the next pass keeps the mix from the end of the last pass. To reset the mix on each pass, put the changes inside the loop. A song with original MIDI Mixer automation needs its intended mixer on port A. A synth there may interpret the faders as pitch bends.",
     },
   ],
   related: ["connect-midi", "record-midi", "sysex-and-banks"],

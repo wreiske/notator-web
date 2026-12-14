@@ -189,7 +189,7 @@ if (require.main === module)
     process.exitCode = 1;
   });
 module.exports = { playback, openSonDocument, sequence };
-async function playback(doc, song, start, end, trace, configure, pacedLike) {
+async function playback(doc, song, start, end, trace, configure, pacedLike, includeLocate = false) {
   let time = 0,
     late = 0,
     step = 0;
@@ -212,7 +212,8 @@ async function playback(doc, song, start, end, trace, configure, pacedLike) {
     send(bytes, when) {
       if (when === undefined) {
         immediate.push(bytes);
-        return;
+        if (!includeLocate || time !== 0) return;
+        when = time;
       }
       if (when + 0.00001 < time) late++;
       actual.push({ time: when, bytes });
@@ -295,7 +296,8 @@ async function playback(doc, song, start, end, trace, configure, pacedLike) {
         );
       let ready = 0, previous = 0;
       for (const { time, bytes } of trace) {
-        if (bytes[0] !== 0xf8 && bytes[0] > 0xf0) continue;
+        if (bytes[0] !== 0xf8 && bytes[0] > 0xf0 &&
+            !(includeLocate && [0xf2, 0xfb].includes(bytes[0]))) continue;
         assert.ok(time >= ready - 1e-6, "Overlapping cable packets");
         const compressed = running && bytes[0] < 0xf0 && previous === bytes[0];
         ready = time + (bytes.length - Number(compressed)) * 0.32;

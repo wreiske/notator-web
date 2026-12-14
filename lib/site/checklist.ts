@@ -554,10 +554,10 @@ export const checklist: Area[] = [
         "Standard Web MIDI needs complete messages. Certain split transfers require a compatible raw serial adapter, read and write access and a local song.",
         bank + "playback-and-live-connections",
       ),
-      partial(
-        "MIDI mixer hardware",
-        "The mixer uses port A and its own pitch-bend messages, bypassing GM remapping and the internal synth. Its target hardware matters.",
-        bank + "playback-and-live-connections",
+      compared(
+        "MIDI mixer output",
+        "All 64 faders and levels 0–255 were exercised. Two runs matched 9,539 and 9,543 messages, including muted changes and restores. Cycle repeats now keep the previous mix. A physical console remains untested.",
+        "midi-mixer-and-cycle-chase",
       ),
       partial(
         "Original instrument tone",
@@ -566,7 +566,7 @@ export const checklist: Area[] = [
       ),
       unknown(
         "Physical studio validation",
-        "Real synth replies, electrical signals, interface delays, tape decks and external gates have not been measured across every supported setup.",
+        "Physical mixer response, synth replies, electrical signals, interface delays, tape decks and external gates still need checks on the equipment.",
         report + "#hardware",
       ),
     ],

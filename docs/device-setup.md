@@ -135,6 +135,12 @@ Only local songs can transmit setup dumps. Select the output and enable SysEx be
 - P_USER 127 closes the message, waits for ST input bytes and starts a new message. When the command is directly between an extended packet and the next packet, 3.21 reads both ahead. Playback can send the second packet before its saved tick. The editor preserves the original positions.
 - P_USER 126 preserves the split positions inside one message. Zero-byte waits work directly on Web MIDI. The [Web MIDI specification](https://www.w3.org/TR/webmidi/#dom-midioutput-send) requires complete messages, so a nonzero mid-packet wait is blocked before sending the packet. In supported browsers the editor can send that sequence on a dedicated half-duplex or full-duplex raw MIDI adapter with both read and write streams at 31,250 baud. The user explicitly chooses that adapter through [Web Serial](https://developer.mozilla.org/en-US/docs/Web/API/Serial/requestPort) for each transfer. Normal USB MIDI interfaces should use Web MIDI.
 
+### MIDI Mixer and locate
+
+Notator’s 64-fader MIDI Mixer sends proprietary pitch-bend messages on **port A**. A regular synthesizer can interpret them as pitch changes. Route port A to the intended mixer before playing a local song with mixer automation. The GM map and built-in synth do not reinterpret those faders.
+
+At a nonzero left locator, playback restores the remembered levels and mutes before MIDI Continue. In **Flags → Cycle timing → Notator 3.21**, a repeat carries the last level, mute, program and volume into the next pass. A manual locate chases again. With **TRUE Program** or **TRUE Volume** enabled, this includes earlier program changes or CC7. A patch bank sent by SysEx still needs its setup track.
+
 ### Setup time and the first notes
 
 Select a track and choose **MIDI → SysEx Bulk Dump Editor**. The minimum DIN time covers complete framed messages, including joined P_USER 126 continuations. An 8,192-byte bank takes about 2.62 seconds. A reply, a gap between events or other traffic can increase the time. The display works offline and on shared songs without enabling transmission.
