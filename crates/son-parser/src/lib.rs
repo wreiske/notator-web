@@ -37,6 +37,7 @@ pub mod options;
 pub mod play;
 pub mod quantize;
 pub mod record;
+pub mod saved_take;
 pub mod rmg;
 pub mod roll;
 pub mod articulation;

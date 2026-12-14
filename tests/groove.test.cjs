@@ -22,6 +22,7 @@ const {
   adaptiveIssues,
   rhythmGuide,
   gridChoices,
+  compareAttacks,
 } = require("../lib/notator/timing.ts");
 const {
   GrooveDesignDialog,
@@ -232,6 +233,54 @@ test("Atari template warning exports a separate grid and keeps the live song int
   assert.deepEqual(copy.grooveTemplateRisk(draft)?.extensions, 1);
   assert.throws(() => doc.cleanGrooveCopy(16, draft));
   assert.deepEqual(doc.toBytes(), before);
+});
+
+test("the separate Undo comparison follows the file swap and leaves the open song alone", async (t) => {
+  const {
+    SavedTakeDialog,
+  } = require("../components/dialogs/SavedTakeDialog.tsx");
+  const doc = await newSonDocument();
+  t.after(() => doc.close());
+  assert.equal(doc.savedTake(), undefined);
+  const phrase = (dt) =>
+    [0, 28, 56, 745, 834, 2102].map((start, i) => ({
+      start: start + (i % 2 ? dt : 0),
+      end: start + 45,
+      key: 60 + i,
+      velocity: 81 + i,
+    }));
+  doc.setTrackNotes(1, 2, phrase(0));
+  doc.setTrackNotes(1, 2, phrase(7));
+  const before = doc.toBytes().slice();
+  const r = doc.savedTake();
+  assert.equal(r.slot, 34);
+  assert.equal(doc.songData().hasSavedTake, true);
+  const body = renderToStaticMarkup(
+    createElement(SavedTakeDialog, {
+      doc,
+      filename: "probe.SON",
+      tempo: 120,
+      onClose: assert.fail,
+    }),
+  );
+  assert.match(body, /P1 T3/);
+  assert.match(body, /3 matching attacks/);
+  assert.match(body, /Next difference/);
+  assert.match(body, /Download Undo copy/);
+  const copy = await openSonDocument(doc.savedTakeCopy(r.revision));
+  t.after(() => copy.close());
+  assert.deepEqual(copy.savedTake().current, r.saved);
+  assert.deepEqual(copy.savedTake().saved, r.current);
+  assert.deepEqual(doc.toBytes(), before);
+  doc.undoTrack();
+  assert.throws(() => doc.savedTakeCopy(r.revision), /changed/);
+  assert.deepEqual(doc.toBytes(), copy.toBytes());
+  const a = [-10, 42, 1, 88],
+    b = [78, 48, 1, 33];
+  assert.deepEqual(compareAttacks([a, a, b], [b, a]), {
+    matches: 2,
+    different: new Set([-10]),
+  });
 });
 
 test("all four Groove Design panels render without triggering an edit", async (t) => {

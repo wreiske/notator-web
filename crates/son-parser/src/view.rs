@@ -801,6 +801,7 @@ pub fn build_through(img: &SonImage, last: u16) -> SongData {
         true_volume,
         // Undo is a swap. A first write to a vacant track has an empty
         // Slot 2, and undoing that write leaves an empty destination.
+        has_saved_take: crate::saved_take::available(img),
         undo_slot: {
             let target = img.param_u16(0x024);
             if target > SLOT_UNDO && (target as usize) < SLOT_COUNT

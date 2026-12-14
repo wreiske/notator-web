@@ -226,6 +226,7 @@ export interface SongData {
   arrangeMode?: boolean;
   /** Target of the Slot 2 swap, including an empty prior track. Zero if none. */
   undoSlot?: number;
+  hasSavedTake?: boolean;
   /** `.SON` header `0x32B bit 0`: 32 Tracks per Pattern mode */
   tracks32Mode?: boolean;
   /** `.SON` header `0x32B bit 5`: TRUE Program locate chase */
@@ -1606,6 +1607,20 @@ export type TimingEdit =
   | {kind: "humanize"; amount: number; seed: number};
 
 export type TimingAttack = [fileTick: number, key: number, channel: number, velocity: number];
+export interface SavedTake {
+  name: string;
+  muted: boolean;
+  events: number;
+  offsets: number;
+  attacks: TimingAttack[];
+}
+export interface SavedTakeComparison {
+  slot: number;
+  revision: string;
+  ppq: number;
+  current: SavedTake;
+  saved: SavedTake;
+}
 export type TimingChange = [
   sourceIndex: number, status: number, key: number, channel: number,
   oldTick: number, newTick: number, oldValue: number, newValue: number,

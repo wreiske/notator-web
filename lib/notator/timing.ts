@@ -104,21 +104,31 @@ export function boundaryJump({ changes }: TimingPreview) {
  * duplicates and reordering by the Atari insertion sort. */
 export function timingChanges({ before, after, changes }: TimingPreview) {
   if (changes) return changes.filter(changedAttack).length;
+  return Math.max(before.length, after.length) - compareAttacks(before, after).matches;
+}
+
+/** Independently saved takes have no shared IDs. Compare the exact multiset
+ * of tick, key, channel and velocity, without guessing which note moved. */
+export function compareAttacks(before: TimingAttack[], after: TimingAttack[]) {
   const counts = new Map<string, number>();
   for (const n of before) {
     const k = n.join("/");
     counts.set(k, (counts.get(k) ?? 0) + 1);
   }
   let matches = 0;
+  const different = new Set<number>();
   for (const n of after) {
     const k = n.join("/");
     const remaining = counts.get(k) ?? 0;
     if (remaining > 0) {
       counts.set(k, remaining - 1);
       matches++;
+    } else {
+      different.add(n[0]);
     }
   }
-  return Math.max(before.length, after.length) - matches;
+  for (const n of before) if (counts.get(n.join("/"))) different.add(n[0]);
+  return { matches, different };
 }
 
 export function timingWindows(report: TimingPreview, beats = 4) {

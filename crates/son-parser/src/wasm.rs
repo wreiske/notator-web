@@ -1264,6 +1264,18 @@ impl SonDocument {
         true
     }
 
+    /// Inspect both physical tracks without disturbing any Undo history.
+    #[wasm_bindgen(js_name = savedTake)]
+    pub fn saved_take(&self) -> Result<JsValue, JsError> {
+        to_js(&crate::saved_take::compare(&self.image))
+    }
+
+    /// Swap only in a verified, independent download.
+    #[wasm_bindgen(js_name = savedTakeCopy)]
+    pub fn saved_take_copy(&self, expected: &str) -> Result<Vec<u8>, JsError> {
+        crate::saved_take::export(&self.image, expected).map_err(err)
+    }
+
     /// Notator 3.21 Track Undo (`0x8E`): swaps Undo slot 2 back into the track
     /// recorded in header word `0x24`. Returns the restored slot, or -1 if none.
     #[wasm_bindgen(js_name = undoTrack)]

@@ -103,6 +103,7 @@ import type {
   UpgradeReport,
   UserGrooveEntry,
   GrooveRisk,
+  SavedTakeComparison,
 } from "./types";
 
 type WasmModule = typeof import("@/lib/son-parser-wasm/son_parser");
@@ -314,6 +315,8 @@ export interface SonDocument extends PlaySource {
   upgradeResetsChannelNames(): boolean;
   /** Notator 3.21 Track Undo: swaps Undo slot 2 back; returns restored slot or -1. */
   undoTrack(): number;
+  savedTake(): SavedTakeComparison | undefined;
+  savedTakeCopy(revision: string): Uint8Array;
   liveTransformNames(): string[];
   transformBank(pattern: number, track: number): TransformBank;
   /** Without a revision this only previews the change. */
@@ -1021,6 +1024,8 @@ function wrapDoc(doc: InstanceType<WasmModule["SonDocument"]>, mod: WasmModule):
     upgradeTo321: () => doc.upgradeTo321() as UpgradeReport,
     upgradeResetsChannelNames: () => doc.upgradeResetsChannelNames(),
     undoTrack: () => doc.undoTrack(),
+    savedTake: () => doc.savedTake() as SavedTakeComparison | undefined,
+    savedTakeCopy: (revision) => doc.savedTakeCopy(revision),
     liveTransformNames: () => doc.liveTransformNames() as string[],
     transformBank: (p, t) => doc.transformBank(p, t) as TransformBank,
     transformEdit: (p, t, edit, revision) => doc.transformEdit(p, t, edit, revision) as TransformPreview,

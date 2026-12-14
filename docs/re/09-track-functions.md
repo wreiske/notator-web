@@ -285,7 +285,9 @@ Transform with D1=0.
     header[0x24]`, exchanges `slot_table[2]` and `slot_table[target]` in place
     without moving heap blocks or renaming tracks, and writes `target` back to
     `header[0x24]` (exact Undo/Redo involution, including when either slot is
-    empty).
+    empty). The [two independent saves](../../tools/oracle/321.md#saved-undo-tracks)
+    use C:4227c with stack arguments 0x0c, 0x6100. The file stores no
+    direction bit, so a saved alternative can also be a Redo.
   * Sort with trap 0x1e, commit with undo. Open/close `C:0x31608` does not
     commit by itself.
 * **Check: Duplicated** `C:0x2ccb2`, after its alert (OK = 2):

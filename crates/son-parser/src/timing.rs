@@ -59,7 +59,7 @@ pub struct TimingPreview {
     pub fixed: Option<usize>,
 }
 
-fn attacks(t: &TrackBlock) -> Vec<(i32, u8, u8, u8)> {
+pub(crate) fn attacks(t: &TrackBlock) -> Vec<(i32, u8, u8, u8)> {
     t.events
         .iter()
         .filter(|e| e.is_note_on())

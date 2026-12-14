@@ -25,6 +25,8 @@ Songs without a saved Stop can still end in 3.21. **Flags → Playback end → A
 
 ## Editing
 
+Before editing an archive file, try **Edit → Compare Undo track**. This reads the file's other take without consuming the slot. All [254 Undo and Redo comparisons](../tools/oracle/321.md#saved-undo-tracks) matched the original service. Of 127 pattern targets, 117 had a usable alternate. The player compares attacks by pitch, file tick, channel and velocity. **Download Undo copy** performs the swap only in the copy. A ghost, an unreadable track, an empty backup or a special slot such as the arrangement has no ordinary take to compare.
+
 Use the horizontal piano roll to edit the source behind repeated notes. Open **Edit → Event List** or press **E** for the individual file records. **K** in that editor opens Matrix. **G** toggles the graphic timing column. **J** opens Hyper Edit. From the main page, **K** instead opens [Graphic Arrange](re/15-arrange.md).
 
 A **Recovered** badge marks a track with a readable start and a damaged ending. Select it or open its editor to make a separate, editable local copy. Recovery keeps consecutive, time-ordered MIDI channel events up to the first unsupported record. It replaces only the damaged track’s ending, preserves the other blocks and leaves the original and its Undo slot intact. A privately tested copy reopened and resaved in 3.21. Original and repaired runs had identical decoded messages and clock counts, including 3,287 attacks.

@@ -148,6 +148,11 @@ export const checklist: Area[] = [
         "event-list-round-trips",
       ),
       compared(
+        "Undo and Redo tracks",
+        "All 254 Undo and Redo saves across 127 files matched. Compare Undo track found 117 usable alternatives, including 12 deleted tracks with notes. The file does not say which take came first.",
+        "saved-undo-tracks",
+      ),
+      compared(
         "Matrix and timing beams",
         "295 gestures covered off-grid boundaries, zoom, sampling and chord lengths at both resolutions.",
         "matrix-and-the-graphic-event-list",

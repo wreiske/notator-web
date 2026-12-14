@@ -106,6 +106,8 @@ pub struct SongData {
     pub true_volume: bool,
     /// Target for a swap with Undo Slot 2, including an empty previous track.
     pub undo_slot: u16,
+    /// An independent physical track is available in Undo slot 2.
+    pub has_saved_take: bool,
     /// Things in this file the library does not handle yet.
     pub warnings: Vec<String>,
 }

@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   boundaryJump,
   changedAttack,
+  compareAttacks,
   rhythmGuide,
   timingChanges,
   timingWindows,
@@ -187,16 +188,33 @@ function Changes({
 export function GroovePreview({
   preview,
   bpm,
+  savedTake = false,
 }: {
   preview: TimingPreview;
   bpm: number;
+  savedTake?: boolean;
 }) {
   const { length, starts } = useMemo(() => timingWindows(preview), [preview]);
   const changes = useMemo(() => timingChanges(preview), [preview]);
   const jump = useMemo(() => boundaryJump(preview), [preview]);
+  const comparison = useMemo(() => {
+    if (!savedTake) return;
+    const { matches, different } = compareAttacks(
+      preview.before,
+      preview.after,
+    );
+    const windows = new Set(
+      Array.from(different, (tick) => Math.floor(tick / length) * length),
+    );
+    return { matches, windows };
+  }, [savedTake, preview, length]);
   const [page, setPage] = useState(0);
   const index = Math.min(page, starts.length - 1);
   const start = starts[index];
+  const nextDiff =
+    comparison &&
+    (starts.find((n) => n > start && comparison.windows.has(n)) ??
+      starts.find((n) => n < start && comparison.windows.has(n)));
   const [playing, setPlaying] = useState<"before" | "after" | null>(null);
   const [problem, setProblem] = useState("");
   const audio = useRef<AudioContext | null>(null);
@@ -269,35 +287,47 @@ export function GroovePreview({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h3 className="font-semibold text-notator-text">
-            {changes.toLocaleString()} of{" "}
-            {preview.before.length.toLocaleString()} attacks changed
+            {comparison
+              ? `${comparison.matches.toLocaleString()} matching ${comparison.matches === 1 ? "attack" : "attacks"}`
+              : `${changes.toLocaleString()} of ${preview.before.length.toLocaleString()} attacks changed`}
           </h3>
           <span className="text-[11px] text-notator-text-muted">
             Hear timing and accents at {Math.round(bpm)} BPM · {preview.ppq} PPQ
           </span>
         </div>
-        <div className="flex items-center gap-1 text-xs tabular-nums">
-          <button
-            type="button"
-            aria-label="Previous rhythm window"
-            className="notator-btn rounded"
-            disabled={index === 0}
-            onClick={() => setPage(index - 1)}
-          >
-            <ChevronLeft size={15} />
-          </button>
-          <span className="min-w-28 text-center">
-            Ticks {start}–{start + length - 1}
-          </span>
-          <button
-            type="button"
-            aria-label="Next rhythm window"
-            className="notator-btn rounded"
-            disabled={index + 1 >= starts.length}
-            onClick={() => setPage(index + 1)}
-          >
-            <ChevronRight size={15} />
-          </button>
+        <div className="flex flex-wrap items-center gap-1 text-xs tabular-nums">
+          {nextDiff != null && (
+            <button
+              type="button"
+              className="notator-btn rounded"
+              onClick={() => setPage(starts.indexOf(nextDiff))}
+            >
+              Next difference
+            </button>
+          )}
+          <div className="inline-flex items-center gap-1">
+            <button
+              type="button"
+              aria-label="Previous rhythm window"
+              className="notator-btn rounded"
+              disabled={index === 0}
+              onClick={() => setPage(index - 1)}
+            >
+              <ChevronLeft size={15} />
+            </button>
+            <span className="min-w-28 text-center">
+              Ticks {start}–{start + length - 1}
+            </span>
+            <button
+              type="button"
+              aria-label="Next rhythm window"
+              className="notator-btn rounded"
+              disabled={index + 1 >= starts.length}
+              onClick={() => setPage(index + 1)}
+            >
+              <ChevronRight size={15} />
+            </button>
+          </div>
         </div>
       </div>
       {(["before", "after"] as const).map((side) => (
@@ -313,7 +343,13 @@ export function GroovePreview({
             disabled={!preview[side].length}
           >
             {playing === side ? <Square size={12} /> : <Play size={12} />}{" "}
-            {side === "before" ? "Before" : "After"}
+            {savedTake
+              ? side === "before"
+                ? "Current"
+                : "Undo slot"
+              : side === "before"
+                ? "Before"
+                : "After"}
           </button>
           <Lane
             hits={preview[side]}

@@ -158,6 +158,7 @@ const SysexEditorDialog = deferDialog(() => import("@/components/dialogs/SysexEd
 const ScoreLayoutDialog = deferDialog(() => import("@/components/dialogs/ScoreLayoutDialog").then(m => m.ScoreLayoutDialog));
 const MidiOptionsDialog = deferDialog(() => import("@/components/dialogs/MidiOptionsDialog").then(m => m.MidiOptionsDialog));
 const GrooveDesignDialog = deferDialog(() => import("@/components/dialogs/GrooveDesignDialog").then(m => m.GrooveDesignDialog));
+const SavedTakeDialog = deferDialog(() => import("@/components/dialogs/SavedTakeDialog").then(m => m.SavedTakeDialog));
 const MidiMixerDialog = deferDialog(() => import("@/components/dialogs/MidiMixerDialog").then(m => m.MidiMixerDialog));
 const EventListEditor = deferDialog(() => import("@/components/tracks/EventListEditor").then(m => m.EventListEditor));
 const ArrangementEditor = deferDialog(() => import("@/components/tracks/ArrangementEditor").then(m => m.ArrangementEditor));
@@ -374,6 +375,8 @@ function PlayerContent() {
   const [grooveDesignDialog, setGrooveDesignDialog] =
     useState<{ tab: GrooveDesignTab; pattern: number; track: number; mode?: number; index?: number; scope?: TimingScope } | null>(null);
   const [showMidiMixer, setShowMidiMixer] = useState(false);
+  const [compareUndo, setCompareUndo] = useState(false);
+  const openSavedTake = useCallback(() => setCompareUndo(true), []);
   const [promptRequest, setPromptRequest] = useState<PromptRequest | null>(
     null,
   );
@@ -425,7 +428,7 @@ function PlayerContent() {
     arrangeDialog || showSongSettings || showScoreEditor || showNotepad || keyWindow ||
     showFittime || processDialog || mapsDialog || copyDialog || tempoSyncDialog ||
     rmgHyperDialog || showSysexEditor || scoreLayoutDialog || midiOptionsDialog ||
-    grooveDesignDialog || showMidiMixer || promptRequest || showPublish || channelMapDialog);
+    grooveDesignDialog || compareUndo || showMidiMixer || promptRequest || showPublish || channelMapDialog);
   const tracking = recordingActive || recordArmed || punchActive;
   const editing = modalEditing || tracking;
   useEffect(() => {
@@ -713,6 +716,7 @@ function PlayerContent() {
       setChannelMap(null);
       setChannelMapDialog(null);
       setGrooveDesignDialog(null);
+      setCompareUndo(false);
       setProcessDialog(null);
       setDirty(false);
       setError(null);
@@ -2867,6 +2871,7 @@ function PlayerContent() {
   const openArrangeCopy = useCallback(() => setCopyDialog("arr2pat"), []);
   const closeSong = useCallback(() => {
     setGrooveDesignDialog(null);
+    setCompareUndo(false);
     setProcessDialog(null);
     loadId.current++;
     setShowSongPicker(false);
@@ -3261,7 +3266,7 @@ function PlayerContent() {
   const stepTarget = editor ? { pattern: editor.filePattern, track: editor.fileTrack } : eventList ?? selectedTrackTarget;
   const stepHost: StepHost | undefined = song && stepTarget && !(
     showSongPicker || memoryBank || showSongSettings || showNotepad || mapsDialog || scoreLayoutDialog ||
-    processDialog || arrangeDialog || copyDialog || midiOptionsDialog || grooveDesignDialog ||
+    processDialog || arrangeDialog || copyDialog || midiOptionsDialog || grooveDesignDialog || compareUndo ||
     rmgHyperDialog || showSysexEditor || showMidiMixer || showFittime || tempoSyncDialog ||
     promptRequest || showPublish || showLogin || channelMapDialog || loadingFile
   ) ? {
@@ -3524,6 +3529,7 @@ function PlayerContent() {
         onToggleAutodrop={handleToggleAutodrop}
         onToggleClick={handleToggleClick}
         onUndoTrack={handleUndoTrack}
+        onCompareUndo={song.hasSavedTake && !tracking ? openSavedTake : undefined}
         onNewSong={() => confirmReplace(handleNewSong)}
         onLoadFileClick={handleLoadFileClick}
         onDemoLoad={(path, name) => confirmReplace(() => handleDemoLoad(path, name))}
@@ -4730,6 +4736,14 @@ function PlayerContent() {
         />
       )}
 
+      {compareUndo && docRef.current && (
+        <SavedTakeDialog
+          doc={docRef.current}
+          filename={songFileName || songName || "SONG"}
+          tempo={tempo}
+          onClose={() => setCompareUndo(false)}
+        />
+      )}
       {grooveDesignDialog && docRef.current && (
         <GrooveDesignDialog
           open

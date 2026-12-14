@@ -79,6 +79,16 @@ export const editingGuides: Guide[] = [
         ],
       },
       {
+        title: "Check the Undo track in an old song",
+        body: "Choose **Edit → Compare Undo track** before making changes. If the command is available, Notator kept another track in the song. It can even contain a part you deleted. Check the pattern and track number at the top. Either version may be the newer one.",
+        steps: [
+          "Compare the number of attacks and events. Offsets count events with timing corrections in memory.",
+          "Press **Current** or **Undo slot** to hear the accents as clicks. Choose **Next difference** to skip to another four-beat window with a different tick, key, channel or velocity.",
+          "Choose **Download Undo copy** to save a separate song with the other take in place. The open song stays unchanged.",
+        ],
+        note: "The file has one shared Undo slot. A new edit can replace it. [Cloud revisions](/guides/revision-history) keep separate versions of the whole song.",
+      },
+      {
         title: "Save the right version",
         body: "Use the roll’s **Save** button to commit its draft. For a local file, save the .SON separately. For a drive song, wait for the cloud confirmation. To change just the final bar, [make an independent pattern](/guides/arrange-patterns) for that bar and edit the new copy.",
       },

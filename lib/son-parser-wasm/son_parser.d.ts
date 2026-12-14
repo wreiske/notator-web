@@ -642,6 +642,14 @@ export class SonDocument {
      */
     saveSeq(pattern: number, track: number): Uint8Array;
     /**
+     * Inspect both physical tracks without disturbing any Undo history.
+     */
+    savedTake(): any;
+    /**
+     * Swap only in a verified, independent download.
+     */
+    savedTakeCopy(expected: string): Uint8Array;
+    /**
      * Read Slot 7 Score Font Styles (`+0x27B0..+0x2825`), or `null` if no Slot 7.
      */
     scoreFontStyles(): any;
@@ -1206,6 +1214,8 @@ export interface InitOutput {
     readonly sondocument_savePrt: (a: number, b: any) => [number, number, number, number];
     readonly sondocument_saveRef: (a: number) => [number, number, number, number];
     readonly sondocument_saveSeq: (a: number, b: number, c: number) => [number, number, number, number];
+    readonly sondocument_savedTake: (a: number) => [number, number, number];
+    readonly sondocument_savedTakeCopy: (a: number, b: number, c: number) => [number, number, number, number];
     readonly sondocument_scoreFontStyles: (a: number) => [number, number, number];
     readonly sondocument_scoreFonts: (a: number) => [number, number, number];
     readonly sondocument_segmentCopy: (a: number, b: number, c: number, d: number, e: number, f: any) => [number, number, number];

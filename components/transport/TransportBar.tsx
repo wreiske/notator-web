@@ -106,6 +106,7 @@ interface TransportBarProps {
   onToggleAutodrop: () => void;
   onToggleClick: () => void;
   onUndoTrack?: () => void;
+  onCompareUndo?: () => void;
   // File operations
   onNewSong?: () => void;
   onLoadFileClick?: () => void;
@@ -260,6 +261,7 @@ export function TransportBar({
   onToggleAutodrop,
   onToggleClick,
   onUndoTrack,
+  onCompareUndo,
   onNewSong,
   onLoadFileClick,
   onDemoLoad,
@@ -866,6 +868,11 @@ export function TransportBar({
           },
           { label: "", separator: true },
           {
+            label: "Compare Undo track…",
+            onClick: onCompareUndo,
+            disabled: !hasSong || !onCompareUndo,
+          },
+          {
             label: hasUndo ? "Undo Last Track Edit" : "Undo Track (Empty)",
             onClick: onUndoTrack,
             disabled: !hasSong || !onUndoTrack,
@@ -982,6 +989,7 @@ export function TransportBar({
       onToggleAutodrop,
       onToggleClick,
       onUndoTrack,
+      onCompareUndo,
       onToggleHiRes1536,
       onToggleDelayInMs,
       onToggleTracks32,
