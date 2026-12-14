@@ -715,7 +715,7 @@ export class SonDocument {
      */
     setSongFlags(flags: any): void;
     /**
-     * Update a Text, Chord, or Lyrics symbol's Slot 7 font style (`0..=15`).
+     * Set the Slot 7 style for Text or Lyrics (`0..=15`). Chords use global styles.
      */
     setSymbolFontStyle(pattern: number, track: number, index: number, font_style: number): boolean;
     /**
@@ -979,7 +979,7 @@ export function midiMixerToPitchBend(event: any, muted: boolean, restored_level?
 /**
  * Decode a browser-selected GDOS font. Font data is kept separate from the song.
  */
-export function parseGdosFont(data: Uint8Array): any;
+export function parseGdosFont(data: Uint8Array, notator_order?: boolean | null): any;
 
 export function parseTimecode(code: number, label: string): number;
 
@@ -1019,7 +1019,7 @@ export interface InitOutput {
     readonly ltcPcm: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
     readonly ltcSamples: (a: number, b: number, c: number) => number;
     readonly midiMixerToPitchBend: (a: any, b: number, c: number) => [number, number, number];
-    readonly parseGdosFont: (a: number, b: number) => [number, number, number];
+    readonly parseGdosFont: (a: number, b: number, c: number) => [number, number, number];
     readonly parseTimecode: (a: number, b: number, c: number) => number;
     readonly parse_son_wasm: (a: number, b: number) => [number, number, number];
     readonly rolandChecksum: (a: number, b: number) => number;

@@ -84,6 +84,12 @@ export const notationGuides: Guide[] = [
       {
         title: "Fit the words",
         body: "Choose **LYRICS** and place one syllable under its sung note. Use **TEXT** for directions such as “repeat softly”. Switch to **Page** and check the densest part of the line. Adjust crowded marks with the X and Y offsets. Use [print preview](/guides/print-score) to check the words and diagrams at the final page size.",
+        steps: [
+          "Choose a **Font style** from 1 to 16. To change it later, select the label and edit it in the inspector.",
+          "Use **Text position** to center a direction over a note, start at its left edge, align to either margin or center it across the line. A line or margin setting ignores the horizontal offset.",
+          "End a lyric with a hyphen when it leads into the next syllable. On an Atari printer page the hyphen replaces the extra space at the end of the word.",
+        ],
+        note: "For chords, **Layout / Staff → Fonts** sets separate styles for the root and the suffix. The change applies to chord names throughout the song.",
       },
     ],
     related: ["edit-score", "polyphonic-score", "print-score"],

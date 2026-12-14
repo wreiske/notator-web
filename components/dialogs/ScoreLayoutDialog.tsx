@@ -118,12 +118,13 @@ export function ScoreLayoutDialog({
   const printerFile = useRef<HTMLInputElement>(null);
   const fontFile = useRef<HTMLInputElement>(null);
   const fontSlot = useRef(0);
+  const [detectFontOrder, setDetectFontOrder] = useState(false);
   const attachFont = async (file: File, index: number) => {
     try {
       const filename=file.name.toUpperCase();
       if(!/^[^\\/:]{1,8}\.FNT$/i.test(filename)) throw new Error("Choose a GDOS font with an Atari 8.3 filename.");
       if(file.size>1052672) throw new Error("Select a GDOS font up to 1 MiB.");
-      const data=await parseGdosFont(new Uint8Array(await file.arrayBuffer()));
+      const data=await parseGdosFont(new Uint8Array(await file.arrayBuffer()),!detectFontOrder);
       if(!fontFile.current)return;
       onFontLoaded(filename,data);
       setFonts(current=>{
@@ -925,10 +926,18 @@ export function ScoreLayoutDialog({
                   <input ref={fontFile} type="file" className="hidden" accept=".fnt,.FNT"
                     onChange={e=>{const file=e.target.files?.[0];if(file)void attachFont(file,fontSlot.current);e.target.value="";}}/>
                   <p className="text-[10px] text-notator-text-dim">
-                    Slots 1–3 use built-in faces. Attach a GDOS .FNT for this session. Only its filename and settings are saved with the song.
+                    Slots 1–3 are built in. Attach a GDOS .FNT to any other slot for this session. The song saves its filename and settings. A disabled or missing font prints in the small built-in face.
                   </p>
+                  <label className="flex items-center gap-2 text-xs">
+                    <input type="checkbox" checked={detectFontOrder} onChange={e=>setDetectFontOrder(e.target.checked)}/>
+                    Try GDOS byte-order detection on import if letters look scrambled. Leave off for Notator 3.21.
+                  </label>
                   <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
-                    {fonts.slots.map((slot, i) => (
+                    {fonts.slots.map((slot, i) => i < 3 ? (
+                      <div key={i} className="rounded border border-notator-border/40 px-2 py-1 text-[10px] text-notator-text-muted">
+                        #{i+1} · Built-in {["large", "medium", "small"][i]}
+                      </div>
+                    ) : (
                       <div
                         key={i}
                         className="flex items-center gap-1 rounded border border-notator-border/40 bg-notator-bg/60 p-1"
@@ -937,6 +946,7 @@ export function ScoreLayoutDialog({
                           type="checkbox"
                           aria-label={`Enable font slot ${i+1}`}
                           checked={slot.active}
+                          disabled={!slot.filename}
                           onChange={(e) => {
                             const next = structuredClone(fonts);
                             next.slots[i].active = e.target.checked;
@@ -946,11 +956,12 @@ export function ScoreLayoutDialog({
                         <input
                           type="text"
                           aria-label={`Font slot ${i+1} filename`} maxLength={12}
-                          placeholder={i<3?"Built-in":`Slot ${i+1}`}
+                          placeholder={`Slot ${i+1}`}
                           value={slot.filename}
                           onChange={(e) => {
                             const next = structuredClone(fonts);
                             next.slots[i].filename = e.target.value;
+                            if (!slot.filename || !e.target.value) next.slots[i].active = !!e.target.value;
                             setFonts(next);
                           }}
                           className="min-w-0 flex-1 bg-transparent font-mono text-[9px] text-notator-text outline-none"
@@ -970,9 +981,9 @@ export function ScoreLayoutDialog({
                     <thead className="sticky top-0 bg-notator-surface text-[9px] uppercase text-notator-text-dim">
                       <tr>
                         <th className="px-2 py-1">Style</th>
-                        <th className="px-2 py-1">Screen Font / Scale</th>
-                        <th className="px-2 py-1">Matrix / Scale</th>
-                        <th className="px-2 py-1">Laser / Scale</th>
+                        <th className="px-2 py-1">Screen · 72 dpi</th>
+                        <th className="px-2 py-1">Matrix · 180 dpi</th>
+                        <th className="px-2 py-1">Laser · 300 dpi</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -1027,6 +1038,26 @@ export function ScoreLayoutDialog({
                   </table>
                 </div>
 
+                <div className="grid grid-cols-2 gap-2">
+                  {(["Chord root", "Chord suffix"] as const).map((label, i) => (
+                    <label key={label} className="grid gap-1 text-xs">
+                      {label}
+                      <select
+                        className="notator-piano-roll-select"
+                        value={fontStyles.textStyleA[i+2]}
+                        onChange={e => {
+                          const next = structuredClone(fontStyles);
+                          next.textStyleA[i+2] = Number(e.target.value);
+                          setFontStyles(next);
+                        }}
+                      >
+                        {fontStyles.styles.map((_, index) => (
+                          <option key={index} value={index}>Style {index+1}</option>
+                        ))}
+                      </select>
+                    </label>
+                  ))}
+                </div>
                 <button
                   type="button"
                   onClick={() => {

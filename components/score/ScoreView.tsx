@@ -539,7 +539,7 @@ export function ScoreView({
   }, [tracks, signatures, totalTicks, ticksPerMeasure, options, trackMetaBySlot, hyperBar, zoom]);
 
   // Captions may reach above or below the staff. Retain their room across line breaks.
-  const tier = pageMode ? printerTier(printLayout?.printerType) : 0;
+  const tier = pageMode ? printerTier(printLayout?.printerType, imagePage?.dpi) : 0;
   const geometry = useMemo(()=>staffLayout(engravedTracks,imagePage?.dpi),[engravedTracks,imagePage?.dpi]);
   const trackLayouts = useMemo(() => {
     const exact = pageMode && !!imagePage?.dpi;
@@ -1412,7 +1412,9 @@ export function ScoreView({
                       const printer=dpi&&metrics?{dpi,step:layout.spec.step,unit:layout.spec.unit,column:geometry.metrics.unit}:undefined;
                       const color=sym.subtype===59 ? pal.chord:sym.subtype===61 ? pal.lyric:pal.symbol;
                       if(caption && printer) return <PrintedText key={sym.instance} caption={caption} sym={sym}
-                        x={mx+sym.xInMeasure} top={markY(sym)} grid={printer} color={color} onClick={clickMark(sym)}/>;
+                        x={mx+sym.xInMeasure} top={markY(sym)}
+                        grid={{...printer,lineWidth:Math.round(score.totalWidth*layout.spec.step/9),legacyFontReduction:imagePage?.legacyFontReduction}}
+                        color={color} onClick={clickMark(sym)}/>;
                       if(caption) return <ScoreText key={sym.instance} caption={caption}
                         left={labels} top={firstTopY} bottom={lastBottomY}
                         color={color}

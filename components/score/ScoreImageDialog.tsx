@@ -37,10 +37,13 @@ export function ScoreImageDialog({ score, name, close }: Props) {
   const [legacyEndBracket, setLegacyEndBracket] = useState(false);
   const [legacySlurs, setLegacySlurs] = useState(false);
   const [legacyNarrow, setLegacyNarrow] = useState(false);
+  const [legacyFontReduction, setLegacyFontReduction] = useState(false);
   const [job, setJob] = useState<{
     profile: ImageProfile;
     sheets: SVGSVGElement[];
     slurPage: number;
+    missing: string[];
+    reducedPage: number;
   }>();
   const [index, setIndex] = useState(0);
   const [preview, setPreview] = useState<Uint8Array>();
@@ -64,9 +67,18 @@ export function ScoreImageDialog({ score, name, close }: Props) {
           legacyEndBracket,
           legacySlurs,
           legacyNarrow,
+          legacyFontReduction,
         });
         const slurPage = sheets.findIndex(s => s.querySelector("[data-legacy-slur]"));
-        setJob({ profile, sheets, slurPage });
+        const missing = new Set<string>();
+        for (const sheet of sheets) {
+          for (const node of sheet.querySelectorAll("[data-missing-font]")) {
+            const filename = node.getAttribute("data-missing-font");
+            if (filename) missing.add(filename);
+          }
+        }
+        const reducedPage = sheets.findIndex(s => s.querySelector("[data-reduced-font]"));
+        setJob({ profile, sheets, slurPage, missing: [...missing], reducedPage });
       } catch (error) {
         setError(message(error));
       }
@@ -74,7 +86,7 @@ export function ScoreImageDialog({ score, name, close }: Props) {
     return () => {
       disposed = true;
     };
-  }, [score, mode, paper, dpi, loaded, legacyEndBracket, legacySlurs, legacyNarrow]);
+  }, [score, mode, paper, dpi, loaded, legacyEndBracket, legacySlurs, legacyNarrow, legacyFontReduction]);
 
   useEffect(() => {
     if (!job) return;
@@ -296,6 +308,25 @@ export function ScoreImageDialog({ score, name, close }: Props) {
             </span>
           </label>
         )}
+        {job && job.reducedPage >= 0 && (
+          <label className="flex w-full items-start gap-2 text-sm">
+            <input
+              type="checkbox"
+              className="mt-1"
+              checked={legacyFontReduction}
+              onChange={(e) => {
+                showPage(job.reducedPage);
+                setLegacyFontReduction(e.target.checked);
+              }}
+            />
+            <span>
+              Match the 3.21 font reduction
+              <span className="block text-xs text-notator-text-muted">
+                The Atari can cut off strokes in small GDOS lettering. Leave off for clearer text.
+              </span>
+            </span>
+          </label>
+        )}
         {job && job.slurPage >= 0 && (
           <label className="flex w-full items-start gap-2 text-sm">
             <input
@@ -339,6 +370,11 @@ export function ScoreImageDialog({ score, name, close }: Props) {
             )
           )}
         </div>
+        {job && job.missing.length > 0 && (
+          <p role="status" className="text-xs text-notator-amber">
+            Using substitute lettering for {job.missing.join(", ")}. Attach the matching .FNT in Score settings → Fonts to use the original lettering.
+          </p>
+        )}
         {error && (
           <p role="alert" className="text-notator-danger">
             {error}

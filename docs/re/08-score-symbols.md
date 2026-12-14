@@ -56,8 +56,8 @@ hand to targets ed46, ed10, ed3a, ed24); targets: `move.w #0x3,(A0)` + `move.w D
 | 56 | Repeat | 0x38 / D5 = repeat kind (6 for the ':' combination, F:10348) / 0 | **one copy of the lead** with byte0 `|= 0xC0` (C:2fd72: pack lead twice, `moveq -0x40,D0; or.b (A0),D0b`). A Repeat moved in the score is re-packed at the new position, lead and copy, and the copy gets byte0 `|= 0x80` only (see 6). | 12 |
 | 58 | Guitar Chord | 0x3A / root + case / ch | params count 5, `[x, y, EA, DG, Be, 0]` and optional chord text (F:ece4 id 0xf6) | 0 |
 | 59 | Chord | 0x3B / root: low nibble = key, bit4 preserved; set by chord dialog / ch | params count 2 `[x,y,0,0,0,0]`, then text records (section 3, CREATOR dialog rule). Chord text is `field1 '|' field2`, '|' inserted at 1 + last non-space of field1 scanned 0x18 down to 1 (C:2c604). | 71 |
-| 60 | Text | 0x3C / data2 = size from dialog (0x64), 0 on creation / ch = (0x2afda) on creation, (0x68)&0xF after dialog; lead byte5 additionally ORed with (0x2afdb) | score-created: params count 3 `[x, y, font, 0,0,0]` (F:ece4 id 0xfb -> 3, E2=4 default font; dialog writes E2=(0x66), C:27d5e). Event-list-created: params count 2 `[0x40,0x40,0,..]` (C:27bc6..27cc4); the dialog later sets E2 = font and keeps count 2 (32 corpus cases, 8 of them with a font != 0). Then text records, CREATOR rule. | 2578 |
-| 61 | Lyrics | 0x3D / 0 / (0x2afda) = verse; byte5 ORed with (0x2afdb) | params count 2 `[0x40, y, 0,0,0,0]`, then text records, **score lyric rule** (section 3); after re-edit in CREATOR dialog: CREATOR rule. | 292 |
+| 60 | Text | 0x3C / data2 holds the effects (0x64) / ch holds the style (0x2afda on creation, (0x68)&0xF in the dialog) | The score uses count 3 `[x,y,position,0,0,0]` (F:ece4, id 0xfb). E2 defaults to 4, the left edge of the notehead. The event list starts at count 2 with a centered caption. The dialog still writes E2 from 0x66 (C:27d5e) and leaves count 2 in place. Eight of the 32 count-2 records had a nonzero E2. See the [print comparison](../../tools/oracle/321.md#gdos-lettering). | 2578 |
+| 61 | Lyrics | 0x3D / initial effects 0 / (0x2afda) selects the style. Byte 5 is ORed with (0x2afdb) | params count 2 `[0x40, y, 0,0,0,0]`, then text records, **score lyric rule** (section 3); after re-edit in CREATOR dialog: CREATOR rule. | 292 |
 | 62 | Dynamics | 0x3E / palette variant D3 / ch | params count 2 `[x,y,0,0,0,0]` | 36 |
 | 63 | Segno | 0x3F / D3, +4 if (0x318f2)&8 and D3<=2 / ch | params count 2 | 0 |
 | 64 | Slur | 0x40 / `0x40 - (v/2 + (0x1a))/v` (curvature) / ch | one geometry record count 7: `[0x80|x1][0x80|y1][len hi][len lo][0x80|x2][0x80|y2]`, len = snapped end - start ticks. Written raw after the lead pack (F:eaa8 gap 12 `moveq 0x21,D4`, F:eac0 pack, F:eac8 `addq.l #0x6,(A0)`, then `moveq -0x80,D0; or.b D6b,D0b; move.b D0b,(A1)` for byte0, same pattern for bytes 1, 4, 5 and `move.w (0x14,SP),(A1)` for bytes 2-3). Aborted if x2-x1 < 5. | 108 |
@@ -98,11 +98,11 @@ use the two chord fields. Clearing the label leaves the grid intact.
 
 The [3.21 keyboard probes](../../tools/oracle/321.md#enharmonic-shift)
 change the low three bits of parameter byte 5 for both kinds of chords.
-Plain chord records go from count 2 to 3, including when the font stays 0.
+Plain chord records go from count 2 to 3, even if E2 stays zero.
 The extra byte is significant even though it is beyond that count. A guitar
 grid stays at count 5. Code 0 means automatic and 1–5 encode steps −2 to +2.
 H moves down, Shift-H up and Alt-H clears the field. Stepping from either
-direction back through zero writes 0. The font slot, grid, label and root
+direction back through zero writes 0. The other parameters, grid, label and root
 stay intact. Notes store the same codes in parameter byte 0.
 
 ## 3. Text records (Guitar Chord, Chord, Text, Lyrics, Line kind 3)
@@ -194,7 +194,7 @@ Line length is the snapped end minus the snapped start.
 ## 7. Validation
 
 Script (throwaway): `/private/tmp/claude-501/s/154287450057/scratchpad/symbols/validate.py`
-(uses `son.py` next to it). Every symbol is decoded to semantic fields (x, y, font /
+(uses `son.py` next to it). Every symbol is decoded to semantic fields (x, y, position /
 variant, lead value, channel, kind, length, text codes) and rebuilt with the rules above;
 text padding, record counts of text records and zero bytes are derived. Three state bits
 are read from the record and fed back as inputs, because they record history rather than

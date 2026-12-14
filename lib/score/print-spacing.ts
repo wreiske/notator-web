@@ -10,6 +10,7 @@ import {
   type StaffChange,
 } from "./notation";
 import type { ImgPrinter } from "@/lib/son-parser/types";
+import { captionFont, printerTier } from "./typography";
 
 export type PrintSurface = {
   width: number;
@@ -21,6 +22,8 @@ export type PrintSurface = {
   legacySlurs?: boolean;
   /** Optional first-sheet rendering when 3.21 repeats an incomplete beat. */
   legacyNarrow?: boolean;
+  /** Let the original reduction routine discard strokes in small GDOS text. */
+  legacyFontReduction?: boolean;
 };
 
 // One unit is the minimum extra column size used by the selected printer.
@@ -215,8 +218,8 @@ export function printBar(
   for (const [i, score] of scores.entries()) {
     const m = score.measures[index];
     tail = Math.max(tail, (m.tailSpace ?? 0) * scale);
-    // F:27350 receives a pair of side bearings for each lyric. A
-    // syllable reserves half the run plus half a cell on either side.
+    // F:24d10..24da2 measures the syllable with a trailing lowercase
+    // "a", unless a hyphen already connects it to the next syllable.
     // Signed horizontal offsets take space from one side and give it
     // to the other. Text and chord symbols do not change the columns.
     if (dpi)
@@ -230,8 +233,12 @@ export function printBar(
         const tick = s.tick - m.startTick;
         if (tick < 0 || tick >= length) continue;
         const c = column(tick);
-        const cell = s.value & 128 ? 6 : dpi === 72 ? 8 : 16;
-        const extent = ((Array.from(s.text).length + 1) * cell) / 2;
+        const run = s.text.endsWith("-") ? s.text : s.text + "a";
+        const { native } = captionFont(
+          run, s.fontStyle ?? 0, s.subtype, score.typography,
+          printerTier(undefined, dpi), s.value,
+        );
+        const extent = Math.floor(native.width / 2);
         const dx = Math.trunc(((s.xOffset ?? 0) * part) / 4);
         c.left = Math.max(c.left, extent - dx);
         c.right = Math.max(c.right, extent + dx);

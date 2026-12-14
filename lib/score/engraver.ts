@@ -211,6 +211,7 @@ export interface EngravedSymbol extends ScoreMark {
   xOffsetPx?: number;
   yOffsetPx?: number;
   fontStyle?: number;
+  textPosition?: number;
 }
 
 export interface TickAnchor {
@@ -263,6 +264,7 @@ export interface EngravedMeasure {
 
 export interface EngravedTrackScore {
   trackName: string;
+  typography?: ScoreOptions["typography"];
   staffStyle?: TrackStaffStyle | null;
   /** Saved line lengths, indexed by the precise start of the printed line. */
   lineLengths?: Map<number, number>;
@@ -1451,6 +1453,7 @@ export function engraveTrack(
     staffStyle,
     lineLengths,
     trackName: track.name || `Track ${track.trackIndex + 1}`,
+    typography: options.typography,
     trackSlot: track.trackIndex,
     channel: track.channel,
     resolvedMode,
@@ -1855,6 +1858,7 @@ function mapSymbolToMeasures(
     xInMeasure: start.xIn,
     endXInEndMeasure: end.xIn,
     fontStyle:sym.fontStyle,
+    textPosition:sym.textPosition,
     xOffsetPx: sym.xOffset ? sym.xOffset * 1.5 : undefined,
     yOffsetPx: sym.yOffset ? sym.yOffset * 1.5 : undefined,
   };

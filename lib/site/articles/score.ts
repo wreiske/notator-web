@@ -144,6 +144,16 @@ export const scoreGuides: Guide[] = [
         ],
       },
       {
+        title: "Restore the original lettering",
+        body: "Open **Layout / Staff → Fonts**. The first three slots are built in. Choose **+** on another slot to attach a local GDOS .FNT file. Enable it and select its number and scale for the style you want. Choose **Save Fonts & Styles**. The song saves names and settings. Font files stay in your browser for this session.",
+        steps: [
+          "Match the three columns to your files. The screen and 72 dpi share one column. The 180 and 300 dpi printers have their own.",
+          "Open **IMG** and check the lettering. Look for a missing filename if a word appears in a small substitute face.",
+          "If strokes look scrambled, enable **GDOS byte-order detection** and attach the file again. Leave that setting off for original Notator fonts.",
+          "If the original print clipped small letters, **Match the 3.21 font reduction** reproduces that effect with a reduced local font. Leave it off for clearer words.",
+        ],
+      },
+      {
         title: "Choose the output",
         body: "Keep the editable .SON with the exported sheet. The three output controls serve different purposes.",
         table: [

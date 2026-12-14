@@ -52,8 +52,8 @@ All offsets, bitmasks, and formulas below were verified directly against `NOTATO
   - `0x3F5`: bits 6..0 Page Number Offset (`0..=127`), bit 7 enables page numbers. `0x3F6`: Print Signature scope. `0x3F7`: Print Clef scope.
   - **Slot 6 (`SLOT_PRINTER`)**: On-demand allocation creates exact **458-byte (`0x1CA`)** block (`44 B` header with **`raw[0x02] = 0xFF`** valid adaptation sentinel checked by `C:0x2b320`, + 408-byte `F:0x1e416` NEC P6 default body with **`body[0x09] = 1`** so `C:0x2b0fc` skips legacy 146-byte `.PRT` migration, + `6 B` end mark). `body[0x02]` is `PrinterType` (`0..=5`), `body[0xC8..0x104]` is 60-byte Printer Adaptation Name.
 - **Score Fonts (`S7 +0x2650..+0x27AF`) & Font Styles (`S7 +0x27B0..+0x2825`, `C:0x3b64e`, `C:0x3b9ea`)**:
-  - 128-byte NUL-terminated directory path + 16 × 14 B font slots (`12 B` filename + `1 B` pad + `1 B` active).
-  - 16 × 6 B font style entries (3 font slot indices `0..=16` + 3 `FontScale` ratios) + 10 global text style selectors (`+0x2810..+0x2819`) + 12 B reserved.
+  - 128-byte NUL-terminated directory path + 16 × 14 B font slots (`12 B` filename + `1 B` pad + `1 B` skip flag, zero loads a named slot).
+  - 16 × 6 B font style entries (3 font slot indices `0..=16` + 3 `FontScale` ratios) + nine global text style selectors and a flag (`+0x2810..+0x2819`) + 12 B reserved.
 - **Track Staff Style & 4 Polyphonic Voices (`trk_hdr +0x0B, +0x1F..+0x2B`, `CR3.RSC` tree 9, `C:0x44ffa`, `C:0x3888a`)**:
   - `+0x1F, +0x27, +0x2A, +0x2B`: 4 `PolyVoiceConfig` bytes (bits 3..0 ch, bits 5..4 stem dir, bit 6 INVERTED `show_rests`, bit 7 enabled).
   - `+0x20`: `(b & 0x3F) + 32` grand-staff split MIDI note (`32..=95`), bit 6 split enabled.
@@ -68,7 +68,7 @@ All offsets, bitmasks, and formulas below were verified directly against `NOTATO
   - `E4`: bits 4..0 horizontal offset (`0=Auto`, `1..=31 => -15..=+15`), bits 6..5 Accidental Distance (`0..=3`).
   - `E5`: **N-Tuplet ON/OFF = `E5 != 0`** (`bits 3..0` count `2..=15`, `bits 6..4` base duration `0..=6`; disabling clears `E5 = 0`).
 - **Score Symbol Graphic Offsets & Font Style (`F:0x0eb74..0x0ebc4`, `C:0x27df6`)**:
-  - `ext[0]` payload `[0..=1]` holds `0x40`-biased `(x, y)` offsets (`-64..=+63`); `p[2] & 0x0F` holds `font_style` on `P_USER 59..=61` even when `count == 2`.
+  - `ext[0]` payload `[0..=1]` holds `0x40`-biased (x, y) offsets (−64 to +63). For text, F:2453e reads `p[2]` as the alignment even when the count is 2. F:24558 reads the style for text and lyrics from the low nibble of the lead status byte. Chords use two global selectors. See [the printer evidence](score-image.md#chords-text-and-lyrics).
 
 ---
 
@@ -106,9 +106,9 @@ The 0x1F high bit is the master POLYPHONIC switch, as seen with X in the editor.
 
 ### Local GDOS fonts and text
 
-`gdos::BitmapFont` parses the [GEM GDOS disk format](https://temlib.org/AtariForumWiki/index.php/GDOS_Font_file_format). It checks the header, inclusive character range, scanline bounds, horizontal adjustments, end offsets and bitmap length. All 27 distinct GDOS files tested had the standard-form bit clear even though their raster rows already used high-byte-first order. For an ambiguous file the decoder counts strokes crossing glyph boundaries under both byte orders, departing from the flag only if there is strong evidence. The unrelated `NOTATOR.FNT` files are unsupported. Screen style slots 4–7 in AUTOLOAD point to the same face families as 8–11 (matrix) and 12–15 (laser). The browser keeps selected bitmaps in memory and writes only slot names and settings to a song. The print renderer uses numeric SVG paths for those bitmaps and a device font when a matching face is unavailable.
+`gdos::BitmapFont` parses the [GEM GDOS disk format](https://temlib.org/AtariForumWiki/index.php/GDOS_Font_file_format). It checks the header, inclusive character range, scanline bounds, horizontal adjustments, end offsets and bitmap length. All 27 distinct GDOS files tested had the standard-form bit clear even though their raster rows already used high-byte-first order. The Notator path uses the bitmap as stored. The optional generic GDOS import counts strokes crossing glyph boundaries under both byte orders, departing from the flag only if there is strong evidence. The unrelated `NOTATOR.FNT` files are unsupported. Screen style slots 4–7 in AUTOLOAD point to the same face families as 8–11 (matrix) and 12–15 (laser). The browser keeps selected bitmaps in memory and writes only slot names and settings to a song. The printer builds numeric SVG paths from those bitmaps. An empty, disabled or unavailable file uses the small built-in face on Atari printer pages.
 
-With the same four text events positioned at successive half notes, offsets 0, −13, +12 and +20 produced text centered about the middle line of the staff and displaced by 3 original pixels per step. The renderer uses the current staff step, reserves room above and below the staff and moves overlapping captions apart. A neutral offset is moved clear of the music for newly entered text. Exact GDOS printer metrics and the mapping of arbitrary third-party font styles still require independent checks.
+With the same four text events positioned at successive half notes, offsets 0, −13, +12 and +20 produced text centered about the middle line of the staff and displaced by 3 original pixels per step. The renderer uses the current staff step, reserves room above and below the staff and moves overlapping captions apart. A neutral offset is moved clear of the music for newly entered text. The [three-tier print comparison](../../tools/oracle/321.md#gdos-lettering) covers two families with supplied .FNT files. Other fonts and drivers still need independent checks.
 
 ### Attached signs and MIDI Meaning
 

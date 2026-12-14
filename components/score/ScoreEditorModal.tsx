@@ -27,7 +27,7 @@ import {
 } from "@/components/score/ScoreView";
 import { nextSpelling } from "@/lib/score/pitch";
 import { barAt, parseChord, identifySymbol } from "@/lib/score/symbols";
-import { defaultMark, MarkPalette, SymbolInspector, type SymbolSelection } from "./ScoreSymbolControls";
+import { defaultMark, MarkPalette, SymbolInspector, TextStyleFields, type SymbolSelection } from "./ScoreSymbolControls";
 import { downloadScore, printScore, type PrintFromLayout, type ScoreOutput } from "./score-output";
 import { ScoreImageDialog } from "./ScoreImageDialog";
 import { StaffControls, type ChangeStaff } from "./StaffControls";
@@ -183,6 +183,8 @@ export function ScoreEditorModal({
   // Inline text prompt dialog for TEXT / LYRICS / CHORD symbols
   const [textPrompt, setTextPrompt] = useState<{
     subtype: number;
+    fontStyle?: number;
+    textPosition?: number;
     label: string;
     tick: number;
     trackSlot: number;
@@ -288,21 +290,21 @@ export function ScoreEditorModal({
       const next={...mark,
         tick:bar?barAt(tick,signatures):tick,
         value:mark.subtype===75?pitch:mark.value,
-        channel:bar||staffChange?0:channel,
+        channel:bar||staffChange||mark.subtype===60||mark.subtype===61?0:channel,
         subtype:mark.subtype+(staffChange&&lower?1:0)};
       if(!onInsertSymbol(slot,next,written))setEntryError("Could not place the mark. Check the track, length and text.");
       return;
     }
     setPromptDraft("");
     const [subtype,label]=tool==="sym-chord"?[59,"Chord"]:tool==="sym-lyrics"?[61,"Lyric syllable"]:[60,"Score text"];
-    setTextPrompt({subtype,label,tick,trackSlot:slot,channel,insert:onInsertSymbol});
+    setTextPrompt({subtype,label,tick,trackSlot:slot,channel,textPosition:subtype===60?4:0,insert:onInsertSymbol});
   };
   const insertCaption=()=>{
     if(!textPrompt || !promptDraft.trim())return;
-    const {subtype,tick,trackSlot,channel,insert}=textPrompt;
-    const caption=subtype===59?parseChord(promptDraft):{text:promptDraft.trim(),value:0};
+    const {subtype,tick,trackSlot,channel,insert,fontStyle,textPosition}=textPrompt;
+    const caption=subtype===59?parseChord(promptDraft):{text:promptDraft.trim(),value:0,fontStyle,textPosition};
     if(!caption){setEntryError("Enter a chord starting with A through G.");return;}
-    const symbol={subtype,tick,channel,...caption,yOffset:subtype===61?12:-10};
+    const symbol={subtype,tick,channel:subtype===59?channel:0,...caption,yOffset:subtype===61?12:-10};
     if(!insert(trackSlot,symbol,written)){
       setEntryError("Check the text. The file holds up to 80 encoded Atari ST bytes per label.");
       return;
@@ -400,8 +402,14 @@ export function ScoreEditorModal({
               e.stopPropagation();
             }}
             placeholder={textPrompt?.label}
+            aria-label={textPrompt?.label}
             className="w-full rounded border border-notator-border-bright bg-notator-bg px-2 py-1.5 text-xs text-notator-text outline-none"
           />
+          {textPrompt && textPrompt.subtype !== 59 && (
+            <div className="grid grid-cols-2 gap-2 text-xs">
+              <TextStyleFields mark={textPrompt} update={patch=>setTextPrompt({...textPrompt,...patch})}/>
+            </div>
+          )}
           {entryError&&<p role="alert" className="text-xs text-notator-amber">{entryError}</p>}
         </div>
       </NativeDialog>

@@ -591,8 +591,10 @@ export interface NotationSymbol {
   xOffset?: number;
   /** Graphic Y offset (`-64..+63`, centered on `0x40`) */
   yOffset?: number;
-  /** Slot 7 Font Style index (`0..15`) for Text/Chord/Lyrics */
+  /** Zero-based Slot 7 Font Style for Text and Lyrics */
   fontStyle?: number;
+  /** Text only. Note center, left margin, right margin, line center or note left. */
+  textPosition?: number;
 }
 
 /** What `upgradeTo321` changed (steps as in docs/re/01-file-layout.md §5). */
@@ -1088,6 +1090,7 @@ export interface TapTempoResult {
 export interface ScoreFontSlot {
   filename: string;
   padByte: number;
+  /** A named slot with the original skip bit clear. */
   active: boolean;
 }
 
@@ -1499,6 +1502,7 @@ export interface NewScoreSymbol {
   x2Offset?: number;
   y2Offset?: number;
   fontStyle?: number;
+  textPosition?: number;
 }
 
 export interface ScoreSymbolEdit {
@@ -1519,6 +1523,9 @@ export interface ScoreSymbolEdit {
   value?: number;
   text?: string;
   fontStyle?: number;
+  originalFontStyle?: number;
+  textPosition?: number;
+  originalTextPosition?: number;
   offset?: [number, number];
   endOffset?: [number, number];
   kind?: number;
@@ -1643,6 +1650,14 @@ export interface GdosFont {
   name: string;
   points: number;
   baseline: number;
+  bottom: number;
+  leftOffset: number;
+  rightOffset: number;
+  thicken: number;
+  underline: number;
+  lighten: number;
+  skew: number;
+  monospaced: boolean;
   height: number;
   stride: number;
   first: number;

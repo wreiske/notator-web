@@ -432,7 +432,7 @@ export const checklist: Area[] = [
       ),
       compared(
         "Chords, guitar grids, lyrics and text",
-        "156 sheets covered 564 visible marks including grace notes and tempo. 433 matched all four edges exactly. The remainder were within two dots.",
+        "156 sheets covered 564 visible marks including grace notes and tempo. 443 matched all four edges exactly. The remainder were within two dots.",
         "compound-signs-and-lyric-spacing",
       ),
       compared(
@@ -460,9 +460,14 @@ export const checklist: Area[] = [
         "Across five previously different prints and 137 more pages, all ink fell within four dots of the other print. The checks include one to three bars and eight display choices.",
         "triplet-meters-and-end-marks",
       ),
+      compared(
+        "GDOS lettering, chords and lyrics",
+        "198 marked pages covered five text positions, five font scales and three resolutions. The exposed ink matched exactly on 91 pages and stayed within four dots on all 198.",
+        "gdos-lettering",
+      ),
       partial(
-        "GDOS fonts and printed size",
-        "Local fonts, print drivers and browser scaling affect the result. When three bars fit into two display steps, some bracket segments even changed between Atari prints.",
+        "Printed size and printer differences",
+        "Other fonts, print drivers and browser scaling can change the result. When three bars fit into two display steps, some bracket segments even changed between Atari prints.",
         report + "#score",
       ),
     ],

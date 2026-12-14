@@ -1208,8 +1208,10 @@ pub struct Symbol {
     pub x_offset: i8,
     /// Graphic Y offset (`-64..=+63`, `0` = centered `0x40`).
     pub y_offset: i8,
-    /// Font style index (`0..=15`) for Text, Chord, Lyrics (`0` = default).
+    /// Slot 7 style index (`0..=15`) for Text and Lyrics.
     pub font_style: u8,
+    /// Text-only horizontal placement (F:24540..24552).
+    pub text_position: u8,
 }
 
 /// Printed shape of P_USER 65 (F:139e2..13dda). The event list can group
@@ -1241,12 +1243,7 @@ pub fn symbols(img: &SonImage, t: &TrackBlock) -> Vec<Symbol> {
                 _ => p_user_name(ev.data1()).to_string(),
             };
             let (x_offset, y_offset) = crate::score::symbol_offset(ev).unwrap_or((0, 0));
-            // `C:0x27df6..0x27e16` writes `p[2] = font_style` even when `count == 2`!
-            let font_style = if matches!(ev.data1(), 59..=61) && !ev.ext.is_empty() {
-                ev.ext_payload(0).0[2] & 0x0F
-            } else {
-                0
-            };
+            let styled = matches!(ev.data1(), crate::score::TEXT | crate::score::LYRICS);
             Symbol {
                 index,
                 subtype: ev.data1(),
@@ -1256,13 +1253,14 @@ pub fn symbols(img: &SonImage, t: &TrackBlock) -> Vec<Symbol> {
                 value: crate::score::symbol_value(ev),
                 length_ticks: length_file_ticks / sc,
                 file_tick: ev.position() as i32 - TICK_ORIGIN as i32,
-                channel: ev.channel() & 7,
+                channel: if styled { 0 } else { ev.channel() & 7 },
                 parameters,
                 fingering: crate::score::fingering(ev),
                 length_file_ticks,
                 x_offset,
                 y_offset,
-                font_style,
+                font_style: if styled { ev.channel() } else { 0 },
+                text_position: crate::score::text_position(ev),
             }
         })
         .collect()

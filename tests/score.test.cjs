@@ -695,7 +695,7 @@ test("a local GDOS font renders from its scanlines and resolves all three .SON p
     fonts: copy.scoreFonts(),
     styles: copy.scoreFontStyles(),
   };
-  const formats = [0, 1, 2].map((t) => captionFont("AA", 2, 60, typography, t));
+  const formats = [0, 1, 2].map((t) => captionFont("AA", 1, 60, typography, t));
   assert.deepEqual(
     formats.map((f) => f.slot),
     [4, 8, 16],
@@ -719,7 +719,13 @@ test("a local GDOS font renders from its scanlines and resolves all three .SON p
   );
   assert.ok(xml.includes('data-font-slot="16"'));
   assert.equal([...xml.matchAll(/<path/g)].length, 2);
-  assert.equal(captionFont("AB", 2, 60, typography, 2).glyphs, undefined);
+  assert.equal(captionFont("AB", 1, 60, typography, 2).glyphs, undefined);
+  assert.equal(captionFont("AB", 1, 60, typography, 2).missing, "A.FNT");
+  typography.fonts.slots[15].active = false;
+  const disabled = captionFont("AA", 1, 60, typography, 2);
+  assert.equal(disabled.glyphs, undefined);
+  assert.equal(disabled.missing, undefined);
+  assert.equal(disabled.native.width, 12);
 });
 
 test("score text keeps its staff side without colliding with other tutorial captions", async (t) => {
@@ -1754,44 +1760,42 @@ test("part replacements print only on their own downbeat, including overlapping 
   assert.deepEqual(doc.toBytes(),before);
 });
 
-test("text effects keep the other bits, font, channel and performance through edit and reopen", async (t) => {
+test("text effects, style and alignment edit independently and preserve performance through reopen", async (t) => {
   const doc = await newSonDocument();
   t.after(() => doc.close());
   doc.setTrackNotes(1, 0, notes(24));
   const original = track(doc).played;
-  for (const [type, value] of [
-    [60, 0xa0],
-    [61, 0x20],
-  ]) {
+  for (const type of [60, 61]) {
     assert.ok(
       doc.placeScoreSymbol(1, 0, {
         ...defaultMark(type),
-        value,
+        value: 0x20,
         tick: 192,
-        channel: 1,
         fontStyle: 5,
+        textPosition: type === 60 ? 2 : 0,
         text: "Some words",
       }) >= 0,
     );
     const sym = track(doc).symbols.find((s) => s.subtype === type);
     const draft = symbolDraft(sym, 1);
     draft.value ^= 0x4d;
+    draft.fontStyle = 13;
+    if (type === 60) draft.textPosition = 3;
     assert.equal(
       doc.editScoreSymbol(1, 0, symbolPatch(sym, draft, 1)),
       sym.index,
     );
+    assert.equal(doc.editScoreSymbol(1, 0, symbolPatch(sym, draft, 1)), -1);
   }
   const saved = await openSonDocument(doc.toBytes());
   t.after(() => saved.close());
   const tr = track(saved);
-  for (const [subtype, expected] of [
-    [60, 0xed],
-    [61, 0x6d],
-  ]) {
+  for (const subtype of [60, 61]) {
     const sym = tr.symbols.find((s) => s.subtype === subtype);
-    assert.equal(sym.value, expected);
-    assert.equal(sym.fontStyle, 5);
-    assert.equal(sym.channel, 1);
+    assert.equal(sym.value, 0x6d);
+    assert.equal(sym.fontStyle, 13);
+    assert.equal(sym.textPosition, subtype === 60 ? 3 : 0);
+    assert.equal(sym.channel, 0);
     assert.equal(sym.text, "Some words");
     assert.equal(sym.yOffset, subtype === 60 ? -10 : 12);
   }

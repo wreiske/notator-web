@@ -7,6 +7,8 @@ export interface MarkGrid {
   step: number;
   unit: number;
   column: number;
+  lineWidth?: number;
+  legacyFontReduction?: boolean;
   dpi: ImgPrinter["dpi"];
 }
 

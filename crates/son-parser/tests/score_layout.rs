@@ -229,7 +229,7 @@ fn symbol_offsets_and_font_style_roundtrip() {
     assert_eq!(syms2[0].font_style, 2);
     assert_eq!(syms2[0].text.as_deref(), Some("Allegro"));
 
-    // Verify event-list-created P_USER 60 with count==2 and p[2]==1 still decodes font_style==1 (`C:0x27df6`)
+    // F:24546 uses the horizontal position even with count 2.
     {
         let ev = &mut img.track_mut(slot).unwrap().events[idx];
         let (mut p, _) = ev.ext_payload(0);
@@ -237,9 +237,42 @@ fn symbol_offsets_and_font_style_roundtrip() {
         ev.ext[0] = Event::pack_ext(p, 2);
     }
     let syms_cnt2 = son_parser::edit::symbols(&img, img.track(slot).unwrap());
-    assert_eq!(syms_cnt2[0].font_style, 1, "font_style in p[2] must decode even when count == 2");
+    assert_eq!(syms_cnt2[0].text_position, 1);
+    assert_eq!(syms_cnt2[0].font_style, 2);
 
-    // Clearing font style back to 0 keeps count=2 and text intact.
+    // Changing a style keeps count, position and text intact.
+    for style in 0..16 {
+        assert!(score::set_symbol_font_style(&mut img, slot, idx, style));
+        let event = &img.track(slot).unwrap().events[idx];
+        assert_eq!(event.channel(), style);
+        assert_eq!(event.ext_payload(0).0[2], 1);
+        assert_eq!(event.ext_payload(0).1, 2);
+        assert_eq!(score::symbol_value(event), 0);
+    }
+    assert!(!score::set_symbol_font_style(&mut img, slot, idx, 16));
+    let before = img.track(slot).unwrap().events[idx].clone();
+    let change = score::SymbolEdit {
+        index: idx,
+        subtype: score::TEXT,
+        original_value: 0,
+        original_file_tick: syms_cnt2[0].file_tick,
+        original_font_style: Some(15),
+        original_text_position: Some(1),
+        text_position: Some(4),
+        font_style: Some(10),
+        value: Some(9),
+        ..Default::default()
+    };
+    assert_eq!(score::edit_symbol(&mut img, slot, &change), Some(idx));
+    let bytes = img.to_bytes();
+    let reopened = SonImage::parse(&bytes).unwrap();
+    let event = &reopened.track(slot).unwrap().events[idx];
+    assert_eq!((event.channel(), score::symbol_value(event), score::text_position(event)), (10, 9, 4));
+    assert_eq!(event.ext_payload(0).1, 2);
+    assert_eq!(&event.ext[1..], &before.ext[1..]);
+    assert_eq!(score::edit_symbol(&mut img, slot, &change), None);
+    assert_eq!(son_parser::functions::undo_track(&mut img), Some(slot));
+    assert_eq!(img.track(slot).unwrap().events[idx], before);
     assert!(score::set_symbol_font_style(&mut img, slot, idx, 0));
     let (_, cnt) = img.track(slot).unwrap().events[idx].ext_payload(0);
     assert_eq!(cnt, 2);

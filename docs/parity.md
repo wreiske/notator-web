@@ -127,7 +127,9 @@ The [slur and line comparison](re/score-image.md#slurs-and-lines) covers 183 mar
 
 The [partbox comparison](../tools/oracle/321.md#independent-music-signs) uses 130 sheets for dynamics, accents, directions and ornaments. All 463 visible signs were within two printer dots of their measured bounds. The symbol picker shows the same vector signs as the score. It also keeps named controls for keyboard entry.
 
-[Guitar grids, arpeggios, tempo marks, grace notes, chord names, lyrics and text](../tools/oracle/321.md#compound-signs-and-lyric-spacing) were checked separately on 156 sheets. Of 564 visible marks, 433 matched all four edges exactly and the rest were within two dots. This measures position and size. Letter shapes and local GDOS faces can still differ.
+[Guitar grids, arpeggios, tempo marks, grace notes, chord names, lyrics and text](../tools/oracle/321.md#compound-signs-and-lyric-spacing) were checked separately on 156 sheets. Of 564 visible marks, 443 matched all four edges exactly and the rest were within two dots.
+
+The [GDOS comparison](../tools/oracle/321.md#gdos-lettering) checks the actual exposed ink. On 198 marked pages, 91 matched exactly and all stayed within four dots. It covers two local font families, the three built-in slots, the five scales, 72/180/300 dpi, five text anchors, chord settings and lyrics. Lettering outside these samples can differ. In **IMG** the optional 3.21 font reduction can lose strokes as it did on the original.
 
 Use the original printer adaptation and local font files when comparing stored sizes. Preview the page before printing. A modern browser or operating system may scale the print job.
 

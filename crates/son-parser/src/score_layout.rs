@@ -98,7 +98,7 @@ pub struct ScoreFontSlot {
     pub filename: String,
     /// Trailing pad/NUL byte (`+0x0C`).
     pub pad_byte: u8,
-    /// Active / loaded flag (`+0x0D`, `fmt=0x0168`).
+    /// A named slot loads when its on-disk skip flag (+0x0D) is clear.
     pub active: bool,
 }
 
@@ -139,7 +139,7 @@ impl ScoreFonts {
             slots.push(ScoreFontSlot {
                 filename: decode_atari_st(&raw[..name_end]).trim_end().to_string(),
                 pad_byte: raw[12],
-                active: raw[13] != 0,
+                active: name_end > 0 && raw[13] == 0,
             });
         }
         Some(Self { directory, slots })
@@ -165,7 +165,10 @@ impl ScoreFonts {
                 encode_atari_st(&slot.filename, &mut body[off..off + 12], 0);
             }
             body[off + 12] = slot.pad_byte;
-            body[off + 13] = slot.active as u8;
+            // Preserve unassigned slots and noncanonical skip bytes.
+            if !slot.filename.is_empty() && (body[off + 13] == 0) != slot.active {
+                body[off + 13] = u8::from(!slot.active);
+            }
         }
         true
     }

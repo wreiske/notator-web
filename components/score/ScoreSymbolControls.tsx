@@ -108,6 +108,7 @@ export function defaultMark(subtype: number): NewScoreSymbol {
     s.y2Offset = 0;
   }
   if (subtype === 59 || subtype === 60) s.yOffset = -10;
+  if (subtype === 60) s.textPosition = 4;
   if (subtype === 61) s.yOffset = 12;
   if (subtype === 62) s.yOffset = 10;
   if (subtype === 65) s.yOffset = 14;
@@ -281,6 +282,36 @@ function MarkButtons({
   );
 }
 
+export function TextStyleFields({
+  mark,
+  update,
+}: {
+  mark: Pick<NewScoreSymbol, "subtype" | "fontStyle" | "textPosition">;
+  update: (patch: Partial<Pick<NewScoreSymbol, "fontStyle" | "textPosition">>) => void;
+}) {
+  const s = mark.subtype;
+  return (
+    <>
+      {(s === 60 || s === 61) && (
+        <Choice
+          label="Font style"
+          options={Array.from({ length: 16 }, (_, i) => "Style " + (i + 1))}
+          value={mark.fontStyle ?? 0}
+          set={(fontStyle) => update({ fontStyle })}
+        />
+      )}
+      {s === 60 && (
+        <Choice
+          label="Text position"
+          options={["Center on note", "Left margin", "Right margin", "Line center", "Note left edge"]}
+          value={mark.textPosition ?? 0}
+          set={(textPosition) => update({ textPosition })}
+        />
+      )}
+    </>
+  );
+}
+
 function MarkFields({
   mark,
   update,
@@ -344,6 +375,7 @@ function MarkFields({
   };
   return (
     <>
+      <TextStyleFields mark={mark} update={update} />
       {s === 65 && (
         <Choice label="Line style" options={LINES} value={kind} set={setKind} />
       )}
@@ -383,7 +415,6 @@ function MarkFields({
                 [8, "Underline"],
                 [16, "Outline"],
                 [64, "Box"],
-                [128, "Small"],
               ] as const
             ).map(([bit, label]) => (
               <button
@@ -537,6 +568,7 @@ export function symbolDraft(s: InspectedMark, scale: number): NewScoreSymbol {
     value: s.value,
     channel: s.channel ?? 0,
     fontStyle: s.fontStyle ?? 0,
+    textPosition: s.textPosition ?? 0,
     kind:
       s.subtype === 65
         ? (s.parameters?.[5] ?? 0) & 7
@@ -567,6 +599,7 @@ export function symbolPatch(
   if (before.kind !== draft.kind) patch.kind = draft.kind;
   if (before.text !== draft.text && draft.text != null) patch.text = draft.text;
   if (before.fontStyle !== draft.fontStyle) patch.fontStyle = draft.fontStyle;
+  if (before.textPosition !== draft.textPosition) patch.textPosition = draft.textPosition;
   if (before.xOffset !== draft.xOffset || before.yOffset !== draft.yOffset)
     patch.offset = [draft.xOffset ?? 0, draft.yOffset ?? 0];
   if (before.x2Offset !== draft.x2Offset || before.y2Offset !== draft.y2Offset)
@@ -608,7 +641,7 @@ export function SymbolInspector({
     return () => window.removeEventListener("keydown", key);
   }, [s.subtype]);
   const span = s.subtype === 64 || s.subtype === 65;
-  const text = s.subtype >= 59 && s.subtype <= 61;
+  const styled = s.subtype === 60 || s.subtype === 61;
   const offsets =
     ((s.subtype >= 58 && s.subtype <= 67) ||
       s.subtype === 73 ||
@@ -666,9 +699,9 @@ export function SymbolInspector({
           max={Math.floor((0xffffe - 0x1e00) / scale)}
           set={(tick) => update({ tick })}
         />
-        {!s.global && (
+        {!s.global && !styled && (
           <NumberBox
-            label={s.subtype === 61 ? "Verse" : "Staff"}
+            label="Staff"
             min={1}
             max={8}
             value={(draft.channel ?? 0) + 1}
@@ -676,14 +709,6 @@ export function SymbolInspector({
           />
         )}
         <MarkFields mark={draft} update={update} editing scale={scale} />
-        {text && (
-          <NumberBox
-            label="Font style"
-            value={draft.fontStyle ?? 0}
-            max={15}
-            set={(fontStyle) => update({ fontStyle })}
-          />
-        )}
         {offsets && (
           <>
             <NumberBox

@@ -285,6 +285,24 @@ async function song(p, native = false) {
   const d = await newSonDocument();
   try {
     if (native) printer(d, surface(p));
+    if (p.fonts) {
+      const fonts = d.scoreFonts();
+      fonts.directory = p.fonts.directory;
+      for (const [i, filename] of p.fonts.names.entries()) {
+        fonts.slots[i + 3] = {
+          ...fonts.slots[i + 3], filename, active: !p.fonts.skip,
+        };
+      }
+      const styles = d.scoreFontStyles();
+      styles.globalFlag = p.fonts.globalFlag !== false;
+      if (p.fonts.chordStyles) styles.textStyleA.splice(2, 2, ...p.fonts.chordStyles);
+      styles.styles[p.fonts.styleIndex ?? 2] = {
+        fontSlots: p.fonts.slots ?? [4, 5, 6],
+        scales: [0, 1, 2].map(() => p.fonts.scale ?? "scale1To1"),
+      };
+      d.setScoreFonts(fonts);
+      d.setScoreFontStyles(styles);
+    }
     if (p.weight != null)
       d.setGlobalScoreParams({ ...d.globalScoreParams(), nibbleA: p.weight });
     if (p.slope) {

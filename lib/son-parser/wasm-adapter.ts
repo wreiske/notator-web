@@ -1552,9 +1552,9 @@ export async function encodeGemImg(
   return (await loadWasm()).encodeGemImg(pixels, width, height, pixelWord);
 }
 
-export async function parseGdosFont(data: Uint8Array): Promise<import("./types").GdosFont> {
+export async function parseGdosFont(data: Uint8Array, notatorOrder = true): Promise<import("./types").GdosFont> {
   const mod = await loadWasm();
-  const font = mod.parseGdosFont(data);
+  const font = mod.parseGdosFont(data, notatorOrder);
   return { ...font, pixels: Uint8Array.from(font.pixels) };
 }
 

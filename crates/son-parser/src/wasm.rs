@@ -142,8 +142,13 @@ pub fn encode_gem_img(
 
 /// Decode a browser-selected GDOS font. Font data is kept separate from the song.
 #[wasm_bindgen(js_name = parseGdosFont)]
-pub fn parse_gdos_font(data: &[u8]) -> Result<JsValue, JsError> {
-    to_js(&crate::gdos::BitmapFont::parse(data).map_err(JsError::new)?)
+pub fn parse_gdos_font(data: &[u8], notator_order: Option<bool>) -> Result<JsValue, JsError> {
+    let font = if notator_order.unwrap_or(false) {
+        crate::gdos::BitmapFont::parse_notator(data)
+    } else {
+        crate::gdos::BitmapFont::parse(data)
+    };
+    to_js(&font.map_err(JsError::new)?)
 }
 
 /// Parse a .SON file and return the SongData as a JS object.
@@ -2890,7 +2895,7 @@ impl SonDocument {
         }).is_some())
     }
 
-    /// Update a Text, Chord, or Lyrics symbol's Slot 7 font style (`0..=15`).
+    /// Set the Slot 7 style for Text or Lyrics (`0..=15`). Chords use global styles.
     #[wasm_bindgen(js_name = setSymbolFontStyle)]
     pub fn set_symbol_font_style(
         &mut self,

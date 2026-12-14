@@ -13,6 +13,16 @@ pub struct BitmapFont {
     pub name: String,
     pub points: u16,
     pub baseline: u16,
+    /// The printer uses the face's descent and effect metrics, even
+    /// when the descender extends below the last row of its bitmap.
+    pub bottom: u16,
+    pub left_offset: u16,
+    pub right_offset: u16,
+    pub thicken: u16,
+    pub underline: u16,
+    pub lighten: u16,
+    pub skew: u16,
+    pub monospaced: bool,
     pub height: u16,
     pub stride: u16,
     pub first: u16,
@@ -28,6 +38,16 @@ impl BitmapFont {
     /// Read the GDOS disk format, including variable-width faces, optional
     /// horizontal spacing and both word orders of the raster itself.
     pub fn parse(raw: &[u8]) -> Result<Self, &'static str> {
+        Self::read(raw, true)
+    }
+
+    /// Eight IMG probes, changing header bits 2 and 3 independently
+    /// from the payload, all used the bytes as stored in the file.
+    pub fn parse_notator(raw: &[u8]) -> Result<Self, &'static str> {
+        Self::read(raw, false)
+    }
+
+    fn read(raw: &[u8], detect_order: bool) -> Result<Self, &'static str> {
         let header = raw.get(..88).ok_or("Incomplete GDOS header")?;
         let word = |i| u16::from_le_bytes([header[i], header[i + 1]]);
         let address = |i| {
@@ -92,7 +112,7 @@ impl BitmapFont {
         // already have high-byte-first scanlines with the bit clear. Swapping
         // those cuts letters at 8-pixel boundaries. Check the character table
         // for a strong difference before overriding the declared order.
-        if flags & 4 == 0 && needs_swap(&pixels, usize::from(stride), &offsets) {
+        if detect_order && flags & 4 == 0 && needs_swap(&pixels, usize::from(stride), &offsets) {
             for pair in pixels.chunks_exact_mut(2) {
                 pair.swap(0, 1);
             }
@@ -105,6 +125,14 @@ impl BitmapFont {
             points: word(2),
             first,
             baseline,
+            bottom: word(48),
+            left_offset: word(54),
+            right_offset: word(56),
+            thicken: word(58),
+            underline: word(60),
+            lighten: word(62),
+            skew: word(64),
+            monospaced: flags & 8 != 0,
             stride,
             height,
             offsets,
@@ -176,6 +204,30 @@ mod tests {
     }
 
     #[test]
+    fn decodes_effect_metrics_independently_of_raster_order() {
+        let mut b = fixture();
+        for (i, n) in [
+            (48, 1u16),
+            (54, 2),
+            (56, 7),
+            (58, 3),
+            (60, 4),
+            (62, 0x5555),
+            (64, 0xaaaa),
+        ] {
+            b[i..i + 2].copy_from_slice(&n.to_le_bytes());
+        }
+        b[66] |= 8;
+        let f = BitmapFont::parse(&b).unwrap();
+        assert_eq!((f.bottom, f.left_offset, f.right_offset), (1, 2, 7));
+        assert_eq!(
+            (f.thicken, f.underline, f.lighten, f.skew),
+            (3, 4, 0x5555, 0xaaaa)
+        );
+        assert!(f.monospaced);
+    }
+
+    #[test]
     fn bit_order_spacing_and_truncation() {
         let mut b = fixture();
         let font = BitmapFont::parse(&b).unwrap();
@@ -183,6 +235,16 @@ mod tests {
         assert_eq!(font.characters, "AB");
         assert_eq!(font.advances, [6, 5]);
         assert_eq!(font.pixels, [0xb2, 0x40, 0x67, 0xa0]);
+        for flags in [0, 4, 8, 12] {
+            let mut raw = b.clone();
+            raw[66] = flags;
+            for _ in 0..2 {
+                assert_eq!(BitmapFont::parse_notator(&raw).unwrap().pixels, raw[98..]);
+                raw[98..]
+                    .chunks_exact_mut(2)
+                    .for_each(|pair| pair.swap(0, 1));
+            }
+        }
         for end in 0..b.len() {
             assert!(BitmapFont::parse(&b[..end]).is_err());
         }

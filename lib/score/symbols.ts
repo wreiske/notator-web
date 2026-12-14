@@ -177,6 +177,8 @@ export function identifySymbol(
     | "fileTick"
     | "global"
     | "fingering"
+    | "fontStyle"
+    | "textPosition"
     | "parameters"
   >,
 ): ScoreSymbolEdit {
@@ -185,6 +187,8 @@ export function identifySymbol(
     subtype: s.subtype,
     originalFileTick: s.fileTick ?? 0,
     originalValue: s.value,
+    ...((s.subtype === 60 || s.subtype === 61) && { originalFontStyle: s.fontStyle }),
+    ...(s.subtype === 60 && { originalTextPosition: s.textPosition }),
     ...(s.fingering && { originalFingering: s.fingering }),
     ...((s.subtype === 58 || s.subtype === 59) &&
       s.parameters && { originalSpelling: s.parameters[5] & 7 }),

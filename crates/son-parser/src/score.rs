@@ -66,7 +66,7 @@ pub struct NewSymbol {
     /// Lead data2: glyph variant (Dynamics, Trill ...), chord root 0-11,
     /// text size, slur curvature, line height, 1 or 2 for repeat Bar.
     pub value: u8,
-    /// Channel nibble: the staff for palette symbols, the verse for Lyrics.
+    /// Channel nibble. Text and Lyrics use it for the font style.
     pub channel: u8,
     /// Text of Text, Lyrics and Chord; label of a Repeat Ending.
     pub text: Option<String>,
@@ -84,8 +84,10 @@ pub struct NewSymbol {
     pub x2_offset: i8,
     /// Slur end rise relative to the start, in half staff spaces. Positive is up.
     pub y2_offset: i8,
-    /// Font style index (`0` = default / omit byte 2; `1..=15` = Slot 7 Font Style, written to `p[2]` with `count = 3`).
+    /// Zero-based Slot 7 style for Text and Lyrics. F:24558 reads the lead nibble.
     pub font_style: u8,
+    /// F:2453e, 24894. Note center, left margin, right margin, line center or note left.
+    pub text_position: u8,
     /// Guitar strings from low E to high E. See [Fingering].
     pub fingering: Option<Fingering>,
     /// Chord and grid enharmonic code. 0 is automatic, 1..5 mean -2..+2.
@@ -223,10 +225,21 @@ pub fn build_symbol(img: &SonImage, s: &NewSymbol) -> Option<Event> {
     }
     let tick = i64::from(s.tick) * i64::from(img.ticks_per_quarter() / 192);
     let position = crate::edit::score_position(tick, 0, 0)?;
-    // data2 above 0x7F is stored as channel bit 3 (F:d744).
+    // Most marks borrow channel bit 3 for data2 (F:1d744). Text and
+    // lyrics pass all four bits to the printer as a single style index.
     let mut ch = s.channel & 7;
     if s.value > 0x7F {
         ch |= 8;
+    }
+    if matches!(s.subtype, TEXT | LYRICS) {
+        if s.font_style > 15 || s.text_position > 4 || (s.subtype != TEXT && s.text_position != 0) {
+            return None;
+        }
+        // Accept the older packed channel/value input when no style
+        // is specified. A selected style supersedes both parts.
+        if s.font_style != 0 {
+            ch = s.font_style;
+        }
     }
     let mut ev = Event::new(7, s.subtype, position, s.value & 0x7F, ch, 0x10);
     let text = match (s.subtype, s.text.as_deref()) {
@@ -245,9 +258,8 @@ pub fn build_symbol(img: &SonImage, s: &NewSymbol) -> Option<Event> {
             if s.subtype == CHORD && (s.value > 0x1F || s.value & 15 > 11) {
                 return None;
             }
-            let fs = s.font_style.min(15);
-            if fs > 0 {
-                ev.ext.push(params(rx, ry, [fs, 0, 0, 0], 3));
+            if s.subtype == TEXT && s.text_position != 0 {
+                ev.ext.push(params(rx, ry, [s.text_position, 0, 0, 0], 3));
             } else {
                 ev.ext.push(params(rx, ry, none, 2));
             }
@@ -379,12 +391,10 @@ pub fn set_symbol_value(img: &mut SonImage, slot: u16, index: usize, value: u8) 
     } else {
         value
     };
-    let mut ch = ev.channel() & 7;
-    if value > 0x7F {
-        ch |= 8;
-    }
     ev.set_data2(value & 0x7F);
-    ev.set_channel(ch);
+    if !matches!(ev.data1(), TEXT | LYRICS) {
+        ev.set_channel((ev.channel() & 7) | ((value >> 7) << 3));
+    }
     if ev.data1() == REPEAT {
         let marker = ev.ext.first().map_or(0xC0, |r| r[0] & 0xC0);
         repeat_copy(ev, marker);
@@ -392,9 +402,21 @@ pub fn set_symbol_value(img: &mut SonImage, slot: u16, index: usize, value: u8) 
     true
 }
 
-/// The symbol's full value, data2 with bit 7 from channel bit 3.
+/// The full value. The text pen uses the channel exclusively for style.
 pub fn symbol_value(ev: &Event) -> u8 {
-    ev.data2() | if ev.channel() & 8 != 0 { 0x80 } else { 0 }
+    if matches!(ev.data1(), TEXT | LYRICS) {
+        ev.data2()
+    } else {
+        ev.data2() | ((ev.channel() & 8) << 4)
+    }
+}
+
+pub fn text_position(ev: &Event) -> u8 {
+    if ev.data1() != TEXT || ev.ext.is_empty() {
+        return 0;
+    }
+    let position = ev.ext_payload(0).0[2];
+    if position > 4 { position & 3 } else { position }
 }
 
 /// Move a symbol to another position: taken out and put back with the
@@ -467,24 +489,14 @@ pub fn set_symbol_offset(img: &mut SonImage, slot: u16, index: usize, x_offset: 
     true
 }
 
-/// Update the font style (`0..=15`) of a Text, Chord, or Lyrics symbol (`ext[0]` byte 2).
+/// F:24558..24564. Chord roots and suffixes use the global styles.
 pub fn set_symbol_font_style(img: &mut SonImage, slot: u16, index: usize, font_style: u8) -> bool {
     let Some(t) = img.track_mut(slot) else { return false };
     let Some(ev) = t.events.get_mut(index) else { return false };
-    if ev.status() != 7 || !matches!(ev.data1(), TEXT | CHORD | LYRICS) || ev.ext.is_empty() {
+    if ev.status() != 7 || !matches!(ev.data1(), TEXT | LYRICS) || ev.ext.is_empty() || font_style > 15 {
         return false;
     }
-    let (mut p, count) = ev.ext_payload(0);
-    let fs = font_style.min(15);
-    p[2] = fs;
-    let new_count = if fs == 0 && count == 3 && (ev.data1() != CHORD || p[5] & 7 == 0) {
-        2
-    } else if fs > 0 && count < 3 {
-        3
-    } else {
-        count
-    };
-    ev.ext[0] = Event::pack_ext(p, new_count);
+    ev.set_channel(font_style);
     true
 }
 
@@ -543,6 +555,9 @@ pub struct SymbolEdit {
     pub value: Option<u8>,
     pub text: Option<String>,
     pub font_style: Option<u8>,
+    pub original_font_style: Option<u8>,
+    pub text_position: Option<u8>,
+    pub original_text_position: Option<u8>,
     pub offset: Option<(i8, i8)>,
     pub end_offset: Option<(i8, i8)>,
     pub kind: Option<u8>,
@@ -563,6 +578,8 @@ pub fn edit_symbol(img: &mut SonImage, slot: u16, change: &SymbolEdit) -> Option
             || ev.data1() != change.subtype
             || ev.position() as i32 - TICK_ORIGIN as i32 != change.original_file_tick
             || symbol_value(ev) != change.original_value
+            || change.original_font_style.is_some_and(|old| ev.channel() != old)
+            || change.original_text_position.is_some_and(|old| text_position(ev) != old)
             || change.original_spelling.is_some_and(|old| chord_spelling(ev) != Some(old))
             || change.original_fingering.is_some_and(|old| fingering(ev) != Some(old))
         {
@@ -584,6 +601,14 @@ pub fn edit_symbol(img: &mut SonImage, slot: u16, change: &SymbolEdit) -> Option
             }
         }
         let ev = img.track_mut(slot)?.events.get_mut(index)?;
+        if let Some(position) = change.text_position {
+            if ev.data1() != TEXT || ev.ext.is_empty() || position > 4 {
+                return None;
+            }
+            // F:24540 reads the byte directly even with extension count 2.
+            // Keep the original count and the other extension bytes.
+            ev.ext[0][2] = position;
+        }
         if let Some(code) = change.spelling {
             write_spelling(ev, code)?;
         }
@@ -591,7 +616,7 @@ pub fn edit_symbol(img: &mut SonImage, slot: u16, change: &SymbolEdit) -> Option
             write_fingering(ev, strings)?;
         }
         if let Some(ch) = change.channel {
-            if ch > 7 || change.global {
+            if ch > 7 || change.global || matches!(ev.data1(), TEXT | LYRICS) {
                 return None;
             }
             ev.set_channel((ev.channel() & 8) | ch);
@@ -601,7 +626,9 @@ pub fn edit_symbol(img: &mut SonImage, slot: u16, change: &SymbolEdit) -> Option
                 return None;
             }
             ev.set_data2(value & 127);
-            ev.set_channel((ev.channel() & 7) | ((value >> 7) << 3));
+            if !matches!(ev.data1(), TEXT | LYRICS) {
+                ev.set_channel((ev.channel() & 7) | ((value >> 7) << 3));
+            }
             if change.subtype == REPEAT {
                 let marker = ev.ext.first().map_or(0xC0, |r| r[0] & 0xC0);
                 repeat_copy(ev, marker);

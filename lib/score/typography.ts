@@ -1,8 +1,10 @@
 import { chordFields } from "./symbols";
+import { glyphIndex, printerExtent } from "./printer-font";
 import type {
   FontScale,
   GdosFont,
   PrinterType,
+  ImgPrinter,
   ScoreFonts,
   ScoreFontStyles,
 } from "@/lib/son-parser/types";
@@ -17,11 +19,10 @@ export interface Glyph {
   advance: number;
   path: string;
 }
-export interface ScoreCaption {
-  chord?: ReturnType<typeof chordFields>;
-  native?: { width: number; scale: number };
-  effects?: number;
-  text: string;
+export interface CaptionFace {
+  native: { width: number; scale: number; cell: number; height: number };
+  face?: GdosFont;
+  missing?: string;
   size: number;
   family: string;
   weight: number;
@@ -29,6 +30,13 @@ export interface ScoreCaption {
   slot: number;
   glyphs?: { x: number; path: string }[];
   scale: number;
+}
+export type ChordFonts = Record<"root" | "above" | "below", CaptionFace>;
+export interface ScoreCaption extends CaptionFace {
+  chord?: ReturnType<typeof chordFields>;
+  chordFonts?: ChordFonts;
+  effects?: number;
+  text: string;
   scaleX: number;
   x: number;
   y: number;
@@ -48,7 +56,7 @@ const cache = new WeakMap<GdosFont, Map<string, Glyph>>();
 export function bitmapGlyph(font: GdosFont, char: string): Glyph | undefined {
   const existing = cache.get(font);
   if (existing?.has(char)) return existing.get(char);
-  const index = char === " " ? 32 - font.first : font.characters.indexOf(char);
+  const index = glyphIndex(font, char);
   if (index < 0 || index >= font.advances.length) return;
   const x0 = font.offsets[index],
     x1 = font.offsets[index + 1];
@@ -75,32 +83,50 @@ export function bitmapGlyph(font: GdosFont, char: string): Glyph | undefined {
   return g;
 }
 
-export function printerTier(type?: PrinterType | null) {
+export function printerTier(
+  type?: PrinterType | null,
+  dpi?: ImgPrinter["dpi"],
+) {
+  if (dpi) return dpi === 72 ? 0 : dpi === 180 ? 1 : 2;
   return type === "laser" || type === "single" || type === "imgFile" ? 2 : 1;
 }
 
-/** Slot references are 1..16. In AUTOLOAD, 4/8/12 are the same Dutch
- * face at screen, dot-matrix and laser resolution respectively. */
+/** F:24558 indexes the 16 rows directly with the low four bits of the
+ * event. Slot numbers within each row are one-based. F:1f532 leaves
+ * empty, skipped or unavailable slots on the small built-in face. */
 export function captionFont(
   text: string,
   style: number,
   kind: number,
   typography?: ScoreTypography,
   tier = 0,
-) {
-  const reference = typography?.styles?.styles[Math.max(0, style - 1)];
-  const selected = reference?.fontSlots[tier] ? tier : 0;
-  const slot = reference?.fontSlots[selected] || 1;
-  const name = typography?.fonts?.slots[slot - 1]?.filename.toUpperCase() ?? "";
-  const file = typography?.local[name];
-  const ratio = reference ? (SCALE[reference.scales[selected]] ?? 1) : 1;
+  effects = 0,
+): CaptionFace {
+  const reference = typography?.styles?.styles[style];
+  const slot =
+    reference?.fontSlots[tier] ??
+    (style === 0 || (style === 1 && tier) ? 1 : 3);
+  const entry = slot > 3 ? typography?.fonts?.slots[slot - 1] : undefined;
+  const name = entry?.active ? entry.filename.toUpperCase() : "";
+  const file =
+    name && typography && Object.hasOwn(typography.local, name)
+      ? typography.local[name]
+      : undefined;
+  const ratio = reference
+    ? (SCALE[reference.scales[tier]] ?? 1)
+    : style === 0 && tier
+      ? 2
+      : 1;
+  const small = slot !== 1 && slot !== 2;
+  const cell = (small ? 6 : 8) * ratio;
+  const height = (small ? 5 : slot === 2 ? 7 : 12) * ratio;
   const points =
     file?.points ||
     Number(name.match(/(\d{1,2})(?:SP|LS)?\.FNT$/)?.[1]) ||
-    (slot === 3 ? 9 : 11);
+    (small ? 9 : 11);
   const size = Math.min(
     48,
-    Math.max(6, points * ratio * (selected > 0 && slot <= 3 ? 0.65 : 1.15)),
+    Math.max(6, points * ratio * (tier > 0 && slot <= 3 ? 0.65 : 1.15)),
   );
   const serif = name.startsWith("ATTR");
   const family = serif
@@ -111,6 +137,13 @@ export function captionFont(
   const weight = kind === 59 || slot === 2 ? 700 : 400;
   const result = {
     slot,
+    missing: name || undefined,
+    native: {
+      width: Array.from(text).length * cell,
+      scale: ratio,
+      cell,
+      height,
+    },
     size,
     family,
     weight,
@@ -130,9 +163,16 @@ export function captionFont(
   }
   return {
     ...result,
+    face: file,
     scale,
     glyphs,
-    native: { width: x * ratio, scale: ratio },
+    missing: undefined,
+    native: {
+      width: printerExtent(file, ratio, x, glyphs.length, effects),
+      scale: ratio,
+      cell: 8 * ratio,
+      height: file.height * ratio,
+    },
     width: Math.max(1, x * scale),
   };
 }
@@ -144,6 +184,34 @@ export function chordLabel(
 ) {
   const { root, above, below } = chordFields(text, value, chordRoot);
   return root + above + below;
+}
+
+// F:246e2 selects the root separately from the two quality fields
+// (F:24826, F:2487a). Sharps and flats are separate music glyphs.
+function chordFonts(
+  chord: ReturnType<typeof chordFields>,
+  typography: ScoreTypography | undefined,
+  tier: number,
+): ChordFonts | undefined {
+  const selectors = typography?.styles?.textStyleA;
+  if (!selectors) return;
+  const root = captionFont(
+    chord.root.replace(/[♯♭]$/, ""),
+    selectors[2],
+    59,
+    typography,
+    tier,
+  );
+  const above = captionFont(chord.above, selectors[3], 59, typography, tier);
+  const below = captionFont(chord.below, selectors[3], 59, typography, tier);
+  if (
+    root.slot === 1 &&
+    root.native.scale === (tier ? 2 : 1) &&
+    above.slot === (tier ? 1 : 3) &&
+    above.native.scale === 1
+  )
+    return;
+  return { root, above, below };
 }
 
 /** Place text independently on either side of the staff. Preserve the
@@ -163,31 +231,56 @@ export function layoutCaptions(
       const text =
         s.subtype === 59 ? chordLabel(s.text, s.value, s.chordRoot) : s.text;
       if (!text?.trim()) return [];
-      const font = captionFont(
-        text,
-        s.fontStyle ?? 0,
-        s.subtype,
-        typography,
-        tier,
-      );
       const effects = s.subtype === 59 ? 0 : s.value;
+      const chord =
+        s.subtype === 59
+          ? chordFields(s.text, s.value, s.chordRoot)
+          : undefined;
+      const parts = chord && chordFonts(chord, typography, tier);
       const f =
-        effects & 128
+        parts && chord
           ? {
-              ...font,
-              size: font.size * 0.75,
-              width: font.width * 0.75,
-              scale: font.scale * 0.75,
+              ...parts.root,
+              width:
+                parts.root.width +
+                (/[♯♭]$/.test(chord.root) ? parts.root.size * 0.7 : 0) +
+                Math.max(
+                  chord.above ? parts.above.width : 0,
+                  chord.below ? parts.below.width : 0,
+                ),
+              size: Math.max(
+                parts.root.size,
+                (chord.above ? parts.above.size : 0) +
+                  (chord.below ? parts.below.size : 0),
+              ),
+              scale: 1,
             }
-          : font;
+          : captionFont(
+              text,
+              s.fontStyle ?? 0,
+              s.subtype,
+              typography,
+              tier,
+              effects,
+            );
       const dx = (s.xOffsetPx ?? 0) * 3,
         dy = (s.yOffsetPx ?? 0) * 3;
       const lower = dy > 0 || (!dy && s.subtype === 61);
       const width = Math.min(f.width, score.totalWidth - 10);
-      const x = Math.max(
-        5,
-        Math.min(score.totalWidth - 5 - width, m.x + s.xInMeasure + dx),
-      );
+      const note = m.x + s.xInMeasure + dx;
+      const anchor =
+        s.subtype === 59
+          ? note
+          : s.textPosition === 1
+            ? 5
+            : s.textPosition === 2
+              ? score.totalWidth - 5 - width
+              : s.textPosition === 3
+                ? (score.totalWidth - width) / 2
+                : s.textPosition === 4
+                  ? note - 4.5
+                  : note - width / 2;
+      const x = Math.max(5, Math.min(score.totalWidth - 5 - width, anchor));
       // Y=0 is the middle staff line in Notator. Leave newly created text
       // with a neutral offset clear of the staff unless the user positions it.
       const y = lower
@@ -199,10 +292,8 @@ export function layoutCaptions(
           caption: {
             ...f,
             effects,
-            chord:
-              s.subtype === 59
-                ? chordFields(s.text, s.value, s.chordRoot)
-                : undefined,
+            chord,
+            chordFonts: parts,
             text,
             x,
             y,

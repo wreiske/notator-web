@@ -1,7 +1,9 @@
 import { markAnchor, type MarkGrid } from "@/lib/score/mark-layout";
 import type { EngravedSymbol } from "@/lib/score/engraver";
-import { ChordTitle, PrinterRun } from "./PrinterLetters";
-import type { ScoreCaption } from "@/lib/score/typography";
+import { ChordTitle, PrinterRun, chordSign } from "./PrinterLetters";
+import type { ScoreCaption, CaptionFace } from "@/lib/score/typography";
+import { PRINT_METRICS } from "@/lib/score/print-spacing";
+import { printerGlyphs, printerFace } from "@/lib/score/printer-font";
 import { useId, type MouseEvent } from "react";
 
 export function ScoreText({
@@ -28,6 +30,7 @@ export function ScoreText({
   return (
     <g
       data-font-slot={c.slot}
+      data-missing-font={c.chordFonts ? undefined : c.missing}
       onClick={onClick}
       color={color}
       opacity={style & 2 ? 0.64 : 1}
@@ -43,7 +46,9 @@ export function ScoreText({
           fill="none"
         />
       ) : null}
-      {c.glyphs ? (
+      {c.chordFonts ? (
+        <ScreenChord c={c} x={x} y={y} />
+      ) : c.glyphs ? (
         <g role="img" aria-label={c.text} transform={`translate(${x} ${y})`}>
           <title>{c.text}</title>
           <g
@@ -126,43 +131,231 @@ export function PrintedText({
   const a = markAnchor(s, x, grid);
   const k = grid.dpi === 72 ? 1 : 2;
   const y = grid.dpi === 72 ? 3 : grid.dpi === 180 ? 5 : 19;
-  const small = (s.value & 128) !== 0;
-  const height = small ? 5 : k * 12;
-  const width = small ? 6 : 8 * k;
-  const length = Array.from(c.text).length * width;
-  const first = Math.floor((a.unit - length) / 2);
+  const length = c.native.width;
+  const line = grid.lineWidth ?? 0;
+  // F:24894..24940. Margin anchors deliberately ignore the head offset.
+  const first =
+    c.chord || s.textPosition === 4
+      ? a.x
+      : s.textPosition === 1
+        ? 0
+        : s.textPosition === 2
+          ? line - 2 * PRINT_METRICS[grid.dpi].pen - length
+          : s.textPosition === 3
+            ? Math.floor(line / 2) - Math.floor(length / 2)
+            : a.x + Math.floor(a.unit / 2) - Math.floor(length / 2);
   const baseline = y + 12 * k;
+  // Alternate light strokes on the device grid, including the
+  // one-dot screen-tier phase shift.
+  const phase =
+    first +
+    Math.round(top * a.scale + a.y) +
+    baseline +
+    (grid.dpi === 72 ? 1 : 0);
   return (
     <g
       role="img"
       aria-labelledby={titleId}
-      data-font-slot={c.slot}
       onClick={onClick}
       color={color}
       fill="currentColor"
-      transform={`translate(${a.x / a.scale} ${top + a.y / a.scale}) scale(${1 / a.scale})`}
+      transform={`translate(${first / a.scale} ${top + a.y / a.scale}) scale(${1 / a.scale})`}
     >
       <title id={titleId}>{c.text}</title>
-      {c.glyphs && c.native ? (
-        <g
-          transform={`translate(${c.chord ? 0 : Math.floor((a.unit - c.native.width) / 2)} ${baseline}) scale(${c.native.scale})`}
+      {c.chordFonts ? (
+        <PrintedChord caption={c} grid={grid} top={y} k={k} />
+      ) : c.chord ? (
+        <ChordTitle chord={c.chord} top={y} k={k} step={a.step} printer />
+      ) : (
+        <PrinterTextRun
+          text={c.text}
+          face={c}
+          grid={grid}
+          y={baseline}
+          effects={c.effects}
+          phase={phase}
+        />
+      )}
+    </g>
+  );
+}
+
+function ScreenLetters({
+  text,
+  face,
+  x,
+  y,
+}: {
+  text: string;
+  face: CaptionFace;
+  x: number;
+  y: number;
+}) {
+  if (!text) return null;
+  return (
+    <g
+      fill="currentColor"
+      data-font-slot={face.slot}
+      data-missing-font={face.missing}
+      transform={`translate(${x} ${y})`}
+    >
+      {face.glyphs ? (
+        <g transform={`scale(${face.scale})`}>
+          {face.glyphs.map((g, i) => (
+            <path key={i} transform={`translate(${g.x} 0)`} d={g.path} />
+          ))}
+        </g>
+      ) : (
+        <text
+          fontSize={face.size}
+          fontFamily={face.family}
+          fontWeight={face.weight}
+          textLength={face.width}
+          lengthAdjust="spacingAndGlyphs"
         >
-          {c.glyphs.map((g, i) =>
+          {text}
+        </text>
+      )}
+    </g>
+  );
+}
+
+function ScreenChord({ c, x, y }: { c: ScoreCaption; x: number; y: number }) {
+  const chord = c.chord!,
+    f = c.chordFonts!;
+  const accidental = chord.root.match(/[♯♭]$/)?.[0];
+  const width = f.root.width + (accidental ? f.root.size * 0.7 : 0);
+  return (
+    <g
+      transform={`translate(${x} ${y}) scale(${c.scaleX} 1)`}
+      role="img"
+      aria-label={c.text}
+    >
+      <ScreenLetters
+        text={accidental ? chord.root.slice(0, -1) : chord.root}
+        face={f.root}
+        x={0}
+        y={0}
+      />
+      {accidental && (
+        <text fill="currentColor" x={f.root.width} fontSize={f.root.size}>
+          {accidental}
+        </text>
+      )}
+      <ScreenLetters
+        text={chord.above}
+        face={f.above}
+        x={width}
+        y={-Math.max(f.above.size, f.root.size - f.above.size)}
+      />
+      <ScreenLetters text={chord.below} face={f.below} x={width} y={0} />
+    </g>
+  );
+}
+
+function PrintedChord({
+  caption: c,
+  grid,
+  top,
+  k,
+}: {
+  caption: ScoreCaption;
+  grid: MarkGrid;
+  top: number;
+  k: number;
+}) {
+  const chord = c.chord!,
+    f = c.chordFonts!;
+  const pen = PRINT_METRICS[grid.dpi].pen;
+  const sign = chordSign(chord.root, grid.step, k, pen);
+  const x = f.root.native.width;
+  const extra = sign ? sign.length - 8 * k : 0;
+  const baseline = top + 12 * k;
+  const cellHeight = (face: CaptionFace) => {
+    const n = face.native;
+    if (face.face) {
+      const v = printerFace(face.face, n.scale);
+      return v.top + v.bottom + v.baseline;
+    }
+    return n.scale * (face.slot === 1 ? 16 : face.slot === 2 ? 8 : 6);
+  };
+  const above = cellHeight(f.above);
+  const run = (text: string, face: CaptionFace, x: number, y: number) => (
+    <PrinterTextRun text={text} face={face} x={x} y={y} grid={grid} />
+  );
+  return (
+    <>
+      {run(sign?.letter ?? chord.root, f.root, 0, baseline)}
+      {sign && <g transform={`translate(${x - 8 * k} ${top})`}>{sign.shape}</g>}
+      {run(
+        chord.above,
+        f.above,
+        x + extra,
+        baseline - Math.max(above, cellHeight(f.root) - above),
+      )}
+      {run(chord.below, f.below, x + extra, baseline)}
+    </>
+  );
+}
+
+function PrinterTextRun({
+  text,
+  face,
+  grid,
+  x = 0,
+  y,
+  effects = 0,
+  phase = 0,
+}: {
+  text: string;
+  face: CaptionFace;
+  grid: MarkGrid;
+  x?: number;
+  y: number;
+  effects?: number;
+  phase?: number;
+}) {
+  if (!text) return null;
+  const n = face.native;
+  const reduced = face.face && n.scale < 1;
+  const path =
+    face.face &&
+    (effects || n.scale !== 1) &&
+    (!reduced || grid.legacyFontReduction || effects)
+      ? printerGlyphs(
+          face.face,
+          text,
+          n.scale,
+          effects,
+          PRINT_METRICS[grid.dpi].pen,
+          phase,
+          !!grid.legacyFontReduction,
+        )
+      : undefined;
+  return (
+    <g
+      transform={`translate(${x} ${y})`}
+      data-font-slot={face.slot}
+      data-missing-font={face.missing}
+      data-reduced-font={reduced ? "available" : undefined}
+    >
+      {path !== undefined ? (
+        <path d={path} />
+      ) : face.glyphs ? (
+        <g transform={`translate(0 ${-n.scale}) scale(${n.scale})`}>
+          {face.glyphs.map((g, i) =>
             g.path ? (
               <path key={i} transform={`translate(${g.x} 0)`} d={g.path} />
             ) : null,
           )}
         </g>
-      ) : c.chord ? (
-        <ChordTitle chord={c.chord} top={y} k={k} step={a.step} printer />
       ) : (
         <PrinterRun
-          text={c.text}
-          x={first}
-          top={baseline - height}
-          width={width}
-          height={height}
-          style={s.value}
+          text={text}
+          width={n.cell}
+          height={n.height}
+          top={-n.height}
+          style={effects}
         />
       )}
     </g>

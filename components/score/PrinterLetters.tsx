@@ -176,43 +176,47 @@ export function PrinterRun({
   );
 }
 
-function chordSign(root: string, step: number, k: number) {
+export function chordSign(
+  root: string,
+  step: number,
+  k: number,
+  pen = k === 1 ? 1 : step === 20 ? 3 : 2,
+) {
   const m = /^([a-gA-G])([♯♭])$/.exec(root);
   if (!m) return;
   const sharp = m[2] === "♯";
-  const width = step === 20 ? 22 : step === 12 ? 14 : step === 2 ? 4 : 6;
-  const height = step === 20 ? 65 : step === 12 ? 40 : step === 2 ? 11 : 19;
-  const x = k === 1 ? 8 : 18;
-  const offset = k === 1 ? 6 : 14;
-  const top = sharp
-    ? offset - height * 0.68
-    : step === 20
-      ? -33
-      : step === 12
-        ? -16
-        : -6;
-  const h = sharp ? height : step === 20 ? 48 : step === 12 ? 32 : 16;
-  const length =
-    8 * k +
-    (sharp ? Math.ceil(width * 1.5) : step === 20 ? 24 : step === 12 ? 16 : 7);
+  // F:2476a..24794. A sharp takes three additional pen widths on
+  // medium and high resolution devices. The sign itself follows the staff.
+  const length = 8 * k + (sharp && pen > 1 ? 11 : 8) * pen;
+  const large = step === 20,
+    medium = step === 12;
+  const width = large ? 21 : medium ? 14 : step === 2 ? 4 : 6;
+  const height = large ? 65 : medium ? 40 : step === 2 ? 11 : 19;
+  const x = 8 * k + (large ? 4 : medium ? 3 : 0);
+  const top = 12 * k - 1 - (large ? 55 : medium ? 36 : step === 2 ? 9 : 16);
+  // Draw the two transverse strokes as filled bars so they retain
+  // their weight when the page is reduced to one bit.
   const path = sharp ? (
-    <path
-      stroke="currentColor"
-      strokeWidth={1.15}
-      fill="none"
-      d="M3 2V40 M10 0V38 M0 14L14 10M0 15L14 11M0 16L14 12M0 27L14 23M0 28L14 24M0 29L14 25"
-    />
+    <path d="M5 3h2v62H5zM14 0h2v62h-2zM0 20l21-6v8L0 28zM0 42l21-6v8L0 50z" />
   ) : (
     <path
       fillRule="evenodd"
-      d="M2 0H4V21Q13 14 13 23Q13 30 2 38ZM4 23V34Q13 21 4 23Z"
+      d="M0 0H2V23C9 18 14 22 13 28Q13 34 0 46ZM2 27V41Q8 34 7 29Q7 25 2 27Z"
     />
   );
   return {
     letter: m[1],
     length,
-    shape: (
-      <g transform={`translate(${x} ${top}) scale(${width / 14} ${h / 40})`}>
+    shape: sharp ? (
+      <g
+        transform={`translate(${x} ${top}) scale(${width / 21} ${height / 65})`}
+      >
+        {path}
+      </g>
+    ) : (
+      <g
+        transform={`translate(${8 * k + (medium || large ? 3 : 1)} ${top - (medium ? 3 : 1)}) scale(${(large ? 13 : medium ? 9 : 5) / 13} ${(large ? 46 : medium ? 32 : step === 2 ? 9 : 14) / 46})`}
+      >
         {path}
       </g>
     ),

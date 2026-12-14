@@ -189,11 +189,23 @@ The normal score clips the curve to the phrase. When an IMG contains such a cont
 
 [Print probes](../../tools/oracle/321.md#compound-signs-and-lyric-spacing) show that guitar grids and tempo marks keep their size when the part changes size. The fret pitch is 6 dots on IMG72 and 12 dots on IMG180 and IMG300. Position the top left of the grid at the head's left edge plus the signed offsets. Arpeggios use one staff space per wave with a minimum of one. The graphic grace note takes its height from written pitch and has its own ledger lines. None of these graphical records adds a sounding note.
 
-The built-in text face uses 8-dot cells on IMG72 and 16-dot cells on IMG180 and IMG300. The ink for capitals starts 3, 5 or 19 dots below the anchor. The printer centers text and lyrics about the note. Chord roots begin at the left edge and leave separate upper and lower fields after any accidental. A saved Y of zero is meaningful. The continuous view still separates overlapping captions.
+The factory text style uses 8-dot cells on IMG72 and 16-dot cells on IMG180 and IMG300. The ink for capitals starts 3, 5 or 19 dots below the anchor. A saved Y of zero is meaningful. The continuous view still separates overlapping captions.
 
-The value byte on Text and Lyrics combines effects. The original sheets show bold (1), light (2), italic (4), underline (8), outline (16), frame (64) and small text (128). Adding 32 produced the same bounds and ink count in these tests. The inspector leaves this bit intact. The high bit shares storage with channel bit 3, so changing it must preserve the low channel bits.
+### Decoding the text pen
 
-Immediately before F:27350, each column has a left and right requirement in the first two words of its twelve-byte record. For a built-in lyric with N characters, reserve half of (N + 1) character cells on either side. Subtract the signed X shift on the left and add it on the right. The minimum-distance pass then expands only the remaining shortage. For example, at 180 dpi six letters reserve 56 dots per side. The same string entered as ordinary text leaves the spacing unchanged.
+F:24558 reads all four channel bits as a zero-based index into the 16 style rows in Slot 7. Text and lyrics use the low seven data bits for effects. These include bold (1), light (2), italic (4), underline (8), outline (16) and frame (64). Adding 32 produced the same ink. The inspector preserves this bit. A packed value of 128 used to appear to mean small text. In fact this selects style 9 instead of 1. Pointing styles 3 and 11 at the same three slots produced identical letters in both cases.
+
+F:2453e reads the byte at +8 even if the extension count is two. Values above 4 are masked with 3. F:24894–24940 maps the result to note center (0), left margin (1), right margin (2), line center (3) and note left edge (4). The right anchor is two pen widths inside the end. The three line anchors ignore horizontal offsets. Lyrics center on the note.
+
+Chord roots start at the left edge. F:246e2 and F:24826/2487a read the third and fourth global style selectors for the root and suffix respectively. The accidental uses the music face. F:2476a reserves eight pen widths, adding three more on higher resolution sharps. The suffix follows the root and accidental. F:24852 raises the upper field by the larger of the suffix cell height and the difference between root and suffix cell heights.
+
+### Local faces and lyric bearings
+
+F:1f532 builds the face table. A named file loads when the last byte of its 14-byte record is zero. A GEMDOS file trace confirmed that changing just this byte stopped the load. The first three slots are built in. The printer falls back to the third if a named slot is unavailable. F:1fd22 selects the screen, matrix or laser entry at 72, 180 or 300 dpi. The print dialog lists missing filenames. Font bytes remain in browser memory.
+
+F:24d10–24da2 measures a lyric with one lowercase **a** appended unless it ends in a hyphen. F:27350 receives a left and right bearing in the first two words of each twelve-byte column record. Reserve half this width on each side, taking the signed X shift from the left and adding it to the right. At 180 dpi six ordinary factory letters reserve 56 dots per side. The same string entered as text leaves note spacing unchanged.
+
+The GDOS size request uses an integer height above the baseline. Counter patterns in a synthetic .FNT showed the printer interpolating fractional advances with a 16-bit accumulator, rounding halves down. When reducing a row, ink advances through this accumulator but a white dot advances one whole output dot. This can discard strokes at the right edge. **Match the 3.21 font reduction** opts into this behavior for local reduced faces. The normal preview scales complete letters. The [198-page comparison](../../tools/oracle/321.md#gdos-lettering) includes both scales below 100%, doubling, 3:2 and normal size. Some edge dots, combinations of effects and multi-letter reductions differ.
 
 ## Repeats and multibar rests
 
