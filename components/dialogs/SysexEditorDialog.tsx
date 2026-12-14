@@ -20,9 +20,7 @@ import type {
   SysExTiming,
 } from "@/lib/son-parser/types";
 import {
-  rolandChecksum,
   sysexManufacturerName,
-  xorChecksum,
   type SonDocument,
 } from "@/lib/son-parser/wasm-adapter";
 import { getMidiManager } from "@/lib/midi/midi-manager";
@@ -30,6 +28,13 @@ import { formatNotatorPos } from "@/lib/notator/format";
 import { chooseLanding, jumpSteps, type JumpCheck, type SetupJump } from "@/lib/playback/setup-jump";
 import { NativeDialog } from "@/components/ui/NativeDialog";
 import { TransferCheck } from "./TransferCheck";
+import {
+  framePacket,
+  packetChecksum,
+  parsePacket,
+  type ChecksumMode,
+  type ChecksumResult,
+} from "@/lib/midi/packet-checksum";
 import { transferRows } from "@/lib/midi/transfer-rows";
 
 const handshakeLabels = {
@@ -118,14 +123,6 @@ function ReplyDecision({
       </div>
     </section>
   );
-}
-
-function parseHex(str: string): number[] {
-  return str
-    .trim()
-    .split(/[\s,]+/)
-    .filter(Boolean)
-    .map((t) => (/^(?:0x)?[0-9a-f]{1,2}$/i.test(t) ? parseInt(t, 16) : NaN));
 }
 
 function RestartChoices({
@@ -509,7 +506,12 @@ export function SysexEditorDialog({
   const [pktTick, setPktTick] = useState(0);
   const [pktHex, setPktHex] = useState("F0 41 10 16 12 01 00 00 00 7F F7");
   const [mfgLabel, setMfgLabel] = useState<string | null>("Roland");
-  const [checksumInfo, setChecksumInfo] = useState<string | null>(null);
+  const [checksumInfo, setChecksumInfo] = useState<ChecksumResult>();
+  const checksumRequest = useRef<symbol | undefined>(undefined);
+  const clearChecksum = () => {
+    checksumRequest.current = undefined;
+    setChecksumInfo(undefined);
+  };
 
   // Handshake composer
   const [hsTick, setHsTick] = useState(0);
@@ -524,7 +526,7 @@ export function SysexEditorDialog({
 
   const reload = () => {
     setReviewRow(-1);
-    setChecksumInfo(null);
+    clearChecksum();
     setAutoContinue(false);
     setJump(undefined);
     try {
@@ -568,6 +570,7 @@ export function SysexEditorDialog({
     reload();
     setBusy(false);
     return () => {
+      checksumRequest.current = undefined;
       cancelSend.current?.();
       cancelSend.current = null;
     };
@@ -576,7 +579,7 @@ export function SysexEditorDialog({
 
   // Live manufacturer lookup
   useEffect(() => {
-    const bytes = parseHex(pktHex);
+    const bytes = parsePacket(pktHex);
     const id = bytes[0] === 0xf0 ? bytes[1] : bytes[0];
     if (continuing || !Number.isInteger(id) || id < 0 || id > 127) {
       setMfgLabel(null);
@@ -594,14 +597,13 @@ export function SysexEditorDialog({
   }, [pktHex, continuing]);
 
   const handleSavePacket = () => {
-    const bytes = parseHex(pktHex);
-    if (bytes[0] !== 0xf0) bytes.unshift(0xf0);
-    if (bytes.at(-1) !== 0xf7) bytes.push(0xf7);
+    const bytes = framePacket(pktHex);
     if (
       bytes.length < 4 ||
       !validSysEx(bytes) ||
       !Number.isSafeInteger(pktTick) ||
-      pktTick < 0
+      pktTick < 0 ||
+      pktTick > 0xffffffff
     ) {
       setStatus(
         "Enter a valid tick and at least two 7-bit hex bytes. F0 and F7 framing is optional.",
@@ -639,20 +641,29 @@ export function SysexEditorDialog({
     }
   };
 
-  const handleComputeChecksum = async (mode: "roland" | "xor") => {
-    const bytes = parseHex(pktHex);
-    // Strip leading F0 / mfg header if typical Roland payload, or compute over bytes[1..len-1]
-    const payload =
-      bytes[0] === 0xf0 && bytes[bytes.length - 1] === 0xf7 && bytes.length > 6
-        ? bytes.slice(5, bytes.length - 2)
-        : bytes.filter((b) => b !== 0xf0 && b !== 0xf7);
-    const cs =
-      mode === "roland"
-        ? await rolandChecksum(payload)
-        : await xorChecksum(payload);
-    setChecksumInfo(
-      `${mode === "roland" ? "Roland/Yamaha 2's-comp" : "XOR"} checksum over ${payload.length} payload bytes = 0x${cs.toString(16).toUpperCase().padStart(2, "0")} (${cs})`,
-    );
+  const handleComputeChecksum = async (mode: ChecksumMode) => {
+    const request = Symbol();
+    checksumRequest.current = request;
+    try {
+      const result = await packetChecksum(
+        mode, doc, patternIndex, selectedTrack, editingIndex, pktTick, pktHex,
+      );
+      if (request === checksumRequest.current) setChecksumInfo(result);
+    } catch (error) {
+      if (request === checksumRequest.current)
+        setChecksumInfo({
+          kind: "error",
+          text: error instanceof Error ? error.message : "Cannot check this message.",
+        });
+    }
+  };
+
+  const useChecksum = () => {
+    if (checksumInfo?.replacement === undefined) return;
+    const data = parsePacket(pktHex);
+    data[data.length - (data.at(-1) === 0xf7 ? 2 : 1)] = checksumInfo.replacement;
+    setPktHex(toHex(data));
+    clearChecksum();
   };
 
   const handleAddHandshake = () => {
@@ -929,7 +940,7 @@ export function SysexEditorDialog({
                           onClick={() => {
                             setEditingIndex(step.eventIndex);
                             setPktTick(step.message.tick);
-                            setChecksumInfo(null);
+                            clearChecksum();
                             setPktHex(toHex(continued ? step.message.data : [0xf0, ...step.message.data, 0xf7]));
                           }}
                           className="notator-btn rounded border-notator-border bg-notator-surface min-h-9 px-2.5 py-1 text-xs"
@@ -992,39 +1003,46 @@ export function SysexEditorDialog({
 
         {/* Add / Edit SysEx Packet */}
         <div className="rounded border border-notator-border/70 bg-notator-surface/40 p-2.5 space-y-2">
-          <div className="flex items-center justify-between">
-            <span className="text-[10px] font-bold uppercase text-notator-text">
+          <div className="flex flex-wrap items-center justify-between gap-1">
+            <span className="text-xs font-bold uppercase text-notator-text">
               {editingIndex !== null
                 ? `Editing Packet #${editingIndex}`
                 : "Insert SysEx Packet"}
             </span>
             <span
               id="sysex-mfg-badge"
-              className="rounded border border-notator-cyan/40 bg-notator-cyan/10 px-2 py-0.5 text-[9px] font-bold text-notator-cyan"
+              className="rounded border border-notator-cyan/40 bg-notator-cyan/10 px-2 py-0.5 text-[11px] font-bold text-notator-cyan"
             >
               {continuing ? "Continuation" : `Mfg: ${mfgLabel ?? "Unknown"}`}
             </span>
           </div>
           <div className="flex flex-wrap gap-2">
-            <label className="flex flex-col gap-0.5 text-[9px] text-notator-text-dim w-24">
+            <label className="flex flex-col gap-0.5 text-[11px] text-notator-text-dim w-24">
               Tick
               <input
                 type="number"
                 min={0}
                 value={pktTick}
-                onChange={(e) => setPktTick(Number(e.target.value))}
+                onChange={(e) => {
+                  setPktTick(Number(e.target.value));
+                  clearChecksum();
+                }}
                 disabled={editingIndex !== null}
-                className="rounded border border-notator-border bg-notator-bg px-1.5 py-1 text-[10px] tabular-nums disabled:opacity-50"
+                className="min-h-8 min-w-0 rounded border border-notator-border bg-notator-bg px-1.5 py-1 text-xs tabular-nums disabled:opacity-50"
               />
             </label>
-            <label className="flex min-w-0 flex-1 flex-col gap-0.5 text-[9px] text-notator-text-dim">
+            <label className="flex min-w-0 flex-1 basis-64 flex-col gap-0.5 text-[11px] text-notator-text-dim">
               SysEx Bytes (Hex)
-              <input
+              <textarea
                 id="sysex-hex-input"
-                type="text"
+                rows={2}
+                spellCheck={false}
                 value={pktHex}
-                onChange={(e) => { setPktHex(e.target.value); setChecksumInfo(null); }}
-                className="rounded border border-notator-border bg-notator-bg px-2 py-1 font-mono text-[10px] text-notator-text"
+                onChange={(e) => {
+                  setPktHex(e.target.value);
+                  clearChecksum();
+                }}
+                className="min-h-8 min-w-0 rounded border border-notator-border bg-notator-bg px-2 py-1 font-mono text-xs text-notator-text"
               />
             </label>
           </div>
@@ -1033,15 +1051,18 @@ export function SysexEditorDialog({
               type="button"
               id="btn-sysex-insert"
               onClick={handleSavePacket}
-              className="notator-btn rounded border-notator-accent bg-notator-accent px-3 py-1 text-[10px] font-bold text-white"
+              className="notator-btn min-h-8 rounded border-notator-accent bg-notator-accent px-3 py-1 text-xs font-bold text-white"
             >
               {editingIndex !== null ? "Update Packet" : "Insert Packet"}
             </button>
             {editingIndex !== null && (
               <button
                 type="button"
-                onClick={() => setEditingIndex(null)}
-                className="notator-btn rounded border-notator-border bg-notator-bg px-2 py-1 text-[10px]"
+                onClick={() => {
+                  setEditingIndex(null);
+                  clearChecksum();
+                }}
+                className="notator-btn min-h-8 rounded border-notator-border bg-notator-bg px-2 py-1 text-xs"
               >
                 Cancel Edit
               </button>
@@ -1049,25 +1070,60 @@ export function SysexEditorDialog({
             <button
               type="button"
               id="btn-sysex-roland-cs"
-              onClick={() => handleComputeChecksum("roland")}
-              className="notator-btn rounded border-notator-border bg-notator-bg px-2 py-1 text-[10px]"
+              onClick={() => handleComputeChecksum("dt1")}
+              className="notator-btn min-h-8 rounded border border-notator-border bg-notator-bg px-2 py-1 text-xs"
             >
-              Roland/Yamaha Checksum
-            </button>
-            <button
-              type="button"
-              onClick={() => handleComputeChecksum("xor")}
-              className="notator-btn rounded border-notator-border bg-notator-bg px-2 py-1 text-[10px]"
-            >
-              XOR Checksum
+              Check Roland DT1
             </button>
           </div>
+          <details className="text-xs">
+            <summary className="cursor-pointer py-1 text-notator-text-muted">
+              Manual checksum
+            </summary>
+            <p className="my-1 text-notator-text-muted">
+              Enter just the bytes to count. Only F0 and F7 at the edges are
+              excluded. For a Yamaha bulk checksum, use the data range in the
+              instrument manual.
+            </p>
+            <div className="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                onClick={() => handleComputeChecksum("complement")}
+                className="notator-btn min-h-8 rounded border border-notator-border bg-notator-bg px-2 py-1"
+              >
+                7-bit complement
+              </button>
+              <button
+                type="button"
+                onClick={() => handleComputeChecksum("xor")}
+                className="notator-btn min-h-8 rounded border border-notator-border bg-notator-bg px-2 py-1"
+              >
+                XOR Checksum
+              </button>
+            </div>
+          </details>
           {checksumInfo && (
             <div
               id="sysex-checksum-result"
-              className="font-mono text-[10px] text-notator-green"
+              role="status"
+              className={`text-xs ${
+                checksumInfo.kind === "match"
+                  ? "text-notator-green"
+                  : checksumInfo.kind === "raw"
+                    ? "text-notator-text"
+                    : "text-notator-amber"
+              }`}
             >
-              {checksumInfo}
+              {checksumInfo.text}
+              {checksumInfo.replacement !== undefined && (
+                <button
+                  type="button"
+                  onClick={useChecksum}
+                  className="notator-btn mt-1 block min-h-8 rounded border border-notator-border bg-notator-bg px-2 py-1 text-notator-text"
+                >
+                  Use {toHex([checksumInfo.replacement])} in draft
+                </button>
+              )}
             </div>
           )}
         </div>

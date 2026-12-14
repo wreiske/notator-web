@@ -1,6 +1,7 @@
 const {
   test,
   assert,
+  act,
   h,
   $,
   click,
@@ -328,6 +329,94 @@ test("the offline check flags the original's incomplete or extra bytes and inval
     assert.match(check.textContent, warning);
     assert.deepEqual(Buffer.from(doc.toBytes()), file);
   }
+});
+
+test("DT1 checks a complete draft across waits and only changes the selected packet after Update", async (t) => {
+  const { source, cases } = require("../tools/oracle/packet-chain321.cjs");
+  const doc = await openSonDocument(await source(cases["2_cc_26"]));
+  t.after(() => doc.close());
+  // The address spans a pause and the last packet holds the checksum.
+  for (const [i, data] of [
+    [0, [0x41, 0x10, 0x42, 0x12, 0x40]],
+    [2, [0x11, 0x00, 0x00]],
+    [4, [0x20, 0x01, 0x00]],
+  ])
+    assert(doc.updateSysexPacket(1, 0, i, data));
+  const before = Buffer.from(doc.toBytes());
+  await mount(t, editor(doc));
+  const field = () => $("#sysex-hex-input");
+  const result = () => $("#sysex-checksum-result")?.textContent;
+  const edit = (i) => click($(`[data-record="${i}"]`).querySelector("button"));
+  const check = () => click(button("Check Roland DT1"));
+  await edit(2);
+  await check();
+  assert.match(
+    result(),
+    /GS DT1 · 3 packets · address 40 11 00 · 3 data bytes.*Expected 0E, found 00.*packet #4/,
+  );
+  assert.equal(button("Use 0E in draft"), undefined);
+  await setValue(field(), "11 00");
+  await check();
+  assert.match(result(), /No complete 3.21 message/);
+  await edit(4);
+  assert.equal(result(), undefined);
+  await check();
+  await click(button("Use 0E in draft"));
+  assert.equal(field().value, "20 01 0E");
+  assert.equal(result(), undefined);
+  await check();
+  assert.match(result(), /Checksum 0E matches/);
+  assert.deepEqual(Buffer.from(doc.toBytes()), before);
+  await click(button("Update Packet"));
+  assert.equal(result(), undefined);
+  assert.deepEqual(doc.extractBulkDump(1, 0)[4].message.data, [32, 1, 14]);
+  await edit(0);
+  await check();
+  assert.match(result(), /Checksum 0E matches/);
+  await click(button("Cancel Edit"));
+  assert.equal(result(), undefined);
+});
+
+test("checksum calculators reject invalid bytes and never assume every long SysEx has a Roland header", async (t) => {
+  const doc = await open(t, "bank_120_2");
+  const before = Buffer.from(doc.toBytes());
+  await mount(t, editor(doc));
+  const field = $("#sysex-hex-input");
+  const type = async (text) =>
+    act(async () => {
+      await setValue(field, text);
+    });
+  const result = () => $("#sysex-checksum-result").textContent;
+  const calculate = (name) => act(async () => { button(name).click(); });
+  const check = () => calculate("Check Roland DT1");
+  await check();
+  assert.match(result(), /MT-32 DT1.*Checksum 7F matches/);
+  await type("F0 7D 01 02 03 04 05 06 F7");
+  await check();
+  assert.match(result(), /Expected a Roland DT1/);
+  await calculate("XOR Checksum");
+  assert.match(result(), /all 7 entered data bytes.*7A hex/);
+  await calculate("7-bit complement");
+  assert.match(result(), /all 7 entered data bytes.*6E hex/);
+  for (const bad of [
+    "",
+    "F0 f7",
+    "00,ZZ,01",
+    "00 88",
+    "F0 01 f7 00 f7",
+    "01 0xF0 02",
+  ]) {
+    await type(bad);
+    await calculate("XOR Checksum");
+    assert.match(result(), /7-bit hex bytes/);
+  }
+  await type("41 10 2B 12 01 00 00 7F 00");
+  await check();
+  assert.match(result(), /U-20\/U-220 DT1.*Checksum 00 matches/);
+  await type("41 10 2B 12 01 00 00 7F");
+  await check();
+  assert.match(result(), /address bytes/);
+  assert.deepEqual(Buffer.from(doc.toBytes()), before);
 });
 
 test("packet rows distinguish a final record from an F7 and point to unread waits", async (t) => {

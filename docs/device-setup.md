@@ -157,6 +157,16 @@ In **MIDI → SysEx Bulk Dump Editor**, check **3.21 packet framing**. A row sho
 
 Choose **Review warnings** to move between short packets, ignored waits and missing endings. If three packets are joined by waits, a short middle packet can leave a message open and cause the next wait to be ignored. The last extension marker in a stored record cannot tell you whether the original sent F7. The [framing check](../tools/oracle/321.md#three-packet-chains) uses the transmitter’s read order. The browser’s complete-message preview can differ.
 
+### Check a Roland data message
+
+In **SysEx Bulk Dump Editor**, edit a packet and choose **Check Roland DT1**. The check recomputes the 3.21 boundaries using a temporary copy, including any change in draft length. Across a 126 wait it includes the preceding and following pieces. A 127 starts a new message. If 3.21 would leave the packet open, fix the boundary first.
+
+This check covers three-byte addresses with 1–128 data bytes for the [MT-32](https://www.dosdays.co.uk/topics/images/dusko_mt32/Roland%20MT-32%20Midi%20Implementation.pdf#page=3), [U-20/U-220](#roland-u-20-and-u-220) and [GS](#roland-sound-canvas). It adds the address and data, excluding the four-byte manufacturer, device, model and command header. With the checksum added, the low seven bits should be zero. A match does not tell you if you have the right device, address or sound.
+
+For a mismatch, verify the data before changing the checksum. On the final packet **Use … in draft** replaces only the checksum. Check again, then choose **Update Packet** or **Insert Packet** to store the edit. The check sends nothing. If you are editing an earlier piece, update that piece first and open the final packet for a fresh check.
+
+For other formats, use **Manual checksum**. Enter the exact range specified by your instrument and choose **7-bit complement** or **XOR Checksum**. Both count all entered bytes except an optional leading F0 and final F7. Neither guesses a manufacturer header or removes an old checksum.
+
 ### Check replies offline
 
 Open **MIDI → SysEx Bulk Dump Editor → Check device replies** on a track with a handshake or two-byte payload. This also works for drive and shared songs. The check never opens a port or changes a file.

@@ -188,6 +188,16 @@ export const midiGuides: Guide[] = [
         note: "The web player stops a transfer on timeout. Other tracks can keep playing. The editor preserves the saved tick of each packet.",
       },
       {
+        title: "Check a Roland message before you save",
+        body: "Open a packet and choose **Check Roland DT1**. The editor follows the pauses in the message and checks the address and data together. It works with GS, U-20, U-220 and MT-32 messages up to 128 data bytes.",
+        steps: [
+          "Check the address and data first. If the message spans several packets, save earlier changes and open the final packet.",
+          "Choose **Use … in draft** to replace the checksum. Check it again, then choose **Update Packet** to save. Checking sends nothing.",
+          "For other formats, open **Manual checksum** and enter only the range specified in your instrument manual. The editor skips F0 and F7 at the edges.",
+        ],
+        note: "A checksum can match even when the address or device is wrong. Keep an untouched copy of the song.",
+      },
+      {
         title: "Try a transfer without a device",
         body: "On a track with waits or short packets, open **Check device replies**. You can do this with a shared song, even on a phone. Nothing leaves the editor.",
         steps: [
