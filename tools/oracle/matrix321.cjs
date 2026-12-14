@@ -330,6 +330,7 @@ function actions(p) {
       p.aim ? "l @16 L @65" : "l @12 L @40");
   for (let i = 0; i < Math.abs(p.z); i++)
     script.push(p.z > 0 ? "24,336 l L @52" : "24,336 r R @52");
+  if (p.via) script.push(p.via.join(","));
   script.push(first.join(","));
   const modifiers = [42, 29, 56].filter((k, i) => (k === 29 && p.control) || (p.mask & (1 << i)));
   for (const key of modifiers) script.push("d" + key);
@@ -394,7 +395,7 @@ function gesture(p, snapshot) {
         ? g.matrixSource(events, p.pick)
         : g.stampDefaults(scale, 0);
     const notes = events.filter(g.attack).map((e) => g.matrixSource(events, e.index));
-    const view = { first, top, scale, step: g.matrixStep(zoom), signatures: [], notes };
+    const view = { first, top, scale, step: g.matrixStep(zoom), signatures: [], notes, events };
     let brush = mouse.pressRightButton(position([x, y]), picked, lift, p.control, view);
     const list = JSON.parse(actions(p));
     // Zoom out also uses a right click, before the actual gesture.

@@ -252,18 +252,26 @@ test("Matrix right holds account for gate density and the page after a lift", as
   const { inputEdit } = require("../tools/oracle/matrix-input321.cjs");
   const saved = require("./fixtures/matrix-density321.json");
   for (const [tag, total, samples, tolerance] of [
-    ["cases", 176, 1982, 21],
+    ["cases", 176, 1982, 16],
     ["mixed", 144, 1011, 12],
+    ["varied", 240, 1493, 19],
+    ["via", 16, 88, 0],
   ]) {
     let misses = 0, inputs = 0;
     assert.equal(Object.keys(saved[tag]).length, total);
     assert.deepEqual(Object.keys(saved[tag]), Object.keys(density[tag]));
-    for (const [name, [count, hash]] of Object.entries(saved[tag])) {
+    for (const [name, [count, hash, row]] of Object.entries(saved[tag])) {
       const p = density[tag][name];
       const bytes = await density.source(p);
-      const trail = Array.from({ length: count }, () => [...p.points[0], 2]);
+      const [x, y] = p.points[0];
+      if (row !== undefined) {
+        assert.equal(tag, "varied");
+        assert(density.via[name] && Math.abs(row - y) <= 4);
+      }
+      const hit = { ...p, points: [[x, row ?? y]] };
+      const trail = Array.from({ length: count }, () => [...hit.points[0], 2]);
       assert.equal(digest(await inputEdit(p, trail, bytes)), hash, name);
-      if (digest(await density.simulate(p, bytes)) !== hash) misses++;
+      if (digest(await density.simulate(hit, bytes)) !== hash) misses++;
       inputs += count;
     }
     assert.equal(inputs, samples);

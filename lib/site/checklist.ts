@@ -389,7 +389,7 @@ export const checklist: Area[] = [
       ),
       partial(
         "Original mouse and keyboard behavior",
-        "Atari mouse estimates redraw time. Accounting for the notes in view cut differences from 152 to 33 across 320 calibration holds. Keyboard layout and system shortcuts also matter.",
+        "All 576 saves matched with the recorded mouse samples. Estimating the time to draw the notes and find their releases still gave 47 different saves. Keyboard layout and system shortcuts also matter.",
         "matrix-redraw-time",
       ),
       partial(

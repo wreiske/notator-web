@@ -734,7 +734,7 @@ export function EventMatrix({
       const p = point(x, y, native && drag.toggle);
       const cursor = { point: p, tick: top + Math.floor(y) * step, top };
       const control = drag.toggle && (native || !!lift) && (e.ctrlKey || e.metaKey);
-      const view = native && drag.toggle ? { first, top, step, scale, signatures, notes, rows } : undefined;
+      const view = native && drag.toggle ? { first, top, step, scale, signatures, notes, rows, events } : undefined;
       const brush = pressRightButton(cursor, template, lift, control, view);
       if (brush.view) {
         if (sample || lift) drag.stamp = nextStamp(brush.stamp);

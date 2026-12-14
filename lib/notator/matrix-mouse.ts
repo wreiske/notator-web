@@ -1,5 +1,6 @@
 import type {
   EventEdit,
+  EventInfo,
   MatrixNote,
   SignatureChange,
 } from "@/lib/son-parser/types";
@@ -54,6 +55,7 @@ export type MatrixView = {
   rows?: number;
   signatures: SignatureChange[];
   notes: readonly Attack[];
+  events?: readonly EventInfo[];
 };
 export type MatrixBrush = {
   stamp: MatrixStamp;
@@ -262,7 +264,9 @@ export function matrixFieldRepeat(
 // after three notes. Long gates cost more scan lines, pitches outside
 // the viewport need no ink, and a lift can move the page under the
 // pointer. Re-evaluate against that page, never against the full song.
-// Coefficients come from the two layout sweeps in matrix-density321.
+// C:3e1de calls C:1e8a6 for each visible attack. Trap 8/$1d walks
+// from the attack to its release (N:15292). The snapshot already
+// has both indexes, so the estimate needs no second search.
 // Bound both the scan and the wait outside their measured range.
 function redrawFrames(view: MatrixView, cursor: MatrixCursor, first: boolean) {
   const { notes, step, top, scale } = view;
@@ -270,10 +274,12 @@ function redrawFrames(view: MatrixView, cursor: MatrixCursor, first: boolean) {
   const pitch = view.first ?? 36;
   const end = top + (view.rows ?? matrixHeight.normal) * step;
   const tick = top + cursor.point.fileTick - cursor.top;
+  const columns = new Set<number>();
   let ink = 0,
     side = 0,
     lines = 0,
     past = 0,
+    scanned = 0,
     later = 0;
   // The event snapshot is ordered by time. Include up to 384 earlier
   // starts in case a long gate crosses the top of this page.
@@ -292,35 +298,43 @@ function redrawFrames(view: MatrixView, cursor: MatrixCursor, first: boolean) {
       break;
     }
     if (n.fileTick < tick) past++;
-    const bottom = n.fileTick + (n.length ?? 0);
+    // C:1e90e substitutes 3,000 file ticks if the search reaches the end.
+    const length = n.length ?? 3000;
+    const bottom = n.fileTick + length;
     if (bottom < top) continue;
     if (n.key < pitch || n.key >= pitch + 62) side++;
     else {
       ink++;
-      lines += Math.max(
-        1,
-        (Math.min(end, bottom) - Math.max(n.fileTick, top)) / step,
-      );
+      columns.add(n.key);
+      const partner = view.events?.[n.index]?.partner;
+      const distance = (partner ?? view.events?.length ?? n.index + 1) - n.index;
+      scanned += Math.min(768, Math.max(1, distance));
+      // C:3e1ea–3e20c. The division truncates before the three-line
+      // minimum and the clip against the lower edge of the page.
+      const row = Math.trunc((n.fileTick - top) / step);
+      const height = Math.max(3, Math.floor(length / step));
+      const limit = (end - top) / step;
+      lines += Math.max(0, Math.min(limit, row + height) - Math.max(0, row));
     }
     if (side + ink === 384) break;
   }
-  // Short lists have a higher cost per gate. The transition from a
-  // short to a long list spans about 48–80 notes in the captures.
+  // Monochrome frame costs from the density and chord sweeps.
+  const extra = Math.max(-4, Math.min(8, step - 8));
   const long = Math.min(1, Math.max(0, (notes.length - 48) / 32));
-  const extra = Math.max(-4, Math.min(4, step - 8));
+  const moved = top !== cursor.top;
   const work =
-    (high ? 0.105 : 0.085) * ink +
-    (high ? 0.016 : 0.029) * lines +
-    (high ? 0.04 : 0.03) * side +
-    (high ? 0.02 : 0.03) * Math.min(384, past) +
-    0.003 * Math.max(0, later) +
-    (high ? 0.11 : 0.14) * extra;
+    (first ? 0.105 : 0.095) * ink +
+    0.046 * side +
+    (first ? 0.0032 : 0.0028) * scanned +
+    (first ? 0.003 : 0.0055) * lines +
+    0.055 * columns.size +
+    (first ? 0.005 : 0.011) * Math.min(384, past) +
+    (first ? 0.18 : 0.125) * extra +
+    (moved || first ? 0.003 : 0) * later;
   const list = first
-    ? -0.3 - 0.75 * long + (high ? ink * 0.012 : 0)
-    : -(high ? 0.3 : 0.6) +
-      Math.min(20, ink) * (high ? 0.034 : 0.014) -
-      long * ((high ? 1.4 : 2) + (top ? (high ? 1.7 : 2.2) : 0));
-  return Math.min(80, Math.max(0, 4 + work + list));
+    ? 3.5 + (high ? 0.85 : 0) + (high ? 1.3 : 0.35) * long
+    : 3.2 + (high ? 0.7 : 0) - (moved ? 3.4 : high ? 0.6 : 1.8) * long;
+  return Math.min(80, Math.max(0, work + list));
 }
 
 export function repeatDelay(
@@ -352,7 +366,7 @@ export function repeatDelay(
   // The Ctrl shortcut has already dispatched twice by the first repeat.
   return ms(
     (sampled && !control ? start : high ? 51 : 47.5) +
-      (control ? 2 : 1) * extra,
+      (control ? 2 * extra - (high ? 0.9 : 0.2) : extra),
   );
 }
 
@@ -369,12 +383,12 @@ export function repeatInterval(
       size <= 3 ? (size - 3) * 0.52 : redrawFrames(view, cursor, false);
     const base = control
       ? scale === 2
-        ? 28.1
-        : 26.15
+        ? 28.35
+        : 26.4
       : scale === 2
         ? 25.65
         : 24.1;
-    return ms(base + cost - (placed ? 0.9 : 0));
+    return ms(base + cost - (placed ? (view.top !== cursor.top ? 0.6 : 1.1) : 0));
   }
   // Short lists fit in the event pane. Only the line count changes.
   const change = delta + (view?.notes.length ?? 3) - 3;
