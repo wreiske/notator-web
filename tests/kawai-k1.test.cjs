@@ -476,3 +476,48 @@ test("Delayed percussion • preserve both strikes and hold preview through the 
     0,
   );
 });
+
+test("K1 saw and square sources keep distinct spectra and share only within an audio context", () => {
+  const { k1Wave, k1Oscillator } = require("../lib/midi/k1-voice.ts");
+  let built = 0;
+  const context = () => ({
+    createOscillator: () => ({
+      frequency: {
+        setValueAtTime(hz) {
+          assert(hz === 440 || hz === 7040);
+        },
+      },
+      setPeriodicWave(value) {
+        this.shape = value;
+      },
+    }),
+    createPeriodicWave(cos, sin) {
+      built++;
+      assert(cos.every((v) => v === 0));
+      return sin;
+    },
+  });
+  const get = (ctx, wave) =>
+    k1Wave(ctx, { wave, oscillator: k1Oscillator(wave) }, 69, 0);
+  const ctx = context();
+  const shapes = new Set();
+  for (let wave = 14; wave <= 39; wave++) {
+    const v = get(ctx, wave).shape;
+    assert.equal(v, get(ctx, wave).shape);
+    assert.equal(v[1], 1);
+    assert.equal(v[0], 0);
+    assert(v.every((x) => Number.isFinite(x) && x >= 0));
+    if (wave >= 33 && wave !== 38) assert(v.every((x, k) => k % 2 || x === 0));
+    if ([16, 20, 24].includes(wave)) assert(v[2] > 1);
+    shapes.add([...v].map((x) => x.toFixed(3)).join(","));
+  }
+  assert.equal(shapes.size, 26);
+  assert.equal(built, 26);
+  assert.notEqual(get(ctx, 20).shape, get(context(), 20).shape);
+  assert.equal(built, 27);
+  assert.equal(
+    get({ createOscillator: ctx.createOscillator }, 20).type,
+    "sawtooth",
+  );
+  assert.equal(get(ctx, 13).type, "sine");
+});

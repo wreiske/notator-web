@@ -861,3 +861,61 @@ test("U-20 • internal timbres, switched attacks and independent MIDI receivers
   }
   t.diagnostic(JSON.stringify({ attacks, layers }));
 });
+// Keep pitch fixed at 55 Hz. The 200 ms window contains 11 full cycles.
+// Only measurements of the locally synthesized signal are used here.
+test("K1 • 26 distinct basic wave shapes at three sample rates", async (t) => {
+  const { k1Wave, k1Oscillator } = require("../../lib/midi/k1-voice.ts");
+  const profiles = [];
+  const tones = [
+    1, 2, 3, 4, 5, 6, 7, 8, 9, 12, 15, 17, 23, 29, 39, 53, 77, 99, 121,
+  ];
+  let peak = 0;
+  for (const rate of [44100, 48000, 96000]) {
+    const size = rate / 5;
+    const seen = new Set();
+    for (let wave = 14; wave <= 39; wave++) {
+      const ctx = new OfflineAudioContext(1, size, rate);
+      const node = k1Wave(ctx, { wave, oscillator: k1Oscillator(wave) }, 33, 0);
+      node.connect(ctx.destination);
+      node.start(0);
+      const x = (await ctx.startRendering()).getChannelData(0);
+      for (const v of x) peak = Math.max(peak, Math.abs(v));
+      const harmonics = tones.map((h) => {
+        let real = 0,
+          imag = 0;
+        for (let j = 0; j < size; j++) {
+          const phi = (j * 2 * Math.PI * 11 * h) / size;
+          real += Math.cos(phi) * x[j];
+          imag += Math.sin(phi) * x[j];
+        }
+        return (Math.hypot(real, imag) * 2) / size;
+      });
+      const [one, two, three] = harmonics;
+      assert(one > 0.01 && three > 0, String(wave));
+      if (wave >= 33 && wave !== 38)
+        assert(two < 0.0001 && harmonics[3] < 0.0001);
+      if ([16, 20, 24].includes(wave)) assert(two > one);
+      if (wave === 14) assert(two < 0.4 * one);
+      if (wave === 31) assert(harmonics.at(-1) > 0.05 * one);
+      const ratios = harmonics.map((n) => n / one);
+      if (rate === 44100) profiles.push(ratios);
+      else
+        ratios.forEach((v, i) =>
+          assert(Math.abs(v - profiles[wave - 14][i]) < 0.006),
+        );
+      seen.add(ratios.map((v) => v.toFixed(2)).join(","));
+      // Optional comparison against the printed K1/K1m Wave List.
+      if (rate === 48000 && process.env.SON_K1_PLOTS) {
+        const { join } = require("node:path");
+        fs.writeFileSync(
+          join(process.env.SON_K1_PLOTS, "v" + wave + ".raw"),
+          Buffer.from(x.buffer, x.byteOffset, x.byteLength),
+          { flag: "wx" },
+        );
+      }
+    }
+    assert.equal(seen.size, 26);
+  }
+  assert(peak <= 1.01);
+  t.diagnostic(JSON.stringify({ peak, shapes: profiles.length }));
+});

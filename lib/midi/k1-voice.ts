@@ -1,5 +1,5 @@
 /** Per-source controls for the opt-in K1 browser rendering.
- * Envelope times are in seconds. There is no wave or patch data here. */
+ * Envelope times are in seconds. All oscillator shapes are synthesized. */
 export interface K1Voice {
   source: number;
   wave: number;
@@ -30,6 +30,72 @@ export function k1Oscillator(wave: number): K1Voice["oscillator"] {
   if (wave >= 33 && wave <= 37) return "square";
   if (wave === 39) return "triangle";
   return "sawtooth";
+}
+
+// Estimates from the time and spectrum plots on pp. 2–3 of the K1/K1m
+// Wave List. Each row sets the slope, roll-off scale and curvature of a
+// smooth harmonic envelope. No device samples are required. Some saw
+// variants have a second or third harmonic stronger than the fundamental.
+const envelopes: readonly [number, number, number][] = [
+  // Saw 1–19 (waves 14–32)
+  [-1.25, 3.5, 1.5],
+  [-0.7, 2.5, 1.5],
+  [0.9, 1.5, 1.5],
+  [-1, 5.5, 2],
+  [0.85, 1.5, 1],
+  [-0.45, 4, 0.8],
+  [0.9, 2, 1],
+  [-0.7, 8, 0.8],
+  [-0.95, 17.5, 0.8],
+  [-1.55, 190, 0.8],
+  [1, 2, 0.8],
+  [-0.9, 38, 0.8],
+  [0.55, 3.5, 0.8],
+  [0.4, 5, 0.8],
+  [0.25, 8.5, 0.8],
+  [-1, 96, 3],
+  [-0.4, 80, 1.5],
+  [-0.05, 84, 2],
+  [-1, 1000, 0.8],
+  // Square 1–5 (33–37), inverse saw and triangle
+  [-0.6, 3.5, 1],
+  [-0.5, 4.5, 0.8],
+  [-0.75, 11.5, 0.8],
+  [-0.85, 26, 0.8],
+  [-1, Infinity, 1],
+  [-1, 100, 1.5],
+  [-1.55, 4, 2],
+];
+
+const banks = new WeakMap<BaseAudioContext, Map<number, PeriodicWave>>();
+
+// Web Audio normalizes the wave and limits its bandwidth as pitch changes.
+// Retain the primitive oscillator for contexts without custom wave support.
+function applySpectrum(
+  ctx: BaseAudioContext,
+  node: OscillatorNode,
+  wave: number,
+) {
+  const envelope = envelopes[wave - 14];
+  if (!envelope || !ctx.createPeriodicWave || !node.setPeriodicWave) return false;
+  let bank = banks.get(ctx);
+  if (!bank) {
+    bank = new Map();
+    banks.set(ctx, bank);
+  }
+  let periodic = bank.get(wave);
+  if (!periodic) {
+    const [slope, scale, shape] = envelope;
+    const stride = wave >= 33 && wave !== 38 ? 2 : 1;
+    const imag = new Float32Array(129);
+    for (let h = 1; h < imag.length; h += stride) {
+      imag[h] = h ** slope * Math.exp(-(((h - 1) / scale) ** shape));
+    }
+    periodic = ctx.createPeriodicWave(new Float32Array(imag.length), imag);
+    bank.set(wave, periodic);
+  }
+  node.setPeriodicWave(periodic);
+  return true;
 }
 
 function response(x: number, amount: number) {
@@ -131,7 +197,8 @@ export function k1Wave(
     return source;
   }
   const source = ctx.createOscillator();
-  source.type = voice.oscillator ?? "sine";
+  if (!applySpectrum(ctx, source, voice.wave))
+    source.type = voice.oscillator ?? "sine";
   // Wave 13 is the 16th harmonic. The first twelve are consecutive.
   const harmonic = voice.wave === 13 ? 16 : voice.wave <= 12 ? voice.wave : 1;
   source.frequency.setValueAtTime(

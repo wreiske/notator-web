@@ -68,7 +68,7 @@ export const gearGuides: Guide[] = [
       {
         title: "Listen to individual sources",
         body: "Turn on **Layer K1 sources** to hear the separate attacks, delays and tuning inside a patch. Tap a source to listen to it alone. Tap the channel button to hear the combination. For a clear example, try factory Single A-8, **1 Key Beat**. Hold a single note long enough to hear all four hits.",
-        note: "A fixed source keeps its pitch across the keyboard. If two sources sound almost identical, check the Fine column. A small pitch difference makes the combined sound pulse.",
+        note: "Saw 1–19 and Square 1–5 have distinct harmonic shapes. Select two sources in turn to compare them. If they sound almost identical, check the Fine column. A small pitch difference makes the combined sound pulse.",
       },
       {
         title: "Try a Multi on the song",

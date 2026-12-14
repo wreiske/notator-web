@@ -36,11 +36,11 @@ function sourceName(layer: VoiceLayer) {
   if (layer.k1?.oscillator === "sine")
     return "Sine ×" + (layer.k1.wave === 13 ? 16 : layer.k1.wave);
   if (layer.k1?.wave === 38) return "Inverse saw";
+  if (layer.k1?.oscillator === "sawtooth") return "Saw " + (layer.k1.wave - 13);
+  if (layer.k1?.oscillator === "square") return "Square " + (layer.k1.wave - 32);
   if (layer.k1?.oscillator)
     return {
       noise: "Noise",
-      square: "Square",
-      sawtooth: "Saw",
       triangle: "Triangle",
       custom: "Wave",
     }[layer.k1.oscillator];
@@ -459,7 +459,7 @@ export function K1BankPanel({
               </p>
               <p className="text-notator-text-muted">
                 {layered
-                  ? "Built-in waves and GM sounds approximate the patch. Omnibus loops and amplitude modulation are omitted. "
+                  ? "Saw 1–19 and Square 1–5 use separate harmonic shapes. Other sources include sine waves, noise and GM approximations. Omnibus loops and amplitude modulation are omitted. "
                   : "The browser uses a fixed GM approximation. "}
                 Soft and loud split at velocity 64. MIDI output and export keep
                 the original program changes.

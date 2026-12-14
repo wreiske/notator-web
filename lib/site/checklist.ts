@@ -816,7 +816,7 @@ export const checklist: Area[] = [
       ),
       partial(
         "Original instrument tone",
-        "Offline checks covered 134 K1 parts in each mode, 128 U-20 tones and 100 M1 multisounds. Samples, tuning, envelope times and effects are approximate. A bank may omit a patch or refer to a card.",
+        "Offline checks covered 134 K1 parts in each mode, 26 K1 harmonic shapes, 128 U-20 tones and 100 M1 multisounds. Samples, tuning, envelope times and effects are approximate. A bank may omit a patch or refer to a card.",
         report + "#hardware",
       ),
       compared(
