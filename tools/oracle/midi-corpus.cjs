@@ -17,6 +17,7 @@ const assert = require("node:assert/strict");
 require("../../tests/register.cjs");
 const { wire } = require("./midi-reference.cjs");
 const { PlaybackEngine } = require("../../lib/playback/engine.ts");
+const { AtariRunningStatus } = require("../../lib/playback/midi-wire.ts");
 const { drumDefaults } = require("../../lib/midi/channel-map.ts");
 const { suggestOpeningMap } = require("../../lib/midi/opening-map.ts");
 const { TempoClock } = require("../../lib/playback/tempo-clock.ts");
@@ -31,6 +32,10 @@ require("../../lib/son-parser-wasm/son_parser.js").initSync({
 });
 
 const atari = process.env.NOTATOR_CLOCK !== "exact";
+const extended = process.env.NOTATOR_OPEN_RUN === "1";
+const running = process.env.NOTATOR_DIN === "running";
+// Leave one second for a retry if the capture ends inside a message.
+const openSeconds = 599;
 const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const readJson = (path) => JSON.parse(readFileSync(path, "utf8"));
 
@@ -61,7 +66,7 @@ function sequence(song, doc) {
 async function record(job, doc, song) {
   const { start, end, clock } = sequence(song, doc);
   const duration = clock.seconds(end) - clock.seconds(start);
-  const seconds = Math.max(18, Math.ceil(duration) + 13);
+  const seconds = extended ? openSeconds : Math.max(18, Math.ceil(duration) + 13);
   assert.ok(seconds <= 599, "This piece exceeds the 600-second recorder limit");
   const flags = doc.notepad()?.autoOpen ? ["--dismiss"] : [];
   for (const length of [seconds, seconds + 1]) {
@@ -126,17 +131,27 @@ async function main() {
     );
   const work = resolve(output);
   const manifest = readJson(join(input, "manifest.json"));
-  const jobs = (ids.length ? ids : Object.keys(manifest).sort()).map((id) => {
+  const jobs = [];
+  for (const id of ids.length ? ids : Object.keys(manifest).sort()) {
     assert.match(id, /^[0-9]{3}$/);
     assert.match(manifest[id], /^[0-9a-f]{64}$/);
-    return {
+    const job = {
       id,
       sha256: manifest[id],
       work,
       src: resolve(input, id + ".in.SON"),
       dest: join(work, id),
     };
-  });
+    if (extended) {
+      const { stop } = await openJob(job, (_, doc, song) => sequence(song, doc));
+      if (stop != null) continue;
+      if (existsSync(job.dest)) {
+        const previous = readJson(join(job.dest, "capture.json"));
+        assert.ok(previous.seconds >= openSeconds, "Choose a fresh endurance capture folder");
+      }
+    }
+    jobs.push(job);
+  }
   assert.ok(jobs.length);
   if (action === "record") {
     mkdirSync(work, { recursive: true });
@@ -239,7 +254,7 @@ async function playback(doc, song, start, end, trace, configure, pacedLike) {
           trace?.push({ time: ts ?? time, bytes: [b] });
         },
       });
-    if (pacedLike) engine.setDinTiming(true);
+    if (pacedLike) engine.setDinTiming(true, running);
     configure?.(engine);
     immediate.length = 0;
     await engine.start();
@@ -278,11 +293,13 @@ async function playback(doc, song, start, end, trace, configure, pacedLike) {
           pacedLike.messages[i].bytes,
           "Cable message " + i,
         );
-      let ready = 0;
+      let ready = 0, previous = 0;
       for (const { time, bytes } of trace) {
         if (bytes[0] !== 0xf8 && bytes[0] > 0xf0) continue;
         assert.ok(time >= ready - 1e-6, "Overlapping cable packets");
-        ready = time + bytes.length * 0.32;
+        const compressed = running && bytes[0] < 0xf0 && previous === bytes[0];
+        ready = time + (bytes.length - Number(compressed)) * 0.32;
+        previous = bytes[0];
       }
       return { packets: actual.map((m) => m.time), pulses: clocks };
     }
@@ -372,6 +389,7 @@ async function compare(jobs) {
     zeroPositionBeforeStart: 0,
   };
   const checkCable = !!process.env.NOTATOR_DIN;
+  const statusBytes = { channelMessages: 0, omitted: 0, extraStatus: 0, missedStatus: 0 };
   const cableErrors = [],
     cableClocks = [],
     directErrors = [],
@@ -393,7 +411,17 @@ async function compare(jobs) {
           path = join(dest, "midi.txt");
         assert.equal(meta.sha256, sha256, "Different source song");
         assert.equal(digest(readFileSync(path)), meta.wire, "Damaged capture");
-        const original = wire(path);
+        // The independent decoder sees the status byte on the raw ACIA
+        // trace, before it restores the complete channel message.
+        const model = new AtariRunningStatus();
+        const original = wire(path, running ? (status, size, sent) => {
+          if (status >= 0xf0) return model.reset();
+          const expected = model.size(status, size) === size;
+          statusBytes.channelMessages++;
+          if (!sent) statusBytes.omitted++;
+          if (expected && !sent) statusBytes.extraStatus++;
+          if (!expected && sent) statusBytes.missedStatus++;
+        } : undefined);
         const { messages, clocks, transport } = original;
         const { start, stop, clock } = sequence(song, doc);
         // Compare open rows/patterns until the end of the recorded pulse train.
@@ -576,6 +604,7 @@ async function compare(jobs) {
         dinClockMs: summarize(serialClocks),
         dinAfterFirstBeatToLastPulseMs: summarize(serialAfterBeat),
         withoutClockMs: summarize(clockless),
+        ...(running ? { statusBytes } : {}),
         ...(checkCable
           ? {
               directFromFirstPulseMs: summarize(directErrors),

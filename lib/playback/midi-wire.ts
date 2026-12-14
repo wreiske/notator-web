@@ -69,6 +69,8 @@ export type PendingAttack = {
 type Packet = {
   at: number;
   size: number;
+  status?: number;
+  click?: "start" | "end";
   send: (at: number) => boolean | void;
   slot?: number;
   dump?: boolean;
@@ -76,6 +78,7 @@ type Packet = {
 };
 type Cable = {
   ready: number;
+  running?: AtariRunningStatus;
   scan?: { origin: number; queued: number };
   bytes: number;
   packets: Packet[];
@@ -87,7 +90,28 @@ type Launch = {
   dataDelay?: number;
   dumpByteMs?: number;
   scan?: ReturnType<typeof scanCosts>;
+  runningStatus?: boolean;
 };
+
+/** N:14784..14798 omits an unchanged channel status. 3.21 forgets
+ * it at a clock write (N:17d1e) and after a click pair (N:1736c).
+ * Only the reservation on a compressing DIN link changes. The host API
+ * always receives complete messages, even for a repeated status. */
+export class AtariRunningStatus {
+  private last = 0;
+
+  reset() {
+    this.last = 0;
+  }
+
+  size(status: number | undefined, bytes: number, click?: Packet["click"]) {
+    if (!bytes) return 0; // A reply gate puts no bytes on the link.
+    const channel = status && status >= 0x80 && status < 0xf0 ? status : 0;
+    const repeat = channel !== 0 && this.last === channel && click !== "start";
+    this.last = click === "end" ? 0 : channel;
+    return repeat ? bytes - 1 : bytes;
+  }
+}
 
 // Web MIDI needs complete packets including every status byte. Pace
 // by the physical destination's id even if multiple logical ports share
@@ -133,6 +157,7 @@ export class MidiWire {
     if (!cable) {
       cable = {
         ready: this.start + this.timing.hold,
+        running: this.timing.runningStatus ? new AtariRunningStatus() : undefined,
         bytes: 0,
         packets: [],
         unsorted: false,
@@ -160,16 +185,21 @@ export class MidiWire {
     this.queue(id, { at, size, send });
   }
 
-  output(out: MidiOutput, slot?: number): MidiOutput {
+  output(out: MidiOutput, slot?: number, click = false): MidiOutput {
     const write = (data: number[], at?: number, source = slot) => {
       if (this.closed) return false;
-      if (at === undefined) return out.send(data);
+      if (at === undefined) {
+        this.cables.get(out.id)?.running?.reset();
+        return out.send(data);
+      }
       if (data[0] === 0xf0 && out.sysexEnabled === false) return false;
       const kind = data[0] >> 4;
       return this.queue(out.id, {
         at,
         slot: source,
         size: data.length,
+        status: data[0],
+        click: click ? (data[2] ? "start" : "end") : undefined,
         dump: data[0] === 0xf0,
         keepRelease: kind === 8 || (kind === 9 && data[2] === 0),
         send: (timestamp) => {
@@ -255,7 +285,8 @@ export class MidiWire {
         const byteMs = p.dump
           ? (this.timing.dumpByteMs ?? MIDI_BYTE_MS)
           : MIDI_BYTE_MS;
-        cable.ready = at + p.size * byteMs;
+        const size = cable.running?.size(p.status, p.size, p.click) ?? p.size;
+        cable.ready = at + size * byteMs;
         if (
           costs &&
           p.dump &&

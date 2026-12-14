@@ -206,6 +206,11 @@ export const midiGuides: Guide[] = [
         note: "DIN pacing applies when starting internal playback. Thru, manual transfers, the built-in synth, external sync and starts with recording armed use direct timing.",
       },
       {
+        title: "Check for running status",
+        body: "Some interfaces save cable time by sending a repeated channel status byte only once. If yours does, choose **Flags → DIN running status → Assume on** with DIN cable timing enabled. The player adjusts the spacing between messages. It still gives the browser every byte.",
+        note: "Leave this off if you are unsure. The player cannot switch the interface itself. Try a dense passage and listen for both note timing and clock drift.",
+      },
+      {
         title: "Find the bottleneck",
         body: "Two ports routed to one physical device share its cable. A long setup dump can hold up later clock messages. [Check the setup time](/guides/sysex-and-banks) before the first notes. Compare the same passage with separate outputs, then try Direct if the interface already handles pacing. Stop or use Panic to cancel a pending run.",
         note: "With **Flags → Internal clock** set to **Atari ST**, DIN cable mode also estimates the startup delay and the time 3.21 spent processing overdue ticks. It keeps complete messages even if the Atari would have skipped notes.",

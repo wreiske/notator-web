@@ -373,6 +373,7 @@ export class PlaybackEngine {
   // Web MIDI can clear a port, but cannot retract one track's queued note.
   private pendingAttacks: PendingAttack[] = [];
   private dinEnabled = false;
+  private runningStatus = false;
   private wire?: MidiWire;
   private drainEnd?: number;
   private launchId = 0;
@@ -887,7 +888,7 @@ export class PlaybackEngine {
   private playClick(accent: boolean, when?: number): void {
     const transport = this.song?.transport;
     const midi = transport?.midiClick && transport.midiTiming;
-    const out = midi && this.scheduledOutput(midi.port);
+    const out = midi && this.scheduledOutput(midi.port, undefined, true);
     if (!midi || !out) {
       this.synth.playClick(accent, when);
     } else {
@@ -910,8 +911,9 @@ export class PlaybackEngine {
 
   /** Internal playback can pace complete Web MIDI packets on a shared
    * DIN link. Live Thru, external masters and recording bypass this. */
-  setDinTiming(enabled: boolean): void {
+  setDinTiming(enabled: boolean, runningStatus = false): void {
     this.dinEnabled = enabled;
+    this.runningStatus = enabled && runningStatus;
   }
 
   private canPaceOutput() {
@@ -933,13 +935,13 @@ export class PlaybackEngine {
     const timing = start && this.atariTiming
       ? this.launchTiming()
       : { hold: 0, offset: 0, dumpByteMs: this.atariTiming ? ST_DUMP_BYTE_MS : undefined };
-    this.wire = new MidiWire(performance.now(), timing,
+    this.wire = new MidiWire(performance.now(), { ...timing, runningStatus: this.runningStatus },
       (attack) => this.pendingAttacks.push(attack));
   }
 
-  private scheduledOutput(port: number, slot?: number): MidiOutput | null {
+  private scheduledOutput(port: number, slot?: number, click = false): MidiOutput | null {
     const out = this.resolveOutput(port);
-    return out && this.wire ? this.wire.output(out, slot) : out;
+    return out && this.wire ? this.wire.output(out, slot, click) : out;
   }
 
   private scheduleClock(at: number, position?: number) {

@@ -33,6 +33,53 @@ function dump(size, tick = 0) {
   };
 }
 const direct = { hold: 0, offset: 0 };
+test("DIN running status changes cable reservations while keeping complete API messages", () => {
+  for (const runningStatus of [false, true]) {
+    const a = device("a");
+    const wire = new MidiWire(0, { ...direct, runningStatus }, () => {});
+    const lane = wire.output(a, 1);
+    const second = wire.output(a, 2);
+    lane.send([144, 60, 88], 0);
+    second.send([144, 64, 99], 0);
+    lane.send([144, 60, 0], 0);
+    wire.transport("a", 0, 1, (at) => a.send([248], at));
+    second.send([144, 65, 87], 0);
+    second.send([192, 8], 0);
+    assert.equal(wire.flush(0), undefined);
+    // The status is still live in the next scheduler batch.
+    lane.send([192, 11], 1);
+    lane.send([193, 12], 1);
+    lane.send([240, 125, 247], 1);
+    lane.send([193, 13], 1);
+    lane.send([193, 14], 1);
+    assert.equal(wire.flush(1), undefined);
+    assert.deepEqual(a.packets.map((p) => p.bytes[0]),
+      [144,144,144,248,144,192,192,193,240,193,193]);
+    const expected = runningStatus
+      ? [0,3,5,7,8,11,13,14,16,19,21]
+      : [0,3,6,9,10,13,15,17,19,22,24];
+    a.packets.forEach((p, i) => near(p.time, expected[i] * 0.32));
+  }
+});
+
+test("the MIDI click pair frames itself and a removed packet never changes running status", () => {
+  const a = device("a");
+  const wire = new MidiWire(0, { ...direct, runningStatus: true }, () => {});
+  const out = wire.output(a, 1);
+  const click = wire.output(a, undefined, true);
+  out.send([144, 55, 75], 0);
+  wire.output(a, 2).send([145, 64, 78], 0);
+  out.send([144, 57, 99], 0);
+  click.send([144, 84, 64], 0);
+  click.send([144, 84, 0], 0);
+  out.send([144, 56, 34], 0);
+  out.send([144, 65, 33], 0);
+  wire.mute((slot) => slot !== 2);
+  wire.flush(0);
+  assert.equal(a.packets.length, 6);
+  [0,3,5,8,10,13].forEach((n, i) => near(a.packets[i].time, n * 0.32));
+});
+
 test("the ST opening scan holds tracks, leaves the MIDI click ahead of F8 and drains a dump independently", () => {
   const a = device("a"),
     b = device("b");

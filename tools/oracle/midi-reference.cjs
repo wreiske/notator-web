@@ -13,7 +13,7 @@ const samples = {
   DRUMMAP: "drum",
 };
 
-function wire(path) {
+function wire(path, onStatus) {
   const input = readFileSync(path, "utf8");
   const transport = [];
   const messages = [],
@@ -26,6 +26,7 @@ function wire(path) {
     const [scanline, hex] = line.split(" ");
     const byte = parseInt(hex, 16);
     const time = (+scanline * 224000) / 8021247;
+    if (byte >= 0xf0) onStatus?.(byte);
     if (byte === 0xf8) clocks.push(time);
     if ([0xfa, 0xfb, 0xfc].includes(byte)) transport.push(byte);
     if (byte >= 0xf8) continue; // Interleaved real-time, including Clock and Active Sensing.
@@ -49,6 +50,7 @@ function wire(path) {
       continue;
     }
     assert.ok(status && size, "unexpected data byte");
+    if (!data.length && status < 0xf0) onStatus?.(status, size + 1, start !== undefined);
     start ??= time;
     data.push(byte);
     if (data.length === size) {

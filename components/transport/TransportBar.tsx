@@ -81,6 +81,8 @@ interface TransportBarProps {
   atariTiming?: boolean;
   dinTiming?: boolean;
   onToggleDin?: () => void;
+  runningStatus?: boolean;
+  onToggleRunningStatus?: () => void;
   onToggleClockRate?: () => void;
   cycleEnabled: boolean;
   autodropEnabled: boolean;
@@ -232,6 +234,8 @@ export function TransportBar({
   atariTiming,
   dinTiming,
   onToggleDin,
+  runningStatus,
+  onToggleRunningStatus,
   autoBuffer,
   onToggleBuffer,
   onToggleClockRate,
@@ -700,6 +704,12 @@ export function TransportBar({
             onClick: onToggleDin,
             disabled: !hasSong || state === "playing" || followingClock || recordArmed,
           }] : []),
+          ...(dinTiming && onToggleRunningStatus ? [{
+            label: "DIN running status",
+            suffix: runningStatus ? "Assume on" : "Off",
+            onClick: onToggleRunningStatus,
+            disabled: !hasSong || state === "playing" || followingClock || recordArmed,
+          }] : []),
           ...(onToggleBuffer ? [{
             label: "Synth buffer",
             suffix: autoBuffer ? "Automatic" : "Live",
@@ -951,6 +961,8 @@ export function TransportBar({
       atariTiming,
       dinTiming,
       onToggleDin,
+      runningStatus,
+      onToggleRunningStatus,
       recordArmed,
       autoBuffer,
       onToggleBuffer,

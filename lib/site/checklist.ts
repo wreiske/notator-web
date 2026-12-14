@@ -115,8 +115,8 @@ export const checklist: Area[] = [
       ),
       partial(
         "Overload and running status",
-        "3.21 sometimes jumps past notes while sending a long setup. The web player keeps those notes. Complete Web MIDI messages can also take longer than the Atari’s shortened messages.",
-        "setup-dumps-and-overload",
+        "Optional running status timing reduced the largest message error from 23.656 to 5.260 ms in 16 setups. It misses some Atari status resets. The player retains notes 3.21 skipped under overload.",
+        "running-status-on-a-din-cable",
       ),
       unknown(
         "Indefinite playback",

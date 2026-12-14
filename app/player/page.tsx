@@ -302,7 +302,7 @@ function PlayerContent() {
   const [loopEnabled, setLoopEnabled] = useState(false);
   const [atariTiming, setAtariTiming] = useState(true);
   const [autoBuffer, setAutoBuffer] = useState(true);
-  const [dinTiming, setDinTiming] = useState(false);
+  const [dinTiming, setDinTiming] = useState<"direct" | "full" | "running">("direct");
   const [classicCycle, setClassicCycle] = useState(false);
   const [endingMode, setEndingMode] = useState<EndingMode>("auto");
   const dock = useScoreDock();
@@ -645,7 +645,7 @@ function PlayerContent() {
 
   useEffect(() => {
     engineRef.current?.setPlaybackBuffer(autoBuffer ? "auto" : "live");
-    engineRef.current?.setDinTiming(dinTiming);
+    engineRef.current?.setDinTiming(dinTiming !== "direct", dinTiming === "running");
   }, [autoBuffer, dinTiming, refreshFromDocument, showNotice, display]);
 
   // Wire selected MIDI output, 6-port routing, MIDI Clock TX, and Locate Chase to engine
@@ -1289,10 +1289,20 @@ function PlayerContent() {
   }, [autoBuffer, showNotice]);
 
   const handleToggleDin = useCallback(() => {
-    engineRef.current?.setDinTiming(!dinTiming);
-    setDinTiming(!dinTiming);
-    showNotice(dinTiming ? "MIDI outputs use direct timestamps."
-      : "MIDI playback will follow cable speed. Recording and external sync stay direct.");
+    const enable = dinTiming === "direct";
+    engineRef.current?.setDinTiming(enable);
+    setDinTiming(enable ? "full" : "direct");
+    showNotice(enable ? "DIN cable pacing reserves time for every byte. Recording and external sync stay direct."
+      : "MIDI outputs use direct timestamps.");
+  }, [dinTiming, showNotice]);
+
+  const handleToggleRunningStatus = useCallback(() => {
+    if (dinTiming === "direct") return;
+    const enable = dinTiming === "full";
+    engineRef.current?.setDinTiming(true, enable);
+    setDinTiming(enable ? "running" : "full");
+    showNotice(enable ? "Timing assumes your adapter uses running status. Web MIDI still sends complete messages."
+      : "DIN cable pacing reserves time for every byte.");
   }, [dinTiming, showNotice]);
 
   const handleToggleClockRate = useCallback(() => {
@@ -3461,8 +3471,10 @@ function PlayerContent() {
         onCycleEnding={handleCycleEnding}
         classicCycle={classicCycle}
         atariTiming={atariTiming}
-        dinTiming={dinTiming}
+        dinTiming={dinTiming !== "direct"}
         onToggleDin={handleToggleDin}
+        runningStatus={dinTiming === "running"}
+        onToggleRunningStatus={handleToggleRunningStatus}
         autoBuffer={autoBuffer}
         onToggleBuffer={handleToggleBuffer}
         onToggleClockRate={countInBeatsRemaining ? undefined : handleToggleClockRate}
