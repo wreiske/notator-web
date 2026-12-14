@@ -15,6 +15,7 @@
 
 import type {
   ArrangementEntry,
+  AtariInterruptEnding,
   ChannelConfig,
   CycleTiming,
   EditedNote,
@@ -401,6 +402,7 @@ export class PlaybackEngine {
   private patternLengthOverride: number | null = null;
   private loopEnabled: boolean = false;
   private endingMode: EndingMode = "auto";
+  private recordedLimit?: number;
 
   // Tempo map
   private clock = new TempoClock([], 120, 192);
@@ -1185,6 +1187,7 @@ export class PlaybackEngine {
     this.synth.resetControllers();
     this.patternLengthOverride = null;
     this.endingMode = "auto";
+    this.recordedLimit = undefined;
     this.loopEnabled = false;
     this.editorLoopStart = -1;
     this.editorLoopEnd = -1;
@@ -1450,9 +1453,15 @@ export class PlaybackEngine {
     this.refreshEnding();
   }
 
-  setEndingMode(mode: EndingMode): void {
-    if (this.endingMode === mode) return;
+  /** A measured run has its own last event tick. Without a recording,
+   * Atari limit uses the fixed timer threshold supplied by the file reader. */
+  setEndingMode(mode: EndingMode, recording?: AtariInterruptEnding): void {
+    const limit = mode === "atari" ? recording?.lastTick : undefined;
+    if (limit != null && (!Number.isSafeInteger(limit * (this.song?.fileTickScale || 1)) || limit < 0))
+      throw new RangeError("Invalid Atari playback limit.");
+    if (this.endingMode === mode && this.recordedLimit === limit) return;
     this.endingMode = mode;
+    this.recordedLimit = limit;
     this.refreshEnding();
   }
 
@@ -2817,7 +2826,7 @@ export class PlaybackEngine {
   private timerLimit(): number {
     if (this.endingMode !== "atari" || this.external?.timecode ||
         this.loopEnabled || this.editorLength !== null) return Infinity;
-    return this.song?.atariStop?.lastTick ?? Infinity;
+    return this.recordedLimit ?? this.song?.atariStop?.lastTick ?? Infinity;
   }
 
   private playUntil(row: number): number {

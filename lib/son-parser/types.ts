@@ -396,6 +396,20 @@ export interface PlayTrack {
   fileTicks?: number[];
 }
 
+/** Physical inputs from one constant-tempo run, counting carries from Start. */
+export interface AtariInterruptSchedule {
+  busy: [ordinal: number, phase: 1 | 2 | 3 | 4][];
+  polls: [ordinal: number, preemptions: number][];
+}
+
+/** Timer A limit for that run, in display ticks (including half ticks). */
+export interface AtariInterruptEnding {
+  startTick: number;
+  liveTick: number;
+  lastTick: number;
+  displayStop: boolean;
+}
+
 /** Atari cycle interrupt timing, in view ticks (including half ticks). */
 export interface CycleTiming {
   start: number;

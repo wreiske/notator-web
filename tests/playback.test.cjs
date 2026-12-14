@@ -493,6 +493,27 @@ for (const [edge, keys] of [
   });
 }
 
+test("a recorded Atari ending uses the final scan and discards it on returning to the fixed limit", async (t) => {
+  const { engine, pump, output, clocks } = timerRows(t, 128);
+  const measured = { startTick: 0, lastTick: 130, liveTick: 136, displayStop: false };
+  assert.throws(() => engine.setEndingMode("atari", { ...measured, lastTick: NaN }), RangeError);
+  engine.setEndingMode("atari", measured);
+  await engine.start();
+  for (let n = 1; n <= 22; n++) pump(n / 50);
+  assert.equal(engine.getState(), "stopped");
+  assert.deepEqual(output.filter((x) => x[0] === "on").map((x) => x[1]), [60, 61, 70, 71, 72]);
+  assert.equal(clocks.length, 17);
+  engine.seekSongTick(200);
+  assert.equal(engine.getSongTick(), 130);
+  engine.setEndingMode("atari");
+  assert.equal(engine.getSongTick(), 128);
+  engine.setEndingMode("atari", { ...measured, lastTick: 125, displayStop: true });
+  assert.equal(engine.getSongTick(), 125);
+  engine.setEndingMode("auto");
+  engine.seekSongTick(200);
+  assert.equal(engine.getSongTick(), 200);
+});
+
 test("a saved Stop before the timer limit wins", async (t) => {
   const { engine, pump, clocks } = timerRows(t, 512);
   engine.setEndingMode("atari");

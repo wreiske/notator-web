@@ -102,6 +102,7 @@ export const sondocument_insertArrangeEntry: (a: number, b: any) => [number, num
 export const sondocument_insertEvent: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number];
 export const sondocument_insertScoreNote: (a: number, b: number, c: number, d: any, e: number, f: number) => [number, number, number];
 export const sondocument_inspectPattern: (a: number, b: number) => [number, number, number];
+export const sondocument_interruptEnding: (a: number, b: any) => [number, number, number];
 export const sondocument_keyMacros: (a: number) => [number, number, number];
 export const sondocument_lengthTrack: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
 export const sondocument_linesToChannels: (a: number, b: number, c: number, d: number) => [number, number, number];

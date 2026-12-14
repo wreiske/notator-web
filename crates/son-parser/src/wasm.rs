@@ -2012,6 +2012,12 @@ impl SonDocument {
         (f64::from(position) - f64::from(TICK_ORIGIN)) / f64::from(self.image.ticks_per_quarter() / 192)
     }
 
+    /// Last event and live clock at the timer limit for recorded interrupt inputs.
+    #[wasm_bindgen(js_name = interruptEnding)]
+    pub fn interrupt_ending(&self, schedule: JsValue) -> Result<JsValue, JsError> {
+        to_js(&play::interrupt_ending(&self.image, &from_js(schedule)?).map_err(err)?)
+    }
+
     /// Atari interrupt timing for a pair of displayed locators in file ticks.
     #[wasm_bindgen(js_name = cycleTiming)]
     pub fn cycle_timing(&self, left: u32, right: u32) -> Result<JsValue, JsError> {

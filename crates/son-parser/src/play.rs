@@ -51,6 +51,8 @@ pub struct PlayTrack {
 /// Records in the last 16 file ticks of a pickup can be read on wrap.
 pub(crate) const WRAP_KEEP: i32 = 16;
 
+mod interrupt;
+pub use interrupt::{interrupt_ending, InterruptEnding, InterruptSchedule};
 mod schedule;
 pub(crate) use schedule::{recording_track, setup_timeline};
 pub use schedule::{

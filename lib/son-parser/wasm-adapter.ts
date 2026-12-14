@@ -16,6 +16,8 @@ import type {
   ArrangementWrite,
   ArrToPattOptions,
   AtariDumpStep,
+  AtariInterruptEnding,
+  AtariInterruptSchedule,
   BulkDumpStep,
   ChannelConfig,
   DrumMapData,
@@ -139,6 +141,7 @@ export interface SonDocument extends PlaySource {
   heldBefore(row: number | undefined, pattern: number, fileTick: number, sourceSlot: number): HeldKey[];
   nonNoteRevision(pattern: number, track: number): [number, string] | undefined;
   cycleTiming(left: number, right: number): CycleTiming;
+  interruptEnding(input: AtariInterruptSchedule): AtariInterruptEnding;
   openRowTracks(fromFileTick: number, fileCount: number): PlayTrack[];
   openPatternTracks(pattern: number, fromFileTick: number, fileCount: number): PlayTrack[];
   openTempoMap(pattern: number | undefined, fromFileTick: number, fileCount: number): TempoChange[];
@@ -1157,6 +1160,15 @@ function wrapDoc(doc: InstanceType<WasmModule["SonDocument"]>, mod: WasmModule):
         if (kind === "volumeCc7") volumes[address] = bytes[2];
       }
       return { messages: events, programs, volumes, chainMutes, stoppedByPat0, tempoBpm };
+    },
+    interruptEnding: (input) => {
+      const end = doc.interruptEnding(input) as AtariInterruptEnding;
+      return {
+        startTick: end.startTick / scale,
+        liveTick: end.liveTick / scale,
+        lastTick: end.lastTick / scale,
+        displayStop: end.displayStop,
+      };
     },
     cycleTiming: (left, right) => {
       const plan = doc.cycleTiming(Math.round(left * scale), Math.round(right * scale)) as CycleTiming;

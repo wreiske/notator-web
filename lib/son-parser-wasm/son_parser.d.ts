@@ -320,6 +320,10 @@ export class SonDocument {
      */
     inspectPattern(pattern: number): boolean;
     /**
+     * Last event and live clock at the timer limit for recorded interrupt inputs.
+     */
+    interruptEnding(schedule: any): any;
+    /**
      * Read keyboard and pointer commands without executing them.
      */
     keyMacros(): any;
@@ -1137,6 +1141,7 @@ export interface InitOutput {
     readonly sondocument_insertEvent: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number];
     readonly sondocument_insertScoreNote: (a: number, b: number, c: number, d: any, e: number, f: number) => [number, number, number];
     readonly sondocument_inspectPattern: (a: number, b: number) => [number, number, number];
+    readonly sondocument_interruptEnding: (a: number, b: any) => [number, number, number];
     readonly sondocument_keyMacros: (a: number) => [number, number, number];
     readonly sondocument_lengthTrack: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
     readonly sondocument_linesToChannels: (a: number, b: number, c: number, d: number) => [number, number, number];
