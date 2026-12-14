@@ -531,6 +531,16 @@ export const checklist: Area[] = [
         "triplet-meters-and-end-marks",
       ),
       compared(
+        "Compare an Atari print",
+        "All 162 monochrome .IMG pages decoded and re-encoded byte for byte. Compare a local print at exact dot positions or allow a small shift in either direction.",
+        "printer-strips-and-the-off-page-stem",
+      ),
+      compared(
+        "Split end brackets",
+        "On three-bar parts, 88 of 162 pages matched within four dots using the last stem. All 162 matched with the original .IMG as a guide. The song alone can’t tell us where the Atari switched sides.",
+        "printer-strips-and-the-off-page-stem",
+      ),
+      compared(
         "GDOS lettering, chords and lyrics",
         "198 marked pages covered five text positions, five font scales and three resolutions. The exposed ink matched exactly on 91 pages and stayed within four dots on all 198.",
         "gdos-lettering",
@@ -542,7 +552,7 @@ export const checklist: Area[] = [
       ),
       partial(
         "Printed size and printer differences",
-        "A physical printer can scale the sheet or clip edges. Other local fonts and drivers may differ. With three bars in two display steps, even some Atari prints disagreed.",
+        "A physical printer can scale the sheet or clip edges. Other fonts and drivers may differ. The .IMG comparison checks printer dots before they reach the paper.",
         report + "#score",
       ),
     ],

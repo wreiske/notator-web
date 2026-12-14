@@ -1582,6 +1582,15 @@ export async function encodeGemImg(
   return (await loadWasm()).encodeGemImg(pixels, width, height, pixelWord);
 }
 
+export async function decodeGemImg(data: Uint8Array) {
+  const pixels = (await loadWasm()).decodeGemImg(data);
+  const header = new DataView(data.buffer, data.byteOffset, 16);
+  return {
+    pixels, width: header.getUint16(12), height: header.getUint16(14),
+    pixelWidth: header.getUint16(8), pixelHeight: header.getUint16(10),
+  };
+}
+
 export async function parseGdosFont(data: Uint8Array, notatorOrder = true): Promise<import("./types").GdosFont> {
   const mod = await loadWasm();
   const font = mod.parseGdosFont(data, notatorOrder);

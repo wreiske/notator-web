@@ -478,27 +478,25 @@ export function paginateScore(
   const overflow = dpi ? coarsePart(scores, scores[0].lineLengths?.get(0) ?? perLine) : undefined;
   const coarse = overflow != null && page.legacyEndBracket;
   if (coarse) ms = ms.slice(0, ms.length - overflow);
+  // The two final notes share a column on this grid. An interval of
+  // a second reserves a head *within* the column minimum (F:27626).
+  let offPageSecond = false;
+  if (coarse && overflow === 1) {
+    const [score] = scores;
+    const positions = score.measures.slice(-2).map((m) => {
+      const it = m.staves[score.staffIds[0]].items[0];
+      return it.kind === "chord" ? it.notes[0].staffPos : NaN;
+    });
+    offPageSecond = Math.abs(positions[0] - positions[1]) === 1;
+  }
   const bars = ms.map((_, i) =>
-    printBar(scores, i, minDistance, metrics, dpi ? staffs.parts : undefined, dpi),
+    printBar(scores, i, minDistance, metrics, dpi ? staffs.parts : undefined, dpi, i === 1 && offPageSecond),
   );
   if (coarse) {
     const bar = bars[0];
     bar.width = bar.anchors[0].x + metrics.unit / 2 +
       minimumDistance(ms[0].lengthTicks, minDistance, metrics.unit);
     bar.anchors[bar.anchors.length - 1].x = bar.width;
-    // A second sounding at the last visible column reserves a head
-    // even when the next pass places it outside the print range.
-    if (overflow) {
-      const [score] = scores;
-      const positions = score.measures.slice(-2).map((m) => {
-        const it = m.staves[score.staffIds[0]].items[0];
-        return it.kind === "chord" ? it.notes[0].staffPos : NaN;
-      });
-      if (Math.abs(positions[0] - positions[1]) === 1) {
-        bars[1].width += metrics.unit;
-        bars[1].anchors[bars[1].anchors.length - 1].x = bars[1].width;
-      }
-    }
   }
   const pages: ScorePage[] = [];
   let top = 0,

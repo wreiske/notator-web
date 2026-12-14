@@ -974,6 +974,11 @@ export class SonDocument {
 }
 
 /**
+ * Return packed pixels after checking the header and each run in the page.
+ */
+export function decodeGemImg(data: Uint8Array): Uint8Array;
+
+/**
  * Convert a track delay in file ticks to tenths of a millisecond (`0.1 ms`
  * units) exactly as Notator SL 3.21's `Delay in ms` UI displays it (`C:0x38a4a`).
  */
@@ -1036,6 +1041,7 @@ export interface InitOutput {
     readonly ataridisk_entries: (a: number) => [number, number, number];
     readonly ataridisk_new: (a: number, b: number, c: number) => [number, number, number];
     readonly ataridisk_songBytes: (a: number, b: number) => [number, number, number, number];
+    readonly decodeGemImg: (a: number, b: number) => [number, number, number, number];
     readonly delayTicksToTenthsMs: (a: number, b: number, c: number) => number;
     readonly encodeGemImg: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
     readonly export_midi_wasm: (a: number, b: number, c: number, d: number) => [number, number, number, number];

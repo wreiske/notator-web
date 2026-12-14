@@ -4,6 +4,8 @@ import {
   type EngravedBeamGroup,
 } from "@/lib/score/engraver";
 import { numerals } from "./PrinterLetters";
+import { printerTiles } from "@/lib/score/img";
+import type { PrintSurface } from "@/lib/score/print-spacing";
 
 interface Label {
   count: number;
@@ -109,6 +111,93 @@ export function bracketLevel(
   return outside + 4 * dir;
 }
 
+type BracketProps = Label & {
+  left: number;
+  right: number;
+  top: number;
+  dir: 1 | -1;
+  items: EngravedItem[];
+  beams: EngravedBeamGroup[];
+};
+
+/** F:219d8 skips the initializer for the first note past the print
+ * limit. F:21a16 reuses a temporary word which can vary between strips.
+ * Keep an automatic setting and let a reader match an existing print. */
+export function PrintedEndBracket({
+  page,
+  origin,
+  originY,
+  scale,
+  clipId,
+  overflow,
+  ...props
+}: BracketProps & {
+  page: PrintSurface;
+  origin: number;
+  originY: number;
+  scale: number;
+  clipId: string;
+  overflow?: number;
+}) {
+  const last = props.items.at(-1);
+  if (!page.dpi || overflow !== 1 || last?.kind !== "chord") {
+    return <TupletBracket {...props} />;
+  }
+  const { advance, band, columns, rows } = printerTiles({
+    ...page,
+    dpi: page.dpi,
+  });
+  const start = Math.max(
+    0,
+    Math.floor((origin + scale * props.left) / advance),
+  );
+  const stop = Math.min(
+    columns,
+    Math.floor((origin + scale * props.right + 1) / advance) + 1,
+  );
+  const sides = new Map<1 | -1, number[]>();
+  for (let i = 0; i < columns * rows; i++) {
+    if (i % columns < start || i % columns >= stop) continue;
+    const dir = page.legacyBracketStrips?.[i] || last.stemDir;
+    if (!sides.has(dir)) sides.set(dir, []);
+    sides.get(dir)!.push(i);
+  }
+  return (
+    <g data-bracket-auto={last.stemDir}>
+      {Array.from(sides, ([dir, strips]) => {
+        const id = `${clipId}-${dir}`;
+        const bracket = (
+          <TupletBracket
+            key={dir}
+            {...props}
+            dir={dir}
+            items={[...props.items.slice(0, -1), { ...last, stemDir: dir }]}
+          />
+        );
+        if (sides.size === 1) return bracket;
+        return (
+          <g key={dir}>
+            <defs>
+              <clipPath id={id}>
+                {strips.map((i) => (
+                  <rect
+                    key={i}
+                    x={((i % columns) * advance - origin) / scale}
+                    width={advance / scale}
+                    y={(Math.floor(i / columns) * band - originY) / scale}
+                    height={band / scale}
+                  />
+                ))}
+              </clipPath>
+            </defs>
+            <g clipPath={`url(#${id})`}>{bracket}</g>
+          </g>
+        );
+      })}
+    </g>
+  );
+}
+
 export function TupletBracket({
   left,
   right,
@@ -117,14 +206,7 @@ export function TupletBracket({
   items,
   beams,
   ...label
-}: Label & {
-  left: number;
-  right: number;
-  top: number;
-  dir: 1 | -1;
-  items: EngravedItem[];
-  beams: EngravedBeamGroup[];
-}) {
+}: BracketProps) {
   const pixel = label.step ? 9 / label.step : 1;
   const x = label.step
     ? left + Math.floor((right - left) / pixel / 2 + 1e-6) * pixel

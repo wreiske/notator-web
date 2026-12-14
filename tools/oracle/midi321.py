@@ -243,6 +243,44 @@ def touch_writes(log, target):
 RMG_WRITE = 0x178c6 + 0x130ba
 
 
+def stem_trace(init, root):
+    # F:217cc frame entry, 2196a in-range initializer, 21a16 reader.
+    # Observe the stack word *before* the original picks a direction.
+    marker = root / 'stem.ini'
+    marker.write_text('e VBL\nm w "a7+1198"-"a7+1200"\nm w $aa97e-$aa988\nm w $aa9b4-$aa9ba\n')
+    for pc in (0x217cc, 0x2196a, 0x21a16):
+        runtime = pc + 0x6376c
+        init.write(f'b pc = ${runtime:x} && VBL > 1550 :trace :file {marker} :noinit\n')
+
+
+def stem_events(log, target):
+    events = []
+    entry = pc = None
+    for line in log.read_text(errors='replace').splitlines():
+        if m := re.search(r'pc = \$(84f38|850d6|85182) && VBL > 1550 :trace :noinit', line):
+            pc = int(m[1], 16) - 0x6376c
+            words = []
+        elif pc and (m := re.search(r'#(\d+) \(dec\)', line)):
+            vbl = int(m[1])
+        elif pc and re.match(r'^\w{8}: ', line):
+            words.append(line.split()[1:])
+            if len(words) < 3:
+                continue
+            raw = int(words[0][0], 16)
+            if pc == 0x217cc:
+                tick, limit = [int(''.join(row[:2]), 16) for row in words[1:]]
+                entry = [vbl, tick, limit, raw]
+            elif pc == 0x2196a:
+                entry = None
+            elif entry:
+                if entry[-1] != raw:
+                    raise ValueError('Unexpected change to bracket scratch word')
+                events.append(entry)
+                entry = None
+            pc = None
+    target.write_text(json.dumps(events) + '\n')
+
+
 def matrix_trace(init, root):
     # Input to the global dispatch and to the Matrix. Ctrl-held polls
     # can bypass the global dispatch. Never read the note under the
@@ -449,6 +487,9 @@ def instrument(hatari, work, options):
             matrix = bool(os.getenv('ORACLE_MATRIX_INPUT'))
             if matrix:
                 matrix_trace(init, root)
+            stems = bool(os.getenv('ORACLE_STEM_INPUT'))
+            if stems:
+                stem_trace(init, root)
             status = bool(os.getenv('ORACLE_STATUS'))
             if status:
                 status_trace(init, root)
@@ -494,7 +535,8 @@ def instrument(hatari, work, options):
             server.settimeout(10)
             log = root / 'debug'
             with log.open('wb') as debug:
-                process = subprocess.Popen(cmd, stderr=debug if taps or touch or record or faders or setup or status or matrix else None)
+                capture_debug = taps or touch or record or faders or setup or status or matrix or stems
+                process = subprocess.Popen(cmd, stderr=debug if capture_debug else None)
             try:
                 conn, _ = server.accept()
                 with conn:
@@ -526,6 +568,8 @@ def instrument(hatari, work, options):
                 (work / 'PROBE.IMG').write_bytes(image.read_bytes())
         if matrix:
             matrix_events(log, work / 'pointer.json')
+        if stems:
+            stem_events(log, work / 'stems.json')
         if status:
             status_events(log, work / 'status.txt')
         if setup:

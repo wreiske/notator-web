@@ -45,7 +45,7 @@ import { STAFF_EMPTY, staffDrawing, staffLayout } from "@/lib/score/staff-layout
 import { beamLine } from "@/lib/score/beams";
 import { augmentationDot, ledgerColumns, ledgerWidth, miniatureMetrics, unbeamedStem } from "@/lib/score/stems";
 import { tieSide } from "@/lib/score/spans";
-import { BeamNumber, TupletBracket } from "./TupletSign";
+import { BeamNumber, PrintedEndBracket, TupletBracket } from "./TupletSign";
 import { NoteTie } from "./NoteTie";
 import { PrintedAccidental } from "./PrintedAccidental";
 import { RestSign } from "./RestSign";
@@ -1066,7 +1066,9 @@ export function ScoreView({
 
                           {/* Bracketed N-Tuplets (unbeamed or mixed-duration tuplets 2..15) */}
                           {system?.legacyEndBracket && imagePage?.legacyEndBracket && !mIdx && (
-                            <TupletBracket {...system.legacyEndBracket}
+                            <PrintedEndBracket {...system.legacyEndBracket}
+                              page={imagePage} origin={system.x} originY={system.y} scale={system.scale * factor}
+                              clipId={`bracket-${sheetId}-${system.index}`} overflow={system.legacyOverflow}
                               items={system.bracketItems ?? []}
                               beams={[]} count={3}
                               dir={system.legacyOverflow != null && staffData.items[0]?.kind === "chord" ?
@@ -1487,7 +1489,7 @@ export function ScoreView({
     };
     return pageMode ? pages.flatMap(p=>p.systems.map(render)) : [render()];
   }, [
-    trackLayouts, onStaff, tracks, geometry, pages, pageMode, imagePage, output, options.graphics, options.fileTickScale, options.typography, tier, dock, zoom,
+    trackLayouts, onStaff, tracks, geometry, pages, pageMode, imagePage, output, options.graphics, options.fileTickScale, options.typography, tier, dock, zoom, sheetId,
     pal,
     printLayout,
     selectedNoteId,

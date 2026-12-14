@@ -105,7 +105,7 @@ test("3.21 keeps separate sides for chord ties and the 72 dpi tie curve", () => 
   ]);
 });
 
-async function render(p, legacyEndBracket = false) {
+async function render(p, legacyEndBracket = false, legacyBracketStrips) {
   const d = await song(p);
   try {
     const imagePage = surface(p);
@@ -133,7 +133,7 @@ async function render(p, legacyEndBracket = false) {
         theme: "atari",
         output: true,
         pageMode: true,
-        imagePage: { ...imagePage, legacyEndBracket },
+        imagePage: { ...imagePage, legacyEndBracket, legacyBracketStrips },
       }),
     );
     return {
@@ -211,6 +211,22 @@ test("an off-page tie or downbeat requires explicit archival output", async () =
   assert.equal(clipped.markup.match(/data-head=/g)?.length, 2);
   assert.equal(clipped.markup.match(/data-tuplet="3"/g)?.length, 1);
   assert.deepEqual(clipped.measures, all.measures);
+});
+test("an off-page note supplies a default stem, overridden only on the selected output strips", async () => {
+  const p = suites.pitches.end76;
+  const high = await render(p, true);
+  const low = await render(suites.pitches.end65, true);
+  assert.match(high.markup, /data-bracket-auto="-1"/);
+  assert.match(low.markup, /data-bracket-auto="1"/);
+  const mixed = await render(p, true, [0, 0, 0, 0, 1]);
+  assert.match(mixed.markup, /clip-path="url\(#bracket-/);
+  assert.equal(mixed.markup.match(/data-tuplet="3"/g)?.length, 2);
+  assert.deepEqual(mixed.measures, high.measures);
+  const untouched = await render(p, false, [0, 0, 0, 0, 1]);
+  assert.doesNotMatch(untouched.markup, /data-bracket-auto|data-tuplet/);
+  assert.equal(untouched.markup.match(/data-head=/g)?.length, 3);
+  const single = await render(suites.coarse.coarse24_2_180, true, [1, -1, 1]);
+  assert.doesNotMatch(single.markup, /data-bracket-auto/);
 });
 test("the end bracket retains the screen start but centers across the entire printer span", async () => {
   for (const [p, left, right] of [

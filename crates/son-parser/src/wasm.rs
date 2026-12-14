@@ -140,6 +140,12 @@ pub fn encode_gem_img(
     crate::gem_img::encode(pixels, width, height, pixel_word).map_err(JsError::new)
 }
 
+/// Return packed pixels after checking the header and each run in the page.
+#[wasm_bindgen(js_name = decodeGemImg)]
+pub fn decode_gem_img(data: &[u8]) -> Result<Vec<u8>, JsError> {
+    crate::gem_img::decode(data).map(|page| page.pixels).map_err(JsError::new)
+}
+
 /// Decode a browser-selected GDOS font. Font data is kept separate from the song.
 #[wasm_bindgen(js_name = parseGdosFont)]
 pub fn parse_gdos_font(data: &[u8], notator_order: Option<bool>) -> Result<JsValue, JsError> {

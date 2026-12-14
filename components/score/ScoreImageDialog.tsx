@@ -1,11 +1,12 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { NativeDialog } from "@/components/ui/NativeDialog";
 import {
   imageProfile,
   IMG_PROFILES,
   imgName,
+  printerTiles,
   type ImageProfile,
   type ImgMode,
 } from "@/lib/score/img";
@@ -17,6 +18,8 @@ import type { ImgPrinter } from "@/lib/son-parser/types";
 import { triggerDownload } from "@/lib/notator/download";
 import { imageSheets, type ScoreOutput } from "./score-output";
 import { drawPreview, rasterPage } from "./score-raster";
+import { compareInk, matchBracket } from "@/lib/score/print-compare";
+import { PrintComparison, openArchive, type ArchivePage, type PreviewMode, type BracketMode } from "./PrintComparison";
 
 interface Props {
   score: ScoreOutput;
@@ -36,6 +39,10 @@ export function ScoreImageDialog({ score, name, close }: Props) {
   const [mode, setMode] = useState<ImgMode>(loaded ? "loaded" : "paper");
   const [dpi, setDpi] = useState<ImgPrinter["dpi"]>(180);
   const [legacyEndBracket, setLegacyEndBracket] = useState(false);
+  const [bracket, setBracket] = useState<{ mode: BracketMode; strips?: (0 | 1 | -1)[] }>({ mode: "natural" });
+  const [archive, setArchive] = useState<ArchivePage>();
+  const [previewMode, setPreviewMode] = useState<PreviewMode>("print");
+  const [radius, setRadius] = useState(4);
   const [legacySlurs, setLegacySlurs] = useState(false);
   const [legacyNarrow, setLegacyNarrow] = useState(false);
   const [legacyFontReduction, setLegacyFontReduction] = useState(false);
@@ -55,6 +62,12 @@ export function ScoreImageDialog({ score, name, close }: Props) {
   const exporting = useRef<AbortController | null>(null);
   const count = job?.sheets.length ?? 0;
   const printer = job?.profile.printer;
+  const original = archive?.index === index ? archive : undefined;
+  const shown = original && previewMode === "archive" ? original.pixels : preview;
+  const diff = useMemo(() =>
+    original && preview && printer && previewMode === "changes"
+      ? compareInk(printer, preview, original.pixels, radius) : undefined,
+    [original, preview, printer, previewMode, radius]);
 
   useEffect(() => {
     // Build the static React print root outside the dialog's render commit.
@@ -66,6 +79,7 @@ export function ScoreImageDialog({ score, name, close }: Props) {
         const sheets = imageSheets(score, {
           ...profile.page,
           legacyEndBracket,
+          legacyBracketStrips: bracket.strips,
           legacySlurs,
           legacyNarrow,
           legacyFontReduction,
@@ -91,7 +105,7 @@ export function ScoreImageDialog({ score, name, close }: Props) {
     return () => {
       disposed = true;
     };
-  }, [score, mode, paper, dpi, loaded, legacyEndBracket, legacySlurs, legacyNarrow, legacyFontReduction]);
+  }, [score, mode, paper, dpi, loaded, legacyEndBracket, bracket.strips, legacySlurs, legacyNarrow, legacyFontReduction]);
 
   useEffect(() => {
     if (!job?.sheets[index]) return;
@@ -109,18 +123,18 @@ export function ScoreImageDialog({ score, name, close }: Props) {
   useLayoutEffect(() => {
     const sheet = canvas.current;
     const viewport = sheet?.parentElement;
-    if (!sheet || !viewport || !printer || !preview) return;
-    viewport.scrollLeft = viewport.scrollTop = 0;
+    if (!sheet || !viewport || !printer || !shown) return;
     if (actual) {
-      drawPreview(sheet, preview, printer, true);
+      drawPreview(sheet, shown, printer, true, diff);
       return;
     }
+    viewport.scrollLeft = viewport.scrollTop = 0;
     const observer = new ResizeObserver(() =>
-      drawPreview(sheet, preview, printer, false),
+      drawPreview(sheet, shown, printer, false, diff),
     );
     observer.observe(viewport);
     return () => observer.disconnect();
-  }, [printer, preview, actual]);
+  }, [printer, shown, actual, diff]);
 
   useEffect(() => () => exporting.current?.abort(), []);
 
@@ -132,11 +146,69 @@ export function ScoreImageDialog({ score, name, close }: Props) {
   }
   function reset() {
     setJob(undefined);
+    setArchive(undefined);
+    setBracket({ mode: "natural" });
+    setPreviewMode("print");
     setLegacyEndBracket(false);
     setLegacySlurs(false);
     setLegacyNarrow(false);
     setLegacyFontReduction(false);
     showPage(0);
+  }
+
+  async function compare(file?: File) {
+    if (!printer || exporting.current) return;
+    const request = new AbortController();
+    exporting.current = request;
+    setBusy("Opening reference…");
+    setError("");
+    try {
+      const page = file && await openArchive(file, printer, index);
+      if (request.signal.aborted) return;
+      if (bracket.mode === "archive") {
+        setBracket({ mode: "natural" });
+        showPage(index);
+      }
+      setArchive(page);
+      setPreviewMode(page ? "changes" : "print");
+    } catch (e) {
+      if (!request.signal.aborted) setError(message(e));
+    } finally {
+      exporting.current = null;
+      if (!request.signal.aborted) setBusy("");
+    }
+  }
+
+  async function chooseBracket(mode: BracketMode) {
+    if (!job || !printer || exporting.current) return;
+    const request = new AbortController();
+    exporting.current = request;
+    setBusy("Preparing bracket…");
+    setError("");
+    try {
+      const { columns, rows } = printerTiles(printer);
+      const fixed = (side: 1 | -1) => Array<1 | -1>(columns * rows).fill(side);
+      const renderSide = async (dir: 1 | -1) => {
+        const [sheet] = imageSheets(score, {
+          ...job.profile.page, legacyEndBracket: true, legacyBracketStrips: fixed(dir),
+          legacySlurs, legacyFontReduction, legacyNarrow,
+        });
+        return rasterPage(sheet, job.profile, request.signal);
+      };
+      const strips =
+        mode === "archive" && original
+          ? matchBracket(printer, original.pixels, await renderSide(1), await renderSide(-1))
+          : mode === "above" ? fixed(1) : mode === "below" ? fixed(-1) : undefined;
+      if (request.signal.aborted) return;
+      setBracket({ mode, strips });
+      if (original) setPreviewMode("changes");
+      showPage(index);
+    } catch (e) {
+      if (!request.signal.aborted) setError(message(e));
+    } finally {
+      exporting.current = null;
+      if (!request.signal.aborted) setBusy("");
+    }
   }
 
   async function save(format: "page" | "zip" | "pdf") {
@@ -293,6 +365,7 @@ export function ScoreImageDialog({ score, name, close }: Props) {
               onChange={(e) => {
                 showPage(0);
                 setLegacyEndBracket(e.target.checked);
+                setBracket({ mode: "natural" });
               }}
             />
             <span>
@@ -369,6 +442,13 @@ export function ScoreImageDialog({ score, name, close }: Props) {
             </span>
           </label>
         )}
+        {printer && <PrintComparison
+          index={index} archive={original} load={compare}
+          mode={previewMode} setMode={setPreviewMode} diff={diff}
+          radius={radius} setRadius={setRadius}
+          bracket={overflow === "1" && legacyEndBracket ? bracket.mode : undefined}
+          setBracket={chooseBracket}
+        />}
       </fieldset>
       <div className="my-3 rounded border border-notator-border bg-notator-bg p-2">
         <div
@@ -380,7 +460,7 @@ export function ScoreImageDialog({ score, name, close }: Props) {
           {preview ? (
             <canvas
               ref={canvas}
-              aria-label="Monochrome score preview"
+              aria-label={diff ? "Printer dot differences" : original && previewMode === "archive" ? "Original Atari image" : "Monochrome score preview"}
               className="m-auto max-w-none shrink-0 bg-white shadow"
               style={{ imageRendering: actual ? "pixelated" : "auto" }}
             />

@@ -18,6 +18,8 @@ export type PrintSurface = {
   dpi?: ImgPrinter["dpi"];
   /** Reproduce 3.21's stray end bracket or tie on eligible IMG pages only. */
   legacyEndBracket?: boolean;
+  /** Rectangle overrides for the off-page third stem, left to right within each band. */
+  legacyBracketStrips?: readonly (0 | 1 | -1)[];
   /** Reproduce 3.21's overflow on very short slur continuations. */
   legacySlurs?: boolean;
   /** Optional first-sheet rendering when 3.21 repeats an incomplete beat. */
@@ -183,6 +185,7 @@ export function printBar(
   metrics: PrintMetrics,
   parts?: SignMetrics[],
   dpi?: ImgPrinter["dpi"],
+  offPageSecond = false,
 ): PrintBar {
   const { unit, scale } = metrics;
   const advance = parts?.at(-1)?.unit ?? unit;
@@ -272,7 +275,7 @@ export function printBar(
           // A rounded final release can finish a few display ticks
           // beyond an off-grid barline. Use its full column width.
           writtenEnd = Math.max(writtenEnd, tick + item.durationTicks);
-          if (item.hasSeconds) {
+          if (item.hasSeconds || offPageSecond) {
             c.right = Math.max(c.right, 2 * (parts?.[i] ?? metrics).unit);
           }
           for (const note of item.notes) {

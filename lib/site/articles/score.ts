@@ -127,7 +127,7 @@ export const scoreGuides: Guide[] = [
     description:
       "Save a print-size PDF, export vector SVG or make a monochrome Atari GEM .IMG. Choose A4, US Letter or the dimensions of an original Notator printer.",
     keywords:
-      "print score sheet music export PDF page layout engraving printer GEM IMG SVG fonts GDOS zoom margins",
+      "print score sheet music export PDF page layout engraving printer compare Atari printouts split bracket GEM IMG SVG fonts GDOS zoom margins",
     action: example,
     parts: [
       {
@@ -180,6 +180,16 @@ export const scoreGuides: Guide[] = [
         note: "A 1064-dot line measures about 150 mm at 180 dpi and 90 mm at 300 dpi. The PDF keeps that distinction. Actual pixels zooms the preview on screen.",
       },
       {
+        title: "Compare a saved Atari print with a new page",
+        body: "Open **IMG / PDF** and select the printer, parts and range used for the old print. Go to the page you want to check. Choose **Compare .IMG…** and open the matching monochrome GEM image. The file stays on this device.",
+        steps: [
+          "Use **Preview** to switch between the original, the new print and the differences. Both pages must have the same pixel dimensions.",
+          "Blue marks dots found only in the new print. Orange marks dots found only in the original. Use **Actual pixels** for small details. At page scale, overlapping colors appear purple.",
+          "Set **Tolerance** to **Exact dots** to check every pixel. Allowing four dots hides small shifts while keeping a missing note or displaced bracket visible.",
+        ],
+        note: "The download always contains the new print. The reference and the difference colors stay out of the saved page.",
+      },
+      {
         title: "Check a very narrow part",
         body: "On a narrow 4/4 part, the Atari sometimes repeated the same beat on the next line. **IMG → Match the 3.21 narrow page** reproduces the first sheet when this happens. If the beat still repeats at the bottom, the export ends there. Leave the option off when you need the whole song.",
       },
@@ -188,9 +198,14 @@ export const scoreGuides: Guide[] = [
         body: "On a very short slur at a line break, the original printer could draw the continuation on the far side of the page. If you need that detail, open **IMG** and select **Match the 3.21 slur**. The preview takes you to the first affected page. Leave it off to keep the curve over its phrase.",
       },
       {
+        title: "Follow a bracket that changes sides",
+        body: "When three bars fit into two display steps, the Atari can draw one part of the bracket above the staff and another below. The same song can print differently on the next run. If you have an original .IMG, compare it on the first page and select **Match the 3.21 print grid**. Then set **End bracket** to **Match original .IMG**. Check the preview before saving. This setting can hide the third bar.",
+        note: "Without an image, use the last note’s stem or choose **Above** or **Below**. Leave the print grid option off to show all three bars. Nothing changes in the song.",
+      },
+      {
         title: "Match the end of an old printout",
         body: "Some Atari prints have an extra 3 below the music or a tie running off the page. Select the part. To use the original range, choose **Saved ticks** under **Pages and print range**. On a phone, open **More** first. Open **IMG** and choose a Notator 3.21 or song printer.",
-        note: "On eligible parts, choose **Match the 3.21 end bracket** or **Match the 3.21 end tie**. If a display step is longer than a bar, **Match the 3.21 print grid** can leave the last bar off the page. Check **Fit page** before downloading. Leave the switch off to keep all the music visible. These settings affect only this image.",
+        note: "On eligible parts, choose **Match the 3.21 end bracket** or **Match the 3.21 end tie**. Check **Fit page** before downloading. These settings affect only the print.",
       },
       {
         title: "Check the physical size",

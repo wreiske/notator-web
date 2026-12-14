@@ -111,7 +111,17 @@ The [additional part prints](../../tools/oracle/321.md#triplet-meters-and-end-ma
 - At `F:22efc–22f44` a held note can have its written release rounded against the new bar. If an extra tie goes past the page edge, **Match the 3.21 end tie** can add that stroke to the IMG.
 - At `F:27390–27430` the spacing threshold advances from the column that reached it. The barline and the extra clearance can fall at different positions.
 
-For a display step one and a half bars long, the editor keeps one downbeat per bar. On eligible two- or three-bar parts **Match the 3.21 print grid** can reproduce the older spacing. **It can leave the third bar off the page.** Check the preview first. Some original prints change the side of the bracket partway across the sheet, even on a repeat print. The browser keeps it continuous.
+For a display step one and a half bars long, the editor keeps one downbeat per bar. On eligible two- or three-bar parts **Match the 3.21 print grid** can reproduce the older spacing. **It can leave the third bar off the page.** Check the preview first. If the last two notes are a second apart, they need room for both heads in a single column. In the 300 dpi 1/12 probes, its advance grew from 53 to 75 dots. Adding another 25 dots to the first value would move the opening downbeat by six dots after justification.
+
+### Compare an archived page
+
+Open **IMG / PDF**, select the printer and page, and choose **Compare .IMG…**. The reader accepts a local monochrome version 1 GEM bitmap and requires matching dimensions in dots. It reads solid, literal, pattern and row repeats into byte-aligned scanlines. A run must stay within its line, a row repeat must stay within the sheet, and both input file and decoded bitmap are limited to 16 MiB in the dialog. The comparison uses pixel coordinates even if the two headers disagree about pixel size.
+
+**Differences** marks ink found only in the new print in blue and only in the reference in orange. A purple screen pixel combines both at reduced scale. **Actual pixels** separates them. **Exact dots** compares each position. A tolerance of 1, 4 or 8 dots searches that far in both axes for any ink on the other page, in both directions, including the margins. The original file stays in this dialog. Every download uses the new print.
+
+On a three-bar part with the print grid option enabled, **End bracket** follows the last note’s stem by default. Choose **Above** or **Below** to override it. Some Atari prints change sides partway through. To reproduce that, select **Match original .IMG**. For each rectangle the printer processed separately, the browser compares two possible drawings against the reference, allowing a one-dot shift. It considers only the places where the two drawings differ. The selection controls the bracket and its clearance above or below the music. No reference pixels enter the drawing. Removing the reference resets a match to the natural setting.
+
+The [3.21 print runs](../../tools/oracle/321.md#printer-strips-and-the-off-page-stem) explain why this choice is missing from the song. The original can re-use an uninitialized stem override on each pass. Some sheets have gaps or two brackets in the same horizontal span.
 
 ### Tuplets
 

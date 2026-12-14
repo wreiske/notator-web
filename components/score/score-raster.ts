@@ -3,12 +3,14 @@ import {
   previewRows,
   type ImageProfile,
 } from "@/lib/score/img";
+import type { InkComparison } from "@/lib/score/print-compare";
 
 export function drawPreview(
   canvas: HTMLCanvasElement,
   bits: Uint8Array,
   printer: ImageProfile["printer"],
   actual: boolean,
+  changes?: InkComparison,
 ) {
   const viewport = canvas.parentElement!;
   const scale = actual
@@ -31,7 +33,7 @@ export function drawPreview(
   if (!ctx) return;
   for (let y = 0; y < height; y += 64) {
     const block = ctx.createImageData(width, Math.min(64, height - y));
-    previewRows(bits, printer, width, height, y, block.data);
+    previewRows(bits, printer, width, height, y, block.data, changes);
     ctx.putImageData(block, 0, y);
   }
 }

@@ -12,7 +12,7 @@ const references = require("../../tests/staff321.json");
 
 async function render(
   p,
-  { legacyEndBracket = false, legacySlurs = false, legacyNarrow = false, legacyFontReduction = false, localFonts = {} } = {},
+  { legacyEndBracket = false, legacyBracketStrips, legacySlurs = false, legacyNarrow = false, legacyFontReduction = false, localFonts = {} } = {},
 ) {
   const d = await song(p);
   try {
@@ -44,7 +44,7 @@ async function render(
         theme: "atari",
         output: true,
         pageMode: true,
-        imagePage: { ...img, legacyEndBracket, legacySlurs, legacyNarrow, legacyFontReduction },
+        imagePage: { ...img, legacyEndBracket, legacyBracketStrips, legacySlurs, legacyNarrow, legacyFontReduction },
       }),
     );
     const artwork = markup.match(

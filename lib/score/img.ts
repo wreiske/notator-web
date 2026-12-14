@@ -1,4 +1,5 @@
 import type { ImgPrinter } from "@/lib/son-parser/types";
+import type { InkComparison } from "./print-compare";
 import { PAPER, type PaperSize } from "./pages";
 
 export const IMG_PROFILES = {
@@ -51,13 +52,26 @@ export type ImageProfile = ReturnType<typeof imageProfile>;
 // 512 dots (FTN 2ab64). The printer copies each strip in 32-dot words
 // (2d694). A flush right border can lose one dot to the graphics clip.
 // Leave A4 / Letter and the measured staff geometry alone.
+function divisorFor(dpi: ImgPrinter["dpi"]) {
+  return dpi === 72 ? 3 : dpi === 180 ? 6 : 10;
+}
+
 export function printerStrip(width: number, dpi: ImgPrinter["dpi"]) {
   // The original increases its divisor until the 16-dot-aligned
   // quotient fits in 448 dots. Truncation precedes alignment.
-  const min = dpi === 72 ? 3 : dpi === 180 ? 6 : 10;
+  const min = divisorFor(dpi);
   const divisor = Math.max(min, Math.floor(width / 449) + 1);
   const strip = Math.ceil(Math.floor(width / divisor) / 16) * 16;
   return { strip, advance: Math.max(16, Math.floor(strip / 32) * 32) };
+}
+
+// F:2ab00 takes the vertical divisor before the width adjustment.
+// F:2d750 reserves two scanlines. Redrawing a wide or tall page can
+// invoke the notation engine separately for each of these rectangles.
+export function printerTiles({ width, height, dpi }: Pick<ImgPrinter, "width" | "height" | "dpi">) {
+  const { advance } = printerStrip(width, dpi);
+  const band = Math.max(1, Math.min(384, Math.floor(height / divisorFor(dpi))) - 2);
+  return { advance, band, columns: Math.ceil(width / advance), rows: Math.ceil(height / band) };
 }
 
 export function legacyInkWidth(width: number, dpi: ImgPrinter["dpi"]) {
@@ -102,6 +116,7 @@ export function previewRows(
   targetHeight: number,
   top: number,
   rgba: Uint8ClampedArray,
+  changes?: InkComparison,
 ) {
   const stride = Math.ceil(width / 8);
   const rows = rgba.length / (4 * targetWidth);
@@ -111,15 +126,29 @@ export function previewRows(
     let x0 = 0;
     for (let col = 0; col < targetWidth; col++, p += 4) {
       const x1 = Math.floor(((col + 1) * width) / targetWidth);
-      let ink = 0;
+      let ink = 0, added = 0, missing = 0;
       for (let y = y0; y < y1; y++) {
         for (let x = x0; x < x1; x++) {
-          if (bits[y * stride + (x >> 3)] & (128 >> (x & 7))) ink++;
+          const offset = y * stride + (x >> 3);
+          const bit = 128 >> (x & 7);
+          if (bits[offset] & bit) ink++;
+          if (changes) {
+            if (changes.added[offset] & bit) added++;
+            if (changes.missing[offset] & bit) missing++;
+          }
         }
       }
       const coverage = ink / ((y1 - y0) * (x1 - x0));
-      const color = 255 * (1 - Math.sqrt(coverage));
-      rgba[p] = rgba[p + 1] = rgba[p + 2] = color;
+      if (added || missing) {
+        // Blue for the new print, orange for the old one. Purple when
+        // the fit-to-page preview combines both into one screen pixel.
+        rgba[p] = added ? (missing ? 123 : 0) : 192;
+        rgba[p+1] = added ? (missing ? 42 : 90) : 65;
+        rgba[p+2] = added ? (missing ? 182 : 210) : 0;
+      } else {
+        const color = 255 - (changes ? 112 : 255) * Math.sqrt(coverage);
+        rgba[p] = rgba[p + 1] = rgba[p + 2] = color;
+      }
       rgba[p + 3] = 255;
       x0 = x1;
     }
