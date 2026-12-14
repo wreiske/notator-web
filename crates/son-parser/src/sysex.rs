@@ -413,8 +413,15 @@ impl SetupQueue {
     // can keep scanning after F7 is queued. Sparse passes take roughly
     // 60–90 ms. Add a conservative allowance for busy passages. This is
     // a warning margin, never added to playback or a device timestamp.
-    fn watchdog(&self, scan_events: usize) -> Option<SetupWatchdog> {
-        let at_queue = (self.reset_ms + self.queued_ms()) * self.carries_per_ms;
+    fn watchdog(&self, scan_events: usize, start: u32) -> Option<SetupWatchdog> {
+        // A later dump starts its own interrupt. Time already spent
+        // playing from bar one is outside the watchdog's nesting depth.
+        let elapsed = if start == 0 {
+            self.reset_ms + self.queued_ms()
+        } else {
+            self.queued_ms() - f64::from(start) / self.ticks_per_ms
+        };
+        let at_queue = elapsed * self.carries_per_ms;
         let scan_ms = 90.0 + 0.14 * scan_events.saturating_sub(160) as f64;
         if at_queue >= 3000.0 + 8.0 {
             Some(SetupWatchdog::Likely)
@@ -452,12 +459,22 @@ pub struct OpeningTiming {
 /// Between the first two F8 pulses, the track scan finishes *all* writes
 /// on a file tick before servicing a jump. It can therefore send another
 /// lane's packet at that tick and skip the very next packet on this lane.
-/// The caller merges audible parts, counts events up to the first
-/// possible timer stop and rules out waits or other commands.
+/// A later burst shares the ring and relocation timer. Accept it on a
+/// single isolated tick, once the Start sequence has drained. The caller
+/// merges audible parts, counts events through the watchdog window and
+/// rules out earlier transfers, waits or other commands.
 pub fn opening_timing(img: &SonImage, packets: &[OpeningPacket], scan_events: usize) -> Option<OpeningTiming> {
     let mut queue = SetupQueue::new(img);
-    if packets.first()?.tick != 0
-        || packets.iter().any(|p| p.bytes < 3 || p.tick >= queue.ppqn / 24)
+    let first = packets.first()?.tick;
+    let second_clock = queue.ppqn / 24;
+    let times = if first == 0 {
+        0..second_clock
+    } else if (second_clock..0x100000 - TICK_ORIGIN).contains(&first) {
+        first..first + 1
+    } else {
+        return None;
+    };
+    if packets.iter().any(|p| p.bytes < 3 || !times.contains(&p.tick))
         || packets.windows(2).any(|p| p[0].tick > p[1].tick)
     {
         return None;
@@ -478,7 +495,7 @@ pub fn opening_timing(img: &SonImage, packets: &[OpeningPacket], scan_events: us
     }
     let live_tick = queue.locate_tick();
     let risk = lag_risk(peak);
-    let watchdog = if risk == SetupRisk::Low { None } else { queue.watchdog(scan_events) };
+    let watchdog = if risk == SetupRisk::Low { None } else { queue.watchdog(scan_events, first) };
     let step = queue.ppqn / 4;
     let position = live_tick / step;
     let clear = risk == SetupRisk::Likely && watchdog.is_none() && position < 0x4000;
@@ -528,7 +545,7 @@ pub fn setup_timing(img: &SonImage, track: &TrackBlock) -> SetupTiming {
     }
     let risk = if waits { SetupRisk::WaitForReply } else { lag_risk(peak) };
     let position = queue.locate_tick() / (queue.ppqn / 4);
-    let watchdog = if opening_only && !waits { queue.watchdog(0) } else { None };
+    let watchdog = if opening_only && !waits { queue.watchdog(0, 0) } else { None };
     let clear = opening_only && risk == SetupRisk::Likely && watchdog.is_none() && position < 0x4000;
     SetupTiming {
         bytes,

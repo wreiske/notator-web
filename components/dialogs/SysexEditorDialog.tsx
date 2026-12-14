@@ -148,9 +148,9 @@ function OpeningPackets({ song, jump }: { song: SongData; jump: SetupJump }) {
           e.currentTarget.closest("section")?.scrollIntoView({ block: "nearest" });
       }}>
       <summary className="cursor-pointer text-notator-cyan">
-        {count} opening packets on port A · {jump.bytes.toLocaleString("en-US")} bytes before the jump
+        {count} {jump.through < 8 && "opening "}packets on port A · {jump.bytes.toLocaleString("en-US")} bytes before the jump
       </summary>
-      <ol aria-label="Opening packets in playback order" tabIndex={0} className="mt-1 max-h-[min(9rem,17dvh)] overflow-y-auto text-[11px]">
+      <ol aria-label={jump.through < 8 ? "Opening packets in playback order" : "Packets in playback order"} tabIndex={0} className="mt-1 max-h-[min(9rem,17dvh)] overflow-y-auto text-[11px]">
         {jump.packets.map((p,i) => (
           <li key={i} className="flex flex-wrap justify-between gap-x-2 border-t border-notator-border py-1">
             <span className="wrap-anywhere">{lanes.get(p.slot) ?? "Setup track"}</span>
@@ -199,8 +199,8 @@ function TransferEstimate({ timing }: { timing: SysExTiming }) {
             {timing.watchdog && " The interrupt timer can stop playback even after the jump."}
             {songPosition !== undefined &&
               ` The estimated landing point is MIDI song position ${songPosition}.`}{" "}
-            Normal Start keeps all notes. Allow time for setup before the
-            music starts.
+            Normal Start keeps all notes. Leave time for the transfer before
+            the next notes.
           </p>
         </div>
       )}
@@ -629,6 +629,12 @@ export function SysexEditorDialog({
               className="scroll-my-2 space-y-2 border-b border-notator-border bg-notator-bg/60 p-2.5 text-xs leading-relaxed text-notator-text">
               {jump && !("reason" in jump) ? (
                 <>
+                  {jump.through >= 8 && (
+                    <p>
+                      <strong>Transfer at {formatNotatorPos(jump.through, song.signatures).compact}</strong>
+                      {" · "}Earlier notes play normally. At the restart the player releases any keys still held.
+                    </p>
+                  )}
                   {jump.alternate && (
                     <fieldset className="space-y-1">
                       <legend>Timer phase can move this jump by a sixteenth. Choose a restart to compare.</legend>
@@ -684,7 +690,7 @@ export function SysexEditorDialog({
                       try { setJump(onCheckJump()); }
                       catch { setJump({ reason: "This setup could not be checked. Reopen the song and try again." }); }
                     }}>
-                    {jump ? "Check again" : timing.songPosition ? "Compare Atari jump" : "Check opening tracks"}
+                    {jump ? "Check again" : timing.songPosition || (timing.risk === "likely" && !timing.watchdog) ? "Compare Atari jump" : "Check opening tracks"}
                   </button>
                 </>
               )}

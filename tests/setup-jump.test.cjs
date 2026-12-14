@@ -20,15 +20,21 @@ const {
   chooseLanding,
 } = require("../lib/playback/setup-jump.ts");
 const { PlaybackEngine } = require("../lib/playback/engine.ts");
+const later = require("../tools/oracle/later321.cjs");
 
 async function local(t, key = "bank_120_2") {
   const doc = await openSonDocument(
-    typeof key === "string" ? await input(cases[key]) : await source(key),
+    key instanceof Uint8Array
+      ? key
+      : typeof key === "string"
+        ? await input(cases[key])
+        : await source(key),
   );
   const song = doc.songData(),
     engine = new PlaybackEngine(),
     synth = engine.getSynth(),
     attacks = [],
+    releases = [],
     clock = [];
   let ms = 0;
   t.mock.method(performance, "now", () => ms);
@@ -38,10 +44,10 @@ async function local(t, key = "bank_120_2") {
     "playClick",
     "resetControllers",
     "preloadForSong",
-    "noteOff",
   ])
     t.mock.method(synth, name, () => {});
   t.mock.method(synth, "noteOn", (_, key) => attacks.push(key));
+  t.mock.method(synth, "noteOff", (_, key) => releases.push(key));
   t.mock.method(synth, "getAudioContext", () => ({
     currentTime: 12 + ms / 1000,
   }));
@@ -64,6 +70,7 @@ async function local(t, key = "bank_120_2") {
     engine,
     song,
     attacks,
+    releases,
     clock,
     advance(n) {
       const until = ms + n;
@@ -74,6 +81,88 @@ async function local(t, key = "bank_120_2") {
     },
   };
 }
+test("delayed jumps reproduce the message order and clocks in 336 original 3.21 runs", async () => {
+  const fixture = require("./fixtures/later321.json");
+  assert.equal(Object.keys(fixture).length, 336);
+  assert.deepEqual(Object.keys(later.cases), Object.keys(fixture));
+  const totals = {
+    alternate: 0,
+    held: 0,
+    attacks: 0,
+    releases: 0,
+    messages: 0,
+    clocks: 0,
+  };
+  for (const [name, p] of Object.entries(later.cases)) {
+    const [live, digest] = fixture[name];
+    const result = await later.compare(await later.source(p), p, live);
+    assert.equal(result.actual, digest, name);
+    assert(result.timerError <= 2, name);
+    for (const k of Object.keys(totals)) totals[k] += result[k];
+  }
+  assert.deepEqual(totals, {
+    alternate: 11,
+    held: 1670,
+    attacks: 13095,
+    releases: 14491,
+    messages: 43397,
+    clocks: 122934,
+  });
+});
+
+test("a later dump keeps the opening, closes held keys without Clock Tx, and needs confirmation", async (t) => {
+  const bytes = await later.source(later.cases["92.11_1_384_1"]);
+  const { engine, doc, song, advance, attacks, releases, clock } = await local(
+    t,
+    bytes,
+  );
+  engine.setMidiClockEnabled(false);
+  let selected;
+  await mount(
+    t,
+    h(SysexEditorDialog, {
+      open: true,
+      song,
+      doc,
+      local: true,
+      patternIndex: 1,
+      selectedTrack: 0,
+      onCheckJump: () => engine.inspectSetupJump(1, 0),
+      onPlayJump: async (p) => {
+        selected = p;
+      },
+      onSendDump: () => assert.fail(),
+      onEnableSysex: () => assert.fail(),
+      onClose() {},
+    }),
+  );
+  await click(button("Compare Atari jump"));
+  const panel = $('section[aria-label="Atari jump replay"]');
+  assert.match(panel.textContent, /Transfer at/);
+  assert.match(panel.textContent, /Earlier notes play normally/);
+  assert.equal(selected, undefined);
+  assert.deepEqual(attacks, []);
+  await act(async () => button("Play Atari jump").click());
+  assert.equal(selected.through, 384);
+  assert.equal(selected.position, 50);
+  await engine.start(false, selected);
+  advance(3800);
+  const starts = attacks.length;
+  assert(starts > 15);
+  assert.deepEqual(attacks.slice(-6), [37, 52, 93, 28, 47, 83]);
+  assert(!releases.includes(93));
+  advance(2800);
+  assert.equal(attacks.length, starts);
+  advance(2100);
+  assert.deepEqual(
+    releases.slice(releases.indexOf(83), releases.indexOf(83) + 6),
+    [83, 47, 28, 93, 52, 37],
+  );
+  assert(attacks.length > starts);
+  assert.deepEqual(clock, []);
+  assert(Buffer.from(doc.toBytes()).equals(bytes));
+});
+
 test("one synth replay cuts only the opening notes and a normal Start plays them again", async (t) => {
   const { doc, engine, attacks, clock, advance } = await local(t);
   const source = doc.toBytes();

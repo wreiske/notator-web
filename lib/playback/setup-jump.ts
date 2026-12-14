@@ -33,8 +33,8 @@ export type JumpCheck = SetupJump | { reason: string };
 type Part = { slot: number; port: number; events: TrackEvent[] };
 
 /** N:15bc8 requests a locate once lag reaches 0x600 file ticks.
- * N:17514..17588 aligns to the previous sixteenth. Only model a burst
- * on port A before the second clock and uninterrupted music after it.
+ * N:17514..17588 aligns to the previous sixteenth. Model an opening
+ * burst or an isolated later transfer in a port A note passage.
  * If the ST skips part of a setup, replay is synth-only. */
 export function checkOpening(
   timing: SysExTiming | undefined,
@@ -51,12 +51,17 @@ export function checkOpening(
       reason: "Choose a setup track that does not wait for device replies.",
     };
   const scale = timing.ppqn / 192;
-  const timerEnd = (3000 * (stDoubleStep(timing.bpm, scale) ? 2 : 1)) / scale;
+  const selected = parts
+    .find((p) => p.slot === slot)
+    ?.events.find((e) => e.type === "sysex");
+  const start = selected && selected.tick >= 8 ? selected.tick : 0;
+  const timerEnd =
+    start + (3000 * (stDoubleStep(timing.bpm, scale) ? 2 : 1)) / scale;
   let scanEvents = 0;
   for (const events of muted) {
     for (const e of events) {
       if (e.tick >= timerEnd) break;
-      scanEvents++;
+      if (e.tick >= start) scanEvents++;
     }
   }
   const packets: Packet[] = [];
@@ -64,13 +69,17 @@ export function checkOpening(
     for (const event of part.events) {
       if (event.tick >= timerEnd) break;
       if (event.type !== "sysex") {
-        scanEvents++;
+        if (event.tick >= start) scanEvents++;
         continue;
       }
-      if (event.tick >= 8) continue;
+      if (event.tick < start)
+        return {
+          reason: "The Atari could still be sending an earlier packet.",
+        };
+      if (start ? event.tick !== start : event.tick >= 8) continue;
       if (part.port !== 0)
         return {
-          reason: "The opening uses more than the Atari’s built-in port A.",
+          reason: "The transfer uses more than the Atari’s built-in port A.",
         };
       if (event.waits?.length || !validSysEx(Array.from(event.data)))
         return {
@@ -87,15 +96,15 @@ export function checkOpening(
   }
   // Preserve the scheduler's slot order for writes on the same file tick.
   packets.sort((a, b) => a.tick - b.tick);
-  if (packets[0]?.tick !== 0 || !packets.some((p) => p.slot === slot))
-    return { reason: "Choose an unmuted setup track that plays at bar one." };
+  if (packets[0]?.tick !== start || !packets.some((p) => p.slot === slot))
+    return { reason: "Choose an unmuted setup track in the opening pattern." };
   const plan = estimate(
     packets.map((p) => ({ tick: p.tick * scale, bytes: p.data.length })),
     scanEvents,
   );
   if (!plan?.packets || plan.packets > packets.length)
     return { reason: "This opening could not be measured." };
-  const prefix = `${packets.length} opening packet${packets.length === 1 ? "" : "s"} on port A.`;
+  const prefix = `${packets.length} ${start ? "" : "opening "}packet${packets.length === 1 ? "" : "s"} on port A.`;
   if (plan.watchdog)
     return {
       reason:
@@ -110,7 +119,9 @@ export function checkOpening(
         ` Estimated lag of ${plan.peakLag.toLocaleString("en-US")} file ticks. ` +
         (plan.risk === "nearLimit"
           ? "Too close to the jump threshold to predict a landing."
-          : "No opening jump expected at the saved tempo."),
+          : start
+            ? "No jump expected at the saved tempo."
+            : "No opening jump expected at the saved tempo."),
     };
   if (position * 48 >= end)
     return {
@@ -126,13 +137,21 @@ export function checkOpening(
     for (const part of parts) {
       for (const event of part.events) {
         if (event.tick >= resume) break;
-        if (event.type === "sysex" && event.tick < 8) continue;
+        if (
+          event.type === "sysex" &&
+          (start ? event.tick === start : event.tick < 8)
+        )
+          continue;
         if (
           part.port !== 0 ||
-          event.tick <= through ||
+          event.tick < 0 ||
+          (!start && event.tick <= through) ||
           (event.type !== "note_on" && event.type !== "note_off")
         )
           return;
+        // At a later interruption all writers at the current tick
+        // complete before N:17514. Any attack here also needs a release.
+        if (event.tick <= through) continue;
         if (event.type === "note_on" && event.velocity > 0) attacks++;
         else releases++;
       }
@@ -142,8 +161,9 @@ export function checkOpening(
   const primary = landing(position);
   if (!primary)
     return {
-      reason:
-        "Replay needs opening packets on port A, then only notes on that port before the jump.",
+      reason: start
+        ? "Replay needs one isolated transfer with only notes on port A before the restart."
+        : "Replay needs opening packets on port A, then only notes on that port before the jump.",
     };
   return {
     pattern,

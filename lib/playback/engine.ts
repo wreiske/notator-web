@@ -3347,18 +3347,22 @@ export class PlaybackEngine {
     // The ST sends a due F8 before processing events at that tick,
     // including the pulse at an explicit terminal P_PATT 0.
     const clocksThrough = (limit: number) => {
-      if (!this.touch && (!this.midiClockTransport || this.syncMode === "midiClock")) return;
+      if (!span.jump && !this.touch && (!this.midiClockTransport || this.syncMode === "midiClock")) return;
       for (; pulse <= Math.min(limit, lastPulse); pulse += 8) {
-        if (span.jump && pulse > 0 && pulse < span.jump.resume) continue;
+        if (span.jump && pulse > span.jump.through && pulse < span.jump.resume) continue;
         const when = this.timeAt(span, pulse - span.base);
-        if (when < now - 0.01) continue;
+        const landing = span.jump && pulse === span.jump.resume ? span.jump : undefined;
+        if (!landing && when < now - 0.01) continue;
         if (this.editorLength===null) this.touch?.clock(this.midiTime(when));
-        if (this.clockAt(when)) {
-          const at = this.midiTime(when);
-          if (span.jump && pulse === span.jump.resume)
-            this.scheduleClock(at, span.jump.position);
-          this.scheduleClock(at);
+        const clock = this.clockAt(when);
+        if (landing) {
+          const at = Math.max(when, now);
+          if (clock) this.scheduleClock(this.midiTime(at), landing.position);
+          // N:17560 sends SPP. N:175a0 then releases held keys before
+          // scanning the next sixteenth, even when Clock Tx is off.
+          if (landing.through >= 8) this.releaseAtariKeys(span, at);
         }
+        if (clock) this.scheduleClock(this.midiTime(landing ? Math.max(when, now) : when));
       }
     };
     while (this.clockSwitches.length > 1 && this.clockSwitches[1].time <= now)
@@ -3424,9 +3428,8 @@ export class PlaybackEngine {
         const event = track.events[idx];
         if (event.tick > until) break;
         track.nextEventIndex++;
-        if (span.jump && event.tick < span.jump.resume &&
-            (event.type === "note_on" || event.type === "note_off" ||
-             (event.type === "sysex" && event.tick > span.jump.through))) continue;
+        if (span.jump && event.tick > span.jump.through && event.tick < span.jump.resume &&
+            (event.type === "note_on" || event.type === "note_off" || event.type === "sysex")) continue;
         if (!terminal && event.tick >= end && (cut || event.type !== "note_off"))
           continue;
         if (inRange) {

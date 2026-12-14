@@ -75,6 +75,31 @@ fn queued_packets_share_capacity_and_idle_time_allows_the_ring_to_drain() {
 }
 
 #[test]
+fn a_later_dump_counts_only_its_own_interrupt_but_aligns_to_the_song() {
+    let mut img = new_song();
+    img.set_tempo_bpm(181.20);
+    let packet = OpeningPacket { tick: 384, bytes: 10123 };
+    let burst = opening_timing(&img, &[packet], 90).unwrap();
+    assert_eq!(burst.song_position, Some(45));
+    assert!(burst.live_tick.abs_diff(2172) <= 3);
+    assert!(burst.peak_lag.abs_diff(1788) <= 3);
+    assert!(burst.watchdog.is_none());
+    let later = OpeningPacket { tick: 1599, ..packet };
+    assert_eq!(opening_timing(&img, &[later], 90).unwrap().song_position, Some(70));
+    assert!(opening_timing(&img, &[packet, later], 90).is_none());
+    assert!(opening_timing(&img, &[OpeningPacket { tick: u32::MAX, ..later }], 0).is_none());
+    let long = OpeningPacket { bytes: 20000, ..later };
+    assert_eq!(opening_timing(&img, &[long], 0).unwrap().watchdog, Some(SetupWatchdog::Likely));
+    set_hi_res_1536(&mut img, true);
+    img.set_tempo_bpm(249.99);
+    let pair = OpeningPacket { tick: 3198, bytes: 1990 };
+    let both = opening_timing(&img, &[pair, pair], 120).unwrap();
+    assert_eq!(both.song_position, Some(51));
+    assert!(both.live_tick.abs_diff(4980) <= 4);
+    assert!(both.watchdog.is_none());
+}
+
+#[test]
 fn the_opening_queue_finishes_the_current_tick_before_servicing_a_jump() {
     let mut img = new_song();
     set_hi_res_1536(&mut img, true);
