@@ -174,7 +174,7 @@ async function reference(root, name, capture = false) {
     plan = actions(p);
   return editorSession(root, name, bytes, plan, capture);
 }
-function editorSession(root, name, bytes, plan, capture) {
+function editorSession(root, name, bytes, plan, capture, seconds = 6) {
   const file = join(root, name);
   if (capture) {
     mkdirSync(root, { recursive: true });
@@ -194,7 +194,7 @@ function editorSession(root, name, bytes, plan, capture) {
         "--work",
         file,
         "--seconds",
-        "6",
+        String(seconds),
         "--save-result",
       ],
       { stdio: "pipe" },

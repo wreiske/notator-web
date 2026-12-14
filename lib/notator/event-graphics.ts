@@ -54,14 +54,20 @@ export function matrixPoint(
   y: number,
   zoom: number,
   snap: number,
+  atari = false,
 ) {
+  const offset = Math.floor(y) * matrixStep(zoom);
   return {
     key: Math.min(127, Math.max(0, left + Math.floor(x / 8))),
     fileTick: Math.max(
       FIRST_TICK,
       Math.min(
         LAST_TICK,
-        snapTick(top + Math.floor(y) * matrixStep(zoom), snap),
+        // C:3d514 measures from the top of the viewport. At three
+        // quarters of a step the click already belongs to the next cell.
+        atari
+          ? top + snapTick(offset + Math.floor(snap / 4), snap)
+          : snapTick(top + offset, snap),
       ),
     ),
   };
@@ -92,6 +98,7 @@ export function matrixLines(
   start: number,
   span: number,
   snap: number,
+  origin = 0,
 ) {
   const step = Math.max(1, snap);
   const lines: { tick: number; label?: string; beat?: boolean }[] = [];
@@ -100,7 +107,7 @@ export function matrixLines(
     const bar = barAt(signatures, scale, at);
     const marks = new Map<number, { label?: string; beat?: boolean }>();
     for (
-      let t = snapTick(at, step);
+      let t = origin + snapTick(at - origin, step);
       t < Math.min(end + 1, bar.end);
       t += step
     ) {
@@ -156,24 +163,6 @@ export function matrixDrag(
 }
 export function stroke(...notes: MatrixNote[]): MatrixStroke {
   return { kind: "matrix", notes, erase: [] };
-}
-
-// C:36b1e–36bc6 counts mouse polls between actions. The actual delay
-// depends on the time to redraw the editor. Use a steady browser cadence
-// within the measured range and never replay a backlog after a slow frame.
-export const matrixRepeat = { delay: 660, interval: 330 } as const;
-
-/** A stationary right press alternates between lifting and depositing.
- * Keep at most one point, even after a long hold. Movement can continue
- * the same stroke from the visible state. */
-export function rightButtonPoints(
-  point: MatrixPoint,
-  lift: Attack | undefined,
-  replace: boolean,
-  repeats = 0,
-): MatrixPoint[] {
-  const depositFirst = !lift || replace;
-  return depositFirst !== (repeats % 2 === 1) ? [point] : [];
 }
 
 /** Right click lifts an existing note. A drag deposits it again. The last

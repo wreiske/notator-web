@@ -138,3 +138,46 @@ test("one gesture can draw across a same-key release and survive a save, reopen 
   doc.applyEventEdit(1, 0, after, { kind: "undo" });
   assert.deepEqual(doc.eventList(1, 0), before.events);
 });
+
+test("122 Atari key sequences stamp the same pitch, position and release after navigation", async () => {
+  const keys = require("../tools/oracle/matrix-keys321.cjs");
+  const expected = require("./fixtures/matrix-keys321.json");
+  assert.equal(Object.keys(keys.cases).length, 122);
+  assert.deepEqual(Object.keys(expected), Object.keys(keys.cases));
+  for (const [key, p] of Object.entries(keys.cases))
+    assert.equal(digest(await keys.actual(p)), expected[key], key);
+});
+
+test("Atari clicks use a quarter-step lead and the same origin as fine scrolling", () => {
+  for (const origin of [-128, 0, 128]) {
+    const lines = g.matrixLines([], 2, origin, 240, 96, origin);
+    const snaps = lines.filter((line) => !line.beat || (line.tick === 0 && origin === 0));
+    assert.deepEqual(snaps.map((line) => line.tick), [origin, origin + 96, origin + 192]);
+    for (const delta of [8, 9, 10]) {
+      const hit = g.matrixPoint(36, origin, 235, delta, 96, 96, true);
+      assert.equal(hit.fileTick, origin + (delta < 9 ? 0 : 96));
+    }
+  }
+});
+
+test("timed Matrix strokes agree with the captured range at both resolutions", async () => {
+  const mouse = require("../tools/oracle/mouse321.cjs");
+  const references = require("./fixtures/mouse321.json");
+  assert.deepEqual(Object.keys(mouse.cases), Object.keys(references));
+  assert.equal(Object.keys(references).length, 665);
+  let total = 0, first = 0, initial = 0;
+  for (const [key, trail] of Object.entries(mouse.cases)) {
+    const hashes = references[key];
+    assert.equal(hashes.length, mouse.lags(trail, key).length, key);
+    const match = hashes.indexOf(digest(await actual(trail)));
+    // An alternate result is allowed only if this *same* input actually
+    // produced it in 3.21. Deterministic trails have just one valid hash.
+    assert.notEqual(match, -1, key);
+    if (match === 0) first++;
+    if (match < 3) initial++;
+    total += hashes.length;
+  }
+  assert.equal(total, 1527);
+  assert(first >= 651, first + " first-run matches");
+  assert(initial >= 662, initial + " matches before the extended sweep");
+});

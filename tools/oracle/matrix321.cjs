@@ -284,24 +284,27 @@ for (const off of [
     { beam: 1, off },
   );
 }
-// Non-boundary samples from six holds, through five repeats. Redraw
-// work varies with resolution and selection. Count dispatches instead of
-// assuming that GEM processes each mouse sample at a fixed interval.
+// Release times in 71 Hz monochrome frames. Derive the number of
+// dispatches from the duration, using the same timing as the player.
 for (const name of ["draw280", "erase", "eraseSecond", "sample", "hiDraw", "hiFine"]) {
   const frames = name === "sample"
     ? [23, 46, 72, 96, 120, 144]
     : cases[name].hi
       ? [32, 60, 88, 110, 139, 166]
       : [32, 58, 80, 106, 131, 153];
-  for (const [repeats, held] of frames.entries()) {
-    cases["hold_" + name + "_" + held] = { ...cases[name], repeats, held };
+  for (const held of frames) {
+    cases["hold_" + name + "_" + held] = { ...cases[name], held };
   }
 }
 async function source(p) {
-  const d = await openSonDocument(await base(p));
+  // The follow probes start with the standard test track in the Undo slot.
+  const d = await openSonDocument(
+    p.next == null ? await base(p) : await source({ hi: p.hi }),
+  );
   try {
-    const events =
-      p.off == null ? plain : [plain[0], [384 + p.off, 62, 100], plain[2]];
+    const events = p.next != null
+      ? [plain[0], [p.next, 62, 100], [p.third ?? p.next + 172, 67, 120]]
+      : p.off == null ? plain : [plain[0], [384 + p.off, 62, 100], plain[2]];
     d.setTrackNotes(
       1,
       0,
@@ -323,17 +326,20 @@ function actions(p) {
   const script = ["28 @55 18 @130 37 @90"];
   if (p.fine) script.push("28,302 l @8 L @45");
   if (p.pick != null)
-    script.push(p.pick === 2 ? "276,280" : "300,238", "l @12 L @40");
+    script.push(p.pick === 2 ? (p.aim && p.hi ? "276,330" : "276,280") : "300,238",
+      p.aim ? "l @16 L @65" : "l @12 L @40");
   for (let i = 0; i < Math.abs(p.z); i++)
     script.push(p.z > 0 ? "24,336 l L @52" : "24,336 r R @52");
   script.push(first.join(","));
-  if (p.control) script.push("d29");
+  const modifiers = [42, 29, 56].filter((k, i) => (k === 29 && p.control) || (p.mask & (1 << i)));
+  for (const key of modifiers) script.push("d" + key);
   // The gesture adapter already waits four frames after button down.
   const dwell = p.right ? "@" + ((p.held ?? 16) - 4) : "@36";
+  if (p.lag) script.push("@" + p.lag);
   script.push(p.right ? "r" : "l", dwell);
   for (const pt of moves) script.push(pt.join(","), dwell);
   script.push(p.right ? "R" : "L");
-  if (p.control) script.push("u29");
+  for (const key of modifiers.reverse()) script.push("u" + key);
   script.push("@50 c 18 @90");
   return Buffer.from(plan({ actions: script.join(" "), capture: false }));
 }
@@ -347,10 +353,16 @@ const digest = (b) => createHash("sha256").update(b).digest("hex");
 function gesture(p, snapshot) {
   const { events, fileTickScale: scale } = snapshot;
   const g = require("../../lib/notator/event-graphics.ts");
+  const mouse = require("../../lib/notator/matrix-mouse.ts");
   const [[x, y], ...moves] = p.points;
   const [to, dy] = moves.at(-1) ?? [x, y];
   const snap = p.fine ? 1 : 48 * scale;
-  const zoom = g.matrixZoom[4 + (p.z ?? 0)];
+  let window = { first: 36, top: 0, zoom: 4 + (p.z ?? 0) };
+  for (const [key, shift] of p.navigation ?? []) {
+    window = mouse.matrixNavigation(window, key, shift, scale, []) ?? window;
+  }
+  const { first, top } = window;
+  const zoom = g.matrixZoom[window.zoom];
   const source = g.matrixSource(events, p.index ?? 0);
   if (p.beam != null) {
     const rows = events.filter((e) => !e.note || g.attack(e));
@@ -370,19 +382,41 @@ function gesture(p, snapshot) {
   }
   if (p.right) {
     const lift = p.index === null ? undefined : source;
-    const position = ([cx, cy]) => g.matrixPoint(36, 0, cx - 65, cy - 228, zoom, snap);
-    const points = [
-      ...g.rightButtonPoints(position([x, y]), lift, !!p.control, p.repeats),
-      ...moves.map(position),
-    ];
-    const picked =
-      p.pick != null
+    const position = ([cx, cy]) => ({
+      point: g.matrixPoint(first, top, cx - 65, cy - 228, zoom, snap, true),
+      tick: top + (cy - 228) * g.matrixStep(zoom),
+      top,
+    });
+    // At high resolution the second note is at y=325. An unscaled
+    // click at y=280 hits a blank, so no template was sampled.
+    const sampled = p.pick != null && !(p.hi && p.pick === 2 && !p.aim);
+    const picked = sampled
         ? g.matrixSource(events, p.pick)
         : g.stampDefaults(scale, 0);
-    return g.paintNotes(points, picked, lift, true);
+    const notes = events.filter(g.attack).map((e) => g.matrixSource(events, e.index));
+    const view = { top, scale, step: g.matrixStep(zoom), signatures: [], notes };
+    let brush = mouse.pressRightButton(position([x, y]), picked, lift, p.control, view);
+    const list = JSON.parse(actions(p));
+    const press = list.findIndex(([, action]) => action === "rightdown");
+    const release = list.findIndex(([, action]) => action === "rightup");
+    const ms = (i) => ((list[i][0] - list[press][0]) * 224 * 501 * 1000) / 8021247;
+    let cx = x, cy = y;
+    let due = mouse.repeatDelay(scale, sampled, p.control, !!lift);
+    for (let i = press + 1; due < ms(release);) {
+      // Long moves can arrive in several IKBD packets.
+      while (i < release && ms(i) <= due) {
+        const [, dx, dy] = list[i++][1].split(" ");
+        cx += 2 * Number(dx);
+        cy += 2 * Number(dy);
+      }
+      brush = mouse.sampleRightButton(brush, position([cx, cy]));
+      due += mouse.repeatInterval(scale, p.control, brush);
+    }
+    return brush.edit;
   }
   const [a, b] = moves[0];
-  const axis = p.tip ? "length" : g.axisFor(a - x, b - y);
+  const axis = mouse.velocityDrag(false, !!(p.mask & 4), true)
+    ? "velocity" : p.tip ? "length" : g.axisFor(a - x, b - y);
   return g.stroke(
     g.matrixDrag(
       source,

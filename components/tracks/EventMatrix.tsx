@@ -32,12 +32,10 @@ import {
   matrixDrag,
   matrixLines,
   matrixPoint,
-  matrixRepeat,
   matrixSource,
   matrixStep,
   matrixZoom,
   paintNotes,
-  rightButtonPoints,
   stampDefaults,
   stroke,
   type Attack,
@@ -45,6 +43,17 @@ import {
   type MatrixPoint,
   type MatrixStroke,
 } from "@/lib/notator/event-graphics";
+import {
+  matrixNavigation,
+  pressRightButton,
+  repeatDelay,
+  repeatInterval,
+  sampleRightButton,
+  velocityDrag,
+  type MatrixBrush,
+  type MatrixCursor,
+  type MatrixStamp,
+} from "@/lib/notator/matrix-mouse";
 import type {
   EventEdit,
   EventInfo,
@@ -76,6 +85,7 @@ type Tool = (typeof tools)[number][0];
 export interface MatrixControl {
   zoom: (amount: number) => void;
   scroll: (amount: number, fine?: boolean) => void;
+  navigate: (code: string, shift: boolean) => boolean;
 }
 interface Props {
   snapshot: EventSnapshot;
@@ -102,11 +112,12 @@ interface Gesture {
   y: number;
   axis?: MatrixAxis;
   source?: Attack;
-  template: Pick<MatrixNote, "velocity" | "length" | "channel" | "index">;
+  template: MatrixStamp;
   points: MatrixPoint[];
   current?: MatrixStroke;
   auditioned?: number;
-  hold?: { point: MatrixPoint; timer: number };
+  initialTop?: number;
+  hold?: { cursor: MatrixCursor; timer: number; follow: boolean };
 }
 function stopRepeat(drag: Gesture | null) {
   if (!drag?.hold) return;
@@ -378,7 +389,8 @@ export function EventMatrix({
   );
   const [tool, setTool] = useState<Tool>("select");
   const [velocity, setVelocity] = useState(false);
-  const [repeat, setRepeat] = useState(false);
+  const [mouse, setMouse] = useState("direct");
+  const atari = mouse === "atari";
   const [preview, setPreview] = useState<MatrixStroke>();
   const [hover, setHover] = useState<MatrixPoint>();
   const gesture = useRef<Gesture | null>(null);
@@ -403,8 +415,9 @@ export function EventMatrix({
         top,
         span,
         Math.max(step * 4, snap || 48 * scale),
+        atari ? top : 0,
       ),
-    [signatures, scale, top, span, step, snap],
+    [signatures, scale, top, span, step, snap, atari],
   );
   const describe = (note: MatrixPoint) =>
     [
@@ -417,9 +430,10 @@ export function EventMatrix({
     note.key < first + keys &&
     note.fileTick < top + span &&
     endOf(note) >= top;
-  const point = (x: number, y: number) =>
-    matrixPoint(first, top, x, y, matrixZoom[zoom], snap);
+  const point = (x: number, y: number, native = false) =>
+    matrixPoint(first, top, x, y, matrixZoom[zoom], snap, native);
   function scroll(amount: number, fine = false) {
+    if (atari && navigate(amount < 0 ? "PageUp" : "PageDown", fine)) return;
     let tick = top;
     for (let i = 0; i < Math.abs(amount); i++) {
       if (fine) tick += Math.sign(amount) * Math.max(step * 8, snap);
@@ -433,6 +447,7 @@ export function EventMatrix({
     setHover(undefined);
   }
   function magnify(delta: number) {
+    if (atari && navigate("KeyZ", delta > 0)) return;
     const target = Math.min(matrixZoom.length - 1, Math.max(0, zoom + delta));
     const next = matrixStep(matrixZoom[target]);
     if (at >= top && at < top + span)
@@ -440,7 +455,18 @@ export function EventMatrix({
     setZoom(target);
     setHover(undefined);
   }
-  useImperativeHandle(ref, () => ({ zoom: magnify, scroll }));
+  function navigate(code: string, shift: boolean) {
+    if (!atari && code !== "NumpadParenLeft" && code !== "NumpadParenRight") return false;
+    const next = matrixNavigation({ top, first, zoom }, code, shift, scale, signatures);
+    if (!next) return false;
+    if (gesture.current || pan.current) return true;
+    setFirst(next.first);
+    setZoom(next.zoom);
+    setTop(clampTop(next.top));
+    setHover(undefined);
+    return true;
+  }
+  useImperativeHandle(ref, () => ({ zoom: magnify, scroll, navigate }));
   function reveal(tick: number, key?: number) {
     if (tick < top || tick >= top + span)
       setTop(
@@ -465,6 +491,7 @@ export function EventMatrix({
     }
   }
   function cancel() {
+    if (gesture.current?.initialTop != null) setTop(gesture.current.initialTop);
     stopRepeat(gesture.current);
     gesture.current = null;
     pan.current = null;
@@ -497,21 +524,33 @@ export function EventMatrix({
   }, [revision, channel]);
   useLayoutEffect(() => {
     synchronize();
+    // The parent dialog calls showModal after this layout effect. Wait
+    // for its first measurable frame so a phone can see the focused key.
+    if (!scroller.current?.clientWidth && typeof window.requestAnimationFrame === "function") {
+      const id = window.requestAnimationFrame(() => synchronize());
+      return () => window.cancelAnimationFrame(id);
+    }
   }, [focus, revision]);
 
-  function hold(drag: Gesture, at: MatrixPoint, replace: boolean) {
-    let repeats = 0;
+  function hold(drag: Gesture, cursor: MatrixCursor, initial: MatrixBrush, control: boolean) {
+    let brush = initial;
     const tick = () => {
       if (gesture.current !== drag || !drag.hold) return;
-      drag.points = rightButtonPoints(at, drag.source, replace, ++repeats);
-      drag.current = paintNotes(drag.points, drag.template, drag.source, true);
+      brush = sampleRightButton(brush, drag.hold.cursor);
+      if (brush.view) setTop(brush.view.top);
+      drag.points = brush.placed ? [drag.hold.cursor.point] : [];
+      drag.current = brush.edit;
       setPreview(drag.current);
-      const note = drag.current.notes[0];
-      drag.auditioned = note?.key;
-      if (note) audition?.(note.key, note.velocity);
-      drag.hold.timer = window.setTimeout(tick, matrixRepeat.interval);
+      drag.auditioned = brush.placed?.key;
+      if (brush.placed) audition?.(brush.placed.key, brush.placed.velocity);
+      // Start from this dispatch. Never replay a backlog after a slow frame.
+      drag.hold.timer = window.setTimeout(tick, repeatInterval(scale, control, brush));
     };
-    drag.hold = { point: at, timer: window.setTimeout(tick, matrixRepeat.delay) };
+    drag.hold = {
+      cursor,
+      follow: atari,
+      timer: window.setTimeout(tick, repeatDelay(scale, !!sampled.current, control, !!drag.source)),
+    };
   }
 
   function start(e: PointerEvent<SVGSVGElement>) {
@@ -545,8 +584,9 @@ export function EventMatrix({
       mode = "draw";
     }
     if (mode === "erase" && !note) return;
-    const lift = e.button === 2 && note;
-    const sample = focused ?? sampled.current;
+    const lift = e.button === 2 ? note : undefined;
+    const native = atari && e.pointerType === "mouse";
+    const sample = native ? sampled.current : focused ?? sampled.current;
     const template = sample ?? stampDefaults(scale, channel < 0 ? 0 : channel);
     const drag: Gesture = {
       pointer: e.pointerId,
@@ -555,14 +595,14 @@ export function EventMatrix({
       toggle: e.button === 2,
       x,
       y,
-      source: mode === "draw" ? lift || undefined : note,
+      source: mode === "draw" ? lift : note,
       template,
       points: [],
     };
     e.currentTarget.setPointerCapture(e.pointerId);
     gesture.current = drag;
     if (mode === "select" && note) {
-      if (e.altKey || velocity) drag.axis = "velocity";
+      if (velocityDrag(velocity, e.altKey, native)) drag.axis = "velocity";
       else if ((e.target as Element).closest("[data-resize]"))
         drag.axis = "length";
       select(note.index);
@@ -574,20 +614,23 @@ export function EventMatrix({
     if (mode === "erase" && note)
       drag.current = { ...stroke(), erase: [note.index] };
     if (mode === "draw") {
-      const p = point(x, y);
-      const replace = e.ctrlKey || e.metaKey;
-      drag.points = rightButtonPoints(p, drag.source, replace);
-      if (drag.points.length) {
-        drag.auditioned = p.key;
-        audition?.(p.key, (lift || template).velocity);
+      const p = point(x, y, native && drag.toggle);
+      const cursor = { point: p, tick: top + Math.floor(y) * step, top };
+      const control = drag.toggle && (native || !!lift) && (e.ctrlKey || e.metaKey);
+      const view = native && drag.toggle ? { top, step, scale, signatures, notes } : undefined;
+      const brush = pressRightButton(cursor, template, lift, control, view);
+      if (brush.view) {
+        drag.initialTop = top;
+        setTop(brush.view.top);
       }
-      drag.current = paintNotes(
-        drag.points,
-        template,
-        drag.source,
-        drag.toggle,
-      );
-      if (repeat && drag.toggle && e.pointerType === "mouse") hold(drag, p, replace);
+      drag.current = brush.edit;
+      if (brush.placed) {
+        drag.points.push(p);
+        drag.auditioned = p.key;
+        audition?.(p.key, brush.placed.velocity);
+      }
+      if (mouse !== "direct" && drag.toggle && e.pointerType === "mouse")
+        hold(drag, cursor, brush, control);
     }
     setPreview(drag.current);
   }
@@ -601,19 +644,25 @@ export function EventMatrix({
       setTop(clampTop(from.top + (from.y - y) * step));
       return;
     }
-    const p = point(x, y);
     const drag = gesture.current;
+    const p = point(x, y, atari && e.pointerType === "mouse" && (!drag || drag.toggle));
     if (!drag) {
       setHover(x < 0 ? undefined : p);
       return;
     }
     if (e.pointerId !== drag.pointer || drag.revision !== revision) return;
     if (drag.hold) {
-      const start = drag.hold.point;
-      if (x >= 0 && x < keys * 8 && y >= 0 && y < rows &&
-          start.key === p.key && start.fileTick === p.fileTick) return;
+      const start = drag.hold.cursor.point;
+      const inside = x >= 0 && x < keys * 8 && y >= 0 && y < rows;
+      if (inside && drag.hold.follow) {
+        drag.hold.cursor = { point: p, tick: top + Math.floor(y) * step, top };
+        setHover(p);
+        return;
+      }
+      if (inside && start.key === p.key && start.fileTick === p.fileTick) return;
       stopRepeat(drag);
     }
+    if (drag.initialTop != null) return;
     const dx = x - drag.x,
       dy = y - drag.y;
     if (drag.mode === "select" && drag.source) {
@@ -664,6 +713,8 @@ export function EventMatrix({
     if (pan.current?.id === e.pointerId) pan.current = null;
     const drag = gesture.current;
     if (!drag || drag.pointer !== e.pointerId) return;
+    if ((!commit || drag.revision !== revision) && drag.initialTop != null)
+      setTop(drag.initialTop);
     stopRepeat(drag);
     gesture.current = null;
     setPreview(undefined);
@@ -723,7 +774,7 @@ export function EventMatrix({
         <button
           className={button}
           type="button"
-          title="Drag vertically to change velocity. Or hold Alt in Select."
+          title={atari ? "Drag vertically to change velocity." : "Drag vertically to change velocity. Or hold Alt in Select."}
           aria-pressed={velocity && tool === "select"}
           onClick={() => {
             setTool("select");
@@ -782,8 +833,8 @@ export function EventMatrix({
           type="button"
           aria-label="Previous bar"
           disabled={top <= FIRST_TICK}
-          title="Previous bar"
-          onClick={() => scroll(-1)}
+          title={atari ? "Previous bar (Page Up) · Shift for 16 rows" : "Previous bar"}
+          onClick={(e) => scroll(-1, e.shiftKey)}
         >
           <ChevronUp size={13} />
         </button>
@@ -795,8 +846,8 @@ export function EventMatrix({
           type="button"
           aria-label="Next bar"
           disabled={top + span > LAST_TICK}
-          title="Next bar (C)"
-          onClick={() => scroll(1)}
+          title={atari ? "Next bar (Page Down or C) · Shift for 16 rows" : "Next bar (C)"}
+          onClick={(e) => scroll(1, e.shiftKey)}
         >
           <ChevronDown size={13} />
         </button>
@@ -819,6 +870,9 @@ export function EventMatrix({
               ? describe(readout)
               : null}
           {last ? ` · v${last.velocity} · ${last.length ?? "?"} ticks` : ""}
+          {preview && last && (preview.notes.length > 1 || preview.erase.length > 1)
+            ? ` · +${preview.notes.length} −${preview.erase.length}`
+            : null}
         </span>
       </div>
       <div ref={scroller} className="matrix-sheet overflow-x-auto overscroll-contain">
@@ -884,17 +938,24 @@ export function EventMatrix({
           ))}
         </svg>
       </div>
-      <div className="flex flex-wrap items-center gap-x-3 border-t border-notator-border px-3 py-1 text-[10px] text-notator-text-muted">
-        <label className="matrix-repeat flex cursor-pointer items-center gap-1 py-1 text-notator-text"
-          title="Hold the right mouse button still to alternate between placing and lifting a note.">
-          <input type="checkbox" checked={repeat}
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-notator-border px-3 py-1 text-[10px] text-notator-text-muted sm:text-[11px]">
+        <label className="matrix-repeat flex items-center gap-2 text-notator-text">
+          Mouse
+          <select
+            aria-label="Matrix mouse mode"
+            className="min-h-7 rounded border border-notator-border bg-notator-bg px-2 py-1 text-[11px] text-notator-text"
+            value={mouse}
             onChange={(e) => {
               cancel();
-              setRepeat(e.target.checked);
-            }} />
-          Right-button repeat
+              setMouse(e.target.value);
+            }}
+          >
+            <option value="direct">Direct</option>
+            <option value="repeat">Right-button repeat</option>
+            <option value="atari">Atari mouse</option>
+          </select>
         </label>
-        <span>
+        <span className="min-w-0 flex-[1_1_300px]">
           {tool === "pan"
             ? "Drag to move through pitches and time."
             : tool === "draw"
@@ -906,14 +967,17 @@ export function EventMatrix({
                 : "Drag across for pitch, down for time, or pull the tip to change length."}
           {tool !== "pan" && (
             <span className="matrix-pointer-hint">
-              {repeat
+              {atari
+                ? " Hold right to lift or place on each pulse. Ctrl + right acts twice. Esc cancels."
+                : mouse === "repeat"
                 ? " Hold the right button still to place and lift. Release to keep the preview. Esc cancels."
                 : " Right-click to draw or erase."}
             </span>
           )}
         </span>
-        <span className="ml-auto hidden sm:inline">
-          Z / Shift+Z · Zoom　 C / Shift+C · Scroll
+        <span className="ml-auto hidden shrink-0 text-right sm:block">
+          Z / Shift+Z · Zoom<br />
+          {atari ? "Page Up / Down" : "C / Shift+C"} · Scroll
         </span>
       </div>
     </section>

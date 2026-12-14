@@ -549,6 +549,10 @@ export function EventListEditor({
       const mod = e.metaKey || e.ctrlKey;
       const single = !mod && !e.shiftKey && !e.repeat;
       const up = e.code === "ArrowUp";
+      if (!mod && !learn && !inserting && controls.current?.navigate(e.code, e.shiftKey)) {
+        e.preventDefault();
+        return;
+      }
       const transport =
         single && playback && !learn && !inserting && eventTransportKey(e.code);
       if (transport) act(transport);

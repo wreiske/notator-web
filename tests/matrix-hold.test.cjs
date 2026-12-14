@@ -1,38 +1,88 @@
-const { test, assert, window, document, act, h, $, click, press, mount } = require("./dom.cjs");
+const {
+  test,
+  assert,
+  window,
+  document,
+  act,
+  h,
+  $,
+  setValue,
+  press,
+  mount,
+} = require("./dom.cjs");
 const { EventMatrix } = require("../components/tracks/EventMatrix.tsx");
-const { matrixRepeat, matrixSource } = require("../lib/notator/event-graphics.ts");
+const { matrixSource } = require("../lib/notator/event-graphics.ts");
 const { openSonDocument } = require("../tools/oracle/midi-corpus.cjs");
 const { source } = require("../tools/oracle/matrix321.cjs");
 
-async function matrix(t) {
-  const doc = await openSonDocument(await source({}));
+const {
+  repeatDelay,
+  repeatInterval,
+} = require("../lib/notator/matrix-mouse.ts");
+const delay = repeatDelay(1, false, false);
+const afterLift = repeatDelay(1, false, false, true);
+
+async function matrix(t, hi = false) {
+  const doc = await openSonDocument(await source({ hi }));
   t.after(() => doc.close());
   const snapshot = doc.eventSnapshot(1, 0);
-  const edits = [], sounds = [];
-  const view = (revision) => h(EventMatrix, {
-    snapshot: { ...snapshot, revision },
-    shown: snapshot.events, signatures: [], cursor: 0, focus: -1,
-    snap: 48, channel: 0, select() {},
-    edit: (op) => edits.push(op),
-    audition: (key, velocity) => sounds.push([key, velocity]),
-  });
+  const edits = [],
+    sounds = [];
+  const view = (revision) =>
+    h(EventMatrix, {
+      snapshot: { ...snapshot, revision },
+      shown: snapshot.events,
+      signatures: [],
+      cursor: 0,
+      focus: -1,
+      snap: hi ? 96 : 48,
+      channel: 0,
+      select() {},
+      edit: (op) => edits.push(op),
+      audition: (key, velocity) => sounds.push([key, velocity]),
+    });
   const update = await mount(t, view(snapshot.revision));
   const grid = $('svg[aria-label="Notes by pitch and time"]');
-  grid.getBoundingClientRect = () => ({ left: 0, top: 0, width: 528, height: 164 });
+  grid.getBoundingClientRect = () => ({
+    left: 0,
+    top: 0,
+    width: 528,
+    height: 164,
+  });
   grid.setPointerCapture = () => {};
   t.mock.timers.enable({ apis: ["setTimeout"] });
-  const pointer = (name, target = grid, opts = {}) => act(() => {
-    const e = new window.MouseEvent(name, {
-      bubbles: true, cancelable: true, button: 2, clientX: 297, clientY: 52, ...opts,
+  const pointer = (name, target = grid, opts = {}) =>
+    act(() => {
+      const e = new window.MouseEvent(name, {
+        bubbles: true,
+        cancelable: true,
+        button: 2,
+        clientX: 297,
+        clientY: 52,
+        ...opts,
+      });
+      Object.assign(e, {
+        pointerType: opts.pointerType ?? "mouse",
+        pointerId: 1,
+        isPrimary: true,
+      });
+      target.dispatchEvent(e);
     });
-    Object.assign(e, { pointerType: opts.pointerType ?? "mouse", pointerId: 1, isPrimary: true });
-    target.dispatchEvent(e);
-  });
   const wait = (ms) => act(() => t.mock.timers.tick(ms));
-  const toggle = $(".matrix-repeat input");
-  assert.equal(toggle.checked, false);
-  return { grid, wait, pointer, toggle, edits, sounds, doc, snapshot,
-    change: () => update(view("different revision")), close: () => update(null) };
+  const toggle = $(".matrix-repeat select");
+  assert.equal(toggle.value, "direct");
+  return {
+    grid,
+    wait,
+    pointer,
+    toggle,
+    edits,
+    sounds,
+    doc,
+    snapshot,
+    change: () => update(view("different revision")),
+    close: () => update(null),
+  };
 }
 
 test("Matrix repeat is opt-in, mouse-only, and a held blank can end unchanged", async (t) => {
@@ -42,9 +92,9 @@ test("Matrix repeat is opt-in, mouse-only, and a held blank can end unchanged", 
   await pointer("pointerup");
   assert.equal(edits.length, 1);
   assert.equal(edits[0].notes.length, 1);
-  await click(toggle);
+  await setValue(toggle, "repeat");
   await pointer("pointerdown");
-  await wait(matrixRepeat.delay - 1);
+  await wait(delay - 1);
   assert.match($(".matrix-readout").textContent, /95 ticks/);
   await wait(1);
   assert.equal($(".matrix-readout").textContent, "No change");
@@ -60,21 +110,33 @@ test("Matrix repeat is opt-in, mouse-only, and a held blank can end unchanged", 
 });
 
 test("lifting a held note redeposits at the snapped row, with one Rust undo", async (t) => {
-  const { pointer, wait, toggle, edits, sounds, doc, snapshot } = await matrix(t);
-  await click(toggle);
-  await pointer("pointerdown", $('[data-note="0"]'), { clientX: 267, clientY: 10 });
+  const { pointer, wait, toggle, edits, sounds, doc, snapshot } =
+    await matrix(t);
+  await setValue(toggle, "repeat");
+  await pointer("pointerdown", $('[data-note="0"]'), {
+    clientX: 267,
+    clientY: 10,
+  });
   assert.equal($(".matrix-readout").textContent, "Erase 1");
-  await wait(matrixRepeat.delay);
-  await wait(matrixRepeat.interval);
-  await wait(matrixRepeat.interval);
-  assert.deepEqual(sounds, [[65, 55], [65, 55]]);
+  await wait(afterLift);
+  await wait(340);
+  await wait(340);
+  assert.deepEqual(sounds, [
+    [65, 55],
+    [65, 55],
+  ]);
   assert.deepEqual(edits, []);
   await pointer("pointerup");
   assert.equal(edits.length, 1);
   const i = doc.applyEventEdit(1, 0, snapshot, edits[0]);
   const after = doc.eventSnapshot(1, 0);
   assert.deepEqual(matrixSource(after.events, i), {
-    index: i, key: 65, velocity: 55, fileTick: 48, channel: 0, length: 192,
+    index: i,
+    key: 65,
+    velocity: 55,
+    fileTick: 48,
+    channel: 0,
+    length: 192,
   });
   doc.applyEventEdit(1, 0, after, { kind: "undo" });
   assert.deepEqual(doc.eventList(1, 0), snapshot.events);
@@ -82,35 +144,228 @@ test("lifting a held note redeposits at the snapped row, with one Rust undo", as
 
 test("moving to another cell stops the hold and continues the visible stroke", async (t) => {
   const { wait, pointer, toggle, edits, sounds } = await matrix(t);
-  await click(toggle);
+  await setValue(toggle, "repeat");
   await pointer("pointerdown");
-  await wait(matrixRepeat.delay);
+  await wait(delay);
   await pointer("pointermove", undefined, { clientX: 298 });
   await pointer("pointermove", undefined, { clientX: 313 });
   await wait(2000);
   await pointer("pointerup");
-  assert.deepEqual(sounds, [[69, 80], [71, 80]]);
-  assert.deepEqual(edits[0].notes.map((n) => n.key), [71]);
+  assert.deepEqual(sounds, [
+    [69, 80],
+    [71, 80],
+  ]);
+  assert.deepEqual(
+    edits[0].notes.map((n) => n.key),
+    [71],
+  );
 });
 
 test("a cancelled or stale Matrix hold never edits or auditions again", async (t) => {
-  const { grid, wait, pointer, toggle, edits, sounds, change, close } = await matrix(t);
-  await click(toggle);
+  const { grid, wait, pointer, toggle, edits, sounds, change, close } =
+    await matrix(t);
+  await setValue(toggle, "repeat");
   for (const abort of [
     () => pointer("pointercancel"),
     () => pointer("lostpointercapture"),
     () => press(grid, "Escape"),
-    () => act(() => { window.dispatchEvent(new Event("blur")); }),
-    () => act(() => { document.dispatchEvent(new Event("visibilitychange")); }),
-    change, close,
+    () =>
+      act(() => {
+        window.dispatchEvent(new Event("blur"));
+      }),
+    () =>
+      act(() => {
+        document.dispatchEvent(new Event("visibilitychange"));
+      }),
+    change,
+    close,
   ]) {
     await pointer("pointerdown");
     const n = sounds.length;
     await abort();
-    await wait(matrixRepeat.delay);
-    await wait(matrixRepeat.interval);
+    await wait(delay);
+    await wait(340);
     await pointer("pointerup");
     assert.equal(sounds.length, n);
     assert.deepEqual(edits, []);
   }
+});
+
+test("Atari mouse respects Control on blanks and lifted notes, including a stationary pixel of jitter", async (t) => {
+  const { pointer, toggle, edits } = await matrix(t, true);
+  await setValue(toggle, "atari");
+  await pointer("pointerdown", undefined, { ctrlKey: true });
+  await pointer("pointermove", undefined, { clientX: 298, ctrlKey: true });
+  assert.equal($(".matrix-readout").textContent, "No change");
+  await pointer("pointerup");
+  assert.deepEqual(edits, []);
+  const p = { clientX: 267, clientY: 10, ctrlKey: true };
+  await pointer("pointerdown", $('[data-note="0"]'), p);
+  await pointer("pointerup");
+  assert.deepEqual(edits[0].erase, [0]);
+  assert.deepEqual(edits[0].notes, [
+    {
+      fileTick: 96,
+      key: 65,
+      length: 384,
+      velocity: 55,
+      channel: 0,
+      copyFrom: 0,
+    },
+  ]);
+});
+
+test("Atari mouse polls the latest row, lifts a second note and stamps it in the same edit", async (t) => {
+  const { pointer, toggle, edits, wait, snapshot, doc, sounds } =
+    await matrix(t);
+  await setValue(toggle, "atari");
+  await pointer("pointerdown", $('[data-note="0"]'), {
+    clientX: 267,
+    clientY: 10,
+  });
+  await pointer("pointermove", undefined, { clientX: 310, clientY: 34 });
+  await pointer("pointermove", undefined, { clientX: 243, clientY: 52 });
+  await wait(afterLift);
+  assert.equal($(".matrix-readout").textContent, "Erase 2");
+  await pointer("pointermove", undefined, { clientX: 301, clientY: 84 });
+  await wait(repeatInterval(1, false, { edit: { notes: [], erase: [0, 2] } }));
+  assert.deepEqual(edits, []);
+  await pointer("pointerup");
+  assert.deepEqual(sounds, [[69, 60]]);
+  assert.deepEqual(edits[0].erase, [0, 2]);
+  assert.deepEqual(edits[0].notes, [
+    {
+      fileTick: 672,
+      key: 69,
+      velocity: 60,
+      length: 100,
+      channel: 0,
+      copyFrom: 2,
+    },
+  ]);
+  doc.applyEventEdit(1, 0, snapshot, edits[0]);
+  const next = doc.eventSnapshot(1, 0);
+  assert.equal(next.events.filter((e) => e.note && e.data2 > 0).length, 2);
+  doc.applyEventEdit(1, 0, next, { kind: "undo" });
+  assert.deepEqual(doc.eventList(1, 0), snapshot.events);
+});
+
+test("a high-resolution lift reveals the next bar and Escape restores the view", async (t) => {
+  const { grid, pointer, toggle, edits, wait } = await matrix(t, true);
+  await setValue(toggle, "atari");
+  const first = () => $('[data-note="0"]');
+  const next = () => $('[data-note="4"]');
+  assert(first() && !next());
+  const lift = () =>
+    pointer("pointerdown", $('[data-note="2"]'), {
+      clientX: 243,
+      clientY: 102,
+    });
+  await lift();
+  assert(next() && !first());
+  await press(grid, "Escape");
+  assert(first() && !next());
+  await lift();
+  await wait(repeatDelay(2, false, false));
+  await pointer("pointerup");
+  assert.equal(edits.length, 1);
+  assert.equal(edits[0].notes[0].fileTick, 1536 + 768);
+  assert.deepEqual(edits[0].erase, [2]);
+});
+
+test("Atari mouse leaves Alt for the ordinary axis while Direct still edits velocity", async (t) => {
+  const { pointer, toggle, edits } = await matrix(t);
+  for (const mode of ["direct", "atari"]) {
+    await setValue(toggle, mode);
+    await pointer("pointerdown", $('[data-note="0"]'), {
+      clientX: 267,
+      clientY: 10,
+      button: 0,
+      altKey: true,
+    });
+    await pointer("pointermove", undefined, {
+      clientX: 291,
+      clientY: 12,
+      button: 0,
+      altKey: true,
+    });
+    await pointer("pointerup");
+  }
+  assert.deepEqual(
+    edits.map((e) => e.notes.map((n) => [n.key, n.velocity])),
+    [[[65, 53]], [[68, 55]]],
+  );
+});
+
+test("the first repeat depends on the sampled gate and the file resolution", async (t) => {
+  const { pointer, toggle, edits, wait, sounds } = await matrix(t, true);
+  await setValue(toggle, "atari");
+  const at = repeatDelay(2, true, false);
+  assert(at < repeatDelay(2, false, false));
+  assert(at > repeatDelay(1, true, false));
+  await pointer("pointerdown", $('[data-note="0"]'), {
+    clientX: 267,
+    clientY: 10,
+    button: 0,
+  });
+  await pointer("pointerup");
+  await pointer("pointerdown");
+  await wait(at - 1);
+  assert.match($(".matrix-readout").textContent, /384 ticks/);
+  await wait(1);
+  assert.equal($(".matrix-readout").textContent, "No change");
+  await pointer("pointerup");
+  assert.deepEqual(edits, []);
+  assert.deepEqual(sounds, [
+    [65, 55],
+    [69, 55],
+  ]);
+});
+
+test("Matrix keys stay local to the editor, respect text fields and preserve the Direct shortcuts", async (t) => {
+  const {
+    EventListEditor,
+  } = require("../components/tracks/EventListEditor.tsx");
+  const doc = await openSonDocument(await source({}));
+  t.after(() => doc.close());
+  await mount(
+    t,
+    h(EventListEditor, {
+      snapshot: doc.eventSnapshot(1, 0),
+      initialMatrix: true,
+      trackName: "Keys",
+      signatures: [],
+      cursor: 0,
+      onClose() {},
+      onApply() {
+        assert.fail("unexpected edit");
+      },
+      onReload() {},
+    }),
+  );
+  const ctl = $(".matrix-repeat select");
+  const grid = $('svg[aria-label="Notes by pitch and time"]');
+  const keypress = (el, code, opts) => press(el, code, { code, ...opts });
+  const keys = () => $(".matrix-navigation").textContent;
+  assert.match(keys(), /1\/96/);
+  await keypress(grid, "PageDown");
+  assert.match(keys(), /Bar 1/);
+  await setValue(ctl, "atari");
+  await keypress(ctl, "PageDown");
+  assert.match(keys(), /Bar 1/);
+  await keypress(grid, "PageDown");
+  assert.match(keys(), /Bar 2/);
+  await keypress(grid, "NumpadParenLeft");
+  assert.match(keys(), /Bar 1/);
+  await keypress(grid, "IntlBackslash");
+  assert.match(keys(), /1\/64/);
+  await keypress(grid, "IntlBackslash", { shiftKey: true });
+  assert.match(keys(), /1\/96/);
+  await keypress(grid, "PageUp", { ctrlKey: true });
+  assert.match(keys(), /Bar 1/);
+  await setValue(ctl, "direct");
+  await keypress(grid, "KeyZ");
+  assert.match(keys(), /1\/64/);
+  await keypress(grid, "KeyC");
+  assert.match(keys(), /Bar 2/);
 });

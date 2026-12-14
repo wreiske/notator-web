@@ -127,13 +127,25 @@ export const editingGuides: Guide[] = [
       {
         title: "Work by shape in Matrix",
         body: "Press **K** inside the event list. In Matrix you can see the notes against pitch and time. Use **Velocity** and drag vertically to alter the strength of a note. Check the edited record in the list afterward.",
-        note: "With a mouse, turn on **Right-button repeat** to alternate between placing and lifting a note. Hold still and watch the preview. A lifted note returns at the snapped pointer position. Release to apply the whole gesture once, or press **Esc** to cancel. For single taps use **Draw** or **Erase**.",
+        note: "Choose **Right-button repeat** to alternate between placing and lifting while the mouse stays still. For single taps, **Draw** and **Erase** also work on touchscreens.",
         table: [
           ["In Matrix", "Action"],
           ["Z / Shift + Z", "Zoom out / in"],
           ["C / Shift + C", "Scroll forward / back"],
           ["Insert / Shift + Insert", "Insert a controller / note"],
           ["Delete, then Space", "Mark events, then remove them"],
+        ],
+      },
+      {
+        title: "Try the Atari mouse",
+        body: "Choose **Atari mouse** below the grid. Hold the right button over a note to lift it. Drag toward another pitch and pause. The next pulse can place it with the same length, channel and velocity. Passing over another note can lift that one instead. Watch the bar number, as the page can move when the next event is out of view.",
+        note: "Release to keep the preview as one edit. **Esc** discards it and returns to the original view. Ctrl or Command with the right button acts twice, so a quick press on a blank can leave it blank. Use **Velocity** to change strength in this mode.",
+        table: [
+          ["In Atari mouse", "Action"],
+          ["Page Up / Page Down or keypad parentheses", "Move back / forward by one bar"],
+          ["Hold Shift while moving", "Move by 16 rows"],
+          ["Shift + A", "Raise the pitch range by an octave"],
+          ["ISO key next to left Shift", "Zoom out, or hold Shift to zoom in"],
         ],
       },
     ],

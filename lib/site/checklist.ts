@@ -163,6 +163,16 @@ export const checklist: Area[] = [
         "matrix-and-the-graphic-event-list",
       ),
       compared(
+        "Matrix navigation",
+        "122 keyboard sequences, 42 snap placements and 112 page changes or holds matched the saved events. Choose Atari mouse to follow the next note after a lift.",
+        "matrix-mouse-and-keyboard",
+      ),
+      compared(
+        "Matrix modifier keys",
+        "All combinations of Shift, Ctrl and Alt were compared at both resolutions. 155 of 160 matched on the first run. All 32 drags released farther from a repeat matched on the first run.",
+        "matrix-mouse-and-keyboard",
+      ),
+      compared(
         "Single event commands",
         "196 saves checked Q, Shift + Q, insertion and deletion, including chords.",
         "single-events-in-the-list-and-matrix",
@@ -284,13 +294,13 @@ export const checklist: Area[] = [
       ),
       partial(
         "Original mouse and keyboard behavior",
-        "Matrix repeats use a steady delay. Atari redraw speed affected their timing. Some commands have dedicated buttons and operating system shortcuts can take priority.",
-        report + "#editing",
+        "Atari mouse estimates the redraw delay at both resolutions. It can sample a different point on a fast drag. Keyboard layout and system shortcuts also matter.",
+        "matrix-mouse-and-keyboard",
       ),
-      unknown(
+      partial(
         "All gesture combinations",
-        "The capture set is finite. Untested combinations of input equipment, keyboard layout and editor state can still differ.",
-        report + "#editing",
+        "651 of 665 Matrix gestures matched on the first run. All 665 occurred in 1,527 Atari saves, but 40 varied with the timing of the press. Other combinations remain untested.",
+        "matrix-mouse-and-keyboard",
       ),
     ],
   },
