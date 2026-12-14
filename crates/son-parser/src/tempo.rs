@@ -727,7 +727,9 @@ pub fn tick_to_smpte(img: &SonImage, raw_tick: u32) -> Option<u32> {
 /// Convert SMPTE subframes -> raw file tick via Slot 5 (`C:0x3d312` + `C:0x399fc`).
 pub fn smpte_to_tick(img: &SonImage, smpte: u32, snap_to_frame: bool) -> Option<u32> {
     let (hdr, events) = read_ref_track(img)?;
-    if events.is_empty() {
+    // C:3d38a needs both the current and following event. The last
+    // anchor ends the search, even for an exact match.
+    if events.len() < 2 {
         return None;
     }
     let sf = if snap_to_frame {
@@ -737,19 +739,25 @@ pub fn smpte_to_tick(img: &SonImage, smpte: u32, snap_to_frame: bool) -> Option<
     } else {
         smpte
     };
-    let first_sf = events[0].smpte_subframes?;
     let last_sf = events.last()?.smpte_subframes?;
-    if sf < first_sf || sf > last_sf {
+    if sf >= last_sf {
         return None;
     }
-    let anchor = events
-        .iter()
-        .rfind(|e| e.smpte_subframes.is_some_and(|s| s <= sf))?;
+    // C:3d352 tests the *next* time. A lead-in before the first point
+    // therefore uses the first tempo with a negative subframe distance.
+    // C:399fc truncates signed division toward zero. Only expose results
+    // that can be represented as song positions, including pickups.
+    let position = events.iter().skip(1).position(|e| e.smpte_subframes.is_some_and(|s| s > sf))?;
+    let anchor = &events[position];
     let anchor_sf = anchor.smpte_subframes?;
     let bpm100 = (anchor.tempo_10000 / 100) as u16;
     let hi_res = img.ticks_per_quarter() > 192;
-    let dt = smpte_delta_to_ticks(sf - anchor_sf, bpm100, hdr.fps(), hi_res);
-    Some(anchor.tick.saturating_add(dt).min(0x000F_FFFE))
+    let dt = smpte_delta_to_ticks(sf.abs_diff(anchor_sf), bpm100, hdr.fps(), hi_res);
+    if sf < anchor_sf {
+        anchor.tick.checked_sub(dt)
+    } else {
+        anchor.tick.checked_add(dt).filter(|t| *t <= 0x000F_FFFE)
+    }
 }
 
 // ── 5. Sync Reference Operations (`C:0x3ce14`, `0x2c40a`, `0x2c382`, `0x3d0a6`)

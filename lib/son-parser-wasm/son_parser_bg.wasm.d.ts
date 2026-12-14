@@ -189,6 +189,7 @@ export const sondocument_recordTempo: (a: number, b: number, c: number) => numbe
 export const sondocument_recordThinEvents: (a: number, b: number) => void;
 export const sondocument_recordTrigger: (a: number, b: number) => number;
 export const sondocument_refTrack: (a: number) => [number, number, number];
+export const sondocument_referenceTick: (a: number, b: number, c: number) => [number, number];
 export const sondocument_renamePattern: (a: number, b: number, c: number, d: number) => number;
 export const sondocument_renameTrack: (a: number, b: number, c: number, d: number, e: number) => [number, number];
 export const sondocument_repairedTrackCopy: (a: number, b: number, c: number) => [number, number, number, number];

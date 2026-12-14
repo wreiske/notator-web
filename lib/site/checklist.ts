@@ -734,6 +734,11 @@ export const checklist: Area[] = [
         "22 interpreter captures checked 120 inputs and 51 saved tempo commands at matched timer positions.",
         "tap-sync-and-screen-recording",
       ),
+      compared(
+        "Sync Reference positions",
+        "20,083 lookups matched the Atari, including tempo changes, lead-ins and frame rounding. The final point ends the last interval when looking up a tick from timecode.",
+        "sync-reference-lookups",
+      ),
       tested(
         "Sync Reference and MIDI Time Code",
         "Rust indexes reference points and decodes MTC. A test uses 801 points at 25 fps and generated input to follow nine arrangement entries.",

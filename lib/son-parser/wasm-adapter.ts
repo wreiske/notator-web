@@ -581,6 +581,7 @@ export interface SonDocument extends PlaySource {
   parseTimecode(code: number, label: string): number;
   tickToSmpte(viewTick: number): number;
   smpteToTick(smpteSubframes: number, snapToFrame?: boolean): number;
+  referenceTick(smpteSubframes: number, snapToFrame?: boolean): number | undefined;
   transformTempoEvents(
     pattern: number,
     track: number,
@@ -1376,6 +1377,8 @@ function wrapDoc(doc: InstanceType<WasmModule["SonDocument"]>, mod: WasmModule):
     tickToSmpte: (viewTick) => doc.tickToSmpte(viewTick),
     smpteToTick: (smpteSubframes, snapToFrame = false) =>
       doc.smpteToTick(smpteSubframes, snapToFrame),
+    referenceTick: (smpteSubframes, snapToFrame = false) =>
+      doc.referenceTick(smpteSubframes, snapToFrame),
     transformTempoEvents: (pattern, track, startViewTick, endViewTick, op) =>
       doc.transformTempoEvents(pattern, track, startViewTick, endViewTick, op.op==="linearRampByTick" ? {
         ...op, startTick:7680+Math.round(op.startTick*scale),

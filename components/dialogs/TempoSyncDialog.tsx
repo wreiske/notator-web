@@ -10,7 +10,7 @@ import type {
 } from "@/lib/son-parser/types";
 import type { SonDocument } from "@/lib/son-parser/wasm-adapter";
 import { NativeDialog } from "@/components/ui/NativeDialog";
-import { ReferenceGrid, TimecodeInput } from "./SyncReference";
+import { ReferenceGrid, ReferenceLookup, TimecodeInput } from "./SyncReference";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
 
 import { HumanTouch, type TouchControls } from "./HumanTouch";
@@ -87,9 +87,7 @@ export function TempoSyncDialog({
   const [fixedFps, setFixedFps] = useState(smpteFps);
   const [shiftSmpteDelta, setShiftSmpteDelta] = useState(80);
   const [shiftTicksDelta, setShiftTicksDelta] = useState(192);
-  const [probeTick, setProbeTick] = useState(currentTick);
-  const [probeSmpte, setProbeSmpte] = useState(0);
-  const [probeResult, setProbeResult] = useState<string | null>(null);
+  const [referenceVersion, setReferenceVersion] = useState(0);
 
   // Tempo Transform state
   const [xformTarget, setXformTarget] = useState<"ref" | "track">("ref");
@@ -123,6 +121,7 @@ export function TempoSyncDialog({
   const [tapCount, setTapCount] = useState(0);
 
   const refreshFromDoc = () => {
+    setReferenceVersion((version) => version + 1);
     try {
       setRefData(doc.refTrack());
     } catch {
@@ -575,56 +574,8 @@ export function TempoSyncDialog({
                 </div>
               </div>
 
-              <div className="rounded border border-notator-border/70 bg-notator-surface/40 p-2 space-y-1.5">
-                <div className="text-[9px] font-bold uppercase text-notator-text-dim">
-                  Exact Tick ↔ SMPTE Lookup
-                </div>
-                <div className="flex items-center gap-1.5">
-                  <input
-                    type="number" step={step}
-                    min={0}
-                    value={probeTick}
-                    onChange={(e) => setProbeTick(Number(e.target.value))}
-                    className="w-24 rounded border border-notator-border bg-notator-bg px-1.5 py-0.5 text-[10px] tabular-nums"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const sf = doc.tickToSmpte(probeTick);
-                      if (sf < 0) return setProbeResult("That tick is outside the reference.");
-                      setProbeSmpte(sf);
-                      setProbeResult(
-                        `Tick ${probeTick} → ${doc.formatTimecode(code, sf, true)} (${sf} sf)`,
-                      );
-                    }}
-                    className="notator-btn rounded border-notator-border bg-notator-bg px-2 py-0.5 text-[10px]"
-                  >
-                    Tick → SMPTE
-                  </button>
-                </div>
-                <div className="flex items-center gap-1.5">
-                  <TimecodeInput doc={doc} code={code} label="Timecode to find"
-                    value={probeSmpte} setValue={setProbeSmpte} />
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (probeSmpte < 0) return setProbeResult("Check the timecode format.");
-                      const t = doc.smpteToTick(probeSmpte, false);
-                      if (t < 0) return setProbeResult("That time is outside the reference.");
-                      setProbeTick(t);
-                      setProbeResult(`${probeSmpte} sf → Tick ${t}`);
-                    }}
-                    className="notator-btn rounded border-notator-border bg-notator-bg px-2 py-0.5 text-[10px]"
-                  >
-                    SMPTE → Tick
-                  </button>
-                </div>
-                {probeResult && (
-                  <div className="text-[10px] font-bold text-notator-cyan tabular-nums">
-                    {probeResult}
-                  </div>
-                )}
-              </div>
+              <ReferenceLookup key={referenceVersion} doc={doc} code={code}
+                reference={refData} currentTick={currentTick} step={step} />
             </div>
 
             {/* Event list */}

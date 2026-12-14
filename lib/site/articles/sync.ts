@@ -27,6 +27,16 @@ export const syncGuides: Guide[] = [
         note: "Use **Tick → SMPTE** on a known downbeat. Then check another point near the end. An error that grows over time suggests a rate or tempo mismatch.",
       },
       {
+        title: "Find a cue before bar one",
+        body: "In **Tick ↔ SMPTE lookup**, enter a timecode or a subframe count and choose **SMPTE → Tick**. A time before your first reference point uses the opening tempo. A negative tick means the cue comes before bar one. Choose a time earlier than the last reference point, which closes the final interval.",
+        steps: [
+          "For a precise position, leave **Snap timecode like 3.21** off. A high resolution song can show half ticks.",
+          "To reproduce the Atari frame lookup, turn it on. Subframes 00 through 59 use the current frame. Subframes 60 through 79 advance to the next one.",
+          "To go the other way, enter a tick and choose **Tick → SMPTE**. This direction needs an existing point at or before that tick.",
+        ],
+        note: "Looking up a cue leaves playback, the saved reference and incoming timecode unchanged.",
+      },
+      {
         title: "Let the recorder run the transport",
         body: "In **MIDI Settings & 6-Port Routing**, select the source as **ST In**. Return to Sync Ref, enable **Follow timecode (ST In or Tape)** and start the recorder.",
         table: [

@@ -237,6 +237,8 @@ Choose **IMG / PDF → Song printer** for a [parallel printer adaptation](re/sco
 
 ## Hardware
 
+**MIDI → MIDI Time Code → Tick ↔ SMPTE lookup** matched [20,083 calls to the original routines](../tools/oracle/321.md#sync-reference-lookups). Enter a time before the first point to calculate a lead-in at the opening tempo. The final point ends the last interval. **Snap timecode like 3.21** advances to the next frame at subframe 60 of 80. It only affects the timecode-to-tick lookup. Live MTC and tape sync still use their own playback windows.
+
 [Handshake editing](../tools/oracle/321.md#handshake-edits-and-the-reply-count) matched 152 changed tracks and 18 presses at a limit. Another 26 short clicks made no edit on the Atari. Longer presses worked in those cases. Across 32 captures the player matched all 800 bytes and 64 wait points. **Edit wait** changes the command and stored value in one Undo step.
 
 The [stored packet comparison](../tools/oracle/321.md#packet-storage-and-byte-edits) matched 6,912 bytes and 576 waits in 288 Atari transfers, plus 192 event list saves. Press **E** for the first two bytes or expand **Packet storage** in the bulk editor to inspect unusual layouts. Same-length edits keep markers and padding. Counts outside 1–6 block that track’s dump until repaired.

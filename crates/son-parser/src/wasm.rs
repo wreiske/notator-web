@@ -2679,8 +2679,14 @@ impl SonDocument {
     /// Convert SMPTE subframes -> view tick via Slot 5, retaining half ticks.
     #[wasm_bindgen(js_name = smpteToTick)]
     pub fn smpte_to_tick(&self, smpte_subframes: u32, snap_to_frame: bool) -> f64 {
+        self.reference_tick(smpte_subframes, snap_to_frame).unwrap_or(-1.)
+    }
+
+    /// Distinguish a valid pickup at tick -1 from a missing lookup.
+    #[wasm_bindgen(js_name = referenceTick)]
+    pub fn reference_tick(&self, smpte_subframes: u32, snap_to_frame: bool) -> Option<f64> {
         tempo::smpte_to_tick(&self.image, smpte_subframes, snap_to_frame)
-            .map(|raw| self.view_time(raw)).unwrap_or(-1.)
+            .map(|raw| self.view_time(raw))
     }
 
     #[wasm_bindgen(js_name = clearMtc)]

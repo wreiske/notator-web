@@ -615,6 +615,10 @@ export class SonDocument {
      */
     refTrack(): any;
     /**
+     * Distinguish a valid pickup at tick -1 from a missing lookup.
+     */
+    referenceTick(smpte_subframes: number, snap_to_frame: boolean): number | undefined;
+    /**
      * Rename a pattern (8 characters). False if the song has no setup block.
      */
     renamePattern(pattern: number, name: string): boolean;
@@ -1258,6 +1262,7 @@ export interface InitOutput {
     readonly sondocument_recordThinEvents: (a: number, b: number) => void;
     readonly sondocument_recordTrigger: (a: number, b: number) => number;
     readonly sondocument_refTrack: (a: number) => [number, number, number];
+    readonly sondocument_referenceTick: (a: number, b: number, c: number) => [number, number];
     readonly sondocument_renamePattern: (a: number, b: number, c: number, d: number) => number;
     readonly sondocument_renameTrack: (a: number, b: number, c: number, d: number, e: number) => [number, number];
     readonly sondocument_repairedTrackCopy: (a: number, b: number, c: number) => [number, number, number, number];

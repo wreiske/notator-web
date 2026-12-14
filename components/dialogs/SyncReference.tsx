@@ -47,6 +47,165 @@ export function TimecodeInput({
   );
 }
 
+/** C:3d312 is a lookup between points. A running MTC/LTC window can
+ * still use the last point as its end. Keep the snap local to this tool. */
+export function ReferenceLookup({
+  doc,
+  reference,
+  code,
+  currentTick,
+  step,
+}: {
+  doc: SonDocument;
+  reference: RefTrackData | null;
+  code: number;
+  currentTick: number;
+  step: number;
+}) {
+  const points = reference?.events;
+  const first = points?.[0]?.smpteSubframes;
+  const last = points?.at(-1)?.smpteSubframes;
+  const [tick, setTick] = useState(() =>
+    String(Math.round(currentTick / step) * step),
+  );
+  const [time, setTime] = useState(first ?? 0);
+  const [snap, setSnap] = useState(false);
+  const [result, setResult] = useState("");
+  const [entry, setEntry] = useState(0);
+  const action =
+    "notator-btn min-h-9 flex-1 whitespace-nowrap rounded border-notator-border bg-notator-bg px-2 py-1 text-xs disabled:opacity-50";
+  function findTime() {
+    const t = Number(tick);
+    if (
+      !tick.trim() ||
+      !Number.isSafeInteger(t / step) ||
+      t < -7680 * step ||
+      t > (0xffffe - 7680) * step
+    )
+      return setResult(
+        step === 1
+          ? "Enter a whole tick in the song."
+          : "Enter a whole or half tick in the song.",
+      );
+    const sf = doc.tickToSmpte(t);
+    if (sf < 0) return setResult("That tick is outside the reference.");
+    setTime(sf);
+    // Clear a partial or invalid previously typed timecode.
+    setEntry((n) => n + 1);
+    setResult(`Tick ${t} → ${doc.formatTimecode(code, sf, true)} (${sf} sf)`);
+  }
+  function findTick() {
+    if (time < 0) return setResult("Check the timecode format.");
+    const sf = snap ? Math.floor((time + 20) / 80) * 80 : time;
+    const t = doc.referenceTick(time, snap);
+    if (t == null) {
+      return setResult(
+        last != null && sf >= last
+          ? "Choose a time before the last reference point. It closes the final interval."
+          : "No song position fits this time. Check the reference and its offset.",
+      );
+    }
+    setTick(String(t));
+    const before = first != null && sf < first;
+    setResult(
+      `${doc.formatTimecode(code, sf, true)} (${sf} sf) → Tick ${t}${before ? " · Lead-in at the first tempo" : ""}`,
+    );
+  }
+  return (
+    <section
+      aria-label="Tick and timecode lookup"
+      className="min-w-0 space-y-2 rounded border border-notator-border/70 bg-notator-surface/40 p-2 text-xs"
+    >
+      <h3 className="font-semibold text-notator-text">Tick ↔ SMPTE lookup</h3>
+      {first == null ? (
+        <p className="text-notator-text-muted">
+          Create or load a reference to look up positions.
+        </p>
+      ) : (
+        <>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <input
+              aria-label="Tick to find"
+              type="number"
+              step={step}
+              min={-7680 * step}
+              max={(0xffffe - 7680) * step}
+              value={tick}
+              onChange={(e) => {
+                setTick(e.target.value);
+                setResult("");
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  findTime();
+                }
+              }}
+              className="min-h-9 min-w-0 flex-1 basis-36 rounded border border-notator-border bg-notator-bg px-1.5 py-1 text-sm tabular-nums"
+            />
+            <button type="button" onClick={findTime} className={action}>
+              Tick → SMPTE
+            </button>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <div className="min-w-0 flex-1 basis-36 [&_input]:min-h-9 [&_input]:text-xs">
+              <TimecodeInput
+                key={entry}
+                doc={doc}
+                code={code}
+                label="Timecode to find"
+                value={time}
+                setValue={(v) => {
+                  setTime(v);
+                  setResult("");
+                }}
+              />
+            </div>
+            <button
+              type="button"
+              onClick={findTick}
+              disabled={(points?.length ?? 0) < 2}
+              className={action}
+            >
+              SMPTE → Tick
+            </button>
+          </div>
+          {(points?.length ?? 0) < 2 ? (
+            <p className="text-notator-text-muted">
+              SMPTE → Tick needs two reference points.
+            </p>
+          ) : (
+            <label className="flex min-h-8 cursor-pointer items-start gap-2">
+              <input
+                type="checkbox"
+                className="mt-0.5 accent-notator-cyan"
+                checked={snap}
+                onChange={(e) => {
+                  setSnap(e.target.checked);
+                  setResult("");
+                }}
+              />
+              <span>
+                Snap timecode like 3.21
+                <span className="block text-[11px] text-notator-text-muted">
+                  For SMPTE → Tick, subframes 60–79 advance to the next frame.
+                  Earlier values use the current frame.
+                </span>
+              </span>
+            </label>
+          )}
+          <div
+            role="status"
+            className="min-h-[2lh] font-semibold text-notator-cyan tabular-nums"
+          >
+            {result}
+          </div>
+        </>
+      )}
+    </section>
+  );
+}
+
 const size = 32;
 export const ReferenceGrid = memo(function ReferenceGrid({
   doc,

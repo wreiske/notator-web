@@ -31,7 +31,7 @@ All offsets, bitmasks, and formulas below were verified directly against `NOTATO
   - `P_USER 1` tempo events carry 30-bit SMPTE subframe anchor in `ext[0][0..4]` (`bit 31 = 1, bit 30 = 0`) and `tempo_10000` (`BPM * 10000`) across `lead` + `ext[0][4..6]`.
 - **SMPTE <-> Tick Math (`C:0x39b48`, `C:0x3d312`)**:
   - `tick_to_smpte` enforces `dt <= 0x300` (`C:0x39b80`) and returns `Some(anchor_sf)` when `bpm100 == 0`.
-  - `smpte_to_tick(snap_to_frame = true)` rounds via `+20` subframes (`C:0x3d33a`).
+  - `smpte_to_tick(snap_to_frame = true)` adds 20 subframes before flooring to a frame (`C:0x3d33a`). `C:3d352` tests the following anchor. It uses the opening tempo and signed division toward zero before the first point, and follows the alert path at or after the final point. A lone point has no interval to search. [Original lookups](../../tools/oracle/321.md#sync-reference-lookups) include negative pickup positions. This boundary belongs to the lookup. MTC and LTC can still end a playback window at the last point.
 - **Sync Reference Operations (`C:0x3ce14`, `C:0x2c382`, `N:0x1582c`, `C:0x3d0a6`)**:
   - `smooth_and_rebuild_ref` ports `C:0x3d1ec` (`-1` subframe bias at `C:0x3d2b2`) + sliding-window jitter thinner (`C:0x3d136..0x3d1ea`, 16-event cap) + quarter-note resample (`C:0x3ce14`).
 - **Tempo Interpreter / Tap Tempo (`Slot 7 +0x1258..+0x1277`, `N:0x1a026`, `N:0x10d4a..0x10fa4`)**:
