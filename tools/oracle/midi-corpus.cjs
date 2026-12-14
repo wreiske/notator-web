@@ -208,7 +208,7 @@ if (require.main === module)
     process.exitCode = 1;
   });
 module.exports = { playback, openSonDocument, sequence };
-async function playback(doc, song, start, end, trace, configure, pacedLike, includeLocate = false) {
+async function playback(doc, song, start, end, trace, configure, pacedLike, includeLocate = false, jump) {
   let time = 0,
     late = 0,
     step = 0;
@@ -296,7 +296,7 @@ async function playback(doc, song, start, end, trace, configure, pacedLike, incl
     if (pacedLike) engine.setDinTiming(true, running);
     configure?.(engine);
     immediate.length = 0;
-    await engine.start();
+    await engine.start(false, jump);
     assert.equal(engine.getState(), "playing");
     const clock = engine.clock;
     const zero = clock.seconds(start);

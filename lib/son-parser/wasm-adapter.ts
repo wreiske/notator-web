@@ -774,6 +774,7 @@ function playTracks(tracks: PlayTrack[], scale: number): PlayTrack[] {
  * replacement while a previous row is playing. Never retain a freed handle. */
 export function livePlaybackSource(current: () => SonDocument | null): Required<PlaySource> {
   return {
+    setupTiming: (pattern, track) => current()?.sysexTiming(pattern, track),
     cycleTiming: (left, right) => current()?.cycleTiming(left, right) ?? null,
     mixerBytes: (event, muted, level) => current()?.mixerBytes?.(event, muted, level) ?? null,
     heldBefore: (row, pattern, tick, slot) => current()?.heldBefore(row, pattern, tick, slot) ?? [],

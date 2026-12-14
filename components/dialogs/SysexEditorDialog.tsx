@@ -24,6 +24,8 @@ import {
   type SonDocument,
 } from "@/lib/son-parser/wasm-adapter";
 import { getMidiManager } from "@/lib/midi/midi-manager";
+import { formatNotatorPos } from "@/lib/notator/format";
+import type { JumpCheck, SetupJump } from "@/lib/playback/setup-jump";
 import { NativeDialog } from "@/components/ui/NativeDialog";
 import { TransferCheck } from "./TransferCheck";
 
@@ -49,6 +51,8 @@ interface SysexEditorDialogProps {
     status: (message: string, done: boolean) => void,
   ) => () => void;
   onPause: () => void;
+  onCheckJump?: () => JumpCheck;
+  onPlayJump?: (plan: SetupJump, signal: AbortSignal) => Promise<void>;
   onDocumentMutated: () => void;
   onClose: () => void;
 }
@@ -99,7 +103,7 @@ function TransferEstimate({ timing }: { timing: SysExTiming }) {
             ticks.
             {songPosition !== undefined &&
               ` The estimated landing point is MIDI song position ${songPosition}.`}{" "}
-            The web player keeps the notes. Allow time for setup before the
+            Normal Start keeps all notes. Allow time for setup before the
             music starts.
           </p>
         </div>
@@ -124,6 +128,8 @@ export function SysexEditorDialog({
   onEnableSysex,
   onSendDump,
   onPause,
+  onCheckJump,
+  onPlayJump,
   local,
   onDocumentMutated,
   onClose,
@@ -132,6 +138,13 @@ export function SysexEditorDialog({
   const [plan, setPlan] = useState<AtariDumpStep[]>([]);
   const [streams, setStreams] = useState<SysExStream[]>([]);
   const [timing, setTiming] = useState<SysExTiming>();
+  const [jump, setJump] = useState<JumpCheck>();
+  const jumpPanel = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!jump || !jumpPanel.current) return;
+    jumpPanel.current.focus({ preventScroll: true });
+    jumpPanel.current.scrollIntoView({ block: "nearest" });
+  }, [jump]);
   const [status, setStatus] = useState<string | null>(null);
 
   const [busy, setBusy] = useState(false);
@@ -217,6 +230,7 @@ export function SysexEditorDialog({
   const hsValue = hsValues[hsKind];
 
   const reload = () => {
+    setJump(undefined);
     try {
       setSteps(doc.extractBulkDump(patternIndex, selectedTrack));
       setStreams(doc.reassembleSysexStreams(patternIndex, selectedTrack));
@@ -227,6 +241,25 @@ export function SysexEditorDialog({
       setStreams([]);
       setTiming(undefined);
       setPlan([]);
+    }
+  };
+
+  const playJump = async (plan: SetupJump) => {
+    if (!local || !onPlayJump || busy) return;
+    const controller = new AbortController();
+    cancelSend.current = () => controller.abort();
+    setBusy(true);
+    try {
+      await onPlayJump(plan, controller.signal);
+      if (!controller.signal.aborted) onClose();
+    } catch (e) {
+      if (!controller.signal.aborted)
+        setJump({ reason: e instanceof Error ? e.message : "Could not start the setup replay." });
+    } finally {
+      if (!controller.signal.aborted) {
+        cancelSend.current = null;
+        setBusy(false);
+      }
     }
   };
 
@@ -462,6 +495,49 @@ export function SysexEditorDialog({
             )}
           </div>
           {timing && <TransferEstimate timing={timing} />}
+          {local && timing?.songPosition !== undefined && onCheckJump && onPlayJump && (
+            <section aria-label="Atari jump replay" ref={jumpPanel} tabIndex={-1}
+              className="scroll-my-2 space-y-2 border-b border-notator-border bg-notator-bg/60 p-2.5 text-xs leading-relaxed text-notator-text">
+              {jump && !("reason" in jump) ? (
+                <>
+                  <p role="status">
+                    <strong>Estimated restart at {formatNotatorPos(jump.resume, song.signatures).compact}</strong>
+                    {" · "}{jump.attacks} note starts and {jump.releases} releases skipped.
+                    The original can land a sixteenth earlier or later.
+                  </p>
+                  <p className="break-words text-notator-text-muted">
+                    {jump.output
+                      ? `This starts playback and sends the ${jump.packet.length.toLocaleString("en-US")}-byte setup to ${jump.output.name}. Check the destination first.`
+                      : "Listen on the built-in synth. It skips the missing notes without transmitting the setup."}
+                    {" "}The rest of the song plays with your current routing. This comparison lasts one pass.
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    <button id="btn-play-setup-jump" type="button"
+                      className="notator-btn rounded border-notator-amber/60 bg-notator-amber/10 px-3 py-1.5 text-notator-amber"
+                      onClick={() => void playJump(jump)}>
+                      {jump.output ? "Send setup & play Atari jump" : "Play Atari jump"}
+                    </button>
+                    <button type="button" onClick={() => setJump(undefined)}
+                      className="notator-btn rounded border-notator-border bg-notator-bg px-3 py-1.5">
+                      Cancel
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  {jump && <p role="status">{jump.reason}</p>}
+                  <button type="button" id="btn-check-setup-jump"
+                    className="notator-btn rounded border-notator-cyan/60 bg-notator-cyan/10 px-3 py-1.5 text-notator-cyan"
+                    onClick={() => {
+                      try { setJump(onCheckJump()); }
+                      catch { setJump({ reason: "This setup could not be checked. Reopen the song and try again." }); }
+                    }}>
+                    {jump ? "Check again" : "Compare Atari jump"}
+                  </button>
+                </>
+              )}
+            </section>
+          )}
           <TransferCheck steps={steps} streams={streams} plan={plan} />
           <div className="max-h-44 overflow-y-auto divide-y divide-notator-border/30">
             {steps.length === 0 ? (

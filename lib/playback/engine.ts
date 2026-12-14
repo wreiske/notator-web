@@ -30,6 +30,7 @@ import type {
   TimecodeReading,
 } from "@/lib/son-parser/types";
 import { updateCycleCursor, type CycleUpdate } from "./cycle-timing";
+import { checkOpening, sameOpening, type JumpCheck, type SetupJump } from "./setup-jump";
 import { MidiPerformance, templateMessage } from "@/lib/midi/performance";
 import { MIDI_BYTE_MS, type DumpCommand } from "@/lib/midi/bulk-transfer";
 import { drumDefaults, GM_KIT, sharedPatchWarning } from "@/lib/midi/channel-map";
@@ -204,6 +205,8 @@ type PendingNote = { track: ScheduledTrack; when: number } & (
 
 /** One uninterrupted part of a row, pattern or tempo change, on the audio clock. */
 interface Span {
+  /** Single-launch replay of a 3.21 setup relocation. Never inherited by a loop. */
+  jump?: Pick<SetupJump, "position" | "resume">;
   /** A timestamped MIDI callback may reach the wrap before the UI timer. */
   recordedWrap?: boolean;
   bufferReset?: boolean;
@@ -927,7 +930,7 @@ export class PlaybackEngine {
       this.song?.fileTickScale ?? 1);
   }
 
-  private openWire(start: boolean): void {
+  private openWire(start: boolean, relocate = false): void {
     if (!this.canPaceOutput() || !this.song) return;
     let connected = false;
     for (let i = 0; i < 6; i++) if (this.resolveOutput(i)) connected = true;
@@ -935,7 +938,11 @@ export class PlaybackEngine {
     const timing = start && this.atariTiming
       ? this.launchTiming()
       : { hold: 0, offset: 0, dumpByteMs: this.atariTiming ? ST_DUMP_BYTE_MS : undefined };
-    this.wire = new MidiWire(performance.now(), { ...timing, runningStatus: this.runningStatus },
+    // After N:17588 the scan starts at the new position. Walking from
+    // tick zero a second time delays the first post-dump events.
+    this.wire = new MidiWire(performance.now(), {
+      ...timing, ...(relocate && { scan: undefined }), runningStatus: this.runningStatus,
+    },
       (attack) => this.pendingAttacks.push(attack));
   }
 
@@ -2251,13 +2258,22 @@ export class PlaybackEngine {
    * Notator `START` (Numpad `0`):
    * Always starts playback from Left Locator (when Cycle is ON) or Bar 1 / tick 0.
    */
-  async start(fromTap = false): Promise<void> {
+  async start(fromTap = false, replay?: SetupJump, signal?: AbortSignal): Promise<void> {
     if (!this.song) return;
+    if (replay && (fromTap || this.state === "playing" || this.external))
+      throw new Error("Stop playback and use the internal Atari clock for this comparison.");
     if (this.external || this.state === "playing") this.pause();
     this.externalResume = false;
     const id = ++this.launchId;
     this.cancelCountIn();
-    if (!(await this.initSynth()) || id !== this.launchId) return;
+    if (!(await this.initSynth()) || id !== this.launchId || signal?.aborted) return;
+    if (replay) {
+      const current = this.inspectSetupJump(replay.pattern, replay.track);
+      if ("reason" in current) throw new Error(current.reason);
+      if (!sameOpening(replay, current))
+        throw new Error("The setup, song or MIDI output changed. Check the jump again.");
+      replay = current;
+    }
     this.stopScheduler();
     if (this.state === "playing") this.silenceAll();
 
@@ -2297,7 +2313,40 @@ export class PlaybackEngine {
     }
     this.callbacks.onStateChange?.("playing");
     this.beginScheduling(this.pausePosition, !fromTap && this.recordArmed && this.countInTicks > 0,
-      startTarget === 0 && !fromTap, start);
+      startTarget === 0 && !fromTap, start, replay);
+  }
+
+  /** Read the same Rust tracks as Start, without chasing or sending data. */
+  inspectSetupJump(pattern: number, track: number): JumpCheck {
+    const song = this.song;
+    const lane = song?.patterns.find(p => p.index === pattern)?.tracks.find(t => t.trackIndex === track);
+    if (!song || !lane || !this.source || !this.allowSongSysEx)
+      return { reason: "Open a local song and select its setup track." };
+    if (this.state === "playing" || this.editorLength !== null || this.getRecordArmed() ||
+        this.punchActive || this.recordingNow || this.external || this.touch || this.syncMode !== "internal")
+      return { reason: "Stop the player, turn off external sync and leave recording disarmed." };
+    if (!this.atariTiming || this.cycleEnabled || this.clickEnabled ||
+        this.getTempo() !== song.tempo || (song.transport.midiTiming?.clockPort && this.midiClockEnabled))
+      return { reason: "Choose Atari ST timing and the saved tempo. Turn off Cycle and Click and use port A for MIDI Clock." };
+    const out = this.resolveOutput(0);
+    if (out && (!this.dinEnabled || out.sysexEnabled === false))
+      return { reason: "For a MIDI device, choose DIN cable timing and allow SysEx. You can also use the built-in synth." };
+    const row = this.isUsingArrangement() ? 0 : -1;
+    const first = song.arrangement[0];
+    if (row === 0 && (first.tickPosition !== 0 || song.startTick !== 0))
+      return { reason: "The comparison needs an arrangement that starts at bar one without a pickup." };
+    const source = song.patterns.find(p => p.index === this.currentPatternIndex);
+    if (row === -1 && !source) return { reason: "Select the opening pattern." };
+    const parts = row === 0 ? this.entryTracks(first) : this.patternTracks(source!);
+    const end = Math.min(this.playUntil(row), this.windowed(row) ? WINDOW_TICKS : Infinity);
+    const timing = this.source.setupTiming?.(pattern, track);
+    const check = checkOpening(timing, lane.slot, parts.filter(p => this.isTrackAudible(p.slot)), end, pattern, track);
+    if ("reason" in check) return check;
+    const map = row === 0 ? song.tempoMap : this.source.patternTempoMap(this.currentPatternIndex);
+    if (check.bpm !== song.tempo || map.some(p => p.tick < check.resume && p.bpm !== check.bpm))
+      return { reason: "The tempo changes before this jump." };
+    if (out) check.output = { id: out.id, name: out.name || "MIDI port A" };
+    return check;
   }
 
   /**
@@ -2634,11 +2683,11 @@ export class PlaybackEngine {
     };
   }
 
-  private beginScheduling(from = 0, withCountIn = false, start = false, continueAt = 0): void {
+  private beginScheduling(from = 0, withCountIn = false, start = false, continueAt = 0, replay?: SetupJump): void {
     this.devices.cancelTransfers();
     this.stopScheduler();
     this.prepareHardware();
-    this.openWire(start && !withCountIn);
+    this.openWire(start && !withCountIn, !!replay);
     if (continueAt > 0) this.continueFrom(continueAt);
     this.reportClock();
     if (this.editorLength===null)
@@ -2647,6 +2696,7 @@ export class PlaybackEngine {
       this.isUsingArrangement() ? this.currentArrangementIndex : -1,
       from, this.now(), this.scheduledTracks, "start",
     );
+    if (replay) span.jump = { position: replay.position, resume: replay.resume };
     if (withCountIn && !this.external) this.prepareCountIn(span, from);
     if (this.external?.ready) {
       const tape = this.external.timecode;
@@ -3115,6 +3165,7 @@ export class PlaybackEngine {
       if (!tail.pulse && (tail.scale !== this.getTempoScale() || tap?.pending) && tail.nextTick < end) {
         // Already queued events cannot be retimed. Apply live changes at the
         // first unscheduled tick, preserving phase without dropping voices.
+        const jump = tail.jump;
         tail = this.makeSpan(
           tail.row,
           tail.nextTick,
@@ -3122,6 +3173,7 @@ export class PlaybackEngine {
           tail.tracks,
           "tempo",
         );
+        tail.jump = jump;
         if (tap?.pending) {
           tap.pending = false;
           const target = tap.origin + this.clock.seconds(tail.base + tail.nextTick) / tail.scale;
@@ -3224,10 +3276,16 @@ export class PlaybackEngine {
     const clocksThrough = (limit: number) => {
       if (!this.touch && (!this.midiClockTransport || this.syncMode === "midiClock")) return;
       for (; pulse <= Math.min(limit, lastPulse); pulse += 8) {
+        if (span.jump && pulse > 0 && pulse < span.jump.resume) continue;
         const when = this.timeAt(span, pulse - span.base);
         if (when < now - 0.01) continue;
         if (this.editorLength===null) this.touch?.clock(this.midiTime(when));
-        if (this.clockAt(when)) this.scheduleClock(this.midiTime(when));
+        if (this.clockAt(when)) {
+          const at = this.midiTime(when);
+          if (span.jump && pulse === span.jump.resume)
+            this.scheduleClock(at, span.jump.position);
+          this.scheduleClock(at);
+        }
       }
     };
     while (this.clockSwitches.length > 1 && this.clockSwitches[1].time <= now)
@@ -3293,6 +3351,8 @@ export class PlaybackEngine {
         const event = track.events[idx];
         if (event.tick > until) break;
         track.nextEventIndex++;
+        if (span.jump && event.tick < span.jump.resume &&
+            (event.type === "note_on" || event.type === "note_off")) continue;
         if (!terminal && event.tick >= end && (cut || event.type !== "note_off"))
           continue;
         if (inRange) {

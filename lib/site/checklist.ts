@@ -118,9 +118,14 @@ export const checklist: Area[] = [
         "The Atari sent full status bytes for 3,072 repeated fader, program and controller writes. DIN timing now reserves all of them, even with running status on.",
         "held-keys-and-literal-status-bytes",
       ),
+      compared(
+        "Opening setup jumps",
+        "Compare Atari jump matched all 96 captured landings after large setup dumps. Each pass skipped 1,853 note starts and 1,829 releases. Normal Start keeps them.",
+        "replaying-an-opening-jump",
+      ),
       partial(
         "Overload and running status",
-        "In two archive runs the player predicted every omitted byte and about 0.07% extra omissions. The Atari can reset its status between messages and skip notes under overload.",
+        "An internal Atari counter can reset the status between messages. Across two runs, the player predicted every omission and about 0.07% extra. Mixed setup commands and later overloads can still behave differently.",
         "running-status-on-a-din-cable",
       ),
       compared(

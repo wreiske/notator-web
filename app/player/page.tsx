@@ -4691,6 +4691,17 @@ function PlayerContent() {
           sysexEnabled={midi.sysexEnabled}
           onEnableSysex={midi.toggleSysex}
           onPause={() => engineRef.current?.pause()}
+          onCheckJump={() => engineRef.current?.inspectSetupJump(
+            selectedTrackTarget.pattern, selectedTrackTarget.track,
+          ) ?? { reason: "The player is still loading." }}
+          onPlayJump={async (plan, signal) => {
+            const player = engineRef.current;
+            if (!player || cloudRef.current || communitySource) throw new Error("Open a local song first.");
+            await player.start(false, plan, signal);
+            if (signal.aborted) return;
+            if (player.getState() !== "playing") throw new Error("Playback did not start. Check the audio output.");
+            showNotice(`Atari setup replay · ${plan.attacks} note starts skipped on this pass.`);
+          }}
           onSendDump={(port, commands, status) =>
             engineRef.current?.sendDump(port, commands, status) ?? (() => {})
           }

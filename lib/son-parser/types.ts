@@ -409,6 +409,8 @@ export type HeldKey = [chain: number, slot: number, channel: number, note: numbe
 
 /** Where the playback engine gets what a row or a pattern plays. */
 export interface PlaySource {
+  /** Read the ST transmit-queue estimate without opening a MIDI port. */
+  setupTiming?(pattern: number, track: number): SysExTiming | undefined;
   /** Key state just before a row-relative file tick. Pass source slot 0 to read all parts. */
   heldBefore?(row: number | undefined, pattern: number, fileTick: number, sourceSlot: number): HeldKey[];
   cycleTiming?(left: number, right: number): CycleTiming | null;
