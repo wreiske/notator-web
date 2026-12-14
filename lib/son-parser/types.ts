@@ -1454,6 +1454,15 @@ export interface SysExMessage {
   /** Final record marker, also true for a lone lead. See AtariDumpStep
    * for the actual on-wire F7 and continuation rules. */
   hasEox: boolean;
+  /** Unusual six-byte extension packing. Counts exclude the lead. */
+  storage?: {
+    records: number;
+    earlyMarkers: number;
+    shortBlocks: number;
+    masked: number;
+    padding: number;
+    invalid?: [record: number, count: number] | null;
+  };
   manufacturer: string | null;
 }
 

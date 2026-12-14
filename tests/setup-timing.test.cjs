@@ -123,6 +123,68 @@ function editor(doc, local = false) {
 }
 const summary = () => $('[aria-label="MIDI transfer estimate"]').textContent;
 
+test("packet storage distinguishes marker bits and unused padding from MIDI bytes", async (t) => {
+  const layout = require("../tools/oracle/packet-layout321.cjs");
+  const data = await layout.source(layout.cases["1_3_5_1"]);
+  const doc = await openSonDocument(data);
+  t.after(() => doc.close());
+  await mount(t, editor(doc, true));
+  const row = () => $('[data-record="0"]');
+  assert.match(row().textContent, /F0 · F7/);
+  assert.match(row().textContent, /No final marker stored · 1 early marker/);
+  assert.match(row().textContent, /1 short block before the end/);
+  assert.match(row().textContent, /2 high bits masked · 4 nonzero padding bytes ignored/);
+  assert(!button("Review 1 warning"));
+  await click(row().querySelector("button"));
+  const field = $("#sysex-hex-input");
+  assert.equal(field.value.toUpperCase(), "F0 7D 01 02 03 04 08 09 0A 0B 0C F7");
+  assert.match($("#sysex-editor-dialog").textContent, /preserve the original markers/);
+  await click(button("Update Packet"));
+  assert.deepEqual(Buffer.from(doc.toBytes()), data);
+  await click(row().querySelector("button"));
+  await setValue(field, field.value.replace("03 04", "03 0E"));
+  await click(button("Update Packet"));
+  const expected = Buffer.from(data);
+  const at = expected.indexOf(Buffer.from("7df01e060300", "hex"));
+  assert(at > 0);
+  expected[at + 8] = 0x8e;
+  assert.deepEqual(Buffer.from(doc.toBytes()), expected);
+});
+
+test("a damaged count blocks the whole dump until replacement and leaves the notes playable", async (t) => {
+  const layout = require("../tools/oracle/packet-layout321.cjs");
+  const bytes = await layout.source(layout.cases["1_3_5_1"]);
+  const at = bytes.indexOf(Buffer.from("7df01e060300", "hex"));
+  assert(at > 0);
+  bytes[at + 7] |= 128; // first extension count 3 becomes 7
+  const doc = await openSonDocument(bytes);
+  t.after(() => doc.close());
+  doc.setTrackNotes(1, 0, [{ key: 60, start: 350, end: 401, velocity: 90 }]);
+  const before = doc.toBytes();
+  const types = () => doc.patternTracks(1).flatMap(t => t.events.map(e => e.type));
+  assert.deepEqual(types(), ["note_on", "note_off"]);
+  const steps = doc.extractBulkDump(1, 0);
+  const streams = doc.reassembleSysexStreams(1, 0);
+  assert.equal(streams.length, 0);
+  assert.throws(() => require("../lib/midi/bulk-transfer.ts").dumpCommands(steps, streams), /invalid extension/);
+  await mount(t, h(SysexEditorDialog, { ...editor(doc, true).props, sysexEnabled: true }));
+  await click(button("Review 1 warning"));
+  assert.match($("#sysex-editor-dialog").textContent, /Extension 1 has count 7/);
+  assert(!button("Compare transfer bytes"));
+  assert(!button("Send sequence"));
+  assert(button("Send").disabled);
+  await click($('[data-record="0"] button'));
+  assert.equal($("#sysex-hex-input").value, "");
+  await click(button("Update Packet"));
+  assert.deepEqual(doc.toBytes(), before);
+  await setValue($("#sysex-hex-input"), "7D 01 02 03 04 08 09 0A 0B 0C");
+  await click(button("Update Packet"));
+  assert(!button("Review 1 warning"));
+  assert(button("Compare transfer bytes"));
+  assert.equal(doc.reassembleSysexStreams(1, 0).length, 2);
+  assert.equal(types().filter(v => v === "sysex").length, 2);
+});
+
 test("the editor estimates a shared setup without enabling output and recalculates after an edit", async (t) => {
   const doc = await open(t, "bank_120_2");
   await mount(t, editor(doc));

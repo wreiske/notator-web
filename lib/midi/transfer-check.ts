@@ -127,6 +127,8 @@ export function transferCheck(
   plan: AtariDumpStep[],
   choice: ReplyChoice | Reply[],
 ) {
+  if (steps.some(s => s.step === "packet" && s.message.storage?.invalid))
+    throw new Error("The stored length cannot be reconstructed from this packet.");
   const events = new Map(steps.map((s) => [s.eventIndex, s]));
   const lines: TransferLine[] = [];
   let atariBytes = 0,

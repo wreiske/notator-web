@@ -17,6 +17,8 @@ export function dumpCommands(
   steps: BulkDumpStep[],
   streams: SysExStream[],
 ): DumpCommand[] {
+  if (steps.some(s => s.step === "packet" && s.message.storage?.invalid))
+    throw new Error("Check the packet with an invalid extension length before sending.");
   const byStart = new Map(streams.map((s) => [s.eventIndex, s]));
   const commands: DumpCommand[] = [];
   let last = -1;

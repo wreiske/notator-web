@@ -395,6 +395,7 @@ export function SysexEditorDialog({
   const [plan, setPlan] = useState<AtariDumpStep[]>([]);
   const rows = useMemo(() => transferRows(steps, plan), [steps, plan]);
   const warnings = useMemo(() => rows.filter(r => r.warning), [rows]);
+  const invalid = warnings.some(r => !!r.invalid);
   const [reviewRow, setReviewRow] = useState(-1);
   const sequence = useRef<HTMLDivElement>(null);
   const [streams, setStreams] = useState<SysExStream[]>([]);
@@ -418,7 +419,7 @@ export function SysexEditorDialog({
       .find((p) => p.index === patternIndex)
       ?.tracks.find((t) => t.trackIndex === selectedTrack)?.params?.port ?? 0;
   const split = streams.some((s) => s.waits.some(([, count]) => count > 0));
-  const eligible = local && streams.length > 0 && canReviewReplies(steps, plan);
+  const eligible = local && !invalid && streams.length > 0 && canReviewReplies(steps, plan);
   const linked = new Set<number>();
   for (const stream of streams) {
     if (stream.lastEventIndex === stream.eventIndex) continue;
@@ -427,7 +428,7 @@ export function SysexEditorDialog({
   }
 
   const send = (single?: SysExStream, mode: "midi" | "serial" | "review" = "midi") => {
-    if (!local || busy) return;
+    if (!local || busy || invalid) return;
     if (mode === "review" && (!eligible || single)) return;
     const automatic = mode === "review" && autoContinue;
     setAutoContinue(false);
@@ -507,8 +508,8 @@ export function SysexEditorDialog({
 
   // Packet composer
   const [editingIndex, setEditingIndex] = useState<number | null>(null);
-  const continuing = editingIndex !== null &&
-    rows.some(r => r.step.eventIndex === editingIndex && r.continued);
+  const editingRow = editingIndex !== null ? rows.find(r => r.step.eventIndex === editingIndex) : undefined;
+  const continuing = !!editingRow?.continued;
   const [pktTick, setPktTick] = useState(0);
   const [pktHex, setPktHex] = useState("F0 41 10 16 12 01 00 00 00 7F F7");
   const [mfgLabel, setMfgLabel] = useState<string | null>("Roland");
@@ -766,7 +767,7 @@ export function SysexEditorDialog({
             inspect and edit packets.
           </p>
         )}
-        {local && split && (
+        {local && !invalid && split && (
           <div className="space-y-2 rounded border border-notator-border p-3 text-xs text-notator-text">
             <p>
               This device needs a reply during a packet. Web MIDI only accepts
@@ -795,7 +796,7 @@ export function SysexEditorDialog({
               Bulk Dump Sequence ({steps.length} step{steps.length === 1 ? "" : "s"} · {streams.length} stream
               {streams.length === 1 ? "" : "s"})
             </span>
-            {local && !split && streams.length > 0 && (
+            {local && !invalid && !split && streams.length > 0 && (
               <button
                 type="button"
                 disabled={!sysexEnabled}
@@ -806,8 +807,13 @@ export function SysexEditorDialog({
               </button>
             )}
           </div>
-          {timing && <TransferEstimate timing={timing} />}
-          {local && !!timing?.bytes && timing.risk !== "waitForReply" && onCheckJump && onPlayJump && (
+          {invalid ? (
+            <p role="status" className="p-2.5 text-xs leading-relaxed text-notator-amber">
+              A stored byte count is outside the range 1–6. This track’s SysEx and waits are off.
+              Notes still play. Review the warning and replace the affected packet from a trusted copy.
+            </p>
+          ) : timing && <TransferEstimate timing={timing} />}
+          {local && !invalid && !!timing?.bytes && timing.risk !== "waitForReply" && onCheckJump && onPlayJump && (
             <section aria-label="Atari jump replay" ref={jumpPanel} tabIndex={-1}
               className="scroll-my-2 space-y-2 border-b border-notator-border bg-notator-bg/60 p-2.5 text-xs leading-relaxed text-notator-text">
               {jump && !("reason" in jump) ? (
@@ -853,7 +859,7 @@ export function SysexEditorDialog({
               )}
             </section>
           )}
-          <TransferCheck key={`${patternIndex}:${selectedTrack}`} steps={steps} streams={streams} plan={plan} />
+          {!invalid && <TransferCheck key={`${patternIndex}:${selectedTrack}`} steps={steps} streams={streams} plan={plan} />}
           {eligible && serialAvailable() && (
             <details className="border-b border-notator-border text-xs leading-relaxed"
               onToggle={event => { if (!event.currentTarget.open) setAutoContinue(false); }}>
@@ -914,7 +920,7 @@ export function SysexEditorDialog({
                 No SysEx packets or handshakes in this track yet.
               </div>
             ) : (
-              rows.map(({ step, saved, tick, continued, framing, warning }, i) => (
+              rows.map(({ step, saved, tick, continued, framing, warning, storage, invalid: badCount }, i) => (
                 <div
                   key={`${step.eventIndex}-${i}`}
                   data-record={step.eventIndex}
@@ -932,7 +938,7 @@ export function SysexEditorDialog({
                             {continued ? "Continuation" : step.message.manufacturer ?? "Unknown Mfg"}
                           </span>
                           <span className="text-[11px] text-notator-text-muted">
-                            {step.message.data.length} B{framing && " · " + framing}
+                            {badCount ? "Uncertain length" : `${step.message.data.length} B`}{framing && " · " + framing}
                           </span>
                         </div>
                         <div className="truncate font-mono text-[11px] text-notator-cyan">
@@ -947,7 +953,7 @@ export function SysexEditorDialog({
                             setEditingIndex(step.eventIndex);
                             setPktTick(step.message.tick);
                             clearChecksum();
-                            setPktHex(toHex(continued ? step.message.data : [0xf0, ...step.message.data, 0xf7]));
+                            setPktHex(badCount ? "" : toHex(continued ? step.message.data : [0xf0, ...step.message.data, 0xf7]));
                           }}
                           className="notator-btn rounded border-notator-border bg-notator-surface min-h-9 px-2.5 py-1 text-xs"
                         >
@@ -958,10 +964,11 @@ export function SysexEditorDialog({
                           disabled={
                             !local ||
                             !sysexEnabled ||
+                            invalid ||
                             linked.has(step.eventIndex)
                           }
                           title={
-                            linked.has(step.eventIndex)
+                            invalid ? "Repair the stored byte counts first" : linked.has(step.eventIndex)
                               ? "Send split packets as a sequence"
                               : "Send this complete packet"
                           }
@@ -1000,6 +1007,13 @@ export function SysexEditorDialog({
                       {tick !== saved && warning && " · "}
                       {warning}
                     </span>
+                  )}
+                  {storage && (
+                    <details className="w-full min-w-0 text-[11px] leading-relaxed text-notator-text-muted">
+                      <summary className="cursor-pointer py-1 text-notator-accent">Packet storage</summary>
+                      <p>{storage}</p>
+                      {!badCount && <p>3.21 uses the byte counts. The marker alone does not send F7.</p>}
+                    </details>
                   )}
                 </div>
               ))
@@ -1052,6 +1066,13 @@ export function SysexEditorDialog({
               />
             </label>
           </div>
+          {editingRow?.storage && (
+            <p className="text-xs leading-relaxed text-notator-text-muted">
+              {editingRow.invalid
+                ? "Enter the known payload from another copy. Updating replaces the damaged extension records."
+                : "Keep the same byte count to preserve the original markers and padding. A different length repacks the extensions."}
+            </p>
+          )}
           <div className="flex flex-wrap items-center gap-1.5">
             <button
               type="button"

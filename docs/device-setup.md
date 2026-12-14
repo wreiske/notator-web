@@ -174,6 +174,14 @@ Choose **Review warnings** to move between short packets, ignored waits and miss
 
 The [three-packet test](../tools/oracle/321.md#three-packet-chains) matched 4,848 outgoing bytes and 288 waits across 216 sequences. It also found 144 ignored waits. A warning records what 3.21 did. The device manual or a separate backup may still be needed to tell what the sender intended.
 
+### Keep the stored packet layout
+
+Press **E** on a setup track. In a **SysEx** row, Data 1 and Data 2 are the first two payload bytes in decimal. The detail column shows the same pair in hex. A continuation can start in the middle of a message, so its first byte may be sound data. Changing either value leaves the saved tick and extension records in place. **Undo** restores the previous track.
+
+For the complete payload choose **MIDI → SysEx Bulk Dump Editor → Edit**. On unusually packed messages, expand **Packet storage** to see any short blocks, unused nonzero bytes and marker bits. The original reads a separate byte count from each extension. A missing final marker by itself does not mean F7 was missing on the cable. Check the framing line and use **Compare transfer bytes** to inspect the stream.
+
+Keep the same number of payload bytes to preserve the [original packing](../tools/oracle/321.md#packet-storage-and-byte-edits). A different length rebuilds the extensions. Review any checksum before saving. If an extension claims zero or seven bytes, the stored length cannot be trusted. Playback skips the affected track's SysEx and handshakes and keeps its notes. Use **Review warnings** to find the packet. Replace the payload only if you have another copy or a device reference. The repair field starts empty.
+
 ### Check a Roland data message
 
 In **SysEx Bulk Dump Editor**, edit a packet and choose **Check Roland DT1**. The check recomputes the 3.21 boundaries using a temporary copy, including any change in draft length. Across a 126 wait it includes the preceding and following pieces. A 127 starts a new message. If 3.21 would leave the packet open, fix the boundary first.

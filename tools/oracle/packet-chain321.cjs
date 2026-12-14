@@ -54,7 +54,7 @@ async function source({ scale, sizes, kinds, waits }) {
   }
 }
 
-async function main() {
+async function main(family = cases, make = source) {
   const [path, mode, ...selection] = process.argv.slice(2);
   assert(path && ["record", "compare", "export", "progress"].includes(mode));
   const root = resolve(path);
@@ -72,11 +72,11 @@ async function main() {
       replies: 0,
       splits: 0,
     };
-  for (const name of selection.length ? selection : Object.keys(cases)) {
+  for (const name of selection.length ? selection : Object.keys(family)) {
     const folder = join(root, name);
     const captured = fs.existsSync(join(folder, "setup.json"));
     if (mode === "progress" && !captured) continue;
-    const bytes = await source(cases[name]);
+    const bytes = await make(family[name]);
     try {
       if (!captured && mode === "record") {
         const dir = fs.mkdtempSync(join(root, "tmp-"));
@@ -127,5 +127,5 @@ async function main() {
   else console.log({ ...counts, failed });
   if (failed) process.exitCode = 1;
 }
-module.exports = { cases, source };
+module.exports = { cases, source, main };
 if (require.main === module) void main();

@@ -620,10 +620,13 @@ fn shift(
 
 fn set(t: &mut TrackBlock, index: usize, field: Field, value: i32) -> EditResult<Option<usize>> {
     let ev = t.events.get(index).ok_or(STALE)?;
-    if !movable(ev) {
+    // The two decimal columns in SysExcl are the lead data bytes.
+    // A direct edit never moves the packet past its waits or extensions.
+    let lead = ev.status() == 15 && matches!(field, Field::Data1 | Field::Data2);
+    if !lead && !movable(ev) {
         return Err(READ_ONLY);
     }
-    let midi = matches!(ev.status(), 8..=14);
+    let midi = lead || matches!(ev.status(), 8..=14);
     let linked = matches!(ev.status(), 8 | 9);
     let pair = if linked { partners(t)[index] } else { None };
     match field {

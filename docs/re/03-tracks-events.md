@@ -104,6 +104,8 @@ records. The engine's generic unpacker treats count 0 as an error (code 0x11), b
 that are read as raw structures have count 0 legitimately (arrangement rec1, signature ext).
 The extensions always travel with their lead (sort N:156a8, delete, copy).
 
+For SysEx the two lead bytes are `lead[0] & 127` and `lead[4] >> 1`. N:18bce reconstructs each extension's count independently. N:148fa–14912 writes the low seven bits of exactly those data bytes when the count is in 1–6. It does not use byte 3 bit 7 to stop the loop. N:14862 tests for the presence of an extension before checking for a following wait. See [packet storage and byte edits](../../tools/oracle/321.md#packet-storage-and-byte-edits) for the tests. When a count is outside the six-byte record, the player does not infer the intended packet from other records.
+
 ### 2.3 Status catalogue
 
 Names are the program's own (CREATOR `~ES` table). Counts = pattern tracks (class T) in corpus.
@@ -124,7 +126,7 @@ Names are the program's own (CREATOR `~ES` table). Counts = pattern tracks (clas
 | C | Program | program | - (5 events carry extension records: 2+5, 2+6+2, ... = INFERRED program name text) | 354 | CONFIRMED / ext UNKNOWN |
 | D | C-Press | pressure | - | 213015 | CONFIRMED |
 | E | PitchWh | LSB | MSB (14-bit = data2<<7 \| data1) | 4922 | CONFIRMED (MIDI export) |
-| F | SysExcl | first byte(s) in lead; body in extension records, count = valid bytes per record | | 1715 | CONFIRMED N:14802; exact position of the first data byte INFERRED |
+| F | SysExcl | first two bytes in lead, then 1–6 data bytes per extension | | 1715 | CONFIRMED N:14832–14868, N:148fa, N:18d9a and packet captures |
 
 Notes have **no length field**. A note ends at the next status-8 event, or status-9 event with
 data2 == 0, that has the same key and the same channel nibble; nested same-key notes pair LIFO

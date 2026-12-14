@@ -744,10 +744,15 @@ export const checklist: Area[] = [
         "In 216 three-packet sequences the offline check matched 4,848 transmitted bytes and 288 waits. Review warnings found all 144 waits that 3.21 skipped after short packets.",
         "three-packet-chains",
       ),
+      compared(
+        "SysEx storage and event list edits",
+        "All 288 transfers matched 6,912 bytes and 576 waits. Both data columns matched 192 Atari saves. Same-length edits also preserved the original packing across 1,655 archived packets.",
+        "packet-storage-and-byte-edits",
+      ),
       partial(
         "Incomplete and ambiguous SysEx",
-        "Step through warnings to find a missing F7, an ignored wait or a track ending read as data. The editor shows when the Atari sends a packet early. The intended message can still be unclear.",
-        "three-packet-chains",
+        "Review warnings for missing endings, skipped waits or a track ending read as data. A bad block length stops that track’s dump. A reliable repair can still require a backup or the device manual.",
+        "packet-storage-and-byte-edits",
       ),
       compared(
         "Transfers with mid-packet waits",

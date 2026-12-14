@@ -219,6 +219,8 @@ Choose **IMG / PDF → Song printer** for a [parallel printer adaptation](re/sco
 
 ## Hardware
 
+The [stored packet comparison](../tools/oracle/321.md#packet-storage-and-byte-edits) matched 6,912 bytes and 576 waits in 288 Atari transfers, plus 192 event list saves. Press **E** for the first two bytes or expand **Packet storage** in the bulk editor to inspect unusual layouts. Same-length edits keep markers and padding. Counts outside 1–6 block that track’s dump until repaired.
+
 In **SysEx Bulk Dump Editor**, [3.21 packet framing](../tools/oracle/321.md#three-packet-chains) shows how the sequencer reads past a saved tick, continues a message or leaves it open. All 216 three-packet sequences matched 4,848 bytes and 288 wait points. Review warnings to find a missing ending or one of the 144 cases where a short packet caused the wait to be skipped.
 
 Under **MIDI → Studio check → MIDI clock**, choose an input already assigned in MIDI Settings. The [meter comparison](../tools/oracle/321.md#studio-check) replayed 5,585,901 recorded Atari pulses. Tempo, timestamp grouping and long intervals can help diagnose sync trouble on your own setup. The meter sends no test traffic. Existing Thru and transport routes remain active.

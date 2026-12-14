@@ -107,8 +107,12 @@ fn view_events_with_channels(img: &SonImage, t: &TrackBlock, part: Part) -> Vec<
     let mut out = Vec::new();
     let mut consumed = 0;
     let mut chain = crate::sysex::RestartChain::default();
+    let skip_dump = !crate::sysex::valid_dump(t);
     for (index, ev) in t.events.iter().enumerate() {
         if index < consumed { continue; }
+        if skip_dump && (ev.status() == 15 || crate::sysex::decode_sysex_handshake(ev).is_some()) {
+            continue;
+        }
         let restart = chain.start(index);
         let at = restart.unwrap_or_else(|| ev.position());
         let early = at < TICK_ORIGIN;

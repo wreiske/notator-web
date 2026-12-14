@@ -161,9 +161,9 @@ export function EventFields({
             onCommit={(v) => set("bend", v)}
           />
         </td>
-      ) : midi ? (
+      ) : midi || e.status === 15 ? (
         <>
-          <td className={cell} data-midi-entry="data1" data-heading={e.note ? "Key" : "Data 1"}>
+          <td className={cell} data-midi-entry={midi ? "data1" : undefined} data-heading={e.note ? "Key" : "Data 1"}>
             <CommitNumberInput
               value={e.data1}
               min={0}
@@ -173,7 +173,7 @@ export function EventFields({
               onCommit={(v) => set("data1", v)}
             />
           </td>
-          <td className={cell} data-midi-entry="data2" data-heading={e.note ? "Velocity" : "Data 2"}>
+          <td className={cell} data-midi-entry={midi ? "data2" : undefined} data-heading={e.note ? "Velocity" : "Data 2"}>
             {![12, 13].includes(e.status) && (
               <CommitNumberInput
                 value={e.data2}

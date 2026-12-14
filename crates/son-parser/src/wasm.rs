@@ -3310,16 +3310,12 @@ impl SonDocument {
         let Some(t) = self.image.track_mut(slot) else {
             return Ok(false);
         };
-        let Some(old) = t.events.get(event_index) else {
+        let Some(old) = t.events.get_mut(event_index) else {
             return Ok(false);
         };
-        if old.status() != 0x0F {
+        if !sysex::update_sysex_event(old, bytes) {
             return Ok(false);
         }
-        let Some(ev) = sysex::pack_sysex_event(old.position(), bytes) else {
-            return Ok(false);
-        };
-        t.events[event_index] = ev;
         self.song = None;
         Ok(true)
     }

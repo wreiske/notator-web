@@ -18,8 +18,53 @@ pub struct SysExMessage {
     pub data: Vec<u8>,
     /// True if finalized by `ext[3] & 0x80` (or single lead record).
     pub has_eox: bool,
+    /// Nonstandard storage can be meaningful even when the wire bytes agree.
+    #[cfg_attr(feature = "wasm", serde(default, skip_serializing_if = "Option::is_none"))]
+    pub storage: Option<PacketStorage>,
     /// Manufacturer name from Notator SL 3.21's lookup table (`C:0x2a022`), if known.
     pub manufacturer: Option<String>,
+}
+
+/// Summarize unusual packing without copying padding bytes into the payload.
+/// Extension numbers here start at one, matching the editor.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "wasm", derive(Serialize, Deserialize), serde(rename_all = "camelCase"))]
+pub struct PacketStorage {
+    pub records: usize,
+    pub early_markers: usize,
+    pub short_blocks: usize,
+    pub masked: usize,
+    pub padding: usize,
+    pub invalid: Option<(usize, u8)>,
+}
+
+fn packet_storage(ev: &Event, has_eox: bool) -> Option<PacketStorage> {
+    let mut info = PacketStorage { records: ev.ext.len(), ..Default::default() };
+    for i in 0..info.records {
+        let (payload, n) = ev.ext_payload(i);
+        if !(1..=6).contains(&n) {
+            info.invalid.get_or_insert((i + 1, n));
+            continue;
+        }
+        if i + 1 < info.records {
+            info.early_markers += usize::from(payload[3] & 128 != 0);
+            info.short_blocks += usize::from(n < 6);
+        }
+        info.masked += usize::from(n >= 3 && payload[2] & 128 != 0);
+        info.padding += payload[usize::from(n)..].iter().filter(|b| **b & 127 != 0).count();
+    }
+    (!has_eox || info.invalid.is_some() || info.early_markers + info.short_blocks + info.masked + info.padding > 0)
+        .then_some(info)
+}
+
+fn valid_counts(ev: &Event) -> bool {
+    (0..ev.ext.len()).all(|i| (1..=6).contains(&ev.ext_payload(i).1))
+}
+
+/// A bad length in a continuation must not turn the remainder into an
+/// independent MIDI message. Keep that track's dump available for editing.
+pub(crate) fn valid_dump(t: &TrackBlock) -> bool {
+    t.events.iter().all(|ev| ev.status() != 15 || valid_counts(ev))
 }
 
 /// Bulk-dump handshake / wait primitives (`P_USER 120, 125, 126, 127`, `N:0x14336..0x14912`).
@@ -77,6 +122,7 @@ pub fn unpack_sysex_event(ev: &Event) -> Option<SysExMessage> {
         tick: ev.position(),
         data,
         has_eox,
+        storage: packet_storage(ev, has_eox),
         manufacturer,
     })
 }
@@ -96,6 +142,36 @@ pub fn pack_sysex_event(tick: u32, payload_or_framed: &[u8]) -> Option<Event> {
         return None;
     }
     pack_midi_to_event(&framed, tick)
+}
+
+/// Match an event list data-byte edit even when the bulk editor supplied
+/// the entire frame. N:18bce decodes each count separately. N:14904 masks
+/// the top bits on output, so preserve those bits and any unused bytes.
+pub fn update_sysex_event(old: &mut Event, payload_or_framed: &[u8]) -> bool {
+    if old.status() != 15 {
+        return false;
+    }
+    let Some(new) = pack_sysex_event(old.position(), payload_or_framed) else {
+        return false;
+    };
+    let bytes = payload_or_framed.strip_prefix(&[0xf0]).unwrap_or(payload_or_framed);
+    let data = bytes.strip_suffix(&[0xf7]).unwrap_or(bytes);
+    old.set_data1(new.data1());
+    old.set_data2(new.data2());
+    let len = (0..old.ext.len()).map(|i| usize::from(old.ext_payload(i).1)).sum::<usize>();
+    if len + 2 != data.len() || !valid_counts(old) {
+        old.ext = new.ext;
+        return true;
+    }
+    let mut offset = 2;
+    for i in 0..old.ext.len() {
+        let n = usize::from(old.ext_payload(i).1);
+        for (stored, value) in old.ext[i].iter_mut().zip(&data[offset..offset + n]) {
+            *stored = (*stored & 128) | *value;
+        }
+        offset += n;
+    }
+    true
 }
 
 /// Decode a `P_USER 120, 125, 126, 127` bulk-dump handshake event (`N:0x14336..0x1489c`).
@@ -238,7 +314,7 @@ pub fn atari_dump_plan(t: &TrackBlock) -> Vec<AtariDumpStep> {
 /// Keep the offsets for a duplex byte stream. A message-only transport
 /// can still send a joined packet when every wait is zero.
 pub fn transmission(events: &[Event], tick: u32) -> Option<(crate::types::SysExEvent, usize)> {
-    let mut data = unpack_event_to_midi(events.first().filter(|ev| ev.status() == 15)?)?;
+    let mut data = unpack_event_to_midi(events.first().filter(|ev| ev.status() == 15 && valid_counts(ev))?)?;
     let mut waits = Vec::new();
     let mut n = 1;
     while let [pause, next, ..] = &events[n..] {
@@ -247,6 +323,9 @@ pub fn transmission(events: &[Event], tick: u32) -> Option<(crate::types::SysExE
         };
         if next.status() != 15 {
             break;
+        }
+        if !valid_counts(next) {
+            return None;
         }
         let part = unpack_event_to_midi(next)?;
         data.pop(); // previous F7
@@ -283,7 +362,7 @@ impl RestartChain {
 }
 
 pub fn transmissions(t: &TrackBlock) -> impl Iterator<Item = (usize, crate::types::SysExEvent, usize)> + '_ {
-    let mut i = 0;
+    let mut i = if valid_dump(t) { 0 } else { t.events.len() };
     std::iter::from_fn(move || {
         while let Some(event) = t.events.get(i) {
             let start = i;

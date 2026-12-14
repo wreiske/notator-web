@@ -40,6 +40,40 @@ function preview({ steps, streams, plan }, choice = "all") {
 }
 const hex = (data) => Buffer.from(data).toString("hex");
 
+test("3.21 reads each SysEx block count independently of its marker and padding", async () => {
+  const layout = require("../tools/oracle/packet-layout321.cjs");
+  const { original } = require("../tools/oracle/transfer321.cjs");
+  const saved = require("./fixtures/packet-layout321.json");
+  assert.equal(Object.keys(saved).length, 288);
+  assert.deepEqual(Object.keys(saved), Object.keys(layout.cases));
+  for (const [name, p] of Object.entries(layout.cases)) {
+    const file = await layout.source(p);
+    const doc = await openSonDocument(file);
+    try {
+      const parts = extract(doc);
+      const { steps, plan } = parts;
+      const { gates } = original(steps, plan, p.scale);
+      const capture = preview(parts).original;
+      assert.deepEqual([hex(capture), gates], saved[name], name);
+      const { message } = steps[0];
+      assert.equal(message.hasEox, !!(p.flags & 2));
+      assert.equal(message.data.length, 2 + p.first + p.last);
+      assert.deepEqual(message.storage, {
+        records: 2,
+        earlyMarkers: p.flags & 1,
+        shortBlocks: +(p.first < 6),
+        masked: +(p.first >= 3) + +(p.last >= 3),
+        padding: 12 - p.first - p.last,
+        invalid: undefined,
+      });
+      assert(doc.updateSysexPacket(1, 0, 0, message.data));
+      assert.deepEqual(Buffer.from(doc.toBytes()), file);
+    } finally {
+      doc.close();
+    }
+  }
+});
+
 test("three-packet chains match 3.21 byte for byte and identify every skipped wait", async () => {
   const { original } = require("../tools/oracle/transfer321.cjs");
   const chains = require("../tools/oracle/packet-chain321.cjs");

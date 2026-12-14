@@ -202,6 +202,16 @@ export const midiGuides: Guide[] = [
         note: "The web player stops a transfer on timeout. Other tracks can keep playing. The editor preserves the saved tick of each packet.",
       },
       {
+        title: "Change one byte in an old setup",
+        body: "Select the track and press **E**. A **SysEx** row shows Data 1 and Data 2 in decimal and the same pair in hex. Each field accepts 0–127. On a continuation the first byte may be part of a sound, so check where the message starts.",
+        steps: [
+          "For a longer edit, open **MIDI → SysEx Bulk Dump Editor**. If **Packet storage** appears, expand it to see which bits and padding the Atari ignores.",
+          "Choose **Edit**. Keep the same byte count to preserve the packing. A different length rebuilds the extension records. Check any checksum and choose **Update Packet**.",
+          "If a stored count is outside 1–6, notes still play. The track’s SysEx and waits stay off. Choose **Review warnings** and use a known copy for the replacement bytes.",
+        ],
+        note: "A missing storage marker alone does not mean the Atari forgot F7. Use **Compare transfer bytes** to check what went down the cable.",
+      },
+      {
         title: "Check a Roland message before you save",
         body: "Open a packet and choose **Check Roland DT1**. The editor follows the pauses in the message and checks the address and data together. It works with GS, U-20, U-220 and MT-32 messages up to 128 data bytes.",
         steps: [

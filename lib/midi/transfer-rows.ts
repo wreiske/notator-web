@@ -1,4 +1,28 @@
-import type { AtariDumpStep, BulkDumpStep } from "@/lib/son-parser/types";
+import type {
+  AtariDumpStep,
+  BulkDumpStep,
+  SysExMessage,
+} from "@/lib/son-parser/types";
+
+function describeStorage(message: SysExMessage) {
+  const layout = message.storage;
+  if (!layout) return;
+  const { records, earlyMarkers, shortBlocks, masked, padding, invalid } =
+    layout;
+  const count = (n: number, unit: string) =>
+    n + " " + unit + (n === 1 ? "" : "s");
+  return [
+    count(records, "extension"),
+    !message.hasEox && "No final marker stored",
+    earlyMarkers > 0 && count(earlyMarkers, "early marker"),
+    shortBlocks > 0 && count(shortBlocks, "short block") + " before the end",
+    masked > 0 && count(masked, "high bit") + " masked",
+    padding > 0 && count(padding, "nonzero padding byte") + " ignored",
+    invalid && "Length unknown",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
 
 /** The editor stores individual packets. The transmitter can read several
  * packets at the same tick and can leave a message open. In particular,
@@ -26,6 +50,13 @@ export function transferRows(steps: BulkDumpStep[], plan: AtariDumpStep[]) {
     } else if (action?.kind === "skipped") warning = "Wait skipped";
     else if (action?.kind === "eox" && !action.budget)
       warning = "No time to wait for F7";
-    return { step, tick, saved, framing, continued, warning };
+    const message = step.step === "packet" ? step.message : undefined;
+    const invalid = message?.storage?.invalid;
+    if (invalid) {
+      warning = `Extension ${invalid[0]} has count ${invalid[1]}. Expected 1–6 bytes.`;
+      framing = "Incomplete";
+    }
+    const storage = message && describeStorage(message);
+    return { step, tick, saved, framing, continued, warning, storage, invalid };
   });
 }

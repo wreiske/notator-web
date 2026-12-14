@@ -19,7 +19,7 @@ export function canReviewReplies(steps: BulkDumpStep[], plan: AtariDumpStep[]) {
     const step = steps[index];
     if (eventIndex !== step.eventIndex) return false;
     if (step.step === "packet") {
-      if (a.kind !== "payload" || a.short) return false;
+      if (a.kind !== "payload" || a.short || step.message.storage?.invalid) return false;
       packet = true;
       continue;
     }

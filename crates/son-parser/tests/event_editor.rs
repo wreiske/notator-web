@@ -29,6 +29,74 @@ fn add(img: &mut SonImage, slot: u16, tick: i32, record: Insert) -> usize {
     )
     .unwrap()
 }
+
+#[test]
+fn sysex_lead_edits_keep_layout_time_quant_and_handshake() {
+    use son_parser::sysex::*;
+    let mut img = new_song();
+    let slot = track_slot(1, 0);
+    img.create_track(slot);
+    let mut syx = Event::new(15, 125, T + 23, 43, 7, 31);
+    syx.ext = vec![
+        Event::pack_ext([1, 2, 131, 132, 21, 23], 3),
+        Event::pack_ext([5, 6, 7, 8, 25, 26], 4),
+    ];
+    let wait = encode_sysex_handshake(T + 33, SysExHandshake::WaitBytesRestart { count: 1 });
+    img.track_mut(slot).unwrap().events = vec![syx.clone(), wait.clone()];
+    for (field, value) in [(F::Data1, 126), (F::Data2, 0)] {
+        set(&mut img, slot, 0, field, value);
+    }
+    syx.set_data1(126);
+    syx.set_data2(0);
+    assert_eq!(img.track(slot).unwrap().events, [syx.clone(), wait]);
+    let snapshot = snapshot(&img, slot).unwrap();
+    for (field, value) in [(F::Data1, -1), (F::Data2, 128), (F::Channel, 2), (F::FileTick, 13)] {
+        let op = E::Set { index: 0, field, value };
+        assert!(apply(&mut img, slot, snapshot.source_slot, &snapshot.revision, op).is_err());
+    }
+
+    let msg = unpack_sysex_event(&syx).unwrap();
+    let layout = msg.storage.unwrap();
+    assert_eq!((layout.early_markers, layout.short_blocks, layout.padding, layout.masked), (1, 1, 5, 1));
+    assert!(!msg.has_eox);
+    assert_eq!(msg.data, [126, 0, 1, 2, 3, 5, 6, 7, 8]);
+    let original = syx.clone();
+    assert!(update_sysex_event(&mut syx, &msg.data));
+    assert_eq!(syx, original);
+    assert!(!update_sysex_event(&mut syx, &[125, 0, 255]));
+    assert_eq!(syx, original);
+    let mut change = msg.data;
+    change[4] = 9;
+    assert!(update_sysex_event(&mut syx, &change));
+    let mut expected = original;
+    expected.ext[0][2] = 137;
+    assert_eq!(syx, expected);
+    assert!(update_sysex_event(&mut syx, &[240, 125, 2, 3, 247]));
+    assert_eq!((syx.position(), syx.channel(), syx.quant()), (T + 23, 7, 31));
+    assert!(unpack_sysex_event(&syx).unwrap().storage.is_none());
+}
+
+#[test]
+fn impossible_sysex_lengths_do_not_send_the_tail_as_an_independent_message() {
+    use son_parser::sysex::*;
+    let mut img = new_song();
+    let slot = track_slot(1, 0);
+    img.create_track(slot);
+    let good = pack_sysex_event(T, &[125, 2, 3, 4]).unwrap();
+    let wait = encode_sysex_handshake(T, SysExHandshake::WaitBytesContinue { count: 1 });
+    let track = img.track_mut(slot).unwrap();
+    for n in [0, 7] {
+        let mut bad = good.clone();
+        bad.ext[0] = Event::pack_ext([1, 2, 3, 4, 5, 6], n);
+        let info = unpack_sysex_event(&bad).unwrap().storage.unwrap();
+        assert_eq!(info.invalid, Some((1, n)));
+        track.events = vec![good.clone(), wait.clone(), bad, wait.clone(), good.clone()];
+        assert!(transmission(&track.events, 0).is_none());
+        assert_eq!(transmissions(track).count(), 0);
+        assert!(update_sysex_event(&mut track.events[2], &[125, 4, 5]));
+        assert_eq!(transmissions(track).count(), 1);
+    }
+}
 fn check_reopen(img: &SonImage, slot: u16) {
     let before = snapshot(img, slot).unwrap();
     let saved = img.to_bytes();

@@ -18,6 +18,47 @@ const {
   canTimeEvent,
 } = require("../lib/notator/event-list.ts");
 
+test("both SysExcl fields match 3.21 event list saves with nonstandard extensions", async () => {
+  const probe = require("../tools/oracle/packet-edit321.cjs");
+  const saves = require("./fixtures/packet-edit321.json");
+  assert.equal(Object.keys(saves).length, 192);
+  assert.deepEqual(Object.keys(probe.cases), Object.keys(saves));
+  for (const [key, p] of Object.entries(probe.cases)) {
+    const bytes = await probe.source(p);
+    assert.equal((await probe.actual(bytes, p)).toString("hex"), saves[key], key);
+  }
+});
+
+test("SysExcl exposes both lead bytes but leaves the packet anchored to its waits", async t => {
+  const layout = require("../tools/oracle/packet-layout321.cjs");
+  const data = await layout.source(layout.cases["2_2_4_1"]);
+  const doc = await openSonDocument(data);
+  t.after(() => doc.close());
+  const get = () => doc.eventSnapshot(1, 0);
+  const snapshot = get();
+  const ui = renderToStaticMarkup(createElement(EventListEditor, {
+    snapshot, trackName: "Setup", signatures: [], cursor: 0,
+    onApply() {}, onReload() {}, onClose() {},
+  }));
+  assert.match(ui, /Event 0 data 1/);
+  assert.match(ui, /Event 0 data 2/);
+  assert.match(ui, /7D 01 · \+2 ext\./);
+  assert.doesNotMatch(ui, /data-midi-entry=|Event 0 channel/);
+  assert(!snapshot.events[0].movable);
+  const set = (field, value) => doc.applyEventEdit(1, 0, get(), { kind: "set", index: 0, field, value });
+  assert.throws(() => set("fileTick", 20));
+  assert.throws(() => set("channel", 5));
+  set("data2", 127);
+  const expected = Buffer.from(data);
+  const offset = expected.indexOf(Buffer.from("7df01e0c0300", "hex"));
+  assert(offset > 0);
+  expected[offset + 4] = 255;
+  const body = require("../tools/oracle/mark321.cjs").body;
+  assert.deepEqual(body(Buffer.from(doc.toBytes())), body(expected));
+  doc.applyEventEdit(1, 0, get(), { kind: "undo" });
+  assert.deepEqual(body(Buffer.from(doc.toBytes())), body(data));
+});
+
 test("196 single-event timing, insertion and deletion saves match Notator SL", async () => {
   assert.equal(Object.keys(cases).length, 196);
   assert.deepEqual(Object.keys(expected), Object.keys(cases));

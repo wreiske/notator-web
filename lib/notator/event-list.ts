@@ -81,6 +81,10 @@ export function eventLabel(e: EventInfo, drumNames?: string[]) {
     return drumNames?.[e.data1]?.trim() || midiNoteName(e.data1);
   if (e.status === 11) return ccNames[e.data1] ?? "";
   if (e.status === 14) return "Pitch bend";
+  if (e.status === 15) {
+    const hex = [e.data1, e.data2].map(v => v.toString(16).padStart(2, "0").toUpperCase());
+    return hex.join(" ") + (e.extRecords ? ` · +${e.extRecords} ext.` : " · No F7");
+  }
   if (e.commandValue != null) {
     if (e.data1>=21 && e.data1<=25) return touchLabel(e.data1,e.commandValue);
     if (e.data1 === 100)
