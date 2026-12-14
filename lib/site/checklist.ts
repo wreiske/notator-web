@@ -649,9 +649,14 @@ export const checklist: Area[] = [
         "With Keep ST input status between replies, the offline check matched 30 timeouts across 88 runs. Starting fresh each time gave 18 extra timeouts. The comparison included Song Position and discarded bytes.",
         "input-status-between-device-replies",
       ),
+      compared(
+        "Reviewing a missing reply",
+        "Continue once reproduced all 6,084 bytes in 324 recordings with a simulated serial adapter. Stopping at all 238 exceptions closed 22 unfinished packets. This option is for manual sends of local songs.",
+        "reviewing-serial-replies",
+      ),
       partial(
-        "Missing replies and short packets",
-        "Test reply bytes shows the 3.21 byte count and timeouts. The Atari can accept an interrupted reply or keep sending after a timeout. Live end-of-message waits require F7, and live transfers stop on timeout.",
+        "Short packets and automatic continuation",
+        "Standard sends stop on a timeout. Review 3.21 replies lets you decide at each exception. The original could leave a short packet open or read track-end bytes. Those behaviors stay in the offline check.",
         "which-reply-bytes-count",
       ),
       compared(

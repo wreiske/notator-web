@@ -329,3 +329,95 @@ test("the offline check flags the original's incomplete or extra bytes and inval
     assert.deepEqual(Buffer.from(doc.toBytes()), file);
   }
 });
+
+test("only a local, deliberate serial send offers Continue once and returns focus to Stop on the next decision", async (t) => {
+  const { act, document } = require("./dom.cjs");
+  const { generate } = require("../tools/oracle/bulk321.cjs");
+  const doc = await openSonDocument(
+    await generate({ eox: 0, secondEox: 128, scale: 1 }),
+  );
+  t.after(() => doc.close());
+  let requests = 0,
+    closed = 0;
+  const writes = [];
+  const existing = Object.getOwnPropertyDescriptor(navigator, "serial");
+  Object.defineProperty(navigator, "serial", {
+    configurable: true,
+    value: {
+      requestPort: async () => {
+        requests++;
+        let input;
+        return {
+          open: async ({ baudRate }) => assert.equal(baudRate, 31250),
+          readable: new ReadableStream({
+            start(c) {
+              input = c;
+            },
+          }),
+          writable: new WritableStream({
+            write(bytes) {
+              writes.push([...bytes]);
+              if (bytes[2] === 66)
+                input.enqueue(Uint8Array.of(240, 125, 0x90, 33, 67));
+            },
+          }),
+          close: async () => {
+            closed++;
+          },
+        };
+      },
+    },
+  });
+  t.after(() => {
+    if (existing) Object.defineProperty(navigator, "serial", existing);
+    else delete navigator.serial;
+  });
+  const send = "Choose adapter and send with review";
+  const update = await mount(t, editor(doc));
+  assert.equal(button(send), undefined);
+  const view = editor(doc, true);
+  let pauses = 0;
+  await update(
+    h(SysexEditorDialog, { ...view.props, onPause: () => pauses++ }),
+  );
+  const wait = () =>
+    act(async () => {
+      await new Promise(setImmediate);
+    });
+  const go = async (name) => {
+    await click(button(name));
+    await wait();
+  };
+  assert.equal(requests, 0);
+  await go(send);
+  assert.equal(pauses, 1);
+  assert.equal(writes.length, 1);
+  const panel = () => $('[aria-label="Review device reply"]');
+  assert.match(panel().textContent, /wait 1.*below 128/);
+  assert.equal(document.activeElement, button("Stop transfer"));
+  await go("Continue once");
+  assert.equal(writes.length, 2);
+  assert.match(panel().textContent, /wait 2.*Status 90/);
+  assert.equal(document.activeElement, button("Stop transfer"));
+  await go("Stop transfer");
+  assert.equal(closed, 1);
+  assert(!panel());
+  assert.equal(writes.length, 2);
+  await go(send);
+  await go("Continue once");
+  await go("Continue once");
+  assert.equal(writes.length, 5);
+  assert.match(
+    $("#sysex-editor-dialog").textContent,
+    /finished with 2 exceptions/,
+  );
+  assert.equal(closed, 2);
+  await go(send);
+  await update(editor(doc));
+  await wait();
+  assert.equal(requests, 3);
+  assert.equal(closed, 3);
+  assert.equal(writes.length, 6);
+  assert(!panel());
+  assert(!button(send));
+});

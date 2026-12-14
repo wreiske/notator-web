@@ -18,7 +18,7 @@ const { sendSerialDump } = require("../lib/midi/serial-dump.ts");
 const { templateMessage } = require("../lib/midi/performance.ts");
 const packet = (n) => ({ kind: "packet", bytes: [0xf0, 0x7d, n, 0xf7] });
 const restart = (count) => ({ kind: "waitBytesRestart", count });
-function output(t, raw = false) {
+function output(t, raw = false, review) {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   let now = 0;
   t.mock.method(performance, "now", () => now);
@@ -26,6 +26,7 @@ function output(t, raw = false) {
     errors = [];
   const transfer = new BulkTransfer({
     raw,
+    review,
     send: (bytes, time) => sent.push({ bytes, time }),
     error: (msg) => errors.push(msg),
   });
@@ -116,7 +117,7 @@ test("only counted bytes renew a serial reply deadline", (t) => {
   assert.deepEqual(sent, []);
 });
 
-test("an interrupted SysEx can release 3.21 offline but a live adapter needs F7", (t) => {
+test("standard transfers still require F7 when 3.21 accepts an interruption", (t) => {
   const { transfer, sent } = output(t, true);
   transfer.enqueue([{ kind: "waitEox", timeoutUnits: 128 }, packet(2)]);
   assert.equal(transfer.receive([0xf0, 125, 0x90, 30, 50]), false);
@@ -602,4 +603,144 @@ test("raw EOX waits start their timeout after transmission and reset on cancel",
   transfer.enqueue([wait]);
   advance(71);
   assert.equal(errors.length,2);
+});
+
+test("manual review pauses at the exact missing count, cannot spill a late reply into the next wait and is one-shot", (t) => {
+  const decisions = [];
+  const { transfer, sent, advance, errors } = output(t, true, (issue, resume) =>
+    decisions.push({ issue, resume }),
+  );
+  transfer.enqueue([packet(1), restart(3), packet(2), restart(2), packet(3)]);
+  assert(transfer.receive([0xf0]));
+  advance(1251);
+  assert.equal(decisions.length, 1);
+  assert.deepEqual(decisions[0].issue, {
+    wait: 1,
+    reason: "timeout",
+    remaining: 2,
+  });
+  transfer.receive([5, 6, 7, 8, 247]);
+  advance(20000);
+  assert.equal(sent.length, 1);
+  decisions[0].resume();
+  assert.equal(sent.length, 2);
+  advance(1300);
+  assert.equal(decisions.length, 2);
+  decisions[0].resume();
+  assert.equal(sent.length, 2);
+  assert.equal(decisions[1].issue.wait, 2);
+  transfer.cancel();
+  decisions[1].resume();
+  assert.equal(sent.length, 2);
+  assert.deepEqual(errors, []);
+});
+
+test("Web MIDI still stops without offering the serial reply exception", (t) => {
+  let requests = 0;
+  const { transfer, sent, advance, errors } = output(
+    t,
+    false,
+    () => requests++,
+  );
+  transfer.enqueue([
+    packet(1),
+    { kind: "waitEox", timeoutUnits: 128 },
+    packet(2),
+  ]);
+  transfer.receive([240, 125, 144]);
+  advance(1801);
+  assert.equal(requests, 0);
+  assert.equal(sent.length, 1);
+  assert.equal(errors.length, 1);
+});
+
+test("a serial wait handles the 3.21 reply branches on both sides of the write promise", async () => {
+  const { duplex } = require("../tools/oracle/review321.cjs");
+  const eox = { kind: "waitEox", timeoutUnits: 128 };
+  for (const early of [true, false]) {
+    const result = await duplex(
+      [packet(1), eox, packet(2), eox, packet(3)],
+      [
+        [240, 125, 247],
+        [242, 0, 2, ...Array(200).fill(0), 0x90, 48, 64],
+      ],
+      early,
+    );
+    assert.deepEqual(result.issues, [
+      { wait: 2, reason: "interrupted", remaining: "F7", status: 144 },
+    ]);
+    assert.deepEqual(
+      result.written,
+      [1, 2, 3].flatMap((n) => packet(n).bytes),
+    );
+    const split = {
+      kind: "packet",
+      bytes: [240, 125, 12, 34, 56, 78, 247],
+      waits: [[3, 3]],
+    };
+    const stopped = await duplex([split, packet(2)], [[240]], early, 1);
+    assert.deepEqual(stopped.written, [240, 125, 12, 247]);
+    assert.deepEqual(stopped.issues, [
+      { wait: 1, reason: "timeout", remaining: 2 },
+    ]);
+    const complete = await duplex([split, packet(2)], [[240]], early);
+    assert.deepEqual(complete.written, [...split.bytes, ...packet(2).bytes]);
+    const long = await duplex(
+      [packet(1), restart(3), packet(2)],
+      [[...Array(177).fill(0xf6), 4, 5, 6]],
+      early,
+    );
+    assert.deepEqual(long.issues, []);
+    assert.deepEqual(long.written, [...packet(1).bytes, ...packet(2).bytes]);
+  }
+});
+
+test("an excessive early reply stops a raw transfer before issuing any further requests", async () => {
+  const access = adapter(async (_bytes, respond) => {
+    respond(new Uint8Array(65537).fill(1));
+    await new Promise(setImmediate);
+  });
+  await assert.rejects(
+    sendSerialDump(
+      [packet(1), restart(2), packet(3)],
+      () => {},
+      new AbortController().signal,
+      access,
+    ),
+    /reply buffer full/,
+  );
+  assert.deepEqual(access.events.filter(Array.isArray), [packet(1).bytes]);
+  assert(!access.port.writable.locked && !access.port.readable.locked);
+});
+
+test("the 3.21 reply workflow is unavailable for incomplete or ambiguous outgoing streams", async (t) => {
+  const { canReviewReplies } = require("../lib/midi/serial-dump.ts");
+  const { source } = require("../tools/oracle/transfer321.cjs");
+  for (const name of [
+    "cd",
+    "rd",
+    "cl",
+    "rl",
+    "sc",
+    "sr",
+    "lc",
+    "lr",
+    "cs",
+    "rs",
+    "cr",
+    "rr",
+    "cc",
+    "re",
+  ]) {
+    const d = await openSonDocument(await source(name, 1));
+    t.after(() => d.close());
+    const steps = d.extractBulkDump(1, 0),
+      plan = d.atariDumpPlan(1, 0);
+    assert.equal(
+      canReviewReplies(steps, plan),
+      ["cr", "rr", "cc", "re"].includes(name),
+      name,
+    );
+    assert.equal(canReviewReplies(steps, plan.slice(1)), false);
+  }
 });

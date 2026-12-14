@@ -52,6 +52,15 @@ export function validSysEx(bytes: number[]): boolean {
   );
 }
 
+/** The Atari can carry on even when a device has not acknowledged a
+ * write. A reviewed, local serial transfer can do so once per user
+ * decision. Web MIDI, playback and unattended sends cannot resume. */
+export type ReplyIssue = { wait: number } & (
+  | { reason: "interrupted"; remaining: "F7"; status: number }
+  | { reason: "immediate" | "timeout"; remaining: number | "F7" }
+);
+export type ReplyReview = (issue: ReplyIssue, resume: () => void) => void;
+
 type Sink = {
   /** Web MIDI accepts only complete messages. A raw duplex link can pause inside one. */
   raw?: boolean;
@@ -59,6 +68,7 @@ type Sink = {
   afterSend?(at: number, ready: (at: number, drainBy?: number) => void): void;
   error(reason: string): void;
   progress?(status: string): void;
+  review?: ReplyReview;
 };
 
 type Pending = {
@@ -73,6 +83,7 @@ interface Wait {
   until: number;
   remaining: number;
   eox: boolean;
+  reviewing?: boolean;
   timer?: ReturnType<typeof setTimeout>;
 }
 
@@ -197,8 +208,12 @@ export class BulkTransfer {
   private failed = false;
   private transmittingUntil = 0;
   private finished?: () => void;
+  private waitNumber = 0;
+  private atariInput?: AtariReplyState;
 
-  constructor(private readonly sink: Sink) {}
+  constructor(private readonly sink: Sink) {
+    if (sink.raw && sink.review) this.atariInput = new AtariReplyState();
+  }
 
   get waiting() {
     return !!this.wait;
@@ -214,6 +229,8 @@ export class BulkTransfer {
     this.queue.length = 0;
     this.transmittingUntil = 0;
     this.failed = false;
+    this.waitNumber = 0;
+    if (this.atariInput) this.atariInput = new AtariReplyState();
   }
 
   cancelMuted(audible: (slot: number) => boolean) {
@@ -305,6 +322,18 @@ export class BulkTransfer {
         // response interval after the last queued byte leaves the wire.
         const until = Math.max(from, this.transmittingUntil) + timeout;
         const wait = (this.wait = { from, until, slot, eox, remaining });
+        this.waitNumber++;
+        const begin = () => {
+          // N:14488 clears the low seven bits before setting the budget.
+          if (this.atariInput && eox && command.timeoutUnits < 128)
+            this.exception(wait, "immediate");
+          else this.armTimeout(wait);
+        };
+        this.sink.progress?.(
+          eox
+            ? "Waiting for end of SysEx…"
+            : `Waiting for ${remaining} MIDI input bytes…`,
+        );
         if (this.sink.afterSend) {
           // Earlier data may occupy the link for several pump cycles.
           // The barrier has the same ordering as outgoing MIDI packets.
@@ -313,14 +342,9 @@ export class BulkTransfer {
             if (this.wait !== wait) return;
             wait.from = at;
             wait.until = Math.max(at, drainBy ?? at) + timeout;
-            this.armTimeout(wait);
+            begin();
           });
-        } else this.armTimeout(wait);
-        this.sink.progress?.(
-          eox
-            ? "Waiting for end of SysEx…"
-            : `Waiting for ${remaining} MIDI input bytes…`,
-        );
+        } else begin();
       }
     }
     if (!this.wait && !this.failed && this.finished) {
@@ -330,15 +354,44 @@ export class BulkTransfer {
     }
   }
 
+  private exception(wait: Wait, reason: "timeout" | "immediate" | number) {
+    if (this.wait !== wait || wait.reviewing) return;
+    if (!this.atariInput || !this.sink.review)
+      return this.abort(
+        "The MIDI device did not reply in time. Transfer stopped.",
+      );
+    clearTimeout(wait.timer);
+    wait.reviewing = true;
+    const issue: ReplyIssue =
+      typeof reason === "number"
+        ? {
+            wait: this.waitNumber,
+            reason: "interrupted",
+            status: reason,
+            remaining: "F7",
+          }
+        : {
+            wait: this.waitNumber,
+            reason,
+            remaining: wait.eox ? "F7" : wait.remaining,
+          };
+    try {
+      this.sink.review(issue, () => {
+        // Cancel, disconnect or a later wait invalidates an old decision.
+        if (this.wait !== wait || !wait.reviewing) return;
+        this.wait = null;
+        this.transmittingUntil = 0;
+        this.pump();
+      });
+    } catch {
+      this.abort("Could not review the device reply. Transfer stopped.");
+    }
+  }
+
   private armTimeout(wait: Wait) {
     clearTimeout(wait.timer);
     wait.timer = setTimeout(
-      () => {
-        if (this.wait === wait)
-          this.abort(
-            "The MIDI device did not reply in time. Transfer stopped.",
-          );
-      },
+      () => this.exception(wait, "timeout"),
       Math.max(0, wait.until - performance.now()),
     );
   }
@@ -354,17 +407,29 @@ export class BulkTransfer {
     let consumed = false;
     for (const byte of bytes) {
       const counted = port === 0 && stReplyByte(byte);
-      if (!counted && byte !== 0xf7) continue;
       const ignore = this.ignore;
-      if (counted && ignore && timestamp >= ignore.from) {
+      const discard = counted && ignore && timestamp >= ignore.from;
+      const w = this.wait;
+      const end =
+        this.atariInput &&
+        port === 0 &&
+        w &&
+        timestamp >= w.from &&
+        this.atariInput.push(byte, !!discard);
+      if (!counted && byte !== 0xf7) continue;
+      if (discard) {
         consumed = true;
         if (!--ignore.remaining) this.ignore = null;
       }
-      const w = this.wait;
-      if (!w || timestamp < w.from) continue;
+      if (!w || w.reviewing || timestamp < w.from) continue;
       if (timestamp > w.until) {
-        this.abort("The MIDI device did not reply in time. Transfer stopped.");
+        this.exception(w, "timeout");
         return consumed;
+      }
+      if (w.eox && end && byte !== 0xf7) {
+        this.exception(w, byte);
+        consumed = true;
+        continue;
       }
       if (w.eox ? byte !== 0xf7 : !counted) continue;
       consumed = true;

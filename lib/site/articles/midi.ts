@@ -173,7 +173,17 @@ export const midiGuides: Guide[] = [
           "For two end-of-message waits from the same device, try **F0 7D F7** on the first line and **90 30 40** on the second. Select **Keep ST input status between replies**. The Atari remembers F0, so the Note On can end the second wait.",
           "Read the tick beside each packet. A packet saved at tick 302 can run from tick 6 when linked to the first packet. The time spent waiting for the instrument is extra.",
         ],
-        note: "A channel message can interrupt a SysEx reply and release the Atari’s wait for its end. The live web transfer waits for F7. Check any missing packet warnings before sending. A final wait can cause 3.21 to treat the track end as instrument data.",
+        note: "A channel message can interrupt a SysEx reply and release the Atari’s wait for its end. The standard web transfer waits for F7. Check any missing packet warnings before sending. A final wait can cause 3.21 to treat the track end as instrument data.",
+      },
+      {
+        title: "Review a reply before continuing",
+        body: "On a local song with complete packets and waits, open **Review 3.21 replies · Serial MIDI**. This needs a dedicated duplex serial MIDI adapter. Back up the instrument and check its device ID first.",
+        steps: [
+          "Use **Check device replies** first. Incomplete packets and ambiguous waits stay in the offline check.",
+          "When ready to transmit, select **Choose adapter and send with review**. This sends the first part of the sequence. A missing reply or an unexpected status pauses it. An end-of-message value below 128 pauses immediately.",
+          "Choose **Stop transfer** if the instrument is busy or the reply looks wrong. **Continue once** follows the Atari through that one wait. The next exception pauses again.",
+        ],
+        note: "Continuing sends more data. It cannot confirm that the instrument accepted the previous write.",
       },
       {
         title: "Keep hardware transfers deliberate",

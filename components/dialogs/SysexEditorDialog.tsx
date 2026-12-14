@@ -7,8 +7,10 @@ import {
   eoxTimeoutMs,
   validSysEx,
   type DumpCommand,
+  type ReplyIssue,
+  type ReplyReview,
 } from "@/lib/midi/bulk-transfer";
-import { sendSerialDump, serialAvailable } from "@/lib/midi/serial-dump";
+import { canReviewReplies, sendSerialDump, serialAvailable } from "@/lib/midi/serial-dump";
 import type {
   AtariDumpStep,
   BulkDumpStep,
@@ -61,6 +63,60 @@ function toHex(bytes: number[]): string {
   return bytes
     .map((b) => (b & 0xff).toString(16).toUpperCase().padStart(2, "0"))
     .join(" ");
+}
+
+function ReplyDecision({
+  issue,
+  stop,
+  resume,
+}: {
+  issue: ReplyIssue;
+  stop: () => void;
+  resume: () => void;
+}) {
+  const cancel = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    cancel.current?.focus({ preventScroll: true });
+    cancel.current?.closest("section")?.scrollIntoView?.({ block: "nearest" });
+  }, [issue]);
+  return (
+    <section
+      aria-label="Review device reply"
+      className="mb-3 space-y-2 rounded-lg border border-notator-amber/60 bg-notator-amber/10 p-3 text-xs leading-relaxed text-notator-text"
+    >
+      <h3 className="font-semibold text-notator-amber">
+        Transfer paused at wait {issue.wait}
+      </h3>
+      <p role="alert">
+        {issue.reason === "interrupted"
+          ? `Status ${toHex([issue.status])} ended the Atari wait before F7.`
+          : issue.reason === "immediate"
+            ? "This EOX value is below 128. Notator 3.21 gives the device no time to reply."
+            : issue.remaining === "F7"
+              ? "The device did not send F7 in time."
+              : `The reply timed out with ${issue.remaining} ${issue.remaining === 1 ? "byte" : "bytes"} still needed.`}{" "}
+        3.21 would continue. Stop if the instrument is busy or the reply looks
+        wrong.
+      </p>
+      <div className="flex flex-wrap gap-2">
+        <button
+          ref={cancel}
+          type="button"
+          className="notator-btn min-h-10 rounded border-notator-red px-3 text-notator-red"
+          onClick={stop}
+        >
+          Stop transfer
+        </button>
+        <button
+          type="button"
+          className="notator-btn min-h-10 rounded border-notator-amber px-3 text-notator-amber"
+          onClick={resume}
+        >
+          Continue once
+        </button>
+      </div>
+    </section>
+  );
 }
 
 function parseHex(str: string): number[] {
@@ -189,12 +245,14 @@ export function SysexEditorDialog({
   const [status, setStatus] = useState<string | null>(null);
 
   const [busy, setBusy] = useState(false);
+  const [review, setReview] = useState<{ issue: ReplyIssue; resume: () => void }>();
   const cancelSend = useRef<(() => void) | null>(null);
   const port =
     song.patterns
       .find((p) => p.index === patternIndex)
       ?.tracks.find((t) => t.trackIndex === selectedTrack)?.params?.port ?? 0;
   const split = streams.some((s) => s.waits.some(([, count]) => count > 0));
+  const eligible = local && streams.length > 0 && canReviewReplies(steps, plan);
   const linked = new Set<number>();
   for (const stream of streams) {
     if (stream.lastEventIndex === stream.eventIndex) continue;
@@ -202,14 +260,15 @@ export function SysexEditorDialog({
       linked.add(i);
   }
 
-  const send = (single?: SysExStream, serial = false) => {
+  const send = (single?: SysExStream, mode: "midi" | "serial" | "review" = "midi") => {
     if (!local || busy) return;
+    if (mode === "review" && (!eligible || single)) return;
     try {
       const commands: DumpCommand[] = single
         ? [{ kind: "packet", bytes: single.bytes, waits: single.waits }]
         : dumpCommands(steps, streams);
       setBusy(true);
-      if (!serial) {
+      if (mode === "midi") {
         cancelSend.current = onSendDump(port, commands, (text, done) => {
           setStatus(text);
           if (done) setBusy(false);
@@ -219,11 +278,25 @@ export function SysexEditorDialog({
       onPause();
       const controller = new AbortController();
       cancelSend.current = () => controller.abort();
+      let approvals = 0;
+      const decide: ReplyReview = (issue, proceed) => {
+        if (controller.signal.aborted) return;
+        setStatus(`Paused at wait ${issue.wait}.`);
+        setReview({ issue, resume() {
+          if (controller.signal.aborted) return;
+          approvals++;
+          setReview(undefined);
+          setStatus("Continuing serial transfer…");
+          proceed();
+        } });
+      };
       setStatus("Choose a dedicated 31,250 baud MIDI adapter.");
-      void sendSerialDump(commands, setStatus, controller.signal)
+      void sendSerialDump(commands, setStatus, controller.signal, undefined, mode === "review" ? decide : undefined)
         .then(() => {
           if (!controller.signal.aborted)
-            setStatus("Serial transfer complete.");
+            setStatus(approvals
+              ? `Serial transfer finished with ${approvals} ${approvals === 1 ? "exception" : "exceptions"}. Verify the instrument.`
+              : "Serial transfer complete.");
         })
         .catch((e: unknown) => {
           if (!controller.signal.aborted)
@@ -232,7 +305,11 @@ export function SysexEditorDialog({
             );
         })
         .finally(() => {
-          if (!controller.signal.aborted) setBusy(false);
+          if (!controller.signal.aborted) {
+            setReview(undefined);
+            cancelSend.current = null;
+            setBusy(false);
+          }
         });
     } catch (e) {
       setStatus(e instanceof Error ? e.message : "Invalid transfer sequence.");
@@ -240,14 +317,16 @@ export function SysexEditorDialog({
     }
   };
 
+  const cancel = () => {
+    cancelSend.current?.();
+    cancelSend.current = null;
+    setReview(undefined);
+    setStatus("Transfer cancelled.");
+    setBusy(false);
+  };
   useEffect(() => {
     if (!busy) return;
     const manager = getMidiManager();
-    const cancel = () => {
-      cancelSend.current?.();
-      setStatus("Transfer cancelled.");
-      setBusy(false);
-    };
     manager.on("panic", cancel);
     return () => manager.off("panic", cancel);
   }, [busy]);
@@ -308,6 +387,7 @@ export function SysexEditorDialog({
     if (!open) return;
     setEditingIndex(null);
     setStatus(null);
+    setReview(undefined);
     reload();
     setBusy(false);
     return () => {
@@ -456,15 +536,11 @@ export function SysexEditorDialog({
               {status}
             </span>
           )}
-          {busy && (
+          {busy && !review && (
             <button
               type="button"
               className="notator-btn rounded border-notator-red px-2 py-1 text-notator-red"
-              onClick={() => {
-                cancelSend.current?.();
-                setStatus("Transfer cancelled.");
-                setBusy(false);
-              }}
+              onClick={cancel}
             >
               Cancel transfer
             </button>
@@ -488,7 +564,8 @@ export function SysexEditorDialog({
         </>
       }
     >
-      <fieldset disabled={busy} className="min-w-0 space-y-3">
+      {review && <ReplyDecision issue={review.issue} stop={cancel} resume={review.resume} />}
+      <fieldset disabled={busy} className="min-w-0 space-y-3 disabled:opacity-60">
         {!local && (
           <p className="text-xs text-notator-text-muted">
             Transmission is disabled for cloud and shared songs. You can still
@@ -506,7 +583,7 @@ export function SysexEditorDialog({
               <button
                 type="button"
                 className="notator-btn rounded border-notator-accent px-3 py-1 text-notator-accent"
-                onClick={() => send(undefined, true)}
+                onClick={() => send(undefined, "serial")}
               >
                 Choose serial MIDI adapter and send
               </button>
@@ -603,6 +680,21 @@ export function SysexEditorDialog({
             </section>
           )}
           <TransferCheck key={`${patternIndex}:${selectedTrack}`} steps={steps} streams={streams} plan={plan} />
+          {eligible && serialAvailable() && (
+            <details className="border-b border-notator-border text-xs leading-relaxed">
+              <summary className="cursor-pointer px-2.5 py-2 font-semibold text-notator-accent">
+                Review 3.21 replies · Serial MIDI
+              </summary>
+              <div className="space-y-2 px-2.5 pb-3 text-notator-text-muted">
+                <p>Send this sequence to a dedicated 31,250 baud adapter. If a reply times out or a new status interrupts SysEx, choose whether to stop or continue once. EOX values below 128 pause immediately.</p>
+                <p className="text-notator-amber">This can overwrite instrument memory. Check the device ID, back up its sounds and use an isolated MIDI connection.</p>
+                <button type="button" className="notator-btn min-h-10 rounded border-notator-amber/60 px-3 py-1 text-notator-amber"
+                  onClick={() => send(undefined, "review")}>
+                  Choose adapter and send with review
+                </button>
+              </div>
+            </details>
+          )}
           <div className="max-h-44 overflow-y-auto divide-y divide-notator-border/30">
             {steps.length === 0 ? (
               <div className="p-3 text-center text-[10px] text-notator-text-dim">

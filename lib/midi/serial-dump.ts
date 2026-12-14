@@ -3,7 +3,45 @@ import {
   MIDI_BYTE_MS,
   prepareDump,
   type DumpCommand,
+  type ReplyReview,
 } from "./bulk-transfer";
+import type { AtariDumpStep, BulkDumpStep } from "@/lib/son-parser/types";
+
+/** This option changes reply handling only. If the Atari would skip a
+ * wait, send malformed framing or read past the song, keep the original
+ * behavior in the offline inspector. Never send bytes from the trace. */
+export function canReviewReplies(steps: BulkDumpStep[], plan: AtariDumpStep[]) {
+  if (steps.length !== plan.length) return false;
+  let packet = false,
+    waits = false;
+  for (const [index, { action: a, eventIndex }] of plan.entries()) {
+    const step = steps[index];
+    if (eventIndex !== step.eventIndex) return false;
+    if (step.step === "packet") {
+      if (a.kind !== "payload" || a.short) return false;
+      packet = true;
+      continue;
+    }
+    const h = step.handshake;
+    if (h.kind === "waitEox") {
+      if (a.kind !== "eox" || (h.timeoutUnits & 128) !== a.budget) return false;
+      waits = true;
+    } else if (h.kind === "ignoreBytes") {
+      if (a.kind !== "ignore" || h.count !== a.count) return false;
+    } else {
+      if (
+        a.kind !== "bytes" ||
+        a.count !== h.count ||
+        a.trailingEox ||
+        a.readsEnd ||
+        a.restart !== (h.kind === "waitBytesRestart")
+      )
+        return false;
+      if (a.count) waits = true;
+    }
+  }
+  return packet && waits;
+}
 
 /** Optional raw duplex link for a MIDI adapter that exposes a serial port.
  * Ordinary USB MIDI devices belong on the Web MIDI path. */
@@ -32,6 +70,7 @@ export async function sendSerialDump(
   progress: (text: string) => void,
   signal: AbortSignal,
   access = serialAccess(),
+  review?: ReplyReview,
 ): Promise<void> {
   if (!access) throw new Error("Web Serial is unavailable in this browser.");
   signal.throwIfAborted();
@@ -69,6 +108,7 @@ export async function sendSerialDump(
       transfer = new BulkTransfer({
         raw: true,
         progress,
+        review,
         error: (text) => reject(new Error(text)),
         send(bytes) {
           const ordinal = ++queued;
@@ -108,11 +148,13 @@ export async function sendSerialDump(
           if (submitted !== queued) continue;
           if (opening && active.waiting) {
             // An adapter may report input before its write promise settles.
-            // Only the current reply matters, up to 127 data bytes or F7.
+            // A long prefix can include F1–F6 or a late F0 that matters to
+            // the status parser even after the 127th received byte.
             for (const b of value) {
               if (b >= 0xf8) continue;
-              if (early.length < 127 || (b === 0xf7 && early.length === 127))
-                early.push(b);
+              if (early.length >= 65_536)
+                throw new Error("Device reply buffer full. Transfer stopped.");
+              early.push(b);
             }
           } else active.receive(value);
         }
