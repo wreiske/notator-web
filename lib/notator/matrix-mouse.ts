@@ -195,8 +195,11 @@ export function matrixNavigation(
 ) {
   const { first, top, zoom } = state;
   const step = matrixStep(matrixZoom[zoom]);
-  if (code === "KeyA" && shift) {
-    return { ...state, first: first >= 60 ? first : Math.min(60, first + 12) };
+  // C:22d7e feeds the sign of the mouse increment directly into the
+  // octave branch. Plain A is already consumed by the Arrange switch.
+  if (code === "Lowest" || (code === "KeyA" && shift)) {
+    const move = shift ? (first < 60 ? 12 : 0) : (first >= 12 ? -12 : 0);
+    return { ...state, first: Math.min(66, first + move) };
   }
   if (code === "IntlBackslash" || code === "KeyZ") {
     const z = Math.max(
@@ -229,6 +232,31 @@ export function matrixNavigation(
 // (C:36b1e, C:3d5e8), measured in frames on the three-note test track.
 const ms = (frames: number) =>
   Math.round((frames * 501 * 224 * 1000) / 8021247);
+
+export type MatrixFieldName = "lowest" | "zoom";
+
+// C:22d90. Estimate the first repeat separately. At low magnification
+// drawing a page takes longer, even on an almost empty track.
+export function matrixFieldRepeat(
+  field: MatrixFieldName,
+  increase: boolean,
+  zoom = 4,
+  scale = 1,
+) {
+  const hi = scale === 2;
+  if (field === "lowest") {
+    return increase
+      ? { delay: ms(hi ? 12.7 : 11.85), interval: ms(hi ? 6.52 : 6.33) }
+      : { delay: ms(hi ? 17.73 : 16.4), interval: ms(hi ? 6.38 : 6.17) };
+  }
+  const next = Math.max(0, zoom + (increase ? 1 : -1));
+  const interval = hi
+    ? [5, 4.32, 4][next] ?? 3.52
+    : [5.95, 4.55, 3.93][next] ?? 3.23;
+  const delay = increase ? (hi ? 9.74 : 9.15) : (hi ? 15.23 : 14.05);
+  return { delay: ms(delay), interval: ms(interval) };
+}
+
 export function repeatDelay(
   scale: number,
   sampled: boolean,

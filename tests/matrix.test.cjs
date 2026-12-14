@@ -22,6 +22,21 @@ test("331 Atari Matrix and graphic gestures match every event byte", async () =>
     assert.equal(digest(bytes), expected[name], name);
   }
 });
+test("1,807 pitch and zoom button presses reproduce 180 saved tracks", async () => {
+  const probe = require("../tools/oracle/matrix-field321.cjs");
+  const saves = require("./fixtures/matrix-field321.json");
+  assert.equal(Object.keys(saves).length, 180);
+  assert.deepEqual(Object.keys(saves), Object.keys(probe.cases));
+  let presses = 0;
+  for (const [name, [buttons, hash]] of Object.entries(saves)) {
+    presses += buttons.length;
+    assert.match(buttons, /^[lrLR]+$/);
+    const bytes = await probe.actual(probe.cases[name], [...buttons]);
+    assert.equal(digest(bytes), hash, name);
+  }
+  assert.equal(presses, 1807);
+});
+
 test("8,370 VELOC samples reproduce 248 original event streams, including releases", async () => {
   const velocity = require("../tools/oracle/matrix-velocity321.cjs");
   const saves = require("./fixtures/matrix-velocity321.json");

@@ -213,6 +213,11 @@ export const checklist: Area[] = [
         "arrange-key",
       ),
       compared(
+        "Matrix pitch and zoom fields",
+        "Choose Atari mouse and click the value with the left or right button. All 180 saved tracks matched with the original button presses. The repeat rate is approximate.",
+        "matrix-numeric-controls",
+      ),
+      compared(
         "Matrix divider",
         "Drag to resize the grid in steps of 16 rows. We checked the divider and saved track in 122 cases, from keyboard only to 256 rows.",
         "matrix-divider",

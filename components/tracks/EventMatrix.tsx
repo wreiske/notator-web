@@ -2,6 +2,7 @@
 
 import { useEventTick, type EventPlayback } from "./EventTransport";
 import { MatrixDivider } from "./MatrixDivider";
+import { MatrixField } from "./MatrixField";
 import {
   memo,
   useId,
@@ -937,7 +938,16 @@ export function EventMatrix({
         >
           <ChevronLeft size={13} />
         </button>
-        <span className="min-w-7 text-center">{midiNoteName(first)}</span>
+        {atari ? (
+          <MatrixField
+            field="lowest"
+            value={midiNoteName(first)}
+            scale={scale}
+            change={up => navigate("Lowest", up)}
+          />
+        ) : (
+          <span className="min-w-7 text-center">{midiNoteName(first)}</span>
+        )}
         <button
           type="button"
           className={button}
@@ -957,9 +967,17 @@ export function EventMatrix({
         >
           <ZoomOut size={13} />
         </button>
-        <span className="min-w-10 text-center tabular-nums">
-          1/{matrixZoom[zoom]}
-        </span>
+        {atari ? (
+          <MatrixField
+            field="zoom"
+            value={"1/" + matrixZoom[zoom]}
+            scale={scale}
+            zoom={zoom}
+            change={up => navigate("KeyZ", up)}
+          />
+        ) : (
+          <span className="min-w-10 text-center tabular-nums">1/{matrixZoom[zoom]}</span>
+        )}
         <button
           className={button}
           type="button"

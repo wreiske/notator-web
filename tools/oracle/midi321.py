@@ -333,6 +333,13 @@ def matrix_trace(init, root):
     for pc in (0x36bb4, 0x3d5e8):
         runtime = pc + 0x130ba
         init.write(f'b pc = ${runtime:x} && VBL > 1850 :trace :file {marker} :noinit\n')
+    if os.getenv('ORACLE_MATRIX_INPUT') == 'fields':
+        # Numeric editor input, before LOWEST/ZOOM become Matrix keys.
+        marker = root / 'field.ini'
+        marker.write_text('e VBL\ne HBL\ne d4\n')
+        for pc in (0x22d7e, 0x22d88):
+            runtime = pc + 0x130ba
+            init.write(f'b pc = ${runtime:x} && VBL > 1850 :trace :file {marker} :noinit\n')
 
 
 def matrix_events(log, target):
@@ -342,8 +349,16 @@ def matrix_events(log, target):
         if m := re.search(r'pc = \$(49c6e|506a2) && VBL > 1850 :trace :noinit', line):
             pending = 'poll' if m[1] == '49c6e' else 'matrix'
             time = []
-        elif pending and (m := re.search(r'#(\d+) \(dec\)', line)):
+        elif m := re.search(r'pc = \$(35e38|35e42) && VBL > 1850 :trace :noinit', line):
+            pending = 'lowest' if m[1] == '35e38' else 'zoom'
+            time = []
+        elif pending and (m := re.search(r'#(-?\d+) \(dec\)', line)):
             time.append(int(m[1]))
+            if pending in ('lowest', 'zoom') and len(time) == 3:
+                vbl, hbl, value = time
+                value &= 0xffff
+                events.append([vbl, hbl, pending, value - 0x10000 if value & 0x8000 else value])
+                pending = None
         elif pending and line.startswith('0005F35A:'):
             vbl, hbl = time
             b = bytes.fromhex(''.join(line.split()[1:11]))
