@@ -71,6 +71,7 @@ type Packet = {
   at: number;
   size: number;
   status?: number;
+  service?: number;
   framing?: "start" | "end" | "release" | "explicit";
   send: (at: number) => boolean | void;
   slot?: number;
@@ -100,13 +101,31 @@ type Launch = {
  * always receives complete messages, even for a repeated status. */
 export class AtariRunningStatus {
   private last = 0;
+  private service?: number;
 
   reset() {
     this.last = 0;
+    this.service = undefined;
   }
 
-  size(status: number | undefined, bytes: number, framing?: Packet["framing"]) {
+  size(
+    status: number | undefined,
+    bytes: number,
+    framing?: Packet["framing"],
+    service?: number,
+  ) {
     if (!bytes) return 0; // A reply gate puts no bytes on the link.
+    // N:16438 calls N:157aa, which advances by four and clears status
+    // at 0x400, restarting at eight. One wrap takes 254 services.
+    // With an unknown starting phase, reserve a full byte if at least
+    // half the possible phases would wrap during this quiet interval.
+    if (
+      this.service !== undefined &&
+      service !== undefined &&
+      (service < this.service || service - this.service >= 254 / 2)
+    )
+      this.reset();
+    this.service = service;
     // RMG and Locate write the literal status (N:141a6, 11602, 19264).
     if (framing === "explicit") {
       this.reset();
@@ -211,7 +230,12 @@ export class MidiWire {
     this.queue(id, { at, size, send });
   }
 
-  output(out: MidiOutput, slot?: number, framing?: OutputFraming): MidiOutput {
+  output(
+    out: MidiOutput,
+    slot?: number,
+    framing?: OutputFraming,
+    service?: number,
+  ): MidiOutput {
     const write = (data: number[], at?: number, source = slot) => {
       if (this.closed) return false;
       if (at === undefined) {
@@ -225,6 +249,7 @@ export class MidiWire {
         slot: source,
         size: data.length,
         status: data[0],
+        service,
         framing: framing === "click" ? (data[2] ? "start" : "end") : framing,
         dump: data[0] === 0xf0,
         keepRelease: kind === 8 || (kind === 9 && data[2] === 0),
@@ -311,7 +336,8 @@ export class MidiWire {
         const byteMs = p.dump
           ? (this.timing.dumpByteMs ?? MIDI_BYTE_MS)
           : MIDI_BYTE_MS;
-        const size = cable.running?.size(p.status, p.size, p.framing) ?? p.size;
+        const size =
+          cable.running?.size(p.status, p.size, p.framing, p.service) ?? p.size;
         cable.ready = at + size * byteMs;
         if (
           costs &&

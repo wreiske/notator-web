@@ -956,9 +956,9 @@ export class PlaybackEngine {
       (attack) => this.pendingAttacks.push(attack));
   }
 
-  private scheduledOutput(port: number, slot?: number, framing?: OutputFraming): MidiOutput | null {
+  private scheduledOutput(port: number, slot?: number, framing?: OutputFraming, service?: number): MidiOutput | null {
     const out = this.resolveOutput(port);
-    return out && this.wire ? this.wire.output(out, slot, framing) : out;
+    return out && this.wire ? this.wire.output(out, slot, framing, service) : out;
   }
 
   // N:17544 skips an out-of-range SPP. Clamping to the last 14-bit
@@ -3418,8 +3418,12 @@ export class PlaybackEngine {
           (event.type === "note_on" || event.type === "note_off")) {
         this.localNotes.push({ kind: "note", when, track, row: span.row, event, channel });
       }
-      if (audible)
-        this.emitScheduled(track, event, channel, span.row, when, now, framing);
+      if (audible) {
+        const service = this.wire && this.runningStatus && this.atariTiming && span.scale === 1
+          ? (span.priorClock ?? this.clock).services(span.base + event.tick)
+          : undefined;
+        this.emitScheduled(track, event, channel, span.row, when, now, framing, service);
+      }
     }
     clocksThrough(lastPulse);
     this.touch?.flush();
@@ -3442,6 +3446,7 @@ export class PlaybackEngine {
     when: number,
     now: number,
     framing?: OutputFraming,
+    service?: number,
   ): void {
     if (event.type === "note_on" || event.type === "note_off") {
       const key = (channel << 7) | (event.note & 0x7f);
@@ -3461,6 +3466,7 @@ export class PlaybackEngine {
       track.port,
       track.slot,
       framing,
+      service,
     );
     if (
       track.uiIndex >= 0 &&
@@ -3593,6 +3599,7 @@ export class PlaybackEngine {
     port: number = 0,
     slot?: number,
     framing?: OutputFraming,
+    service?: number,
   ): void {
     const source = this.midiSource(channel, port);
     if (this.programOverrides.has(source) && (event.type === "program_change" ||
@@ -3623,7 +3630,7 @@ export class PlaybackEngine {
       return;
     }
     const out = this.scheduledOutput(port, slot,
-      event.type === "note_off" && event.forced ? "release" : framing);
+      event.type === "note_off" && event.forced ? "release" : framing, service);
     if (out) {
       // Track state remains keyed by the source, including synthetic note-offs.
       channel = this.channelConfig?.channels[source] ?? channel;

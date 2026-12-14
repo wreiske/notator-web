@@ -1,6 +1,13 @@
 import type { TempoChange } from "@/lib/son-parser/types";
 
-type Point = { tick: number; seconds: number; rate: number; bpm: number };
+type Point = {
+  tick: number;
+  seconds: number;
+  rate: number;
+  bpm: number;
+  services: number;
+  perTick: number;
+};
 
 /** At high resolution N:172da switches from one to two file ticks
  * per carry above 144.00 BPM. The engine stores whole hundredths. */
@@ -47,6 +54,8 @@ function advance(point: Point, tick: number): Point {
     seconds: point.seconds + (tick - point.tick) / point.rate,
     rate: point.rate,
     bpm: point.bpm,
+    services: point.services + (tick - point.tick) * point.perTick,
+    perTick: point.perTick,
   };
 }
 
@@ -65,13 +74,23 @@ export class TempoClock {
     private readonly tail?: TempoTail,
     private readonly atariScale = 0,
   ) {
-    const zero = { tick: 0, seconds: 0, bpm, rate: this.rate(bpm) };
+    const zero = {
+      tick: 0,
+      seconds: 0,
+      bpm,
+      rate: this.rate(bpm),
+      services: 0,
+      perTick: this.perTick(bpm),
+    };
     const first = Math.min(changes[0]?.tick ?? 0, 0);
     if (first < 0) {
       // Integrate pickups forwards and keep the public origin at bar 1.
       this.points = this.integrate({ ...zero, tick: first }, changes, 0);
-      const atZero = advance(locate(this.points, "tick", 0), 0).seconds;
-      for (const point of this.points) point.seconds -= atZero;
+      const atZero = advance(locate(this.points, "tick", 0), 0);
+      for (const point of this.points) {
+        point.seconds -= atZero.seconds;
+        point.services -= atZero.services;
+      }
     } else {
       this.points = this.integrate(zero, changes);
     }
@@ -88,6 +107,10 @@ export class TempoClock {
       : (bpm * this.ticksPerBeat) / 60;
   }
 
+  private perTick(bpm: number) {
+    return this.atariScale === 2 && !stDoubleStep(bpm, this.atariScale) ? 2 : 1;
+  }
+
   private integrate(first: Point, changes: TempoChange[], origin = first.tick) {
     const points = [{ ...first }];
     for (const change of changes) {
@@ -95,11 +118,13 @@ export class TempoClock {
       const tick = origin + change.tick;
       if (tick < prev.tick || !(change.bpm > 0)) continue;
       const rate = this.rate(change.bpm);
+      const perTick = this.perTick(change.bpm);
       if (tick === prev.tick) {
         prev.rate = rate;
         prev.bpm = change.bpm;
+        prev.perTick = perTick;
       } else if (change.bpm !== prev.bpm)
-        points.push({ ...advance(prev, tick), rate, bpm: change.bpm });
+        points.push({ ...advance(prev, tick), rate, bpm: change.bpm, perTick });
     }
     return points;
   }
@@ -141,6 +166,13 @@ export class TempoClock {
   seconds(tick: number): number {
     const p = this.at("tick", tick);
     return p.seconds + (tick - p.tick) / p.rate;
+  }
+
+  /** Timer services between song positions on an otherwise idle ST.
+   * High resolution advances two file ticks per service above 144 BPM. */
+  services(tick: number): number {
+    const p = this.at("tick", tick);
+    return p.services + (tick - p.tick) * p.perTick;
   }
 
   tick(seconds: number): number {

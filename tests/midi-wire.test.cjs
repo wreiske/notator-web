@@ -2,7 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { setup, on, off, track, near } = require("./playback-fixture.cjs");
 const { MidiWire, stStartTiming } = require("../lib/playback/midi-wire.ts");
-const { stDoubleStep } = require("../lib/playback/tempo-clock.ts");
+const { stDoubleStep, TempoClock } = require("../lib/playback/tempo-clock.ts");
 const { MidiPerformance } = require("../lib/midi/performance.ts");
 
 function device(id) {
@@ -33,6 +33,91 @@ function dump(size, tick = 0) {
   };
 }
 const direct = { hold: 0, offset: 0 };
+test("ST service counts follow tempo changes across pickups and open repeats", () => {
+  const tail = {
+    start: 200,
+    length: 100,
+    read: () => [
+      { tick: 0, bpm: 144.01 },
+      { tick: 50, bpm: 144 },
+    ],
+  };
+  for (const scale of [1, 2]) {
+    const clock = new TempoClock(
+      [
+        { tick: -100, bpm: 130 },
+        { tick: -50, bpm: 170 },
+        { tick: 50, bpm: 144 },
+      ],
+      120,
+      192,
+      tail,
+      scale,
+    );
+    assert.equal(clock.services(-100), -50 * (scale + 1));
+    assert.equal(clock.services(0), 0);
+    assert.equal(clock.services(50.5), 50 + scale / 2);
+    const before = 50 + 150 * scale;
+    for (const window of [0, 1, 99, 2, 0, 117]) {
+      const at = 200 + window * 100;
+      const count = before + window * 50 * (scale + 1);
+      assert.equal(clock.services(at), count);
+      assert.equal(clock.services(at + 51), count + 50 + scale);
+    }
+  }
+});
+
+test("DIN status history expires after a quiet interval on the ST service clock", () => {
+  const a = device("a");
+  const wire = new MidiWire(0, { ...direct, runningStatus: true }, () => {});
+  // Leave just under, then exactly half a wrap between repeated statuses.
+  // A cancelled packet and an intervening empty gate must not refresh it.
+  const send = (service, slot = 1) =>
+    wire.output(a, slot, undefined, service).send([144, 60, 100], 0);
+  send(0);
+  send(126);
+  send(145, 2);
+  wire.output(a).afterSend(0, () => {});
+  send(253);
+  send(253);
+  send(507);
+  send(508);
+  send(2);
+  send(2);
+  wire.mute((slot) => slot !== 2);
+  wire.flush(0);
+  assert.equal(a.packets.length, 8);
+  [0, 3, 5, 8, 10, 13, 15, 18].forEach((n, i) =>
+    near(a.packets[i].time, n * 0.32),
+  );
+});
+
+test("the scheduler uses service time for running status only in Atari timing", async (t) => {
+  for (const [atari, scale, tempo, bytes] of [
+    [false, 2, 120, 2],
+    [true, 1, 120, 2],
+    [true, 2, 144, 3],
+    [true, 2, 144.01, 2],
+  ])
+    await t.test([atari, scale, tempo].join("/"), async (t) => {
+      const a = device("A");
+      const { engine, pump } = setup(
+        t,
+        [[track([on(0, 60), on(80, 61), on(80, 62)])]],
+        384,
+        { fileTickScale: scale, tempo },
+      );
+      engine.setMidiOutput(a);
+      engine.setAtariTiming(atari);
+      engine.setDinTiming(true, true);
+      await engine.start();
+      for (let step = 1; step <= 14; step++) pump(step * 0.02);
+      const notes = a.notes();
+      assert.equal(notes.length, 3);
+      near(notes[2].time - notes[1].time, bytes * 0.32);
+    });
+});
+
 test("DIN running status changes cable reservations while keeping complete API messages", () => {
   for (const runningStatus of [false, true]) {
     const a = device("a");

@@ -130,8 +130,8 @@ export const checklist: Area[] = [
       ),
       partial(
         "Overload and running status",
-        "An internal Atari counter can reset the status between messages. Across two runs, the player predicted every omission and about 0.07% extra. Mixed setup commands and later overloads can still behave differently.",
-        "running-status-on-a-din-cable",
+        "DIN timing matched all 456 long rests and 1,152 immediate repeats. Shorter gaps depend on an internal counter. The estimate differed by one byte in 158 of 792 cases. Later overloads can still differ.",
+        "running-status-after-a-rest",
       ),
       compared(
         "Songs without a Stop marker",

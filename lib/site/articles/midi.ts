@@ -231,7 +231,7 @@ export const midiGuides: Guide[] = [
       {
         title: "Check for running status",
         body: "Some interfaces save cable time by sending a repeated channel status byte only once. If yours does, choose **Flags → DIN running status → Assume on** with DIN cable timing enabled. The player adjusts the spacing between messages. It still gives the browser every byte.",
-        note: "Leave this off if you are unsure. The player cannot switch the interface itself. A loop cut, a mixer move or a clock pulse on a second port can change the spacing. Try a dense passage and listen for both note timing and clock drift.",
+        note: "Leave this off if you are unsure. The player cannot switch the interface itself. A loop cut, a mixer move or a clock pulse on another port can change the spacing. With **Atari ST** timing and the saved tempo, the player also allows for a new status byte after a rest. Try a dense passage followed by a pause.",
       },
       {
         title: "Find the bottleneck",
