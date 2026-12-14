@@ -188,6 +188,11 @@ export const checklist: Area[] = [
         "matrix-mouse-and-keyboard",
       ),
       compared(
+        "Matrix pointer replay",
+        "Given the positions sampled by 3.21, the editor recreated every saved event byte in 1,527 further trials, including 5,904 right-button samples.",
+        "matrix-pointer-replay",
+      ),
+      compared(
         "Matrix hit areas and two-button drags",
         "240 original saves matched. In Atari mouse mode, start a left drag, then hold both buttons to move a note in pitch and time.",
         "matrix-drags-and-stamps",
@@ -339,8 +344,8 @@ export const checklist: Area[] = [
       ),
       partial(
         "Original mouse and keyboard behavior",
-        "Atari mouse estimates the redraw delay at both resolutions. It can sample a different point on a fast drag. Keyboard layout and system shortcuts also matter.",
-        "matrix-mouse-and-keyboard",
+        "Atari mouse estimates when the screen redraws. That changed 90 of 1,527 results in the second run. Keyboard layout and system shortcuts also matter.",
+        "matrix-pointer-replay",
       ),
       partial(
         "All gesture combinations",

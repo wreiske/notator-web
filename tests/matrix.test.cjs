@@ -196,3 +196,24 @@ test("timed Matrix strokes agree with the captured range at both resolutions", a
   assert(first >= 651, first + " first-run matches");
   assert(initial >= 662, initial + " matches before the extended sweep");
 });
+
+test("the sampled pointer trail determines the saved bytes in all 1,527 independent replays", async () => {
+  const mouse = require("../tools/oracle/mouse321.cjs");
+  const { replay } = require("../tools/oracle/matrix-input321.cjs");
+  const reference = require("./fixtures/matrix-input321.json");
+  assert.deepEqual(Object.keys(reference), Object.keys(mouse.cases));
+  let saves = 0, variants = 0, presses = 0;
+  for (const [key, probe] of Object.entries(mouse.cases)) {
+    let copies = 0;
+    for (const [samples, hash, count] of reference[key]) {
+      assert(Number.isSafeInteger(count) && count > 0);
+      assert.equal(digest(await replay(probe, samples)), hash, key);
+      copies += count;
+      variants++;
+      presses += count * samples.filter(([, , button]) => button === 2).length;
+    }
+    assert.equal(copies, mouse.lags(probe, key).length, key);
+    saves += copies;
+  }
+  assert.deepEqual({ saves, variants, presses }, { saves: 1527, variants: 708, presses: 5904 });
+});
