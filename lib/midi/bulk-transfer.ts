@@ -83,6 +83,12 @@ interface Wait {
 // At the ST MIDI port a byte takes ten bit times including framing.
 export const MIDI_BYTE_MS = (10 * 1000) / 31_250;
 export const BYTE_TIMEOUT_MS = 1250;
+// ST In 1 decrements both counters for data (N:181c8) and statuses
+// through F0 (N:1837c..1838a). F1..FF go around both decrements.
+// In particular F7 can satisfy an EOX wait, never a byte wait.
+export function stReplyByte(byte: number) {
+  return Number.isInteger(byte) && byte >= 0 && byte <= 0xf0;
+}
 export function eoxTimeoutMs(value: number) {
   return value >= 128 ? 1800 : value * 7;
 }
@@ -309,9 +315,10 @@ export class BulkTransfer {
     if (this.failed || (!this.wait && !this.ignore)) return false;
     let consumed = false;
     for (const byte of bytes) {
-      if (byte >= 0xf8) continue;
+      const counted = port === 0 && stReplyByte(byte);
+      if (!counted && byte !== 0xf7) continue;
       const ignore = this.ignore;
-      if (!port && ignore && timestamp >= ignore.from) {
+      if (counted && ignore && timestamp >= ignore.from) {
         consumed = true;
         if (!--ignore.remaining) this.ignore = null;
       }
@@ -321,7 +328,7 @@ export class BulkTransfer {
         this.abort("The MIDI device did not reply in time. Transfer stopped.");
         return consumed;
       }
-      if (w.eox ? byte !== 0xf7 : port !== 0) continue;
+      if (w.eox ? byte !== 0xf7 : !counted) continue;
       consumed = true;
       this.transmittingUntil = 0;
       if (--w.remaining > 0) {

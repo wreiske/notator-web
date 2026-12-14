@@ -601,8 +601,8 @@ export const checklist: Area[] = [
       ),
       partial(
         "Missing replies and short packets",
-        "Check device replies offline to see where 3.21 carries on after a timeout or leaves a packet open. Live transfers stop on timeout and keep track-end bytes out of the message.",
-        "chained-and-interrupted-transfers",
+        "Test reply bytes shows the 3.21 byte count and timeouts. The Atari can accept an interrupted reply or keep sending after a timeout. Live end-of-message waits require F7, and live transfers stop on timeout.",
+        "which-reply-bytes-count",
       ),
       compared(
         "Transfers with mid-packet waits",

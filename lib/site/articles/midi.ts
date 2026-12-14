@@ -159,7 +159,7 @@ export const midiGuides: Guide[] = [
           "**127** closes the first packet. The next one can start as soon as the requested bytes reach ST In 1. Check the return cable if the transfer stops.",
           "**126** continues the same message. A zero count joins the parts. Pausing inside the message for a reply needs a compatible raw serial adapter.",
           "**125** listens for the end of a SysEx reply on any input. Use a value from 128 to 255 if the song will also play on a 3.21 Atari. Lower values time out immediately there.",
-          "**120** discards incoming bytes on ST In 1. Those bytes can still satisfy a wait.",
+          "**120** discards incoming bytes on ST In 1. Those bytes can still satisfy a wait. Commands 120, 126 and 127 count data bytes and statuses through F0. F1 through FF do not count.",
         ],
         note: "The web player stops a transfer on timeout. Other tracks can keep playing. The editor preserves the saved tick of each packet.",
       },
@@ -169,9 +169,10 @@ export const midiGuides: Guide[] = [
         steps: [
           "Choose **All replies** to see how many bytes each player would send if the instrument answered on time.",
           "Try **First reply only** or **No replies**. Look for the wait where the web transfer would stop. An Atari could keep sending after the timeout.",
+          "Choose **Test reply bytes** and paste one line of hex per wait. Use a dash for a missing reply. Try **F0 7D 0A 0B F7**. Four bytes count toward a byte wait. F7 ends the SysEx message.",
           "Read the tick beside each packet. A packet saved at tick 302 can run from tick 6 when linked to the first packet. The time spent waiting for the instrument is extra.",
         ],
-        note: "If you see a missing packet warning, check the source before sending. A final wait can cause 3.21 to treat the track end as instrument data.",
+        note: "A channel message can interrupt a SysEx reply and release the Atari’s wait for its end. The live web transfer waits for F7. Check any missing packet warnings before sending. A final wait can cause 3.21 to treat the track end as instrument data.",
       },
       {
         title: "Keep hardware transfers deliberate",

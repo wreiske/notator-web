@@ -130,7 +130,7 @@ The MIDI panel maps ST In 1 and Unitor In 2–3 independently. One physical inpu
 
 Only local songs can transmit setup dumps. Select the output and enable SysEx before sending. Shared or drive songs remain inspectable. Manual transmission pauses playback. Replies are consumed before Thru and recording. A timeout aborts the pending transfer. The player keeps the rhythm running on the other tracks and ports during a wait. The [3.21 transfer comparisons](../tools/oracle/321.md#bulk-dump-replies) use simulated inputs at both file resolutions. Response time on a physical instrument can differ.
 
-- P_USER 120 discards a count of ST input bytes. The same bytes count toward an outstanding byte wait.
+- P_USER 120 discards a count of ST input bytes. The same bytes count toward an outstanding byte wait. The Atari and the live transfer both count data bytes and statuses through F0. Statuses F1–FF, including F7 and real-time messages, count toward neither. For example, F2 adds nothing while its two position data bytes each count once.
 - P_USER 125 waits for an end-of-exclusive byte (F7) on any of the three inputs. Choose 128–255 for an Atari-compatible wait. The Atari times out immediately on 0–127. The web player allows 1.8 seconds for the upper range and keeps 7 ms per unit for lower values in existing songs.
 - P_USER 127 closes the message, waits for ST input bytes and starts a new message. When the command is directly between an extended packet and the next packet, 3.21 reads both ahead. Playback can send the second packet before its saved tick. The editor preserves the original positions.
 - P_USER 126 preserves the split positions inside one message. Zero-byte waits work directly on Web MIDI. The [Web MIDI specification](https://www.w3.org/TR/webmidi/#dom-midioutput-send) requires complete messages, so a nonzero mid-packet wait is blocked before sending the packet. In supported browsers the editor can send that sequence on a dedicated half-duplex or full-duplex raw MIDI adapter with both read and write streams at 31,250 baud. The user explicitly chooses that adapter through [Web Serial](https://developer.mozilla.org/en-US/docs/Web/API/Serial/requestPort) for each transfer. Normal USB MIDI interfaces should use Web MIDI.
@@ -141,7 +141,10 @@ Open **MIDI → SysEx Bulk Dump Editor → Check device replies** on a track wit
 
 1. Start with **All replies**. Compare the original byte count with Web MIDI or Serial MIDI. Each reply supplies exactly what the wait needs.
 2. Switch to **First reply only** or **No replies**. The original may carry on after timeouts. A live web transfer stops at the failed wait. A serial adapter attempts to close any unfinished message with F7.
-3. Read **3.21 sequence**. A tick beside a step is the original processing position, before time spent waiting. “Saved at” shows where the event is stored. A later packet can be sent from the first packet’s position.
+3. Select **Test reply bytes**. Enter one hex line per wait on ST In 1. Use a dash for no reply. For example, `F0 7D 0A 0B F7` is five bytes long and satisfies a four-byte wait. A five-byte wait still needs one byte. The F7 ends a SysEx message. The check treats each line as an independent timely reply. It skips blank lines, keeps extra bytes on that line and treats missing replies as silence. It does not measure a physical delay.
+4. Read **3.21 sequence**. A tick beside a step is the original processing position, before time spent waiting. “Saved at” shows where the event is stored. A later packet can be sent from the first packet’s position.
+
+For P_USER 125, try an interrupted reply like `F0 7D 90 25 47`. The Note On interrupts SysEx and ends the Atari’s wait. Live transfers here still require an explicit F7. [See the input counter and end-of-message tests](../tools/oracle/321.md#which-reply-bytes-count).
 
 If a wait is ignored or the end marker appears as data, check for an intervening event or missing packet in the source. Avoid sending a damaged setup. [See the chained transfer measurements](../tools/oracle/321.md#chained-and-interrupted-transfers).
 

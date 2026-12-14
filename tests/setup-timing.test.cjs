@@ -201,6 +201,52 @@ test("a shared song can rehearse chained device replies without touching the son
   assert.deepEqual(Buffer.from(doc.toBytes()), file);
 });
 
+test("hex replies keep line boundaries, silent waits and partial data without inferring bytes", () => {
+  const { parseReplies } = require("../lib/midi/transfer-check.ts");
+  assert.deepEqual(
+    parseReplies("  \n0xf0, 7d f8 0A0bF7\r\n-\rF07d 90 30 40").rows,
+    [
+      { bytes: 6, counted: 4, f7: true, interrupted: false },
+      { bytes: 0, counted: 0, f7: false, interrupted: false },
+      { bytes: 5, counted: 5, f7: false, interrupted: true },
+    ],
+  );
+  for (const invalid of ["F", "0X", "0x-1", "F0,,F7", "f0;f7", "ab0", "gh"]) {
+    const value = parseReplies("fd\n" + invalid);
+    assert.match(value.error, /Line 2/);
+    assert.deepEqual(value.rows, []);
+  }
+  assert(parseReplies("FF\n".repeat(4097)).error);
+  assert(parseReplies("FF".repeat(140000)).error);
+});
+
+test("paste one reply per wait without sending, changing the song or reusing excess bytes", async (t) => {
+  const { source } = require("../tools/oracle/transfer321.cjs");
+  const file = await source("cr", 2);
+  const doc = await openSonDocument(file);
+  t.after(() => doc.close());
+  await mount(t, editor(doc));
+  const check = $('[aria-label="Offline transfer check"]');
+  await click(check.querySelector("summary"));
+  await click(button("Test reply bytes"));
+  const result = () => check.querySelector('[role="status"]')?.textContent;
+  const field = check.querySelector("textarea");
+  await click(button("Try example"));
+  assert.match(result(), /Stops at wait 2/);
+  assert.match(check.textContent, /4 counted out of 5/);
+  await setValue(field, "f0 7d f7\n0xc0 23");
+  assert.match(result(), /1 timeout.*Stops at wait 1.*1 more needed/);
+  await setValue(field, "f0 7d 04 f7\n0xc0 23");
+  assert.match(result(), /No timeout.*Sequence completes/);
+  await setValue(field, "90 7d 02\nZ5");
+  assert.match(check.querySelector('[role="alert"]').textContent, /Line 2/);
+  assert.equal(result(), undefined);
+  await click(button("Clear replies"));
+  assert.equal(field.value, "");
+  assert.match(result(), /2 timeouts/);
+  assert.deepEqual(Buffer.from(doc.toBytes()), file);
+});
+
 test("the offline check flags the original's incomplete or extra bytes and invalid splits", async (t) => {
   const { source } = require("../tools/oracle/transfer321.cjs");
   let update;

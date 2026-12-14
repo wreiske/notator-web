@@ -85,6 +85,46 @@ test("EOX accepts any port, times out without sending the next packet and cancel
   assert.equal(sent.length, 1);
 });
 
+test("3.21 excludes F1 through FF from both ST byte counters, including F7", (t) => {
+  const { transfer, sent, errors } = output(t);
+  transfer.enqueue([{ kind: "ignoreBytes", count: 6 }, restart(5), packet(2)]);
+  assert.equal(
+    transfer.receive(Array.from({ length: 15 }, (_, i) => 241 + i)),
+    false,
+  );
+  assert(transfer.receive([0xf0, 0x7d, 0x0a, 0x0b, 0xf7]));
+  assert(transfer.waiting);
+  assert.equal(sent.length, 0);
+  assert.equal(transfer.receive([1], 1), false);
+  assert.equal(transfer.receive([0xf7]), false);
+  assert.equal(transfer.receive([0x90]), true);
+  assert.equal(sent.length, 1);
+  assert.equal(transfer.receive([0xf1]), false);
+  assert.equal(transfer.receive([1]), true);
+  assert.equal(transfer.receive([2]), false);
+  assert.deepEqual(errors, []);
+});
+
+test("only counted bytes renew a serial reply deadline", (t) => {
+  const { transfer, sent, advance, errors } = output(t, true);
+  transfer.enqueue([restart(3), packet(1)]);
+  assert(transfer.receive([0xf0, 0x7d]));
+  advance(1200);
+  assert.equal(transfer.receive([0xf7, 0xf2, 0xfe]), false);
+  advance(51);
+  assert.equal(errors.length, 1);
+  assert.deepEqual(sent, []);
+});
+
+test("an interrupted SysEx can release 3.21 offline but a live adapter needs F7", (t) => {
+  const { transfer, sent } = output(t, true);
+  transfer.enqueue([{ kind: "waitEox", timeoutUnits: 128 }, packet(2)]);
+  assert.equal(transfer.receive([0xf0, 125, 0x90, 30, 50]), false);
+  assert.equal(sent.length, 0);
+  assert(transfer.receive([0xf7]));
+  assert.equal(sent.length, 1);
+});
+
 test("a delayed 3.21 input stream can release two packets and a partial reply gets a fresh budget", (t) => {
   const { transfer, sent, errors, advance } = output(t);
   transfer.enqueue([packet(1), restart(5), packet(2), restart(2), packet(3)]);

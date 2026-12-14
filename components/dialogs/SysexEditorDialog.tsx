@@ -602,7 +602,7 @@ export function SysexEditorDialog({
               )}
             </section>
           )}
-          <TransferCheck steps={steps} streams={streams} plan={plan} />
+          <TransferCheck key={`${patternIndex}:${selectedTrack}`} steps={steps} streams={streams} plan={plan} />
           <div className="max-h-44 overflow-y-auto divide-y divide-notator-border/30">
             {steps.length === 0 ? (
               <div className="p-3 text-center text-[10px] text-notator-text-dim">
@@ -835,7 +835,7 @@ export function SysexEditorDialog({
                 {" "}Use 128–255 for Atari playback. Values below 128 time out immediately in 3.21.
               </>
             ) : hsKind === "ignoreBytes" ? (
-              "Discard the next bytes on ST In 1. They still count toward an active byte wait."
+              "Discard bytes 00–F0 on ST In 1. They still count toward an active byte wait. F1–FF do not count."
             ) : (
               <>
                 {hsKind === "waitBytesRestart"
@@ -843,7 +843,7 @@ export function SysexEditorDialog({
                   : hsValue
                     ? "A pause inside one packet needs a raw serial adapter."
                     : "Join adjacent fragments as one message without waiting."}
-                {hsValue > 0 && ` Allow ${BYTE_TIMEOUT_MS / 1000} seconds per reply byte on ST In 1.`}
+                {hsValue > 0 && ` Allow ${BYTE_TIMEOUT_MS / 1000} seconds per reply byte on ST In 1. Count 00–F0, including F0. F7 only ends SysEx.`}
               </>
             )}
           </p>

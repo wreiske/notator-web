@@ -155,12 +155,15 @@ def status_events(log, target):
 BULK = {0x14548: 'ignore', 0x1448e: 'eox', 0x144a2: 'eoxTimeout',
         0x144aa: 'eoxDone', 0x148b8: 'bytes', 0x148d4: 'byteTimeout',
         0x148dc: 'byteDone'}
+REPLIES = {**BULK, 0x181c8: 'data', 0x1838a: 'status', 0x18b72: 'end',
+           0x181d6: 'dropData', 0x183de: 'dropStatus'}
 
 
 def setup_trace(init, root, branches):
     marker = root / 'setup.ini'
     extra = ('m $200c2-$200c6\n' if branches is SETUP_TIMER
              else 'm $2002e-$20034\n' if branches is SETUP_OFF
+             else 'm $20100-$20108\nr\n' if branches is REPLIES
              else 'r\n' if branches is BULK else '')
     marker.write_text('m $2013e-$2014a\n' + extra)
     for address in branches:
@@ -189,8 +192,15 @@ def setup_positions(log, target, branches):
             values = line.split()
             reports[-1]['releaseSeek'] = values[1:3] != values[5:7]
             branch = None
-        elif branch and branches is BULK and line.startswith(b'  D0 ') and reports:
+        elif branch and branches is REPLIES and line.startswith(b'00020100:') and reports:
+            values = line.split()
+            reports[-1].update(count=int(b''.join(values[1:3]), 16),
+                               discard=int(b''.join(values[3:5]), 16),
+                               waiting=int(b''.join(values[7:9]), 16))
+        elif branch and (branches is BULK or branches is REPLIES) and line.startswith(b'  D0 ') and reports:
             reports[-1]['value'] = int(line.split()[5], 16) & 255
+            if branches is REPLIES:
+                reports[-1]['input'] = int(line.split()[1], 16) & 255
             branch = None
     target.write_text(json.dumps(reports) + '\n')
 
@@ -411,7 +421,8 @@ def instrument(hatari, work, options):
             touch = bool(os.getenv('ORACLE_TOUCH'))
             record = bool(os.getenv('ORACLE_RECORD'))
             faders = bool(os.getenv('ORACLE_FADERS'))
-            setup = (BULK if os.getenv('ORACLE_BULK') else LIMIT if os.getenv('ORACLE_LIMIT')
+            setup = (REPLIES if os.getenv('ORACLE_BULK') == 'replies'
+                     else BULK if os.getenv('ORACLE_BULK') else LIMIT if os.getenv('ORACLE_LIMIT')
                      else SETUP_TIMER if os.getenv('ORACLE_SETUP') == 'timer'
                      else SETUP_OFF if os.getenv('ORACLE_SETUP') == 'releases'
                      else SETUP if os.getenv('ORACLE_SETUP') else None)

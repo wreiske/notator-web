@@ -1,7 +1,7 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import { transferCheck, type ReplyChoice } from "@/lib/midi/transfer-check";
+import { useId, useMemo, useState } from "react";
+import { parseReplies, transferCheck } from "@/lib/midi/transfer-check";
 import type {
   AtariDumpStep,
   BulkDumpStep,
@@ -12,7 +12,9 @@ const modes = {
   all: "All replies",
   first: "First reply only",
   none: "No replies",
+  bytes: "Test reply bytes",
 } as const;
+type Mode = keyof typeof modes;
 
 export function TransferCheck({
   steps,
@@ -23,7 +25,13 @@ export function TransferCheck({
   streams: SysExStream[];
   plan: AtariDumpStep[];
 }) {
-  const [mode, setMode] = useState<ReplyChoice>("all");
+  const [mode, setMode] = useState<Mode>("all");
+  const [text, setText] = useState("");
+  const help = useId();
+  const replies = useMemo(
+    () => (mode === "bytes" ? parseReplies(text) : undefined),
+    [mode, text],
+  );
   const [limit, setLimit] = useState(24);
   const result = useMemo(() => {
     if (!plan.some((s) => s.action.kind !== "payload" || s.action.short))
@@ -34,10 +42,17 @@ export function TransferCheck({
       steps.some((s, i) => s.eventIndex !== plan[i].eventIndex)
     )
       return;
-    return transferCheck(steps, streams, plan, mode);
-  }, [mode, steps, streams, plan]);
+    return transferCheck(
+      steps,
+      streams,
+      plan,
+      mode === "bytes" ? (replies?.rows ?? []) : mode,
+    );
+  }, [mode, replies, steps, streams, plan]);
   if (!result) return null;
   const { web, error, original, serial } = result;
+  const custom = mode === "bytes";
+  const valid = !replies?.error;
   const unusual =
     original.short +
     original.skipped +
@@ -60,15 +75,15 @@ export function TransferCheck({
       </summary>
       <div className="space-y-2 px-2.5 pb-3">
         <p>
-          Try the whole sequence without a connection. Each simulated reply
-          supplies the requested bytes in time. Nothing is sent or saved.
+          Try the whole sequence offline. Replies are assumed to arrive on time.
+          Nothing is sent or saved.
         </p>
         <div
           role="group"
           aria-label="Simulated device replies"
           className="flex flex-wrap gap-1"
         >
-          {(Object.keys(modes) as ReplyChoice[]).map((key) => (
+          {(Object.keys(modes) as Mode[]).map((key) => (
             <button
               type="button"
               key={key}
@@ -85,73 +100,149 @@ export function TransferCheck({
             </button>
           ))}
         </div>
-        <div role="status" className="grid gap-2 sm:grid-cols-2">
-          <div className="rounded border border-notator-border bg-notator-surface p-2">
-            <strong className="block text-notator-text">
-              Notator 3.21 · {original.bytes.toLocaleString("en-US")} bytes
-            </strong>
-            {original.timeouts
-              ? `Continues after ${original.timeouts} ${original.timeouts === 1 ? "timeout" : "timeouts"}.`
-              : "No timeout."}
-            {original.short > 0 &&
-              " A two-byte payload leaves the packet open."}
-            {original.readsEnd > 0 &&
-              " A final wait can make 3.21 read the track end as data. Check for a missing packet."}
-            {original.extraEox > 0 &&
-              " An interrupted restart adds an extra F7."}
-            {original.skipped > 0 &&
-              " A wait outside a packet chain is ignored."}
-            {original.immediate > 0 &&
-              " EOX values below 128 time out immediately."}
-          </div>
-          <div className="rounded border border-notator-border bg-notator-surface p-2">
-            <strong className="block text-notator-text">
-              {serial ? "Serial MIDI" : "Web MIDI"}
-              {web && " · " + web.bytes.toLocaleString("en-US") + " bytes"}
-            </strong>
-            {error ||
-              (web?.stopped
-                ? `Stops at wait ${web.stopped}.`
-                : "Sequence completes.")}
-            {web?.close && " The adapter sends F7 to close the packet."}
-            {serial && " A duplex serial adapter is required."}
-          </div>
-        </div>
-        <p className="font-semibold text-notator-text">
-          3.21 sequence · tick positions before reply delays
-        </p>
-        <ol
-          className="max-h-40 overflow-auto rounded border border-notator-border divide-y divide-notator-border/50"
-          tabIndex={0}
-          aria-label="3.21 transfer order"
-        >
-          {original.lines.slice(0, limit).map((l) => (
-            <li
-              key={l.eventIndex}
-              className="flex flex-wrap items-baseline gap-x-2 px-2 py-1"
-            >
-              <span className="min-w-14 font-mono tabular-nums text-notator-cyan">
-                Tick {l.tick}
-              </span>
-              <span>
-                {l.text}
-                {l.saved !== l.tick && ` · saved at ${l.saved}`}
-              </span>
-              {l.timeout && <span className="text-notator-amber">Timeout</span>}
-            </li>
-          ))}
-          {limit < original.lines.length && (
-            <li>
+        {custom && (
+          <div className="space-y-1.5">
+            <label className="block font-semibold text-notator-text">
+              Reply bytes on ST In 1
+              <textarea
+                className="mt-1 block min-h-20 w-full resize-y rounded border border-notator-border bg-notator-bg p-2 font-mono text-base font-normal text-notator-text focus:border-notator-cyan focus:outline-none sm:text-xs"
+                aria-describedby={help}
+                aria-invalid={!valid}
+                autoComplete="off"
+                autoCapitalize="characters"
+                spellCheck={false}
+                rows={3}
+                placeholder="F0 7D 0A 0B F7"
+                value={text}
+                onChange={(e) => setText(e.target.value)}
+              />
+            </label>
+            <p id={help}>
+              Use one line of hex per wait in each player. Use a dash for
+              silence. Missing replies count as silence. Extra bytes stay on
+              that line. Blank lines are ignored. F0 counts. F7 only ends SysEx.
+            </p>
+            <div className="flex flex-wrap gap-1">
               <button
                 type="button"
                 className={button}
-                onClick={() => setLimit((n) => n + 24)}
+                onClick={() => setText("F0 7D 0A 0B F7")}
+                disabled={!!text}
               >
-                Show more steps
+                Try example
               </button>
-            </li>
-          )}
-        </ol>
+              <button
+                type="button"
+                className={button}
+                disabled={!text}
+                onClick={() => setText("")}
+              >
+                Clear replies
+              </button>
+            </div>
+            {replies?.error && (
+              <p role="alert" className="text-notator-amber">
+                {replies.error}
+              </p>
+            )}
+            {!!replies?.rows.length && (
+              <p className="font-mono tabular-nums text-notator-cyan">
+                {replies.rows.length}{" "}
+                {replies.rows.length === 1 ? "line" : "lines"}
+                {" · "}
+                {replies.rows.reduce((n, r) => n + r.bytes, 0)} bytes
+                {" · "}
+                {replies.rows.reduce((n, r) => n + r.counted, 0)} counted
+              </p>
+            )}
+          </div>
+        )}
+        {valid && (
+          <>
+            <div role="status" className="grid gap-2 sm:grid-cols-2">
+              <div className="rounded border border-notator-border bg-notator-surface p-2">
+                <strong className="block text-notator-text">
+                  Notator 3.21 · {original.bytes.toLocaleString("en-US")} bytes
+                </strong>
+                {original.timeouts
+                  ? `Continues after ${original.timeouts} ${original.timeouts === 1 ? "timeout" : "timeouts"}.`
+                  : "No timeout."}
+                {original.short > 0 &&
+                  " A two-byte payload leaves the packet open."}
+                {original.readsEnd > 0 &&
+                  " A final wait can make 3.21 read the track end as data. Check for a missing packet."}
+                {original.extraEox > 0 &&
+                  " An interrupted restart adds an extra F7."}
+                {original.skipped > 0 &&
+                  " A wait outside a packet chain is ignored."}
+                {original.immediate > 0 &&
+                  " EOX values below 128 time out immediately."}
+              </div>
+              <div className="rounded border border-notator-border bg-notator-surface p-2">
+                <strong className="block text-notator-text">
+                  {serial ? "Serial MIDI" : "Web MIDI"}
+                  {web && " · " + web.bytes.toLocaleString("en-US") + " bytes"}
+                </strong>
+                {error ||
+                  (web?.stopped
+                    ? `Stops at wait ${web.stopped}.`
+                    : "Sequence completes.")}
+                {web?.close && " The adapter sends F7 to close the packet."}
+                {custom && web?.detail && (
+                  <span className="block text-notator-amber">{web.detail}</span>
+                )}
+                {serial && " A duplex serial adapter is required."}
+              </div>
+            </div>
+            {custom && (
+              <p>
+                Each line is a separate reply. A channel status or another F0
+                can end an interrupted SysEx on the Atari. Live EOX waits here
+                require F7.
+              </p>
+            )}
+            <p className="font-semibold text-notator-text">
+              3.21 sequence · tick positions before reply delays
+            </p>
+            <ol
+              className="max-h-40 overflow-auto rounded border border-notator-border divide-y divide-notator-border/50"
+              tabIndex={0}
+              aria-label="3.21 transfer order"
+            >
+              {original.lines.slice(0, limit).map((l) => (
+                <li
+                  key={l.eventIndex}
+                  className="flex flex-wrap items-baseline gap-x-2 px-2 py-1"
+                >
+                  <span className="min-w-14 font-mono tabular-nums text-notator-cyan">
+                    Tick {l.tick}
+                  </span>
+                  <span>
+                    {l.text}
+                    {l.saved !== l.tick && ` · saved at ${l.saved}`}
+                  </span>
+                  {l.timeout && (
+                    <span className="text-notator-amber">Timeout</span>
+                  )}
+                  {l.reply && (
+                    <span className="w-full text-notator-text">{l.reply}</span>
+                  )}
+                </li>
+              ))}
+              {limit < original.lines.length && (
+                <li>
+                  <button
+                    type="button"
+                    className={button}
+                    onClick={() => setLimit((n) => n + 24)}
+                  >
+                    Show more steps
+                  </button>
+                </li>
+              )}
+            </ol>
+          </>
+        )}
       </div>
     </details>
   );

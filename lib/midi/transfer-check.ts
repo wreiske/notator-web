@@ -3,11 +3,94 @@ import type {
   BulkDumpStep,
   SysExStream,
 } from "@/lib/son-parser/types";
-import { dumpCommands, prepareDump } from "./bulk-transfer";
+import { dumpCommands, prepareDump, stReplyByte } from "./bulk-transfer";
 
 export type ReplyChoice = "all" | "first" | "none";
-const replies = (choice: ReplyChoice, ordinal: number) =>
-  choice === "all" || (choice === "first" && ordinal === 1);
+export type Reply = ReturnType<typeof inspectReply>;
+
+/** One isolated ST In 1 reply. On 3.21 an incoming channel status or
+ * another F0 can interrupt a SysEx and clear the EOX flag (N:18390).
+ * An actual transfer still requires an explicit F7. */
+export function inspectReply(bytes: ArrayLike<number>) {
+  let counted = 0,
+    exclusive = false,
+    interrupted = false,
+    f7 = false;
+  for (let i = 0; i < bytes.length; i++) {
+    const b = bytes[i];
+    if (stReplyByte(b)) {
+      counted++;
+      if (b >= 0x80) {
+        if (exclusive && !f7) interrupted = true;
+        exclusive = b === 0xf0;
+      }
+    } else if (b === 0xf7) {
+      f7 = true;
+      exclusive = false;
+    }
+  }
+  return { bytes: bytes.length, counted, f7, interrupted };
+}
+
+/** Accept complete hex pairs only. Keep even truncated MIDI packets
+ * intact, without inferring framing bytes or correcting the response. */
+export function parseReplies(text: string): { rows: Reply[]; error?: string } {
+  if (text.length > 262144)
+    return { rows: [], error: "Check a smaller selection of reply bytes." };
+  const rows: Reply[] = [];
+  for (const [i, raw] of text.split(/\r\n?|\n/).entries()) {
+    const line = raw.trim();
+    if (!line) continue;
+    if (rows.length >= 4096)
+      return { rows: [], error: "Check up to 4,096 replies at a time." };
+    const bytes: number[] = [];
+    if (line !== "-") {
+      for (const token of line.split(/\s*,\s*|\s+/)) {
+        const hex = token.replace(/^0x/i, "");
+        if (!hex || hex.length % 2 || /[^a-f0-9]/i.test(hex))
+          return {
+            rows: [],
+            error: `Line ${i + 1} needs whole hex bytes like F0 7D 01 F7 or a single dash.`,
+          };
+        for (let j = 0; j < hex.length; j += 2)
+          bytes.push(parseInt(hex.slice(j, j + 2), 16));
+      }
+    }
+    rows.push(inspectReply(bytes));
+  }
+  return { rows };
+}
+
+const silent = inspectReply([]);
+function checkReply(
+  choice: ReplyChoice | Reply[],
+  ordinal: number,
+  count: number | "eox",
+  atari: boolean,
+) {
+  if (typeof choice === "string")
+    return {
+      arrived: choice === "all" || (choice === "first" && ordinal === 1),
+    };
+  const reply = choice[ordinal - 1] ?? silent;
+  const arrived =
+    count === "eox"
+      ? reply.f7 || (atari && reply.interrupted)
+      : reply.counted >= count;
+  let detail = "No reply";
+  if (count !== "eox") {
+    detail = `${reply.counted} counted out of ${reply.bytes}`;
+    if (!arrived) detail += ` · ${count - reply.counted} more needed`;
+  } else if (reply.bytes) {
+    detail =
+      atari && reply.interrupted
+        ? "New status interrupted SysEx"
+        : reply.f7
+          ? "Received F7"
+          : "Missing F7";
+  }
+  return { arrived, detail: `Reply ${ordinal} · ${detail}` };
+}
 
 export type TransferLine = {
   eventIndex: number;
@@ -15,6 +98,7 @@ export type TransferLine = {
   saved: number;
   text: string;
   timeout: boolean;
+  reply?: string;
 };
 
 /** No MIDI or serial access. Show the historical transmitter separately
@@ -24,7 +108,7 @@ export function transferCheck(
   steps: BulkDumpStep[],
   streams: SysExStream[],
   plan: AtariDumpStep[],
-  choice: ReplyChoice,
+  choice: ReplyChoice | Reply[],
 ) {
   const events = new Map(steps.map((s) => [s.eventIndex, s]));
   const lines: TransferLine[] = [];
@@ -41,6 +125,7 @@ export function transferCheck(
     if (!event) throw new Error("The transfer has changed. Reopen the editor.");
     const saved = event.step === "packet" ? event.message.tick : event.tick;
     let text: string,
+      reply: string | undefined,
       timeout = false;
     switch (action.kind) {
       case "payload": {
@@ -56,7 +141,11 @@ export function transferCheck(
         break;
       }
       case "bytes": {
-        if (action.count) timeout = !replies(choice, ++waits);
+        if (action.count) {
+          const result = checkReply(choice, ++waits, action.count, true);
+          timeout = !result.arrived;
+          reply = result.detail;
+        }
         const verb = action.restart ? "Restart" : "Continue";
         text = action.count
           ? verb +
@@ -82,10 +171,13 @@ export function transferCheck(
       case "eox":
         if (action.budget) {
           text = "Wait for F7";
-          timeout = !replies(choice, ++waits);
+          const result = checkReply(choice, ++waits, "eox", true);
+          timeout = !result.arrived;
+          reply = result.detail;
         } else {
           text = "No time to wait for F7";
           immediate++;
+          if (Array.isArray(choice)) reply = `Reply ${++waits} · Skipped`;
           timeout = true;
         }
         break;
@@ -95,7 +187,7 @@ export function transferCheck(
         break;
     }
     if (timeout) timeouts++;
-    lines.push({ tick, saved, text, timeout, eventIndex });
+    lines.push({ tick, saved, text, timeout, eventIndex, reply });
   }
   const original = {
     bytes: atariBytes,
@@ -122,13 +214,20 @@ export function transferCheck(
         (step.kind === "waitEox" || step.count > 0)
       ) {
         const timeout = step.kind === "waitEox" && step.timeoutUnits === 0;
-        if (!replies(choice, ++webWaits) || timeout) {
+        const result = checkReply(
+          choice,
+          ++webWaits,
+          step.kind === "waitEox" ? "eox" : step.count,
+          false,
+        );
+        if (!result.arrived || timeout) {
           return {
             original,
             serial,
             web: {
               bytes: bytes + Number(partial),
               stopped: webWaits,
+              detail: timeout ? "No time to wait for F7" : result.detail,
               close: partial,
             },
           };

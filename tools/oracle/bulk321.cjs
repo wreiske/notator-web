@@ -112,7 +112,7 @@ async function generate(s) {
     doc.close();
   }
 }
-async function record(dir, s) {
+async function record(dir, s, trace = "1") {
   for (const [suffix, data] of [
     ["SON", await generate(s)],
     ["bin", input(s)],
@@ -136,7 +136,7 @@ async function record(dir, s) {
     ],
     {
       timeout: 45000,
-      env: { ...process.env, ORACLE_BULK: "1" },
+      env: { ...process.env, ORACLE_BULK: trace },
       stdio: "pipe",
     },
   );
@@ -268,7 +268,7 @@ async function compare(dir, s, counts) {
       assert.equal(get("byteDone").length, 1);
       assert.equal(get("byteDone")[0].processed, 6 * s.scale);
       const replies = arrivals.filter(
-        (r) => r.time > 6000 / 384 && r.byte < 0xf8,
+        (r) => r.time > 6000 / 384 && r.byte <= 0xf0,
       );
       assert.equal(byteTimeout, replies.length < count);
       assert.deepEqual(
@@ -386,4 +386,4 @@ async function main() {
   if (action === "compare") console.log(counts);
 }
 if (require.main === module) void main();
-module.exports = { cases, generate, keys, input };
+module.exports = { cases, generate, keys, input, record, serial, replay };
