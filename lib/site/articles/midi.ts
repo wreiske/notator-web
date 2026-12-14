@@ -335,6 +335,16 @@ export const midiGuides: Guide[] = [
         note: "With all six routes set to MIDI outputs, normal internal playback uses the same clock as the MIDI driver. If a route uses the built-in synth, the player keeps following the audio clock.",
       },
       {
+        title: "Check an output for late messages",
+        body: "Choose **MIDI → Studio check → Playback** with a MIDI output selected. Under **MIDI output timing**, find the device name. Sending two parts to the same device gives you one set of readings.",
+        steps: [
+          "Choose **Reset counts** and play the passage. **Late sends** counts messages the player gave to the browser’s MIDI driver more than 1 ms after the requested time.",
+          "On a port without a cancel command, **Queued locally** shows what the player can still withdraw. **Cancelled** can rise when you stop. **Longest stop wait** shows how far ahead the driver already had messages.",
+          "If you see **Send errors**, check the connection and permissions. If sends are on time but the sound is late, check the instrument and audio path.",
+        ],
+        note: "Resetting counts leaves playback alone. Messages without a scheduled time stay out of the timing figures. The meter cannot hear the instrument or measure how long the driver took to deliver a message.",
+      },
+      {
         title: "Check for running status",
         body: "Some interfaces save cable time by sending a repeated channel status byte only once. If yours does, choose **Flags → DIN running status → Assume on** with DIN cable timing enabled. The player adjusts the spacing between messages. It still gives the browser every byte.",
         note: "Leave this off if you are unsure. The player cannot switch the interface itself. A loop cut, a mixer move or a clock pulse on another port can change the spacing. With **Atari ST** timing and the saved tempo, the player also allows for a new status byte after a rest. Try a dense passage followed by a pause.",

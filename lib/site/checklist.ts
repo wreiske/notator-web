@@ -210,7 +210,7 @@ export const checklist: Area[] = [
       ),
       unknown(
         "End-to-end audio latency",
-        "Use MIDI → Studio check to separate late scheduling from a slow audio return. Real output delays depend on the interface, speakers, wireless link and browser.",
+        "MIDI → Studio check separates late notes, delayed MIDI sends and the audio return. Actual delay through the interface, speakers, wireless link and instrument still needs measurement.",
         report + "#playback",
       ),
     ],
@@ -831,7 +831,7 @@ export const checklist: Area[] = [
       ),
       unknown(
         "Physical studio validation",
-        "A virtual CoreMIDI port received no extra notes or clock pulses after Stop in two sets of 96 tests. Physical mixers, synth replies, interface delays, tape decks and external gates still need tests on the equipment.",
+        "A virtual CoreMIDI port received no extra notes or clock pulses after Stop in three sets of 96 tests. Physical mixers, synth replies, interface delays, tape decks and external gates still need tests on the equipment.",
         "virtual-midi-output",
       ),
     ],

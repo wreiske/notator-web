@@ -6,7 +6,13 @@
  * MIDI Thru functionality, and parses incoming MIDI messages.
  */
 
-import { clearPending, discardStaged, sendToPort } from "./port-queue";
+import {
+  cancelStagedDumps,
+  clearPending,
+  discardStaged,
+  portControls,
+  sendToPort,
+} from "./port-queue";
 
 // ─── Types ────────────────────────────────────────────────────────────
 
@@ -349,7 +355,7 @@ export class MidiManager {
       name: port.name || "MIDI Output",
       sysexEnabled: this.sysexEnabled,
       id: port.id,
-      clear: () => clearPending(port),
+      ...portControls(port),
       send: (data: number[], timestamp?: number) => {
         if (!this.sysexEnabled && data.includes(0xf0)) return false;
         try {
@@ -593,6 +599,8 @@ export class MidiManager {
    */
   async toggleSysex(): Promise<void> {
     this._sysexEnabled = !this._sysexEnabled;
+    if (!this._sysexEnabled)
+      for (const port of this.connectedOutputs) cancelStagedDumps(port);
     this._initialized = false;
     if (!(await this.init())) {
       this._sysexEnabled = false;

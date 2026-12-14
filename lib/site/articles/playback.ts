@@ -37,6 +37,7 @@ export const playbackGuide: Guide = {
         ["Gaps over queue", "A timer took longer than the audio the player aimed to schedule ahead. A gap during a rest can be harmless."],
         ["Late or skipped", "A note was already more than 1 ms late. After 50 ms the player skips the attack to avoid a burst of old notes."],
         ["Recoveries", "The player had to jump to the current position. Notes crossed by that jump are outside the skipped count."],
+        ["MIDI output timing", "Look for late sends or errors on each selected output. A send can be late even if the player prepared the note on time. The meter stops at the browser’s call to the MIDI driver."],
         ["DIN cable estimate", "With DIN timing on, check how long a message had to wait for earlier traffic on the same output. The player counts paced messages and estimates cable bytes across all outputs."],
         ["Atari playback limit", "See when a screen update could request Stop and when the timer checks the position. Both readings use the current song’s bars and beats."],
       ],

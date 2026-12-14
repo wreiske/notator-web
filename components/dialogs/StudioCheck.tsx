@@ -127,6 +127,49 @@ function Schedule({
         The output estimate comes from the browser when available. Use Audio
         return to measure the full trip through the default audio devices.
       </p>
+      {v.outputs.length > 0 && (
+        <section aria-label="MIDI output timing" className="space-y-2">
+          <h3 className="font-semibold">MIDI output timing</h3>
+          <p className={hint}>
+            Each device counts once across ports A–F. Late means the browser
+            submitted a timed message over 1 ms past its target. These readings
+            can’t measure the instrument’s response.
+          </p>
+          {v.outputs.map((port) => (
+            <div key={port.id} className="space-y-1">
+              <h4 className="wrap-anywhere font-semibold">
+                {port.name}
+              </h4>
+              <Readings
+                rows={[
+                  ["Timed sends", port.sent],
+                  ["Late sends", port.late],
+                  ["Worst delay", port.sent ? ms(port.worstMs) : "—"],
+                  ["Send errors", port.errors],
+                ]}
+              />
+              {port.local && (
+                <Readings
+                  rows={[
+                    ["Queued locally", port.pending],
+                    ["Cancelled", port.cleared],
+                    ["Longest stop wait", ms(port.waitMs)],
+                  ]}
+                />
+              )}
+              <p className={hint}>
+                {port.errors
+                  ? "The port rejected MIDI data. Check the connection and permissions before replaying."
+                  : port.late
+                    ? "Keep the player in front, reset counts and compare the same passage."
+                    : port.local
+                      ? "This port can’t cancel scheduled MIDI. Stop drops local messages and follows those already sent to the driver."
+                      : "This port can cancel scheduled MIDI directly."}
+              </p>
+            </div>
+          ))}
+        </section>
+      )}
     </>
   );
 }

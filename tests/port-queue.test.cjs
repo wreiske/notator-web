@@ -8,6 +8,7 @@ const {
 } = require("../lib/midi/port-queue.ts");
 const { MidiManager } = require("../lib/midi/midi-manager.ts");
 const { panic } = require("../lib/midi/web-midi.ts");
+const { PlaybackEngine } = require("../lib/playback/engine.ts");
 
 function timers(t) {
   let now = 0;
@@ -197,7 +198,7 @@ test("teardown, hot-unplug and reuse of the same ID cannot replay staged message
   assert.equal(p.log.length + replacement.log.length, 0);
 });
 
-test("a failing clear falls back locally, a failed delayed send retires that batch", (t) => {
+test("a failing clear falls back locally and a disconnected port retires the batch", (t) => {
   const time = timers(t),
     p = output();
   p.clear = () => {
@@ -209,7 +210,7 @@ test("a failing clear falls back locally, a failed delayed send retires that bat
   assert.equal(p.log.length, 0);
   const send = p.send;
   p.send = () => {
-    throw Error("device removed");
+    throw new DOMException("device removed", "InvalidStateError");
   };
   time.pump(161);
   p.send = send;
@@ -217,4 +218,119 @@ test("a failing clear falls back locally, a failed delayed send retires that bat
   assert.equal(time.tasks.size, 0);
   assert.equal(p.log.length, 0);
   assert.throws(() => sendToPort(p, [248], Infinity), /timestamp/);
+});
+
+test("Studio check counts sends once per port and resets without losing a pending release", async (t) => {
+  const time = timers(t);
+  const a = output(),
+    b = output("B");
+  b.clear = () => {};
+  const m = await manager(t, a, b);
+  m.selectPortOutput(2, b.id);
+  const engine = new PlaybackEngine();
+  engine.setMidiOutput(m.getMidiOutputForEngine(), (p) =>
+    m.getMidiOutputForPort(p),
+  );
+  const values = () => engine.getPlaybackTiming().outputs;
+  const earlier = m.getMidiOutputForPort(0),
+    alias = m.getMidiOutputForPort(1);
+  earlier.send([144, 65, 96], 110);
+  alias.send([248], 118);
+  earlier.send([144, 65, 0], 160);
+  m.sendRealtime(248, 150, 2);
+  m.sendRealtime(250);
+  assert.deepEqual(
+    values().map((v) => [v.name, v.local, v.pending, v.sent]),
+    [
+      ["A", true, 3, 0],
+      ["B", false, 0, 1],
+    ],
+  );
+  time.set(119);
+  time.pump(120);
+  assert.deepEqual(values()[0], {
+    name: "A",
+    id: "A",
+    local: true,
+    sent: 2,
+    late: 1,
+    worstMs: 9,
+    errors: 0,
+    pending: 1,
+    cleared: 0,
+    waitMs: 0,
+  });
+  engine.resetPlaybackTiming();
+  assert.equal(values()[1].sent, 0);
+  assert.equal(values()[0].pending, 1);
+  time.pump(153);
+  alias.send([248], 250);
+  alias.clear();
+  assert.deepEqual(values()[0], {
+    name: "A",
+    id: "A",
+    local: true,
+    sent: 1,
+    late: 0,
+    worstMs: 0,
+    errors: 0,
+    pending: 0,
+    cleared: 1,
+    waitMs: 7,
+  });
+  assert.deepEqual(a.log.at(-1).data, [144, 65, 0]);
+  m.destroy();
+});
+
+test("revoking SysEx or cancelling the song clears staged dumps without losing releases", async (t) => {
+  const time = timers(t);
+  const a = output(),
+    m = await manager(t, a);
+  m._sysexEnabled = true;
+  const engine = new PlaybackEngine();
+  const out = m.getMidiOutputForEngine();
+  engine.setMidiOutput(out);
+  for (const at of [50, 120, 150, 240]) {
+    out.send([0xf0, 125, 14, 247], at);
+    out.send([144, 62, 0], at);
+  }
+  engine.setAllowSongSysEx(false);
+  assert.equal(out.readTiming().cleared, 4);
+  out.send([0xf0, 125, 13, 247], 100);
+  await m.toggleSysex();
+  assert.equal(out.readTiming().cleared, 5);
+  time.pump(300);
+  assert.deepEqual(
+    a.log.map((p) => [p.data[0], p.at]),
+    [
+      [144, 50],
+      [144, 120],
+      [144, 150],
+      [144, 240],
+    ],
+  );
+  m.destroy();
+});
+
+test("a rejected delayed packet counts once and preserves later note releases", async (t) => {
+  const time = timers(t);
+  const a = output(),
+    m = await manager(t, a);
+  const out = m.getMidiOutputForEngine();
+  const send = a.send;
+  a.send = (bytes, at) => {
+    if (bytes[0] === 247) throw new TypeError("invalid packet");
+    return send(bytes, at);
+  };
+  out.send([144, 60, 127], 20);
+  out.send([247], 50);
+  out.send([144, 60, 0], 51);
+  out.send([248], 90);
+  time.pump(100);
+  assert.equal(out.readTiming().errors, 1);
+  assert.deepEqual(
+    a.log.map((p) => p.data),
+    [[144, 60, 127], [144, 60, 0], [248]],
+  );
+  m.destroy();
 });

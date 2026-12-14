@@ -5,13 +5,12 @@
  * to connected output devices.
  */
 
-import { clearPending, sendToPort } from "./port-queue";
+import { clearPending, portControls, sendToPort } from "./port-queue";
 export { clearPending };
 
-export interface MidiOutput {
+export interface MidiOutput extends Partial<ReturnType<typeof portControls>> {
   name: string;
   id: string;
-  clear?: () => void;
   sysexEnabled?: boolean;
   send: (data: number[], timestamp?: number) => void | boolean;
   /** A scheduled DIN transfer may span several playback frames. */
@@ -43,7 +42,7 @@ export async function getMidiAccess(): Promise<{
       outputs.push({
         name: output.name || "Unknown MIDI Device",
         id: output.id,
-        clear: () => clearPending(output),
+        ...portControls(output),
         send: (data: number[], timestamp?: number) => {
           sendToPort(output, data, timestamp);
         },

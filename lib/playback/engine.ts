@@ -296,6 +296,7 @@ export class PlaybackEngine {
   cancelDeviceTransfers(): void {
     this.devices.cancelTransfers();
     this.wire?.cancelDumps();
+    for (const out of this.hardwareOutputs()) out.cancelDumps?.();
   }
 
   setAllowSongSysEx(allowed: boolean) {
@@ -457,13 +458,28 @@ export class PlaybackEngine {
   private readonly LOOKAHEAD_MS = 20;
   private timingCheck = new PlaybackTiming();
 
+  /** One physical output can serve the transport and multiple ports. */
+  private hardwareOutputs(): MidiOutput[] {
+    const outputs = new Map<string, MidiOutput>();
+    if (this.midiOutput) outputs.set(this.midiOutput.id, this.midiOutput);
+    for (let p = 0; p < 6; p++) {
+      const out = this.resolveOutput(p);
+      if (out && !outputs.has(out.id)) outputs.set(out.id, out);
+    }
+    return Array.from(outputs.values());
+  }
+
   getPlaybackTiming() {
     return { ...this.timingCheck.read(), buffer: this.buffer, dinEnabled: this.dinEnabled,
-      runningStatus: this.runningStatus };
+      runningStatus: this.runningStatus,
+      outputs: this.hardwareOutputs().flatMap(out =>
+        out.readTiming ? [{ id: out.id, name: out.name, ...out.readTiming() }] : []),
+    };
   }
 
   resetPlaybackTiming() {
     this.timingCheck.reset();
+    for (const out of this.hardwareOutputs()) out.resetTiming?.();
   }
 
   setPlaybackBuffer(mode: PlaybackBuffer): void {
@@ -538,7 +554,7 @@ export class PlaybackEngine {
         const before = this.resolveOutput(p);
         return next?.id !== before?.id || next?.sysexEnabled !== before?.sysexEnabled;
       });
-    if (changed) this.devices.cancelTransfers();
+    if (changed) this.cancelDeviceTransfers();
     const reroute = changed && this.state === "playing";
     const tick = this.getCurrentTick();
     if (reroute) {
@@ -3994,20 +4010,7 @@ export class PlaybackEngine {
     this.pendingAttacks = [];
     this.localNotes = [];
     this.synth.panic(finishBeat);
-    const paniced = new Set<string>();
-    if (this.midiOutput) {
-      midiPanic(this.midiOutput);
-      paniced.add(this.midiOutput.id);
-    }
-    if (this.portOutputResolver) {
-      for (let p = 0; p < 6; p++) {
-        const out = this.portOutputResolver(p);
-        if (out && !paniced.has(out.id)) {
-          midiPanic(out);
-          paniced.add(out.id);
-        }
-      }
-    }
+    for (const out of this.hardwareOutputs()) midiPanic(out);
     if (this.touch) {
       this.touchEnabled=this.touch.enabledAt(performance.now(),this.touchEnabled ?? !!this.song?.humanTouchSync);
       this.touch.stop();
