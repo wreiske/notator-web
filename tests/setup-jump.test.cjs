@@ -175,6 +175,25 @@ test("504 short gaps keep intervening traffic and restrict skipped packets to th
   });
 });
 
+test("288 Atari restarts reproduce the held releases and just the enabled program and level restores", async () => {
+  const fixture = require("./fixtures/jump-controls321.json");
+  assert.equal(Object.keys(fixture).length, 256);
+  const totals = await checkCapturedJumps(controls, fixture, 4);
+  assert.deepEqual(totals, {
+    jumps: 288,
+    alternate: 43,
+    held: 880,
+    changes: 12992,
+    restores: 448,
+    synthOnly: 0,
+    strikes: 0,
+    attacks: 11602,
+    releases: 12310,
+    messages: 33624,
+    clocks: 26222,
+  });
+});
+
 test("a later dump keeps the opening, closes held keys without Clock Tx, and needs confirmation", async (t) => {
   const bytes = await later.source(later.cases["92.11_1_384_1"]);
   const { engine, doc, song, advance, attacks, releases, clock } = await local(

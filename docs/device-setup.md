@@ -159,6 +159,8 @@ In **MIDI → SysEx Bulk Dump Editor**, check **3.21 packet framing**. A row sho
 
 Choose **Review warnings** to move between short packets, ignored waits and missing endings. If three packets are joined by waits, a short middle packet can leave a message open and cause the next wait to be ignored. The last extension marker in a stored record cannot tell you whether the original sent F7. The [framing check](../tools/oracle/321.md#three-packet-chains) uses the transmitter’s read order. The browser’s complete-message preview can differ.
 
+The [three-packet test](../tools/oracle/321.md#three-packet-chains) matched 4,848 outgoing bytes and 288 waits across 216 sequences. It also found 144 ignored waits. A warning records what 3.21 did. The device manual or a separate backup may still be needed to tell what the sender intended.
+
 ### Check a Roland data message
 
 In **SysEx Bulk Dump Editor**, edit a packet and choose **Check Roland DT1**. The check recomputes the 3.21 boundaries using a temporary copy, including any change in draft length. Across a 126 wait it includes the preceding and following pieces. A 127 starts a new message. If 3.21 would leave the packet open, fix the boundary first.

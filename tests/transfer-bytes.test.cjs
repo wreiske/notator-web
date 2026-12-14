@@ -40,6 +40,54 @@ function preview({ steps, streams, plan }, choice = "all") {
 }
 const hex = (data) => Buffer.from(data).toString("hex");
 
+test("three-packet chains match 3.21 byte for byte and identify every skipped wait", async () => {
+  const { original } = require("../tools/oracle/transfer321.cjs");
+  const chains = require("../tools/oracle/packet-chain321.cjs");
+  const { transferRows } = require("../lib/midi/transfer-rows.ts");
+  const saved = require("./fixtures/packet-chain321.json");
+  assert.deepEqual(Object.keys(chains.cases), Object.keys(saved));
+  const totals = { bytes: 0, waits: 0, open: 0, skipped: 0, continued: 0, early: 0 };
+  for (const [name, p] of Object.entries(chains.cases)) {
+    const file = await chains.source(p);
+    const doc = await openSonDocument(file);
+    try {
+      const parts = extract(doc);
+      const { steps, plan } = parts;
+      const { gates } = original(steps, plan, p.scale);
+      const capture = preview(parts).original;
+      assert.deepEqual([hex(capture), gates], saved[name], name);
+      assert.deepEqual(preview(parts, "none").original, capture);
+      totals.bytes += capture.length;
+      totals.waits += gates.length;
+      const rows = transferRows(steps, plan);
+      for (const [i, length] of p.sizes.entries()) {
+        const row = rows[i * 2];
+        const short = length === 2;
+        const early = i > 0 && p.sizes[i - 1] !== 2;
+        const continued = early && p.kinds[i - 1] === "c";
+        assert.equal(!!row.warning, short);
+        assert.equal(row.tick < row.saved, early);
+        assert.equal(row.continued, continued);
+        totals.open += +short;
+        totals.early += +early;
+        totals.continued += +continued;
+        if (i < 2) {
+          const wait = rows[i * 2 + 1];
+          assert.equal(wait.warning, short ? "Wait skipped" : undefined);
+          if (short) totals.skipped++;
+          else assert.equal(wait.tick, row.tick);
+        }
+      }
+      assert.deepEqual(Buffer.from(doc.toBytes()), file);
+    } finally {
+      doc.close();
+    }
+  }
+  assert.deepEqual(totals, {
+    bytes: 4848, waits: 288, open: 216, skipped: 144, continued: 144, early: 288,
+  });
+});
+
 test("36 track ends reproduce all 300 bytes, including the final incomplete and duplicate endings, offline only", async () => {
   assert.deepEqual(Object.keys(cases), Object.keys(fixture));
   let total = 0;

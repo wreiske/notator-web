@@ -144,6 +144,11 @@ export const checklist: Area[] = [
         "nearby-transfers-on-a-busy-cable",
       ),
       compared(
+        "Program and volume after a setup jump",
+        "In 256 runs the first estimate matched 245 of 288 restarts. Choosing the recorded position matched all 880 held-key releases and 448 program or volume restores. The TRUE switches control which settings come back.",
+        "channel-messages-during-a-jump",
+      ),
+      compared(
         "Multiple opening packets",
         "Two runs matched all 192 packets sent by 3.21, including setups spread across tracks. The player shows which packets the Atari could skip and limits those comparisons to the built-in synth.",
         "multiple-packets-and-timer-stops",
@@ -718,6 +723,11 @@ export const checklist: Area[] = [
         "Track ends and outgoing bytes",
         "Compare transfer bytes matched 300 bytes across 36 track endings, including 20 cases where the Atari read the end marker as instrument data. You can compare a local capture without connecting a device.",
         "track-ends-and-outgoing-bytes",
+      ),
+      compared(
+        "Short packets and skipped waits",
+        "In 216 three-packet sequences the offline check matched 4,848 transmitted bytes and 288 waits. Review warnings found all 144 waits that 3.21 skipped after short packets.",
+        "three-packet-chains",
       ),
       partial(
         "Incomplete and ambiguous SysEx",
