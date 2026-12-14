@@ -22,9 +22,24 @@ pub struct Program {
     pub mono: bool,
     pub hold: bool,
     pub bend: Option<i8>,
+    pub modulation: Option<Modulation>,
     /// Omit detailed playback for an unrecognized field rather than
     /// losing the name or the other 99 programs in the bank.
     pub oscillators: Option<Vec<Oscillator>>,
+}
+
+/// Program-wide modulation generators and their control inputs. In each
+/// generator byte 0 stores waveform, routing and key sync, then rate, delay
+/// and intensity. The joystick also sets pitch bend separately at byte 32.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "wasm", derive(Serialize), serde(rename_all = "camelCase"))]
+pub struct Modulation {
+    pub pitch: [u8; 4],
+    pub filter: [u8; 4],
+    /// Pitch, pitch MG, cutoff, cutoff MG and amplitude.
+    pub pressure: [i8; 5],
+    /// Cutoff sweep, pitch MG depth and rate, cutoff MG depth and rate.
+    pub joystick: [i8; 5],
 }
 
 /// M1 MIDI implementation, table 1. The second block is 40 bytes after
@@ -46,11 +61,18 @@ pub struct Oscillator {
     /// Attack time/level, decay time, break point, slope time, sustain
     /// level and release time.
     pub amp: [u8; 7],
+    /// Start level, attack time/level, decay time, release time/level,
+    /// velocity sensitivity for time and level.
+    pub pitch: Option<[i8; 8]>,
     pub cutoff: u8,
     pub filter_center: u8,
     pub filter_track: i8,
     pub intensity: u8,
     pub filter_velocity: i8,
+    pub filter_time_key: u8,
+    pub filter_time_velocity: u8,
+    pub filter_key_mask: u8,
+    pub filter_velocity_mask: u8,
     /// VDF uses signed levels and an additional release level.
     pub filter: [i8; 8],
 }
@@ -143,6 +165,46 @@ fn name(data: &[u8]) -> String {
         .to_owned()
 }
 
+fn modulation(data: &[u8]) -> Option<Modulation> {
+    let pitch: [u8; 4] = data[19..23].try_into().ok()?;
+    let filter: [u8; 4] = data[23..27].try_into().ok()?;
+    let pressure: [u8; 5] = data[27..32].try_into().ok()?;
+    let joystick: [u8; 5] = data[33..38].try_into().ok()?;
+    if pitch[1..]
+        .iter()
+        .chain(&filter[1..])
+        .chain(&joystick[1..])
+        .any(|&x| x > 99)
+        || !(-12..=12).contains(&(pressure[0] as i8))
+        || pressure[1] > 99
+        || pressure[3] > 99
+        || [pressure[2], pressure[4], joystick[0]]
+            .iter()
+            .any(|&x| !(-99..=99).contains(&(x as i8)))
+    {
+        return None;
+    }
+    Some(Modulation {
+        pitch,
+        filter,
+        pressure: pressure.map(|b| b as i8),
+        joystick: joystick.map(|b| b as i8),
+    })
+}
+
+fn pitch_envelope(block: &[u8]) -> Option<[i8; 8]> {
+    let bytes: [u8; 8] = block[63..71].try_into().ok()?;
+    let values = bytes.map(|b| b as i8);
+    values
+        .iter()
+        .enumerate()
+        .all(|(i, v)| {
+            let min = if matches!(i, 1 | 3 | 4) { 0 } else { -99 };
+            (min..=99).contains(v)
+        })
+        .then_some(values)
+}
+
 fn oscillator(data: &[u8], second: bool) -> Option<Oscillator> {
     let block = &data[if second { 40 } else { 0 }..];
     let signed = |n: u8, limit: i8| {
@@ -174,11 +236,16 @@ fn oscillator(data: &[u8], second: bool) -> Option<Oscillator> {
         key_mask: block[101],
         velocity_mask: block[102],
         amp,
+        pitch: pitch_envelope(block),
         cutoff: param(block[71])?,
         filter_center: block[72],
         filter_track: signed(block[73], 99)?,
         intensity: param(block[74])?,
         filter_velocity: signed(block[77], 99)?,
+        filter_time_key: param(block[75])?,
+        filter_time_velocity: param(block[76])?,
+        filter_key_mask: block[99],
+        filter_velocity_mask: block[100],
         filter: filter.map(|v| v as i8),
     })
 }
@@ -202,6 +269,7 @@ fn program(data: &[u8]) -> Result<Program, &'static str> {
         mono: data[11] & 1 != 0,
         hold: data[11] & 2 != 0,
         bend: Some(data[32] as i8).filter(|v| (-12..=12).contains(v)),
+        modulation: modulation(data),
         oscillators: (0..if mode == 1 { 2 } else { 1 })
             .map(|i| oscillator(data, i != 0))
             .collect(),

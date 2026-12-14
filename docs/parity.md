@@ -240,7 +240,7 @@ Use **M → Name** to change a channel label for a specific port. All [96 names]
 
 [Device setup](device-setup.md) distinguishes recorded bytes, matched patches and inferred sounds. The implementation covers selected Korg M1, Kawai K1/K1m, Alesis HR-16/16B, Roland U-20/U-220 and Sound Canvas data. A program number alone cannot identify the contents of a user's rewritable bank. The browser uses General MIDI instruments, layers, splits, rhythm assignments and effects where the data supports them.
 
-[Korg M1 playback](../tools/oracle/321.md#m1-bank-playback) matched all 2,944 messages and 21,632 clock pulses across 128 Atari runs. Audition either oscillator and inspect its saved tuning, delay and envelopes in **Browse saved sounds**. The local renderer uses approximate GM sounds.
+[Korg M1 playback](../tools/oracle/321.md#m1-bank-playback) matched all 6,528 messages and 43,264 clock pulses across two sets of 128 Atari runs. Audition either oscillator in **Browse saved sounds** and inspect [pitch, filter, aftertouch and modulation](device-setup.md#a-held-m1-note-changes-sound). Separate tests check the audio response using known tones. The local renderer uses approximate GM sounds.
 
 [Eight larger M1 setups](../tools/oracle/321.md#m1-full-dumps-and-overloaded-playback) matched six uninterrupted runs and reproduced two overloads with **Compare Atari jump**. In both overloads 3.21 skipped a mode message. Normal playback keeps the complete bank and mode change.
 

@@ -335,6 +335,8 @@ test("M1 • play each internal multisound separately, measure shifts, delay and
   t.diagnostic(JSON.stringify({ delayed, peakError }));
 });
 
+require("./m1-motion-audio.cjs")(signal, rms);
+
 if (process.env.SON_M1_BACKUP)
   test("M1 • render all playable selections in a local SON backup", async (t) => {
     const { readSetupFile } = require("../../lib/midi/setup-file.ts");

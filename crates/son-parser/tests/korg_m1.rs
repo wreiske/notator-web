@@ -88,6 +88,38 @@ fn reads_both_m1_oscillators_after_unpacking_and_isolates_bad_contours() {
 }
 
 #[test]
+fn separate_pitch_control_and_filter_timing_survive_packing() {
+    let mut d = patch();
+    d[19..27].copy_from_slice(&[0xe1, 8, 12, 99, 0x42, 20, 10, 44]);
+    d[27..32].copy_from_slice(&[244, 25, 157, 80, 245]);
+    d[33..38].copy_from_slice(&[157, 97, 1, 13, 2]);
+    d[63..71].copy_from_slice(&[157, 7, 99, 5, 18, 228, 230, 255]);
+    d[103..111].copy_from_slice(&[222, 0, 4, 9, 41, 99, 0, 157]);
+    d[115..117].copy_from_slice(&[33, 91]);
+    d[139..141].copy_from_slice(&[0x88, 0x31]);
+    let p = decode(&packet(0x40, &[], &d)).unwrap().programs.remove(0);
+    let m = p.modulation.unwrap();
+    assert_eq!(m.pitch, [0xe1, 8, 12, 99]);
+    assert_eq!(m.filter, [0x42, 20, 10, 44]);
+    assert_eq!(m.pressure, [-12, 25, -99, 80, -11]);
+    assert_eq!(m.joystick, [-99, 97, 1, 13, 2]);
+    let voices = p.oscillators.unwrap();
+    assert_eq!(voices[0].pitch, Some([-99, 7, 99, 5, 18, -28, -26, -1]));
+    let b = &voices[1];
+    assert_eq!(b.pitch, Some([-34, 0, 4, 9, 41, 99, 0, -99]));
+    assert_eq!((b.filter_time_key, b.filter_time_velocity), (33, 91));
+    assert_eq!((b.filter_key_mask, b.filter_velocity_mask), (0x88, 0x31));
+    // One unsupported contour needn't take down the other oscillator.
+    d[64] = 255;
+    d[27] = 13;
+    let bad = decode(&packet(0x40, &[], &d)).unwrap().programs.remove(0);
+    assert!(bad.modulation.is_none());
+    let other = bad.oscillators.unwrap();
+    assert!(other[0].pitch.is_none());
+    assert_eq!(&other[1], b);
+}
+
+#[test]
 fn both_bank_sizes_and_edit_buffers_decode_signed_high_bits() {
     for (count, flags) in [(50, 2), (100, 0)] {
         let data = decode(&packet(76, &[flags], &patch().repeat(count))).unwrap();

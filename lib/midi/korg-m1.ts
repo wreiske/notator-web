@@ -1,7 +1,7 @@
 // The Rust reader checks the packed banks. This module connects selected
 // MULTI timbres to playable GM approximations, only for the internal synth.
 import type { DevicePart } from "./device-dumps";
-import { m1DelayMs, m1Source, type M1Oscillator } from "./m1-voice";
+import { m1DelayMs, m1Source, type M1Modulation, type M1Oscillator } from "./m1-voice";
 import type {
   DrumTrigger,
   PartProfile,
@@ -20,6 +20,7 @@ export type M1Program = {
   mono?: boolean;
   hold?: boolean;
   bend?: number | null;
+  modulation?: M1Modulation | null;
   oscillators?: M1Oscillator[] | null;
 };
 export type M1Timbre = {
@@ -171,7 +172,7 @@ function pitchedLayers(
       high: Math.min(base.high, 127 - shift),
     };
     if (osc) {
-      layer.m1 = m1Source(osc, i + 1, !!p.hold);
+      layer.m1 = m1Source(osc, i + 1, !!p.hold, p.modulation);
       layer.delayMs = m1DelayMs(osc.delay);
       if (p.mono) layer.assignment = "solo";
       else layer.poly = p.mode === 1 ? 8 : 16;

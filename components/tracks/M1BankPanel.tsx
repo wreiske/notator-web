@@ -9,7 +9,8 @@ import {
   type M1Selection,
 } from "@/lib/midi/korg-m1";
 import { getInstrumentName } from "@/lib/midi/gm-instruments";
-import { m1DelayMs } from "@/lib/midi/m1-voice";
+import { m1DelayMs, type M1Modulation } from "@/lib/midi/m1-voice";
+import { m1Waves } from "@/lib/midi/m1-motion";
 
 import { BankAudition, type BankActions } from "./BankAudition";
 import type { BankHint } from "@/lib/midi/device-setup";
@@ -101,6 +102,68 @@ const field =
 
 const signed = (n: number) => (n > 0 ? "+" : "") + n;
 
+function Modulation({ values }: { values: M1Modulation }) {
+  const { pressure, joystick } = values;
+  return (
+    <details className="space-y-2 text-notator-text-muted">
+      <summary className="cursor-pointer py-1 text-notator-accent">
+        Aftertouch and modulation
+      </summary>
+      <p>
+        <strong>Aftertouch</strong> · Pitch {signed(pressure[0])} st · Filter{" "}
+        {signed(pressure[2])} · Volume {signed(pressure[4])}
+      </p>
+      <p>Joystick · Filter sweep {signed(joystick[0])}</p>
+      {([values.pitch, values.filter] as const).map(
+        ([bits, rate, delay, depth], i) => {
+          const target = (bits >> 5) & 3;
+          return (
+            <div
+              key={i}
+              className="space-y-1 rounded-md border border-notator-border bg-notator-bg p-2"
+            >
+              <p className="text-notator-text">
+                <strong>{i ? "Filter" : "Pitch"} modulation</strong> ·{" "}
+                {["Off", "OSC 1", "OSC 2", "Both oscillators"][target]}
+              </p>
+              {target !== 0 && (
+                <>
+                  <p>
+                    {m1Waves[bits & 3]} · Rate {rate} · Delay {delay} · Depth{" "}
+                    {depth}
+                  </p>
+                  <p>
+                    {bits & 128
+                      ? "Restarts on each key"
+                      : "Shared across held keys"}
+                  </p>
+                  <p>
+                    Aftertouch depth {pressure[i * 2 + 1]} · CC{i + 1} depth{" "}
+                    {joystick[i * 2 + 1]} · Rate change {joystick[i * 2 + 2]}
+                  </p>
+                </>
+              )}
+            </div>
+          );
+        },
+      )}
+      <p>
+        Values come from the program. The player estimates rates, times and
+        tone.
+      </p>
+    </details>
+  );
+}
+
+function stageSwitches(mask = 0) {
+  return ["A", "D", "S", "R"]
+    .map((stage, i) => {
+      const on = mask & (1 << i);
+      return stage + (on ? (mask & (16 << i) ? "−" : "+") : "·");
+    })
+    .join(" ");
+}
+
 function Oscillators({
   program,
   part,
@@ -163,42 +226,91 @@ function Oscillators({
                 <summary className="cursor-pointer py-1 text-notator-accent">
                   Envelope settings
                 </summary>
-                <table className="w-full text-left">
+                <table className="w-full text-right tabular-nums">
                   <thead>
                     <tr>
-                      <th>Stage</th>
-                      <th>Volume</th>
+                      <th className="text-left">Stage</th>
+                      <th>Pitch</th>
+                      <th aria-label="Volume">Vol.</th>
                       <th>Filter</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {[
-                      "Attack time",
-                      "Peak",
-                      "Decay time",
-                      "Break point",
-                      "Slope time",
-                      "Sustain",
-                      "Release time",
-                      "Release level",
-                    ].map((name, j) => (
+                    {(
+                      [
+                        ["Start level", o.pitch?.[0]],
+                        ["Attack time", o.pitch?.[1]],
+                        ["Peak", o.pitch?.[2]],
+                        ["Decay time", o.pitch?.[3]],
+                        ["Break point"],
+                        ["Slope time"],
+                        ["Sustain"],
+                        ["Release time", o.pitch?.[4]],
+                        ["Release level", o.pitch?.[5]],
+                      ] as const
+                    ).map(([name, pitch], j) => (
                       <tr key={name}>
-                        <td>{name}</td>
-                        <td>{o.amp[j] ?? "—"}</td>
-                        <td>{o.filter[j]}</td>
+                        <td className="text-left">{name}</td>
+                        <td>{pitch ?? "—"}</td>
+                        <td>{o.amp[j - 1] ?? "—"}</td>
+                        <td>{o.filter[j - 1] ?? "—"}</td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
+                {o.pitch && (
+                  <p className="mt-1">
+                    Pitch velocity · Time {signed(o.pitch[6])} · Level{" "}
+                    {signed(o.pitch[7])}
+                  </p>
+                )}
                 <p className="mt-1">
-                  Velocity {signed(o.velocity)} · Key tracking{" "}
+                  Volume velocity {signed(o.velocity)} · Key tracking{" "}
                   {signed(o.keyTrack)} at {o.center}
+                </p>
+                <p className="mt-1">
+                  Filter depth {o.intensity} · Velocity{" "}
+                  {signed(o.filterVelocity)} · Key tracking{" "}
+                  {signed(o.filterTrack)} at {o.filterCenter}
+                </p>
+                <p className="mt-2 text-notator-text">Time by stage</p>
+                {(
+                  [
+                    [
+                      "Volume",
+                      o.timeKey,
+                      o.keyMask,
+                      o.timeVelocity,
+                      o.velocityMask,
+                    ],
+                    [
+                      "Filter",
+                      o.filterTimeKey,
+                      o.filterKeyMask,
+                      o.filterTimeVelocity,
+                      o.filterVelocityMask,
+                    ],
+                  ] as const
+                ).map(([name, key, keyMask, velocity, velocityMask]) => (
+                  <div key={name} className="mt-1">
+                    <p>
+                      {name} · Key {key ?? 0} · Velocity {velocity ?? 0}
+                    </p>
+                    <p>Key {stageSwitches(keyMask)}</p>
+                    <p>Velocity {stageSwitches(velocityMask)}</p>
+                  </div>
+                ))}
+                <p className="mt-1">
+                  Attack, decay, slope, release. On higher keys or harder
+                  strikes, + shortens a stage, − lengthens it and · leaves it
+                  alone.
                 </p>
               </details>
             </div>
           );
         })}
       </div>
+      {program.modulation && <Modulation values={program.modulation} />}
     </div>
   );
 }

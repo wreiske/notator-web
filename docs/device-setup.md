@@ -136,7 +136,16 @@ Drum regions extend down to the next lower assignment and follow the drum oscill
 
 For a fixed audition use **Browse saved sounds** and pick a program, combination or drum kit. Parts that share a channel stay together, with their own key limits, velocity switches, pan, levels, transpose and detune. Single, Layer, Keyboard split and Velocity switch follow the chosen channel. A Multi preserves its own channels. Internal and card numbering stay separate. Missing waves, silent ranges and absent banks appear in the review. The preview tries the assigned pitches of a drum kit before transpositions within its regions. Click a kit row to hear one assignment.
 
-Run `cargo test --manifest-path crates/son-parser/Cargo.toml --test korg_m1` and `node --test tests/korg-m1.test.cjs tests/synth.test.cjs`. The [MIDI corpus test](../tools/oracle/321.md) also runs active M1 profiles through a virtual output and compares against the unchanged hardware stream.
+### A held M1 note changes sound
+
+1. Open **Programs → Envelope settings** on each oscillator. Read the [pitch contour](https://cdn.korg.com/us/support/download/files/e223761dc7dee38a7c3c76983ddf2ea1.pdf#page=25) from start to peak, back to the played key and finally to the release level. The two velocity values can change its duration and range. A bend or pressure change adds to the contour while the note sounds.
+2. Compare the [filter timing switches](https://cdn.korg.com/us/support/download/files/e223761dc7dee38a7c3c76983ddf2ea1.pdf#page=27) with the volume switches. A higher key or stronger strike can shorten the attack and lengthen the release independently. A dot beside a stage means that input leaves it alone.
+3. Open **Aftertouch and modulation**. [Channel pressure](https://cdn.korg.com/us/support/download/files/e223761dc7dee38a7c3c76983ddf2ea1.pdf#page=33) can change pitch, filter and volume at the same time. Two layers on one channel can react in opposite directions. [The joystick](https://cdn.korg.com/us/support/download/files/e223761dc7dee38a7c3c76983ddf2ea1.pdf#page=34) can also sweep the filter during a pitch bend.
+4. Check [the two modulation generators](https://cdn.korg.com/us/support/download/files/e223761dc7dee38a7c3c76983ddf2ea1.pdf#page=32). One moves pitch, the other moves the filter. With Key Sync on, a new key restarts its wave. With it off, overlapping notes in the same program on the same channel share a wave. The [MIDI chart](https://cdn.korg.com/us/support/download/files/e223761dc7dee38a7c3c76983ddf2ea1.pdf#page=124) assigns controller 1 to pitch modulation and controller 2 to filter modulation.
+
+The player uses the stored settings with estimated curves and substitute samples. It smooths the combined filter movement to avoid a spike during sudden sweeps. The generated audio stays local. [File-backed comparisons](../tools/oracle/321.md#m1-bank-playback) cover the bytes sent by Notator.
+
+Run `cargo test --manifest-path crates/son-parser/Cargo.toml --test korg_m1` and `node --test tests/korg-m1.test.cjs tests/m1-motion.test.cjs tests/synth.test.cjs`. The [MIDI corpus test](../tools/oracle/321.md) also runs active M1 profiles through a virtual output and compares against the unchanged hardware stream.
 
 ## Listening with a decoded setup
 

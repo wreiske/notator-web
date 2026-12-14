@@ -96,7 +96,7 @@ function memory(count, separate) {
     ),
   ];
 }
-async function input(n, scale) {
+async function input(n, scale, edit = program, controls = []) {
   assert(Number.isInteger(n) && n >= 0 && n <= 67);
   const full = n >= 64,
     count = n < 66 ? 50 : 100,
@@ -104,7 +104,7 @@ async function input(n, scale) {
   const tempo = !full ? 120 : count === 50 ? 32 : 25;
   const packets = full
     ? [...memory(count, separate), [240, 66, 48, 25, 78, 0, 0, 247]]
-    : [pack(64, [], program(n))];
+    : [pack(64, [], edit(n))];
   const d = await openSonDocument(await song(tempo, scale, 0));
   try {
     const end = d.arrangeEntries().at(-1);
@@ -136,6 +136,7 @@ async function input(n, scale) {
         [11, 166, 10, 68 + 3 * c],
         [14, 200, 0, 32],
         [14, 264, 0, 64],
+        ...controls,
       ])
         d.insertEvent(1, c, kind, t + base + 2 * c, b, v, 0);
       d.setTrackNotes(

@@ -671,7 +671,7 @@ export const checklist: Area[] = [
       ),
       compared(
         "Korg M1",
-        "128 edit buffers matched all 2,944 messages. Eight larger bank checks included two jumps past a mode change at 384 PPQN. Hear the two oscillators separately or play the selected Multi. The M1 sequencer data stays in the file.",
+        "256 edit buffer tests matched all 6,528 messages. Eight larger bank tests included two jumps past a mode change. Hear each oscillator and inspect its pitch envelope, aftertouch and modulation. M1 sequencer data stays in the file.",
         "m1-bank-playback",
       ),
       tested(

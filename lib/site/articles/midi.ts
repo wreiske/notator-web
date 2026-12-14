@@ -146,7 +146,9 @@ export const midiGuides: Guide[] = [
         steps: [
           "Open **Browse saved sounds** in the M1 bank and select **Programs**. Search by name, slot or the suggested GM instrument.",
           "Use **Hear** under OSC 1 and OSC 2 separately. Compare their levels, semitone offsets, fine tuning and start delay. A silent oscillator has no preview.",
-          "Open **Envelope settings** to compare how volume and filtering change during a note. Use **Preview** to hear the two sounds together, then **Stage** and **Apply** to try the whole program in the song.",
+          "Open **Envelope settings** to compare pitch, volume and filtering. A pitch sweep can come from the patch even when the track has no pitch bends.",
+          "Open **Aftertouch and modulation**. Check which oscillator moves with pressure, CC1 (pitch modulation) or CC2 (filter modulation). A shared wave keeps cycling across overlapping notes. Key Sync starts it again on each key.",
+          "Use **Preview** to hear both sounds together, then **Stage** and **Apply** to try the program with the controllers in your song.",
         ],
         note: "The numbers come from the saved program. The samples and timing are approximations. A preview releases the note automatically, even if the saved program uses Hold.",
       },

@@ -13,7 +13,8 @@ import { k1Gain, k1Wave, shapeK1Gain } from "./k1-voice";
 import { hrAllocation, hrCents } from "./hr16";
 import { U20Mixer } from "./u20-mixer";
 import { u20Gain, u20Velocity } from "./u20-voice";
-import { m1Dynamics, m1Envelope, m1Filter, m1Times } from "./m1-voice";
+import { m1Dynamics, m1Envelope, m1Filter, m1Pitch, m1Times } from "./m1-voice";
+import { M1Generators, m1MovesFilter } from "./m1-motion";
 import { yieldToBrowser } from "../playback/yield";
 
 // The internal player has a separate set of sixteen channels per Notator port.
@@ -98,6 +99,7 @@ function defaultChannel() {
     cc1: 0,
     cc2: 0,
     motion: undefined as Response | undefined,
+    m1Controls: false,
     sustain: false,
     sostenuto: false,
     sostenutoSince: -Infinity,
@@ -129,9 +131,10 @@ function sendMix(state: Channel): SendMix {
 // that share a channel. Use the same range at attack and during a bend.
 function pitchOffset(state: Channel, layer?: VoiceLayer) {
   const range = state.wheel < 0 ? layer?.bendDown : layer?.bendUp;
-  return range === undefined
+  const bend = range === undefined
     ? state.bend + (state.motion?.pitch ?? 0)
     : (Math.abs(state.wheel) / 8192) * range * 100;
+  return bend + state.pressure / 127 * (layer?.m1?.modulation?.pressure[0] ?? 0) * 100;
 }
 
 interface Attack {
@@ -158,6 +161,8 @@ interface Voice {
   output: GainNode;
   pressure?: GainNode;
   m1Filter?: ReturnType<typeof m1Filter>;
+  m1Pitch?: ReturnType<typeof m1Pitch>;
+  m1Motion?: ReturnType<M1Generators["connect"]>;
   m1Release?: number;
   /** Original pitch for releases and aftertouch, sounding pitch for choke groups. */
   note: number;
@@ -190,6 +195,7 @@ export class SynthFallback {
   private roland = new U20Mixer();
   private retiring = new Set<() => void>();
   private vibrato = new Map<number,Vibrato>();
+  private m1Generators = new M1Generators();
   private channelGains: GainNode[] = [];
   private portGains: GainNode[] = [];
   private portVolumes = Array.from({ length: PORTS }, () => [
@@ -383,6 +389,17 @@ export class SynthFallback {
     for (const ch of changed) {
       const state = this.channelAt(ch, this.time(), true);
       const profile = this.profiles.get(ch);
+      // Each oscillator can map the same aftertouch in a different
+      // direction. Suppress the generic GM boost and CC1 vibrato.
+      const m1 = !!(profile?.m1 || profile?.layers?.some(l => l.m1?.modulation));
+      if (state.m1Controls !== m1) {
+        for (const point of this.channels[ch]) {
+          point.m1Controls = m1;
+          point.motion = response(m1 ? { ...point, pressure: 0, modulation: 0 } : point);
+          const when = Math.max(point.when, this.time());
+          this.channelGains[ch]?.gain.setTargetAtTime(channelGain(point), when, 0.005);
+        }
+      }
       if (profile?.gs) {
         state.program = profile.gs.program;
         state.pendingBank = profile.gs.bank;
@@ -597,10 +614,11 @@ export class SynthFallback {
     const state = this.channelAt(ch, t, true);
 
     const [cc1,cc2] = gs?.controls?.cc ?? [];
-    if (controller === 1 || controller === cc1 || controller === cc2) {
+    if (controller === 1 || controller === cc1 || controller === cc2 ||
+        (controller === 2 && state.m1Controls)) {
       if (controller === 1) state.modulation = val;
       if (controller === cc1) state.cc1 = val;
-      if (controller === cc2) state.cc2 = val;
+      if (controller === cc2 || (controller === 2 && state.m1Controls)) state.cc2 = val;
       this.updateExpression(ch, state, t);
     }
     switch (controller & 0x7f) {
@@ -735,6 +753,7 @@ export class SynthFallback {
     for (const voice of this.voices[lane(channel)]) {
       if (
         voice.note !== key ||
+        voice.layer?.m1?.modulation ||
         (voice.pressed ?? voice.start) > t ||
         voice.end <= t ||
         voice.state === "released"
@@ -768,7 +787,7 @@ export class SynthFallback {
     const cents =
       (state.wheel / 8192) * (state.bendSemitones * 100 + state.bendCents);
     state.bend = cents;
-    if (gs?.controls) this.updateExpression(ch,state,t,true);
+    if (gs?.controls || state.m1Controls) this.updateExpression(ch,state,t,true);
     else for (const voice of this.voices[ch]) this.retune(voice,state,t);
   }
 
@@ -782,14 +801,17 @@ export class SynthFallback {
   private updateExpression(ch:number,state:Channel,t:number,bend=false) {
     const gs=this.profiles.get(ch)?.gs;
     const previous=state.motion;
-    const current=response(state,gs);
+    const current=response(state.m1Controls ? { ...state, pressure: 0, modulation: 0 } : state,gs);
     state.motion=current;
     if (current.level !== previous?.level || current.filter !== previous?.filter || bend) {
       this.channelGains[ch]?.gain.setTargetAtTime(channelGain(state), t, 0.005);
       if (gs) this.effects?.mix(ch,sendMix(state),t);
     }
-    if (bend || current.pitch !== (previous?.pitch ?? 0)) {
-      for(const voice of this.voices[ch]) this.retune(voice,state,t);
+    if (bend || state.m1Controls || current.pitch !== (previous?.pitch ?? 0)) {
+      for (const voice of this.voices[ch]) {
+        this.retune(voice, state, t);
+        if (voice.state !== "released") voice.m1Motion?.update(state, t);
+      }
     }
     if (this.vibrato.has(ch) || current.waves.some(w=>w.depth>0)) {
       this.vibratoBus(ch,current,t);
@@ -810,7 +832,7 @@ export class SynthFallback {
   }
 
   private attachVibrato(ch:number,bus:Vibrato,voice:Voice) {
-    if(voice.drum || !voice.source.detune)return;
+    if(voice.drum || voice.layer?.m1?.modulation || !voice.source.detune)return;
     const delay=this.profiles.get(ch)?.gs?.mix?.tone?.[7]??0;
     bus.connect(voice.source.detune,voice.start,Math.max(0,delay)*0.008);
   }
@@ -1056,15 +1078,23 @@ export class SynthFallback {
     if (u20?.envelope && !drum) {
       u20Gain(voice.gain, u20.envelope, voice.start, volume * (envelope ? 1 : 0.2));
     }
-    if (m1 && !drum) {
+    if (m1 && layer?.m1 && !drum) {
       const times = m1Times(m1, key, velocity);
       const end = m1Envelope(voice.gain, m1, times, voice.start, volume * (envelope ? 1 : 0.2));
       voice.m1Release = times[3];
-      voice.m1Filter = m1Filter(ctx, m1, key, velocity, voice.start);
-      if (voice.m1Filter) {
+      voice.m1Pitch = m1Pitch(ctx, voice.source.detune, m1, velocity, voice.start);
+      voice.m1Filter = m1Filter(ctx, m1, key, velocity, voice.start, m1MovesFilter(layer.m1));
+      const filter = voice.m1Filter?.filter;
+      voice.m1Motion = this.m1Generators.connect(
+        ctx, ch, layer.m1, voice.source.detune, voice.m1Filter?.control, voice.start,
+      );
+      voice.m1Motion?.update(state, voice.start);
+      const touch = voice.m1Motion?.amplitude;
+      if (filter || touch) {
         voice.source.disconnect();
-        voice.source.connect(voice.m1Filter.filter);
-        voice.m1Filter.filter.connect(voice.output);
+        voice.source.connect(touch ?? filter!);
+        touch?.connect(filter ?? voice.output);
+        filter?.connect(voice.output);
       }
       if (!m1.amp[5] && end < voice.end) {
         voice.end = end;
@@ -1099,6 +1129,7 @@ export class SynthFallback {
       let previous = bend;
       for (const next of states) {
         if (next.when <= pressed || next.when >= voice.end) continue;
+        voice.m1Motion?.update(next, next.when);
         const cents = pitchOffset(next, layer);
         if (cents !== previous)
           voice.source.detune?.setValueAtTime(tuning + cents, Math.max(t, next.when));
@@ -1123,7 +1154,9 @@ export class SynthFallback {
     voice.source.onended = () => {
       voices.delete(voice);
       voice.hrPool?.delete(voice);
-      voice.m1Filter?.filter.disconnect();
+      voice.m1Pitch?.close();
+      voice.m1Motion?.close();
+      voice.m1Filter?.close();
       voice.finishStrip?.();
       if (voice.source.detune) this.vibrato.get(ch)?.disconnect(voice.source.detune);
     };
@@ -1265,11 +1298,12 @@ export class SynthFallback {
     if (gain.cancelAndHoldAtTime) gain.cancelAndHoldAtTime(when);
     else gain.cancelScheduledValues(when);
     const release = voice.m1Release ?? voice.layer?.k1?.release ?? (!voice.drum ? voice.layer?.u20?.envelope?.release : undefined);
+    if (!silence && when > voice.start) voice.m1Pitch?.release(when);
     if (voice.m1Filter && !silence && when > voice.start) {
-      const { filter, target, release: seconds } = voice.m1Filter;
-      if (filter.frequency.cancelAndHoldAtTime) filter.frequency.cancelAndHoldAtTime(when);
-      else filter.frequency.cancelScheduledValues(when);
-      filter.frequency.setTargetAtTime(target, when, seconds / 5);
+      const { envelope: cutoff, target, release: seconds } = voice.m1Filter;
+      if (cutoff.cancelAndHoldAtTime) cutoff.cancelAndHoldAtTime(when);
+      else cutoff.cancelScheduledValues(when);
+      cutoff.setTargetAtTime(target, when, seconds / 5);
     }
     gain.setTargetAtTime(release ? 0 : 0.0001, when, silence ? 0.002 : release ? release / 6 : 0.012);
     // Key up during the delay must cancel the source before it starts.

@@ -43,6 +43,9 @@ test("an M1 edit buffer exposes the two pitches, delay, amp and filter stages in
       "Hear M1 oscillator 1",
       "Hear M1 oscillator 2",
       "Envelope settings",
+      "Aftertouch and modulation",
+      "Time by stage",
+      "Pitch velocity",
       "Cutoff 66",
       "-25¢",
       "PCM 18 + 68",
@@ -81,6 +84,20 @@ test("M1 attack and release time masks have independent switches, polarity and k
   assert.deepEqual(m1Times(o, 60, 64), [0.032, 0.032, 0.032, 0.032]);
   assert.deepEqual(m1Times(o, 120, 127), [0.008, 0.128, 0.008, 0.128]);
   assert.deepEqual(m1Times(o, 0, 1), [0.128, 0.008, 0.128, 0.008]);
+  const filter = {
+    ...o,
+    filter: [...o.amp, -40],
+    filterCenter: 50,
+    filterTimeKey: 99,
+    filterTimeVelocity: 99,
+    filterKeyMask: 0x13,
+    filterVelocityMask: 0x4c,
+  };
+  assert.deepEqual(
+    m1Times(filter, 110, 127, true),
+    [0.128, 0.008, 0.128, 0.008],
+  );
+  assert.deepEqual(m1Times(filter, 50, 64, true), [0.032, 0.032, 0.032, 0.032]);
   assert.deepEqual(
     [1, 127].map((v) => m1Dynamics(o, 60, v)),
     [0, 1],
