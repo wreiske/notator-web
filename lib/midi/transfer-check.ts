@@ -3,41 +3,55 @@ import type {
   BulkDumpStep,
   SysExStream,
 } from "@/lib/son-parser/types";
-import { dumpCommands, prepareDump, stReplyByte } from "./bulk-transfer";
+import {
+  AtariReplyState,
+  dumpCommands,
+  prepareDump,
+  stReplyByte,
+} from "./bulk-transfer";
 
 export type ReplyChoice = "all" | "first" | "none";
 export type Reply = ReturnType<typeof inspectReply>;
 
-/** One isolated ST In 1 reply. On 3.21 an incoming channel status or
- * another F0 can interrupt a SysEx and clear the EOX flag (N:18390).
- * An actual transfer still requires an explicit F7. */
-export function inspectReply(bytes: ArrayLike<number>) {
+/** Count the first end condition in this reply. More bytes can change
+ * the last status for a later reply, including after an explicit F7. */
+export function inspectReply(
+  bytes: ArrayLike<number>,
+  state = new AtariReplyState(),
+  discard = 0,
+) {
   let counted = 0,
-    exclusive = false,
     interrupted = false,
     f7 = false;
   for (let i = 0; i < bytes.length; i++) {
     const b = bytes[i];
-    if (stReplyByte(b)) {
-      counted++;
-      if (b >= 0x80) {
-        if (exclusive && !f7) interrupted = true;
-        exclusive = b === 0xf0;
-      }
-    } else if (b === 0xf7) {
-      f7 = true;
-      exclusive = false;
-    }
+    if (stReplyByte(b)) counted++;
+    const end = state.push(b, counted <= discard);
+    if (b === 0xf7) f7 = true;
+    else if (end && !f7) interrupted = true;
   }
   return { bytes: bytes.length, counted, f7, interrupted };
 }
 
 /** Accept complete hex pairs only. Keep even truncated MIDI packets
  * intact, without inferring framing bytes or correcting the response. */
-export function parseReplies(text: string): { rows: Reply[]; error?: string } {
+export function parseReplies(
+  text: string,
+  carryStatus = false,
+  plan: AtariDumpStep[] = [],
+): { rows: Reply[]; error?: string } {
   if (text.length > 262144)
     return { rows: [], error: "Check a smaller selection of reply bytes." };
   const rows: Reply[] = [];
+  const state = carryStatus ? new AtariReplyState() : undefined;
+  const discards = new Map<number, number>();
+  let index = 0,
+    discard = 0;
+  for (const { action } of plan) {
+    if (action.kind === "ignore") discards.set(index, action.count);
+    else if (action.kind === "eox" || (action.kind === "bytes" && action.count))
+      index++;
+  }
   for (const [i, raw] of text.split(/\r\n?|\n/).entries()) {
     const line = raw.trim();
     if (!line) continue;
@@ -56,7 +70,10 @@ export function parseReplies(text: string): { rows: Reply[]; error?: string } {
           bytes.push(parseInt(hex.slice(j, j + 2), 16));
       }
     }
-    rows.push(inspectReply(bytes));
+    discard = discards.get(rows.length) ?? discard;
+    const reply = inspectReply(bytes, state, discard);
+    discard = Math.max(0, discard - reply.counted);
+    rows.push(reply);
   }
   return { rows };
 }

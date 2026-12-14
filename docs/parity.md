@@ -189,6 +189,8 @@ The [bulk dump comparison](../tools/oracle/321.md#bulk-dump-replies) replayed 62
 
 **Test reply bytes** accepts one line of hex per wait. In [140 additional captures](../tools/oracle/321.md#which-reply-bytes-count), the check matched 464 counted bytes, 76 discards and 68 timeouts. F7 ends SysEx and does not count toward a byte wait. The live queue also stopped on 28 interrupted messages where 3.21 released the EOX wait without F7.
 
+**Keep ST input status between replies** carries the last status across lines from one device. In [88 more captures](../tools/oracle/321.md#input-status-between-device-replies) it matched all 30 timeouts. Resetting the input after each reply led to 18 extra timeouts.
+
 Use **M → Name** to change a channel label for a specific port. All [96 names](../tools/oracle/321.md#midi-port-labels) were checked against 3.21. Auto Map considers labels on ports that play notes. [MIDI Map](device-setup.md#port-assignments) keeps the six sets of sixteen channels separate through playback, live input, cueing and studio export. The 129 archived songs exercise single-port output. An additional generated song plays six instruments at once on A1 through F1. Tests check its program changes, bank selection, attacks, releases, chase, kit routing, volume, pan and reset with simulated devices.
 
 [Device setup](device-setup.md) distinguishes recorded bytes, matched patches and inferred sounds. The implementation covers selected Korg M1, Kawai K1/K1m, Alesis HR-16/16B, Roland U-20/U-220 and Sound Canvas data. A program number alone cannot identify the contents of a user's rewritable bank. The browser uses General MIDI instruments, layers, splits, rhythm assignments and effects where the data supports them.

@@ -27,10 +27,11 @@ export function TransferCheck({
 }) {
   const [mode, setMode] = useState<Mode>("all");
   const [text, setText] = useState("");
+  const [carry, setCarry] = useState(false);
   const help = useId();
   const replies = useMemo(
-    () => (mode === "bytes" ? parseReplies(text) : undefined),
-    [mode, text],
+    () => (mode === "bytes" ? parseReplies(text, carry, plan) : undefined),
+    [mode, text, carry, plan],
   );
   const [limit, setLimit] = useState(24);
   const result = useMemo(() => {
@@ -119,9 +120,25 @@ export function TransferCheck({
             </label>
             <p id={help}>
               Use one line of hex per wait in each player. Use a dash for
-              silence. Missing replies count as silence. Extra bytes stay on
-              that line. Blank lines are ignored. F0 counts. F7 only ends SysEx.
+              silence. Blank lines are ignored. Extra bytes never count toward
+              the next wait. F0 counts. F7 only ends SysEx.
             </p>
+            <label className="flex min-h-9 cursor-pointer items-center gap-2 text-notator-text">
+              <input
+                type="checkbox"
+                className="size-4 shrink-0 accent-notator-cyan"
+                checked={carry}
+                onChange={(event) => setCarry(event.target.checked)}
+              />
+              Keep ST input status between replies
+            </label>
+            {carry && (
+              <p>
+                Use for replies from one device. On 3.21, F7 can leave F0 in
+                memory. The next channel status or F0 can end another wait. Byte
+                counts still start over on each line.
+              </p>
+            )}
             <div className="flex flex-wrap gap-1">
               <button
                 type="button"
@@ -196,9 +213,8 @@ export function TransferCheck({
             </div>
             {custom && (
               <p>
-                Each line is a separate reply. A channel status or another F0
-                can end an interrupted SysEx on the Atari. Live EOX waits here
-                require F7.
+                A channel status or another F0 can end an interrupted SysEx on
+                the Atari. Standard sends require F7.
               </p>
             )}
             <p className="font-semibold text-notator-text">

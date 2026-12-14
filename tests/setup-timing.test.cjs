@@ -220,6 +220,68 @@ test("hex replies keep line boundaries, silent waits and partial data without in
   assert(parseReplies("FF".repeat(140000)).error);
 });
 
+test("reply status, Song Position and discarded data reproduce the two sets of 3.21 wait traces", async () => {
+  const { samples } = require("../tools/oracle/reply-state321.cjs");
+  const { generate } = require("../tools/oracle/bulk321.cjs");
+  const { AtariReplyState, stReplyByte } = require("../lib/midi/bulk-transfer.ts");
+  const { parseReplies, transferCheck } = require("../lib/midi/transfer-check.ts");
+  const traces = require("./fixtures/reply-state321.json");
+  let calls = 0, corrected = 0, timed = 0;
+  const hex = (arr) => Buffer.from(arr).toString("hex");
+  assert.equal(Object.keys(samples).length, 88);
+  for (const [key, s] of Object.entries(samples)) {
+    const [ends, timeouts] = traces[key.split("_")[0]];
+    const state = new AtariReplyState();
+    const bytes = [...s.reply, ...(s.second ?? [])];
+    let discard = s.ignore ?? 0;
+    const hits = bytes.filter((b) => {
+      const end = state.push(b, discard > 0);
+      if (discard && stReplyByte(b)) discard--;
+      return end;
+    });
+    assert.equal(hex(hits), ends, key);
+    const doc = await openSonDocument(await generate(s));
+    try {
+      const plan = doc.atariDumpPlan(1, 0);
+      const text = s.secondEox ? [s.reply, s.second].map(hex).join("\n") : hex(bytes);
+      const check = (carry) => transferCheck(
+        doc.extractBulkDump(1, 0),
+        doc.reassembleSysexStreams(1, 0),
+        plan,
+        parseReplies(text, carry, plan).rows,
+      ).original.timeouts;
+      assert.equal(check(true), timeouts, key);
+      calls += hits.length;
+      timed += timeouts;
+      corrected += check(false) - timeouts;
+    } finally {
+      doc.close();
+    }
+  }
+  assert.deepEqual([calls, timed, corrected], [84, 30, 18]);
+});
+
+test("offline reply continuity is optional and never changes a shared song", async (t) => {
+  const { generate } = require("../tools/oracle/bulk321.cjs");
+  const file = await generate({ eox: 128, secondEox: 128, scale: 1 });
+  const doc = await openSonDocument(file);
+  t.after(() => doc.close());
+  await mount(t, editor(doc));
+  const check = $('[aria-label="Offline transfer check"]');
+  await click(check.querySelector("summary"));
+  await click(button("Test reply bytes"));
+  const state = () => check.querySelector('[role="status"]').textContent;
+  await setValue(check.querySelector("textarea"), "F0 7D F7\n90 30 40");
+  assert.match(state(), /1 timeout.*Stops at wait 2/);
+  const carry = check.querySelector('input[type="checkbox"]');
+  await click(carry);
+  assert.match(state(), /No timeout.*Stops at wait 2/);
+  assert.match(check.textContent, /New status interrupted SysEx/);
+  await click(carry);
+  assert.match(state(), /1 timeout.*Stops at wait 2/);
+  assert.deepEqual(Buffer.from(doc.toBytes()), file);
+});
+
 test("paste one reply per wait without sending, changing the song or reusing excess bytes", async (t) => {
   const { source } = require("../tools/oracle/transfer321.cjs");
   const file = await source("cr", 2);

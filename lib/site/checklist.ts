@@ -644,6 +644,11 @@ export const checklist: Area[] = [
         "Two runs of 62 setups checked byte counts, end-of-message waits and replies arriving in pieces. Each run matched the reconstructed bytes of 166 complete packets.",
         "bulk-dump-replies",
       ),
+      compared(
+        "Input status between replies",
+        "With Keep ST input status between replies, the offline check matched 30 timeouts across 88 runs. Starting fresh each time gave 18 extra timeouts. The comparison included Song Position and discarded bytes.",
+        "input-status-between-device-replies",
+      ),
       partial(
         "Missing replies and short packets",
         "Test reply bytes shows the 3.21 byte count and timeouts. The Atari can accept an interrupted reply or keep sending after a timeout. Live end-of-message waits require F7, and live transfers stop on timeout.",

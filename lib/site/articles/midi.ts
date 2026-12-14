@@ -170,6 +170,7 @@ export const midiGuides: Guide[] = [
           "Choose **All replies** to see how many bytes each player would send if the instrument answered on time.",
           "Try **First reply only** or **No replies**. Look for the wait where the web transfer would stop. An Atari could keep sending after the timeout.",
           "Choose **Test reply bytes** and paste one line of hex per wait. Use a dash for a missing reply. Try **F0 7D 0A 0B F7**. Four bytes count toward a byte wait. F7 ends the SysEx message.",
+          "For two end-of-message waits from the same device, try **F0 7D F7** on the first line and **90 30 40** on the second. Select **Keep ST input status between replies**. The Atari remembers F0, so the Note On can end the second wait.",
           "Read the tick beside each packet. A packet saved at tick 302 can run from tick 6 when linked to the first packet. The time spent waiting for the instrument is extra.",
         ],
         note: "A channel message can interrupt a SysEx reply and release the Atari’s wait for its end. The live web transfer waits for F7. Check any missing packet warnings before sending. A final wait can cause 3.21 to treat the track end as instrument data.",

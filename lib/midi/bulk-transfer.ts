@@ -89,6 +89,44 @@ export const BYTE_TIMEOUT_MS = 1250;
 export function stReplyByte(byte: number) {
   return Number.isInteger(byte) && byte >= 0 && byte <= 0xf0;
 }
+
+/** N:18390 clears the EOX wait on a channel status or F0 when the
+ * previous status was F0. N:18b60 clears the wait on F7 but leaves
+ * that previous status in place. The input buffer is separate from
+ * the gate and survives a second wait on the same port. */
+export class AtariReplyState {
+  private exclusive = false;
+  private restore = false;
+  private position = 0;
+
+  /** Return true if this byte took the N:18b72 path. */
+  push(byte: number, discard = false): boolean {
+    if (byte === 0xf7) {
+      this.position = 0;
+      return true;
+    }
+    if (byte === 0xf2) {
+      // N:18406 saves the status for the two-byte Song Position Pointer.
+      this.restore = this.exclusive;
+      this.exclusive = false;
+      this.position = 2;
+    } else if (stReplyByte(byte)) {
+      if (byte >= 0x80) {
+        const wasExclusive = this.exclusive;
+        this.position = 0;
+        this.exclusive = byte === 0xf0;
+        return wasExclusive;
+      }
+      // N:181d6 bypasses assembly when discarding a data byte.
+      if (!discard && this.position > 0) {
+        this.position--;
+        if (!this.position) this.exclusive = this.restore;
+      }
+    }
+    return false;
+  }
+}
+
 export function eoxTimeoutMs(value: number) {
   return value >= 128 ? 1800 : value * 7;
 }

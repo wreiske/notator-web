@@ -147,10 +147,12 @@ Open **MIDI → SysEx Bulk Dump Editor → Check device replies** on a track wit
 
 1. Start with **All replies**. Compare the original byte count with Web MIDI or Serial MIDI. Each reply supplies exactly what the wait needs.
 2. Switch to **First reply only** or **No replies**. The original may carry on after timeouts. A live web transfer stops at the failed wait. A serial adapter attempts to close any unfinished message with F7.
-3. Select **Test reply bytes**. Enter one hex line per wait on ST In 1. Use a dash for no reply. For example, `F0 7D 0A 0B F7` is five bytes long and satisfies a four-byte wait. A five-byte wait still needs one byte. The F7 ends a SysEx message. The check treats each line as an independent timely reply. It skips blank lines, keeps extra bytes on that line and treats missing replies as silence. It does not measure a physical delay.
+3. Select **Test reply bytes**. Enter one hex line per wait on ST In 1. Use a dash for no reply. For example, `F0 7D 0A 0B F7` is five bytes long and satisfies a four-byte wait. A five-byte wait still needs one byte. The F7 ends a SysEx message. By default, the check treats each line as an independent timely reply. It skips blank lines, keeps extra bytes on that line and treats missing replies as silence. It does not measure a physical delay.
 4. Read **3.21 sequence**. A tick beside a step is the original processing position, before time spent waiting. “Saved at” shows where the event is stored. A later packet can be sent from the first packet’s position.
 
 For P_USER 125, try an interrupted reply like `F0 7D 90 25 47`. The Note On interrupts SysEx and ends the Atari’s wait. Live transfers here still require an explicit F7. [See the input counter and end-of-message tests](../tools/oracle/321.md#which-reply-bytes-count).
+
+For two P_USER 125 waits on the same input, put `F0 7D F7` on the first line and `90 30 40` on the second. Select **Keep ST input status between replies**. The 3.21 result changes because the final F7 leaves F0 in the input buffer. The next status can release the second wait. A Song Position Pointer temporarily sets that status aside while its two data bytes arrive. The [two-wait and position tests](../tools/oracle/321.md#input-status-between-device-replies) also cover P_USER 120 discard counts.
 
 If a wait is ignored or the end marker appears as data, check for an intervening event or missing packet in the source. Avoid sending a damaged setup. [See the chained transfer measurements](../tools/oracle/321.md#chained-and-interrupted-transfers).
 

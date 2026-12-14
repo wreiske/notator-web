@@ -106,6 +106,7 @@ async function generate(s) {
     if (s.continue !== undefined) cmd(13, "waitBytesContinue", s.continue);
     if (s.restart !== undefined) cmd(13, "waitBytesRestart", s.restart);
     assert(doc.addSysexPacket(1, 0, 192, [0x7d, 66, 67, 68, 69]) >= 0);
+    if (s.secondEox !== undefined) cmd(193, "waitEox", s.secondEox);
     assert(doc.addSysexPacket(1, 0, 302, [0x7d, 77, 78]) >= 0);
     return Buffer.from(doc.toBytes());
   } finally {
