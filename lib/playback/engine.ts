@@ -591,6 +591,7 @@ export class PlaybackEngine {
   /** Selecting an input clock never starts an unattended transport. */
   setSyncMode(mode: SyncMode): void {
     if (this.syncMode === mode) return;
+    this.recordedLimit = undefined;
     if (this.external) this.pause();
     this.syncMode = mode;
     this.ignoredTimecode = undefined;
@@ -1063,6 +1064,7 @@ export class PlaybackEngine {
   /** Toggle ARRANGE ON (Arrange mode) vs ARRANGE -- (Pattern mode) */
   setArrangeMode(enabled: boolean): void {
     if (this.arrangeMode === enabled) return;
+    this.recordedLimit = undefined;
     this.callbacks.onBufferReset?.();
     const wasPlaying = this.state === "playing";
     this.stopScheduler();
@@ -1110,6 +1112,7 @@ export class PlaybackEngine {
   /** Set Pattern LENGTH override in Pattern mode (null = auto from pattern, 0 = no limit, >0 = ticks) */
   setPatternLengthTicks(ticks: number | null): void {
     if (ticks === this.patternLengthOverride) return;
+    this.recordedLimit = undefined;
     this.patternLengthOverride = ticks;
     if (!this.song || this.isUsingArrangement()) return;
     const pattern = this.song.patterns.find(
@@ -1266,6 +1269,7 @@ export class PlaybackEngine {
       this.song = song;
       return;
     }
+    this.recordedLimit = undefined;
     this.scrubRow = undefined;
     if ((change === "mutes" && this.refreshNotes(song)) ||
         (typeof change === "object" && this.refreshNotes(song, change.notes))) {
@@ -1426,6 +1430,7 @@ export class PlaybackEngine {
   /** Set playback tempo (live-safe during playback — zero jump!) */
   setTempo(bpm: number): void {
     if (!Number.isFinite(bpm)) return;
+    if (this.tempo !== bpm) this.recordedLimit = undefined;
     if (this.state === "playing" && bpm !== this.tempo) this.liveUntil = this.now() + 2;
     this.tempo = Math.max(25, Math.min(250, bpm));
   }
@@ -1449,8 +1454,13 @@ export class PlaybackEngine {
   /** Set pattern/song loop mode */
   setLoop(enabled: boolean): void {
     if (this.loopEnabled === enabled) return;
+    this.recordedLimit = undefined;
     this.loopEnabled = enabled;
     this.refreshEnding();
+  }
+
+  getRecordedLimit(): number | undefined {
+    return this.recordedLimit;
   }
 
   /** A measured run has its own last event tick. Without a recording,
@@ -1506,6 +1516,7 @@ export class PlaybackEngine {
    * Keep the playhead fixed and the setting local to this player. */
   setAtariTiming(enabled: boolean): void {
     if (this.atariTiming === enabled) return;
+    this.recordedLimit = undefined;
     this.atariTiming = enabled;
     if (!this.song) return;
     const pos = this.getSongTick();
@@ -1528,6 +1539,7 @@ export class PlaybackEngine {
   /** Set Cycle mode (loops between Left and Right Locators) */
   setCycle(enabled: boolean): void {
     if (this.cycleEnabled === enabled) return;
+    this.recordedLimit = undefined;
     this.cycleEnabled = enabled;
     this.checkCyclePosition();
   }
@@ -1556,6 +1568,8 @@ export class PlaybackEngine {
 
   /** Set Left & Right Locators (song-absolute ticks in Arrange mode, pattern ticks in Pattern mode) */
   setLocators(leftTick: number, rightTick: number, locate = false): void {
+    if (leftTick !== this.leftLocator || rightTick !== this.rightLocator)
+      this.recordedLimit = undefined;
     this.leftLocator = Math.max(0, this.quantizeTick(leftTick));
     this.rightLocator = Math.max(0, this.quantizeTick(rightTick));
     this.updateCycleTiming();

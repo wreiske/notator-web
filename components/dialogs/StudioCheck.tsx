@@ -12,6 +12,7 @@ import type { UseMidiResult } from "@/lib/midi/use-midi";
 import type { TapeInput } from "@/lib/midi/ltc";
 import { measureReturn, type AudioReturn } from "@/lib/playback/audio-return";
 import type { PlaybackEngine, PlaybackState } from "@/lib/playback/engine";
+import { EndingCheck, type EndingCheckProps } from "./EndingCheck";
 
 const button = "notator-btn min-h-9 rounded px-3 text-xs";
 const hint = "text-notator-text-muted";
@@ -336,7 +337,8 @@ export function StudioCheck({
   busy,
   onSettings,
   onClose,
-}: {
+  ...ending
+}: EndingCheckProps & {
   engine: PlaybackEngine;
   midi: UseMidiResult;
   state: PlaybackState;
@@ -384,7 +386,10 @@ export function StudioCheck({
       </div>
       <div className="space-y-3 text-xs leading-relaxed">
         {tab === "Playback" ? (
-          <Schedule engine={engine} state={state} />
+          <>
+            <Schedule engine={engine} state={state} />
+            <EndingCheck {...ending} engine={engine} busy={busy || state !== "stopped"} />
+          </>
         ) : tab === "MIDI clock" ? (
           <MidiClock midi={midi} onSettings={onSettings} />
         ) : (

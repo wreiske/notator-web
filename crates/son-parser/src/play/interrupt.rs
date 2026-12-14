@@ -91,7 +91,10 @@ fn resolve(
         already_read |= phase == 4;
         if finish == ordinal && already_read {
             finish = finish.checked_add(1).ok_or("Timer out of range")?;
-        } else if finish.checked_add(1) == Some(ordinal) && !already_read {
+        } else if finish.checked_add(1) == Some(ordinal) {
+            // If the outer interrupt has *already* reached the limit,
+            // a carry between N:16410 and N:16418 can still complete
+            // another scan. Return to the pending Stop, no extra carry.
             finish = ordinal;
         }
         previous = ordinal;
@@ -171,6 +174,12 @@ mod tests {
         s.busy = vec![(208, 4), (209, 1), (210, 2)];
         let end = resolve(&s, 0, 2, 360, 416).unwrap();
         assert_eq!((end.live_tick, end.last_tick), (422, 422));
+        s.busy = vec![(222, 4), (225, 4)];
+        let end = resolve(&s, 0, 1, 210, 224).unwrap();
+        assert_eq!((end.live_tick, end.last_tick), (225, 225));
+        s.busy.push((226, 2));
+        let end = resolve(&s, 0, 1, 210, 224).unwrap();
+        assert_eq!((end.live_tick, end.last_tick), (226, 225));
     }
 
     #[test]

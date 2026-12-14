@@ -145,8 +145,13 @@ export const checklist: Area[] = [
       ),
       partial(
         "Atari playback limit",
-        "Atari limit also works across Arrange rows and before a later Stop. All 1,552 pulses matched in 56 tests. In six cases the Atari sent one more controller on a row change. Screen updates can also stop playback early.",
+        "The fixed limit matches the timer threshold. The Atari can stop earlier on a screen update or process more events when opening a new row. A .SON alone cannot give the exact cutoff for each run.",
         "open-playback-and-the-atari-stop-limit",
+      ),
+      compared(
+        "Recorded Atari ending",
+        "Studio check can use a recording of the original timer input. All 382 short runs matched, including 79 stops from screen updates. A saved Stop still takes precedence when it comes first.",
+        "recorded-playback-limits",
       ),
       tested(
         "Audio return measurement",

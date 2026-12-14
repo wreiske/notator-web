@@ -523,6 +523,31 @@ test("a saved Stop before the timer limit wins", async (t) => {
   assert.equal(clocks.length, 49);
 });
 
+test("a measured cutoff stays local to one set of transport settings", (t) => {
+  const {engine} = timerRows(t, 128);
+  const receive = () => {
+    engine.setEndingMode("atari", {startTick:0, lastTick:130, liveTick:136, displayStop:false});
+    assert.equal(engine.getRecordedLimit(),130);
+  };
+  const moves = [
+    () => engine.setLoop(true),
+    () => engine.setLoop(false),
+    () => engine.setTempo(101),
+    () => engine.setCycle(true),
+    () => engine.setLocators(10, 96),
+    () => engine.setAtariTiming(true),
+    () => engine.setArrangeMode(false),
+    () => engine.setPatternLengthTicks(46),
+    () => engine.setSyncMode("midiClock"),
+    () => engine.setEndingMode("finite"),
+  ];
+  for (const move of moves) {
+    receive();
+    move();
+    assert.equal(engine.getRecordedLimit(),undefined,String(move));
+  }
+});
+
 test("a stall and a whole-song loop respect the selected ending", async (t) => {
   const { engine, pump, output } = timerRows(t, 130);
   engine.setEndingMode("atari");

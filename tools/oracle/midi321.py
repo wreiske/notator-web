@@ -220,31 +220,32 @@ def setup_trace(init, root, branches):
 def setup_positions(log, target, branches):
     reports = []
     branch = None
-    for line in log.read_bytes().splitlines():
-        pc = re.search(rb'pc = \$([0-9a-f]+)', line, re.I)
-        if pc:
-            branch = branches.get(int(pc[1], 16) - 0x5f94)
-        elif branch and line.startswith(b'0002013E:'):
-            values = line.split()
-            live = int(b''.join(values[1:5]), 16)
-            processed = int(b''.join(values[9:13]), 16)
-            reports.append(dict(branch=branch, live=live - 7680, processed=processed - 7680))
-        elif branch and branches is SETUP_TIMER and line.startswith(b'000200C2:') and reports:
-            reports[-1]['carries'] = int(b''.join(line.split()[1:3]), 16)
-        elif branch and branches is SETUP_OFF and line.startswith(b'0002002E:') and reports:
-            values = line.split()
-            reports[-1]['releaseSeek'] = values[1:3] != values[5:7]
-            branch = None
-        elif branch and branches is REPLIES and line.startswith(b'00020100:') and reports:
-            values = line.split()
-            reports[-1].update(count=int(b''.join(values[1:3]), 16),
-                               discard=int(b''.join(values[3:5]), 16),
-                               waiting=int(b''.join(values[7:9]), 16))
-        elif branch and (branches is BULK or branches is REPLIES) and line.startswith(b'  D0 ') and reports:
-            reports[-1]['value'] = int(line.split()[5], 16) & 255
-            if branches is REPLIES:
-                reports[-1]['input'] = int(line.split()[1], 16) & 255
-            branch = None
+    with log.open('rb') as debug:
+        for line in debug:
+            pc = re.search(rb'pc = \$([0-9a-f]+)', line, re.I)
+            if pc:
+                branch = branches.get(int(pc[1], 16) - 0x5f94)
+            elif branch and line.startswith(b'0002013E:'):
+                values = line.split()
+                live = int(b''.join(values[1:5]), 16)
+                processed = int(b''.join(values[9:13]), 16)
+                reports.append(dict(branch=branch, live=live - 7680, processed=processed - 7680))
+            elif branch and branches is SETUP_TIMER and line.startswith(b'000200C2:') and reports:
+                reports[-1]['carries'] = int(b''.join(line.split()[1:3]), 16)
+            elif branch and branches is SETUP_OFF and line.startswith(b'0002002E:') and reports:
+                values = line.split()
+                reports[-1]['releaseSeek'] = values[1:3] != values[5:7]
+                branch = None
+            elif branch and branches is REPLIES and line.startswith(b'00020100:') and reports:
+                values = line.split()
+                reports[-1].update(count=int(b''.join(values[1:3]), 16),
+                                   discard=int(b''.join(values[3:5]), 16),
+                                   waiting=int(b''.join(values[7:9]), 16))
+            elif branch and (branches is BULK or branches is REPLIES) and line.startswith(b'  D0 ') and reports:
+                reports[-1]['value'] = int(line.split()[5], 16) & 255
+                if branches is REPLIES:
+                    reports[-1]['input'] = int(line.split()[1], 16) & 255
+                branch = None
     target.write_text(json.dumps(reports) + '\n')
 
 
@@ -566,6 +567,9 @@ def instrument(hatari, work, options):
                      else SETUP if os.getenv('ORACLE_SETUP') else None)
             if setup:
                 setup_trace(init, root, setup)
+            if os.getenv('ORACLE_LIMIT') == 'inputs':
+                import limit321
+                limit321.capture(init, START_FRAME)
             if faders:
                 fader_trace(init, root)
             if record:
@@ -613,7 +617,9 @@ def instrument(hatari, work, options):
                             input_file.write_bytes(data)
                         elif key != 'capture' and not key.startswith('gate '):
                             conn.sendall(f'hatari-event {key}\n'.encode())
-                    if process.wait(timeout=135):
+                    # Full interrupt traces can span 22 minutes in Atari time.
+                    wait = 720 if os.getenv('ORACLE_TRACE_FROM_VBL') else 135
+                    if process.wait(timeout=wait):
                         raise RuntimeError('Hatari exited abnormally')
             finally:
                 if process.poll() is None:
@@ -638,6 +644,8 @@ def instrument(hatari, work, options):
                 counter_inputs(log, work / 'counter.json')
         if setup:
             setup_positions(log, work / 'setup.json', setup)
+        if os.getenv('ORACLE_LIMIT') == 'inputs':
+            limit321.export(log, work / 'interrupts.json')
         if touch:
             touch_writes(log, work / 'touch.json')
         if faders:
@@ -754,6 +762,9 @@ def main():
         sys.exit('The Atari did not create PROBE.IMG. Check end.png.')
     if not (work / 'midi.txt').is_file():
         sys.exit('Capture failed. Check the adapter output.')
+    if os.getenv('ORACLE_LIMIT') == 'inputs':
+        import limit321
+        limit321.package(args.song, work)
     if rc:
         print('Song could not be re-saved after playback. Check end.png.', file=sys.stderr)
     print(f'Recorded {work / "midi.txt"}')

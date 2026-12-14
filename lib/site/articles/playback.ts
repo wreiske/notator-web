@@ -29,6 +29,7 @@ export const playbackGuide: Guide = {
         ["Late or skipped", "A note was already more than 1 ms late. After 50 ms the player skips the attack to avoid a burst of old notes."],
         ["Recoveries", "The player had to jump to the current position. Notes crossed by that jump are outside the skipped count."],
         ["DIN cable estimate", "With DIN timing on, check how long a message had to wait for earlier traffic on the same output. The player counts paced messages and estimates cable bytes across all outputs."],
+        ["Atari playback limit", "See when a screen update could request Stop and when the timer checks the position. Both readings use the current song’s bars and beats."],
       ],
       note: "Use **Reset counts**, close the dialog and repeat the passage with another buffer setting. A clean reading still leaves the interface, speakers and headphones to check.",
     },
@@ -64,6 +65,15 @@ export const playbackGuide: Guide = {
       title: "Choose where an open song ends",
       body: "If the song has no saved Stop, turn off whole-song looping and select **Flags → Playback end**. **Follow track loops** keeps repeating parts running. **Play once** uses the last pattern’s estimated length. **Manual stop** keeps the clock going, even in silence.",
       note: "At 120 BPM, **Atari limit** stops after about 45 minutes at 192 ticks per quarter or 22½ minutes at 384. If a Stop marker comes later, **Playback end** lets you switch between **Saved Stop** and **Atari limit**. A busy Atari can stop a little earlier or later. Changing this setting leaves the file alone.",
+    },
+    {
+      title: "Compare an Atari ending",
+      body: "A busy Atari can finish scanning events before or after the timer reaches its limit. For a closer comparison, open the exact .SON used for a constant-tempo emulator run. In **MIDI → Studio check → Playback**, expand **Atari playback limit** and follow the capture instructions.",
+      steps: [
+        "Stop the player. Use internal sync, Atari ST timing and the original tempo, Cycle and locator settings. Leave whole-song looping off.",
+        "Choose **Check recording** and select **ending.json**. The player checks the song and the timer input on this device.",
+        "Compare **Recorded clock** with **Last event scan**. Choose **Use recorded end** to stop at that scan. Changing the music or choosing **Use fixed limit** clears this choice.",
+      ],
     },
     {
       title: "Narrow down a hardware issue",

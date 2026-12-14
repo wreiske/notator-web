@@ -4517,6 +4517,16 @@ function PlayerContent() {
       {showStudioCheck && engineRef.current && (
         <StudioCheck
           engine={engineRef.current}
+          song={song}
+          doc={docRef.current}
+          atariEnd={endingMode === "atari"}
+          allowEnding={!loopEnabled && atariTiming && (arrangeMode || patternLengthOverride == null)}
+          onEnding={(ending) => {
+            engineRef.current?.setEndingMode("atari", ending);
+            setEndingMode("atari");
+            setShowStudioCheck(false);
+            showNotice(ending ? "Using this recording’s final event tick for Atari limit." : "Using the fixed Atari limit.");
+          }}
           midi={midi}
           tape={tape}
           busy={tracking || stepInputActive || clockState === "locked" || clockState === "waiting"}
