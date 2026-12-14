@@ -69,6 +69,11 @@ export const checklist: Area[] = [
         "clock-rate-and-cable-time",
       ),
       compared(
+        "Atari metronome",
+        "All 5,352 chip beats and 2,676 MIDI click pairs matched across 432 captures. The pulse intervals from the second beat stayed within 0.705 ms. Choose Flags → Click sound for the Atari voice.",
+        "atari-metronome",
+      ),
+      compared(
         "Clock on and off events",
         "Four captures checked switches at a pulse boundary and the clock on a pattern 0 stop tick.",
         "midi-clock-switches",

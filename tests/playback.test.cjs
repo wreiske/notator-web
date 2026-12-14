@@ -254,6 +254,25 @@ test("MIDI Click selects its own port and external clock is never echoed", async
   assert.deepEqual(clocks, []);
 });
 
+test("Atari Click plays alongside MIDI Click and lets the final beat finish on natural Stop", async t => {
+  const transport = { playClick: true, midiClick: true, midiTiming: { port: 0, channel: 3, note: 50, velocity: 95 } };
+  const {engine, clicks, synth, pump} = setup(t, [[track([])]], 192, {transport, stopTick: 192});
+  const sent = [];
+  engine.setMidiOutput({ id: "m", send(b, at) { if (at !== undefined) sent.push(b); } });
+  engine.setAtariClick(true);
+  await engine.start();
+  pump(0.44);
+  pump(0.501);
+  assert.deepEqual(clicks, [0, 0.5]);
+  assert.deepEqual(synth.playClick.mock.calls.map(c => c.arguments[2]), [true, true]);
+  assert.deepEqual(sent, [[147,50,95],[147,50,0],[147,50,95],[147,50,0]]);
+  assert.equal(engine.getState(), "stopped");
+  assert.equal(synth.panic.mock.calls.at(-1).arguments[0], true);
+  await engine.start();
+  engine.stop(true);
+  assert.equal(synth.panic.mock.calls.at(-1).arguments[0], false);
+});
+
 test("a MIDI click mapped to the internal synth still plays once", async t => {
   const transport = { playClick: true, midiClick: true, midiTiming: {port: 2, velocity: 80} };
   const {engine, clicks} = setup(t, [[track([])]], 768, {transport});

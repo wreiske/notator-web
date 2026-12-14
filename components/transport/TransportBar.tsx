@@ -79,6 +79,8 @@ interface TransportBarProps {
   autoBuffer?: boolean;
   onToggleBuffer?: () => void;
   atariTiming?: boolean;
+  atariClick?: boolean;
+  onToggleClickSound?: () => void;
   dinTiming?: boolean;
   onToggleDin?: () => void;
   runningStatus?: boolean;
@@ -235,6 +237,8 @@ export function TransportBar({
   classicCycle,
   onToggleCycleTiming,
   atariTiming,
+  atariClick,
+  onToggleClickSound,
   dinTiming,
   onToggleDin,
   runningStatus,
@@ -753,6 +757,12 @@ export function TransportBar({
             onClick: onToggleClick,
             disabled: !hasSong,
           },
+          ...(onToggleClickSound ? [{
+            label: "Click sound",
+            suffix: atariClick ? "Atari ST" : "Accented",
+            onClick: onToggleClickSound,
+            disabled: !hasSong,
+          }] : []),
           { label: "", separator: true },
           {
             label:
@@ -980,6 +990,8 @@ export function TransportBar({
       classicCycle,
       onToggleCycleTiming,
       atariTiming,
+      atariClick,
+      onToggleClickSound,
       dinTiming,
       onToggleDin,
       runningStatus,

@@ -533,6 +533,7 @@ def instrument(hatari, work, options):
             input_file.write_bytes(b'')
             data = Path(stream).read_bytes()
         score = bool(os.getenv('ORACLE_SCORE'))
+        psg = os.getenv('ORACLE_PSG') == '1'
         signals = [(START_FRAME, 'keypress 18' if score else 'keypress 112')]  # E or keypad 0
         if os.getenv('ORACLE_DISMISS'):
             signals[0:0] = [(READY_FRAME, 'keypress 28'), (1900, 'keypress 114')]  # Return closes the startup Notepad
@@ -546,8 +547,14 @@ def instrument(hatari, work, options):
                 signals[0] = (START_FRAME, 'capture')
             signals.extend(edits)
             signals.sort()
+        if psg:
+            import psg321
+            signals.insert(0, (START_FRAME-25, 'capture'))
+            options[options.index('--sound')+1] = '44100'
         boot = Path(options[options.index('--parse')+1])
         with boot.open('a') as init:
+            if psg:
+                psg321.capture(init, root)
             matrix = bool(os.getenv('ORACLE_MATRIX_INPUT'))
             if matrix:
                 matrix_trace(init, root)
@@ -603,6 +610,8 @@ def instrument(hatari, work, options):
                 init.write(f'b VBL = {frame} :once :file {marker} :noinit\n')
         cmd = [hatari, *options, '--control-socket', endpoint, '--midi-in', str(input_file) if stream else '/dev/null',
                '--midi-out', str(raw), '--trace', 'midi_raw', '--trace-file', str(trace)]
+        if psg:
+            cmd[cmd.index('--trace')+1] = 'midi_raw,psg_write'
         if os.getenv('ORACLE_PARALLEL'):
             cmd.extend(['--printer', str(work / 'parallel.bin')])
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as server:
@@ -611,8 +620,9 @@ def instrument(hatari, work, options):
             server.settimeout(10)
             log = root / 'debug'
             with log.open('wb') as debug:
-                capture_debug = taps or touch or record or faders or setup or status or matrix or stems
-                process = subprocess.Popen(cmd, stderr=debug if capture_debug else None)
+                capture_debug = taps or touch or record or faders or setup or status or matrix or stems or psg
+                process = subprocess.Popen(cmd, stderr=debug if capture_debug else None,
+                                           env={**os.environ, 'SDL_AUDIODRIVER': 'dummy'} if psg else None)
             try:
                 conn, _ = server.accept()
                 with conn:
@@ -623,6 +633,8 @@ def instrument(hatari, work, options):
                             if process.poll() is not None or time.monotonic() >= timeout:
                                 raise RuntimeError(f'Hatari did not reach frame {frame}')
                             time.sleep(.001)
+                        if psg and frame == START_FRAME-25:
+                            conn.sendall(f'hatari-path soundout {root}/click.wav\nhatari-shortcut recsound\n'.encode())
                         if stream and frame == START_FRAME:
                             input_file.write_bytes(data)
                         elif key != 'capture' and not key.startswith('gate '):
@@ -669,6 +681,8 @@ def instrument(hatari, work, options):
             tap_inputs(log, work / 'taps.json')
         if stream:
             export_input(trace, work / 'input.txt', data)
+        if psg:
+            psg321.export(log, trace, root, work, START_FRAME)
         if not score:
             export(trace, work / 'midi.txt', raw, allow_silence=bool(edits))
 

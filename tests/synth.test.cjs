@@ -79,6 +79,32 @@ function fixture(t) {
   return { synth, piano, other, kit, sources, decodes, requests };
 }
 
+test("Atari transients retrigger one channel, survive a natural cut and obey Panic", async t => {
+  const { synth, sources } = fixture(t);
+  await synth.init();
+  const ctx = synth.getAudioContext();
+  ctx.sampleRate = 48000;
+  ctx.createBuffer = (channels, frames, rate) => {
+    const pcm = new Float32Array(frames);
+    return { duration: frames / rate, getChannelData: () => pcm };
+  };
+  synth.playClick(true, 1.1, true);
+  synth.playClick(false, 1.12, true);
+  assert.equal(sources[0].stopTime, 1.12);
+  const second = sources[1];
+  const pcm = second.buffer.getChannelData(0);
+  assert(Math.max(...pcm) > 0.5);
+  assert(Math.max(...pcm.slice(4800).map(Math.abs)) < 0.001);
+  ctx.currentTime = 1.121;
+  synth.panic(true);
+  assert.equal(second.stopTime, undefined);
+  synth.panic();
+  assert.equal(second.stopTime, 1.121);
+  synth.playClick(true, 1.24, true);
+  synth.panic(true);
+  assert.equal(sources[2].stopTime, 1.121);
+});
+
 test("U-20 layers keep live mixer moves through controller lookahead and retire together", async t => {
   const { synth, sources } = fixture(t);
   const { timbreLayers } = require("../lib/midi/roland-u20.ts");

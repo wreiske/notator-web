@@ -423,6 +423,7 @@ export class PlaybackEngine {
 
   // Metronome Click
   private clickEnabled: boolean = false;
+  private atariClick = false;
 
   // Live Recording (Record / Punch / Drop / Autodrop)
   private recordArmed: boolean = false;
@@ -912,9 +913,11 @@ export class PlaybackEngine {
     const transport = this.song?.transport;
     const midi = transport?.midiClick && transport.midiTiming;
     const out = midi && this.scheduledOutput(midi.port, undefined, "click");
-    if (!midi || !out) {
-      this.synth.playClick(accent, when);
-    } else {
+    // N:15e3e triggers the sound chip before the optional N:17340
+    // MIDI pair. The accented browser click stays a fallback.
+    if (this.atariClick || !midi || !out)
+      this.synth.playClick(accent, when, this.atariClick);
+    if (midi && out) {
       // Zero is the saved default for each field independently. The ST
       // follows the attack with an immediate velocity-zero release.
       const time = when === undefined ? undefined : this.midiTime(when);
@@ -1676,7 +1679,11 @@ export class PlaybackEngine {
     return { start: this.editorLoopStart, end: this.editorLoopEnd };
   }
 
-  /** Toggle metronome click */
+  /** Select a local click voice without modifying either saved click flag. */
+  setAtariClick(enabled: boolean): void {
+    this.atariClick = enabled;
+  }
+
   setClickEnabled(enabled: boolean): void {
     if (this.clickEnabled !== enabled) this.clearDinCounter();
     this.clickEnabled = enabled;
@@ -2648,7 +2655,7 @@ export class PlaybackEngine {
    * - If `forceRewind === true` or already stopped/paused: rewinds to Left Locator
    *   (if Cycle is active) or tick 0.
    */
-  stop(forceRewind: boolean = false): void {
+  stop(forceRewind: boolean = false, reason?: "natural"): void {
     this.callbacks.onBufferReset?.();
     const endTake = this.recordingNow ? this.takeTick() : undefined;
     this.launchId++;
@@ -2665,7 +2672,9 @@ export class PlaybackEngine {
 
     this.cancelCountIn();
     this.stopScheduler();
-    this.silenceAll();
+    // On an automatic Stop the PSG can still sound on the terminal
+    // beat. Manual Stop and Panic always cancel the entire queue.
+    this.silenceAll(reason === "natural" && this.atariClick);
     if (wasPlaying && this.midiClockEnabled && this.midiClockTransport) {
       this.midiClockTransport.sendRealtime(0xfc); // MIDI Stop
     }
@@ -3360,7 +3369,7 @@ export class PlaybackEngine {
     // waits for its last scheduled byte. Manual Stop and Panic never do.
     if (this.drainEnd !== undefined) {
       if (!this.flushWire(nowMs)) return;
-      if (!this.wire || (!this.wire.busy(nowMs) && !this.devices.waiting)) this.stop(true);
+      if (!this.wire || (!this.wire.busy(nowMs) && !this.devices.waiting)) this.stop(true, "natural");
       else this.schedulerTimer = setTimeout(this.scheduleLoop, this.LOOKAHEAD_MS);
       return;
     }
@@ -3429,7 +3438,7 @@ export class PlaybackEngine {
             break;
           }
           if (this.editorLength !== null) this.stopEditor();
-          else this.stop(true);
+          else this.stop(true, "natural");
           return;
         }
         break;
@@ -3948,12 +3957,12 @@ export class PlaybackEngine {
   }
 
   /** Silence all active notes across internal synth and all mapped hardware ports */
-  private silenceAll(): void {
+  private silenceAll(finishBeat = false): void {
     this.closeWire();
     this.devices.reset();
     this.pendingAttacks = [];
     this.localNotes = [];
-    this.synth.panic();
+    this.synth.panic(finishBeat);
     const paniced = new Set<string>();
     if (this.midiOutput) {
       midiPanic(this.midiOutput);

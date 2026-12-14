@@ -8,7 +8,7 @@ export const playbackGuide: Guide = {
   description:
     "Compare a busy passage with a known demo, change the browser synth buffer and check why a song repeats, pauses or stops early.",
   keywords:
-    "stutter glitch delay audio skips choppy performance playback loops stop tempo timing lag buffer MIDI clock studio check round trip latency microphone",
+    "stutter glitch delay audio skips choppy performance playback loops stop tempo timing lag buffer MIDI clock studio check round trip latency microphone metronome click Atari ST YM2149",
   action: alexa,
   parts: [
     {
@@ -19,6 +19,15 @@ export const playbackGuide: Guide = {
       title: "Separate sound from timing",
       body: "Under **Flags → Synth buffer**, choose **Automatic** for uninterrupted listening. It schedules further ahead when the browser is busy or the tab is hidden. Choose **Live** for faster response to tempo gestures. Return to the same passage for each test.",
       note: "Recording, external MIDI and clock-following use shorter scheduling windows. A browser can still suspend audio. Keep the player in front for a performance.",
+    },
+    {
+      title: "Hear the Atari metronome",
+      body: "Turn on **CLICK** and choose **Flags → Click sound** to switch from **Accented** to **Atari ST**. The Atari sound has a short, steady pitch on every beat. It follows the meter, including triplet divisions. This sound choice stays with the player for the session.",
+      steps: [
+        "To hear the Atari click alongside an external metronome, enable **MIDI CLICK** in the song settings and route its port to your instrument.",
+        "For an external click alone, return to **Accented** with that output connected. With no MIDI click output the player sounds an accented beat locally.",
+        "If both clicks sound slightly apart, check the instrument and audio delays. Try **MIDI → Studio check** before changing the notes.",
+      ],
     },
     {
       title: "Find out if the player fell behind",

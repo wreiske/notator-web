@@ -310,6 +310,7 @@ function PlayerContent() {
   }, [song?.tracks]);
   const [loopEnabled, setLoopEnabled] = useState(false);
   const [atariTiming, setAtariTiming] = useState(true);
+  const [atariClick, setAtariClick] = useState(false);
   const [autoBuffer, setAutoBuffer] = useState(true);
   const [dinTiming, setDinTiming] = useState<"direct" | "full" | "running">("direct");
   const [classicCycle, setClassicCycle] = useState(false);
@@ -1382,6 +1383,14 @@ function PlayerContent() {
     engineRef.current?.setAutodropEnabled(next);
     persistTransport({ autodrop: next });
   }, [autodropEnabled, persistTransport]);
+
+  const handleToggleClickSound = useCallback(() => {
+    const enabled = !atariClick;
+    setAtariClick(enabled);
+    engineRef.current?.setAtariClick(enabled);
+    showNotice(enabled ? "Atari ST click on every beat, alongside any MIDI Click."
+      : "Accented click when no MIDI Click output is connected.");
+  }, [atariClick, showNotice]);
 
   const handleToggleClick = useCallback(() => {
     const next = !clickEnabled;
@@ -3565,6 +3574,8 @@ function PlayerContent() {
         onCycleEnding={handleCycleEnding}
         classicCycle={classicCycle}
         atariTiming={atariTiming}
+        atariClick={atariClick}
+        onToggleClickSound={handleToggleClickSound}
         dinTiming={dinTiming !== "direct"}
         onToggleDin={handleToggleDin}
         runningStatus={dinTiming === "running"}

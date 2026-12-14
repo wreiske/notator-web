@@ -5,6 +5,7 @@
 
 import { neutral, response, Vibrato, type Response } from "./modulation";
 import { CanvasEffects, type SendMix } from "./gs-effects";
+import { atariClickSeconds, renderAtariClick } from "./atari-click";
 import { gsTone, gsPad } from "./gs-tones";
 import { gsController, gsPrograms, gsReceivesNotes, gsTuning,
   gsVelocity, gsWritesTone, type GsSetup } from "./sound-canvas";
@@ -227,7 +228,8 @@ export class SynthFallback {
   ]);
   private voices = Array.from({ length: 16 * PORTS }, () => new Set<Voice>());
   private hrPools = new Map<number, Set<Voice>>();
-  private clicks = new Set<OscillatorNode>();
+  private clicks = new Set<AudioScheduledSourceNode>();
+  private lastAtariClick?: { source: AudioBufferSourceNode; start: number; end: number };
 
   /** Initialize on a user gesture. Sample downloads never block transport. */
   async init(): Promise<void> {
@@ -1315,9 +1317,29 @@ export class SynthFallback {
     if (envelope) envelope.duration = Math.max(0, voice.end - envelope.when);
   }
 
-  playClick(accent: boolean, when?: number): void {
+  playClick(accent: boolean, when?: number, atari = false): void {
     if (!this.audioContext || !this.masterGain) return;
     const t = this.time(when);
+    if (atari) {
+      const ctx = this.audioContext;
+      const buffer = ctx.createBuffer(1, Math.ceil(ctx.sampleRate * atariClickSeconds), ctx.sampleRate);
+      renderAtariClick(buffer.getChannelData(0), ctx.sampleRate, t);
+      // The Atari has one tone A. A rapid subdivision retriggers that
+      // channel instead of layering a second oscillator on top of it.
+      if (this.lastAtariClick && this.lastAtariClick.end > t)
+        this.lastAtariClick.source.stop(t);
+      const source = ctx.createBufferSource();
+      source.buffer = buffer;
+      this.clicks.add(source);
+      source.onended = () => {
+        this.clicks.delete(source);
+        if (this.lastAtariClick?.source === source) this.lastAtariClick = undefined;
+      };
+      source.connect(this.masterGain);
+      source.start(t);
+      this.lastAtariClick = { source, start: t, end: t + buffer.duration };
+      return;
+    }
     const osc = this.audioContext.createOscillator();
     const gain = this.audioContext.createGain();
     osc.type = accent ? "triangle" : "sine";
@@ -1336,15 +1358,21 @@ export class SynthFallback {
     osc.stop(t + 0.036);
   }
 
-  cancelClicks(): void {
+  cancelClicks(finishBeat = false): void {
     const now = this.time();
-    for (const click of this.clicks) click.stop(now);
-    this.clicks.clear();
+    const keep = finishBeat && this.lastAtariClick && this.lastAtariClick.start <= now
+      ? this.lastAtariClick.source : undefined;
+    for (const click of this.clicks) {
+      if (click === keep) continue;
+      click.stop(now);
+      this.clicks.delete(click);
+    }
+    if (!keep) this.lastAtariClick = undefined;
   }
 
   /** Cancel scheduled as well as sounding voices, clicks and mixer changes. */
-  panic(): void {
-    this.cancelClicks();
+  panic(finishBeat = false): void {
+    this.cancelClicks(finishBeat);
     this.hrPools.clear();
     this.cancelPortVolumes(false);
     this.soloKeys.clear();
