@@ -136,6 +136,12 @@
 #event-list-dialog .event-body { min-width: 0; }
 .event-scroll { scroll-padding-top: 38px; }
 .event-timing > button { flex-shrink: 0; }
+@media (min-width: 1101px) and (min-height: 601px) {
+  .event-timing { flex-wrap: wrap; }
+  .event-timing .notator-btn { padding-inline: 5px; }
+  .event-timing [aria-label="Event playback"] { padding-left: 0; }
+  .event-timing > .event-source-position { width: 15ch; text-align: right; }
+}
 @media (max-width: 1100px), (max-height: 600px) {
   #event-list-dialog {
     width: 100%;

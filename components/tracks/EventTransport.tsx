@@ -32,6 +32,7 @@ export interface EventPlayback {
   muted: boolean;
   soloed: boolean;
   blocked: boolean;
+  arrange?: { enabled: boolean; toggle: () => void };
   toggleMute: () => void;
   toggleSolo: () => void;
   start: () => void;
@@ -78,6 +79,8 @@ function Counter({
 
 export function eventTransportKey(code: string) {
   switch (code) {
+    case "KeyA":
+      return "arrange";
     case "Numpad0":
     case "Digit0":
       return "start";
@@ -246,6 +249,19 @@ export function EventTransport({
         </select>
       )}
       <Counter playback={playback} signatures={signatures} />
+      {playback.arrange && (
+        <button
+          type="button"
+          className={toggle}
+          aria-keyshortcuts="A"
+          aria-pressed={playback.arrange.enabled}
+          disabled={blocked}
+          title="Switch between Arrange and this pattern · A"
+          onClick={() => act("arrange")}
+        >
+          Arrange
+        </button>
+      )}
       <button
         type="button"
         className={button}

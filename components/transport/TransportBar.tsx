@@ -1086,6 +1086,7 @@ export function TransportBar({
             ["Shift + Backspace", "Name or initialize the selected track"],
             ["Shift + N", "Name the current pattern"],
             ["O / C", "Toggle Solo or Cycle"],
+            ["A", "Switch between Arrange and Pattern, also in the event list"],
             ["K", "Edit the arrangement"],
             ["Q / G", "Recall Quantize or Groove on this track"],
             ["V", "Apply dynamics from the current user groove"],
@@ -1187,7 +1188,8 @@ export function TransportBar({
               ? "border-notator-highlight-bright bg-notator-highlight text-white"
               : "border-notator-border bg-notator-bg text-notator-text-dim hover:border-notator-accent hover:text-notator-text"
           }`}
-          title="Toggle Arrange Mode (ARRANGE ON) vs Pattern Mode (ARRANGE --)"
+          title="Toggle Arrange Mode (ARRANGE ON) vs Pattern Mode (ARRANGE --) · A"
+          aria-keyshortcuts="A"
           id="btn-arrange-mode"
         >
           ARRANGE {arrangeMode ? "ON" : "--"}

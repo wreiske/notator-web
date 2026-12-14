@@ -177,6 +177,7 @@ export const firstSteps: Guide[] = [
           ["[ and ]", "Step one bar back or forward"],
           ["↑ and ↓", "Select a track"],
           ["O and C", "Toggle Solo or Cycle respectively"],
+          ["A", "Switch between Arrange and Pattern in the player, event list or Matrix"],
           ["1–99", "Inspect a pattern, or play it with Arrange off"],
           ["Shift + Backspace", "Name or initialize the selected track"],
           ["Shift + N", "Name the current pattern"],

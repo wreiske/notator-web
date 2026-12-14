@@ -208,6 +208,11 @@ export const checklist: Area[] = [
         "matrix-drags-and-stamps",
       ),
       compared(
+        "Arrange shortcut in three views",
+        "Press A in the player, event list or Matrix. All 72 tests matched the saved Arrange switch and events, including Shift and Caps Lock.",
+        "arrange-key",
+      ),
+      compared(
         "Matrix divider",
         "Drag to resize the grid in steps of 16 rows. We checked the divider and saved track in 122 cases, from keyboard only to 256 rows.",
         "matrix-divider",

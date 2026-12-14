@@ -521,6 +521,7 @@ export function EventListEditor({
     if (action === "mute") return playback.toggleMute();
     if (action === "stop") return playback.stop();
     if (playback.blocked && !(action === "cont" && playback.playing)) return;
+    if (action === "arrange") return playback.arrange?.toggle();
     if (action === "start") {
       setFollowing(true);
       return playback.start();
@@ -1097,7 +1098,7 @@ export function EventListEditor({
               Pickup clock
             </button>
           )}
-          <span className="text-notator-text-muted ml-1 hidden text-[10px] tabular-nums xl:inline">
+          <span className="event-source-position text-notator-text-muted ml-1 hidden text-[10px] tabular-nums xl:inline">
             {focused
               ? eventPosition(
                   focused.fileTick + globalOffset,

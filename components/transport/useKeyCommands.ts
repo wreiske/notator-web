@@ -28,6 +28,7 @@ interface Options {
   select: (slot: number) => void;
   open: (w: KeyWindow) => void;
   toggle: (solo: boolean) => void;
+  arrange?: () => void;
 }
 
 export function useKeyCommands({
@@ -43,6 +44,7 @@ export function useKeyCommands({
   select,
   open,
   toggle,
+  arrange,
 }: Options) {
   const [bindings] = useState(() => new KeyBindings());
   const shift = useRef(0);
@@ -106,6 +108,11 @@ export function useKeyCommands({
       }
     }
     if (events) return false;
+    if (arrange && !e.shiftKey && e.code === "KeyA") {
+      e.preventDefault();
+      if (!e.repeat) arrange();
+      return true;
+    }
     const slot = trackNumber(key, context.slot, context.tracks);
     if (slot !== null) {
       e.preventDefault();

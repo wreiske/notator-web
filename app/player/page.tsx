@@ -336,6 +336,7 @@ function PlayerContent() {
   } | null>(null);
   const [trackClipboard, setTrackClipboard] = useState(false);
   const [eventList, setEventList] = useState<{
+    displayedPattern: number;
     pattern: number;
     track: number;
     drumNames?: string[];
@@ -1691,6 +1692,7 @@ function PlayerContent() {
         const name = track.name || `Track ${track.trackIndex + 1}`;
         setEventList({
           ...target,
+          displayedPattern: activePatternIndex,
           matrix,
           pinned: track,
           timeline: eventTimeline(song, track, snapshot, engine.isUsingArrangement(),
@@ -2593,14 +2595,13 @@ function PlayerContent() {
 
   // A note edit can move the last audible interrupt and change both
   // the loop edge and the computed length of an otherwise open row.
-  const updateEventSnapshot = useCallback((snapshot: EventSnapshot, data?: SongData) => {
+  const updateEventSnapshot = useCallback((snapshot: EventSnapshot, data?: SongData, opened?: number) => {
     const engine = engineRef.current;
     if (!eventList || !engine) return;
     const previous = eventList.timeline;
-    const base = eventList.pattern - Number(eventList.pinned.trackIndex >= 16);
     const timeline = data ? eventTimeline(
-      { ...data, activePatternIndex: base }, eventList.pinned, snapshot,
-      engine.isUsingArrangement(), previous.opened / previous.scale, row => engine.eventDuration(row),
+      { ...data, activePatternIndex: eventList.displayedPattern }, eventList.pinned, snapshot,
+      engine.isUsingArrangement(), opened ?? previous.opened / previous.scale, row => engine.eventDuration(row),
     ) : { ...previous, edge: snapshot.timing.edge, loop: snapshot.loopFileTicks };
     setEventList({ ...eventList, snapshot, timeline: eventChain(timeline, previous.chain ?? -1) });
   }, [eventList]);
@@ -3011,7 +3012,7 @@ function PlayerContent() {
     if (!eventList) return;
     setRmgHyperDialog({
       tab, timeline: eventList.timeline,
-      displayedPattern: eventList.pattern - Math.floor(eventList.pinned.trackIndex / 16),
+      displayedPattern: eventList.displayedPattern,
       displayedTrack: eventList.pinned.trackIndex,
       pattern: eventList.pattern, track: eventList.track,
       cursor: (eventSourceTick(eventList.timeline, display.snapshot().song) ?? 0) / eventList.snapshot.fileTickScale,
@@ -3064,7 +3065,7 @@ function PlayerContent() {
         (plan.open === "rmg" || plan.open === "hyper")) {
       return openEventTools(plan.open);
     }
-    if (eventList && eventList.pattern !== pattern + Math.floor(eventList.pinned.trackIndex / 16)) {
+    if (eventList && eventList.displayedPattern !== pattern) {
       return showNotice("Return to the original pattern before running this shortcut.");
     }
     const target = trackInputTarget(data, pattern, plan.slot);
@@ -3195,6 +3196,7 @@ function PlayerContent() {
   }, [arrangeMode, currentArrangementIndex]);
   const keyCommands = useKeyCommands({
     doc: () => docRef.current,
+    arrange: clockState === "locked" || clockState === "waiting" ? undefined : handleToggleArrangeMode,
     main: !editing && !!song && !showMidiSettings && !showLogin,
     liveGroups: !modalEditing && recordingActive && !!song && !showMidiSettings && !showLogin,
     memory: command => {
@@ -3359,6 +3361,20 @@ function PlayerContent() {
     display,
     timeline: eventList.timeline,
     selectChain: chain => setEventList(prev => prev && ({ ...prev, timeline: eventChain(prev.timeline, chain) })),
+    arrange: {
+      enabled: arrangeMode,
+      toggle: () => {
+        const engine = engineRef.current;
+        const data = songRef.current;
+        if (!engine || !data) return;
+        // The transport may have moved to a different Arrange row while
+        // the list stayed pinned. Pattern playback must use the open part.
+        if (engine.getArrangeMode()) {
+          handlePatternChange(eventList.displayedPattern);
+        } else handleToggleArrangeMode();
+        updateEventSnapshot(eventList.snapshot, data, engine.getSongTick());
+      },
+    },
     playing: playbackState === "playing",
     blocked: recordingActive || recordArmed || punchActive || clockState === "locked" || clockState === "waiting",
     muted: mutedSlots.has(eventList.pinned.slot),

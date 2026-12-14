@@ -53,6 +53,7 @@ A **Recovered** badge marks a track with a readable start and a damaged ending. 
 | [Matrix pointer replay](../tools/oracle/321.md#matrix-pointer-replay) | A second set of 1,527 saves includes 5,904 right-button samples. Every event byte matched with those samples. Estimating the sampling times instead changed 90 results. |
 | [Matrix velocity buttons](../tools/oracle/321.md#matrix-velocity-buttons) | 8,370 pointer samples in 248 saved tracks at both resolutions. Replaying these samples matched every event byte. Repeat speed in the browser is approximate. |
 | [Matrix divider](../tools/oracle/321.md#matrix-divider) | 122 checks of the divider position and saved track at both resolutions. Includes all 17 heights and 32 cases where lifting a note can move the page. |
+| [Arrange shortcut](../tools/oracle/321.md#arrange-key) | 72 header and track comparisons across the player, list and Matrix. A toggles Arrange. Shift+A raises the pitch range in Atari mouse mode. |
 | [Matrix drags and stamps](../tools/oracle/321.md#matrix-drags-and-stamps) | 240 drags and clicks near the edges of gates, 96 sequences of separate edits, and 80 insertions sharing a tick with a note or controller. All 416 saved event streams matched. |
 | [Cue and Catch](../tools/oracle/321.md#cue-and-catch) | Eight Atari interactions and a separate comparison against 417,566 scheduled attacks on editable tracks |
 | [Insert Mode, Pickup Clock and comments](../tools/oracle/321.md#insert-mode-pickup-clock-and-comments) | 296 saves including the stored loop interval and complete event stream |
@@ -125,6 +126,8 @@ In **Atari mouse**, the whole key column counts, including two rows before and a
 In **Velocity** with **Atari mouse**, the first click can select the note or the velocity field. Hold left for louder attacks or right for softer ones. Hold both to continue in steps of ten. Move between notes, release for one edit or press **Esc** to discard the stroke. Ctrl + click sets velocity to 1. A mouse in Direct or Right-button repeat, a finger and a pen all use a vertical drag. Alt-drag is also a shortcut in the other two mouse modes.
 
 Drag the horizontal divider between the list and the Matrix on larger screens. Each list line occupies 16 rows. Focus the divider to use the up and down arrows, Home for the largest grid or End for just the keyboard. Double-click or press Enter for 144 rows.
+
+**A** switches between Arrange and Pattern. In the event editor you can also use **Arrange** in the transport under **Tools** on narrow screens. The track stays open. Switching to Pattern plays the pattern being edited, even when Arrange has reached a different row. Finish recording or stop following an external clock before using this shortcut.
 
 Use the keypad parentheses or **Page Up / Page Down** for a bar and hold Shift for 16 rows. **Shift+A** moves up an octave. The ISO key next to left Shift zooms out and its shifted form zooms in. **Z**, **Shift+Z** and **C** also work. Keyboard bindings saved in the song can take priority when enabled.
 

@@ -113,6 +113,7 @@ export const editingGuides: Guide[] = [
           "Select a row and use **Cue** or the backslash key to play from it.",
           "Press **L** to toggle Catch. Turn it off while studying one event.",
           "Press **G** to show the timing graphic. Use **O** for Solo and **M** for Mute in this editor.",
+          "Press **A** or select **Arrange** in the playback controls. On smaller screens, open **Tools** first. Turn Arrange off to hear the pattern you are editing. Turn it on to hear the part in the song.",
         ],
       },
       {
