@@ -138,9 +138,14 @@ export const checklist: Area[] = [
         "3.21 has a finite timer range even without a Stop marker. Atari limit includes the final timer tick. Screen updates and busy passages can shift the original cutoff.",
         "open-playback-and-the-atari-stop-limit",
       ),
+      tested(
+        "Audio return measurement",
+        "Four simulated chirps came within 0.2 ms of the injected delay at five sample rates. Studio check withholds the estimate for noise, missing returns or unstable timing.",
+        "studio-check",
+      ),
       unknown(
         "End-to-end audio latency",
-        "The captures stop at MIDI or scheduled audio. Physical interface, wireless audio, device buffering and browser suspension need listening tests on the actual rig.",
+        "Use MIDI → Studio check to separate late scheduling from a slow audio return. Real output delays depend on the interface, speakers, wireless link and browser.",
         report + "#playback",
       ),
     ],
@@ -608,6 +613,11 @@ export const checklist: Area[] = [
         "Original instrument tone",
         "General MIDI and browser effects approximate the saved intent. A backup may omit original samples, card contents, filter settings or a programmable patch.",
         report + "#hardware",
+      ),
+      compared(
+        "Incoming clock meter",
+        "In four sets of Atari recordings the meter matched 232,604 complete beat lengths across 5,585,901 pulses. These were recorded timestamps played back into the meter.",
+        "studio-check",
       ),
       unknown(
         "Physical studio validation",

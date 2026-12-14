@@ -166,6 +166,7 @@ const SongSettingsDialog = deferDialog(() => import("@/components/tracks/SongSet
 const PublishModal = deferDialog(() => import("@/components/songs/PublishModal").then(m => m.PublishModal));
 const ChannelMapEditor = deferDialog(() => import("@/components/tracks/ChannelMapEditor").then(m => m.ChannelMapEditor));
 const MidiSettingsPanel = deferDialog(() => import("@/components/midi/MidiSettingsPanel").then(m => m.MidiSettingsPanel));
+const StudioCheck = deferDialog(() => import("@/components/dialogs/StudioCheck").then(m => m.StudioCheck));
 
 function resolveTrackTarget(
   basePattern: number,
@@ -241,6 +242,7 @@ function PlayerContent() {
   >(null);
   const [channelMap, setChannelMap] = useState<ChannelMap | null>(null);
   const [showMidiSettings, setShowMidiSettings] = useState(false);
+  const [showStudioCheck, setShowStudioCheck] = useState(false);
 
   // Playback & Transport state
   const [playbackState, setPlaybackState] = useState<PlaybackState>("stopped");
@@ -423,7 +425,7 @@ function PlayerContent() {
   }, []);
 
   // Editors can hold unsaved drafts. Never rebind them to a newer document.
-  const modalEditing = !!(loadingFile || showSongPicker || memoryBank ||
+  const modalEditing = !!(loadingFile || showSongPicker || showStudioCheck || memoryBank ||
     stepInputActive || editor !== null || contextMenu || eventList ||
     arrangeDialog || showSongSettings || showScoreEditor || showNotepad || keyWindow ||
     showFittime || processDialog || mapsDialog || copyDialog || tempoSyncDialog ||
@@ -3613,6 +3615,7 @@ function PlayerContent() {
         onOpenSysexEditor={() => setShowSysexEditor(true)}
         onOpenScoreLayout={(tab) => openScoreLayout(tab)}
         onOpenMidiOptions={(tab) => setMidiOptionsDialog(tab ?? "thru")}
+        onOpenStudioCheck={() => setShowStudioCheck(true)}
         onOpenGrooveDesign={openTiming}
         onOpenMidiMixer={() => setShowMidiMixer(true)}
         syncMode={syncMode}
@@ -4443,6 +4446,20 @@ function PlayerContent() {
       )}
 
       {/* Power-Tool Native <dialog> Modals */}
+      {showStudioCheck && engineRef.current && (
+        <StudioCheck
+          engine={engineRef.current}
+          midi={midi}
+          tape={tape}
+          busy={tracking || stepInputActive || clockState === "locked" || clockState === "waiting"}
+          state={playbackState}
+          onSettings={() => {
+            setShowStudioCheck(false);
+            setShowMidiSettings(true);
+          }}
+          onClose={() => setShowStudioCheck(false)}
+        />
+      )}
       {showNotepad && (
         <NotepadDialog
           open

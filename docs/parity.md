@@ -12,6 +12,10 @@ This report compares the player and its Rust library with Notator SL 3.21 runnin
 
 ## Playback
 
+Play a passage and open **MIDI → Studio check**. The Playback panel reports scheduler gaps, late starts, skipped attacks and recoveries since load or reset. A gap past the previous target queue can land in a rest. A long-stall position recovery can jump past many starts without visiting each one. Neither counter alone measures what you heard.
+
+With transport stopped, **Audio return** can measure four quiet chirps through the default output and microphone or loopback input. Input access starts only on request. A [simulated return](../tools/oracle/321.md#studio-check) checks the detector. The live number includes both directions and depends on the devices you use.
+
 Songs without a saved Stop can still end in 3.21. **Flags → Playback end → Atari limit** includes the interrupt at file tick 1,038,848. It leaves the saved song untouched. The [extended comparison](../tools/oracle/321.md#open-playback-and-the-atari-stop-limit) matched 788,834 messages and 3,324,428 clock pulses in two independent runs of 67 songs. On four additional runs from bar one, two reached that precise limit. Earlier foreground stops left a difference of up to four messages and 83 pulses in the others. **Manual stop** keeps playing beyond the Atari range. Both positions and Cycle repeats omit an out-of-range Song Position Pointer.
 
 - **Original MIDI.** The first 129-song comparison covered 919,430 messages, including 381,404 note attacks and 563 system exclusive messages, plus 1,130,821 clock pulses. A second independent capture covered 919,399 messages, 381,389 attacks, 563 dumps and 1,130,652 clocks. In each pass 62 runs reached Stop and 67 were cut off manually. Different cutoffs change the totals. Both passes matched their own reference. The test keeps the startup position preamble and additional sustain clearing separate. See [MIDI comparisons](../tools/oracle/321.md).
@@ -155,6 +159,8 @@ Use the original printer adaptation and local font files when comparing stored s
 [Repeat signs and multibar rests](../tools/oracle/321.md#repeats-and-multibar-rests) matched the positions of all 294 closing rules and the visible bounds of all 99 signs and 63 counts on 102 pages.
 
 ## Hardware
+
+Under **MIDI → Studio check → MIDI clock**, choose an input already assigned in MIDI Settings. The [meter comparison](../tools/oracle/321.md#studio-check) replayed 5,585,901 recorded Atari pulses. Tempo, timestamp grouping and long intervals can help diagnose sync trouble on your own setup. The meter sends no test traffic. Existing Thru and transport routes remain active.
 
 The [64-fader comparison](../tools/oracle/321.md#midi-mixer-and-cycle-chase) matched 9,539 proprietary mixer messages on port A, including muted level changes and restores. **Notator 3.21** Cycle timing retains the previous pass’s mix on a rewind. A manual locate restores earlier settings. The first position, program, volume and fader messages now share the paced output with Continue and the first notes. Hardware response remains unmeasured.
 

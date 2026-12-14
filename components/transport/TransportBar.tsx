@@ -132,6 +132,7 @@ interface TransportBarProps {
   onToggleMidiThru?: () => void;
   onMidiPanic?: () => void;
   onOpenMidiSettings?: () => void;
+  onOpenStudioCheck?: () => void;
   onOpenChannelMap?: () => void;
   onAutoMap?: () => void;
   // Editors & Dialogs
@@ -285,6 +286,7 @@ export function TransportBar({
   onToggleMidiThru,
   onMidiPanic,
   onOpenMidiSettings,
+  onOpenStudioCheck,
   onOpenChannelMap,
   onAutoMap,
   onOpenScoreEditor,
@@ -677,6 +679,11 @@ export function TransportBar({
             label: "MIDI Settings & 6-Port Routing…",
             onClick: onOpenMidiSettings,
           },
+          {
+            label: "Studio check…",
+            onClick: onOpenStudioCheck,
+            disabled: !hasSong || !onOpenStudioCheck,
+          },
         ],
       },
       {
@@ -998,6 +1005,7 @@ export function TransportBar({
       onToggleMidiThru,
       onMidiPanic,
       onOpenMidiSettings,
+      onOpenStudioCheck,
       onOpenChannelMap,
       onAutoMap,
       onOpenScoreEditor,

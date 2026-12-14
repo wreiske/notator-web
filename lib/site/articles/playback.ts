@@ -8,7 +8,7 @@ export const playbackGuide: Guide = {
   description:
     "Compare a busy passage with a known demo, change the browser synth buffer and check why a song repeats, pauses or stops early.",
   keywords:
-    "stutter glitch delay audio skips choppy performance playback loops stop tempo timing lag buffer MIDI clock",
+    "stutter glitch delay audio skips choppy performance playback loops stop tempo timing lag buffer MIDI clock studio check round trip latency microphone",
   action: alexa,
   parts: [
     {
@@ -19,6 +19,27 @@ export const playbackGuide: Guide = {
       title: "Separate sound from timing",
       body: "Under **Flags → Synth buffer**, choose **Automatic** for uninterrupted listening. It schedules further ahead when the browser is busy or the tab is hidden. Choose **Live** for faster response to tempo gestures. Return to the same passage for each test.",
       note: "Recording, external MIDI and clock-following use shorter scheduling windows. A browser can still suspend audio. Keep the player in front for a performance.",
+    },
+    {
+      title: "Find out if the player fell behind",
+      body: "Play the passage, then open **MIDI → Studio check → Playback**. The counters follow the current song. You can leave them running while the dialog is closed.",
+      table: [
+        ["Reading", "What it means"],
+        ["Gaps over queue", "A timer took longer than the audio the player aimed to schedule ahead. A gap during a rest can be harmless."],
+        ["Late or skipped", "A note was already more than 1 ms late. After 50 ms the player skips the attack to avoid a burst of old notes."],
+        ["Recoveries", "The player had to jump to the current position. Notes crossed by that jump are outside the skipped count."],
+      ],
+      note: "Use **Reset counts**, close the dialog and repeat the passage with another buffer setting. A clean reading still leaves the interface, speakers and headphones to check.",
+    },
+    {
+      title: "Measure the audio round trip",
+      body: "With playback, recording and sync stopped, open **MIDI → Studio check → Audio return**. The test uses the system’s default audio devices.",
+      steps: [
+        "Turn down the speakers, place a microphone nearby and switch off input monitoring. An interface loopback input also works.",
+        "Choose **Play 4 chirps & listen** and allow microphone access. Keep this tab open. Audio stays in the test and is discarded.",
+        "Look for three or four detections within 10 ms of each other. Compare the median after changing one device or setting at a time.",
+      ],
+      note: "This includes the return path and the input. Avoid using the whole figure as a playback offset. With headphones, a separate microphone may hear nothing.",
     },
     {
       title: "Check the repeat controls",

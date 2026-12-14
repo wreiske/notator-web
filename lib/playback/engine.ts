@@ -30,6 +30,7 @@ import type {
   TimecodeReading,
 } from "@/lib/son-parser/types";
 import { updateCycleCursor, type CycleUpdate } from "./cycle-timing";
+import { PlaybackTiming } from "./timing-check";
 import { checkOpening, sameOpening, type JumpCheck, type SetupJump } from "./setup-jump";
 import { MidiPerformance, templateMessage } from "@/lib/midi/performance";
 import { MIDI_BYTE_MS, type DumpCommand } from "@/lib/midi/bulk-transfer";
@@ -445,6 +446,15 @@ export class PlaybackEngine {
   private background = false;
   private liveUntil = 0;
   private readonly LOOKAHEAD_MS = 20;
+  private timingCheck = new PlaybackTiming();
+
+  getPlaybackTiming() {
+    return { ...this.timingCheck.read(), buffer: this.buffer };
+  }
+
+  resetPlaybackTiming() {
+    this.timingCheck.reset();
+  }
 
   setPlaybackBuffer(mode: PlaybackBuffer): void {
     if (mode === this.buffer) return;
@@ -1183,6 +1193,7 @@ export class PlaybackEngine {
   /** Load a song for playback */
   loadSong(song: SongData, source: PlaySource): void {
     if (this.song) this.unloadSong();
+    this.resetPlaybackTiming();
     this.song = song;
     this.source = source;
     this.baseSongTempo = song.tempo || 120;
@@ -3144,12 +3155,15 @@ export class PlaybackEngine {
     let due = 0;
     while (due < this.localNotes.length && this.localNotes[due].when <= now) due++;
     if (due) this.localNotes.splice(0, due);
-    const horizon = now + this.aheadSeconds(now);
+    const ahead = this.aheadSeconds(now);
+    const horizon = now + ahead;
+    this.timingCheck.pump(nowMs, ahead);
     this.scheduleCountIn(this.spans[0], now, horizon);
     const scheduled = this.spans[this.spans.length - 1];
     // Preserve sounding notes through shorter hiccups. A half-second
     // backlog beyond the lookahead warrants a full position chase.
     if (!scheduled.pulse && now - this.timeAt(scheduled, scheduled.nextTick) > 0.5) {
+      this.timingCheck.recover();
       this.recoverAfterStall(scheduled, now);
       if (!this.spans.length) return;
     }
@@ -3375,13 +3389,17 @@ export class PlaybackEngine {
       if (pulse <= span.base + event.tick) clocksThrough(span.base + event.tick);
       const when = this.timeAt(span, event.tick);
       // A long tab suspension must not replay a burst of stale attacks.
-      if (event.type === "note_on" && event.velocity > 0 && when < now - 0.05)
-        continue;
+      const audible = this.isTrackAudible(track.slot);
+      if (event.type === "note_on" && event.velocity > 0) {
+        const skipped = when < now - 0.05;
+        if (audible) this.timingCheck.attack(when, now, skipped);
+        if (skipped) continue;
+      }
       if (when > now && !track.layer && !this.resolveOutput(track.port) &&
           (event.type === "note_on" || event.type === "note_off")) {
         this.localNotes.push({ kind: "note", when, track, row: span.row, event, channel });
       }
-      if (this.isTrackAudible(track.slot))
+      if (audible)
         this.emitScheduled(track, event, channel, span.row, when, now, framing);
     }
     clocksThrough(lastPulse);
@@ -3724,6 +3742,7 @@ export class PlaybackEngine {
   }
 
   private stopScheduler(): void {
+    this.timingCheck.breakRun();
     this.closeWire();
     this.liveUntil = 0;
     this.tapAnchor = undefined;

@@ -200,6 +200,16 @@ export const midiGuides: Guide[] = [
         ],
       },
       {
+        title: "Check the incoming clock",
+        body: "Open **MIDI → Studio check → MIDI clock** and choose an assigned input. This meter listens without changing the player’s clock source. Try a steady beat first.",
+        steps: [
+          "After 25 pulses the meter has 24 intervals and a full beat for its tempo reading. Start and Continue reset the count.",
+          "The meter keeps up to 96 intervals. **Jitter** shows how far 95% of them fall from the median interval. A **long gap** exceeds one and a half times that median.",
+          "If pulses share a timestamp, the interface or browser may be grouping them. Use **Reset meter** and compare another connection at the same tempo.",
+        ],
+        note: "A deliberate slowdown can also create a long gap. To diagnose audio delays, try the [playback and audio return checks](/guides/playback-timing).",
+      },
+      {
         title: "Read the transport",
         body: "Each incoming pulse advances a twenty-fourth of a quarter note. The tempo estimate spaces events between pulses and leaves the song’s saved tempo alone.",
         table: [
