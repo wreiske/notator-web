@@ -14,7 +14,7 @@ This report compares the player and its Rust library with Notator SL 3.21 runnin
 
 **Flags → Click sound → Atari ST** plays the same pitch on every beat, even with MIDI Click routed to an instrument. Accented remains the default. Across [432 emulated starts](../tools/oracle/321.md#atari-metronome), the scheduler matched all 5,352 chip beats and 2,676 MIDI click pairs. Four runs had an extra position-zero message before Start. The measured click envelopes agreed within 0.1% of the peak across five offline sample rates. Speaker latency remains unverified.
 
-In [129 recorded starts](../tools/oracle/321.md#running-status-with-a-recorded-timer) the player matched every channel message length, including all 216,005 omitted status bytes. Without that run’s clock readings the estimate differed at 667 of 918,866 messages. Those readings depend on the Atari’s workload and cannot be recovered from a song alone.
+Across [two recordings of 129 songs](../tools/oracle/321.md#running-status-with-a-recorded-timer) the player matched all 1,837,732 channel message lengths using the recorded timer inputs. The Atari omitted 216,005 status bytes on the first pass and 215,984 on the second. Without the timer readings the estimate differed at 667 and 688 messages respectively. Those readings depend on the Atari’s workload and cannot be recovered from a song alone.
 
 Use **MIDI → Studio check → Playback** with DIN timing enabled to see the paced message count, estimated cable bytes, status byte savings and longest wait behind earlier messages on one output. These counters leave out direct sends, failed requests, cancelled packets and the opening hold. They measure the scheduler’s reservations. A physical MIDI interface can use different framing.
 

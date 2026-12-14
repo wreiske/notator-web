@@ -140,7 +140,7 @@ export const checklist: Area[] = [
       ),
       compared(
         "Running status with a recorded timer",
-        "With the timer readings from 129 songs, the player matched all 918,866 message lengths, including 216,005 omitted status bytes. The ordinary estimate differed 667 times. A song file alone lacks these clock readings.",
+        "Two runs of 129 songs matched all 1,837,732 channel message lengths with recorded timer readings. Without them the estimate differed 667 times on the first run and 688 on the second.",
         "running-status-with-a-recorded-timer",
       ),
       compared(
