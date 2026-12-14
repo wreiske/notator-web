@@ -1449,6 +1449,8 @@ export interface LoadSetupFlags {
 export interface SysExMessage {
   tick: number;
   data: number[];
+  /** Final record marker, also true for a lone lead. See AtariDumpStep
+   * for the actual on-wire F7 and continuation rules. */
   hasEox: boolean;
   manufacturer: string | null;
 }

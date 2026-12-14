@@ -151,6 +151,12 @@ Only local songs can transmit setup dumps. Select the output and enable SysEx be
 - P_USER 127 closes the message, waits for ST input bytes and starts a new message. When the command is directly between an extended packet and the next packet, 3.21 reads both ahead. Playback can send the second packet before its saved tick. The editor preserves the original positions.
 - P_USER 126 preserves the split positions inside one message. Zero-byte waits work directly on Web MIDI. The [Web MIDI specification](https://www.w3.org/TR/webmidi/#dom-midioutput-send) requires complete messages, so a nonzero mid-packet wait is blocked before sending the packet. In supported browsers the editor can send that sequence on a dedicated half-duplex or full-duplex raw MIDI adapter with both read and write streams at 31,250 baud. The user explicitly chooses that adapter through [Web Serial](https://developer.mozilla.org/en-US/docs/Web/API/Serial/requestPort) for each transfer. Normal USB MIDI interfaces should use Web MIDI.
 
+### Read the packet boundaries
+
+In **MIDI → SysEx Bulk Dump Editor**, check **3.21 packet framing**. A row shows its saved tick. When the original read a later packet ahead of time, the row also shows the earlier tick. A reply can delay the actual write. **F0** starts a message. **F7** ends it. **Continue** means the first byte belongs to a message already in progress, so the editor won’t label it as a manufacturer ID.
+
+Choose **Review warnings** to move between short packets, ignored waits and missing endings. If three packets are joined by waits, a short middle packet can leave a message open and cause the next wait to be ignored. The last extension marker in a stored record cannot tell you whether the original sent F7. The [framing check](../tools/oracle/321.md#three-packet-chains) uses the transmitter’s read order. The browser’s complete-message preview can differ.
+
 ### Check replies offline
 
 Open **MIDI → SysEx Bulk Dump Editor → Check device replies** on a track with a handshake or two-byte payload. This also works for drive and shared songs. The check never opens a port or changes a file.

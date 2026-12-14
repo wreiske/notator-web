@@ -330,6 +330,40 @@ test("the offline check flags the original's incomplete or extra bytes and inval
   }
 });
 
+test("packet rows distinguish a final record from an F7 and point to unread waits", async (t) => {
+  const { source, cases } = require("../tools/oracle/packet-chain321.cjs");
+  const open = async (name) => {
+    const data = await source(cases[name]);
+    const doc = await openSonDocument(data);
+    t.after(() => doc.close());
+    return { doc, data };
+  };
+  const { doc, data } = await open("1_cc_0");
+  const update = await mount(t, editor(doc));
+  const region = () => $('[aria-label="Saved packets and waits"]');
+  const row = (i) => region().querySelector(`[data-record="${i}"]`);
+  assert.match(row(0).textContent, /F0 · no F7/);
+  assert.match(row(1).textContent, /Wait skipped/);
+  assert.doesNotMatch(region().textContent, /\(EOX\)/);
+  const warn = button("Review 5 warnings");
+  for (const i of [0, 1, 2, 3, 4, 0]) {
+    await click(warn);
+    assert.equal(row(i).getAttribute("aria-current"), "step");
+  }
+  assert.deepEqual(Buffer.from(doc.toBytes()), data);
+  const good = await open("2_cr_26");
+  await update(editor(good.doc));
+  assert.match(row(0).textContent, /F0 · pause/);
+  assert.match(row(2).textContent, /Continuation.*Continue · F7/);
+  assert.match(row(4).textContent, /F0 · F7.*3.21 reads this at tick 6/);
+  assert.equal(region().querySelector("[aria-current]"), null);
+  await click(row(2).querySelector("button"));
+  assert.equal($("#sysex-mfg-badge").textContent, "Continuation");
+  assert.doesNotMatch($("#sysex-hex-input").value, /F0|F7/i);
+  await click(button("Update Packet"));
+  assert.deepEqual(Buffer.from(good.doc.toBytes()), good.data);
+});
+
 test("only a local, deliberate serial send offers Continue once and returns focus to Stop on the next decision", async (t) => {
   const { act, document } = require("./dom.cjs");
   const { generate } = require("../tools/oracle/bulk321.cjs");

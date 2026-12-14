@@ -177,8 +177,9 @@ export const midiGuides: Guide[] = [
       },
       {
         title: "Read the waits between packets",
-        body: "A handshake tells the sequencer when to continue. In the **SysEx Bulk Dump Editor**, look for the P_USER number between two packets. A later tick on the next packet doesn’t always mean a longer pause.",
+        body: "A handshake tells the sequencer when to continue. In **SysEx Bulk Dump Editor**, read **3.21 packet framing**. F0 starts a message and F7 ends it. A continuation belongs to the preceding message. When 3.21 reads ahead, you’ll see both the saved tick and the earlier tick.",
         steps: [
+          "Use **Review warnings** to step through open packets or skipped waits. A two-byte payload can leave a message open. The next byte wait can be ignored even when it looks valid in the file.",
           "**127** closes the first packet. The next one can start as soon as the requested bytes reach ST In 1. Check the return cable if the transfer stops.",
           "**126** continues the same message. A zero count joins the parts. Pausing inside the message for a reply needs a compatible raw serial adapter.",
           "**125** listens for the end of a SysEx reply on any input. Use a value from 128 to 255 if the song will also play on a 3.21 Atari. Lower values time out immediately there.",

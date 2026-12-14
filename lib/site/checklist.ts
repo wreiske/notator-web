@@ -716,8 +716,8 @@ export const checklist: Area[] = [
       ),
       partial(
         "Incomplete and ambiguous SysEx",
-        "The original could leave a short message open, send an extra F7 or read past the last packet. The offline check can reproduce those bytes. The live sender requires complete messages.",
-        "which-reply-bytes-count",
+        "Step through warnings to find a missing F7, an ignored wait or a track ending read as data. The editor shows when the Atari sends a packet early. The intended message can still be unclear.",
+        "three-packet-chains",
       ),
       compared(
         "Transfers with mid-packet waits",

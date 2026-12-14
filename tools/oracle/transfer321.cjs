@@ -331,4 +331,4 @@ async function main() {
   if (mode !== "record") console.log(counts);
 }
 if (require.main === module) void main();
-module.exports = { source };
+module.exports = { source, original, compare, gateTrace, receive };

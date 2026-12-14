@@ -216,6 +216,8 @@ Choose **IMG / PDF → Song printer** for a [parallel printer adaptation](re/sco
 
 ## Hardware
 
+In **SysEx Bulk Dump Editor**, [3.21 packet framing](../tools/oracle/321.md#three-packet-chains) shows how the sequencer reads past a saved tick, continues a message or leaves it open. Review warnings to find a missing ending or a skipped wait before considering a send.
+
 Under **MIDI → Studio check → MIDI clock**, choose an input already assigned in MIDI Settings. The [meter comparison](../tools/oracle/321.md#studio-check) replayed 5,585,901 recorded Atari pulses. Tempo, timestamp grouping and long intervals can help diagnose sync trouble on your own setup. The meter sends no test traffic. Existing Thru and transport routes remain active.
 
 The [64-fader comparison](../tools/oracle/321.md#midi-mixer-and-cycle-chase) matched 9,539 proprietary mixer messages on port A, including muted level changes and restores. **Notator 3.21** Cycle timing retains the previous pass’s mix on a rewind. A manual locate restores earlier settings. The first position, program, volume and fader messages now share the paced output with Continue and the first notes. Hardware response remains unmeasured.

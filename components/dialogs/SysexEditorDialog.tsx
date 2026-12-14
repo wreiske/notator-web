@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   BYTE_TIMEOUT_MS,
   dumpCommands,
@@ -30,6 +30,7 @@ import { formatNotatorPos } from "@/lib/notator/format";
 import { chooseLanding, jumpSteps, type JumpCheck, type SetupJump } from "@/lib/playback/setup-jump";
 import { NativeDialog } from "@/components/ui/NativeDialog";
 import { TransferCheck } from "./TransferCheck";
+import { transferRows } from "@/lib/midi/transfer-rows";
 
 const handshakeLabels = {
   ignoreBytes: "P_USER 120 · Ignore bytes",
@@ -389,6 +390,10 @@ export function SysexEditorDialog({
 }: SysexEditorDialogProps) {
   const [steps, setSteps] = useState<BulkDumpStep[]>([]);
   const [plan, setPlan] = useState<AtariDumpStep[]>([]);
+  const rows = useMemo(() => transferRows(steps, plan), [steps, plan]);
+  const warnings = useMemo(() => rows.filter(r => r.warning), [rows]);
+  const [reviewRow, setReviewRow] = useState(-1);
+  const sequence = useRef<HTMLDivElement>(null);
   const [streams, setStreams] = useState<SysExStream[]>([]);
   const [timing, setTiming] = useState<SysExTiming>();
   const [jump, setJump] = useState<JumpCheck>();
@@ -499,6 +504,8 @@ export function SysexEditorDialog({
 
   // Packet composer
   const [editingIndex, setEditingIndex] = useState<number | null>(null);
+  const continuing = editingIndex !== null &&
+    rows.some(r => r.step.eventIndex === editingIndex && r.continued);
   const [pktTick, setPktTick] = useState(0);
   const [pktHex, setPktHex] = useState("F0 41 10 16 12 01 00 00 00 7F F7");
   const [mfgLabel, setMfgLabel] = useState<string | null>("Roland");
@@ -516,6 +523,8 @@ export function SysexEditorDialog({
   const hsValue = hsValues[hsKind];
 
   const reload = () => {
+    setReviewRow(-1);
+    setChecksumInfo(null);
     setAutoContinue(false);
     setJump(undefined);
     try {
@@ -569,7 +578,7 @@ export function SysexEditorDialog({
   useEffect(() => {
     const bytes = parseHex(pktHex);
     const id = bytes[0] === 0xf0 ? bytes[1] : bytes[0];
-    if (id === undefined) {
+    if (continuing || !Number.isInteger(id) || id < 0 || id > 127) {
       setMfgLabel(null);
       return;
     }
@@ -582,7 +591,7 @@ export function SysexEditorDialog({
     return () => {
       cancelled = true;
     };
-  }, [pktHex]);
+  }, [pktHex, continuing]);
 
   const handleSavePacket = () => {
     const bytes = parseHex(pktHex);
@@ -856,33 +865,60 @@ export function SysexEditorDialog({
               </div>
             </details>
           )}
-          <div className="max-h-44 overflow-y-auto divide-y divide-notator-border/30">
+          {rows.length > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b border-notator-border px-2.5 py-1.5 text-xs">
+              <strong>3.21 packet framing</strong>
+              {warnings.length > 0 && (
+                <button type="button"
+                  className="notator-btn min-h-8 rounded border border-notator-amber/50 px-2 py-1 text-notator-amber"
+                  onClick={() => {
+                    const index = (reviewRow + 1) % warnings.length;
+                    setReviewRow(index);
+                    const id = warnings[index].step.eventIndex;
+                    sequence.current?.querySelector(`[data-record="${id}"]`)
+                      ?.scrollIntoView?.({ block: "nearest" });
+                  }}>
+                  {reviewRow < 0
+                    ? `Review ${warnings.length} ${warnings.length === 1 ? "warning" : "warnings"}`
+                    : `Warning ${reviewRow + 1} of ${warnings.length}${warnings.length > 1 ? " · Next" : ""}`}
+                </button>
+              )}
+              {reviewRow >= 0 && warnings[reviewRow] && (
+                <p role="status" className="w-full text-notator-amber">
+                  Tick {warnings[reviewRow].saved} · {warnings[reviewRow].warning}
+                </p>
+              )}
+            </div>
+          )}
+          <div ref={sequence} role="region" aria-label="Saved packets and waits" tabIndex={0}
+            className="max-h-52 overflow-y-auto divide-y divide-notator-border/50">
             {steps.length === 0 ? (
-              <div className="p-3 text-center text-[10px] text-notator-text-dim">
+              <div className="p-3 text-center text-xs text-notator-text-muted">
                 No SysEx packets or handshakes in this track yet.
               </div>
             ) : (
-              steps.map((step, i) => (
+              rows.map(({ step, saved, tick, continued, framing, warning }, i) => (
                 <div
                   key={`${step.eventIndex}-${i}`}
-                  className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 text-[10px]"
+                  data-record={step.eventIndex}
+                  aria-current={warnings[reviewRow]?.step === step ? "step" : undefined}
+                  className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-2 text-xs aria-[current=step]:bg-notator-amber/10"
                 >
                   {step.step === "packet" ? (
                     <>
-                      <div className="min-w-0 flex-1 space-y-0.5">
+                      <div className="min-w-0 flex-[1_1_11rem] space-y-1">
                         <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="font-mono text-[9px] text-notator-text-dim">
+                          <span className="font-mono text-[11px] text-notator-text-muted">
                             tick {step.message.tick}
                           </span>
-                          <span className="rounded bg-notator-accent/20 px-1.5 py-0.2 text-[9px] font-bold text-notator-accent">
-                            {step.message.manufacturer ?? "Unknown Mfg"}
+                          <span className="rounded bg-notator-accent/20 px-1.5 py-0.5 text-[11px] font-bold text-notator-accent">
+                            {continued ? "Continuation" : step.message.manufacturer ?? "Unknown Mfg"}
                           </span>
-                          <span className="text-[9px] text-notator-text-dim">
-                            {step.message.data.length} B{" "}
-                            {step.message.hasEox ? "(EOX)" : "(cont)"}
+                          <span className="text-[11px] text-notator-text-muted">
+                            {step.message.data.length} B{framing && " · " + framing}
                           </span>
                         </div>
-                        <div className="truncate font-mono text-[9px] text-notator-cyan">
+                        <div className="truncate font-mono text-[11px] text-notator-cyan">
                           {toHex(step.message.data.slice(0, 24))}
                           {step.message.data.length > 24 ? " …" : ""}
                         </div>
@@ -893,11 +929,10 @@ export function SysexEditorDialog({
                           onClick={() => {
                             setEditingIndex(step.eventIndex);
                             setPktTick(step.message.tick);
-                            setPktHex(
-                              toHex([0xf0, ...step.message.data, 0xf7]),
-                            );
+                            setChecksumInfo(null);
+                            setPktHex(toHex(continued ? step.message.data : [0xf0, ...step.message.data, 0xf7]));
                           }}
-                          className="notator-btn rounded border-notator-border bg-notator-surface px-2 py-0.5 text-[9px]"
+                          className="notator-btn rounded border-notator-border bg-notator-surface min-h-9 px-2.5 py-1 text-xs"
                         >
                           Edit
                         </button>
@@ -919,21 +954,21 @@ export function SysexEditorDialog({
                             );
                             if (packet) send(packet);
                           }}
-                          className="notator-btn rounded border-notator-green/60 bg-notator-green/10 px-2 py-0.5 text-[9px] text-notator-green"
+                          className="notator-btn rounded border-notator-green/60 bg-notator-green/10 min-h-9 px-2.5 py-1 text-xs text-notator-green"
                         >
                           Send
                         </button>
                       </div>
                     </>
                   ) : (
-                    <div className="flex flex-wrap items-center gap-2 text-[10px] text-notator-amber">
-                      <span className="font-mono text-[9px] text-notator-text-dim">
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-notator-amber">
+                      <span className="font-mono text-[11px] text-notator-text-muted">
                         tick {step.tick}
                       </span>
                       <span className="font-bold">
                         {handshakeLabels[step.handshake.kind]}
                       </span>
-                      <span className="text-[9px]">
+                      <span className="text-[11px]">
                         (
                         {"count" in step.handshake
                           ? `count=${step.handshake.count}`
@@ -941,6 +976,13 @@ export function SysexEditorDialog({
                         )
                       </span>
                     </div>
+                  )}
+                  {(tick !== saved || warning) && (
+                    <span className={"w-full " + (warning ? "text-notator-amber" : "text-notator-text-muted")}>
+                      {tick !== saved && `3.21 reads this at tick ${tick}`}
+                      {tick !== saved && warning && " · "}
+                      {warning}
+                    </span>
                   )}
                 </div>
               ))
@@ -960,7 +1002,7 @@ export function SysexEditorDialog({
               id="sysex-mfg-badge"
               className="rounded border border-notator-cyan/40 bg-notator-cyan/10 px-2 py-0.5 text-[9px] font-bold text-notator-cyan"
             >
-              Mfg: {mfgLabel ?? "Unknown"}
+              {continuing ? "Continuation" : `Mfg: ${mfgLabel ?? "Unknown"}`}
             </span>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -981,7 +1023,7 @@ export function SysexEditorDialog({
                 id="sysex-hex-input"
                 type="text"
                 value={pktHex}
-                onChange={(e) => setPktHex(e.target.value)}
+                onChange={(e) => { setPktHex(e.target.value); setChecksumInfo(null); }}
                 className="rounded border border-notator-border bg-notator-bg px-2 py-1 font-mono text-[10px] text-notator-text"
               />
             </label>
