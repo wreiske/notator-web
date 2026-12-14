@@ -14,6 +14,25 @@ const { createElement } = require("react");
 const { renderToStaticMarkup } = require("react-dom/server");
 const { ScoreView } = require("../components/score/ScoreView.tsx");
 
+test("3.21 advances each staff system by a complete printer band", async (t) => {
+  const page = { width: 2880, height: 3960, dpi: 300 };
+  const d = await song({
+    ...page, bars: 12, rhythm: [8],
+    seq: [64, 65, 67, 69, 71, 72, 74, 76, 72, 71, 67, 64, 60, 59, 62, 65],
+  });
+  t.after(() => d.close());
+  const positions = (bandRows, height = page.height) =>
+    sheets(d, {}, { ...page, height, bandRows }).pages.map(({ systems }) =>
+      systems.map(s => Math.round(s.y - systems[0].y)),
+    );
+  assert.deepEqual(positions(), [[0, 359, 718]]);
+  assert.deepEqual(positions(24), [[0, 360, 720]]);
+  assert.deepEqual(positions(48), [[0, 384, 768]]);
+  assert.deepEqual(positions(48, 767), [[0], [0], [0]]);
+  assert.deepEqual(positions(48, 768), [[0, 384], [0]]);
+  assert.deepEqual(positions(1), positions());
+});
+
 test("GEM • 3.21 mixed staff sizes, grouped parts and split measures", async () => {
   const refs = require("./staff321.json");
   assert.deepEqual(Object.keys(refs), Object.keys(cases));

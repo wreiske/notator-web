@@ -439,12 +439,16 @@ export function paginateScore(
   const page: PrintSurface = typeof paper === "string" ? PAPER[paper] : paper;
   const dpi = page.dpi;
   const staffs = staffLayout(scores, dpi);
+  // F:2ab2c..2ab4a rounds each system to a whole printer band. The
+  // staff steps themselves keep their original spacing.
+  const band = Math.max(1, page.bandRows ?? 1);
+  const systemDots = Math.ceil(staffs.dots / band) * band;
   const metrics = dpi ? staffs.metrics : PRINT_METRICS[180];
   const inset = dpi ? staffs.inset : 0;
   // Page Preview accepts a line only when its entire system, including
   // the inter-system gap, fits. E.g. 3 pairs at 180 dpi need 996 dots.
   const capacity = dpi
-    ? Math.max(1, Math.floor(page.height / staffs.dots))
+    ? Math.max(1, Math.floor(page.height / systemDots))
     : Infinity;
   const pad = dpi ? 0 : 32;
   const pen = dpi ? metrics.pen : 0;
@@ -678,7 +682,7 @@ export function paginateScore(
       y: top,
       final,
     });
-    top += dpi ? staffs.dots : scale * height + 20;
+    top += dpi ? systemDots : scale * height + 20;
     if (row.legacyNarrow && page.legacyNarrow) {
       // The next line can fit after the time signature disappears.
       // If even that line stalls, bound the reproduction to one sheet.

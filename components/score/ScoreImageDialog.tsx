@@ -17,13 +17,14 @@ import { encodeGemImg } from "@/lib/son-parser/wasm-adapter";
 import type { ImgPrinter } from "@/lib/son-parser/types";
 import { triggerDownload } from "@/lib/notator/download";
 import { imageSheets, type ScoreOutput } from "./score-output";
-import { drawPreview, rasterPage } from "./score-raster";
+import { watchPreview, rasterPage } from "./score-raster";
 import { compareInk, matchBracket } from "@/lib/score/print-compare";
 import { PrintComparison, openArchive, type ArchivePage, type PreviewMode, type BracketMode } from "./PrintComparison";
 
 interface Props {
   score: ScoreOutput;
   name: string;
+  printerDriver?: Uint8Array;
   close: () => void;
 }
 
@@ -33,10 +34,13 @@ function message(err: unknown) {
   return err instanceof Error ? err.message : "Unable to prepare this image.";
 }
 
-export function ScoreImageDialog({ score, name, close }: Props) {
+export function ScoreImageDialog({ score, name, printerDriver, close }: Props) {
   const loaded = score.printLayout?.imgPrinter;
+  const device = score.printLayout?.pagePrinter;
   const paper = score.paper ?? "a4";
   const [mode, setMode] = useState<ImgMode>(loaded ? "loaded" : "paper");
+  const [pitch, setPitch] = useState<readonly [number, number]>();
+  const capture = mode === "device" && device?.canCompare ? printerDriver : undefined;
   const [dpi, setDpi] = useState<ImgPrinter["dpi"]>(180);
   const [legacyEndBracket, setLegacyEndBracket] = useState(false);
   const [bracket, setBracket] = useState<{ mode: BracketMode; strips?: (0 | 1 | -1)[] }>({ mode: "natural" });
@@ -46,6 +50,7 @@ export function ScoreImageDialog({ score, name, close }: Props) {
   const [legacySlurs, setLegacySlurs] = useState(false);
   const [legacyNarrow, setLegacyNarrow] = useState(false);
   const [legacyFontReduction, setLegacyFontReduction] = useState(false);
+  const [legacyHead, setLegacyHead] = useState(false);
   const [job, setJob] = useState<{
     profile: ImageProfile;
     sheets: SVGSVGElement[];
@@ -61,7 +66,12 @@ export function ScoreImageDialog({ score, name, close }: Props) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const exporting = useRef<AbortController | null>(null);
   const count = job?.sheets.length ?? 0;
-  const printer = job?.profile.printer;
+  // Physical pitch changes only the media box, GEM pixel words and fitted
+  // aspect ratio. Retain the actual page, comparison and bracket selection.
+  const output = useMemo(() => job && mode === "device" && device && pitch
+    ? imageProfile(mode, paper, dpi, loaded, { ...device, pitch }, legacyHead)
+    : job?.profile, [job, mode, device, pitch, paper, dpi, loaded, legacyHead]);
+  const printer = output?.printer;
   const original = archive?.index === index ? archive : undefined;
   const shown = original && previewMode === "archive" ? original.pixels : preview;
   const diff = useMemo(() =>
@@ -75,7 +85,7 @@ export function ScoreImageDialog({ score, name, close }: Props) {
     queueMicrotask(() => {
       if (disposed) return;
       try {
-        const profile = imageProfile(mode, paper, dpi, loaded);
+        const profile = imageProfile(mode, paper, dpi, loaded, device, legacyHead);
         const sheets = imageSheets(score, {
           ...profile.page,
           legacyEndBracket,
@@ -105,7 +115,7 @@ export function ScoreImageDialog({ score, name, close }: Props) {
     return () => {
       disposed = true;
     };
-  }, [score, mode, paper, dpi, loaded, legacyEndBracket, bracket.strips, legacySlurs, legacyNarrow, legacyFontReduction]);
+  }, [score, mode, paper, dpi, loaded, device, legacyEndBracket, bracket.strips, legacySlurs, legacyNarrow, legacyFontReduction, legacyHead]);
 
   useEffect(() => {
     if (!job?.sheets[index]) return;
@@ -122,18 +132,8 @@ export function ScoreImageDialog({ score, name, close }: Props) {
 
   useLayoutEffect(() => {
     const sheet = canvas.current;
-    const viewport = sheet?.parentElement;
-    if (!sheet || !viewport || !printer || !shown) return;
-    if (actual) {
-      drawPreview(sheet, shown, printer, true, diff);
-      return;
-    }
-    viewport.scrollLeft = viewport.scrollTop = 0;
-    const observer = new ResizeObserver(() =>
-      drawPreview(sheet, shown, printer, false, diff),
-    );
-    observer.observe(viewport);
-    return () => observer.disconnect();
+    if (!sheet || !printer || !shown) return;
+    return watchPreview(sheet, shown, printer, actual, diff);
   }, [printer, shown, actual, diff]);
 
   useEffect(() => () => exporting.current?.abort(), []);
@@ -153,6 +153,7 @@ export function ScoreImageDialog({ score, name, close }: Props) {
     setLegacySlurs(false);
     setLegacyNarrow(false);
     setLegacyFontReduction(false);
+    setLegacyHead(false);
     showPage(0);
   }
 
@@ -163,7 +164,7 @@ export function ScoreImageDialog({ score, name, close }: Props) {
     setBusy("Opening reference…");
     setError("");
     try {
-      const page = file && await openArchive(file, printer, index);
+      const page = file && await openArchive(file, printer, index, capture, output?.feed);
       if (request.signal.aborted) return;
       if (bracket.mode === "archive") {
         setBracket({ mode: "natural" });
@@ -212,7 +213,7 @@ export function ScoreImageDialog({ score, name, close }: Props) {
   }
 
   async function save(format: "page" | "zip" | "pdf") {
-    if (!preview || !job || !printer || exporting.current) return;
+    if (!preview || !job || !output || !printer || exporting.current) return;
     const request = new AbortController();
     exporting.current = request;
     setError("");
@@ -222,7 +223,7 @@ export function ScoreImageDialog({ score, name, close }: Props) {
         return i === index ? preview : rasterPage(job.sheets[i], job.profile, request.signal);
       };
       if (format === "pdf") {
-        const file = await scorePdf(job.profile, count, readPage, request.signal);
+        const file = await scorePdf(output, count, readPage, request.signal);
         request.signal.throwIfAborted();
         const title = name.replace(/[^\p{L}\p{N}_.-]+/gu, "_").slice(0, 120);
         triggerDownload(file, (title || "Score") + ".pdf");
@@ -330,6 +331,11 @@ export function ScoreImageDialog({ score, name, close }: Props) {
                 Song printer · {loaded.dpi} dpi (.PRT)
               </option>
             )}
+            {device && (
+              <option value="device">
+                Song printer · {device.width} × {device.height} (.PRT)
+              </option>
+            )}
             {Object.entries(IMG_PROFILES).map(([id, p]) => (
               <option value={id} key={id}>
                 Notator 3.21 · {p.dpi} dpi · {p.width} × {p.height}
@@ -354,6 +360,44 @@ export function ScoreImageDialog({ score, name, close }: Props) {
                 </option>
               ))}
             </select>
+          </label>
+        )}
+        {mode === "device" && device && printer?.pitch && (
+          <PrinterPitch
+            name={score.printLayout?.printerAdaptationName}
+            pitch={printer.pitch}
+            original={device.pitch ?? [device.dpi, device.dpi]}
+            inferred={!device.pitch}
+            changed={!!pitch}
+            setPitch={setPitch}
+          />
+        )}
+        {mode === "device" && (device?.draft || device?.feedRows) && (
+          <label className="flex w-full items-start gap-2 text-sm">
+            <input
+              type="checkbox"
+              className="mt-1"
+              checked={legacyHead}
+              onChange={(e) => {
+                if (device.feedRows) {
+                  setArchive(undefined);
+                  setPreviewMode("print");
+                  if (bracket.mode === "archive") setBracket({ mode: "natural" });
+                }
+                showPage(index);
+                setLegacyHead(e.target.checked);
+              }}
+            />
+            <span>
+              {device.feedRows ? "Match the 3.21 paper feed" : "Match the 3.21 draft printer"}
+              <span className="block text-xs text-notator-text-muted">
+                {device.feedRows
+                  ? "The SMM804 printed eight rows and advanced seven. This overlaps one row and changes the page height. Reopen the reference to compare."
+                  : device.draft?.trim
+                  ? "The Atari combined pairs of dots and could cut off music on the right. Leave off for a complete score."
+                  : "The Atari combined pairs of dots. Leave off for finer detail."}
+              </span>
+            </span>
           </label>
         )}
         {(sheet?.hasAttribute("data-legacy-end-bracket") || hasTie || overflow != null) && (
@@ -443,6 +487,7 @@ export function ScoreImageDialog({ score, name, close }: Props) {
           </label>
         )}
         {printer && <PrintComparison
+          device={!!capture}
           index={index} archive={original} load={compare}
           mode={previewMode} setMode={setPreviewMode} diff={diff}
           radius={radius} setRadius={setRadius}
@@ -458,12 +503,14 @@ export function ScoreImageDialog({ score, name, close }: Props) {
           className="flex h-[clamp(130px,100dvh-430px,42dvh)] overflow-auto"
         >
           {preview ? (
-            <canvas
-              ref={canvas}
-              aria-label={diff ? "Printer dot differences" : original && previewMode === "archive" ? "Original Atari image" : "Monochrome score preview"}
-              className="m-auto max-w-none shrink-0 bg-white shadow"
-              style={{ imageRendering: actual ? "pixelated" : "auto" }}
-            />
+            <div className="relative m-auto shrink-0 bg-white shadow">
+              <canvas
+                ref={canvas}
+                aria-label={diff ? "Printer dot differences" : original && previewMode === "archive" ? "Original Atari image" : "Monochrome score preview"}
+                className="absolute max-w-none"
+                style={{ imageRendering: actual ? "pixelated" : "auto" }}
+              />
+            </div>
           ) : (
             !error && (
               <span className="m-auto" role="status">
@@ -521,11 +568,65 @@ export function ScoreImageDialog({ score, name, close }: Props) {
           </div>
         )}
       </div>
-      {job && <p className="mt-2 text-notator-text-muted">
-        PDF pages measure <strong className="text-notator-text">{sheetDimensions(job.profile).label}</strong>.
+      {output && <p className="mt-2 text-notator-text-muted">
+        PDF pages measure <strong className="text-notator-text">{sheetDimensions(output).label}</strong>.
         {" "}Print at actual size (100%).
-        {mode !== "paper" && " GEM images keep the original printer header."}
+        {mode === "device" ? " The PDF uses the printable area. Leave room for paper margins."
+          : mode !== "paper" && " GEM images keep the original printer header."}
       </p>}
     </NativeDialog>
+  );
+}
+
+function PrinterPitch({
+  name, pitch, original, inferred, changed, setPitch,
+}: {
+  name?: string;
+  pitch: readonly [number, number];
+  original: readonly [number, number];
+  inferred: boolean;
+  changed: boolean;
+  setPitch: (pitch?: readonly [number, number]) => void;
+}) {
+  const [x, setX] = useState(String(pitch[0]));
+  const [y, setY] = useState(String(pitch[1]));
+  const valid = [x, y].every(n => /^\d{1,4}$/.test(n) && +n >= 20 && +n <= 1200);
+  const dirty = +x !== pitch[0] || +y !== pitch[1];
+  const field = "min-h-9 w-24 rounded border border-notator-border bg-notator-panel px-2 text-notator-text tabular-nums focus:border-notator-cyan";
+  return (
+    <details className="w-full rounded border border-notator-border bg-notator-bg p-2 text-xs">
+      <summary className="cursor-pointer wrap-anywhere">
+        {name || "Song printer"} · {pitch[0]} × {pitch[1]} dpi
+        {changed ? " · Custom" : inferred ? " · Estimated" : ""}
+      </summary>
+      <p className="mt-2 text-notator-text-muted">
+        {inferred && "This driver has no recognized dot pitch. "}
+        Set the horizontal and vertical dots per inch for the PDF and GEM image.
+        This keeps the score spacing and the original .PRT.
+      </p>
+      <div className="mt-2 flex flex-wrap items-end gap-2">
+        <label className="grid gap-1">
+          Horizontal dpi
+          <input className={field} inputMode="numeric" maxLength={4} value={x} onChange={e => setX(e.target.value)} />
+        </label>
+        <label className="grid gap-1">
+          Vertical dpi
+          <input className={field} inputMode="numeric" maxLength={4} value={y} onChange={e => setY(e.target.value)} />
+        </label>
+        <button type="button" className={button} disabled={!dirty || !valid} onClick={() => setPitch([+x, +y])}>
+          Apply size
+        </button>
+        {(changed || dirty) && (
+          <button type="button" className={button} onClick={() => {
+            setX(String(original[0]));
+            setY(String(original[1]));
+            setPitch();
+          }}>
+            Use driver size
+          </button>
+        )}
+      </div>
+      {!valid && <p role="alert">Enter whole numbers from 20 to 1200.</p>}
+    </details>
   );
 }

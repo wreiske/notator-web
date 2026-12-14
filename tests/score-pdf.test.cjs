@@ -190,3 +190,54 @@ test(
     }
   },
 );
+
+for (const [width, height, dpi, x, y] of [
+  [960, 800, 72, 120, 72],
+  [1200, 1600, 300, 150, 150],
+  [5760, 4000, 300, 360, 360],
+  [1920, 2100, 180, 240, 216],
+  [2338, 3400, 300, 300, 300],
+])
+  test(
+    "score pitch and printed dots are independent at " + x + " × " + y + " dpi",
+    async () => {
+      const p = imageProfile("device", "a4", 72, undefined, {
+        width,
+        height,
+        dpi,
+        pitch: [x, y],
+        canCompare: true,
+      });
+      const { w, h } = sheetDimensions(p);
+      assert.equal(Math.ceil((Math.fround(w) * x) / 72), width);
+      assert.equal(Math.ceil((Math.fround(h) * y) / 72), height);
+      assert(
+        Math.abs(w - (width * 72) / x) < 0.0001 &&
+          Math.abs(h - (height * 72) / y) < 0.0001,
+      );
+      assert.equal(p.page.dpi, dpi);
+      const stride = Math.ceil(width / 8);
+      const bits = new Uint8Array(stride * height);
+      for (let r = 0; r < height; r++) {
+        for (const c of [0, width - 1, r % width, Math.floor(width / 2)])
+          bits[r * stride + (c >> 3)] |= 128 >> (c & 7);
+      }
+      const pdf = await inspect(await scorePdf(p, 1, async () => bits), p, [
+        bits,
+      ]);
+      if (process.env.SON_PDF_PRINT) {
+        const data = execFileSync(
+          "pdftoppm",
+          ["-rx", String(x), "-ry", String(y), "-singlefile", "-mono", "-"],
+          { input: pdf, maxBuffer: bits.length + 256 },
+        );
+        const header = Buffer.from("P4\n" + width + " " + height + "\n");
+        assert.deepEqual(data.subarray(0, header.length), header);
+        assert.equal(data.length - header.length, bits.length);
+        assert(
+          data.subarray(header.length).equals(Buffer.from(bits)),
+          "PDF readback lost or moved a dot",
+        );
+      }
+    },
+  );

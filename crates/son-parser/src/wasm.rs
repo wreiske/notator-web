@@ -146,6 +146,12 @@ pub fn decode_gem_img(data: &[u8]) -> Result<Vec<u8>, JsError> {
     crate::gem_img::decode(data).map(|page| page.pixels).map_err(JsError::new)
 }
 
+/// Compare a single captured Atari print job using its local .PRT file.
+#[wasm_bindgen(js_name = decodePrinterPage)]
+pub fn decode_printer_page(driver: &[u8], data: &[u8]) -> Result<Vec<u8>, JsError> {
+    crate::printer_page::decode(driver, data).map_err(JsError::new)
+}
+
 /// Decode a browser-selected GDOS font. Font data is kept separate from the song.
 #[wasm_bindgen(js_name = parseGdosFont)]
 pub fn parse_gdos_font(data: &[u8], notator_order: Option<bool>) -> Result<JsValue, JsError> {

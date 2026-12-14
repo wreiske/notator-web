@@ -15,6 +15,8 @@ const {
   newSonDocument,
 } = require("../lib/son-parser/wasm-adapter.ts");
 const {
+  applyPrinterDraft,
+  applyPrinterFeed,
   imageProfile,
   IMG_PROFILES,
   imgName,
@@ -160,6 +162,108 @@ test("fit-page sampling keeps thin lines and the final dot without touching IMG 
   assert.deepEqual(bits, before);
 });
 
+test("SMM804 feed overlaps one row per pass without resampling", () => {
+  const grid = {
+    width: 460,
+    height: 800,
+    dpi: 72,
+    bandRows: 8,
+    feedRows: 7,
+    pitch: [60, 72],
+  };
+  const regular = imageProfile("device", "a4", 180, undefined, grid);
+  const packed = imageProfile("device", "a4", 180, undefined, grid, true);
+  assert.equal(packed.page.height, 800);
+  assert.equal(packed.grid.height, 800);
+  assert.equal(regular.printer.height, 800);
+  assert.equal(packed.printer.height, 701);
+  const bits = new Uint8Array(58 * 800);
+  bits[58 * 7] = 0x80;
+  bits[58 * 8] = 0x11;
+  bits[58 * 9] = 0x08;
+  bits[58 * 799 + 57] = 0x10;
+  assert.equal(applyPrinterFeed(bits, regular.feed), bits);
+  const page = applyPrinterFeed(bits, packed.feed);
+  assert.equal(page.length, 58 * 701);
+  assert.equal(page[58 * 7], 0x91);
+  assert.equal(page[58 * 8], 0x08);
+  assert.equal(page.at(-1), 0x10);
+  assert.equal(bits[58 * 7], 0x80);
+  assert.throws(() => applyPrinterFeed(page, packed.feed), /page size/);
+});
+
+test("3.21 draft trimming is optional and works separately for each pin pass", () => {
+  const grid = {
+    width: 128,
+    height: 128,
+    dpi: 180,
+    bandRows: 24,
+    draft: { passes: 3, trim: true },
+  };
+  const make = (enabled, mode = "device") =>
+    imageProfile(mode, "a4", 180, undefined, grid, enabled);
+  const mask = new Uint8Array(16 * 128);
+  mask[0] = 0x42;
+  mask[16 + 7] = 0x01;
+  mask[16 * 21 + 15] = 1;
+  mask[16 * 22 + 15] = 1;
+  mask[16 * 23 + 15] = 1;
+  mask[16 * 25 + 15] = 1;
+  mask[16 * 127] = 2;
+  for (const job of [make(false), make(true, "paper"), make(true, "img180")]) {
+    assert.deepEqual(applyPrinterDraft(mask.slice(), job), mask);
+  }
+  const result = applyPrinterDraft(mask.slice(), make(true));
+  assert.equal(result[0], 0xc3);
+  assert.equal(result[16 + 7], 3);
+  assert.equal(result[16 * 21 + 15], 0);
+  assert.equal(result[16 * 22 + 15], 3);
+  assert.equal(result[16 * 23 + 15], 0);
+  assert.equal(result[16 * 25 + 15], 0);
+  assert.equal(result[16 * 127], 3);
+  grid.draft.trim = false;
+  assert.equal(applyPrinterDraft(mask.slice(), make(true))[16 * 25 + 15], 3);
+  assert.throws(() => applyPrinterDraft(mask.slice(1), make(true)), /band/);
+});
+
+test("Actual pixels can scroll across A3 without allocating a full-size canvas", () => {
+  const { previewWindow } = require("../components/score/score-raster.ts");
+  for (const [size, visible] of [
+    [5760, 320],
+    [4000, 385],
+    [2336, 939],
+    [424, 1440],
+  ]) {
+    for (let s = -40; s < size + 41; s += 7) {
+      const { start, span } = previewWindow(size, visible, s + 0.25);
+      assert(start >= 0 && start <= Math.max(0, s));
+      assert(span <= visible + 512);
+      assert(
+        start + span <= size && start + span >= Math.min(size, s + visible),
+      );
+    }
+  }
+  const p = { width: 129, height: 23 };
+  const mask = Uint8Array.from({ length: 17 * 23 }, (_, i) => (i * 71) & 255);
+  const diff = compareInk(p, mask, mask.slice().reverse(), 0);
+  for (const [w, h] of [
+    [129, 23],
+    [80, 17],
+  ]) {
+    const whole = new Uint8ClampedArray(4 * w * h);
+    const part = new Uint8ClampedArray(4 * 19 * 3);
+    previewRows(mask, p, w, h, 0, whole, diff);
+    previewRows(mask, p, w, h, h - 3, part, diff, w - 19, 19);
+    for (let r = 0; r < 3; r++) {
+      const pos = 4 * ((h + r - 2) * w - 19);
+      assert.deepEqual(
+        part.slice(76 * r, 76 * (r + 1)),
+        whole.slice(pos, pos + 76),
+      );
+    }
+  }
+});
+
 test("Legacy IMG output clips one dot at the driver boundary", () => {
   // Referenced from monochrome Atari sheets with flush right margins.
   const edges = {
@@ -289,8 +393,10 @@ if (root)
         const packed = pbm.subarray(header.length);
         const saved = await decodeGemImg(page);
         assert.deepEqual(Buffer.from(saved.pixels), packed, file);
-        assert.deepEqual([saved.width, saved.height, saved.pixelWidth, saved.pixelHeight],
-          [width, height, pixelWord, pixelWord]);
+        assert.deepEqual(
+          [saved.width, saved.height, saved.pixelWidth, saved.pixelHeight],
+          [width, height, pixelWord, pixelWord],
+        );
         const actual = await encodeGemImg(packed, { pixelWord, width, height });
         assert.deepEqual(Buffer.from(actual), page, file);
         t.diagnostic(
@@ -299,3 +405,101 @@ if (root)
       }),
     );
   });
+
+test("a saved matrix printer keeps its 3.21 grid and physical pitch when exporting or reading a job", async (t) => {
+  const doc = await newSonDocument();
+  t.after(() => doc.close());
+  const driver = new Uint8Array(464).fill(255);
+  driver.set([0, 0, 255], 0);
+  driver.set([3, 192, 0, 1, 3, 32, 0, 0, 0, 1, 0, 0], 44);
+  const command = (at, values) =>
+    values.forEach((n, i) => driver.set([0, n], 44 + at + i * 2));
+  command(32, [27, 65, 8]);
+  command(64, [27, 42, 1]);
+  command(96, [13, 10]);
+  command(160, [27, 64]);
+  doc.loadPrt(driver);
+  const bytes = doc.toBytes();
+  const layout = doc.printPageLayout();
+  assert(!layout.imgPrinter);
+  const grid = layout.pagePrinter;
+  assert.deepEqual(grid, {
+    width: 960,
+    height: 800,
+    dpi: 72,
+    pitch: [120, 72],
+    bandRows: 8,
+    canCompare: true,
+  });
+  const { printer, page } = imageProfile(
+    "device",
+    "letter",
+    300,
+    undefined,
+    grid,
+  );
+  assert.deepEqual(page, { width: 960, height: 800, dpi: 72, bandRows: 8 });
+  assert.equal(printer.pixelWord, 212);
+  assert.equal(printer.pixelHeight, 353);
+  const captured = Uint8Array.of(
+    27,
+    65,
+    8,
+    27,
+    42,
+    1,
+    2,
+    0,
+    128,
+    1,
+    13,
+    10,
+    27,
+    64,
+  );
+  const file = new File([captured], "PAGE.PRN");
+  const saved = await openArchive(file, printer, 1, doc.savePrt());
+  assert(saved.device && !saved.differentHeader);
+  assert.equal(saved.pixels[0], 128);
+  assert.equal(saved.pixels[7 * 120], 64);
+  const img = await encodeGemImg(saved.pixels, printer);
+  const round = await openArchive(
+    new File([img], "ROUND.IMG"),
+    printer,
+    1,
+    driver,
+  );
+  assert.deepEqual(round.pixels, saved.pixels);
+  assert(!round.differentHeader);
+  assert(
+    (
+      await openArchive(
+        new File([img], "EDIT.img"),
+        { ...printer, pixelHeight: 212 },
+        1,
+        driver,
+      )
+    ).differentHeader,
+  );
+  await assert.rejects(openArchive(file, printer, 1));
+  await assert.rejects(
+    openArchive(file, { ...printer, width: 680 }, 1, driver),
+    /song printer/,
+  );
+  await assert.rejects(
+    openArchive(
+      new File([captured.slice(0, -1)], "CUT.bin"),
+      printer,
+      1,
+      driver,
+    ),
+  );
+  await assert.rejects(openArchive(file, printer, 1, driver.slice(0, -1)));
+  assert.deepEqual(doc.toBytes(), bytes);
+  doc.setPrintPageLayout({
+    ...layout,
+    pagePrinter: { ...grid, pitch: [500, 500] },
+  });
+  assert.deepEqual(doc.printPageLayout().pagePrinter, grid);
+  assert.deepEqual(doc.savePrt(), driver);
+});

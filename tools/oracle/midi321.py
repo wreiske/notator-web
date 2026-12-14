@@ -551,6 +551,13 @@ def instrument(hatari, work, options):
             matrix = bool(os.getenv('ORACLE_MATRIX_INPUT'))
             if matrix:
                 matrix_trace(init, root)
+            if os.getenv('ORACLE_SLM'):
+                # F:2e2ec calls the SLM device routine after zeroing the
+                # unused bottom rows. A0 points at the finished page.
+                marker = root / 'laser.ini'
+                marker.write_text(f'savebin {root}/laser.bin "a0" "(a2+8)"\n')
+                init.write(f'b pc = ${0x2e2ec + 0x6376c:x} && a2 = $a3b3a && VBL > 1550 '
+                           f'&& ($a3b42).l < $140000 :once :trace :file {marker} :noinit\n')
             stems = bool(os.getenv('ORACLE_STEM_INPUT'))
             if stems:
                 stem_trace(init, root)
@@ -596,6 +603,8 @@ def instrument(hatari, work, options):
                 init.write(f'b VBL = {frame} :once :file {marker} :noinit\n')
         cmd = [hatari, *options, '--control-socket', endpoint, '--midi-in', str(input_file) if stream else '/dev/null',
                '--midi-out', str(raw), '--trace', 'midi_raw', '--trace-file', str(trace)]
+        if os.getenv('ORACLE_PARALLEL'):
+            cmd.extend(['--printer', str(work / 'parallel.bin')])
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as server:
             server.bind(endpoint)
             server.listen()
@@ -631,6 +640,8 @@ def instrument(hatari, work, options):
         for frame, action in edits:
             if action == 'capture':
                 (work/f'{frame}.png').write_bytes((root/f'{frame}.png').read_bytes())
+        if os.getenv('ORACLE_SLM') and (root / 'laser.bin').is_file():
+            (work / 'slm.bin').write_bytes((root / 'laser.bin').read_bytes())
         if os.getenv('ORACLE_PRINT_IMG'):
             drive = Path(options[options.index('--harddrive') + 1])
             image = drive / 'PROBE.IMG'
@@ -675,6 +686,8 @@ def main():
     parser.add_argument('--editor', type=Path, help='Scripted editor keys and partbox gates to accompany a MIDI input file')
     parser.add_argument('--input', type=Path, help='Send a raw MIDI stream to the emulated ST instead of pressing Start')
     parser.add_argument('--print-img', action='store_true', help='Keep the generated PROBE.IMG from a scripted printer test')
+    parser.add_argument('--parallel', action='store_true', help='Record the Atari printer port to parallel.bin in the work folder')
+    parser.add_argument('--slm', action='store_true', help='Record the first SLM page at the 3.21 device call')
     parser.add_argument('--taps', action='store_true', help='Capture ST timer values at the tap interpreter')
     parser.add_argument('--record-ticks', action='store_true', help='Capture file ticks at MIDI input and key release')
     parser.add_argument('--faders', action='store_true', help='Capture RMG writes before recording')
@@ -687,6 +700,18 @@ def main():
         os.environ['ORACLE_QUANTIZE_MODE'] = str(args.quantize_mode)
     else:
         os.environ.pop('ORACLE_QUANTIZE_MODE', None)
+    if args.slm:
+        if not args.editor or args.parallel or args.print_img:
+            parser.error('--slm requires --editor without --parallel or --print-img')
+        os.environ['ORACLE_SLM'] = '1'
+    else:
+        os.environ.pop('ORACLE_SLM', None)
+    if args.parallel:
+        if not args.editor or args.print_img:
+            parser.error('--parallel requires --editor without --print-img')
+        os.environ['ORACLE_PARALLEL'] = '1'
+    else:
+        os.environ.pop('ORACLE_PARALLEL', None)
     if args.print_img:
         if not args.editor:
             parser.error('--print-img requires --editor')
@@ -762,6 +787,10 @@ def main():
         return
     if args.print_img and not (work / 'PROBE.IMG').is_file():
         sys.exit('The Atari did not create PROBE.IMG. Check end.png.')
+    if args.parallel and not (work / 'parallel.bin').is_file():
+        sys.exit('No data reached the emulated parallel port. Check end.png.')
+    if args.slm and not (work / 'slm.bin').is_file():
+        sys.exit('No SLM bitmap reached the emulated driver. Check end.png.')
     if not (work / 'midi.txt').is_file():
         sys.exit('Capture failed. Check the adapter output.')
     if os.getenv('ORACLE_LIMIT') == 'inputs':

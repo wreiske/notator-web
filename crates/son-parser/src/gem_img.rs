@@ -22,11 +22,7 @@ impl ImgPrinter {
         if width == 0 || height == 0 {
             return None;
         }
-        let dpi = match (b[11] >> 4) & 3 {
-            1 => 72,
-            2 => 180,
-            _ => 300,
-        };
+        let dpi = crate::printer_page::grid_dpi(b);
         // The 3.21 IMG driver signs the low byte before storing a word.
         let microns = (25400 + dpi / 2) / dpi;
         let pixel_word = microns as i8 as i16 as u16;

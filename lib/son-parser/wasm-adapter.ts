@@ -1592,12 +1592,20 @@ export async function midiMixerToPitchBend(
 
 export async function encodeGemImg(
   pixels: Uint8Array,
-  { width, height, pixelWord }: Pick<import("./types").ImgPrinter, "width" | "height" | "pixelWord">,
+  { width, height, pixelWord, pixelHeight = pixelWord }: Pick<import("./types").ImgPrinter, "width" | "height" | "pixelWord" | "pixelHeight">,
 ): Promise<Uint8Array> {
-  if (![width, height, pixelWord].every((n) => Number.isInteger(n) && n > 0 && n <= 0xffff)) {
+  if (![width, height, pixelWord, pixelHeight].every((n) => Number.isInteger(n) && n > 0 && n <= 0xffff)) {
     throw new Error("Invalid GEM image header.");
   }
-  return (await loadWasm()).encodeGemImg(pixels, width, height, pixelWord);
+  const img = (await loadWasm()).encodeGemImg(pixels, width, height, pixelWord);
+  if (pixelHeight !== pixelWord) {
+    new DataView(img.buffer, img.byteOffset, 16).setUint16(10, pixelHeight);
+  }
+  return img;
+}
+
+export async function decodePrinterPage(driver: Uint8Array, data: Uint8Array) {
+  return (await loadWasm()).decodePrinterPage(driver, data);
 }
 
 export async function decodeGemImg(data: Uint8Array) {

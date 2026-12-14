@@ -587,12 +587,17 @@ export const checklist: Area[] = [
       ),
       tested(
         "PDF at printer size",
-        "All 18 embedded page images retained every source byte. Two PDF readers rendered the six Atari-size sheets at the selected resolution with no changed dots.",
+        "Two PDF readers rendered six Atari-size sheets without changing a dot. Five additional test masks kept every dot, including a 5,760 × 4,000 sheet and two printers with different horizontal and vertical resolutions.",
         docs + "/re/score-image.md#pdf-page-size",
+      ),
+      compared(
+        "Printer pages and SLM laser output",
+        "Two scores on 65 parallel drivers and three SLM page sizes gave 136 pages. All ink matched within four dots using the original draft settings. Compare print opens .PRN and .BIN locally. You can also match the SMM804 paper feed.",
+        "parallel-printer-pages",
       ),
       partial(
         "Printed size and printer differences",
-        "A physical printer can scale the sheet or clip edges. Other fonts and drivers may differ. The .IMG comparison checks printer dots before they reach the paper.",
+        "The player reads the nominal dot pitch for all 68 printer profiles. Physical margins, paper feed and scaling still need a test on the printer. Check the PDF dimensions before printing.",
         report + "#score",
       ),
     ],

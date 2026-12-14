@@ -7,6 +7,7 @@ const limit = 128 * 1024 * 1024;
  * words (notably 0xff8d) are preserved in .IMG and cannot set paper size. */
 export function sheetDimensions({ paper, printer }: ImageProfile) {
   const { width, height, dpi } = printer;
+  const pitch = printer.pitch ?? [dpi, dpi];
   if (
     !Number.isInteger(width) ||
     !Number.isInteger(height) ||
@@ -14,7 +15,9 @@ export function sheetDimensions({ paper, printer }: ImageProfile) {
     height < 1 ||
     width > 8192 ||
     height > 8192 ||
-    width * height > 16_000_000 ||
+    width * height > (printer.pitch ? 24_000_000 : 16_000_000) ||
+    pitch.length !== 2 ||
+    pitch.some(n => !Number.isInteger(n) || n < 1 || n > 1200) ||
     ![72, 180, 300].includes(dpi)
   )
     throw new Error("Invalid score page size.");
@@ -23,13 +26,13 @@ export function sheetDimensions({ paper, printer }: ImageProfile) {
       ? [210, 297]
       : paper === "letter"
         ? [215.9, 279.4]
-        : [(width * 25.4) / dpi, (height * 25.4) / dpi];
+        : [(width * 25.4) / pitch[0], (height * 25.4) / pitch[1]];
   // Some viewers store the media box as float32 and round up to
   // the next whole device dot. Use the nearest value from below on
   // dot-sized pages so 1064 dots never turn into 1065 at native DPI.
   const [w, h] = mm.map((n, i) => {
     if (paper) return Number(((n * 72) / 25.4).toFixed(5));
-    const exact = ((i === 0 ? width : height) * 72) / dpi;
+    const exact = ((i === 0 ? width : height) * 72) / pitch[i];
     if (Math.fround(exact) <= exact) return exact;
     const lower = Math.fround(exact - exact * 2 ** -24);
     return Number(lower.toFixed(7));

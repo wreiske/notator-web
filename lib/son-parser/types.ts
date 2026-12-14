@@ -1165,6 +1165,21 @@ export interface ImgPrinter {
   height: number;
   dpi: 72 | 180 | 300;
   pixelWord: number;
+  /** Only a parallel printer can use different horizontal and vertical pitches. */
+  pixelHeight?: number;
+  pitch?: readonly [number, number];
+}
+
+export interface PagePrinter {
+  width: number;
+  height: number;
+  /** Score spacing tier, independent of the output pitch. */
+  dpi: ImgPrinter["dpi"];
+  pitch?: readonly [number, number] | null;
+  bandRows: number;
+  draft?: { passes: number; trim: boolean };
+  feedRows?: number;
+  canCompare: boolean;
 }
 
 export interface PrintPageLayout {
@@ -1191,6 +1206,7 @@ export interface PrintPageLayout {
   printerAdaptationName: string;
   printerType: PrinterType | null;
   readonly imgPrinter?: ImgPrinter;
+  readonly pagePrinter?: PagePrinter;
 }
 
 export type StemDirection = "auto" | "up" | "down" | "hide";

@@ -16,6 +16,38 @@ Offsets below start at the Slot 6 printer body after the 44-byte header. For a c
 
 Those two header words match a sign-extended low byte of the rounded micrometre value. Keep the legacy values when matching a driver. For paper sizes use the full unsigned values 353, 141 and 85 respectively. This distinction matters to a desktop publishing package that sizes a bitmap from the metadata.
 
+## Parallel printers
+
+For a song with a parallel or SLM printer adaptation, open **Full Score → IMG / PDF → Page size → Song printer**. A4 or Letter remains available for a fresh layout. If the song lacks its driver, load the matching **.PRT** in **Layout / Staff** on a copy first. Loading a driver replaces the adaptation in that song. Adjusting the resolution in the export window leaves the song alone.
+
+Three measurements matter when matching an old part.
+
+| Measurement | Source in 3.21 | Effect |
+| --- | --- | --- |
+| Score size | F:2cac8–2cb0e reads bits 4 and 5 of Slot 6 body byte 11 | Codes 1, 2 and 3 select the 72, 180 and 300 grids for music and fonts. With code 0, an 8-pin driver uses 72 or 180, a 24-pin driver uses 180 or 300, and other drivers use 300. The higher choice applies when byte 10 selects interlacing. |
+| System advance | F:2d418–2d4c6 and F:2ab2c–2ab4a | Each system advances by a multiple of the number of rows in a complete pass. At the 300 grid, a single treble staff normally advances 359 dots. It advances 360 on a 24-row printer and 384 on a 48-row printer. |
+| Printed dimensions | Raster commands in the loaded adaptation | The PDF media box uses the printable dot area divided by the effective horizontal and vertical pitch. The exported image stores the two micrometre values separately. |
+
+For example, HPL150H3 draws music with the 300 grid and asks for 150 dots per inch. Its 1,200 × 1,600 dots cover 203.2 × 270.9 mm. The player reads the raster resolution from the [HP PCL commands](https://www.hp.com/ctg/Manual/bpl13205.pdf#page=22). With pin printers it reads the [24- and 48-pin](https://files.support.epson.com/pdf/general/escp2ref.pdf#page=185) and [9-pin](https://files.support.epson.com/pdf/general/escp2ref.pdf#page=186) bit-image modes and accounts for repeated columns, horizontal draft reduction and interlaced passes. It ignores printer names when choosing pitch. Without a recognized setting, **Estimated** uses the spacing grid as the initial pitch. Expand the driver name to enter both resolutions and choose **Apply size**. **Use driver size** resets them. **Fit page** shows the paper shape. **Actual pixels** maps the source dots one to one for inspection.
+
+The [C. Itoh manual](https://manualzz.com/doc/59814601/c.itoh-8510a-user-manual) gives 96 columns per inch in Elite graphics mode. PRO_WRIT requests 768 columns and 16/144 inch per eight rows. The [Atari SMM804](https://retrotechwiki.com/images/1/18/Atari_SMM804_Dot_Matrix_Graphics_Printer_Owner%27s_Manual_C026248.pdf#page=70) uses ESC K at 60 columns per inch. Its eight wires are 1/72 inch apart, but [ESC 1](https://retrotechwiki.com/images/1/18/Atari_SMM804_Dot_Matrix_Graphics_Printer_Owner%27s_Manual_C026248.pdf#page=42) feeds only 7/72 inch. **Match the 3.21 paper feed** combines the two strikes on each shared line. The 800-row example occupies 701 rows on paper. The regular export separates all 800 rows.
+
+**Match the 3.21 draft printer** reproduces a special case on EPSONMFD and P6_DRAFT. F:2d120–2d168 scans 16-dot words of the left half of each pass before it knows the final length of the line. F:2d18a–2d23a combines pairs of dots into a single strike. On a staff with sparse marks, this can drop ink on the right. The option starts off to preserve the complete music. It leaves the notes, staff layout and printer settings intact.
+
+**Compare print…** reads a single page from the matching 3.21 printer port capture (.PRN or .BIN) or a monochrome .IMG. The [Rust decoder](../../crates/son-parser/src/printer_page.rs) compares the adaptation's startup, line, feed and end sequences as data. It reads rows by length, expands paired PCL runs, separates interlaced pin passes and reconstructs the dot grid. No printer commands are executed. A driver can end the job after the final staff and leave the bottom of the sheet blank. The capture stays local. Only the new print is exported.
+
+### SLM laser frames
+
+The [Atari laser printer](https://atarimuseum.nl/wp-content/uploads/2018/07/SLM804_Manual.pdf#page=61) uses 300 dots per inch on both axes. F:2d458–2d484 reads the page selector at body offset 62, falls back to A4 for an invalid selector and caps the height. F:2d60a reads the stride. At F:2e2ec the first device argument is a one-bit raster in A0. **Compare print…** accepts this frame as .BIN, with its full buffer and one final blank row. The logical and physical widths must agree. The decoder rejects trailing data and ink below the selected print area.
+
+| Selector | Profile | Dots | Bytes per row | Bytes captured |
+| --- | --- | --- | --- | --- |
+| 0 | LASER_A4 | 2336 × 3386 | 292 | 989,004 |
+| 1 | LAS_STD | 2400 × 4080 | 300 | 1,224,300 |
+| 2 | L_LETTER | 2400 × 3180 | 300 | 954,300 |
+
+The [comparison runs](../../tools/oracle/321.md#parallel-printer-pages) measure data before it reaches any equipment. Margins, clipping, ribbon wear, paper feed, driver substitutions and scaling at the destination still need a physical print check.
+
 ## PDF page size
 
 **IMG / PDF** shows the intended dimensions in millimeters. A4 uses 210 × 297 mm and Letter uses 8.5 × 11 inches. An original or song printer uses the bitmap dimensions divided by its nominal resolution. The PDF page size therefore avoids interpreting the sign-extended pixel word as an unsigned length. At 180 dpi the 1,064 × 710 page measures 150.1 × 100.2 mm. The .IMG export still writes the original header.
@@ -29,6 +61,8 @@ SON_PDF_PRINT=1 node --test tests/score-pdf.test.cjs
 ```
 
 The optional rendering check uses Poppler's `pdftoppm`. The other tests read the PDF object offsets, compressed or raw image streams and page dimensions directly. They also exercise invalid bitmaps and cancellation.
+
+Five parallel-printer tests used 120 × 72, 150 × 150, 360 × 360, 240 × 216 and 300 × 300 dpi. At the specified pitch the PDF readback kept every dot in the test masks. The largest page was 5,760 × 4,000 dots. Another had a 2,338-dot line with six padding bits per row.
 
 ## Encoding and verification
 

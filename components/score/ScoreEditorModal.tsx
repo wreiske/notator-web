@@ -57,6 +57,7 @@ interface ScoreEditorModalProps {
   arrangeTranspose?: number;
   trackMetaBySlot?: Record<number, TrackScoreMetadata>;
   printLayout?: PrintPageLayout | null;
+  printerDriver?: Uint8Array;
   printRef?: Ref<PrintFromLayout>;
   graphics?: GlobalScoreParams;
   typography?: import("@/lib/score/typography").ScoreTypography;
@@ -127,6 +128,7 @@ export function ScoreEditorModal({
   arrangeTranspose = 0,
   trackMetaBySlot,
   printLayout,
+  printerDriver,
   printRef,
   graphics, typography,
   onSelectTrack,
@@ -200,7 +202,7 @@ export function ScoreEditorModal({
   const paper = pageChoice === "letter" ? "letter" as const : "a4" as const;
   const [useLimits, setUseLimits] = useState(false);
   const [outputError, setOutputError] = useState("");
-  const [imgJob, setImgJob] = useState<{score:ScoreOutput; name:string} | null>(null);
+  const [imgJob, setImgJob] = useState<{score:ScoreOutput; name:string; printerDriver?:Uint8Array} | null>(null);
   const savedRange = useMemo(()=>scoreRange(printLayout,fileTickScale),[printLayout,fileTickScale]);
 
   const dialog = useEditorDialog(() => {
@@ -726,7 +728,7 @@ export function ScoreEditorModal({
             type="button"
             id="btn-export-score-img"
             title="Preview a monochrome Atari GEM image or save a PDF at print size"
-            onClick={()=>setImgJob({name:exportName, score:{...outputProps, options:{...options, range:useLimits?savedRange:undefined}}})}
+            onClick={()=>setImgJob({name:exportName, printerDriver, score:{...outputProps, options:{...options, range:useLimits?savedRange:undefined}}})}
             className="notator-btn shrink-0 rounded border-notator-border bg-notator-bg px-2 py-0.5 text-[9px] text-notator-text-muted hover:border-notator-accent hover:text-notator-text"
           >
             IMG / PDF…

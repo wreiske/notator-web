@@ -431,6 +431,9 @@ pub struct PrintPageLayout {
     /// never rewrites the printer's binary fields.
     #[cfg_attr(feature = "wasm", serde(skip_deserializing, skip_serializing_if = "Option::is_none"))]
     pub img_printer: Option<crate::gem_img::ImgPrinter>,
+    /// Score grid and output pitch for a printable device page. Read-only.
+    #[cfg_attr(feature = "wasm", serde(skip_deserializing, skip_serializing_if = "Option::is_none"))]
+    pub page_printer: Option<crate::printer_page::PagePrinter>,
 }
 
 impl PrintPageLayout {
@@ -480,6 +483,7 @@ impl PrintPageLayout {
             printer_adaptation_name,
             printer_type,
             img_printer: s6.and_then(crate::gem_img::ImgPrinter::from_slot),
+            page_printer: s6.and_then(crate::printer_page::PagePrinter::from_slot),
         }
     }
 

@@ -141,6 +141,7 @@ export function ScoreLayoutDialog({
   };
 
   const [layout, setLayout] = useState<PrintPageLayout | null>(null);
+  const scoreDpi = layout?.imgPrinter?.dpi ?? layout?.pagePrinter?.dpi ?? 180;
   const [globalParams, setGlobalParams] = useState<GlobalScoreParams | null>(null);
   const [staffStyle, setStaffStyle] = useState<TrackStaffStyle | null>(null);
   const [fonts, setFonts] = useState<ScoreFonts | null>(null);
@@ -231,8 +232,8 @@ export function ScoreLayoutDialog({
       const bytes = new Uint8Array(await file.arrayBuffer());
       if (!printerFile.current) return;
       doc.loadPrt(bytes);
-      const { printerAdaptationName, printerType, imgPrinter } = doc.printPageLayout();
-      setLayout((draft) => draft && { ...draft, printerAdaptationName, printerType, imgPrinter });
+      const { printerAdaptationName, printerType, imgPrinter, pagePrinter } = doc.printPageLayout();
+      setLayout((draft) => draft && { ...draft, printerAdaptationName, printerType, imgPrinter, pagePrinter });
       onDocumentMutated("notation");
       setStatus(`Loaded ${file.name} into this song.`);
     } catch (error) {
@@ -535,6 +536,12 @@ export function ScoreLayoutDialog({
                   >
                     Save .PRT
                   </button>
+                  {layout.pagePrinter && (
+                    <span className="text-notator-text-muted">
+                      {layout.pagePrinter.width} × {layout.pagePrinter.height} dots.
+                      {" "}Use IMG / PDF → Song printer for this layout.
+                    </span>
+                  )}
                 </div>
               </div>
 
@@ -745,7 +752,7 @@ export function ScoreLayoutDialog({
                       <select value={staffStyle.raw25 & 3}
                         className="notator-piano-roll-select"
                         onChange={e=>setStaffStyle({...staffStyle,raw25:(staffStyle.raw25 & ~3)|Number(e.target.value)})}>
-                        {staffSteps(layout?.imgPrinter?.dpi).map((step,i)=>
+                        {staffSteps(scoreDpi).map((step,i)=>
                           <option key={i} value={i}>{i===0?"Standard":i===1?"Small":"Size "+(i+1)} · {step} dots</option>
                         )}
                       </select>
@@ -770,7 +777,7 @@ export function ScoreLayoutDialog({
                       </label>
                     )}
                   </div>
-                  <p className="text-notator-text-dim">The brace, bracket and barlines connect this part to the one above. Six spacing units equal one staff space. Sizes shown for {layout?.imgPrinter?.dpi??180} dpi.</p>
+                  <p className="text-notator-text-dim">The brace, bracket and barlines connect this part to the one above. Six spacing units equal one staff space. Sizes use the {scoreDpi} dpi score grid.</p>
                 </fieldset>
                 <div className="flex flex-wrap gap-3 text-[10px]">
                   {(

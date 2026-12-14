@@ -16,6 +16,8 @@ export type PrintSurface = {
   width: number;
   height: number;
   dpi?: ImgPrinter["dpi"];
+  /** Complete vertical pass of the selected parallel printer. */
+  bandRows?: number;
   /** Reproduce 3.21's stray end bracket or tie on eligible IMG pages only. */
   legacyEndBracket?: boolean;
   /** Rectangle overrides for the off-page third stem, left to right within each band. */

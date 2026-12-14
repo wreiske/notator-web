@@ -3224,10 +3224,11 @@ function PlayerContent() {
   );
 
   // Batch `.SON` Staff Style + SUP16.RSC Single-Note Attributes & PrintPageLayout for the SVG Score Engraver
-  const { trackMetaBySlot, printLayout, scoreGraphics, scoreTypography, scoreMeaning } = useMemo(() => {
+  const { trackMetaBySlot, printLayout, printerDriver, scoreGraphics, scoreTypography, scoreMeaning } = useMemo(() => {
     const doc = docRef.current;
     const map: Record<number, TrackScoreMetadata> = {};
     let layout: PrintPageLayout | null = null;
+    let printerDriver: Uint8Array | undefined;
     if (doc && song) {
       for (const tr of song.tracks) {
         const tgt = resolveTrackTarget(activePatternIndex, tr.trackIndex);
@@ -3242,8 +3243,14 @@ function PlayerContent() {
       } catch {
         layout = null;
       }
+      // Freeze the same .PRT as the preview. A later song edit or cloud
+      // revision must never reinterpret a job for an already open sheet.
+      if (layout?.pagePrinter?.canCompare) {
+        try { printerDriver = doc.savePrt(); }
+        catch { /* Keep the printable grid for a nonstandard slot. */ }
+      }
     }
-    return { trackMetaBySlot: map, printLayout: layout, scoreMeaning:doc?.midiMeaning(), scoreGraphics:doc?.globalScoreParams(),
+    return { trackMetaBySlot: map, printLayout: layout, printerDriver, scoreMeaning:doc?.midiMeaning(), scoreGraphics:doc?.globalScoreParams(),
       scoreTypography:{fonts:doc?.scoreFonts(),styles:doc?.scoreFontStyles(),local:scoreFontFiles} };
   }, [song, activePatternIndex,scoreFontFiles]);
   const { noteCount, minNote, maxNote } = useMemo(() => {
@@ -4262,6 +4269,7 @@ function PlayerContent() {
           arrangeTranspose={activeArrangeTranspose}
           trackMetaBySlot={trackMetaBySlot}
           printLayout={printLayout}
+          printerDriver={printerDriver}
           graphics={scoreGraphics} typography={scoreTypography}
           printRef={scorePrintRef}
           onSelectTrack={selectTrack}

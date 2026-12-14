@@ -16,7 +16,7 @@ async function render(
 ) {
   const d = await song(p);
   try {
-    const img = surface(p);
+    const img = { ...surface(p), bandRows: p.bandRows };
     const { parts, meta } = sheets(d, { full: !p.width }, img);
     const songData = d.songData();
     const totalTicks = p.ticks ?? (p.bars ?? 2) * 768;

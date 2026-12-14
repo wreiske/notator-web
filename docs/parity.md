@@ -204,6 +204,8 @@ The [GDOS comparison](../tools/oracle/321.md#gdos-lettering) checks the actual e
 
 Use the original printer adaptation and local font files when comparing stored sizes. **IMG / PDF** can save a [PDF at the selected printer size](re/score-image.md#pdf-page-size). Its six Atari-size test pages rendered dot for dot in two readers. Select 100% when printing. A physical printer can still scale the result or clip the margins.
 
+Choose **IMG / PDF → Song printer** for a [parallel printer adaptation](re/score-image.md#parallel-printers) or [SLM laser frame](re/score-image.md#slm-laser-frames). All [136 sample pages](../tools/oracle/321.md#parallel-printer-pages) matched within four dots in both directions using the original draft settings. **Compare print…** accepts a single .PRN or .BIN from the song’s printer. The player recognizes the pitch for all 68 profiles and allows manual settings. Draft reduction and overlapping rows on the SMM804 are optional. Five additional PDF masks kept every dot at the selected horizontal and vertical resolutions. Physical margins and paper feed still depend on the printer.
+
 [Repeat signs and multibar rests](../tools/oracle/321.md#repeats-and-multibar-rests) matched the positions of all 294 closing rules and the visible bounds of all 99 signs and 63 counts on 102 pages.
 
 ## Hardware

@@ -127,7 +127,7 @@ export const scoreGuides: Guide[] = [
     description:
       "Save a print-size PDF, export vector SVG or make a monochrome Atari GEM .IMG. Choose A4, US Letter or the dimensions of an original Notator printer.",
     keywords:
-      "print score sheet music export PDF page layout engraving printer compare Atari printouts split bracket GEM IMG SVG fonts GDOS zoom margins",
+      "print score sheet music export PDF page layout engraving printer compare Atari printouts split bracket GEM IMG SVG fonts GDOS zoom margins PRT PRN BIN dot matrix parallel printer Epson LaserJet SLM804 SMM804 Prowriter",
     action: example,
     parts: [
       {
@@ -178,6 +178,18 @@ export const scoreGuides: Guide[] = [
           "If you need to enlarge an Atari part to fill a modern sheet, choose **Fit** in the print dialog. This changes the physical size.",
         ],
         note: "A 1064-dot line measures about 150 mm at 180 dpi and 90 mm at 300 dpi. The PDF keeps that distinction. Actual pixels zooms the preview on screen.",
+      },
+      {
+        title: "Match an old printer",
+        body: "A Notator printer file can tell you how far apart the staves were and how large the page should be. The score grid and the printer’s dots per inch can differ.",
+        steps: [
+          "If the song already has the original driver, open **IMG / PDF**. Otherwise, work on a copy and choose **Layout / Staff → Load .PRT…** first. This replaces the printer settings in the song.",
+          "Under **Page size**, select **Song printer**. Check the PDF dimensions below the preview. If the size says **Estimated**, expand the printer name, enter both resolutions and choose **Apply size**.",
+          "To match a draft print, turn on **Match the 3.21 draft printer**. Check the right side of the score for missing notes. On an Atari SMM804, **Match the 3.21 paper feed** overlaps one row per pass. Leave these off for a clearer copy.",
+          "Choose **Compare print…** if you have a single-page .PRN or .BIN capture from that driver. For an Atari SLM, use the full bitmap from the laser printer call. A matching .IMG also works. Switch between the original, the new page and the differences.",
+          "Use **Fit page** to see the paper shape. Choose **Actual pixels** to examine each dot. Changing the size in this window leaves the music and .PRT alone.",
+        ],
+        note: "The capture stays on this device. You can compare the ink without connecting a printer. The PDF covers the printable area, so check your paper margins before printing.",
       },
       {
         title: "Compare a saved Atari print with a new page",
