@@ -7,6 +7,8 @@ use serde::{Deserialize, Serialize};
 use crate::image::*;
 use crate::record::{pack_midi_to_event, unpack_event_to_midi};
 
+pub mod recovery;
+
 /// Decoded SysEx packet from a `0xF0` lead record + extension records (`N:0x18b8c`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "wasm", derive(Serialize, Deserialize))]

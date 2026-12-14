@@ -29,6 +29,7 @@ import { formatNotatorPos } from "@/lib/notator/format";
 import { chooseLanding, jumpSteps, type JumpCheck, type SetupJump } from "@/lib/playback/setup-jump";
 import { NativeDialog } from "@/components/ui/NativeDialog";
 import { TransferCheck } from "./TransferCheck";
+import { PacketRecovery } from "./PacketRecovery";
 import {
   framePacket,
   packetChecksum,
@@ -395,6 +396,7 @@ export function SysexEditorDialog({
   onClose,
 }: SysexEditorDialogProps) {
   const [steps, setSteps] = useState<BulkDumpStep[]>([]);
+  const [generation, setGeneration] = useState(0);
   const [plan, setPlan] = useState<AtariDumpStep[]>([]);
   const rows = useMemo(() => transferRows(steps, plan), [steps, plan]);
   const warnings = useMemo(() => rows.filter(r => r.warning), [rows]);
@@ -549,6 +551,7 @@ export function SysexEditorDialog({
   const replyBytes = hsValue & 127;
 
   const reload = () => {
+    setGeneration(n => n + 1);
     setWaitEdit(undefined);
     setWaitUndo(undefined);
     setReviewRow(-1);
@@ -798,7 +801,7 @@ export function SysexEditorDialog({
               Cancel transfer
             </button>
           )}
-          {local && !sysexEnabled && !busy && (
+          {local && !invalid && !sysexEnabled && !busy && (
             <button
               type="button"
               onClick={() => onEnableSysex()}
@@ -871,6 +874,9 @@ export function SysexEditorDialog({
               Notes still play. Review the warning and replace the affected packet from a trusted copy.
             </p>
           ) : timing && <TransferEstimate timing={timing} />}
+          {open && local && invalid && (
+            <PacketRecovery key={`${patternIndex}:${selectedTrack}:${generation}`} doc={doc} pattern={patternIndex} track={selectedTrack} />
+          )}
           {local && !invalid && !!timing?.bytes && timing.risk !== "waitForReply" && onCheckJump && onPlayJump && (
             <section aria-label="Atari jump replay" ref={jumpPanel} tabIndex={-1}
               className="scroll-my-2 space-y-2 border-b border-notator-border bg-notator-bg/60 p-2.5 text-xs leading-relaxed text-notator-text">

@@ -454,6 +454,11 @@ export class SonDocument {
     openTempoMap(pattern: number | null | undefined, from: number, length: number): any;
     openingTiming(entries: any, scan_events: number): any;
     /**
+     * Review bad counts in place. The optional second song is never loaded into the player.
+     */
+    packetRecovery(pattern: number, track: number, data: Uint8Array): any;
+    packetRecoveryCopy(pattern: number, track: number, expected: string, data: Uint8Array): Uint8Array;
+    /**
      * Put the remembered track into a slot, replacing what is there.
      */
     pasteTrack(pattern: number, track: number): boolean;
@@ -1206,6 +1211,8 @@ export interface InitOutput {
     readonly sondocument_openRowTracks: (a: number, b: number, c: number) => [number, number, number];
     readonly sondocument_openTempoMap: (a: number, b: number, c: number, d: number) => [number, number, number];
     readonly sondocument_openingTiming: (a: number, b: any, c: number) => [number, number, number];
+    readonly sondocument_packetRecovery: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
+    readonly sondocument_packetRecoveryCopy: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number, number, number];
     readonly sondocument_pasteTrack: (a: number, b: number, c: number) => [number, number, number];
     readonly sondocument_patternMuteSource: (a: number, b: number, c: number) => void;
     readonly sondocument_patternTempoMap: (a: number, b: number) => [number, number, number];

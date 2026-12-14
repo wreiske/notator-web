@@ -265,6 +265,13 @@ fn err(msg: &str) -> JsError {
     JsError::new(msg)
 }
 
+fn optional_backup(data: &[u8]) -> Result<Option<SonImage>, JsError> {
+    if data.is_empty() {
+        return Ok(None);
+    }
+    SonImage::parse(data).map(Some).map_err(|e| JsError::new(&e.to_string()))
+}
+
 fn strip_undefined(v: JsValue) -> JsValue {
     if v.is_null() || v.is_undefined() || !v.is_object() {
         return v;
@@ -3268,6 +3275,23 @@ impl SonDocument {
             self.song = None;
         }
         Ok(ok)
+    }
+
+    /// Review bad counts in place. The optional second song is never loaded into the player.
+    #[wasm_bindgen(js_name = packetRecovery)]
+    pub fn packet_recovery(&self, pattern: u16, track: u16, data: &[u8]) -> Result<JsValue, JsError> {
+        let slot = self.slot(pattern, track)?;
+        let backup = optional_backup(data)?;
+        to_js(&sysex::recovery::inspect(&self.image, slot, backup.as_ref()).map_err(err)?)
+    }
+
+    #[wasm_bindgen(js_name = packetRecoveryCopy)]
+    pub fn packet_recovery_copy(
+        &self, pattern: u16, track: u16, expected: &str, data: &[u8],
+    ) -> Result<Vec<u8>, JsError> {
+        let slot = self.slot(pattern, track)?;
+        let backup = optional_backup(data)?;
+        sysex::recovery::export(&self.image, slot, backup.as_ref(), expected).map_err(err)
     }
 
     /// Extract all SysEx packets and `P_USER 120/125/126/127` bulk-dump handshakes from a track

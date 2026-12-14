@@ -19,6 +19,7 @@ import type {
   AtariInterruptEnding,
   AtariInterruptSchedule,
   BulkDumpStep,
+  PacketRecoveryReport,
   ChannelConfig,
   DrumMapData,
   EditedNote,
@@ -688,6 +689,17 @@ export interface SonDocument extends PlaySource {
   ): number;
   loadSetupFromBytes(srcSon: Uint8Array, flags: LoadSetupFlags): boolean;
   extractBulkDump(pattern: number, track: number): BulkDumpStep[];
+  packetRecovery(
+    pattern: number,
+    track: number,
+    backup?: Uint8Array,
+  ): PacketRecoveryReport;
+  packetRecoveryCopy(
+    pattern: number,
+    track: number,
+    expected: string,
+    backup?: Uint8Array,
+  ): Uint8Array;
   atariDumpPlan(pattern: number, track: number): AtariDumpStep[];
   addSysexPacket(
     pattern: number,
@@ -1460,6 +1472,10 @@ function wrapDoc(doc: InstanceType<WasmModule["SonDocument"]>, mod: WasmModule):
       doc.loadSetupFromBytes(srcSon, flags),
     extractBulkDump: (pattern, track) =>
       doc.extractBulkDump(pattern, track) as BulkDumpStep[],
+    packetRecovery: (pattern, track, backup = new Uint8Array()) =>
+      doc.packetRecovery(pattern, track, backup) as PacketRecoveryReport,
+    packetRecoveryCopy: (pattern, track, expected, backup = new Uint8Array()) =>
+      doc.packetRecoveryCopy(pattern, track, expected, backup),
     atariDumpPlan: (pattern, track) =>
       doc.atariDumpPlan(pattern, track) as AtariDumpStep[],
     addSysexPacket: (pattern, track, viewTick, bytes) =>

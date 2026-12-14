@@ -1473,6 +1473,20 @@ export type SysExHandshake =
   | { kind: "waitBytesContinue"; count: number }
   | { kind: "waitBytesRestart"; count: number };
 
+export interface PacketRecoveryReport {
+  source: "backup" | "undo" | "checksum";
+  revision: string;
+  invalid: number;
+  ambiguous: number;
+  unmatched: number;
+  examples: {
+    eventIndex: number;
+    block: number;
+    stored: number;
+    choices: number[];
+  }[];
+}
+
 export type BulkDumpStep =
   | { step: "packet"; eventIndex: number; message: SysExMessage }
   | {

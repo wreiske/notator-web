@@ -771,8 +771,8 @@ export const checklist: Area[] = [
       ),
       partial(
         "Incomplete and ambiguous SysEx",
-        "Review warnings for missing endings, skipped waits or a track ending read as data. A bad block length stops that track’s dump. A reliable repair can still require a backup or the device manual.",
-        "packet-storage-and-byte-edits",
+        "A matching backup restored 31,760 damaged test copies. Checksums alone gave one answer for 7,996. Missing endings, skipped waits, damaged payloads and ambiguous lengths can still require the original records.",
+        "recovering-damaged-sysex-counts",
       ),
       compared(
         "Transfers with mid-packet waits",

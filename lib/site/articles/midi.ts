@@ -207,9 +207,19 @@ export const midiGuides: Guide[] = [
         steps: [
           "For a longer edit, open **MIDI → SysEx Bulk Dump Editor**. If **Packet storage** appears, expand it to see which bits and padding the Atari ignores.",
           "Choose **Edit**. Keep the same byte count to preserve the packing. A different length rebuilds the extension records. Check any checksum and choose **Update Packet**.",
-          "If a stored count is outside 1–6, notes still play. The track’s SysEx and waits stay off. Choose **Review warnings** and use a known copy for the replacement bytes.",
+          "If a stored count is outside 1–6, notes still play. The track’s SysEx and waits stay off. Review the warning before replacing any bytes.",
         ],
         note: "A missing storage marker alone does not mean the Atari forgot F7. Use **Compare transfer bytes** to check what went down the cable.",
+      },
+      {
+        title: "Recover a damaged block length",
+        body: "Open a local song and select the affected track. In **MIDI → SysEx Bulk Dump Editor**, a bad count of 0 or 7 brings up two ways to check it. Both run locally and leave your open song alone.",
+        steps: [
+          "Choose **Check block lengths** to look in Undo. If you have another copy, choose **Compare local backup…** and select a .SON or .BON. The resolution, track position and event records must agree apart from the damaged counts.",
+          "With no matching Undo, the first check tries GS, U-20/U-220 and MT-32 checksums. It can follow a message across a wait and try up to three damaged counts per complete message. Several lengths can give the same checksum.",
+          "When every block has one answer, download the separate copy. **Download possible .SON** means the result relies on checksums. If any block has several answers or no match, look for a backup or replace the packet from trusted records.",
+        ],
+        note: "Keep MIDI output off when inspecting a recovered file. A matching checksum can hide other changes to the data or device address.",
       },
       {
         title: "Change a wait between two packets",
