@@ -10,6 +10,7 @@ import {
 } from "@/lib/midi/bulk-transfer";
 import { sendSerialDump, serialAvailable } from "@/lib/midi/serial-dump";
 import type {
+  AtariDumpStep,
   BulkDumpStep,
   SongData,
   SysExHandshake,
@@ -24,6 +25,7 @@ import {
 } from "@/lib/son-parser/wasm-adapter";
 import { getMidiManager } from "@/lib/midi/midi-manager";
 import { NativeDialog } from "@/components/ui/NativeDialog";
+import { TransferCheck } from "./TransferCheck";
 
 const handshakeLabels = {
   ignoreBytes: "P_USER 120 · Ignore bytes",
@@ -127,6 +129,7 @@ export function SysexEditorDialog({
   onClose,
 }: SysexEditorDialogProps) {
   const [steps, setSteps] = useState<BulkDumpStep[]>([]);
+  const [plan, setPlan] = useState<AtariDumpStep[]>([]);
   const [streams, setStreams] = useState<SysExStream[]>([]);
   const [timing, setTiming] = useState<SysExTiming>();
   const [status, setStatus] = useState<string | null>(null);
@@ -164,7 +167,10 @@ export function SysexEditorDialog({
       cancelSend.current = () => controller.abort();
       setStatus("Choose a dedicated 31,250 baud MIDI adapter.");
       void sendSerialDump(commands, setStatus, controller.signal)
-        .then(() => setStatus("Serial transfer complete."))
+        .then(() => {
+          if (!controller.signal.aborted)
+            setStatus("Serial transfer complete.");
+        })
         .catch((e: unknown) => {
           if (!controller.signal.aborted)
             setStatus(
@@ -215,10 +221,12 @@ export function SysexEditorDialog({
       setSteps(doc.extractBulkDump(patternIndex, selectedTrack));
       setStreams(doc.reassembleSysexStreams(patternIndex, selectedTrack));
       setTiming(doc.sysexTiming(patternIndex, selectedTrack));
+      setPlan(doc.atariDumpPlan(patternIndex, selectedTrack));
     } catch {
       setSteps([]);
       setStreams([]);
       setTiming(undefined);
+      setPlan([]);
     }
   };
 
@@ -454,6 +462,7 @@ export function SysexEditorDialog({
             )}
           </div>
           {timing && <TransferEstimate timing={timing} />}
+          <TransferCheck steps={steps} streams={streams} plan={plan} />
           <div className="max-h-44 overflow-y-auto divide-y divide-notator-border/30">
             {steps.length === 0 ? (
               <div className="p-3 text-center text-[10px] text-notator-text-dim">

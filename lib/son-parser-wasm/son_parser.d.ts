@@ -83,6 +83,10 @@ export class SonDocument {
      * Physical arrangement entries, edit revision and Undo ownership.
      */
     arrangementSnapshot(): any;
+    /**
+     * Read-only framing and wait metadata in the 3.21 dispatch order.
+     */
+    atariDumpPlan(pattern: number, track: number): any;
     audioTrigger(ms: number): number;
     /**
      * Review changes to the physical track, then apply with the matching revision.
@@ -1036,6 +1040,7 @@ export interface InitOutput {
     readonly sondocument_arrangeEntries: (a: number) => [number, number, number];
     readonly sondocument_arrangeTransposeDisabledMask: (a: number, b: number) => number;
     readonly sondocument_arrangementSnapshot: (a: number) => [number, number, number];
+    readonly sondocument_atariDumpPlan: (a: number, b: number, c: number) => [number, number, number];
     readonly sondocument_audioTrigger: (a: number, b: number) => number;
     readonly sondocument_batchEdit: (a: number, b: number, c: number, d: any, e: number, f: number) => [number, number, number];
     readonly sondocument_bufferClear: (a: number) => void;

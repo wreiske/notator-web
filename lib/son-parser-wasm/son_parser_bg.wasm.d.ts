@@ -34,6 +34,7 @@ export const sondocument_arrangeCopy: (a: number, b: any) => [number, number, nu
 export const sondocument_arrangeEntries: (a: number) => [number, number, number];
 export const sondocument_arrangeTransposeDisabledMask: (a: number, b: number) => number;
 export const sondocument_arrangementSnapshot: (a: number) => [number, number, number];
+export const sondocument_atariDumpPlan: (a: number, b: number, c: number) => [number, number, number];
 export const sondocument_audioTrigger: (a: number, b: number) => number;
 export const sondocument_batchEdit: (a: number, b: number, c: number, d: any, e: number, f: number) => [number, number, number];
 export const sondocument_bufferClear: (a: number) => void;

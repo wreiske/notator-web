@@ -1424,6 +1424,18 @@ export type BulkDumpStep =
       handshake: SysExHandshake;
     };
 
+/** Metadata for the offline 3.21 transfer check. Never a send command. */
+export type AtariDumpStep = {
+  eventIndex: number;
+  tick: number;
+  action:
+    | { kind: "payload"; start: boolean; end: boolean; short: boolean }
+    | { kind: "bytes"; count: number; restart: boolean; trailingEox: boolean; readsEnd: boolean }
+    | { kind: "eox"; budget: number }
+    | { kind: "ignore"; count: number }
+    | { kind: "skipped" };
+};
+
 export interface SysExStream {
   eventIndex: number;
   lastEventIndex: number;

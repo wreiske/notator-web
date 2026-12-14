@@ -1,4 +1,9 @@
-import { BulkTransfer, type DumpCommand } from "./bulk-transfer";
+import {
+  BulkTransfer,
+  MIDI_BYTE_MS,
+  prepareDump,
+  type DumpCommand,
+} from "./bulk-transfer";
 
 /** Optional raw duplex link for a MIDI adapter that exposes a serial port.
  * Ordinary USB MIDI devices belong on the Web MIDI path. */
@@ -30,6 +35,7 @@ export async function sendSerialDump(
 ): Promise<void> {
   if (!access) throw new Error("Web Serial is unavailable in this browser.");
   signal.throwIfAborted();
+  prepareDump(commands, true);
   const port = await access.requestPort();
   signal.throwIfAborted();
   await port.open({ baudRate: 31250 });
@@ -46,17 +52,50 @@ export async function sendSerialDump(
     const input = (reader = port.readable.getReader());
     const output = (writer = port.writable.getWriter());
     await new Promise<void>((resolve, reject) => {
-      onAbort = () => reject(signal.reason);
+      onAbort = () => {
+        reading = false;
+        reject(signal.reason);
+      };
       signal.addEventListener("abort", onAbort, { once: true });
+      // Serialize writes under backpressure. A device can answer as soon
+      // as the *last* write before the wait is submitted. Do not accept
+      // data buffered while an earlier packet is still being written.
       let lastWrite = Promise.resolve();
+      let submitted = 0,
+        queued = 0,
+        drainBy = 0;
+      let opening = false;
+      const early: number[] = [];
       transfer = new BulkTransfer({
         raw: true,
         progress,
         error: (text) => reject(new Error(text)),
         send(bytes) {
-          partial = bytes.at(-1) !== 0xf7;
-          lastWrite = output.write(Uint8Array.from(bytes));
+          const ordinal = ++queued;
+          lastWrite = lastWrite.then(async () => {
+            if (!reading) return;
+            submitted = ordinal;
+            partial = bytes.at(-1) !== 0xf7;
+            drainBy =
+              Math.max(performance.now(), drainBy) +
+              bytes.length * MIDI_BYTE_MS;
+            await output.write(Uint8Array.from(bytes));
+          });
           lastWrite.catch(reject);
+        },
+        afterSend(_from, ready) {
+          const ordinal = queued;
+          const wait = active.waiting;
+          if (wait) opening = true;
+          lastWrite
+            .then(() => {
+              if (!reading) return;
+              ready(performance.now(), drainBy);
+              if (!wait || ordinal !== queued || !active.waiting) return;
+              opening = false;
+              if (early.length) active.receive(early.splice(0));
+            })
+            .catch(reject);
         },
       });
       const active = transfer;
@@ -66,7 +105,16 @@ export async function sendSerialDump(
           const { value, done } = await input.read();
           if (!reading) return;
           if (done) throw new Error("MIDI adapter disconnected.");
-          active.receive(value);
+          if (submitted !== queued) continue;
+          if (opening && active.waiting) {
+            // An adapter may report input before its write promise settles.
+            // Only the current reply matters, up to 127 data bytes or F7.
+            for (const b of value) {
+              if (b >= 0xf8) continue;
+              if (early.length < 127 || (b === 0xf7 && early.length === 127))
+                early.push(b);
+            }
+          } else active.receive(value);
         }
       }
       listen().catch(reject);

@@ -208,7 +208,7 @@ function adapter(onWrite) {
     writable: new WritableStream({
       write(value) {
         events.push(Array.from(value));
-        onWrite(value, (bytes) => input.enqueue(Uint8Array.from(bytes)));
+        return onWrite(value, (bytes) => input.enqueue(Uint8Array.from(bytes)));
       },
     }),
     close: async () => events.push("closed"),
@@ -255,6 +255,89 @@ test("cancelling during a mid-packet reply ends the interrupted message and rele
     "cancel",
     "closed",
   ]);
+});
+
+test("a slow serial writer isolates stale data and waits for the last write, including an inline reply", async () => {
+  let respond;
+  const access = adapter(async (bytes, reply) => {
+    if (bytes[2] === 1) {
+      reply([1, 2, 3]);
+      await new Promise(setImmediate);
+    } else if (bytes[2] === 2) {
+      reply([1, 0xfe, 2]);
+      respond = reply;
+    }
+  });
+  const done = sendSerialDump(
+    [packet(1), packet(2), { kind: "ignoreBytes", count: 3 }, restart(3), packet(3)],
+    () => {}, new AbortController().signal, access,
+  );
+  await new Promise(setImmediate);
+  await new Promise(setImmediate);
+  assert.deepEqual(access.events.slice(1), [packet(1).bytes, packet(2).bytes]);
+  respond([0xf8, 3]);
+  await done;
+  assert.deepEqual(access.events.slice(-3), [packet(3).bytes, "cancel", "closed"]);
+});
+
+test("serial preflight rejects invalid offsets and counts before selecting a port", async () => {
+  const access = adapter(() => assert.fail("unexpected write"));
+  access.requestPort = () => assert.fail("unexpected device chooser");
+  for (const command of [
+    { ...packet(8), waits: [[2, 3], [2, 4]] },
+    { ...packet(8), waits: [[2.5, 3]] },
+    { ...packet(8), waits: [[2, 128]] },
+    restart(-1), {kind:"waitEox",timeoutUnits:256},
+  ]) {
+    await assert.rejects(
+      sendSerialDump([packet(1), command], () => {}, new AbortController().signal, access),
+      /Invalid (?:MIDI handshake count|SysEx split position)/,
+    );
+  }
+});
+
+test("serial cancellation retracts writes still waiting for the adapter", async () => {
+  const ctrl = new AbortController();
+  const access = adapter(async () => {
+    ctrl.abort();
+    await new Promise(setImmediate);
+  });
+  await assert.rejects(
+    sendSerialDump([packet(1), packet(2), packet(3)], () => {}, ctrl.signal, access),
+    {name:"AbortError"},
+  );
+  assert.deepEqual(access.events.slice(1), [packet(1).bytes,"cancel","closed"]);
+});
+
+test("a missing final reply byte sends only F7, clears the timer and releases both streams", async (t) => {
+  const { advance } = output(t);
+  const access = adapter((bytes, reply) => {
+    if (bytes[0] === 0xf0) reply([4, 0xf8, 0xfe]);
+  });
+  const pending = assert.rejects(
+    sendSerialDump(await split(t), () => {}, new AbortController().signal, access),
+    /did not reply in time/,
+  );
+  await new Promise(setImmediate);
+  advance(1249);
+  assert.deepEqual(access.events.slice(1), [[0xf0, 0x7d, 2]]);
+  advance(2);
+  await pending;
+  advance(2000);
+  assert.deepEqual(access.events.slice(1), [[0xf0, 0x7d, 2], [0xf7], "cancel", "closed"]);
+  assert.ok(!access.port.readable.locked && !access.port.writable.locked);
+});
+
+test("a rejected serial write never submits the rest of the queue", async () => {
+  const access = adapter(async () => {
+    throw new Error("Adapter disconnected");
+  });
+  await assert.rejects(
+    sendSerialDump([packet(2), packet(3), restart(3), packet(4)], () => {}, new AbortController().signal, access),
+    /Adapter disconnected/,
+  );
+  assert.deepEqual(access.events.slice(1), [packet(2).bytes, "cancel", "closed"]);
+  assert.ok(!access.port.readable.locked && !access.port.writable.locked);
 });
 
 test("malformed templates cannot inject a second message or reset the device", () => {

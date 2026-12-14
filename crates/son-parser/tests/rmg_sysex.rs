@@ -211,6 +211,45 @@ fn hyper_edit_snap_choke_and_offset() {
 }
 
 #[test]
+fn original_dump_plan_uses_record_adjacency_and_does_not_modify_track() {
+    use AtariDumpAction::*;
+    let mut t = TrackBlock::empty([0; TRACK_HEADER_LEN]);
+    let packet = |n| pack_sysex_event(TICK_ORIGIN + n, &[0x7d, 12, 1]).unwrap();
+    let wait = |n| encode_sysex_handshake(
+        TICK_ORIGIN + n, SysExHandshake::WaitBytesRestart { count: 2 },
+    );
+    t.events = vec![
+        packet(6),
+        encode_sysex_handshake(TICK_ORIGIN + 13, SysExHandshake::WaitBytesContinue { count: 3 }),
+        packet(192), wait(204), packet(302), wait(310),
+    ];
+    let original = t.clone();
+    let plan = atari_dump_plan(&t);
+    assert_eq!(t, original);
+    assert_eq!(plan.len(), 6);
+    for (index, step) in plan.iter().enumerate() {
+        assert_eq!((step.event_index, step.tick), (index, TICK_ORIGIN + 6));
+    }
+    assert_eq!(plan[0].action, Payload { start: true, end: false, short: false });
+    assert_eq!(plan[1].action, Bytes { count: 3, restart: false, trailing_eox: false, reads_end: false });
+    assert_eq!(plan[2].action, Payload { start: false, end: true, short: false });
+    assert_eq!(plan[3].action, Bytes { count: 2, restart: true, trailing_eox: false, reads_end: false });
+    assert_eq!(plan[4].action, Payload { start: true, end: true, short: false });
+    assert_eq!(plan[5].action, Bytes { count: 2, restart: true, trailing_eox: false, reads_end: true });
+    t.end_mark = [0x00, 0x0f, 0xff, 0xff, 0, 0];
+    assert_eq!(atari_dump_plan(&t)[5].action,
+        Bytes { count: 2, restart: true, trailing_eox: true, reads_end: false });
+    t.events[0] = pack_sysex_event(TICK_ORIGIN + 6, &[0x7d, 5]).unwrap();
+    t.events[4] = Event::new(11, 7, TICK_ORIGIN + 302, 50, 2, 0x10);
+    let plan = atari_dump_plan(&t);
+    assert_eq!(plan[0].action, Payload { start: true, end: false, short: true });
+    assert_eq!(plan[1].action, Skipped);
+    assert_eq!(plan[2].tick, TICK_ORIGIN + 192);
+    assert_eq!(plan[3].action, Bytes { count: 2, restart: true, trailing_eox: true, reads_end: false });
+    assert_eq!((plan[4].event_index, &plan[4].action), (5, &Skipped));
+}
+
+#[test]
 fn load_setup_selective_copy_and_sysex_bulk_dump() {
     let raw = read_demo("AUTOLOAD.SON");
     let mut src = SonImage::parse(&raw).unwrap();

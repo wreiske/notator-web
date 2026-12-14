@@ -154,6 +154,79 @@ pub fn extract_bulk_dump(t: &TrackBlock) -> Vec<BulkDumpStep> {
     out
 }
 
+/// Read-only description of the original transmitter. Never send this
+/// directly to a port: N:14868 can leave a message open and N:148a4
+/// can emit an extra F7. Live output uses complete transmissions below.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "wasm", derive(Serialize))]
+#[cfg_attr(feature = "wasm", serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase"))]
+pub enum AtariDumpAction {
+    Payload { start: bool, end: bool, short: bool },
+    Bytes { count: u8, restart: bool, trailing_eox: bool, reads_end: bool },
+    Eox { budget: u8 },
+    Ignore { count: u8 },
+    Skipped,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "wasm", derive(Serialize))]
+#[cfg_attr(feature = "wasm", serde(rename_all = "camelCase"))]
+pub struct AtariDumpStep {
+    pub event_index: usize,
+    /// File position at which the transmitter enters this step. A positive
+    /// reply wait can delay the actual write without advancing this cursor.
+    pub tick: u32,
+    pub action: AtariDumpAction,
+}
+
+/// Trace framing and read-ahead from the unfiltered six-byte records.
+/// A regular MIDI event breaks adjacency even if the dump editor hides it.
+pub fn atari_dump_plan(t: &TrackBlock) -> Vec<AtariDumpStep> {
+    use AtariDumpAction as Action;
+    use SysExHandshake as Wait;
+    let mut steps = Vec::new();
+    let mut resume = None;
+    for (i, ev) in t.events.iter().enumerate() {
+        if ev.status() == 15 {
+            let (tick, start) = resume.take().unwrap_or((ev.position(), true));
+            let short = ev.ext.is_empty();
+            // N:14862 tests the extension bit before looking ahead.
+            let wait = if short { None } else {
+                t.events.get(i + 1).and_then(decode_sysex_handshake)
+            };
+            let restart = matches!(wait, Some(Wait::WaitBytesRestart { .. }));
+            let end = !short && !matches!(wait, Some(Wait::WaitBytesContinue { .. }));
+            steps.push(AtariDumpStep {
+                event_index: i, tick, action: Action::Payload { start, end, short },
+            });
+            if let Some(Wait::WaitBytesContinue { count } | Wait::WaitBytesRestart { count }) = wait {
+                let next = t.events.get(i + 2).is_some_and(|e| e.status() == 15);
+                // N:148dc tests just the status nibble. The usual 7FFFFFFF
+                // terminator can be misread as two data bytes. Keep their
+                // contents out of the plan and every live output.
+                let reads_end = i + 2 == t.events.len() && t.end_mark[1] >> 4 == 15;
+                steps.push(AtariDumpStep {
+                    event_index: i + 1, tick,
+                    action: Action::Bytes { count, restart, trailing_eox: !next && !reads_end, reads_end },
+                });
+                if next {
+                    resume = Some((tick, restart));
+                }
+            }
+        } else if let Some(h) = decode_sysex_handshake(ev) {
+            let action = match h {
+                Wait::WaitEox { timeout_units } => Action::Eox { budget: timeout_units & 128 },
+                Wait::IgnoreBytes { count } => Action::Ignore { count },
+                // N:14352 simply returns for a standalone 126 or 127.
+                _ if steps.last().is_some_and(|step| step.event_index == i) => continue,
+                _ => Action::Skipped,
+            };
+            steps.push(AtariDumpStep { event_index: i, tick: ev.position(), action });
+        }
+    }
+    steps
+}
+
 /// The original transmitter reads ahead across P_USER 126 and the
 /// immediately following packet without writing F7 or a second F0.
 /// Keep the offsets for a duplex byte stream. A message-only transport

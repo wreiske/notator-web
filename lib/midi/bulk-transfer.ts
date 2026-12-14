@@ -56,7 +56,7 @@ type Sink = {
   /** Web MIDI accepts only complete messages. A raw duplex link can pause inside one. */
   raw?: boolean;
   send(bytes: number[], timestamp?: number, slot?: number): void | boolean;
-  afterSend?(at: number, ready: (at: number) => void): void;
+  afterSend?(at: number, ready: (at: number, drainBy?: number) => void): void;
   error(reason: string): void;
   progress?(status: string): void;
 };
@@ -87,6 +87,61 @@ export function eoxTimeoutMs(value: number) {
   return value >= 128 ? 1800 : value * 7;
 }
 const MAX_QUEUE = 4096;
+
+/** Expand and validate the complete batch before a device is selected.
+ * A serial transfer and the read-only preview use the same split points. */
+export function prepareDump(
+  commands: DumpCommand[],
+  raw: boolean,
+): Pending["command"][] {
+  const operations: Pending["command"][] = [];
+  const push = (op: Pending["command"]) => {
+    if (operations.length >= MAX_QUEUE)
+      throw new Error("Too many packets waiting for a device reply.");
+    operations.push(op);
+  };
+  const check = (value: number, max: number) => {
+    if (!Number.isInteger(value) || value < 0 || value > max)
+      throw new Error("Invalid MIDI handshake count.");
+  };
+  for (const command of commands) {
+    if (command.kind === "waitBytesContinue")
+      throw new Error(
+        "The split SysEx is missing an adjacent packet. Check the dump sequence.",
+      );
+    if (command.kind !== "packet") {
+      if (command.kind === "waitEox") check(command.timeoutUnits, 255);
+      else check(command.count, command.kind === "ignoreBytes" ? 255 : 127);
+      push(command);
+      continue;
+    }
+    const { bytes, waits } = command;
+    if (!validSysEx(bytes))
+      throw new Error("Invalid SysEx bytes. Transfer stopped.");
+    let start = 0,
+      previous = 0;
+    for (const [offset, count] of waits ?? []) {
+      check(count, 127);
+      if (
+        !Number.isInteger(offset) ||
+        offset <= previous ||
+        offset >= bytes.length - 1
+      )
+        throw new Error("Invalid SysEx split position.");
+      previous = offset;
+      if (!count) continue;
+      if (!raw)
+        throw new Error(
+          "This dump waits for a reply inside a packet. Use a raw serial MIDI adapter in the SysEx editor.",
+        );
+      push({ kind: "write", bytes: bytes.slice(start, offset) });
+      push({ kind: "waitBytesContinue", count });
+      start = offset;
+    }
+    push({ kind: "write", bytes: start ? bytes.slice(start) : bytes });
+  }
+  return operations;
+}
 
 /** One ordered transfer per physical output. Waits gate later device
  * packets, leaving clock, notes and unrelated devices free to play. */
@@ -141,38 +196,15 @@ export class BulkTransfer {
     finished?: () => void,
   ) {
     if (this.failed) return;
-    const push = (command: Pending["command"]) =>
-      this.queue.push({ command, due, slot });
-    for (const command of commands) {
-      if (command.kind === "waitBytesContinue") {
-        return this.abort(
-          "The split SysEx is missing an adjacent packet. Check the dump sequence.",
-        );
-      }
-      if (command.kind !== "packet") {
-        push(command);
-      } else {
-        const { bytes, waits } = command;
-        if (!validSysEx(bytes))
-          return this.abort("Invalid SysEx bytes. Transfer stopped.");
-        let start = 0;
-        for (const [offset, count] of waits ?? []) {
-          if (!count) continue;
-          if (!this.sink.raw) {
-            return this.abort(
-              "This dump waits for a reply inside a packet. Use a raw serial MIDI adapter in the SysEx editor.",
-            );
-          }
-          if (offset <= start || offset >= bytes.length - 1)
-            return this.abort("Invalid SysEx split position.");
-          push({ kind: "write", bytes: bytes.slice(start, offset) });
-          push({ kind: "waitBytesContinue", count });
-          start = offset;
-        }
-        push({ kind: "write", bytes: start ? bytes.slice(start) : bytes });
-      }
-      if (this.queue.length > MAX_QUEUE)
+    try {
+      const operations = prepareDump(commands, !!this.sink.raw);
+      if (this.queue.length + operations.length > MAX_QUEUE)
         return this.abort("Too many packets waiting for a device reply.");
+      for (const command of operations) this.queue.push({ command, due, slot });
+    } catch (err) {
+      return this.abort(
+        err instanceof Error ? err.message : "Invalid transfer sequence.",
+      );
     }
     if (finished) this.finished = finished;
     this.pump();
@@ -233,10 +265,10 @@ export class BulkTransfer {
           // Earlier data may occupy the link for several pump cycles.
           // The barrier has the same ordering as outgoing MIDI packets.
           wait.from = Infinity;
-          this.sink.afterSend(from, (at) => {
+          this.sink.afterSend(from, (at, drainBy) => {
             if (this.wait !== wait) return;
             wait.from = at;
-            wait.until = at + timeout;
+            wait.until = Math.max(at, drainBy ?? at) + timeout;
             this.armTimeout(wait);
           });
         } else this.armTimeout(wait);

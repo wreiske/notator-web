@@ -3250,6 +3250,17 @@ impl SonDocument {
         Ok(idx as i32)
     }
 
+    /// Read-only framing and wait metadata in the 3.21 dispatch order.
+    #[wasm_bindgen(js_name = atariDumpPlan)]
+    pub fn atari_dump_plan(&self, pattern: u16, track: u16) -> Result<JsValue, JsError> {
+        let slot = self.slot(pattern, track)?;
+        let mut steps = self.image.track(slot).map(sysex::atari_dump_plan).unwrap_or_default();
+        for step in &mut steps {
+            step.tick = view::to_view_tick(&self.image, step.tick);
+        }
+        to_js(&steps)
+    }
+
     /// Reassemble logical SysEx streams across `P_USER 126` (`WaitBytesContinue`) splits.
     #[wasm_bindgen(js_name = reassembleSysexStreams)]
     pub fn reassemble_sysex_streams(&self, pattern: u16, track: u16) -> Result<JsValue, JsError> {

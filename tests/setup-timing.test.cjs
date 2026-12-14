@@ -174,3 +174,50 @@ test("the handshake composer explains 3.21 timeouts and remembers each command鈥
     10,
   );
 });
+
+test("a shared song can rehearse chained device replies without touching the song or ports", async (t) => {
+  const { source } = require("../tools/oracle/transfer321.cjs");
+  const file = await source("cr", 2);
+  const doc = await openSonDocument(file);
+  t.after(() => doc.close());
+  await mount(t, editor(doc));
+  const check = $('[aria-label="Offline transfer check"]');
+  await click(check.querySelector("summary"));
+  const result = () => check.querySelector('[role="status"]').textContent;
+  const rows = check.querySelector('[aria-label="3.21 transfer order"]');
+  assert.match(rows.textContent, /Tick 6Continue 路 5 data bytes 路 F7 路 saved at 192/);
+  assert.match(rows.textContent, /Tick 6F0 路 5 data bytes 路 F7 路 saved at 302/);
+  assert.match(result(), /19 bytesNo timeout/);
+  assert.match(result(), /Serial MIDI 路 19 bytesSequence completes/);
+  await click(button("First reply only"));
+  assert.match(result(), /19 bytesContinues after 1 timeout/);
+  assert.match(result(), /12 bytesStops at wait 2/);
+  await click(button("No replies"));
+  assert.match(result(), /19 bytesContinues after 2 timeouts/);
+  assert.match(result(), /7 bytesStops at wait 1.*sends F7/);
+  await click(button("All replies"));
+  assert.equal(button("All replies").getAttribute("aria-pressed"), "true");
+  assert.equal(button("Choose serial MIDI adapter and send"), undefined);
+  assert.deepEqual(Buffer.from(doc.toBytes()), file);
+});
+
+test("the offline check flags the original's incomplete or extra bytes and invalid splits", async (t) => {
+  const { source } = require("../tools/oracle/transfer321.cjs");
+  let update;
+  for (const [key, warning] of [
+    ["sc", /two-byte payload leaves the packet open.*wait outside a packet chain is ignored/],
+    ["rd", /read the track end as data.*Web MIDI 路 7 bytes/],
+    ["rl", /interrupted restart adds an extra F7/],
+    ["cd", /missing an adjacent packet/],
+  ]) {
+    const file = await source(key, 1);
+    const doc = await openSonDocument(file);
+    t.after(() => doc.close());
+    if (!update) update = await mount(t, editor(doc));
+    else await update(editor(doc));
+    const check = $('[aria-label="Offline transfer check"]');
+    assert.match(check.textContent, /3.21 handles this sequence differently/);
+    assert.match(check.textContent, warning);
+    assert.deepEqual(Buffer.from(doc.toBytes()), file);
+  }
+});

@@ -135,6 +135,16 @@ Only local songs can transmit setup dumps. Select the output and enable SysEx be
 - P_USER 127 closes the message, waits for ST input bytes and starts a new message. When the command is directly between an extended packet and the next packet, 3.21 reads both ahead. Playback can send the second packet before its saved tick. The editor preserves the original positions.
 - P_USER 126 preserves the split positions inside one message. Zero-byte waits work directly on Web MIDI. The [Web MIDI specification](https://www.w3.org/TR/webmidi/#dom-midioutput-send) requires complete messages, so a nonzero mid-packet wait is blocked before sending the packet. In supported browsers the editor can send that sequence on a dedicated half-duplex or full-duplex raw MIDI adapter with both read and write streams at 31,250 baud. The user explicitly chooses that adapter through [Web Serial](https://developer.mozilla.org/en-US/docs/Web/API/Serial/requestPort) for each transfer. Normal USB MIDI interfaces should use Web MIDI.
 
+### Check replies offline
+
+Open **MIDI → SysEx Bulk Dump Editor → Check device replies** on a track with a handshake or two-byte payload. This also works for drive and shared songs. The check never opens a port or changes a file.
+
+1. Start with **All replies**. Compare the original byte count with Web MIDI or Serial MIDI. Each reply supplies exactly what the wait needs.
+2. Switch to **First reply only** or **No replies**. The original may carry on after timeouts. A live web transfer stops at the failed wait. A serial adapter attempts to close any unfinished message with F7.
+3. Read **3.21 sequence**. A tick beside a step is the original processing position, before time spent waiting. “Saved at” shows where the event is stored. A later packet can be sent from the first packet’s position.
+
+If a wait is ignored or the end marker appears as data, check for an intervening event or missing packet in the source. Avoid sending a damaged setup. [See the chained transfer measurements](../tools/oracle/321.md#chained-and-interrupted-transfers).
+
 ### MIDI Mixer and locate
 
 Notator’s 64-fader MIDI Mixer sends proprietary pitch-bend messages on **port A**. A regular synthesizer can interpret them as pitch changes. Route port A to the intended mixer before playing a local song with mixer automation. The GM map and built-in synth do not reinterpret those faders.

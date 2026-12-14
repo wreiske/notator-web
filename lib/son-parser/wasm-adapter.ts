@@ -15,6 +15,7 @@ import type {
   ArrangementSnapshot,
   ArrangementWrite,
   ArrToPattOptions,
+  AtariDumpStep,
   BulkDumpStep,
   ChannelConfig,
   DrumMapData,
@@ -668,6 +669,7 @@ export interface SonDocument extends PlaySource {
   ): number;
   loadSetupFromBytes(srcSon: Uint8Array, flags: LoadSetupFlags): boolean;
   extractBulkDump(pattern: number, track: number): BulkDumpStep[];
+  atariDumpPlan(pattern: number, track: number): AtariDumpStep[];
   addSysexPacket(
     pattern: number,
     track: number,
@@ -1408,6 +1410,8 @@ function wrapDoc(doc: InstanceType<WasmModule["SonDocument"]>, mod: WasmModule):
       doc.loadSetupFromBytes(srcSon, flags),
     extractBulkDump: (pattern, track) =>
       doc.extractBulkDump(pattern, track) as BulkDumpStep[],
+    atariDumpPlan: (pattern, track) =>
+      doc.atariDumpPlan(pattern, track) as AtariDumpStep[],
     addSysexPacket: (pattern, track, viewTick, bytes) =>
       doc.addSysexPacket(
         pattern,

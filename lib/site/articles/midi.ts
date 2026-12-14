@@ -162,6 +162,16 @@ export const midiGuides: Guide[] = [
         note: "The web player stops a transfer on timeout. Other tracks can keep playing. The editor preserves the saved tick of each packet.",
       },
       {
+        title: "Try a transfer without a device",
+        body: "On a track with waits or short packets, open **Check device replies**. You can do this with a shared song, even on a phone. Nothing leaves the editor.",
+        steps: [
+          "Choose **All replies** to see how many bytes each player would send if the instrument answered on time.",
+          "Try **First reply only** or **No replies**. Look for the wait where the web transfer would stop. An Atari could keep sending after the timeout.",
+          "Read the tick beside each packet. A packet saved at tick 302 can run from tick 6 when linked to the first packet. The time spent waiting for the instrument is extra.",
+        ],
+        note: "If you see a missing packet warning, check the source before sending. A final wait can cause 3.21 to treat the track end as instrument data.",
+      },
+      {
         title: "Keep hardware transfers deliberate",
         body: "Leave SysEx transmission disabled while investigating an old song. A dump can overwrite user memory. Back up the instrument and confirm its model, device ID and contents before considering a transfer. The player restricts setup transmission to local songs. A drive or shared song can still be inspected.",
       },

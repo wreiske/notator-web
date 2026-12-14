@@ -551,13 +551,13 @@ export const checklist: Area[] = [
       ),
       partial(
         "Missing replies and short packets",
-        "After a timeout 3.21 can carry on sending. The browser stops the transfer and keeps the other tracks moving. It also closes short packets that 3.21 left open.",
-        "bulk-dump-replies",
+        "Check device replies offline to see where 3.21 carries on after a timeout or leaves a packet open. Live transfers stop on timeout and keep track-end bytes out of the message.",
+        "chained-and-interrupted-transfers",
       ),
-      partial(
+      compared(
         "Transfers with mid-packet waits",
-        "Standard Web MIDI needs complete messages. Certain split transfers require a compatible raw serial adapter, read and write access and a local song.",
-        bank + "playback-and-live-connections",
+        "Across 168 captures, all 3,078 bytes and 188 wait or discard points matched. Simulated replies completed 28 transfers with pauses inside a packet. Live use needs a local song and a duplex serial adapter.",
+        "chained-and-interrupted-transfers",
       ),
       compared(
         "MIDI mixer output",
