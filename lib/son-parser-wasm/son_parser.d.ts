@@ -104,6 +104,10 @@ export class SonDocument {
      * Channel labels in wire order. Missing rows cannot be named.
      */
     channelNames(port: number): any;
+    /**
+     * Return a separate .SON. No editor state or undo slot changes.
+     */
+    cleanGrooveCopy(index: number, entry: any): Uint8Array;
     clearLtc(): void;
     clearMtc(): void;
     /**
@@ -260,6 +264,10 @@ export class SonDocument {
      * Read Global Score Parameters (`hdr 0x040, 0x05A..0x05F, 0x376, 0x3E4..0x3EB`).
      */
     globalScoreParams(): any;
+    /**
+     * Inspect a draft template before applying it or taking it to an ST.
+     */
+    grooveTemplateRisk(entry: any): any;
     /**
      * Set a track's GROOVE: -1..-18 built-in, 1..16 user grooves, 0 = none.
      */
@@ -1053,6 +1061,7 @@ export interface InitOutput {
     readonly sondocument_bufferTruncated: (a: number) => number;
     readonly sondocument_changeMeter: (a: number, b: number, c: number, d: number) => number;
     readonly sondocument_channelNames: (a: number, b: number) => [number, number, number];
+    readonly sondocument_cleanGrooveCopy: (a: number, b: number, c: any) => [number, number, number, number];
     readonly sondocument_clearLtc: (a: number) => void;
     readonly sondocument_clearMtc: (a: number) => void;
     readonly sondocument_copyPattern: (a: number, b: number, c: number, d: number, e: number) => number;
@@ -1093,6 +1102,7 @@ export interface InitOutput {
     readonly sondocument_fittimeInsertTempoEvent: (a: number, b: any, c: number, d: number) => [number, number, number];
     readonly sondocument_fittimeSetSongTempo: (a: number, b: any) => [number, number];
     readonly sondocument_globalScoreParams: (a: number) => [number, number, number];
+    readonly sondocument_grooveTemplateRisk: (a: number, b: any) => [number, number, number];
     readonly sondocument_grooveTrack: (a: number, b: number, c: number, d: number) => [number, number, number];
     readonly sondocument_hasTimecode: (a: number) => number;
     readonly sondocument_heldBefore: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];

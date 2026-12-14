@@ -102,6 +102,7 @@ import type {
   CycleTiming,
   UpgradeReport,
   UserGrooveEntry,
+  GrooveRisk,
 } from "./types";
 
 type WasmModule = typeof import("@/lib/son-parser-wasm/son_parser");
@@ -703,6 +704,8 @@ export interface SonDocument extends PlaySource {
   patternTiming(pattern: number, track: number, scope: TimingScope, command: TimingEdit, revision?: string): TimingPreview;
   userGrooves(): UserGrooveEntry[];
   setUserGroove(index: number, entry: UserGrooveEntry): boolean;
+  grooveTemplateRisk(entry: UserGrooveEntry): GrooveRisk | undefined;
+  cleanGrooveCopy(index: number, entry: UserGrooveEntry): Uint8Array;
   adaptiveGrooveSets(): AdaptiveGrooveSet[] | null;
   setAdaptiveGrooveSet(setIndex: number, set: AdaptiveGrooveSet): boolean;
   midiMixerEvents(pattern: number, track: number): TrackMidiMixerEvent[];
@@ -1455,6 +1458,8 @@ function wrapDoc(doc: InstanceType<WasmModule["SonDocument"]>, mod: WasmModule):
       doc.patternTiming(pattern, track, scope, command, revision) as TimingPreview,
     userGrooves: () => doc.userGrooves() as UserGrooveEntry[],
     setUserGroove: (index, entry) => doc.setUserGroove(index, entry),
+    grooveTemplateRisk: (entry) => doc.grooveTemplateRisk(entry) as GrooveRisk | undefined,
+    cleanGrooveCopy: (index, entry) => doc.cleanGrooveCopy(index, entry),
     adaptiveGrooveSets: () =>
       (doc.adaptiveGrooveSets() as AdaptiveGrooveSet[] | null) ?? null,
     setAdaptiveGrooveSet: (setIndex, set) =>

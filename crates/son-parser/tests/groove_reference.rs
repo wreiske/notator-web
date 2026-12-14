@@ -12,7 +12,7 @@ use son_parser::upgrade::upgrade;
 #[test]
 fn synthetic_groove_edits_match_321() {
     let fixture = include_str!("fixtures/groove321.txt");
-    assert_eq!(fixture.lines().count(), 956);
+    assert_eq!(fixture.lines().count(), 1020);
     let mut errors = Vec::new();
     for row in fixture.lines() {
         let fields: Vec<_> = row.split_whitespace().collect();
@@ -120,6 +120,100 @@ fn audition_cancel_apply_and_undo_a_user_template() {
     );
     assert_eq!(undo_track(&mut img), Some(SLOT));
     assert_eq!(img.track(SLOT), Some(&track));
+}
+
+#[test]
+fn template_check_stops_at_the_first_real_loop_and_ignores_the_intro() {
+    use son_parser::{groove_template::check, image::Event, quantize::read_user_grooves};
+    let mut img = probe(1, 1, "groove", 1, 0);
+    let def = read_user_grooves(&img)[0];
+    let mut text = Event::new(7, 60, 7680, 0, 2, 16);
+    text.ext.push([0xc0, 0, 5, 0, 0x80, 0x80]);
+    let t = img.track_mut(32).unwrap();
+    t.events.insert(0, text.clone());
+    text.set_position(8000);
+    t.events.push(text);
+    t.events[1].ext.push([0xc0, 1, 5, 0, 0x80, 0x80]);
+    assert_eq!(check(&img, def), None);
+    groove::mark_source(&mut img, 27, 1);
+    let risk = check(&img, def).unwrap();
+    assert_eq!((risk.first_tick, risk.extensions), (43, 1));
+    assert_eq!(risk.loop_ticks, Some(192));
+    assert!(!risk.may_stall);
+}
+
+#[test]
+fn groove_copy_preserves_source_undo_and_every_other_slot() {
+    use son_parser::{
+        groove_template::{check, clean_copy},
+        image::*,
+        quantize::*,
+    };
+    for variant in 24..32 {
+        let mut img = probe(2, variant % 3, "groove", 8, 0);
+        let mut draft = read_user_grooves(&img)[7];
+        draft.strength = 58;
+        draft.dynamic = 11;
+        draft.range = -7;
+        groove::mark_source(&mut img, variant, 2);
+        img.create_track(SLOT_UNDO);
+        img.set_param_u16(0x24, track_slot(97, 4));
+        let before = img.clone();
+        let risk = check(&img, draft).unwrap();
+        assert_eq!(risk.may_stall, !matches!(variant, 27 | 31));
+        assert_eq!(risk.notes, 6);
+        let mut copy = SonImage::parse(&clean_copy(&img, 7, draft).unwrap()).unwrap();
+        assert_eq!(img, before);
+        draft.pattern = risk.free_pattern.unwrap();
+        let saved = read_user_grooves(&copy)[7];
+        assert_eq!(draft, saved);
+        assert_eq!(check(&copy, saved), None);
+        let slot = track_slot(saved.pattern as u16, 0);
+        let t = copy.track(slot).unwrap();
+        assert!(t.params().muted);
+        assert_eq!(t.name(), "GROOVE08");
+        assert_eq!(t.events.iter().filter(|e| e.is_note_on()).count(), 6);
+        assert_eq!(t.events.iter().filter(|e| e.is_note_off()).count(), 6);
+        assert!(t.events.iter().all(|e| e.ext.is_empty() && e.quant() == 16));
+        let ends: Vec<_> = t
+            .events
+            .iter()
+            .filter(|e| e.status() == 4)
+            .map(|e| e.position() - TICK_ORIGIN)
+            .collect();
+        assert_eq!(ends, risk.loop_ticks.into_iter().collect::<Vec<_>>());
+        assert!(copy.delete_block(slot));
+        write_user_groove(&mut copy, 7, &read_user_grooves(&img)[7]);
+        assert_eq!(copy, img);
+    }
+}
+
+#[test]
+fn reserved_and_upper_banks_are_never_available_for_a_new_template() {
+    use son_parser::{
+        edit::P_OPTION_FLAGS,
+        groove_template::{check, clean_copy},
+        image::*,
+        quantize::*,
+    };
+    let mut img = probe(1, 0, "groove", 1, 0);
+    groove::mark_source(&mut img, 24, 1);
+    let def = read_user_grooves(&img)[0];
+    write_user_groove(&mut img, 1, &UserGrooveEntry { pattern: 99, ..def });
+    img.set_param_u16(0x24, track_slot(98, 1));
+    img.track_mut(36).unwrap().header[0x14..0x16].copy_from_slice(&track_slot(97, 0).to_be_bytes());
+    img.set_param_u8(P_OPTION_FLAGS, img.param_u8(P_OPTION_FLAGS) | 1);
+    img.create_track(SLOT_ARRANGE);
+    img.track_mut(SLOT_ARRANGE)
+        .unwrap()
+        .events
+        .push(Event::new(3, 95, TICK_ORIGIN, 63, 0, 16));
+    assert_eq!(check(&img, def).unwrap().free_pattern, Some(94));
+    for p in 2..95 {
+        img.create_track(track_slot(p, 6));
+    }
+    assert_eq!(check(&img, def).unwrap().free_pattern, None);
+    assert!(clean_copy(&img, 0, def).is_err());
 }
 
 #[test]

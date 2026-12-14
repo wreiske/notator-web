@@ -1,9 +1,9 @@
 //! Track QUANTIZE and GROOVE, as the program applies them.
 //!
 //! Both are edits, not playback effects: setting the parameter moves the
-//! stored note positions and records each note's displacement in the 5-bit
-//! memory of its note-on and note-off, so the original timing can always be
-//! restored (docs/re/06-quantize-groove.md). The engine never reads the two
+//! stored note positions and records a limited displacement in the 5-bit
+//! memory of each record. Turning correction off can lose timing information
+//! (docs/re/06-quantize-groove.md). The engine never reads the two
 //! header bytes.
 
 use crate::image::*;
@@ -491,10 +491,7 @@ impl UserWalk {
             // C:321d6 reads six bytes at a time, including extensions.
             // N:18f48 unpacks the first two payload bytes as status/data1
             // and leaves the last decoded position in place.
-            if e.ext
-                .iter()
-                .any(|b| b[0] & 0x70 == 0x40 && b[1] & 0x7f == 0)
-            {
+            if e.ext.iter().any(crate::groove_template::looks_like_loop) {
                 tpl.push(GroovePoint {
                     velocity: 0,
                     extension: true,

@@ -79,7 +79,7 @@ const PAT0_NAMES: [[u8; 8]; 16] = [
 ];
 
 /// Default 44-byte track header created by `C:0x144de` + `C:0x185f2` during `New Song`.
-fn default_track_header(channel: u8, name: &[u8; 8]) -> [u8; TRACK_HEADER_LEN] {
+pub(crate) fn default_track_header(channel: u8, name: &[u8; 8]) -> [u8; TRACK_HEADER_LEN] {
     let mut h = [0u8; TRACK_HEADER_LEN];
     h[0x02] = TRACK_HEADER_LEN as u8;
     h[0x03] = channel;

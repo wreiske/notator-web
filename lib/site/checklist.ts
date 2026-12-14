@@ -348,13 +348,13 @@ export const checklist: Area[] = [
       ),
       compared(
         "Synthetic and demo edits",
-        "A separate suite exercises the timing routines with 1,912 synthetic edits and 606 edits to demo songs.",
+        "A separate suite exercises the timing routines with 2,040 synthetic edits and 606 edits to demo songs.",
         "known-timing-inputs",
       ),
-      partial(
+      compared(
         "Malformed template loops",
-        "One comment stopped the original from saving. Its comparison used a separate note template and retained the target comments. The web reader guards against the stalled walk.",
-        timing,
+        "Nine of 16 probes reached division by zero in 3.21. The player guards against the stall. Clean copies kept the score and matched 128 test saves and 46 edits from the collection.",
+        "malformed-template-loops",
       ),
       unknown(
         "Earlier performances",

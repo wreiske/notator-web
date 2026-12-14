@@ -3436,6 +3436,18 @@ impl SonDocument {
         to_js(&crate::quantize::read_user_grooves(&self.image))
     }
 
+    /// Inspect a draft template before applying it or taking it to an ST.
+    #[wasm_bindgen(js_name = grooveTemplateRisk)]
+    pub fn groove_template_risk(&self, entry: JsValue) -> Result<JsValue, JsError> {
+        to_js(&crate::groove_template::check(&self.image, from_js(entry)?))
+    }
+
+    /// Return a separate .SON. No editor state or undo slot changes.
+    #[wasm_bindgen(js_name = cleanGrooveCopy)]
+    pub fn clean_groove_copy(&self, index: usize, entry: JsValue) -> Result<Vec<u8>, JsError> {
+        crate::groove_template::clean_copy(&self.image, index, from_js(entry)?).map_err(err)
+    }
+
     /// Write one User Groove (`index` in `0..16`).
     #[wasm_bindgen(js_name = setUserGroove)]
     pub fn set_user_groove(&mut self, index: usize, entry: JsValue) -> Result<bool, JsError> {

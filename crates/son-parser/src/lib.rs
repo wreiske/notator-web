@@ -20,6 +20,7 @@ pub mod file_ops;
 pub mod functions;
 pub mod gdos;
 pub mod gem_img;
+pub mod groove_template;
 pub mod image;
 pub mod device;
 pub mod hr16;

@@ -216,5 +216,48 @@ pub fn probe(scale: u32, variant: u32, kind: &str, value: i8, arg: u8) -> SonIma
         }
         assert!(write_adaptive_groove_set(&mut img, set, &cfg));
     }
+    if (24..32).contains(&variant) {
+        // Feed the actual export to the original application. Keep the
+        // unedited source in the song as well as the new grid.
+        mark_source(&mut img, variant, scale);
+        let data = son_parser::groove_template::clean_copy(&img, idx, user).unwrap();
+        return SonImage::parse(&data).unwrap();
+    }
     img
+}
+
+pub fn mark_source(img: &mut SonImage, variant: u32, scale: u32) {
+    let tpl = img.track_mut(track_slot(1, 0)).unwrap();
+    let mut comment = Event::new(7, 60, T, 0, 2, 16);
+    comment.ext.push([0xc0, 0, 5, 0, 0x80, 0x80]);
+    let flag = Event::new(4, 0, T, 0, 0, 16);
+    tpl.events[0].set_position(T);
+    match variant {
+        24 => tpl.events.insert(1, comment),
+        25 => tpl.events.insert(1, flag),
+        26 => tpl.events[0].ext.push([0xc0, 0x80, 0, 0, 0x80, 0]),
+        27 => {
+            comment.set_position(T + 43 * scale);
+            tpl.insert_event(comment);
+        }
+        28 => {
+            tpl.events[0].set_position(T - 9);
+            comment.set_position(T - 7);
+            tpl.events.insert(1, comment);
+        }
+        29 => {
+            comment.ext.push([0xcf, 0x80, 0, 0, 0, 0]);
+            tpl.events.insert(1, comment);
+        }
+        30 => {
+            tpl.events[0].ext.push([0xc0, 0, 0, 0, 0, 0]);
+            tpl.events.insert(1, flag);
+        }
+        31 => {
+            comment.set_position(T + 60 * scale);
+            tpl.insert_event(comment);
+            tpl.insert_event(Event::new(4, 0, T + 64 * scale, 0, 0, 16));
+        }
+        _ => unreachable!(),
+    }
 }

@@ -4733,6 +4733,7 @@ function PlayerContent() {
       {grooveDesignDialog && docRef.current && (
         <GrooveDesignDialog
           open
+          filename={songFileName || songName || "SONG"}
           doc={docRef.current}
           song={song}
           patternIndex={grooveDesignDialog.pattern}

@@ -1574,6 +1574,15 @@ export interface UserGrooveEntry {
   strength: number;
 }
 
+export interface GrooveRisk {
+  firstTick: number;
+  extensions: number;
+  mayStall: boolean;
+  loopTicks?: number;
+  notes: number;
+  freePattern?: number;
+}
+
 export interface AdaptiveGrooveSet {
   cand: number[];
   len: number[];

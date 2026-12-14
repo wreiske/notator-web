@@ -185,6 +185,55 @@ test("rhythm guide uses file PPQ, preserves accents, skips empty pages and cuts 
   assert.deepEqual(samples, rhythmGuide(after, 0, 1536, 384, 120, 48000));
 });
 
+test("Atari template warning exports a separate grid and keeps the live song intact", async (t) => {
+  const original = await song(t);
+  assert.equal(
+    original.grooveTemplateRisk(original.userGrooves()[0]),
+    undefined,
+  );
+  const bytes = Buffer.from(original.toBytes());
+  const marker = bytes.readUInt32BE(1024 + 33 * 4) + 44 + 6;
+  // Insert a score comment at the first attack before a valid loop.
+  const text = Buffer.from("3c701e000102c00005008080", "hex");
+  for (let i = 1024; i < 0x1d40; i += 4) {
+    const off = bytes.readUInt32BE(i);
+    if (off > marker) bytes.writeUInt32BE(off + text.length, i);
+  }
+  const doc = await openSonDocument(
+    Buffer.concat([bytes.subarray(0, marker), text, bytes.subarray(marker)]),
+  );
+  t.after(() => doc.close());
+  const before = doc.toBytes().slice();
+  const draft = { ...doc.userGrooves()[0], range: 17 };
+  const risk = doc.grooveTemplateRisk(draft);
+  assert.equal(risk.extensions, 1);
+  assert.equal(risk.firstTick, 0);
+  assert.ok(risk.mayStall && risk.freePattern && risk.loopTicks);
+  const html = renderToStaticMarkup(
+    createElement(GrooveDesignDialog, {
+      doc,
+      open: true,
+      song: doc.songData(),
+      patternIndex: 1,
+      selectedTrack: 5,
+      initialTab: "user",
+      initialIndex: 1,
+      onDocumentMutated: assert.fail,
+      onClose: assert.fail,
+    }),
+  );
+  assert.match(html, /3.21 may stall/);
+  assert.match(html, /Download clean .SON copy/);
+  const copy = await openSonDocument(doc.cleanGrooveCopy(0, draft));
+  t.after(() => copy.close());
+  const next = copy.userGrooves()[0];
+  assert.deepEqual(next, { ...draft, pattern: risk.freePattern, track: 0 });
+  assert.equal(copy.grooveTemplateRisk(next), undefined);
+  assert.deepEqual(copy.grooveTemplateRisk(draft)?.extensions, 1);
+  assert.throws(() => doc.cleanGrooveCopy(16, draft));
+  assert.deepEqual(doc.toBytes(), before);
+});
+
 test("all four Groove Design panels render without triggering an edit", async (t) => {
   const doc = await song(t);
   const songData = doc.songData();

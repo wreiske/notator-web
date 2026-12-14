@@ -206,6 +206,11 @@ export const workflowGuides: Guide[] = [
         ],
       },
       {
+        title: "Take a written part back to the Atari",
+        body: "A score comment can look like a loop marker to 3.21. At bar one it can even stop the command. If the template warning appears, choose **Download clean .SON copy** and open that file on the Atari. The selected User slot now points to a new muted track with the same notes, accents and any valid loop. Your source track keeps its score. The open song stays unchanged.",
+        note: "The copy uses the selected slot’s current settings. Save any other slot edits first. If there is no empty pattern, choose a different source track.",
+      },
+      {
         title: "Try timing and dynamics separately",
         body: "Start with a small range and moderate strength. Use the rhythm windows to find the notes that change. Choose **Save & apply**, listen to the part with its reference and use Undo before testing a different approach.",
         table: [

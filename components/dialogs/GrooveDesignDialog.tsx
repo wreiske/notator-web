@@ -5,6 +5,7 @@ import { NativeDialog } from "@/components/ui/NativeDialog";
 import { CommitNumberInput } from "@/components/ui/CommitInput";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import { GroovePreview } from "./GroovePreview";
+import { triggerDownload } from "@/lib/notator/download";
 import {
   adaptiveIssues,
   gridChoices,
@@ -27,6 +28,7 @@ import { watchTrackEdit } from "@/lib/playback/track-edit";
 export type GrooveDesignTab = "quantize" | "preset" | "user" | "adaptive";
 interface GrooveDesignDialogProps {
   open: boolean;
+  filename?: string;
   doc: SonDocument;
   song: SongData;
   patternIndex: number;
@@ -271,6 +273,7 @@ function GroupSummary({
 
 export function GrooveDesignDialog({
   open,
+  filename = "SONG",
   doc,
   song,
   patternIndex,
@@ -333,11 +336,30 @@ export function GrooveDesignDialog({
   );
   const ppq = song.fileTickScale * 192;
   const active = users[userIndex];
+  const risk =
+    tab === "user" && active ? doc.grooveTemplateRisk(active) : undefined;
   const group = sets[setIndex];
   const pattern = song.patterns.find((p) => p.index === active?.pattern);
   const description = `P${patternIndex} · T${selectedTrack + 1}${target?.name ? " · " + target.name : ""}`;
   function updateUser(patch: Partial<UserGrooveEntry>) {
+    setIssue("");
+    setStatus("");
     setUsers(users.map((u, i) => (i === userIndex ? { ...u, ...patch } : u)));
+  }
+
+  function downloadTemplateCopy() {
+    setIssue("");
+    setStatus("");
+    try {
+      const bytes = doc.cleanGrooveCopy(userIndex, active);
+      const base = filename.replace(/\.(son|bon)$/i, "");
+      triggerDownload(bytes, `${base}-groove${userIndex + 1}.SON`);
+      setStatus("Downloaded a separate song. The open song is unchanged.");
+    } catch (err) {
+      setIssue(
+        err instanceof Error ? err.message : "Could not export the template.",
+      );
+    }
   }
   const cmd = useMemo<TimingEdit | null>(() => {
     if (tab === "adaptive")
@@ -809,6 +831,51 @@ export function GrooveDesignDialog({
                 : "Copy accents from the source track. A value of 15 transfers the full velocity."}{" "}
               Save the template to use it on another track.
             </p>
+            {risk && (
+              <section
+                aria-label="Atari template check"
+                className="space-y-2 rounded-lg border border-notator-amber/50 bg-notator-amber/5 p-3 leading-relaxed text-notator-text"
+              >
+                <p role="status">
+                  <strong className="text-notator-amber">
+                    {risk.mayStall
+                      ? "3.21 may stall on this template."
+                      : "3.21 can repeat too early."}
+                  </strong>{" "}
+                  {risk.extensions
+                    ? `An annotation at file tick ${risk.firstTick} can look like a loop marker.`
+                    : `A loop ends at file tick ${risk.firstTick}, at or before bar one.`}{" "}
+                  The web player skips loops that cannot advance.
+                </p>
+                {risk.freePattern ? (
+                  <>
+                    <p>
+                      In the download, User {userIndex + 1} uses a new muted
+                      track at P{risk.freePattern} T1 with {risk.notes}{" "}
+                      {risk.notes === 1 ? "note" : "notes"}
+                      {risk.loopTicks
+                        ? ` and a ${risk.loopTicks}-tick loop`
+                        : " and no loop"}
+                      . Your score and performance stay on the source track.
+                      This leaves your open song unchanged.
+                    </p>
+                    <button
+                      type="button"
+                      className={action}
+                      onClick={downloadTemplateCopy}
+                      id="btn-groove-clean-copy"
+                    >
+                      Download clean .SON copy
+                    </button>
+                  </>
+                ) : (
+                  <p>
+                    No empty pattern is available for a separate template.
+                    Choose another source before using this groove on the Atari.
+                  </p>
+                )}
+              </section>
+            )}
           </>
         )}
         {tab === "adaptive" && group && (

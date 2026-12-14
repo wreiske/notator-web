@@ -41,6 +41,7 @@ export const timingGuides: Guide[] = [
           "Select the receiving track and reopen the slot. Choose **Timing** to transfer placement or **Dynamics** for the accents.",
           "Check the source pattern and track. Preview and apply to the selected track. Listen to the two parts together.",
         ],
+        note: "If a score annotation looks like a loop to the Atari, choose **Download clean .SON copy**. Open that file before applying the groove in 3.21. [See what the copy contains](/guides/user-grooves).",
       },
       {
         title: "Check timing when recording in a loop",

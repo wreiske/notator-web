@@ -43,6 +43,7 @@ export const sondocument_bufferSize: (a: number) => number;
 export const sondocument_bufferTruncated: (a: number) => number;
 export const sondocument_changeMeter: (a: number, b: number, c: number, d: number) => number;
 export const sondocument_channelNames: (a: number, b: number) => [number, number, number];
+export const sondocument_cleanGrooveCopy: (a: number, b: number, c: any) => [number, number, number, number];
 export const sondocument_clearLtc: (a: number) => void;
 export const sondocument_clearMtc: (a: number) => void;
 export const sondocument_copyPattern: (a: number, b: number, c: number, d: number, e: number) => number;
@@ -83,6 +84,7 @@ export const sondocument_fittimeComputeTempo: (a: number, b: any, c: number, d: 
 export const sondocument_fittimeInsertTempoEvent: (a: number, b: any, c: number, d: number) => [number, number, number];
 export const sondocument_fittimeSetSongTempo: (a: number, b: any) => [number, number];
 export const sondocument_globalScoreParams: (a: number) => [number, number, number];
+export const sondocument_grooveTemplateRisk: (a: number, b: any) => [number, number, number];
 export const sondocument_grooveTrack: (a: number, b: number, c: number, d: number) => [number, number, number];
 export const sondocument_hasTimecode: (a: number) => number;
 export const sondocument_heldBefore: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
