@@ -8,6 +8,9 @@
 
 use crate::image::*;
 
+mod dynamics;
+pub(crate) use dynamics::velocity_inputs;
+
 /// Header offsets of the two parameters.
 pub(crate) const H_QUANTIZE: usize = 4;
 pub(crate) const H_GROOVE: usize = 8;
@@ -856,19 +859,9 @@ pub(crate) fn dynamic_track_tracking(
             continue;
         }
         let p = t.events[i].position() as i64;
-        if p > w.next {
-            w.advance(p, p, &t.events);
-        }
-        let ev = &mut t.events[i];
-        let (dp, dn) = ((p - w.prev).abs(), (w.next - p).abs());
-        let (dist, tv) = if dn > dp {
-            (dp, w.prev_vel)
-        } else {
-            (dn, w.next_vel)
-        };
-        if dist < w.range {
-            let vel = ((ev.data2() as i64 - 64) * (15 - dyn_amount) + dyn_amount * tv) / 15 + 64;
-            let vel = vel.clamp(1, 127) as u8;
+        if let Some(tv) = w.dynamic_at(p, &t.events) {
+            let ev = &mut t.events[i];
+            let vel = dynamics::blend(ev.data2(), tv, dyn_amount);
             if vel != ev.data2() {
                 ev.set_data2(vel);
                 changed += 1;

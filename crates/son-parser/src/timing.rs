@@ -50,6 +50,10 @@ pub struct TimingPreview {
     /// A second, read-only pass over this track's displacement fields.
     #[cfg_attr(feature = "wasm", serde(skip_serializing_if = "Option::is_none"))]
     pub memory: Option<TimingMemory>,
+    /// Possible inputs if the observed attacks in `before` came from one
+    /// pass of Dynamic with the displayed template. (0, 0) means impossible.
+    #[cfg_attr(feature = "wasm", serde(skip_serializing_if = "Option::is_none"))]
+    pub velocity_inputs: Option<Vec<(u8, u8)>>,
     pub revision: String,
     pub ppq: u32,
     /// Signed position from bar one, source key, channel and velocity.
@@ -208,6 +212,18 @@ pub fn timing_edit(
     let adaptive = cmd.run(&mut next, slot, &mut ids)?;
     let changed = next.track(slot).ok_or("Track unavailable.")?;
     let mut hash = std::collections::hash_map::DefaultHasher::new();
+    let mut inputs = None;
+    if let TimingEdit::Dynamic { index, template } = cmd {
+        // A change in the reference track can leave the forward preview
+        // unchanged after rounding but give a different inverse.
+        let source = track_slot(template.pattern.into(), template.track.into());
+        if let Some(tpl) = img.track(source) {
+            crate::roll::revision(img, source, tpl).hash(&mut hash);
+        }
+        if crate::groove_template::check(img, *template).is_none() {
+            inputs = quantize::velocity_inputs(&next, slot, *index, t);
+        }
+    }
     for doc in [&*img, &next] {
         crate::roll::revision(doc, slot, doc.track(slot).unwrap()).hash(&mut hash);
         doc.params[0x32d..0x370].hash(&mut hash);
@@ -222,6 +238,7 @@ pub fn timing_edit(
         img.ticks_per_quarter(),
         format!("{:016x}", hash.finish()),
     );
+    preview.velocity_inputs = inputs;
     if matches!(cmd, TimingEdit::Fix) {
         preview.fixed = Some(
             t.events
@@ -249,6 +266,52 @@ pub fn timing_edit(
         *img = next;
     }
     Ok(preview)
+}
+
+/// Export a hypothesis only when the velocities are unique under this
+/// command and replaying it produces the complete observed event stream.
+/// Neither the open file nor its Undo slot is ever edited.
+pub fn dynamic_input_copy(
+    img: &SonImage,
+    slot: u16,
+    cmd: &TimingEdit,
+    revision: &str,
+) -> Result<Vec<u8>, &'static str> {
+    if !matches!(cmd, TimingEdit::Dynamic { .. }) {
+        return Err("Choose a Dynamic template first.");
+    }
+    let mut copy = img.clone();
+    let preview = timing_edit(&mut copy, slot, cmd, None)?;
+    if preview.revision != revision {
+        return Err("Timing or settings changed. Preview the latest version first.");
+    }
+    let bounds = preview
+        .velocity_inputs
+        .ok_or("Choose a separate, regular template track.")?;
+    let t = copy.track_mut(slot).ok_or("Track unavailable.")?;
+    let mut changed = false;
+    let mut attacks = t.events.iter_mut().filter(|e| e.is_note_on());
+    for (low, high) in bounds {
+        if low == 0 || low != high {
+            return Err("Some attacks have no unique input with these settings.");
+        }
+        let e = attacks.next().ok_or("Attack list changed.")?;
+        changed |= e.data2() != low;
+        e.set_data2(low);
+    }
+    if attacks.next().is_some() || !changed {
+        return Err("There are no different velocities to export.");
+    }
+    let bytes = copy.to_bytes();
+    let mut replay = SonImage::parse(&bytes).map_err(|_| "Could not read the new song.")?;
+    if replay != copy {
+        return Err("Could not verify the new song.");
+    }
+    cmd.run(&mut replay, slot, &mut [])?;
+    if replay.track(slot).map(|t| &t.events) != img.track(slot).map(|t| &t.events) {
+        return Err("Replaying Dynamic would change other events.");
+    }
+    Ok(bytes)
 }
 
 fn track_preview(
@@ -279,6 +342,7 @@ fn track_preview(
     changes.sort_unstable_by_key(|c| c.0);
     TimingPreview {
         memory,
+        velocity_inputs: None,
         changes,
         revision,
         ppq,

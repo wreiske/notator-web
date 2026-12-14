@@ -1734,6 +1734,8 @@ export interface TimingMemory {
 }
 export interface TimingPreview {
   memory?: TimingMemory;
+  /** Per attack in before. [0,0] means no input under the selected Dynamic command. */
+  velocityInputs?: [number, number][];
   fixed?: number;
   group?: {
     targets: {slot:number; name:string; linked:boolean; muted:boolean; changes:number}[];

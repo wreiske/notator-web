@@ -749,6 +749,15 @@ impl SonDocument {
         to_js(&report)
     }
 
+    #[wasm_bindgen(js_name = dynamicInputCopy)]
+    pub fn dynamic_input_copy(
+        &self, pattern: u16, track: u16, command: JsValue, revision: &str,
+    ) -> Result<Vec<u8>, JsError> {
+        let slot = self.slot(pattern, track)?;
+        let cmd: crate::timing::TimingEdit = from_js(command)?;
+        crate::timing::dynamic_input_copy(&self.image, slot, &cmd, revision).map_err(err)
+    }
+
     /// Preview or atomically apply a track-panel timing gesture.
     #[wasm_bindgen(js_name = patternTiming)]
     pub fn pattern_timing(

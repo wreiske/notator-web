@@ -71,6 +71,7 @@ export const sondocument_deleteSymbol: (a: number, b: number, c: number, d: numb
 export const sondocument_deleteTrack: (a: number, b: number, c: number) => [number, number, number];
 export const sondocument_deleteTrackWithUndo: (a: number, b: number, c: number) => [number, number, number];
 export const sondocument_drumMap: (a: number) => [number, number, number];
+export const sondocument_dynamicInputCopy: (a: number, b: number, c: number, d: any, e: number, f: number) => [number, number, number, number];
 export const sondocument_dynamicTrack: (a: number, b: number, c: number, d: number) => [number, number, number];
 export const sondocument_editScoreSymbol: (a: number, b: number, c: number, d: any) => [number, number, number];
 export const sondocument_editUniversalMap: (a: number, b: number, c: number) => [number, number, number];

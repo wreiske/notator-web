@@ -718,6 +718,7 @@ export interface SonDocument extends PlaySource {
   insertScoreNote(pattern: number, track: number, note: EditedNote, transpose: number, written?: boolean): boolean;
   batchEdit(pattern: number, track: number, command: BatchEdit, revision?: string): BatchPreview;
   timingEdit(pattern: number, track: number, command: TimingEdit, revision?: string): TimingPreview;
+  dynamicInputCopy(pattern: number, track: number, command: TimingEdit, revision: string): Uint8Array;
   patternTiming(pattern: number, track: number, scope: TimingScope, command: TimingEdit, revision?: string): TimingPreview;
   userGrooves(): UserGrooveEntry[];
   setUserGroove(index: number, entry: UserGrooveEntry): boolean;
@@ -1495,6 +1496,8 @@ function wrapDoc(doc: InstanceType<WasmModule["SonDocument"]>, mod: WasmModule):
       doc.batchEdit(pattern, track, command, revision) as BatchPreview,
     timingEdit: (pattern, track, command, revision) =>
       doc.timingEdit(pattern, track, command, revision) as TimingPreview,
+    dynamicInputCopy: (pattern, track, command, revision) =>
+      doc.dynamicInputCopy(pattern, track, command, revision),
     patternTiming: (pattern, track, scope, command, revision) =>
       doc.patternTiming(pattern, track, scope, command, revision) as TimingPreview,
     userGrooves: () => doc.userGrooves() as UserGrooveEntry[],

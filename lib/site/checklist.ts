@@ -497,13 +497,18 @@ export const checklist: Area[] = [
         "timing-and-dynamics-from-a-second-take",
       ),
       compared(
+        "Possible velocities before Dynamic",
+        "All 390,144 velocity checks matched the Atari chords. With a single possible input for each note, running Dynamic in 3.21 on all 285 test copies reproduced every attack and release.",
+        "possible-velocities-before-dynamic",
+      ),
+      compared(
         "Replaying a timing edit",
         "Timing command check agreed with 12,977 Atari saves across three tests. It found the recorded operation in all 948 changed grid and Dynamic examples. In 98 cases another command also worked.",
         "replaying-timing-commands-in-both-directions",
       ),
       partial(
         "Earlier performances",
-        "Of 61 different takes, Off brought five back to an exact attack match with Undo and four closer. Another take can supply exact timing and accents. The file still cannot prove which version came first.",
+        "Of 61 different takes, Off brought five back to an exact attack match with Undo and four closer. Another take can supply exact timing and accents. A single track can’t confirm which settings were used or how often.",
         "reading-timing-memory",
       ),
     ],

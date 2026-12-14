@@ -154,6 +154,10 @@ Use the keypad parentheses or **Page Up / Page Down** for a bar and hold Shift f
 
 ## Groove
 
+All 390,144 possible velocity checks agreed with 384 Atari saves. For the 285 tracks where the test retained unique inputs with at least one changed velocity, reapplying Dynamic in Notator 3.21 reproduced all 315,522 attack and release records.
+
+Without an earlier take, open **Quantize → Groove Design / User Grooves → Dynamics → Possible velocities before Dynamic**. Check the file ticks and the template first. The [one-pass calculation](../tools/oracle/321.md#possible-velocities-before-dynamic) shows which attack velocities could produce each saved value. The CSV includes all attacks. A separate .SON is available only for a unique, changed input and a verified forward replay. A successful replay does not establish the history of a performance.
+
 When accents have changed, **Download timing and dynamics** can bring back the other take’s attack velocities along with its timing. It needs matching note and release data apart from timing and attack velocity, and the same other events in order. Notator 3.21 [opened and saved all 124 copies](../tools/oracle/321.md#timing-and-dynamics-from-a-second-take) from 114 Dynamic edits and 10 archived Undo pairs. The target headers, 20,919 event records and Undo slots stayed intact. The minimum number of velocity changes accounts for repeated pitches.
 
 Use **Edit → Compare backup** with a selected source track to check the same position in a local .SON. **Edit → Compare Undo track** checks the saved alternative within one file. When both versions contain the same events, **Download timing copy** takes the positions, order, displacements and two grid settings from the other version, preserving the name, routing and current Undo slot. The player leaves both originals alone.

@@ -475,6 +475,72 @@ test("Fix and velocity changes use the source template, and no command changes t
   assert.deepEqual(doc.toBytes(), bytes);
 });
 
+test("Dynamic checks every possible attack velocity against original 3.21 chords", async () => {
+  const { series } = require("../tools/oracle/dynamic-velocity321.cjs");
+  assert.deepEqual(await series("", "test"), {
+    count: 384,
+    chords: 3072,
+    probes: 390144,
+    changes: 217944,
+    none: 118784,
+    one: 216086,
+    several: 55274,
+    distinct: 46607,
+    hash: "dd0bdccd1d870b8805d897180055ac630486ec939521c61e828dec02d563823a",
+  });
+});
+
+test("only a unique Dynamic input can be downloaded, with no other event, template or Undo changes", async (t) => {
+  const doc = await song(t);
+  const note = (start, velocity) => ({
+    start,
+    end: start + 5,
+    key: 65,
+    velocity,
+  });
+  doc.setTrackNotes(1, 1, [note(12, 127)]);
+  doc.setTrackNotes(1, 5, [note(12, 39), note(32, 20)]);
+  doc.insertEvent(1, 5, 11, 1, 64, 127, 2);
+  const template = { ...doc.userGrooves()[0], dynamic: 1, range: 20 };
+  const cmd = { kind: "dynamic", index: 2, template };
+  const live = doc.toBytes().slice();
+  const check = (command = cmd) => doc.timingEdit(1, 5, command);
+  const copy = (command = cmd, revision = check(command).revision) =>
+    doc.dynamicInputCopy(1, 5, command, revision);
+  const preview = check();
+  assert.deepEqual(preview.velocityInputs, [
+    [32, 32],
+    [20, 20],
+  ]);
+  const expected = Buffer.from(live);
+  const start = expected.readUInt32BE(1024 + 37 * 4) + 44;
+  const pos = expected[start] === 65 ? start : start + 6;
+  assert.equal(expected[pos + 4] >> 1, 39);
+  expected[pos + 4] = (32 << 1) | (expected[pos + 4] & 1);
+  assert.deepEqual(Buffer.from(copy()), expected);
+  assert.deepEqual(doc.toBytes(), live);
+  const read = await openSonDocument(expected);
+  t.after(() => read.close());
+  assert.deepEqual(read.timingEdit(1, 5, cmd).after, preview.before);
+  const zero = { ...cmd, template: { ...template, dynamic: 0 } };
+  assert.throws(() => copy(zero), /no different velocities/);
+  assert.throws(
+    () => copy({ ...cmd, template: { ...template, dynamic: 15 } }),
+    /no unique input/,
+  );
+  const self = { ...cmd, template: { ...template, track: 5 } };
+  assert.equal(check(self).velocityInputs, undefined);
+  assert.throws(() => copy(self), /separate/);
+  assert.throws(() => copy({ kind: "fix" }), /Dynamic/);
+  assert.throws(() => copy(cmd, "old"), /latest/);
+  doc.setTrackNotes(1, 1, [note(12, 126)]);
+  assert.throws(() => copy(cmd, preview.revision), /latest/);
+  doc.setTrackNotes(1, 5, [note(12, 126)]);
+  const full = { ...cmd, template: { ...template, dynamic: 15 } };
+  assert.deepEqual(check(full).velocityInputs, [[1, 127]]);
+  assert.throws(() => copy(full), /no unique input/);
+});
+
 test("Quantize Off offers distinct interpretations and a download with no live edits", async (t) => {
   const doc = await song(t);
   const q = { kind: "quantize", mode: 1, index: 4, range: 22, strength: 55 };

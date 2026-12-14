@@ -6,6 +6,7 @@ import { CommitNumberInput } from "@/components/ui/CommitInput";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import { GroovePreview } from "./GroovePreview";
 import { TimingMemoryPanel } from "./TimingMemoryPanel";
+import { DynamicInputs } from "./DynamicInputs";
 import { triggerDownload } from "@/lib/notator/download";
 import {
   adaptiveIssues,
@@ -329,6 +330,7 @@ export function GrooveDesignDialog({
         : 0,
   );
   const [transfer, setTransfer] = useState<"timing" | "dynamic">("timing");
+  const inputBase = `${filename.replace(/\.(son|bon)$/i, "")}-possible-input-P${patternIndex}-T${selectedTrack + 1}-User${userIndex + 1}`;
   const [sets, setSets] = useState(() => doc.adaptiveGrooveSets() ?? []);
   const [setIndex, setSetIndex] = useState(() =>
     initialTab === "adaptive" && initialIndex != null
@@ -453,6 +455,26 @@ export function GrooveDesignDialog({
     setGrid(10);
     setStatus("");
     setIssue("");
+  }
+
+  function downloadInputs() {
+    if (!preview || cmd?.kind !== "dynamic") return;
+    setIssue("");
+    setStatus("");
+    try {
+      const bytes = doc.dynamicInputCopy(
+        patternIndex,
+        selectedTrack,
+        cmd,
+        preview.revision,
+      );
+      triggerDownload(bytes, inputBase + ".SON");
+      setStatus("Downloaded a possible input. The open song is unchanged.");
+    } catch (err) {
+      setIssue(
+        err instanceof Error ? err.message : "Could not verify the copy.",
+      );
+    }
   }
 
   async function downloadOff() {
@@ -956,6 +978,16 @@ export function GrooveDesignDialog({
               }
             />
           </>
+        )}
+        {cmd?.kind === "dynamic" && preview && !warning && (
+          <DynamicInputs
+            key={userIndex}
+            preview={preview}
+            template={active}
+            index={userIndex + 1}
+            base={inputBase}
+            onDownload={downloadInputs}
+          />
         )}
         {preview?.memory && !warning && (
           <TimingMemoryPanel

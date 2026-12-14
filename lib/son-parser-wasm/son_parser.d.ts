@@ -188,6 +188,7 @@ export class SonDocument {
      * Read Slot 7 Drum Map (`+0x0B58..0x0E57`), or null if no Slot 7.
      */
     drumMap(): any;
+    dynamicInputCopy(pattern: number, track: number, command: any, revision: string): Uint8Array;
     /**
      * Apply a user groove's DYNAMIC to the track's velocities. Returns the
      * number of notes changed, or -1 when `groove` is not 1-16.
@@ -1134,6 +1135,7 @@ export interface InitOutput {
     readonly sondocument_deleteTrack: (a: number, b: number, c: number) => [number, number, number];
     readonly sondocument_deleteTrackWithUndo: (a: number, b: number, c: number) => [number, number, number];
     readonly sondocument_drumMap: (a: number) => [number, number, number];
+    readonly sondocument_dynamicInputCopy: (a: number, b: number, c: number, d: any, e: number, f: number) => [number, number, number, number];
     readonly sondocument_dynamicTrack: (a: number, b: number, c: number, d: number) => [number, number, number];
     readonly sondocument_editScoreSymbol: (a: number, b: number, c: number, d: any) => [number, number, number];
     readonly sondocument_editUniversalMap: (a: number, b: number, c: number) => [number, number, number];

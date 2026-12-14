@@ -56,6 +56,16 @@ export const timingGuides: Guide[] = [
         note: "Both downloads require matching pitches, channels, release data and other MIDI content. The timing-only copy also requires matching velocities. A template number still refers to the current song’s template. Review the copy before saving it to your library.",
       },
       {
+        title: "Check a track when the earlier take is missing",
+        body: "Select the receiving track. In **Quantize → Groove Design / User Grooves**, choose the suspected User slot, then **Dynamics → Possible velocities before Dynamic**. This asks what the player could have hit if someone applied Dynamic once at the current note positions.",
+        steps: [
+          "Check the source pattern, track, range and Dynamic amount. Use a separate track as the template. You can try settings without saving them.",
+          "Read **Now** as the saved velocity. If **Before** shows 59–60, either attack could produce this accent. **None** means those settings can’t explain it. Filter the list or search for a note, tick or channel.",
+          "Download all the ranges as a CSV. If every attack has one possible input and some would change, **Download possible input .SON** creates a separate song. Replaying the command must reproduce every event before you can download it.",
+        ],
+        note: "A unique input depends on the settings you chose. It can’t prove which performance came first. **Apply** runs Dynamic again on the current song.",
+      },
+      {
         title: "Borrow the drummer’s feel",
         body: "Find a track with a strong, consistent pulse. Open **Quantize → Groove Design / User Grooves**.",
         steps: [
