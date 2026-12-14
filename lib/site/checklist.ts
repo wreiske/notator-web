@@ -706,7 +706,7 @@ export const checklist: Area[] = [
       ),
       compared(
         "Kawai K1 and K1m",
-        "All 4,410 scheduled messages, including 618 setup packets, matched 3.21 for 64 Singles and 32 Multis at both resolutions. Layer K1 sources lets you hear the parts separately.",
+        "All 4,410 scheduled messages matched 3.21 for 64 Singles and 32 Multis at both resolutions. Twelve full bank transfers also matched all 32,364 bytes, including six split over waits. Layer K1 sources lets you hear the parts separately.",
         "k1-bank-playback",
       ),
       compared(
@@ -796,7 +796,7 @@ export const checklist: Area[] = [
       ),
       partial(
         "Incomplete and ambiguous SysEx",
-        "A matching backup restored 33,724 damaged test copies. Checksums alone gave one answer for 7,998. Missing endings, skipped waits, damaged payloads and ambiguous lengths can still require the original records.",
+        "A matching backup restored 65,926 damaged test copies. Roland and Kawai K1 checksums gave a single answer for 40,040. Missing endings, skipped waits, damaged payloads and ambiguous lengths can still require the original records.",
         "recovering-damaged-sysex-counts",
       ),
       compared(

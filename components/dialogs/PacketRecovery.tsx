@@ -117,7 +117,7 @@ export function PacketRecovery({
         />
       </div>
       <p className="text-notator-text-muted">
-        Check Undo and Roland checksums, or choose a .SON or .BON with the same
+        Check Undo and device checksums, or choose a .SON or .BON with the same
         track. No uploads or MIDI sends.
       </p>
       {error && (
@@ -129,7 +129,7 @@ export function PacketRecovery({
         <div className="space-y-2 rounded border border-notator-border bg-notator-surface p-2.5">
           <p role="status" className="break-words font-semibold">
             {guessed
-              ? "Roland DT1 checksum"
+              ? "Device checksum"
               : report.source === "undo"
                 ? "Undo matches"
                 : `Backup matches · ${review.name}`}
@@ -139,8 +139,8 @@ export function PacketRecovery({
           {guessed ? (
             <p>
               The check tries all damaged lengths together in each complete
-              GS, U-20/U-220 or MT-32 message. Zero padding can leave several
-              possible answers.
+              GS, U-20/U-220, MT-32 or Kawai K1 message. It checks each patch
+              in a K1 bank. Zero padding can leave several possible answers.
             </p>
           ) : (
             <p>

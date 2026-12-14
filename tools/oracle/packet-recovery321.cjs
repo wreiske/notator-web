@@ -227,7 +227,7 @@ async function matrix(root, quick = false, large = false) {
   }
   return results;
 }
-module.exports = { matrix, frames, choices, damage };
+module.exports = { matrix, frames, packet, choices, damage, verify };
 if (require.main === module)
   matrix(
     process.argv[2],

@@ -111,4 +111,5 @@ async function main() {
     };
   });
 }
+module.exports = { patches, input };
 if (require.main === module) void main();

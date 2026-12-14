@@ -108,8 +108,9 @@ fn trial(track: &mut TrackBlock, first: usize, last: usize, bad: &mut [Damage]) 
         item.set(track, item.mask.trailing_zeros() as u8);
     }
     let events = &track.events[first..=last];
-    let verified =
-        transmission(events, 0).is_some_and(|(packet, n)| n == events.len() && dt1(&packet.data));
+    let verified = transmission(events, 0).is_some_and(|(packet, n)| {
+        n == events.len() && (dt1(&packet.data) || crate::kawai_k1::decode(&packet.data).is_ok())
+    });
     for item in bad {
         item.set(track, item.stored);
         if !verified {
@@ -416,6 +417,62 @@ mod tests {
         img.track_mut(TRACK).unwrap().events[1] =
             encode_sysex_handshake(TICK_ORIGIN, SysExHandshake::WaitBytesRestart { count: 2 });
         assert_eq!(inspect(&img, TRACK, None).unwrap().unmatched, 21);
+    }
+
+    fn k1(base: u8, bank: bool) -> Vec<u8> {
+        let mut data = vec![0x40, 15, if bank { 0x21 } else { 0x20 }, 0, 3, 1, base];
+        let width = if base < 64 { 88 } else { 76 };
+        for i in 0..if bank { 32 } else { 1 } {
+            data.push(i);
+            data.extend(vec![0; width - 2]);
+            data.push(0x25 + i);
+        }
+        data
+    }
+
+    #[test]
+    fn k1_single_multi_and_each_bank_check_the_checksum_inside_each_patch() {
+        for (base, bank) in [(31, false), (95, false), (0, true), (32, true), (64, true)] {
+            let data = k1(base, bank);
+            let mut img = setup();
+            let event = &mut img.track_mut(TRACK).unwrap().events[0];
+            *event = pack_sysex_event(TICK_ORIGIN, &data).unwrap();
+            let last = event.ext.len() - 1;
+            let expected = img.to_bytes();
+            // Leave the final (short) extension intact. Only full-width
+            // assignments can reach this patch size.
+            for i in 0..last {
+                count(&mut img, 0, i, 0);
+            }
+            let report = inspect(&img, TRACK, None).unwrap();
+            assert_eq!(report.invalid, last);
+            assert_eq!(
+                export(&img, TRACK, None, &report.revision).unwrap(),
+                expected
+            );
+        }
+    }
+
+    #[test]
+    fn k1_rejects_compensating_errors_bad_addresses_and_invalid_programs() {
+        let mut bad_checks = k1(0, true);
+        bad_checks[7 + 87] += 1;
+        bad_checks[7 + 2 * 88 - 1] -= 1;
+        let mut bad_level = k1(0, false);
+        bad_level[7 + 10] = 101;
+        *bad_level.last_mut().unwrap() = (0x25 + 101) & 127;
+        let mut bad_address = k1(0, true);
+        bad_address[6] = 1;
+        let mut bad_channel = k1(70, false);
+        bad_channel[1] = 16;
+        for data in [bad_checks, bad_level, bad_address, bad_channel] {
+            let mut img = setup();
+            img.track_mut(TRACK).unwrap().events[0] = pack_sysex_event(TICK_ORIGIN, &data).unwrap();
+            count(&mut img, 0, 1, 7);
+            let r = inspect(&img, TRACK, None).unwrap();
+            assert_eq!(r.unmatched, 1);
+            assert!(export(&img, TRACK, None, &r.revision).is_err());
+        }
     }
 
     #[test]

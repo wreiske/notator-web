@@ -87,3 +87,51 @@ test("Check four bad counts in each frame together, block ambiguous answers and 
     d.close();
   }
 });
+
+test("K1 programs and banks have independent sizes and checksums across a continuation", async () => {
+  const { song } = require("../tools/oracle/launch321.cjs");
+  const { verify } = require("../tools/oracle/packet-recovery321.cjs");
+  const { choices: k1Choices } = require("../tools/oracle/k1-recovery321.cjs");
+  const stats = { unique: 0, ambiguous: 0, unmatched: 0, backup: 0, blocks: 0 };
+  for (const base of [0, 32, 64]) {
+    for (const bank of [false, true]) {
+      const d = await openSonDocument(await song(60, 1, 0));
+      try {
+        const width = base === 64 ? 76 : 88;
+        const data = [64, 15, bank ? 33 : 32, 0, 3, 1, base];
+        for (let n = 0; n < (bank ? 32 : 1); n++) {
+          const patch = new Array(width - 1).fill(0);
+          patch[0] = n + 32;
+          patch[10] = n + 64;
+          data.push(...patch, patch.reduce((a, b) => a + b, 165) % 128);
+        }
+        d.createTrack(1, 0);
+        assert(d.addSysexPacket(1, 0, 0, data.slice(0, 3)) >= 0);
+        assert(
+          d.addSysexHandshake(1, 0, 2, {
+            kind: "waitBytesContinue",
+            count: 0,
+          }) >= 0,
+        );
+        assert(d.addSysexPacket(1, 0, 4, data.slice(3)) >= 0);
+        const bytes = Buffer.from(d.toBytes());
+        const [frame] = frames(bytes),
+          parts = frame.filter((item) => item.block);
+        for (const bad of [
+          parts.slice(0, 4),
+          parts.slice(-4),
+          [parts[0], parts[1], parts.at(-2), parts.at(-1)],
+        ]) {
+          const expected = k1Choices(frame, bad);
+          assert(expected.every((c, i) => c.includes(bad[i].length)));
+          await verify(bytes, bad, Number(bank), expected, stats);
+        }
+      } finally {
+        d.close();
+      }
+    }
+  }
+  assert.equal(stats.backup, 18);
+  assert.equal(stats.unmatched, 0);
+  assert(stats.unique > 0);
+});
