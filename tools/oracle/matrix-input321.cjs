@@ -10,14 +10,14 @@ const matrix = require("./matrix321.cjs");
 const { cases, lags } = require("./mouse321.cjs");
 const g = require("../../lib/notator/event-graphics.ts");
 const m = require("../../lib/notator/matrix-mouse.ts");
-async function inputEdit(p, trail) {
-  const d = await openSonDocument(await matrix.source(p));
+async function inputEdit(p, trail, bytes) {
+  const d = await openSonDocument(bytes ?? await matrix.source(p));
   try {
     const s = d.eventSnapshot(1, 0);
     const { events, fileTickScale: scale } = s;
     const zoom = g.matrixZoom[4 + (p.z ?? 0)];
     const step = g.matrixStep(zoom);
-    const snap = p.fine ? 1 : 48 * scale;
+    const snap = p.fine || !s.formatDivision ? 1 : 768 * scale / s.formatDivision;
     const notes = events
       .filter(g.attack)
       .map((e) => g.matrixSource(events, e.index))

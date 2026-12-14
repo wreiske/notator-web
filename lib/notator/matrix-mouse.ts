@@ -286,8 +286,11 @@ export function sampleRightButton(
       : n.key === point.key &&
         n.fileTick <= tick &&
         tick < n.fileTick + Math.max(1, n.length ?? 0);
+  // C:3d5e8 performs a new hit test before snapping. On a coarse
+  // grid, the snapped start can be more than two rows below the mouse.
+  // A second press there adds another note at the same position.
   const lifted = edit.notes.find(
-    (n) => under(n) || (n.key === point.key && n.fileTick === point.fileTick),
+    (n) => under(n) || (!view && n.key === point.key && n.fileTick === point.fileTick),
   );
   if (lifted) {
     const { channel, velocity, length, copyFrom } = lifted;
@@ -332,7 +335,7 @@ export function pressRightButton(
   view?: MatrixView,
 ): MatrixBrush {
   // Control dispatches twice at the initial pointer position, even for a
-  // quick click. The second operation reverses the first at the snapped row.
+  // quick click. The second operation tests the same unsnapped row.
   const first = hit
     ? liftInitial(hit, view)
     : sampleRightButton({ stamp, edit: stroke(), view }, cursor);

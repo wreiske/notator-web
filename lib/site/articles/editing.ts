@@ -139,7 +139,7 @@ export const editingGuides: Guide[] = [
       {
         title: "Try the Atari mouse",
         body: "Choose **Atari mouse** below the grid. Right-click a note to lift it, then right-click empty cells to reuse its length, channel and velocity. You can also click the note with the left button to sample it without removing it. For a continuous stroke, hold the right button and pause over each destination. Passing over another note can lift that one instead. Watch the bar number, as lifting a note can move the page.",
-        note: "Release to keep the preview as one edit. **Esc** discards it and returns to the original view. Ctrl or Command with the right button acts twice, so a quick press on a blank can leave it blank. Use **Velocity** to change strength in this mode.",
+        note: "Release to keep the preview as one edit. **Esc** discards it and returns to the original view. Ctrl or Command with the right button acts twice at the pointer. If the grid places a note more than two rows below the pointer, the second press can add another note at the same spot. Otherwise it lifts the new note.",
         table: [
           ["In Atari mouse", "Action"],
           ["Drag the body with the left button", "Move across for pitch or vertically for time. The first four pixels set the direction."],

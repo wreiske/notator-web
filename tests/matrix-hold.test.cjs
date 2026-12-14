@@ -459,3 +459,34 @@ test("Matrix keys stay local to the editor, respect text fields and preserve the
   await keypress(grid, "KeyC");
   assert.match(keys(), /Bar 2/);
 });
+
+test("Ctrl-click tests the original pointer row again even when snapping puts the note three rows below it", async (t) => {
+  const { pointer, toggle, edits, doc } = await matrix(t, true, true);
+  await setValue(toggle, "atari");
+  // 96 file ticks per grid line, eight per pixel. Rows nine and ten
+  // snap to the same start, but only ten is in the two-row hit margin.
+  for (const y of [10, 9]) {
+    await pointer("pointerdown", undefined, { clientY: y, ctrlKey: true });
+    if (y === 10) assert.equal($(".matrix-readout").textContent, "No change");
+    else assert.match($(".matrix-readout").textContent, /\+2/);
+    await pointer("pointerup");
+  }
+  assert.equal(edits.length, 1);
+  assert.equal(edits[0].kind, "atariStamp");
+  assert.deepEqual(
+    edits[0].notes.map((n) => [n.fileTick, n.key, n.velocity]),
+    [
+      [96, 69, 80],
+      [96, 69, 80],
+    ],
+  );
+  const snapshot = doc.eventSnapshot(1, 0);
+  assert.equal(
+    snapshot.events.filter(
+      (e) => e.fileTick === 96 && e.data1 === 69 && e.data2 > 0,
+    ).length,
+    2,
+  );
+  doc.applyEventEdit(1, 0, snapshot, { kind: "undo" });
+  assert.equal(doc.eventSnapshot(1, 0).events.length, 6);
+});
