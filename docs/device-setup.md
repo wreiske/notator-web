@@ -182,6 +182,12 @@ For the complete payload choose **MIDI → SysEx Bulk Dump Editor → Edit**. On
 
 Keep the same number of payload bytes to preserve the [original packing](../tools/oracle/321.md#packet-storage-and-byte-edits). A different length rebuilds the extensions. Review any checksum before saving. If an extension claims zero or seven bytes, the stored length cannot be trusted. Playback skips the affected track's SysEx and handshakes and keeps its notes. Use **Review warnings** to find the packet. Replace the payload only if you have another copy or a device reference. The repair field starts empty.
 
+### Change a handshake
+
+In **MIDI → SysEx Bulk Dump Editor**, choose **Edit wait** beside an existing handshake. The editor keeps its place in the sequence. Choose the command and stored value, then **Update Handshake**. **Undo handshake edit** restores both fields together. A change to the track invalidates an older edit. In **E** you can change either field separately. The 384 PPQN view in E shows the exact file tick, while the bulk editor uses the player's 192 PPQN timeline.
+
+The [Atari reply check](../tools/oracle/321.md#handshake-edits-and-the-reply-count) explains why 128 can have three meanings. **Ignore bytes** skips 128, **Wait for EOX** waits for F7, and **Wait and continue** or **Wait and restart** proceeds without waiting. For a new byte wait, choose a count from 0 to 127. Use **Check device replies** to review the sequence without sending.
+
 ### Check a Roland data message
 
 In **SysEx Bulk Dump Editor**, edit a packet and choose **Check Roland DT1**. The check recomputes the 3.21 boundaries using a temporary copy, including any change in draft length. Across a 126 wait it includes the preceding and following pieces. A 127 starts a new message. If 3.21 would leave the packet open, fix the boundary first.

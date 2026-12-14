@@ -99,6 +99,9 @@ pub enum BulkDumpStep {
         event_index: usize,
         tick: u32,
         handshake: SysExHandshake,
+        /// Only present when E displays an eighth bit that N:148ae drops.
+        #[cfg_attr(feature = "wasm", serde(default, skip_serializing_if = "Option::is_none"))]
+        stored_value: Option<u8>,
     },
 }
 
@@ -174,12 +177,16 @@ pub fn update_sysex_event(old: &mut Event, payload_or_framed: &[u8]) -> bool {
     true
 }
 
+pub(crate) fn handshake_value(ev: &Event) -> u8 {
+    ev.data2() | ((ev.channel() & 8) << 4)
+}
+
 /// Decode a `P_USER 120, 125, 126, 127` bulk-dump handshake event (`N:0x14336..0x1489c`).
 pub fn decode_sysex_handshake(ev: &Event) -> Option<SysExHandshake> {
     if ev.status() != 0x7 {
         return None;
     }
-    let val8 = ev.data2() | if ev.channel() & 8 != 0 { 0x80 } else { 0 };
+    let val8 = handshake_value(ev);
     match ev.data1() {
         120 => Some(SysExHandshake::IgnoreBytes { count: val8 }),
         125 => Some(SysExHandshake::WaitEox { timeout_units: val8 }),
@@ -224,6 +231,8 @@ pub fn extract_bulk_dump(t: &TrackBlock) -> Vec<BulkDumpStep> {
                 event_index: idx,
                 tick: ev.position(),
                 handshake,
+                stored_value: (ev.data1() >= 126 && ev.channel() & 8 != 0)
+                    .then(|| handshake_value(ev)),
             });
         }
     }

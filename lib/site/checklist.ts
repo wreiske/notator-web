@@ -745,6 +745,11 @@ export const checklist: Area[] = [
         "three-packet-chains",
       ),
       compared(
+        "Handshake commands and reply counts",
+        "The editor matched 152 changes and 18 presses at a limit. The Atari missed 26 quick clicks that worked with a longer press. All 800 bytes and 64 waits matched in 32 transfers.",
+        "handshake-edits-and-the-reply-count",
+      ),
+      compared(
         "SysEx storage and event list edits",
         "All 288 transfers matched 6,912 bytes and 576 waits. Both data columns matched 192 Atari saves. Same-length edits also preserved the original packing across 1,655 archived packets.",
         "packet-storage-and-byte-edits",

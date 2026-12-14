@@ -50,6 +50,10 @@ export function transferRows(steps: BulkDumpStep[], plan: AtariDumpStep[]) {
     } else if (action?.kind === "skipped") warning = "Wait skipped";
     else if (action?.kind === "eox" && !action.budget)
       warning = "No time to wait for F7";
+    if (step.step === "handshake" && step.storedValue != null && action?.kind === "bytes") {
+      const detail = `Stored ${step.storedValue} · 3.21 counts ${action.count}`;
+      warning = warning ? warning + " · " + detail : detail;
+    }
     const message = step.step === "packet" ? step.message : undefined;
     const invalid = message?.storage?.invalid;
     if (invalid) {

@@ -31,6 +31,52 @@ fn add(img: &mut SonImage, slot: u16, tick: i32, record: Insert) -> usize {
 }
 
 #[test]
+fn edit_wait_preserves_position_and_undo_across_the_eighth_bit() {
+    use son_parser::sysex::{decode_sysex_handshake, SysExHandshake as H};
+    let mut img = new_song();
+    let slot = track_slot(1, 0);
+    img.create_track(slot);
+    let packet = Event::new(15, 125, T - 8, 3, 4, 18);
+    let original = Event::new(7, 125, T - 1, 127, 5, 29);
+    let note = Event::new(9, 64, T + 10, 91, 6, 3);
+    let before = vec![packet, original, note];
+    img.track_mut(slot).unwrap().events = before.clone();
+    let initial = snapshot(&img, slot).unwrap();
+    for op in [
+        E::Handshake { index: 0, command: 125, value: 1 },
+        E::Handshake { index: 1, command: 124, value: 1 },
+        E::Handshake { index: 1, command: 126, value: 256 },
+        E::Handshake { index: 2, command: 127, value: 0 },
+        E::Set { index: 1, field: F::Data2, value: -1 },
+        E::Set { index: 1, field: F::FileTick, value: 22 },
+        E::Set { index: 1, field: F::Channel, value: 0 },
+    ] {
+        assert!(apply(&mut img, slot, slot, &initial.revision, op).is_err());
+        assert_eq!(img.track(slot).unwrap().events, before);
+    }
+    let op = E::Handshake { index: 1, command: 127, value: 128 };
+    assert_eq!(edit(&mut img, slot, op), Some(1));
+    let mut expected = before.clone();
+    expected[1] = Event::new(7, 127, T - 1, 0, 13, 29);
+    assert_eq!(img.track(slot).unwrap().events, expected);
+    assert_eq!(decode_sysex_handshake(&expected[1]), Some(H::WaitBytesRestart { count: 0 }));
+    assert!(apply(&mut img, slot, slot, &initial.revision, E::Undo).is_err());
+    edit(&mut img, slot, E::Undo);
+    assert_eq!(img.track(slot).unwrap().events, before);
+    for (field, value, effective) in [
+        (F::Data2, 255, H::WaitEox { timeout_units: 255 }),
+        (F::Data1, 126, H::WaitBytesContinue { count: 127 }),
+        (F::Data1, 120, H::IgnoreBytes { count: 255 }),
+        (F::Data2, 127, H::IgnoreBytes { count: 127 }),
+    ] {
+        set(&mut img, slot, 1, field, value);
+        let e = &img.track(slot).unwrap().events[1];
+        assert_eq!(decode_sysex_handshake(e), Some(effective));
+        assert_eq!((e.channel() & 7, e.position(), e.quant()), (5, T - 1, 29));
+    }
+}
+
+#[test]
 fn sysex_lead_edits_keep_layout_time_quant_and_handshake() {
     use son_parser::sysex::*;
     let mut img = new_song();

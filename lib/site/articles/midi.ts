@@ -212,6 +212,16 @@ export const midiGuides: Guide[] = [
         note: "A missing storage marker alone does not mean the Atari forgot F7. Use **Compare transfer bytes** to check what went down the cable.",
       },
       {
+        title: "Change a wait between two packets",
+        body: "In **MIDI → SysEx Bulk Dump Editor**, choose **Edit wait**. The tick stays fixed. Choose a command and enter the stored value. Use **Update Handshake** to save both fields or **Undo handshake edit** to restore them.",
+        steps: [
+          "**Wait and continue** pauses inside a message. **Wait and restart** closes it first. Both count only the low seven bits. A stored value of 129 waits for one reply byte.",
+          "**Ignore bytes** uses the full 0–255 count. **Wait for EOX** waits for F7 on the Atari when the value is at least 128. Smaller values time out immediately there.",
+          "Open **Check device replies** to see what the change does before sending. You can also press **E** on the track to edit each field separately.",
+        ],
+        note: "In a 384 PPQN song, E uses the original file ticks. The bulk editor also shows that position when you edit the wait.",
+      },
+      {
         title: "Check a Roland message before you save",
         body: "Open a packet and choose **Check Roland DT1**. The editor follows the pauses in the message and checks the address and data together. It works with GS, U-20, U-220 and MT-32 messages up to 128 data bytes.",
         steps: [

@@ -213,6 +213,48 @@ test("a close call and a device handshake do not promise a song position", async
   assert.equal(button("Send sequence").disabled, true);
 });
 
+test("Edit wait keeps the original time, changes both columns and undoes as a single edit", async (t) => {
+  const h = require("../tools/oracle/handshake-edit321.cjs");
+  const doc = await openSonDocument(await h.source(h.wire["2_126_128"]));
+  t.after(() => doc.close());
+  const events = () => doc.eventSnapshot(1, 0).events;
+  const before = events();
+  await mount(t, editor(doc));
+  const panel = () => $("#sysex-handshake-editor");
+  const row = () => $('[data-record="1"]');
+  const start = () => click(row().querySelector("button"));
+  assert.match(row().textContent, /Stored 128 · 3.21 counts 0/);
+  await start();
+  assert.equal(document.activeElement, panel().querySelector("select"));
+  const field = panel().querySelector("input");
+  assert.equal(panel().querySelectorAll("input").length, 1);
+  assert.equal(field.value, "128");
+  assert.equal(field.max, "255");
+  for (const bad of ["", "256", "2.5", "-1"]) {
+    await setValue(field, bad);
+    assert(button("Update Handshake").disabled);
+  }
+  await setValue(field, "129");
+  await setValue(panel().querySelector("select"), "waitBytesRestart");
+  assert.match(panel().textContent, /counts 1 reply byte\./);
+  await click(button("Update Handshake"));
+  const changed = events()[1];
+  assert.deepEqual([changed.fileTick, changed.data1, changed.data2, changed.channel], [46, 127, 1, 8]);
+  assert.match(row().textContent, /Wait and restart/);
+  assert.match(row().textContent, /Stored 129 · 3.21 counts 1/);
+  assert.equal(doc.atariDumpPlan(1, 0)[1].action.count, 1);
+  await click(button("Undo handshake edit"));
+  assert.deepEqual(events(), before);
+  await start();
+  await click(button("Cancel edit"));
+  assert.deepEqual(events(), before);
+  await start();
+  doc.applyEventEdit(1, 0, doc.eventSnapshot(1, 0), {kind:"set",index:1,field:"data2",value:3});
+  await click(button("Update Handshake"));
+  assert.match(document.body.textContent, /changed/i);
+  assert.equal(events()[1].data2, 3);
+});
+
 test("the handshake composer explains 3.21 timeouts and remembers each command’s own range", async (t) => {
   const doc = await open(t, "tiny_60_1");
   await mount(t, editor(doc));

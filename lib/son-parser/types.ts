@@ -534,6 +534,7 @@ export type EventEdit =
   | { kind: "midiInput"; index: number; column: MidiColumn; bytes: number[] }
   | { kind: "insert"; fileTick: number; record: InsertRecord }
   | { kind: "set"; index: number; field: EventField; value: number }
+  | { kind: "handshake"; index: number; command: number; value: number }
   | { kind: "text"; index: number; text: string }
   | { kind: "delete"; indices: number[] }
   | { kind: "shift"; indices: number[]; delta: number; copy: boolean }
@@ -1479,6 +1480,8 @@ export type BulkDumpStep =
       eventIndex: number;
       tick: number;
       handshake: SysExHandshake;
+      /** P_USER 126 or 127 with the eighth bit set in the event list. */
+      storedValue?: number;
     };
 
 /** Metadata for the offline 3.21 transfer check. Never a send command. */

@@ -1,4 +1,5 @@
 import {touchLabel} from "@/lib/midi/human-touch";
+import { handshakeEvent } from "@/lib/midi/handshake";
 import type {
   EventInfo,
   InsertRecord,
@@ -33,7 +34,7 @@ export function category(e: EventInfo): Filter {
   if (e.status === 11) return "Controllers";
   if (e.status === 12) return "Program";
   if ([10, 13, 14].includes(e.status)) return "Pressure / Bend";
-  if (e.commandValue != null) return "Commands";
+  if (e.commandValue != null || handshakeEvent(e)) return "Commands";
   if (e.status === 7 && (e.data1 === 56 || (e.data1 >= 58 && e.data1 <= 85)))
     return "Score";
   return "Other";
@@ -81,6 +82,8 @@ export function eventLabel(e: EventInfo, drumNames?: string[]) {
     return drumNames?.[e.data1]?.trim() || midiNoteName(e.data1);
   if (e.status === 11) return ccNames[e.data1] ?? "";
   if (e.status === 14) return "Pitch bend";
+  const wait = handshakeEvent(e);
+  if (wait) return wait.name + (wait.detail ? " · " + wait.detail : "");
   if (e.status === 15) {
     const hex = [e.data1, e.data2].map(v => v.toString(16).padStart(2, "0").toUpperCase());
     return hex.join(" ") + (e.extRecords ? ` · +${e.extRecords} ext.` : " · No F7");
@@ -151,6 +154,7 @@ export type EventType = typeof eventTypes[number];
 export type EventFilter = Filter | ReadonlySet<EventType>;
 
 export function eventType(e: EventInfo): EventType {
+  if (handshakeEvent(e)) return "SysEx";
   switch (e.status) {
     case 8: return "Note off";
     case 9: return e.data2 > 0 ? "Note on" : "Note off";
@@ -197,6 +201,7 @@ export function filterEvents(
       e.comment,
       e.data1,
       e.data2,
+      handshakeEvent(e)?.value,
       e.fileTick,
       e.commandValue,
       eventPosition(e.fileTick + globalOffset, scale, signatures),

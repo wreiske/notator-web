@@ -1,6 +1,7 @@
 "use client";
 
 import { maskLabel } from "@/lib/midi/human-touch";
+import { handshakeEvent, handshakes } from "@/lib/midi/handshake";
 import { useState } from "react";
 import type {
   EventEdit,
@@ -120,6 +121,7 @@ export function EventFields({
   const cell = "px-2 py-1";
   const midi = e.status >= 8 && e.status <= 14;
   const command = e.commandValue;
+  const wait = handshakeEvent(e);
   const attack = e.status === 9 && e.data2 > 0;
   const release = e.note && !attack;
   const text =
@@ -141,7 +143,36 @@ export function EventFields({
           "—"
         )}
       </td>
-      {command != null ? (
+      {wait ? (
+        <>
+          <td className={cell} data-heading="Command">
+            <select
+              className={selectClass + " w-16"}
+              value={wait.code}
+              title={wait.name}
+              aria-label={label + " handshake command"}
+              aria-describedby={`event-wait-${e.index}`}
+              onChange={(event) => set("data1", Number(event.target.value))}
+            >
+              {Object.values(handshakes).map(({ code, name }) => (
+                <option key={code} value={code}>
+                  {code === wait.code ? code : `${code} · ${name}`}
+                </option>
+              ))}
+            </select>
+          </td>
+          <td className={cell} data-heading="Value">
+            <CommitNumberInput
+              ariaLabel={label + " handshake value"}
+              width={48}
+              min={0}
+              max={255}
+              value={wait.value}
+              onCommit={(v) => set("data2", v)}
+            />
+          </td>
+        </>
+      ) : command != null ? (
         <td className={cell} colSpan={2}>
           <CommandValue
             subtype={e.data1}
@@ -209,7 +240,12 @@ export function EventFields({
           />
         ) : (
           <div className="flex items-center gap-2">
-            <span className="truncate">{title}</span>
+            <span
+              id={wait ? `event-wait-${e.index}` : undefined}
+              className={wait ? "whitespace-normal leading-snug" : "truncate"}
+            >
+              {title}
+            </span>
             {attack && (
               <label data-fast="length" className="inline-flex items-center gap-1 text-[10px]">
                 Len

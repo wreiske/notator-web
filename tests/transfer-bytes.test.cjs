@@ -40,6 +40,30 @@ function preview({ steps, streams, plan }, choice = "all") {
 }
 const hex = (data) => Buffer.from(data).toString("hex");
 
+test("the E list keeps eight bits but the 3.21 reply counter reads seven", async () => {
+  const { wire, source } = require("../tools/oracle/handshake-edit321.cjs");
+  const { original } = require("../tools/oracle/transfer321.cjs");
+  const saved = require("./fixtures/handshake-wire321.json");
+  assert.equal(Object.keys(saved).length, 32);
+  assert.deepEqual(Object.keys(saved), Object.keys(wire));
+  for (const [name, p] of Object.entries(wire)) {
+    const file = await source(p);
+    const doc = await openSonDocument(file);
+    try {
+      const parts = extract(doc);
+      const { steps, plan } = parts;
+      const { gates } = original(steps, plan, p.scale);
+      assert.deepEqual([hex(preview(parts).original), gates], saved[name], name);
+      assert.equal(steps[1].storedValue, p.raw >= 128 ? p.raw : undefined);
+      assert.equal(steps[1].handshake.count, p.raw & 127);
+      assert.equal(gates[0][1], p.raw & 127);
+      assert.deepEqual(Buffer.from(doc.toBytes()), file);
+    } finally {
+      doc.close();
+    }
+  }
+});
+
 test("3.21 reads each SysEx block count independently of its marker and padding", async () => {
   const layout = require("../tools/oracle/packet-layout321.cjs");
   const { original } = require("../tools/oracle/transfer321.cjs");

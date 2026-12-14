@@ -179,8 +179,10 @@ for 27..48). "Engine" = has a case in N:14264.
 | 101 | Switch MClock | - | 0 | 0 | CONFIRMED code |
 | 120 | ignore Bytes | SysEx handshake: skip n incoming bytes | 0 | 18 | CONFIRMED code |
 | 122 | CopyEvntToRec | - | 0 | 162 | CONFIRMED code |
-| 125 | (unnamed, engine case 0x7D) | - | - | 0 | UNKNOWN |
-| 126 / 127 | E&WaitBytes&E / Wait Bytes | SysEx handshake inside a SysEx chain | 0 | 36 / 0 | CONFIRMED code |
+| 125 | (unknown125 in E) | Wait for incoming F7 when bit 7 is set, otherwise time out immediately | 0 | 0 | CONFIRMED N:14480–144aa, N:145be and reply captures |
+| 126 / 127 | E&WaitBytes&E / Wait Bytes | Continue / restart a SysEx chain after counting the low seven bits | 0 | 36 / 0 | CONFIRMED N:1488e–148dc and reply captures |
+
+The event list stores eight bits for all four handshake commands. N:14546 uses the full byte for 120. N:14488 clears D2 before the high bit is restored for 125. N:148ae masks to seven bits for 126 and 127. See the [field and transmission comparisons](../../tools/oracle/321.md#handshake-edits-and-the-reply-count).
 
 Catalogue size: 16 status nibbles; 60 P_USER subtypes that are named by the program or have an
 engine case (`len(PUSER)` in the census script). In the corpus 79 distinct (slot class, status,

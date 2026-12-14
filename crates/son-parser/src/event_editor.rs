@@ -237,6 +237,12 @@ pub enum EventEdit {
         field: Field,
         value: i32,
     },
+    /// Replace both handshake columns with one Undo and one revision check.
+    Handshake {
+        index: usize,
+        command: i32,
+        value: i32,
+    },
     Text {
         index: usize,
         text: String,
@@ -618,8 +624,34 @@ fn shift(
     Ok((!t.events.is_empty()).then(|| first.min(t.events.len() - 1)))
 }
 
+fn handshake(ev: &mut Event, command: i32, value: i32) -> EditResult<()> {
+    if crate::sysex::decode_sysex_handshake(ev).is_none() || !ev.ext.is_empty() {
+        return Err(READ_ONLY);
+    }
+    if !matches!(command, 120 | 125..=127) || !(0..=255).contains(&value) {
+        return Err(INVALID);
+    }
+    // The event list uses all eight bits, even for the two wait commands
+    // that mask to seven during transmission. Keep the low channel bits,
+    // tick and timing correction intact.
+    let byte = value as u8;
+    ev.set_data1(command as u8);
+    ev.set_data2(byte & 127);
+    ev.set_channel((ev.channel() & 7) | ((byte >> 4) & 8));
+    Ok(())
+}
+
 fn set(t: &mut TrackBlock, index: usize, field: Field, value: i32) -> EditResult<Option<usize>> {
     let ev = t.events.get(index).ok_or(STALE)?;
+    if crate::sysex::decode_sysex_handshake(ev).is_some() {
+        let (command, data) = match field {
+            Field::Data1 => (value, i32::from(crate::sysex::handshake_value(ev))),
+            Field::Data2 => (i32::from(ev.data1()), value),
+            _ => return Err(READ_ONLY),
+        };
+        handshake(&mut t.events[index], command, data)?;
+        return Ok(Some(index));
+    }
     // The two decimal columns in SysExcl are the lead data bytes.
     // A direct edit never moves the packet past its waits or extensions.
     let lead = ev.status() == 15 && matches!(field, Field::Data1 | Field::Data2);
@@ -841,6 +873,10 @@ pub fn apply(
     }
     let mut t = data.into_owned();
     let selected = match edit {
+        EventEdit::Handshake { index, command, value } => {
+            handshake(t.events.get_mut(index).ok_or(STALE)?, command, value)?;
+            Some(index)
+        }
         EventEdit::Comment { index, text } => {
             comment(t.events.get_mut(index).ok_or(STALE)?, &text)?;
             Some(index)

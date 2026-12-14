@@ -18,6 +18,34 @@ const {
   canTimeEvent,
 } = require("../lib/notator/event-list.ts");
 
+test("3.21 handshake edits keep the saved tick, eighth bit and surrounding packets", async () => {
+  const h = require("../tools/oracle/handshake-edit321.cjs");
+  const { body } = require("../tools/oracle/mark321.cjs");
+  const saved = require("./fixtures/handshake-edit321.json");
+  assert.deepEqual(Object.keys(h.cases), Object.keys(saved));
+  let commands = 0, edits = 0, edges = 0, quick = 0;
+  for (const [name, p] of Object.entries(h.cases)) {
+    const b = await h.source(p);
+    const expected = Buffer.from(saved[name], "hex");
+    const old = h.stored(body(b), p.field);
+    if (h.requested(p) === old) edges++;
+    else if (expected.equals(body(b))) {
+      // A missed click proves only that the track stayed intact.
+      // Compare the actual field edit using the longer press below.
+      const retry = h.repeatKey(name);
+      assert(retry && saved[retry] !== saved[name], name);
+      assert.equal(h.requested(p), h.requested(h.cases[retry]));
+      quick++;
+      continue;
+    } else {
+      edits++;
+      if (p.field === "data1") commands++;
+    }
+    assert.deepEqual(await h.actual(b, p), expected, name);
+  }
+  assert.deepEqual({ edits, commands, edges, quick }, { edits: 152, commands: 40, edges: 18, quick: 26 });
+});
+
 test("both SysExcl fields match 3.21 event list saves with nonstandard extensions", async () => {
   const probe = require("../tools/oracle/packet-edit321.cjs");
   const saves = require("./fixtures/packet-edit321.json");

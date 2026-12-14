@@ -14,6 +14,7 @@ import { canReviewReplies, sendSerialDump, serialAvailable } from "@/lib/midi/se
 import type {
   AtariDumpStep,
   BulkDumpStep,
+  EventSnapshot,
   SongData,
   SysExHandshake,
   SysExStream,
@@ -36,13 +37,15 @@ import {
   type ChecksumResult,
 } from "@/lib/midi/packet-checksum";
 import { transferRows } from "@/lib/midi/transfer-rows";
+import { handshakeEvent, handshakeLabel, handshakes } from "@/lib/midi/handshake";
 
-const handshakeLabels = {
-  ignoreBytes: "P_USER 120 · Ignore bytes",
-  waitEox: "P_USER 125 · Wait for EOX",
-  waitBytesContinue: "P_USER 126 · Wait and continue",
-  waitBytesRestart: "P_USER 127 · Wait and restart",
-} satisfies Record<SysExHandshake["kind"], string>;
+type WaitStep = Extract<BulkDumpStep, { step: "handshake" }>;
+type WaitEdit = {
+  step: WaitStep;
+  snapshot: EventSnapshot;
+  kind: SysExHandshake["kind"];
+  text: string;
+};
 
 interface SysexEditorDialogProps {
   open: boolean;
@@ -522,16 +525,32 @@ export function SysexEditorDialog({
 
   // Handshake composer
   const [hsTick, setHsTick] = useState(0);
-  const [hsKind, setHsKind] = useState<SysExHandshake["kind"]>("waitEox");
+  const [addKind, setAddKind] = useState<SysExHandshake["kind"]>("waitEox");
+  const [waitEdit, setWaitEdit] = useState<WaitEdit>();
+  const [waitUndo, setWaitUndo] = useState<EventSnapshot>();
+  const waitForm = useRef<HTMLDivElement>(null);
+  const editingWait = waitEdit?.step.eventIndex;
+  useEffect(() => {
+    if (editingWait == null) return;
+    waitForm.current?.querySelector("select")?.focus({ preventScroll: true });
+    waitForm.current?.scrollIntoView?.({ block: "nearest" });
+  }, [editingWait]);
+  const hsKind = waitEdit?.kind ?? addKind;
   const [hsValues, setHsValues] = useState({
     waitEox: 128,
     ignoreBytes: 10,
     waitBytesContinue: 0,
     waitBytesRestart: 3,
   });
-  const hsValue = hsValues[hsKind];
+  const hsValue = waitEdit ? Number(waitEdit.text) : hsValues[hsKind];
+  const countWait = hsKind.startsWith("waitBytes");
+  const hsMax = !waitEdit && countWait ? 127 : 255;
+  const hsValid = waitEdit?.text !== "" && Number.isInteger(hsValue) && hsValue >= 0 && hsValue <= hsMax;
+  const replyBytes = hsValue & 127;
 
   const reload = () => {
+    setWaitEdit(undefined);
+    setWaitUndo(undefined);
     setReviewRow(-1);
     clearChecksum();
     setAutoContinue(false);
@@ -673,16 +692,54 @@ export function SysexEditorDialog({
     clearChecksum();
   };
 
-  const handleAddHandshake = () => {
-    const max = hsKind.startsWith("waitBytes") ? 127 : 255;
-    if (
-      !Number.isInteger(hsValue) ||
-      hsValue < 0 ||
-      hsValue > max ||
-      !Number.isSafeInteger(hsTick) ||
-      hsTick < 0
-    ) {
-      setStatus(`Use an integer tick and a value between 0 and ${max}.`);
+  const beginWaitEdit = (step: WaitStep) => {
+    try {
+      const snapshot = doc.eventSnapshot(patternIndex, selectedTrack);
+      const row = snapshot.events[step.eventIndex];
+      const current = handshakeEvent(row);
+      const hs = step.handshake;
+      const value = step.storedValue ?? ("count" in hs ? hs.count : hs.timeoutUnits);
+      if (!current || current.code !== handshakes[hs.kind].code || current.value !== value || row.tick !== step.tick)
+        throw new Error("The handshake changed. Reopen the editor.");
+      setWaitEdit({ step, snapshot, kind: hs.kind, text: String(value) });
+      setStatus(null);
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : "Cannot edit this handshake.");
+    }
+  };
+  const undoWaitEdit = () => {
+    if (!waitUndo) return;
+    try {
+      doc.applyEventEdit(patternIndex, selectedTrack, waitUndo, { kind: "undo" });
+      reload();
+      onDocumentMutated();
+      setStatus("Handshake restored.");
+    } catch {
+      setStatus("The track changed. Reopen the editor to review it.");
+    }
+  };
+  const handleSaveHandshake = () => {
+    if (!hsValid || (!waitEdit && (!Number.isSafeInteger(hsTick) || hsTick < 0))) {
+      setStatus(`Use an integer tick and a value between 0 and ${hsMax}.`);
+      return;
+    }
+    if (waitEdit) {
+      try {
+        const index = waitEdit.step.eventIndex;
+        doc.applyEventEdit(patternIndex, selectedTrack, waitEdit.snapshot, {
+          kind: "handshake", index, command: handshakes[hsKind].code, value: hsValue,
+        });
+        const snapshot = doc.eventSnapshot(patternIndex, selectedTrack);
+        const changed = snapshot.revision !== waitEdit.snapshot.revision;
+        reload();
+        if (changed) {
+          if (snapshot.canUndo) setWaitUndo(snapshot);
+          onDocumentMutated();
+        }
+        setStatus(changed ? `Updated handshake at tick ${waitEdit.step.tick}.` : "Handshake unchanged.");
+      } catch (error) {
+        setStatus(error instanceof Error ? error.message : "Reopen the editor to review this track.");
+      }
       return;
     }
     let hs: SysExHandshake;
@@ -703,9 +760,10 @@ export function SysexEditorDialog({
     try {
       if (doc.addSysexHandshake(patternIndex, selectedTrack, hsTick, hs) < 0)
         throw new Error("Cannot add this handshake.");
+      setEditingIndex(null);
       reload();
       onDocumentMutated();
-      setStatus(`Added P_USER handshake (${hsKind}) at tick ${hsTick}.`);
+      setStatus(`Added ${handshakes[hsKind].name} at tick ${hsTick}.`);
     } catch (err) {
       setStatus(
         `Handshake error: ${err instanceof Error ? err.message : String(err)}`,
@@ -985,12 +1043,13 @@ export function SysexEditorDialog({
                       </div>
                     </>
                   ) : (
-                    <div className="flex flex-wrap items-center gap-2 text-xs text-notator-amber">
+                    <>
+                    <div className="flex min-w-0 flex-[1_1_11rem] flex-wrap items-center gap-x-2 gap-y-1 text-xs text-notator-amber">
                       <span className="font-mono text-[11px] text-notator-text-muted">
                         tick {step.tick}
                       </span>
                       <span className="font-bold">
-                        {handshakeLabels[step.handshake.kind]}
+                        {handshakeLabel(step.handshake.kind)}
                       </span>
                       <span className="text-[11px]">
                         (
@@ -1000,6 +1059,16 @@ export function SysexEditorDialog({
                         )
                       </span>
                     </div>
+                    <button
+                      type="button"
+                      onClick={() => beginWaitEdit(step)}
+                      aria-label={`Edit handshake at tick ${step.tick}`}
+                      aria-controls="sysex-handshake-editor"
+                      className="notator-btn min-h-9 rounded border-notator-border bg-notator-surface px-2.5 py-1 text-xs"
+                    >
+                      Edit wait
+                    </button>
+                    </>
                   )}
                   {(tick !== saved || warning) && (
                     <span className={"w-full " + (warning ? "text-notator-amber" : "text-notator-text-muted")}>
@@ -1155,27 +1224,42 @@ export function SysexEditorDialog({
           )}
         </div>
 
-        {/* Add Handshake */}
-        <div className="rounded border border-notator-border/70 bg-notator-surface/40 p-2.5 space-y-2">
-          <div className="text-[10px] font-bold uppercase text-notator-text-dim">
-            Insert bulk dump handshake
+        <div id="sysex-handshake-editor" ref={waitForm}
+          className="space-y-2 rounded border border-notator-border/70 bg-notator-surface/40 p-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-1">
+            <span className="text-xs font-bold uppercase text-notator-text">
+              {waitEdit ? `Edit handshake at tick ${waitEdit.step.tick}` : "Insert bulk dump handshake"}
+            </span>
+            {waitEdit && waitEdit.snapshot.fileTickScale === 2 && (
+              <span className="text-xs tabular-nums text-notator-text-muted">
+                File tick {waitEdit.snapshot.events[waitEdit.step.eventIndex].fileTick} in E
+              </span>
+            )}
+            {waitUndo && !waitEdit && (
+              <button type="button" onClick={undoWaitEdit}
+                className="notator-btn min-h-9 rounded border-notator-border px-2 text-xs">
+                Undo handshake edit
+              </button>
+            )}
           </div>
           <div className="flex flex-wrap items-end gap-2">
             <label className="flex min-w-0 flex-col gap-0.5 text-[9px] text-notator-text-dim max-sm:w-full sm:min-w-[160px] sm:flex-1">
               Handshake Type
               <select
                 value={hsKind}
-                onChange={(e) =>
-                  setHsKind(e.target.value as SysExHandshake["kind"])
-                }
+                onChange={(e) => {
+                  const kind = e.target.value as SysExHandshake["kind"];
+                  if (waitEdit) setWaitEdit({ ...waitEdit, kind });
+                  else setAddKind(kind);
+                }}
                 className="rounded border border-notator-border bg-notator-bg px-2 py-1 text-[10px]"
               >
-                {Object.entries(handshakeLabels).map(([kind, label]) => (
-                  <option key={kind} value={kind}>{label}</option>
+                {Object.keys(handshakes).map((kind) => (
+                  <option key={kind} value={kind}>{handshakeLabel(kind as SysExHandshake["kind"])}</option>
                 ))}
               </select>
             </label>
-            <label className="flex flex-col gap-0.5 text-[9px] text-notator-text-dim w-20">
+            {!waitEdit && <label className="flex flex-col gap-0.5 text-[9px] text-notator-text-dim w-20">
               Tick
               <input
                 type="number"
@@ -1184,44 +1268,59 @@ export function SysexEditorDialog({
                 onChange={(e) => setHsTick(Number(e.target.value))}
                 className="rounded border border-notator-border bg-notator-bg px-1.5 py-1 text-[10px] tabular-nums"
               />
-            </label>
+            </label>}
             <label className="flex flex-col gap-0.5 text-[9px] text-notator-text-dim w-24">
-              {hsKind === "waitEox" ? "EOX value" : "Byte count"}
+              {waitEdit ? "Stored value" : hsKind === "waitEox" ? "EOX value" : "Byte count"}
               <input
                 type="number"
                 min={0}
-                max={hsKind.startsWith("waitBytes") ? 127 : 255}
-                value={hsValue}
-                onChange={(e) =>
-                  setHsValues({ ...hsValues, [hsKind]: Number(e.target.value) })
-                }
+                max={hsMax}
+                value={waitEdit?.text ?? hsValue}
+                aria-invalid={!hsValid}
+                aria-describedby="sysex-handshake-help"
+                onChange={(e) => {
+                  if (waitEdit) setWaitEdit({ ...waitEdit, text: e.target.value });
+                  else setHsValues({ ...hsValues, [hsKind]: Number(e.target.value) });
+                }}
                 className="rounded border border-notator-border bg-notator-bg px-1.5 py-1 text-[10px] tabular-nums"
               />
             </label>
             <button
               type="button"
-              onClick={handleAddHandshake}
-              className="notator-btn rounded border-notator-amber/70 bg-notator-amber/15 px-3 py-1 text-[10px] text-notator-amber"
+              disabled={!hsValid}
+              onClick={handleSaveHandshake}
+              className="notator-btn min-h-9 rounded border-notator-amber/70 bg-notator-amber/15 px-2.5 py-1 text-xs text-notator-amber"
             >
-              Add Handshake
+              {waitEdit ? "Update Handshake" : "Add Handshake"}
             </button>
+            {waitEdit && (
+              <button type="button" onClick={() => setWaitEdit(undefined)}
+                className="notator-btn min-h-9 rounded border-notator-border px-2.5 py-1 text-xs">
+                Cancel edit
+              </button>
+            )}
           </div>
-          <p className="mt-2 text-[11px] leading-relaxed text-notator-text-dim" aria-live="polite">
-            {hsKind === "waitEox" ? (
+          <p id="sysex-handshake-help" className="mt-2 text-xs leading-relaxed text-notator-text-muted" aria-live="polite">
+            {!hsValid ? `Enter a whole number from 0 to ${hsMax}.` : hsKind === "waitEox" ? (
               <>
                 Wait up to {eoxTimeoutMs(hsValue).toLocaleString("en-US")} ms for the end of a SysEx reply on any input.
-                {" "}Use 128–255 for Atari playback. Values below 128 time out immediately in 3.21.
+                {" "}Values below 128 time out immediately in 3.21. All values from 128 to 255 use the same Atari wait.
               </>
             ) : hsKind === "ignoreBytes" ? (
               "Discard bytes 00–F0 on ST In 1. They still count toward an active byte wait. F1–FF do not count."
             ) : (
               <>
+                {hsValue >= 128 && (
+                  <strong className="text-notator-amber">
+                    3.21 saves {hsValue} but counts {replyBytes} reply {replyBytes === 1 ? "byte" : "bytes"}.{" "}
+                  </strong>
+                )}
                 {hsKind === "waitBytesRestart"
                   ? "Place between packets. The next packet can start as soon as the reply arrives, even ahead of its saved tick."
-                  : hsValue
+                  : replyBytes
                     ? "A pause inside one packet needs a raw serial adapter."
                     : "Join adjacent fragments as one message without waiting."}
-                {hsValue > 0 && ` Allow ${BYTE_TIMEOUT_MS / 1000} seconds per reply byte on ST In 1. Count 00–F0, including F0. F7 only ends SysEx.`}
+                {replyBytes > 0 && ` Allow ${BYTE_TIMEOUT_MS / 1000} seconds per reply byte on ST In 1. Count 00–F0, including F0. F7 only ends SysEx.`}
               </>
             )}
           </p>
