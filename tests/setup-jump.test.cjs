@@ -23,6 +23,7 @@ const {
 const { PlaybackEngine } = require("../lib/playback/engine.ts");
 const later = require("../tools/oracle/later321.cjs");
 const series = require("../tools/oracle/transfer-series321.cjs");
+const controls = require("../tools/oracle/jump-controls321.cjs");
 
 async function local(t, key = "bank_120_2") {
   const doc = await openSonDocument(
@@ -59,6 +60,9 @@ async function local(t, key = "bank_120_2") {
     livePlaybackSource(() => doc),
   );
   engine.setMidiClockEnabled(true);
+  engine.setLocateChaseProvider((tick, arr, pat) =>
+    doc.locateChase(tick, arr, pat, false),
+  );
   engine.setMidiClockTransport({
     sendSpp: (spp) => clock.push(spp),
     sendRealtime: (b) => clock.push(b),
@@ -242,7 +246,7 @@ test("setup replay refuses a different packet, output or session before any MIDI
   engine.setTempo(135);
   assert.match(engine.inspectSetupJump(1, 0).reason, /saved tempo/);
 });
-test("a skipped packet is counted and malformed data, controllers, waits or crossed windows prevent replay", async (t) => {
+test("a skipped packet is counted and malformed data, hardware commands, waits or crossed windows prevent replay", async (t) => {
   const { doc } = await local(t);
   const timing = doc.sysexTiming(1, 0),
     parts = doc.rowTracks(0),
@@ -266,7 +270,7 @@ test("a skipped packet is counted and malformed data, controllers, waits or cros
   assert.equal(omitted.skipped, 1);
   assert.equal(omitted.packets[1].skipped, true);
   for (const event of [
-    { type: "control_change", tick: 48, controller: 7, value: 120 },
+    { type: "hardware", tick: 48, message: { kind: "midiByte", value: 127 } },
     { ...onset, tick: -1 },
   ])
     assert(check([...parts, { slot: 99, port: 0, events: [event] }]).reason);
@@ -278,6 +282,44 @@ test("a skipped packet is counted and malformed data, controllers, waits or cros
   ])
     assert(check([{ ...parts[0], events: [part] }, parts[1]]).reason);
 });
+test("a local jump shows and recalls only the saved TRUE settings, in channel order", async (t) => {
+  const bytes = await controls.source(controls.cases.early_120_2_1_3);
+  const { engine, doc, song, advance, clock } = await local(t, bytes);
+  const heard = [];
+  const synth = engine.getSynth();
+  t.mock.method(synth, "programChange", (channel, pc) => heard.push([192 + channel, pc]));
+  t.mock.method(synth, "controlChange", (channel, cc, v) => heard.push([176 + channel, cc, v]));
+  const check = () => engine.inspectSetupJump(1, 0);
+  let chosen;
+  await mount(t, h(SysexEditorDialog, {
+    open: true, song, doc, local: true, patternIndex: 1, selectedTrack: 0,
+    onCheckJump: check, onPlayJump: async (p) => { chosen = p; },
+    onSendDump: () => assert.fail(), onEnableSysex: () => assert.fail(), onClose() {},
+  }));
+  await click($("#btn-check-setup-jump"));
+  const panel = $('section[aria-label="Atari jump replay"]');
+  assert.match(panel.textContent, /58 other MIDI changes skipped/);
+  assert.match(panel.textContent, /Restored at restart \(4\)/);
+  assert.match(panel.textContent, /Ch 14Program · PC 46/);
+  assert.match(panel.textContent, /Ch 5Volume \(CC7\) · 92/);
+  await act(async () => button("Play Atari jump").click());
+  assert.deepEqual(chosen.chase, [[205, 46], [189, 7, 83], [196, 37], [180, 7, 92]]);
+  const other = chooseLanding(chosen, chosen.alternate.position);
+  assert.deepEqual(chooseLanding(other, chosen.position), chosen);
+  await assert.rejects(engine.start(false, { ...chosen, chase: [[205, 99]] }), /changed/);
+  engine.setLocateChaseProvider(() => ({ messages: [{ port: 1, bytes: [0xc0, 23] }] }));
+  assert.match(check().reason, /other MIDI ports/);
+  engine.setLocateChaseProvider(() => ({ messages: [{ port: 0, bytes: [0xf0, 1, 0xf7] }] }));
+  assert.match(check().reason, /device-specific/);
+  engine.setLocateChaseProvider((tick, arr, pat) => doc.locateChase(tick, arr, pat, false));
+  assert.deepEqual(heard, []);
+  assert.deepEqual(clock, []);
+  await engine.start(false, chosen);
+  advance(2690);
+  assert.deepEqual(heard.slice(-4), chosen.chase);
+  assert(Buffer.from(doc.toBytes()).equals(bytes));
+});
+
 test("a series rechecks every restart independently before the first packet", async (t) => {
   const { engine, clock, doc, song, attacks, releases, advance } = await local(
     t,

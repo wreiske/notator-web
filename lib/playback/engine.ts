@@ -208,7 +208,7 @@ type PendingNote = { track: ScheduledTrack; when: number } & (
 /** One uninterrupted part of a row, pattern or tempo change, on the audio clock. */
 interface Span {
   /** Single-launch replay of a 3.21 setup relocation. Never inherited by a loop. */
-  jumps?: Pick<SetupJump, "position" | "resume" | "through">[];
+  jumps?: Pick<SetupJump, "position" | "resume" | "through" | "chase">[];
   /** A timestamped MIDI callback may reach the wrap before the UI timer. */
   recordedWrap?: boolean;
   bufferReset?: boolean;
@@ -2441,7 +2441,7 @@ export class PlaybackEngine {
     const end = Math.min(this.playUntil(row), this.windowed(row) ? WINDOW_TICKS : Infinity);
     const timing = this.source.setupTiming?.(pattern, track);
     const check = checkOpening(timing, lane.slot, audible, end, pattern, track,
-      this.source.openingTiming, extra, this.midiClockEnabled);
+      this.source.openingTiming, extra, this.midiClockEnabled, this.channelConfig?.channels);
     if ("reason" in check) return check;
     if (out && check.skipped)
       return { reason: `The Atari could skip ${check.skipped} of ${check.packets.length} setup packets. Choose the built-in synth to compare without sending an incomplete setup.` };
@@ -2451,6 +2451,25 @@ export class PlaybackEngine {
       if (check.bpm !== song.tempo || changed < step.resume)
         return { reason: "The tempo changes before this jump." };
       if (step.alternate && changed < step.alternate.resume) step.alternate = undefined;
+      if (!song.trueProgram && !song.trueVolume) continue;
+      // N:175ce calls the ordinary locate reader, after releasing held
+      // keys. Check both possible targets before offering either choice.
+      for (const landing of [step, step.alternate]) {
+        if (!landing) continue;
+        const chase = this.locateChaseProvider?.(landing.resume, row === 0, this.currentPatternIndex);
+        if (!chase || chase.stoppedByPat0)
+          return { reason: "The saved program and volume at the restart could not be checked." };
+        for (const { bytes, port } of chase.messages) {
+          const status = bytes[0] & 0xf0;
+          const pc = song.trueProgram && status === 0xc0 && bytes.length === 2;
+          const vol = song.trueVolume && status === 0xb0 && bytes.length === 3 && bytes[1] === 7;
+          if (port !== 0 || !(pc || vol) ||
+              bytes.some((v, i) => !Number.isInteger(v) || v < 0 || v > (i ? 127 : 255)))
+            return { reason: "This restart needs other MIDI ports or a device-specific locate message." };
+          if (pc && this.programOverrides.has(this.midiSource(bytes[0] & 15, 0))) continue;
+          landing.chase.push(Array.from(bytes));
+        }
+      }
     }
     if (out) check.output = { id: out.id, name: out.name || "MIDI port A" };
     return check;
@@ -2809,7 +2828,8 @@ export class PlaybackEngine {
       this.isUsingArrangement() ? this.currentArrangementIndex : -1,
       from, this.now(), this.scheduledTracks, "start",
     );
-    if (replay) span.jumps = jumpSteps(replay).map(({ position, resume, through }) => ({ position, resume, through }));
+    if (replay) span.jumps = jumpSteps(replay).map(({ position, resume, through, chase }) =>
+      ({ position, resume, through, chase }));
     if (withCountIn && !this.external) this.prepareCountIn(span, from);
     if (this.external?.ready) {
       const tape = this.external.timecode;
@@ -3411,6 +3431,10 @@ export class PlaybackEngine {
           // N:17560 sends SPP. N:175a0 then releases held keys before
           // scanning the next sixteenth, even when Clock Tx is off.
           this.releaseAtariKeys(span, at);
+          for (const bytes of landing.chase) {
+            const restored = templateMessage(bytes, 0);
+            if (restored) this.dispatchEvent(restored.channel, restored.event, at, 0, undefined, "explicit");
+          }
         }
         if (clock) this.scheduleClock(this.midiTime(landing ? Math.max(when, now) : when));
       }
@@ -3478,8 +3502,7 @@ export class PlaybackEngine {
         const event = track.events[idx];
         if (event.tick > until) break;
         track.nextEventIndex++;
-        if (span.jumps?.some(step => event.tick > step.through && event.tick < step.resume) &&
-            (event.type === "note_on" || event.type === "note_off" || event.type === "sysex")) continue;
+        if (span.jumps?.some(step => event.tick > step.through && event.tick < step.resume)) continue;
         if (!terminal && event.tick >= end && (cut || event.type !== "note_off"))
           continue;
         if (inRange) {

@@ -217,10 +217,33 @@ function RestartChoices({
               </strong>
               {" · "}
               {step.attacks} note starts and {step.releases} releases skipped.
+              {step.changes > 0 && (
+                <> {step.changes} other MIDI {step.changes === 1 ? "change" : "changes"} skipped.</>
+              )}
               {!several &&
                 !step.alternate &&
                 " Timing can vary on the original."}
             </p>
+            {step.chase.length > 0 && (
+              <details className="rounded border border-notator-border bg-notator-bg px-2 py-1.5">
+                <summary className="cursor-pointer font-semibold text-notator-accent">
+                  Restored at restart ({step.chase.length})
+                </summary>
+                <ul className="mt-1 divide-y divide-notator-border tabular-nums">
+                  {step.chase.map(([status, key, value]) => (
+                    <li key={status} className="flex flex-wrap justify-between gap-x-2 py-1">
+                      <span>Ch {(status & 15) + 1}</span>
+                      <strong>
+                        {status < 0xc0 ? `Volume (CC7) · ${value}` : `Program · PC ${key}`}
+                      </strong>
+                    </li>
+                  ))}
+                </ul>
+                <p className="mt-1 text-notator-text-muted">
+                  Saved channels before mapping. Program numbers start at 0.
+                </p>
+              </details>
+            )}
           </div>
         ))}
       </div>

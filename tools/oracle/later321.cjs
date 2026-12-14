@@ -1,5 +1,5 @@
 // Long SysEx messages after playback has begun. Generate synthetic
-// notes and manufacturer 7D data only. All destinations are local files.
+// notes, channel changes and 7D data. All destinations are local files.
 const { input } = require("./setup321.cjs");
 const { openSonDocument, playback } = require("./midi-corpus.cjs");
 const { wire } = require("./midi-reference.cjs");
@@ -192,6 +192,8 @@ async function compare(bytes, p, live, ref) {
       alternate = 0,
       held = 0,
       attacks = 0,
+      changes = 0,
+      restores = 0,
       releases = 0;
     let rest = direct.messages;
     const messages = [];
@@ -213,7 +215,12 @@ async function compare(bytes, p, live, ref) {
         (m) => m.tick > step.through && m.tick < step.resume,
       );
       rest = rest.filter((m) => m.tick >= step.resume);
-      const notes = loss.filter((m) => m.bytes[0] < 240);
+      const notes = loss.filter((m) => m.bytes[0] >> 4 === 9);
+      assert.equal(loss.filter((m) => m.bytes[0] < 240).length - notes.length, step.changes);
+      changes += step.changes;
+      const chase = p.flags ? doc.locateChase(step.resume, true, 1, false).messages : [];
+      assert.deepEqual(step.chase, chase.map((m) => m.bytes));
+      restores += chase.length;
       assert.equal(notes.filter((m) => m.bytes[2]).length, step.attacks);
       assert.equal(notes.filter((m) => !m.bytes[2]).length, step.releases);
       attacks += step.attacks;
@@ -221,7 +228,7 @@ async function compare(bytes, p, live, ref) {
       const keys = new Map();
       for (const m of before) {
         const [status, key, vel] = m.bytes;
-        if (status >= 240) continue;
+        if (status >> 4 !== 9) continue;
         if (vel) keys.set((status << 7) + key, { bytes: [status, key, 0] });
         else keys.delete((status << 7) + key);
       }
@@ -231,7 +238,7 @@ async function compare(bytes, p, live, ref) {
         return index(b) - index(a);
       });
       held += down.length;
-      messages.push(...before, ...down);
+      messages.push(...before, ...down, ...chase);
     }
     messages.push(...rest);
     const steps = jumpSteps(plan);
@@ -309,6 +316,8 @@ async function compare(bytes, p, live, ref) {
         timerError,
         alternate,
         held,
+        changes,
+        restores,
         attacks,
         releases,
         messages: kept.length,
@@ -369,6 +378,8 @@ async function compare(bytes, p, live, ref) {
       timerError,
       alternate,
       held,
+      changes,
+      restores,
       attacks,
       releases,
       messages: ordered.length,

@@ -20,6 +20,9 @@ export interface Landing {
   resume: number;
   attacks: number;
   releases: number;
+  changes: number;
+  /** Ordered port A program/volume messages from the Rust locate scan. */
+  chase: number[][];
 }
 
 export interface JumpStep extends Landing {
@@ -50,7 +53,29 @@ type Part = {
   eventChannels?: number[];
 };
 type Write =
-  { tick: number; packet: Packet } | { tick: number; channel: number };
+  | { tick: number; packet: Packet }
+  | { tick: number; status: number; forced: boolean };
+
+function channelStatus(event: TrackEvent) {
+  switch (event.type) {
+    case "note_off":
+      return event.viaNoteOn ? 0x90 : 0x80;
+    case "note_on":
+      return 0x90;
+    case "aftertouch":
+      return 0xa0;
+    case "control_change":
+      return 0xb0;
+    case "program_change":
+      return 0xc0;
+    case "channel_pressure":
+      return 0xd0;
+    case "pitch_wheel":
+      return 0xe0;
+    default:
+      return 0;
+  }
+}
 
 // The ST sends F8 before the track scan. A note and its zero-velocity
 // release use the same status, which F8 and a dump both invalidate.
@@ -70,7 +95,8 @@ function countTraffic(writes: Write[], clock: boolean) {
       bytes = 0;
       status.reset();
     } else {
-      bytes += status.size(0x90 | w.channel, 3);
+      const length = (w.status & 0xe0) === 0xc0 ? 2 : 3;
+      bytes += status.size(w.status, length, w.forced ? "release" : undefined);
     }
   }
 }
@@ -104,6 +130,7 @@ export function checkOpening(
   estimate: PlaySource["openingTiming"],
   muted: TrackEvent[][] = [],
   clock = true,
+  mapped?: readonly number[],
 ): JumpCheck {
   if (!timing?.bytes || !estimate || timing.risk === "waitForReply")
     return {
@@ -121,26 +148,28 @@ export function checkOpening(
   const packets: Packet[] = [];
   const writes: Write[] = [];
   const attacks: number[] = [],
-    releases: number[] = [];
+    releases: number[] = [],
+    changes: number[] = [];
   let unsupported = Infinity;
   for (const part of parts) {
     for (const [idx, event] of part.events.entries()) {
       if (event.tick >= end + scanLength) break;
       if (event.type !== "sysex") {
         scans.push(event.tick);
-        if (
-          part.port !== 0 ||
-          event.tick < 0 ||
-          (event.type !== "note_on" && event.type !== "note_off")
-        ) {
+        const status = channelStatus(event);
+        if (part.port !== 0 || event.tick < 0 || !status) {
           unsupported = Math.min(unsupported, event.tick);
         } else {
           if (event.type === "note_on" && event.velocity > 0)
             attacks.push(event.tick);
-          else releases.push(event.tick);
+          else if (event.type === "note_off" || event.type === "note_on")
+            releases.push(event.tick);
+          else changes.push(event.tick);
+          const ch = part.eventChannels?.[idx] ?? part.channel ?? 0;
           writes.push({
             tick: event.tick,
-            channel: part.eventChannels?.[idx] ?? part.channel ?? 0,
+            status: status | (mapped?.[ch] ?? ch),
+            forced: event.type === "note_off" && !!event.forced,
           });
         }
         continue;
@@ -170,7 +199,8 @@ export function checkOpening(
   // Stable sort retains scheduler order for simultaneous writes.
   packets.sort((a, b) => a.tick - b.tick);
   if (packets.length > 1) countTraffic(writes, clock);
-  for (const ticks of [scans, attacks, releases]) ticks.sort((a, b) => a - b);
+  for (const ticks of [scans, attacks, releases, changes])
+    ticks.sort((a, b) => a - b);
   const count = (ticks: number[], from: number, to: number) =>
     countBefore(ticks, to) - countBefore(ticks, from);
   const msPerTick = 1000 / atariTickRate(timing.bpm, scale);
@@ -185,7 +215,7 @@ export function checkOpening(
     while (last < packets.length && packets[last].tick - start <= 96) last++;
     if (previous) {
       const gap = start - previous.tick;
-      // Bound the earlier work at three bytes per note, one per F8 and
+      // Bound the earlier work at three bytes per message, one per F8 and
       // 50 ms for a seek and scan. Don't assume independent transfers if
       // the 511-byte ST ring could still be full.
       const queue =
@@ -193,7 +223,8 @@ export function checkOpening(
         Math.ceil(gap / 8) +
         3 *
           (count(attacks, previous.tick, start) +
-            count(releases, previous.tick, start));
+            count(releases, previous.tick, start) +
+            count(changes, previous.tick, start));
       if (gap * msPerTick < queue * ST_DUMP_BYTE_MS + 50)
         return {
           reason:
@@ -260,6 +291,8 @@ export function checkOpening(
         resume,
         attacks: count(attacks, next, resume),
         releases: count(releases, next, resume),
+        changes: count(changes, next, resume),
+        chase: [],
       };
     };
     const primary = landing(plan.songPosition);
@@ -268,7 +301,7 @@ export function checkOpening(
         reason:
           plan.songPosition * 48 >= end
             ? "The jump crosses the end of the opening pattern or playback window."
-            : "Replay needs only notes and setup packets on port A before the restart.",
+            : "Replay needs channel messages and complete setup packets on port A before the restart.",
       };
     const alternate = plan.alternatePosition
       ? landing(plan.alternatePosition)
@@ -308,11 +341,18 @@ export function checkOpening(
 
 function selectStep<T extends JumpStep>(plan: T, position: number): T {
   if (position !== plan.alternate?.position) return plan;
-  const { resume, attacks, releases } = plan;
+  const { resume, attacks, releases, changes, chase } = plan;
   return {
     ...plan,
     ...plan.alternate,
-    alternate: { position: plan.position, resume, attacks, releases },
+    alternate: {
+      position: plan.position,
+      resume,
+      attacks,
+      releases,
+      changes,
+      chase,
+    },
   };
 }
 
@@ -361,6 +401,13 @@ export function sameOpening(check: SetupJump, current: SetupJump) {
         step.resume === now.resume &&
         step.attacks === now.attacks &&
         step.releases === now.releases &&
+        step.changes === now.changes &&
+        step.chase?.length === now.chase.length &&
+        step.chase.every(
+          (msg, k) =>
+            msg.length === now.chase[k].length &&
+            msg.every((byte, j) => byte === now.chase[k][j]),
+        ) &&
         step.through === now.through &&
         step.liveTick === now.liveTick
       );

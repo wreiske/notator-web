@@ -156,6 +156,7 @@ async function source(p) {
         .patterns[1].tracks.find((t) => t.trackIndex === 2);
       doc.setTrackParams(1, 2, { ...track.params, channel: 3 });
     }
+    p.configure?.(doc);
     return Buffer.from(doc.toBytes());
   } finally {
     doc.close();
@@ -201,6 +202,8 @@ async function main(items = cases) {
     jumps: 0,
     alternate: 0,
     held: 0,
+    changes: 0,
+    restores: 0,
     attacks: 0,
     releases: 0,
     messages: 0,
@@ -209,7 +212,7 @@ async function main(items = cases) {
   const work = names.length ? names : Object.keys(items),
     diffs = [],
     out = {};
-  let peak = 0;
+  let peak = 0, synthOnly = 0, strikes = 0;
   for (const [i, key] of work.entries()) {
     if (i % Number(step) !== Number(ix)) continue;
     if (mode === "progress" && !fs.existsSync(join(dir, key, "setup.json")))
@@ -235,6 +238,10 @@ async function main(items = cases) {
         out[key] = [samples, r.actual];
         peak = Math.max(peak, r.timerError);
         for (const k in totals) totals[k] += r[k];
+        if (r.synth !== undefined) {
+          synthOnly++;
+          strikes += r.synth;
+        }
         diffs.push(...r.diffs);
       }
       count++;
@@ -250,6 +257,8 @@ async function main(items = cases) {
       count,
       failed,
       ...totals,
+      synthOnly,
+      strikes,
       peak,
       p99: diffs[Math.floor(0.99 * diffs.length)],
       max: diffs.at(-1),

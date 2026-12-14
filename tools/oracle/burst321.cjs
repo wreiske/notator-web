@@ -265,6 +265,9 @@ function inspect(doc, song, device) {
       livePlaybackSource(() => doc),
     );
     engine.setMidiClockEnabled(!doc.songFlags().midiClockTxOff);
+    engine.setLocateChaseProvider((tick, arrange, pattern) =>
+      doc.locateChase(tick, arrange, pattern, false),
+    );
     if (device) {
       engine.setMidiOutput({
         id: "memory",
