@@ -9,6 +9,7 @@ import { gsTone, gsPad } from "./gs-tones";
 import { gsController, gsPrograms, gsReceivesNotes, gsTuning,
   gsVelocity, gsWritesTone, type GsSetup } from "./sound-canvas";
 import type { DrumTrigger, RoutedProfile, VoiceLayer } from "./device-profile";
+import { k1Gain, k1Wave, shapeK1Gain } from "./k1-voice";
 import { yieldToBrowser } from "../playback/yield";
 
 // The internal player has a separate set of sixteen channels per Notator port.
@@ -351,6 +352,7 @@ export class SynthFallback {
       }
       if (!profile) continue;
       for (const layer of profile.layers ?? []) {
+        if (layer.k1?.oscillator) continue;
         void this.loadPreset(layer.drumKey === undefined ? layer.gm : drumKey(layer.drumKey));
       }
       if (profile.hr16Kit !== undefined)
@@ -851,7 +853,8 @@ export class SynthFallback {
 
   private startLayer(attack: Attack, layer: VoiceLayer, strike: number, returning = false) {
     const { ch, t, key, velocity, slot } = attack;
-    const nn = layer.drumKey ?? layer.fixed ?? (key + layer.shift);
+    const pitch = layer.fixed ?? (key + layer.shift);
+    const nn = layer.drumKey ?? (layer.k1 ? Math.min(127, Math.max(0, pitch)) : pitch);
     if (nn < 0 || nn > 127) return;
     const solo = layer.assignment === "solo";
     if (solo && !returning) {
@@ -877,8 +880,11 @@ export class SynthFallback {
       if (first && layer.poly && active >= layer.poly) this.releaseVoice(first, t);
     }
     const drum = layer.drumKey !== undefined;
+    // Keep the chosen drum sample even when the K1 source is pitched.
+    // Out-of-range fixed notes use detune on the nearest real sample.
+    const extra = layer.k1 ? 100 * (pitch - (drum ? 60 : nn)) : 0;
     this.startVoice(attack, nn, drum, drum ? drumKey(nn) : layer.gm,
-      layer.cents, undefined, layer, strike);
+      layer.cents + extra, undefined, layer, strike);
   }
 
   private liftSoloKey(ch: number, strike: number, t: number) {
@@ -928,7 +934,8 @@ export class SynthFallback {
           this.releaseVoice(voice, t);
       }
     }
-    const preset = this.presets.get(id);
+    const k1 = layer?.k1;
+    const preset = k1?.oscillator ? undefined : this.presets.get(id);
     let target: AudioNode = this.channelGains[ch];
     const gs = this.profiles.get(ch)?.gs;
     if (this.effects && gs) {
@@ -945,8 +952,9 @@ export class SynthFallback {
       }
       target = panner;
     }
-    const volume =
-      (Math.min(127, velocity) / 127) * 0.8 * (level / 127);
+    const dynamics = k1 ? k1Gain(k1, key, velocity) : Math.min(127, velocity) / 127;
+    if (k1 && (!dynamics || !level)) return;
+    const volume = dynamics * 0.8 * (level / 127);
     const percussive = drum || (layer?.rhythm && !layer.gate);
     const envelope = preset
       ? this.player?.queueWaveTable(
@@ -960,7 +968,7 @@ export class SynthFallback {
         )
       : null;
 
-    if (!preset) void this.loadPreset(id);
+    if (!preset && !k1?.oscillator) void this.loadPreset(id);
     const voice: Voice = envelope
       ? {
           source: envelope.audioBufferSourceNode,
@@ -972,7 +980,18 @@ export class SynthFallback {
           end: envelope.when + envelope.duration,
           state: "held",
         }
-      : this.localVoice(ctx, target, nn, volume, !!percussive, t);
+      : this.localVoice(ctx, target, nn, volume, !!percussive, t, k1);
+    if (k1) {
+      // Reuse the sample's per-strike GainNode. Allocating a new target
+      // on every attack would defeat WebAudioFont's envelope pool.
+      shapeK1Gain(voice.gain, k1, voice.start, volume * (envelope ? 1 : 0.2));
+      const end = voice.start + k1.attack + k1.decay;
+      if (!k1.sustain && end < voice.end) {
+        voice.end = end;
+        voice.source.stop(end);
+        if (envelope) envelope.duration = end - envelope.when;
+      }
+    }
     // A tuned hardware pad can receive a channel bend before or after
     // the strike. Its sample key remains independent of that pitch.
     const bend = pitchOffset(state, layer);
@@ -1025,11 +1044,20 @@ export class SynthFallback {
     volume: number,
     drum: boolean,
     t: number,
+    k1?: VoiceLayer["k1"],
   ): Voice {
-    const source = ctx.createOscillator();
     const node = ctx.createGain();
     const gain = node.gain;
     const end = t + (drum ? 0.18 : 120);
+    if (k1?.oscillator) {
+      const source = k1Wave(ctx, k1, note, t);
+      source.connect(node);
+      node.connect(target);
+      source.start(t);
+      source.stop(end);
+      return { source, gain, output: node, note, start: t, end, state: "held" };
+    }
+    const source = ctx.createOscillator();
     source.type = drum ? "sine" : "triangle";
     if (drum) {
       const pitch = note <= 36 ? 120 : 200 + (note - 36) * 65;
@@ -1141,11 +1169,12 @@ export class SynthFallback {
     // pool reservation too, so dense passages reuse finished GainNodes.
     if (gain.cancelAndHoldAtTime) gain.cancelAndHoldAtTime(when);
     else gain.cancelScheduledValues(when);
-    gain.setTargetAtTime(0.0001, when, silence ? 0.002 : 0.012);
+    const release = voice.layer?.k1?.release;
+    gain.setTargetAtTime(release ? 0 : 0.0001, when, silence ? 0.002 : release ? release / 6 : 0.012);
     // Key up during the delay must cancel the source before it starts.
     // A release ramp here could make a short, unintended hit audible.
     const tail = voice.pressed !== undefined && when <= voice.start
-      ? 0 : silence ? (when <= voice.start ? 0 : 0.012) : 0.065;
+      ? 0 : silence ? (when <= voice.start ? 0 : 0.012) : release ?? 0.065;
     voice.end = Math.min(end, when + tail);
     source.stop(voice.end);
     if (envelope) envelope.duration = Math.max(0, voice.end - envelope.when);

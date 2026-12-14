@@ -218,7 +218,7 @@ export function ChannelMapEditor({
       if (profile?.layers?.length) {
         const layers = profile.layers;
         await synth.preloadForSong(
-          layers.filter((l) => l.drumKey === undefined).map((l) => l.gm),
+          layers.filter((l) => l.drumKey === undefined && !l.k1?.oscillator).map((l) => l.gm),
           layers.flatMap((l) => (l.drumKey === undefined ? [] : [l.drumKey])),
         );
         if (id !== previewId.current) return;

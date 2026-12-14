@@ -49,8 +49,8 @@ async function signal(opts = {}) {
         originalPitch: opts.originalPitch ?? 6000,
         coarseTune: 0,
         fineTune: 0,
-        loopStart: 0,
-        loopEnd: 0,
+        loopStart: opts.loop ? 1 : 0,
+        loopEnd: opts.loop ? mono.length : 0,
         sampleRate: sr,
         buffer,
       },
@@ -337,71 +337,150 @@ if (process.env.SON_M1_BACKUP)
   });
 
 if (process.env.SON_K1_FACTORY)
-  test("K1 • play every factory part, check the four attacks and cancel pending layers", async (t) => {
-    const { readSetupFile } = require("../../lib/midi/setup-file.ts");
-    const { k1Parts } = require("../../lib/midi/kawai-k1.ts");
-    const { auditionLayers } = require("../../lib/midi/device-profile.ts");
-    const {
-      k1: [lib],
-    } = await readSetupFile(fs.readFileSync(process.env.SON_K1_FACTORY));
-    const parts = [...lib.singles, ...lib.multis].flatMap((p) => {
-      const { parts, missing } = k1Parts(lib, p);
-      assert.ok(parts.length);
-      assert.deepEqual(missing, []);
-      return parts.map((v) => ({ ...v.profile, port: 0, channel: 0 }));
-    });
-    let peak = 0;
-    for (const part of parts) {
-      const out = await signal({
-        sequence: (s) => {
-          s.setProfiles([part]);
-          for (const { note, velocity, offset, duration } of auditionLayers(
-            part.layers,
-          )) {
-            s.noteOn(0, note, velocity, 0.03 + offset, 11);
-            s.noteOff(0, note, 0.03 + offset + duration, 11);
-          }
-        },
+  for (const mode of ["patch", "sources"])
+    test(`K1 • ${mode} • play every factory part, check the four attacks and cancel pending layers`, async (t) => {
+      const { readSetupFile } = require("../../lib/midi/setup-file.ts");
+      const { k1Parts } = require("../../lib/midi/kawai-k1.ts");
+      const { auditionLayers } = require("../../lib/midi/device-profile.ts");
+      const {
+        k1: [lib],
+      } = await readSetupFile(fs.readFileSync(process.env.SON_K1_FACTORY));
+      const parts = [...lib.singles, ...lib.multis].flatMap((p) => {
+        const { parts, missing } = k1Parts(lib, p, lib.channel, mode);
+        assert.ok(parts.length);
+        assert.deepEqual(missing, []);
+        return parts.map((v) => ({ ...v.profile, port: 0, channel: 0 }));
       });
-      const [energy, max] = power(out, 0, 2);
-      assert.ok(Number.isFinite(energy) && max > 0, part.name);
-      peak = Math.max(peak, max);
-    }
-    const part = parts[7];
-    const times = [0.1, 0.326, 0.58, 0.803];
-    for (const [gate, n] of [
-      [1, 4],
-      [0.69, 3],
-      [0.44, 2],
-      [0.12, 1],
-      [0, 0],
-    ]) {
-      const out = await signal({
-        // Keep the 80 ms test burst at or above its recorded speed.
-        // Playing it two octaves down would mask the next attack.
-        originalPitch: 3600,
-        sequence: (s) => {
-          s.setProfiles([part]);
-          s.noteOn(0, 65, 96, 0.1, 7);
-          if (gate) s.noteOff(0, 65, 0.1 + gate, 7);
-          else s.silenceTrack(7);
-        },
-      });
-      for (const [i, at] of times.entries()) {
-        assert.ok(
-          rms(out, at - 0.009, at - 0.001) < 1e-7,
-          "early hit at " + at,
-        );
-        assert.equal(
-          rms(out, at, at + 0.012) > 0.001,
-          i < n,
-          "gate " + gate + " at " + at,
-        );
+      let peak = 0;
+      for (const part of parts) {
+        const out = await signal({
+          loop: mode === "sources",
+          sequence: (s) => {
+            s.setProfiles([part]);
+            for (const { note, velocity, offset, duration } of auditionLayers(
+              part.layers,
+            )) {
+              s.noteOn(0, note, velocity, 0.03 + offset, 11);
+              s.noteOff(0, note, 0.03 + offset + duration, 11);
+            }
+          },
+        });
+        const [energy, max] = power(out, 0, 2);
+        assert.ok(Number.isFinite(energy) && max > 0, part.name);
+        peak = Math.max(peak, max);
       }
-      assert.ok(rms(out, 0.99, 1.9) < 1e-7);
-    }
-    t.diagnostic(JSON.stringify({ parts: parts.length, peak }));
-  });
+      const part = parts[7];
+      const times = [0.1, 0.326, 0.58, 0.803];
+      for (const [gate, n] of [
+        [1, 4],
+        [0.69, 3],
+        [0.44, 2],
+        [0.12, 1],
+        [0, 0],
+      ]) {
+        const out = await signal({
+          // Keep the 80 ms test burst at or above its recorded speed.
+          // Playing it two octaves down would mask the next attack.
+          originalPitch: 3600,
+          sequence: (s) => {
+            s.setProfiles([part]);
+            s.noteOn(0, 65, 96, 0.1, 7);
+            if (gate) s.noteOff(0, 65, 0.1 + gate, 7);
+            else s.silenceTrack(7);
+          },
+        });
+        for (const [i, at] of times.entries()) {
+          assert.ok(
+            rms(out, at - 0.009, at - 0.001) < 1e-7,
+            "early hit at " + at,
+          );
+          assert.equal(
+            rms(out, at, at + 0.012) > 0.001,
+            i < n,
+            "gate " + gate + " at " + at,
+          );
+        }
+        assert.ok(rms(out, 0.99, 1.9) < 1e-7);
+      }
+      t.diagnostic(JSON.stringify({ parts: parts.length, peak }));
+    });
+
+test("K1 • measured source pitch, delay, sustain and release with no live output", async () => {
+  const { k1Parts } = require("../../lib/midi/kawai-k1.ts");
+  const source = {
+    wave: 1,
+    level: 100,
+    keyTrack: true,
+    fine: 50,
+    coarse: 0,
+    velocityLevel: 0,
+    keyLevel: 0,
+    velocityCurve: 1,
+    delay: 39,
+    attack: 25,
+    decay: 25,
+    sustain: 40,
+    release: 40,
+  };
+  const play = (props = {}, gate = 1.1, damper = false) =>
+    signal({
+      sequence(s) {
+        const {
+          parts: [{ profile }],
+        } = k1Parts(
+          { channel: 0 },
+          {
+            number: 0,
+            name: "probe",
+            level: 100,
+            poly: 1,
+            keyCurve: 1,
+            bend: 2,
+            sources: [{ ...source, ...props }],
+          },
+          0,
+          "sources",
+        );
+        s.setProfiles([{ ...profile, channel: 0, port: 0 }]);
+        s.noteOn(0, 69, 90, 0.1, 7);
+        if (damper) s.controlChange(0, 64, 127, 0.15);
+        s.noteOff(0, 69, gate, 7);
+        if (damper) s.controlChange(0, 64, 0, 1.1);
+      },
+    });
+  function frequency([data]) {
+    const crossings = [];
+    for (let i = 22050; i < 44100; i++)
+      if (data[i - 1] <= 0 && data[i] > 0) crossings.push(i);
+    assert(crossings.length > 50);
+    return (44100 * (crossings.length - 1)) / (crossings.at(-1) - crossings[0]);
+  }
+  const main = await play(),
+    fixed = await play({ keyTrack: false, fixed: 81, fine: 0 });
+  assert(Math.abs(frequency(main) - 440 * 2 ** (1 / 12)) < 0.1);
+  assert(Math.abs(frequency(fixed) - 220) < 0.1);
+  for (let wave = 1; wave <= 13; wave++) {
+    const harmonic = await play({ wave, coarse: -12, fine: 0 });
+    const hz = 220 * (wave === 13 ? 16 : wave);
+    assert(
+      Math.abs(frequency(harmonic) - hz) < 0.25,
+      "harmonic of wave " + wave,
+    );
+  }
+  assert.equal(rms(main, 0, 0.325), 0);
+  assert(rms(main, 0.328, 0.334) < rms(main, 0.357, 0.365));
+  const steady = rms(main, 0.5, 0.99);
+  assert(steady > 0.001 && rms(main, 0.357, 0.365) > steady * 1.75);
+  assert(rms(main, 1.12, 1.15) > steady * 0.2);
+  assert.equal(rms(main, 1.45, 1.95), 0);
+  assert.equal(rms(await play({}, 0.21), 0, 2), 0);
+  assert(rms(await play({}, 0.21, true), 0.5, 0.99) > 0.001);
+  for (const wave of [40, 234, 239]) {
+    const noise = await play({ wave, fine: 0, coarse: -9 });
+    assert(rms(noise, 0.4, 0.56) > 0.001);
+    assert.equal(rms(noise, 0.85, 1.04) > 0.001, wave !== 234);
+  }
+});
 
 if (process.env.SON_GS_PAIRS)
   test("archived part mixes and every enabled drum key render finite output", async (t) => {

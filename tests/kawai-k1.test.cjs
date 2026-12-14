@@ -109,8 +109,8 @@ test("K1 Multi selects a split and velocity layers without a GM program override
     ]),
     [
       [33, 0, 59, 1, 127, 12, 0, 64],
-      [61, 60, 127, 1, 63, 0, 1, 1],
-      [61, 70, 90, 64, 127, -4, -1, 127],
+      [61, 60, 127, 1, 63, 0, 2, 1],
+      [61, 70, 90, 64, 127, -4, -2, 127],
     ],
   );
   assert.deepEqual(d.toBytes(), bytes);
@@ -120,7 +120,130 @@ test("K1 Multi selects a split and velocity layers without a GM program override
   assert.match(text, /Dance/);
   assert.match(text, /Brass/);
   assert.match(text, /Multi B-5/);
+  assert.match(text, /Layer K1 sources/);
 });
+
+test("K1 source tuning, fixed key, and key/velocity scaling survive a Multi assignment", async (t) => {
+  const d = await setup(t);
+  const { k1Gain, k1EnvelopeTime } = require("../lib/midi/k1-voice.ts");
+  const [bank] = k1Libraries(d.songData().kawaiK1);
+  const section = bank.multis[0].sections[1];
+  const active = bank.singles.find((v) => v.number === section.single);
+  const source = {
+    ...active.sources[0],
+    wave: 1,
+    coarse: 7,
+    fine: 25,
+    sustain: 78,
+    velocityLevel: 50,
+    velocityCurve: 1,
+    keyLevel: 0,
+    attack: 35,
+    delay: 39,
+  };
+  active.sources = [
+    source,
+    {
+      ...source,
+      wave: 45,
+      keyTrack: false,
+      coarse: 0,
+      fixed: 84,
+      fine: -50,
+      velocityLevel: -50,
+      level: 50,
+    },
+    { ...source, muted: true },
+    { ...source, level: 0 },
+  ];
+  const single = k1Parts(bank, active, 4, "sources").parts[0].profile.layers;
+  assert.equal(single.length, 2);
+  assert.equal(single[0].k1.oscillator, "sine");
+  assert.deepEqual(
+    single.map((x) => [x.fixed, x.shift, x.cents, x.delayMs, x.k1.source]),
+    [
+      [undefined, 7, 50, 226, 1],
+      [60, 0, -100, 226, 2],
+    ],
+  );
+  assert.equal(single[0].k1.attack, k1EnvelopeTime(35));
+  assert.equal(single[0].k1.sustain, 0.78);
+  assert(
+    single[0].level > single[1].level &&
+      single[0].level + single[1].level <= 128,
+  );
+  assert.equal(k1Gain(single[0].k1, 65, 127), 1);
+  assert.equal(k1Gain(single[1].k1, 65, 127), 0);
+  const multi = {
+    ...bank.multis[0],
+    sections: [{ ...section, transpose: 12, tune: 50 }],
+  };
+  const [a, b] = k1Parts(bank, multi, 4, "sources").parts[0].profile.layers;
+  assert.deepEqual(
+    [a.low, a.high, a.minVelocity, a.maxVelocity, a.shift, a.cents],
+    [60, 127, 1, 63, 19, 150],
+  );
+  assert.deepEqual([b.fixed, b.cents], [60, 0]);
+  active.keyCurve = 5;
+  active.sources[0].keyLevel = 50;
+  active.sources[1].keyLevel = -50;
+  const layers = k1Parts(bank, active, 0, "sources").parts[0].profile.layers;
+  assert.deepEqual(
+    layers.map((l) => [l.low, l.high]),
+    [
+      [66, 127],
+      [0, 65],
+    ],
+  );
+  assert.equal(k1Gain(layers[0].k1, 65, 127), 0);
+  assert.equal(k1Gain(layers[0].k1, 66, 127), 1);
+  for (const v of layers)
+    for (let velocityCurve = 1; velocityCurve <= 8; velocityCurve++) {
+      for (let vel = 1; vel < 128; vel++) {
+        const value = k1Gain({ ...v.k1, velocityCurve }, vel, vel);
+        assert(value >= 0 && value <= 1);
+      }
+    }
+  const times = Array.from({ length: 101 }, (_, i) => k1EnvelopeTime(i));
+  assert(times.every((v, i) => v > 0 && (!i || v > times[i - 1])));
+});
+test("K1 source mode follows the wave number even when a patch is named Piano", async (t) => {
+  const d = await setup(t);
+  const [bank] = k1Libraries(d.songData().kawaiK1);
+  const p = bank.singles[0];
+  p.name = "Piano";
+  const byWave = new Map();
+  for (let wave = 1; wave <= 256; wave++) {
+    p.sources[0].wave = wave;
+    const plan = k1Parts(bank, p, 0, "sources");
+    if (wave >= 243 && wave <= 250) {
+      assert.deepEqual(plan.missing, [0]);
+      continue;
+    }
+    const [l] = plan.parts[0].profile.layers;
+    assert.equal(l.k1.wave, wave);
+    assert(Number.isInteger(l.gm) && l.gm >= 0 && l.gm <= 127);
+    byWave.set(wave, l.k1.oscillator ?? l.drumKey ?? l.gm);
+  }
+  assert.equal(byWave.size, 248);
+  for (const [w, expected] of [
+    [13, "sine"],
+    [14, "sawtooth"],
+    [39, "triangle"],
+    [72, 17],
+    [98, 6],
+    [129, 114],
+    [138, 16],
+    [176, 104],
+    [203, 12],
+    [205, 36],
+    [223, 48],
+    [239, "noise"],
+  ]) {
+    assert.equal(byWave.get(w), expected);
+  }
+});
+
 test("K1 memory writes do not select patches and competing assignments stay unresolved", async (t) => {
   const d = await setup(t),
     { kawaiK1: source } = d.songData();
@@ -231,6 +354,16 @@ test(
     assert.deepEqual(syx, bank);
     assert.equal(bank.singles.length, 64);
     assert.equal(bank.multis.length, 32);
+    const all = [...bank.singles, ...bank.multis].flatMap((p) => {
+      const { parts, missing } = k1Parts(bank, p, 0, "sources");
+      assert.deepEqual(missing, []);
+      return parts;
+    });
+    assert.equal(all.length, 134);
+    assert(
+      all.every((p) => p.profile.layers.every((l) => l.k1 && l.level > 0)),
+    );
+    assert.equal(all.slice(0, 64).flatMap((p) => p.profile.layers).length, 239);
     const split = k1Parts(bank, bank.multis[12]);
     assert.deepEqual(
       split.parts[0].profile.layers.map((l) => [l.low, l.high, l.gm]),

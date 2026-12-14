@@ -66,12 +66,17 @@ export const gearGuides: Guide[] = [
         ],
       },
       {
+        title: "Listen to individual sources",
+        body: "Turn on **Layer K1 sources** to hear the separate attacks, delays and tuning inside a patch. Tap a source to listen to it alone. Tap the channel button to hear the combination. For a clear example, try factory Single A-8, **1 Key Beat**. Hold a single note long enough to hear all four hits.",
+        note: "A fixed source keeps its pitch across the keyboard. If two sources sound almost identical, check the Fine column. A small pitch difference makes the combined sound pulse.",
+      },
+      {
         title: "Try a Multi on the song",
         body: "Preview the patch, then check the channels in use. Retarget a single-channel patch if needed. Stage the desired parts and choose **Apply**. Listen to the same passage with and without the selection. Use **Reset all** and **Apply** to return to original assignments.",
       },
       {
         title: "Interpret what you hear",
-        body: "The local synth uses the name and wave family to choose a GM sound. It can reproduce useful differences in key range, pan, voice limits and delayed hits. The exact PCM, amplitude modulation and oscillator envelopes still require the original synthesis. Close the song to end the local audition.",
+        body: "The default preview uses the patch name and wave family. Layered playback uses generated waves, noise and General MIDI samples. Timing and velocity curves are estimates. Omnibus loops, amplitude modulation and original PCM still need the instrument. MIDI output and export keep the song’s original data.",
       },
     ],
     related: ["sysex-and-banks", "korg-m1", "roland-u20"],

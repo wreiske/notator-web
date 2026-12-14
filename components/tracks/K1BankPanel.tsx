@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
-import type { RoutedProfile } from "@/lib/midi/device-profile";
+import type { RoutedProfile, VoiceLayer } from "@/lib/midi/device-profile";
 import { bankHint, type DeviceSetup } from "@/lib/midi/device-setup";
 import {
   K1,
@@ -32,6 +32,23 @@ const control =
 const label = (p: { name: string; number: number }) =>
   k1Slot(p.number) + " · " + (p.name || "Untitled");
 
+function sourceName(layer: VoiceLayer) {
+  if (layer.k1?.oscillator === "sine")
+    return "Sine ×" + (layer.k1.wave === 13 ? 16 : layer.k1.wave);
+  if (layer.k1?.wave === 38) return "Inverse saw";
+  if (layer.k1?.oscillator)
+    return {
+      noise: "Noise",
+      square: "Square",
+      sawtooth: "Saw",
+      triangle: "Triangle",
+      custom: "Wave",
+    }[layer.k1.oscillator];
+  if (layer.drumKey !== undefined)
+    return gsPad(0, layer.drumKey)?.label ?? "Drum " + layer.drumKey;
+  return getInstrumentName(layer.gm);
+}
+
 export function K1BankPanel({
   library,
   hint,
@@ -55,6 +72,7 @@ export function K1BankPanel({
   );
   const [output, setOutput] = useState(hint?.port ?? port);
   const [target, setTarget] = useState(-1);
+  const [layered, setLayered] = useState(false);
   const [query, setQuery] = useState("");
   const [feedback, setFeedback] = useState("");
   const current = patches.find((p) => p.number === slot);
@@ -63,6 +81,7 @@ export function K1BankPanel({
     library,
     current,
     hint?.channel ?? channel,
+    layered ? "sources" : "patch",
   );
   const profiles: RoutedProfile[] = parts.flatMap((v) =>
     v.profile
@@ -189,6 +208,24 @@ export function K1BankPanel({
                       "Unknown mode"}
                   </span>
                 )}
+              </div>
+              <div className="space-y-1 rounded-md border border-notator-border bg-notator-bg p-2">
+                <label className="inline-flex min-h-8 cursor-pointer items-center gap-2 font-semibold">
+                  <input
+                    type="checkbox"
+                    checked={layered}
+                    onChange={(e) => {
+                      setLayered(e.target.checked);
+                      setFeedback("");
+                    }}
+                  />
+                  Layer K1 sources
+                </label>
+                <p className="text-notator-text-muted">
+                  {layered
+                    ? "Play the channel together or tap a source to hear it alone. Tuning, delays and envelopes follow the patch. Timing and wave sounds are approximate."
+                    : "Use separate sounds and envelopes for each active source when you preview or apply this patch."}
+                </p>
               </div>
               <div className="max-h-56 overflow-auto rounded-md border border-notator-border">
                 <table className="w-full whitespace-nowrap text-left tabular-nums">
@@ -372,10 +409,18 @@ export function K1BankPanel({
                         key={i}
                         className="rounded border border-notator-border bg-notator-bg px-1.5 py-0.5"
                       >
-                        {layer.drumKey !== undefined
-                          ? (gsPad(0, layer.drumKey)?.label ??
-                            "Drum " + layer.drumKey)
-                          : getInstrumentName(layer.gm)}
+                        {layer.k1 ? (
+                          <button
+                            type="button"
+                            className="min-h-8 font-semibold text-notator-accent hover:underline"
+                            aria-label={`Preview ${layer.name} source ${layer.k1.source}, wave ${layer.k1.wave}, ${sourceName(layer)}`}
+                            onClick={() => listen({ ...part, layers: [layer] })}
+                          >
+                            ▶ S{layer.k1.source} · {sourceName(layer)}
+                          </button>
+                        ) : (
+                          sourceName(layer)
+                        )}
                         {(layer.low !== 0 || layer.high !== 127) && (
                           <span className="text-notator-text-muted">
                             {" "}
@@ -413,9 +458,11 @@ export function K1BankPanel({
                 {feedback}
               </p>
               <p className="text-notator-text-muted">
-                These GM approximations use a fixed patch in the browser. Soft
-                and loud split at velocity 64. Original program changes stay in
-                MIDI output and export.
+                {layered
+                  ? "Built-in waves and GM sounds approximate the patch. Omnibus loops and amplitude modulation are omitted. "
+                  : "The browser uses a fixed GM approximation. "}
+                Soft and loud split at velocity 64. MIDI output and export keep
+                the original program changes.
               </p>
             </>
           )}

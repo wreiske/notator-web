@@ -559,10 +559,10 @@ export const checklist: Area[] = [
         "Read memory, inspect pad assignments, play stored patterns or songs and save MIDI. Replacement ROMs and front-panel settings can change the result.",
         bank + "alesis-hr-16-and-hr-16b-memory",
       ),
-      tested(
+      compared(
         "Kawai K1 and K1m",
-        "The reference bank produced playable approximations for 64 Singles and 32 Multis. Tests exercise splits, layers, percussion and note handling.",
-        bank + "kawai-k1-and-k1m",
+        "All 4,410 scheduled messages, including 618 setup packets, matched 3.21 for 64 Singles and 32 Multis at both resolutions. Layer K1 sources lets you hear the parts separately.",
+        "k1-bank-playback",
       ),
       tested(
         "Roland U-20 and U-220",
@@ -631,7 +631,7 @@ export const checklist: Area[] = [
       ),
       partial(
         "Original instrument tone",
-        "General MIDI and browser effects approximate the saved intent. A backup may omit original samples, card contents, filter settings or a programmable patch.",
+        "Both K1 modes rendered 134 parts in software. Generated waves, General MIDI samples and effects approximate the original instruments. A backup may omit samples, card contents or a patch.",
         report + "#hardware",
       ),
       compared(

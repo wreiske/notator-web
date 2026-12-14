@@ -1,5 +1,6 @@
 import type { DevicePart } from "./device-dumps";
 import type { VoiceLayer } from "./device-profile";
+import { k1EnvelopeTime, k1Oscillator } from "./k1-voice";
 
 export const K1 = "Kawai K1";
 export function k1Slot(program: number): string {
@@ -151,25 +152,35 @@ const pcm = new Map([
   [253, 30],
   [256, 0],
 ]);
+// GM approximations, in K1 wave-number order (Wave List pp. 3–8).
+// The frequency groups repeat instrument families in different orders.
+// prettier-ignore
+const wavePrograms = [
+  /*  41 */ 60,48,49,89,0,2,4,5,4,7,
+  /*  51 */ 11,25,30,30,32,32,38,34,39,33,
+  /*  61 */ 35,35,73,75,22,9,4,46,12,118,
+  /*  71 */ 115,17,89,81,82,60,60,61,61,61,
+  /*  81 */ 61,56,56,40,48,0,0,0,1,1,
+  /*  91 */ 0,0,2,4,5,5,7,6,11,25,
+  /* 101 */ 30,27,27,32,36,36,33,36,36,37,
+  /* 111 */ 35,35,38,39,22,71,71,68,68,77,
+  /* 121 */ 14,14,14,107,104,118,115,115,114,114,
+  /* 131 */ 52,53,21,21,17,18,16,16,19,19,
+  /* 141 */ 18,81,81,82,82,83,61,61,48,0,
+  /* 151 */ 0,4,4,5,4,7,6,6,11,38,
+  /* 161 */ 39,39,34,9,9,4,4,4,14,14,
+  /* 171 */ 14,13,13,46,107,104,104,108,108,108,
+  /* 181 */ 115,114,19,19,80,81,82,82,83,83,
+  /* 191 */ 7,38,38,34,34,33,33,22,22,46,
+  /* 201 */ 107,104,12,80,
+];
 function family(w: number): number | undefined {
+  if (w < 1) return;
   if (w <= 13) return 80;
-  if (w <= 32) return 81;
-  if (w <= 40) return 80;
-  if (w === 41 || (w >= 76 && w <= 83) || w === 147) return 61;
-  if (w <= 44 || (w >= 84 && w <= 85) || w === 148 || w === 149) return 48;
-  if (w <= 51 || (w >= 86 && w <= 99) || (w >= 150 && w <= 159))
-    return w <= 46 || (w >= 86 && w <= 92) ? 0 : 4;
-  if (w <= 54 || (w >= 100 && w <= 103)) return 25;
-  if (
-    w <= 62 ||
-    (w >= 104 && w <= 114) ||
-    (w >= 160 && w <= 163) ||
-    (w >= 192 && w <= 197)
-  )
-    return 33;
-  if (w <= 65 || (w >= 115 && w <= 120)) return 73;
-  if (w === 191) return 7;
-  if (w <= 204) return 14;
+  if (w <= 32 || w === 38) return 81;
+  if (w < 40) return 80;
+  if (w === 40) return 122;
+  if (w <= 204) return wavePrograms[w - 41];
   return pcm.get(w);
 }
 const percussion: Record<number, number> = {
@@ -220,6 +231,8 @@ type Zone = {
   gm: number;
   delayMs?: number;
   sourceLevel?: number;
+  source?: K1Source;
+  k1?: VoiceLayer["k1"];
 };
 
 // Curve 5 jumps from F3 to F#3 in the K1's C-2 = 0 convention.
@@ -254,7 +267,61 @@ export function k1DrumZones(p: K1Single): Zone[] {
 export const k1SectionOn = (s: K1Section) =>
   s.mode !== 0 && s.poly !== 1 && s.level > 0;
 
-export function k1Parts(lib: K1Memory, patch: K1Patch, channel = lib.channel) {
+/** The K1 frequency window starts at C-4, two octaves below the
+ * beginning of its MIDI zone window (C-2). Both Single FINE and
+ * Multi TUNE use 50 units per semitone. Keep raw values in the editor. */
+function sourceZones(p: K1Single): Zone[] {
+  const zones: Zone[] = [];
+  for (const [index, source] of p.sources.entries()) {
+    if (source.muted || !source.level) continue;
+    const wave = source.wave;
+    const oscillator = k1Oscillator(wave);
+    const drumKey = percussion[wave];
+    const gm = drumKey ? 0 : oscillator === "noise" ? 122 : family(wave);
+    // Omnibus loop content is not identifiable. Retain the other
+    // sources, without inventing a note or selecting a generic piano.
+    if (gm === undefined) continue;
+    zones.push({
+      low: p.keyCurve === 5 && source.keyLevel === 50 ? 66 : 0,
+      high: p.keyCurve === 5 && source.keyLevel === -50 ? 65 : 127,
+      drumKey,
+      gm,
+      delayMs: k1DelayMs(source.delay),
+      source,
+      k1: {
+        source: index + 1,
+        wave,
+        oscillator,
+        attack: k1EnvelopeTime(source.attack),
+        decay: k1EnvelopeTime(source.decay),
+        sustain: source.sustain / 100,
+        release: Math.min(8, Math.max(0.008, k1EnvelopeTime(source.release))),
+        keyCurve: p.keyCurve,
+        keyLevel: source.keyLevel,
+        velocityCurve: source.velocityCurve,
+        velocityLevel: source.velocityLevel,
+      },
+    });
+  }
+  // Allow headroom only for sources that can overlap. Preserve the
+  // balance between quiet sources and don't boost a quiet Single.
+  for (const zone of zones) {
+    const sum = zones.reduce(
+      (n, z) =>
+        n + (zone.low <= z.high && zone.high >= z.low ? z.source!.level : 0),
+      0,
+    );
+    zone.sourceLevel = (zone.source!.level * 100) / Math.max(100, sum);
+  }
+  return zones;
+}
+
+export function k1Parts(
+  lib: K1Memory,
+  patch: K1Patch,
+  channel = lib.channel,
+  mode: "patch" | "sources" = "patch",
+) {
   const groups = new Map<number, VoiceLayer[]>(),
     missing = new Set<number>();
   function add(ch: number, p?: K1Single, s?: K1Section) {
@@ -262,11 +329,13 @@ export function k1Parts(lib: K1Memory, patch: K1Patch, channel = lib.channel) {
       missing.add(ch);
       return;
     }
-    const sound = k1Sound(p);
+    const sound = mode === "patch" ? k1Sound(p) : undefined;
     const zones: Zone[] =
-      sound && !sound.drumKey
-        ? [{ ...sound, low: 0, high: 127 }]
-        : k1DrumZones(p);
+      mode === "sources"
+        ? sourceZones(p)
+        : sound && !sound.drumKey
+          ? [{ ...sound, low: 0, high: 127 }]
+          : k1DrumZones(p);
     if (sound && !zones.length) zones.push({ ...sound, low: 0, high: 127 });
     if (!zones.length) {
       missing.add(ch);
@@ -277,7 +346,7 @@ export function k1Parts(lib: K1Memory, patch: K1Patch, channel = lib.channel) {
       const low = Math.max(s?.low ?? 0, zone.low),
         high = Math.min(s?.high ?? 127, zone.high);
       if (low > high) continue;
-      const { sourceLevel = 100, ...voice } = zone;
+      const { sourceLevel = 100, source, ...voice } = zone;
       voices.push({
         ...voice,
         name: p.name || k1Slot(p.number),
@@ -289,14 +358,15 @@ export function k1Parts(lib: K1Memory, patch: K1Patch, channel = lib.channel) {
           ((127 * p.level * sourceLevel) / 10000) *
             (s ? (patch.level * s.level) / 10000 : 1),
         ),
-        shift: s?.transpose ?? 0,
-        cents: s?.tune ?? 0,
+        shift: (s?.transpose ?? 0) + (source?.coarse ?? 0),
+        fixed: source && !source.keyTrack ? source.fixed - 24 : undefined,
+        cents: 2 * ((s?.tune ?? 0) + (source?.fine ?? 0)),
         pan: s ? [127, 64, 1][s.output] : 64,
         poly: s?.poly ? s.poly - 1 : p.sources.length === 4 ? 8 : 16,
         assignment: p.poly === 2 ? "solo" : p.poly === 0 ? "poly1" : "poly2",
         bendUp: p.bend,
         bendDown: -p.bend,
-        gate: zone.delayMs ? true : undefined,
+        gate: zone.delayMs || source ? true : undefined,
       });
     }
     if (!voices.length) return;
