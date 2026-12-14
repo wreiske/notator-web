@@ -93,6 +93,16 @@ export function CounterCheck({
               <dt>Missed timer services</dt>
               <dd>{result.missed.toLocaleString()}</dd>
             </div>
+            {result.launchTick !== undefined && (
+              <div className="flex flex-wrap justify-between gap-x-2">
+                <dt>Timer before Start</dt>
+                <dd>
+                  {result.launchTick} {result.launchTick === 1 ? "tick" : "ticks"}
+                  {doc.songFlags().midiClockTxOff ? " · Clock off" :
+                    result.launchTick >= 2 ? " · Position 0 first" : " · Start directly"}
+                </dd>
+              </div>
+            )}
           </dl>
         )}
         <p role="status" className="text-notator-text-muted">

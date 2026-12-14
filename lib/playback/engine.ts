@@ -2396,13 +2396,15 @@ export class PlaybackEngine {
     if (start <= 0) this.applyLocateChase(start);
     this.state = "playing";
     if (start <= 0 && this.midiClockEnabled && this.midiClockTransport) {
-      // N:15b22 advances two file ticks before N:174d4 masks bit
-      // zero. The result takes the position path even at bar one.
-      const doubleStep = start === 0 && !fromTap && !this.recordArmed &&
-        stDoubleStep(this.getTempo(), this.song.fileTickScale);
-      if (doubleStep || (this.classicTiming && this.leftLocator > 0))
+      // N:174d4 masks bit zero. Two single-step timer advances can
+      // take the same preamble path as one double step at bar one.
+      const captured = this.atariTiming && this.canPaceOutput() && !replay
+        ? this.dinCounter?.launchTick : undefined;
+      const position = start === 0 && !fromTap && !this.recordArmed &&
+        (captured === undefined ? stDoubleStep(this.getTempo(), this.song.fileTickScale) : captured >= 2);
+      if (position || (this.classicTiming && this.leftLocator > 0))
         this.midiClockTransport.sendSpp(0);
-      const paced = doubleStep && this.atariTiming && this.canPaceOutput() &&
+      const paced = position && this.atariTiming && this.canPaceOutput() &&
         this.resolveOutput(this.song.transport?.midiTiming?.clockPort ?? 0);
       const at = paced ? performance.now() + this.launchTiming().hold - MIDI_BYTE_MS : undefined;
       this.midiClockTransport.sendRealtime(0xfa, at); // MIDI Start

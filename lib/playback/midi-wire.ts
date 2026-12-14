@@ -109,11 +109,20 @@ export class AtariServiceCounter {
   get word() { return this.phase * 4 + 8; }
   get missed() { return this.skipped.length; }
 
-  constructor(startWord: number, skipped: readonly number[] = [], readonly origin = 0) {
+  constructor(
+    startWord: number,
+    skipped: readonly number[] = [],
+    readonly origin = 0,
+    // File tick before the low-bit test at N:174d4, on a bar-one Start.
+    readonly launchTick?: number,
+  ) {
     if (!Number.isInteger(startWord) || startWord < 8 || startWord >= 0x400 || startWord % 4)
       throw new RangeError("Invalid ST service counter at Start.");
     if (!Number.isSafeInteger(origin) || origin < 0)
       throw new RangeError("Invalid ST counter origin.");
+    if (launchTick !== undefined && (origin !== 0 || !Number.isSafeInteger(launchTick) ||
+        launchTick < 0 || launchTick >= 96))
+      throw new RangeError("Invalid ST timer reading before Start.");
     this.phase = (startWord - 8) / 4;
     this.skipped = [...skipped];
     for (const [i, tick] of this.skipped.entries()) {

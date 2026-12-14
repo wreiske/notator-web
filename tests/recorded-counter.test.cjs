@@ -1,7 +1,10 @@
 const { test, assert, act, mount, h, $, button, click } = require("./dom.cjs");
 const { createHash } = require("node:crypto");
 const { build, plans } = require("../tools/oracle/idle321.cjs");
-const { openSonDocument } = require("../tools/oracle/midi-corpus.cjs");
+const {
+  openSonDocument,
+  playback,
+} = require("../tools/oracle/midi-corpus.cjs");
 const { livePlaybackSource } = require("../lib/son-parser/wasm-adapter.ts");
 const { PlaybackEngine } = require("../lib/playback/engine.ts");
 const { counterSchedule } = require("../lib/playback/recorded-counter.ts");
@@ -56,7 +59,14 @@ test("only ordered, bounded timer inputs for the loaded song can change a runnin
   assert.equal(profile.wrapsAt(153), 1);
   const parse = (o, s = song) =>
     counterSchedule(capture(bytes, o), bytes, s, s.tempoMap);
+  assert.equal(profile.launchTick, undefined);
+  assert.equal((await parse({ launchTick: 2 })).launchTick, 2);
   for (const invalid of [
+    { launchTick: null },
+    { launchTick: -1 },
+    { launchTick: 1.5 },
+    { launchTick: 48 },
+    { launchTick: "2" },
     { seed: 5 },
     { start: 1 },
     { format: "notator-3.21-interrupts-v1" },
@@ -92,12 +102,69 @@ test("only ordered, bounded timer inputs for the loaded song can change a runnin
     { ...song, startTick: 768 },
   );
   assert.equal(later.origin, 768);
+  await assert.rejects(
+    parse(
+      { start: 768, launchTick: 2, skips: [[769, 1, false]] },
+      { ...song, startTick: 768 },
+    ),
+  );
   assert.equal(later.wrapsAt(916), 0);
   assert.equal(later.wrapsAt(917), 1);
   await assert.rejects(
     counterSchedule("0".repeat(2 * 1024 * 1024 + 1), bytes, song, []),
     /2 MB/,
   );
+});
+
+test("the first timer read predicts Start and position order for 192 Atari launches", async () => {
+  const { cases, build } = require("../tools/oracle/click321.cjs");
+  const { keys, delays } = require("../tools/oracle/start-phase321.cjs");
+  const readings = require("./fixtures/start-phase321.json");
+  assert.deepEqual(Object.keys(readings), keys);
+  let count = 0,
+    changed = 0;
+  for (const key of keys) {
+    const bytes = await build(cases[key]);
+    const doc = await openSonDocument(bytes);
+    try {
+      const song = doc.songData();
+      const end = song.stopTick + 1;
+      const direct = await playback(doc, song, 0, end, []);
+      assert.equal(readings[key].length, delays.length);
+      for (const [launchTick, pointer] of readings[key]) {
+        const counter = await counterSchedule(
+          capture(bytes, { launchTick, skips: [] }),
+          bytes,
+          song,
+          song.tempoMap,
+        );
+        const trace = [];
+        await playback(
+          doc,
+          song,
+          0,
+          end,
+          trace,
+          (engine) => {
+            engine.useDinCounter(counter);
+          },
+          { ...direct, runningStatus: true, spp: pointer ? [0] : [] },
+        );
+        assert.deepEqual(
+          trace
+            .filter((m) => [242, 250].includes(m.bytes[0]))
+            .map((m) => m.bytes),
+          pointer ? [[242, 0, 0], [250]] : [[250]],
+          key,
+        );
+        changed += Number(pointer !== direct.spp.length);
+        count++;
+      }
+    } finally {
+      doc.close();
+    }
+  }
+  assert.deepEqual([count, changed], [192, 2]);
 });
 
 test("the timer recording is scoped to this playback and clears on music or clock changes", async (t) => {
@@ -160,9 +227,10 @@ test("Studio check verifies and applies a local counter without sending, and res
   }
   await read(capture(bytes, { songSha256: "0000" }));
   assert.match($('[role="alert"]').textContent, /different song/);
-  await read(capture(bytes));
+  await read(capture(bytes, { launchTick: 2 }));
   assert(!engine.getDinCounter());
   assert.match($("dl").textContent, /432/);
+  assert.match($("dl").textContent, /2 ticks · Clock off/);
   await run(() => button("Use recorded counter").click());
   assert.equal(engine.getDinCounter().missed, 5);
   assert.equal(engine.getState(), "stopped");

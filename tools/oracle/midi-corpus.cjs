@@ -216,7 +216,7 @@ async function playback(doc, song, start, end, trace, configure, pacedLike, incl
   const engine = new PlaybackEngine(),
     synth = engine.getSynth(),
     old = performance.now;
-  const measure = pacedLike && running;
+  const measure = pacedLike && (running || pacedLike.runningStatus === true);
   const size = AtariRunningStatus.prototype.size;
   let sent;
   const actual = [],
@@ -294,7 +294,7 @@ async function playback(doc, song, start, end, trace, configure, pacedLike, incl
           trace?.push({ time: ts ?? time, bytes: [b] });
         },
       });
-    if (pacedLike) engine.setDinTiming(true, running);
+    if (pacedLike) engine.setDinTiming(true, measure);
     configure?.(engine);
     immediate.length = 0;
     await engine.start(false, jump);
@@ -520,9 +520,11 @@ async function compare(jobs) {
         assert.deepEqual(browser.transport, transport, "Start/Continue/Stop");
         assert.equal(browser.clocks.length, clocks.length, "F8 count");
         const spp = [];
+        const launchSpp = [];
         if (messages[0]?.bytes[0] === 242) {
           const [, lo, hi] = messages.shift().bytes;
           const value = lo + (hi << 7);
+          launchSpp.push(value);
           // 3.21 can emit an extra zero SPP just before FA depending on
           // when the key press reaches the emulator. Count it separately.
           if (!value && transport[0] === 250 && !browser.spp.length)
@@ -583,7 +585,8 @@ async function compare(jobs) {
                   ? song.tempoMap : doc.patternTempoMap(song.activePatternIndex),
               );
               const run = (profile) => playback(doc, song, start, end, [],
-                (engine) => engine.useDinCounter(profile), browser);
+                (engine) => engine.useDinCounter(profile),
+                profile.launchTick === undefined ? browser : { ...browser, spp: launchSpp });
               const seeded = await run(new AtariServiceCounter(schedule.word,[],schedule.origin));
               const recorded = await run(schedule);
               const errors = (result) => result.reserved.filter((n,i) => {

@@ -339,7 +339,8 @@ export const midiGuides: Guide[] = [
         steps: [
           "If you captured a performance with the 3.21 comparison tools, open the exact .SON that was used. Choose Atari ST timing, DIN cable and **DIN running status → Assume on**.",
           "Stop playback and use internal sync. In **MIDI → Studio check → Playback**, expand **Atari running status** and choose **Check counter…**. Select **counter.json** from that run.",
-          "Check the starting counter and missed timer services. Choose **Use recorded counter**, then Start at the saved position. Choose **Use estimated counter** to return to ordinary playback.",
+          "Check the starting counter and missed timer services. For a song that starts at bar one, newer captures also show **Timer before Start**. **Position 0 first** means the Atari tells the receiving sequencer to go to the beginning before sending Start.",
+          "Choose **Use recorded counter**, then Start at the saved position. Choose **Use estimated counter** to return to ordinary playback.",
         ],
         note: "The player checks the file locally. Loading a counter does not start playback or send MIDI. Seeking and Continue use estimates. Editing the music, changing timing or opening another song clears the recording.",
       },

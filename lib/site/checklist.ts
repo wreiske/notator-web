@@ -124,6 +124,11 @@ export const checklist: Area[] = [
         "held-keys-and-literal-status-bytes",
       ),
       compared(
+        "MIDI position before Start",
+        "With the first timer reading, the player matched all 384 launches. The Atari sent position zero before Start 50 times on the first pass and 49 on the second. The same song could do either depending on keypress timing.",
+        "midi-position-before-start",
+      ),
+      compared(
         "Running status with a recorded timer",
         "With the timer readings from 129 songs, the player matched all 918,866 message lengths, including 216,005 omitted status bytes. The ordinary estimate differed 667 times. A song file alone lacks these clock readings.",
         "running-status-with-a-recorded-timer",

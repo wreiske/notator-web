@@ -134,6 +134,11 @@ def status_trace(init, root):
         # Read the seed once, just after Start restores the tick at N:175c6.
         # All subsequent inputs come from interrupt entry, before scanning
         # for events. They contain no dispatch or outgoing MIDI data.
+        # At N:174a8, D0 holds the live timer read by N:174a2, before
+        # alignment, the low-bit mask and any position or Start bytes.
+        launch = root / 'launch.ini'
+        launch.write_text('e D0\n')
+        init.write(f'b pc = $1d43c && VBL > {START_FRAME} :trace :once :file {launch} :noinit\n')
         seed = root / 'seed.ini'
         seed.write_text('m w $20abe-$20ac0\nm $2013e-$20142\n')
         init.write(f'b pc = $1d562 && VBL > {START_FRAME} :trace :once :file {seed} :noinit\n')
@@ -144,11 +149,20 @@ def status_trace(init, root):
 
 
 def counter_inputs(log, target):
-    seed = tick = start = None
+    seed = tick = start = launch_tick = None
+    launching = False
     skips = []
     with log.open('rb') as source:
         for line in source:
-            if line.startswith(b'00020ABE:'):
+            # Removal of a one-shot breakpoint echoes the same PC a
+            # second time. Keep only the first D0, before the seed.
+            if seed is None and launch_tick is None and line.startswith(b'\tpc = $1d43c ') and b' :trace' in line:
+                launching = True
+            elif launching and line.startswith(b'= %') and (match := re.search(rb'#(\d+) \(dec\)', line)):
+                launch_tick = int(match[1]) - 7680
+                launching = False
+            elif line.startswith(b'00020ABE:'):
+                launching = False
                 if seed is not None:
                     raise ValueError('Duplicate ST counter seed')
                 seed = int(line.split()[1], 16)
@@ -165,7 +179,10 @@ def counter_inputs(log, target):
                 skips.append([tick, depth, busy])
     if start is None:
         raise ValueError('No counter input at Start')
-    target.write_text(json.dumps(dict(seed=seed, start=start, skips=skips)) + '\n')
+    data = dict(seed=seed, start=start, skips=skips)
+    if start == 0 and launch_tick is not None:
+        data['launchTick'] = launch_tick
+    target.write_text(json.dumps(data) + '\n')
 
 
 def status_events(log, target):
