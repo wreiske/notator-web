@@ -35,9 +35,11 @@ export function ScoreImageDialog({ score, name, close }: Props) {
   const [mode, setMode] = useState<ImgMode>(loaded ? "loaded" : "paper");
   const [dpi, setDpi] = useState<ImgPrinter["dpi"]>(180);
   const [legacyEndBracket, setLegacyEndBracket] = useState(false);
+  const [legacySlurs, setLegacySlurs] = useState(false);
   const [job, setJob] = useState<{
     profile: ImageProfile;
     sheets: SVGSVGElement[];
+    slurPage: number;
   }>();
   const [index, setIndex] = useState(0);
   const [preview, setPreview] = useState<Uint8Array>();
@@ -59,8 +61,10 @@ export function ScoreImageDialog({ score, name, close }: Props) {
         const sheets = imageSheets(score, {
           ...profile.page,
           legacyEndBracket,
+          legacySlurs,
         });
-        setJob({ profile, sheets });
+        const slurPage = sheets.findIndex(s => s.querySelector("[data-legacy-slur]"));
+        setJob({ profile, sheets, slurPage });
       } catch (error) {
         setError(message(error));
       }
@@ -68,7 +72,7 @@ export function ScoreImageDialog({ score, name, close }: Props) {
     return () => {
       disposed = true;
     };
-  }, [score, mode, paper, dpi, loaded, legacyEndBracket]);
+  }, [score, mode, paper, dpi, loaded, legacyEndBracket, legacySlurs]);
 
   useEffect(() => {
     if (!job) return;
@@ -110,6 +114,7 @@ export function ScoreImageDialog({ score, name, close }: Props) {
   function reset() {
     setJob(undefined);
     setLegacyEndBracket(false);
+    setLegacySlurs(false);
     showPage(0);
   }
 
@@ -264,6 +269,26 @@ export function ScoreImageDialog({ score, name, close }: Props) {
                   ? "The Atari extended the last tie past the page edge."
                   : "The Atari printed an extra 3 below this part."}{" "}
                 This mark only affects the image.
+              </span>
+            </span>
+          </label>
+        )}
+        {job && job.slurPage >= 0 && (
+          <label className="flex w-full items-start gap-2 text-sm">
+            <input
+              type="checkbox"
+              className="mt-1"
+              checked={legacySlurs}
+              onChange={(e) => {
+                showPage(job.slurPage);
+                setLegacySlurs(e.target.checked);
+              }}
+            />
+            <span>
+              Match the 3.21 slur
+              <span className="block text-xs text-notator-text-muted">
+                A short continuation can cross the wrong side of the page on the Atari.
+                Check page {job.slurPage + 1} before saving this image.
               </span>
             </span>
           </label>

@@ -160,6 +160,10 @@ export const scoreGuides: Guide[] = [
         ],
       },
       {
+        title: "Match a slur that crosses the wrong notes",
+        body: "On a very short slur at a line break, the original printer could draw the continuation on the far side of the page. If you need that detail, open **IMG** and select **Match the 3.21 slur**. The preview takes you to the first affected page. Leave it off to keep the curve over its phrase.",
+      },
+      {
         title: "Match the end of an old printout",
         body: "Some Atari prints have an extra 3 below the music or a tie running off the page. Select the part. To use the original range, choose **Saved ticks** under **Pages and print range**. On a phone, open **More** first. Open **IMG** and choose a Notator 3.21 or song printer.",
         note: "On eligible parts, choose **Match the 3.21 end bracket** or **Match the 3.21 end tie**. If a display step is longer than a bar, **Match the 3.21 print grid** can leave the last bar off the page. Check **Fit page** before downloading. Leave the switch off to keep all the music visible. These settings affect only this image.",

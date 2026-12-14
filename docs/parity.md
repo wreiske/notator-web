@@ -123,7 +123,7 @@ The [tuplet and accidental comparison](../tools/oracle/321.md#tuplet-groups-and-
 
 The [notehead comparison](../tools/oracle/321.md#ordinary-miniature-and-hidden-heads) covers 264 pages, all fourteen styles and both stem directions. The Shaded head stays visible while editing. Printing it leaves the stem, or an empty position for a whole note. Miniature Size uses the next smaller available note size.
 
-The [slur and line comparison](re/score-image.md#slurs-and-lines) covers 183 marked sheets at three printer resolutions. Isolated marks on 125 sheets matched dot for dot. One short continuation caused wraparound on the original system. The web version keeps it within the width of the phrase.
+The [slur and line comparison](re/score-image.md#slurs-and-lines) covers 183 marked sheets and 72 additional short continuations at three printer resolutions. Isolated marks on 193 of the 255 sheets matched dot for dot. **IMG → Match the 3.21 slur** reproduces signed word wraparound, including the previously different 845 dots. The normal score keeps the curve within the phrase.
 
 The [partbox comparison](../tools/oracle/321.md#independent-music-signs) uses 130 sheets for dynamics, accents, directions and ornaments. All 463 visible signs were within two printer dots of their measured bounds. The symbol picker shows the same vector signs as the score. It also keeps named controls for keyboard entry.
 

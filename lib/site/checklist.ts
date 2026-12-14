@@ -422,7 +422,7 @@ export const checklist: Area[] = [
       ),
       compared(
         "Slurs and lines",
-        "183 marked sheets were checked at three resolutions. Isolated marks on 125 sheets matched dot for dot.",
+        "Isolated marks matched dot for dot on 193 of 255 sheets. IMG can also reproduce the wraparound of a very short slur at a line break.",
         "slurs-and-lines",
       ),
       compared(
@@ -447,7 +447,7 @@ export const checklist: Area[] = [
       ),
       partial(
         "Very narrow page layouts",
-        "The original repeated notes on two narrow layouts. One short slur differs. With three bars squeezed into two display steps, parts of a bracket even changed between Atari prints.",
+        "The original repeated notes on narrow layouts. With three bars squeezed into two display steps, parts of a bracket even changed between Atari prints.",
         report + "#score",
       ),
       compared(

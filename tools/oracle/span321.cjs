@@ -214,6 +214,25 @@ for (const dpi of [180, 72, 300]) {
     })),
   );
 }
+function projections() {
+  const entries = {};
+  for (const dpi of [72, 180, 300]) {
+    const p = pages["span" + dpi + "break64t97"];
+    for (const tick of [0, 384, 768, 960, 1152, 1344])
+      for (const after of [1, 2, 3, 4]) {
+        const mark = {
+          ...p.marks[0],
+          tick,
+          lengthTicks: 1536 + 96 + after - tick,
+        };
+        entries["carry" + dpi + "_" + tick + "_" + after] = {
+          ...p,
+          marks: [mark],
+        };
+      }
+  }
+  return entries;
+}
 const frames = new Map();
 const ink = (data, i) => (data[i >> 3] >> (7 - (i & 7))) & 1;
 function nearest(data, i, width) {
@@ -247,7 +266,9 @@ async function frame(dir, name, path) {
   const byteLength = (height * width) / 8;
   const original = pbm.subarray(pbm.indexOf(10, 3) + 1);
   assert.equal(original.length, byteLength);
-  const bitmap = await require("./staff-raster.cjs").render(p);
+  const bitmap = await require("./staff-raster.cjs").render(p, {
+    legacySlurs: true,
+  });
   assert.equal(bitmap.length, byteLength);
   const f = { original, bitmap };
   if (!p.marks.length) frames.set(name, f);
@@ -261,8 +282,6 @@ async function check(dir, name, p, path) {
   const { width } = p,
     { bitmap, original } = image;
   const totals = [0, 0, 0, 0, 0, 0];
-  const wraps = name === "span180break64t97";
-  let dropped = 0;
   for (let b = 0; b < bitmap.length; b++) {
     const bg = base.original[b] | base.bitmap[b];
     if (!((original[b] | bitmap[b]) & ~bg)) continue;
@@ -271,14 +290,6 @@ async function check(dir, name, p, path) {
       const i = b * 8 + z,
         src = ink(original, i),
         dst = ink(bitmap, i);
-      // The one-tick continuation wraps a 16-bit X coordinate on this
-      // particular Atari sheet and paints out to the far right margin.
-      // Count the difference separately. The new curve must end near x=142.
-      if (wraps && i >= width * 216) {
-        if (dst) assert(i % width <= 145, "unbounded slur continuation");
-        if (src !== dst) dropped++;
-        continue;
-      }
       totals[0] += src;
       totals[1] += dst;
       if (src === dst) continue;
@@ -290,6 +301,8 @@ async function check(dir, name, p, path) {
   }
   const [source, output, missing, added, farMissing, farAdded] = totals;
   assert(source > 0 && output > 0, name + " has no exposed marks");
+  if (name === "span180break64t97")
+    assert.equal(missing + added, 0, "16-bit slur continuation changed");
   // Shorten a border by a dot or round the slope of a diagonal slightly
   // differently, but don't allow whole lines or arrowheads to disappear.
   assert(
@@ -298,14 +311,26 @@ async function check(dir, name, p, path) {
       missing + added <= Math.max(16, 0.08 * source),
     [name, ...totals].join(" "),
   );
-  return { source, output, missing, added, farMissing, farAdded, dropped };
+  return { source, output, missing, added, farMissing, farAdded };
 }
 
-module.exports = { pages, check };
+module.exports = { pages, check, projections };
 if (require.main === module) {
   const [dir, mode, ...filter] = process.argv.slice(2);
   assert.ok(dir && ["record", "compare"].includes(mode));
   (async () => {
+    const sweep = filter[0] === "projections";
+    if (sweep) filter.shift();
+    const samples = sweep
+      ? {
+          ...Object.fromEntries(
+            Object.entries(pages).filter(([key]) => /^span\d+blank$/.test(key)),
+          ),
+          ...projections(),
+        }
+      : pages;
+    Object.assign(cases, samples);
+    Object.assign(pages, samples);
     let count = 0;
     const stats = {
       pages: 0,
@@ -316,9 +341,8 @@ if (require.main === module) {
       added: 0,
       farMissing: 0,
       farAdded: 0,
-      dropped: 0,
     };
-    for (const [name, p] of Object.entries(pages)) {
+    for (const [name, p] of Object.entries(samples)) {
       if (filter.length && !filter.includes(name)) continue;
       try {
         const path = await reference(resolve(dir), name, mode === "record");
@@ -326,7 +350,7 @@ if (require.main === module) {
           const diff = await check(dir, name, p, path);
           if (diff) {
             for (const [key, n] of Object.entries(diff)) stats[key] += n;
-            if (!diff.missing && !diff.added && !diff.dropped) stats.exact++;
+            if (!diff.missing && !diff.added) stats.exact++;
             stats.pages++;
           }
         }

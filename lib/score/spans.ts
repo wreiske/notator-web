@@ -25,9 +25,12 @@ export interface SpanGrid {
   heavy: boolean;
   weight: number;
   tickScale?: number;
+  /** Optional signed word projection for original IMG output only. */
+  legacySlurs?: boolean;
 }
 
 const { abs, floor, max, min, trunc } = Math;
+const word = (n: number) => (n << 16) >> 16;
 
 /** FTN 13630. Work at the original device resolution. Both divisions in
  * the quadratic are significant, particularly for short, shallow curves. */
@@ -39,16 +42,22 @@ function slur(
   through: number,
   stride: number,
   weight: number,
+  narrow = false,
 ) {
-  const dx = x2 - x,
-    dy = y2 - y;
-  const bend = 2 * through - y - y2,
-    den = abs(dx) + abs(dy) + 1;
-  const cx = floor((x + x2) / 2) - trunc((bend * dy) / den);
-  const cy = floor((y + y2) / 2) + trunc((bend * dx) / den);
+  // FTN 13666, 1367e and 137dc..13886. Sums and differences use
+  // words even though the multiplies and divides use long registers.
+  const w = narrow ? word : (n: number) => n;
+  const dx = w(x2 - x),
+    dy = w(y2 - y);
+  const bend = w(2 * through - y - y2),
+    den = w(abs(dx) + abs(dy) + 1) || 1;
+  const cx = w(floor(w(x + x2) / 2) - trunc((bend * dy) / den));
+  const cy = w(floor(w(y + y2) / 2) + trunc((bend * dx) / den));
   const n = max(5, min(33, 1 + min(floor(abs(dx) / 2), abs(cy - y))));
   const axis = (a: number, c: number, b: number, i: number) =>
-    a + trunc((2 * i * (c - a) + trunc((i * i * (b - 2 * c + a)) / n)) / n);
+    w(
+      a + trunc((2 * i * w(c - a) + trunc((i * i * w(b - 2 * c + a)) / n)) / n),
+    );
   const points: Dot[] = Array.from({ length: n + 1 }, (_, i) => [
     axis(x, cx, x2, i),
     axis(y, cy, y2, i),
@@ -145,8 +154,13 @@ export function spanStrokes(s: Mark, g: SpanGrid) {
   const value = s.value & 127;
   const paths: Dot[][] = [];
   let solid: Dot[] | undefined;
+  let wraps = false;
   if (curve) {
-    const start = x - trunc(((x2 - x) * elapsed) / remaining);
+    // F:2008e..200b0 passes the projected start to FTN as a word.
+    const projected = x - trunc(((x2 - x) * elapsed) / remaining);
+    wraps = carry && word(projected) !== projected;
+    const narrow = !!g.legacySlurs && wraps;
+    const start = narrow ? word(projected) : projected;
     const end = y - ((s.parameters?.[5] ?? 64) - 64) * half;
     paths.push(
       ...slur(
@@ -157,6 +171,7 @@ export function spanStrokes(s: Mark, g: SpanGrid) {
         y - (value - 64) * half,
         g.heavy ? 2 : 1,
         g.weight,
+        narrow,
       ),
     );
   } else {
@@ -223,7 +238,7 @@ export function spanStrokes(s: Mark, g: SpanGrid) {
       }
     }
   }
-  return { paths, solid, x, y, carry, through };
+  return { paths, solid, x, y, carry, through, wraps };
 }
 
 type Strokes = NonNullable<ReturnType<typeof spanStrokes>>;

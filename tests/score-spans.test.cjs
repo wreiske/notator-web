@@ -126,6 +126,22 @@ test("cross-system marks retain the original projection and the 96 file tick cut
   assert.ok(d.length < 2000);
   assert.ok(!d.includes("NaN"));
   for (const [, x] of d.matchAll(/M(\d+) /g)) assert.ok(+x >= 61 && +x <= 142);
+  assert.equal(extreme.wraps, true);
+  const short = { ...m, endTick: 1633, parameters: [64, 78, 2, 161, 66, 65] };
+  const sheet = { ...next, right: 134 };
+  const old = run(short, { ...sheet, legacySlurs: true });
+  assert.equal(old.wraps, true);
+  assert.deepEqual(run(short, sheet).paths[0][0], [-54371, 84]);
+  assert.deepEqual(old.paths[0][0], [11165, 84]);
+  assert.deepEqual(old.paths[0].at(-1), [142, 78]);
+  assert.equal(pixels(old) > 800, true);
+  const safe = { ...short, endTick: 1634 };
+  assert.equal(run(safe, sheet).wraps, false);
+  assert.deepEqual(
+    run(safe, sheet),
+    run(safe, { ...sheet, legacySlurs: true }),
+  );
+  assert.deepEqual(run(short, g), run(short, { ...g, legacySlurs: true }));
 });
 
 test("score view keeps a continuous hit target and prints on the dot grid", () => {
@@ -161,6 +177,25 @@ test("score view keeps a continuous hit target and prints on the dot grid", () =
     createElement(ScoreSpan, { ...props, printer }),
   );
   assert.match(sheet, /shape-rendering="crispEdges"/);
+  assert.doesNotMatch(sheet, /data-legacy-slur/);
+  const carry = {
+    ...props,
+    printer,
+    sym: { ...symbol, tick: 960, endTick: 1633 },
+    start: 1536,
+    end: 3072,
+    right: 112.5,
+  };
+  const normal = renderToStaticMarkup(createElement(ScoreSpan, carry));
+  assert.match(normal, /data-legacy-slur="available"/);
+  const historical = renderToStaticMarkup(
+    createElement(ScoreSpan, {
+      ...carry,
+      printer: { ...printer, legacySlurs: true },
+    }),
+  );
+  assert.match(historical, /data-legacy-slur="available"/);
+  assert.notEqual(historical, normal);
   assert.equal(
     Array.from(sheet.matchAll(/h(\d+)v1/g)).reduce(
       (n, m) => n + Number(m[1]),

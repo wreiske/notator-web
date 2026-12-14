@@ -461,6 +461,7 @@ export function ScoreSymbol({
 }
 
 type SpanPrinter = {
+  legacySlurs?: boolean;
   step: number;
   unit: number;
   column: number;
@@ -521,6 +522,7 @@ export function ScoreSpan({
     step: pitch,
     unit: printer?.unit ?? 16,
     heavy: printer?.dpi !== 72,
+    legacySlurs: printer?.legacySlurs,
     weight,
   };
   const shape = spanStrokes(s, grid);
@@ -560,6 +562,7 @@ export function ScoreSpan({
       aria-label={label}
       data-mark={s.subtype}
       data-variant={slur ? s.value : kind}
+      data-legacy-slur={printer && shape.wraps ? "available" : undefined}
       color={color}
       fill="none"
       transform={`translate(0 ${top}) scale(${1 / scale})`}

@@ -177,7 +177,9 @@ The line routine at 0x139E2 uses a quarter staff space for the opening of each s
 
 The first segment projects beyond the line before clipping. At 0x1FF2A the continuation scan adds 96 file ticks to the system start. Only slurs and wedges extending past that point carry over. The same rule applies at high resolution, where 96 file ticks occupy half as much music. The SVG uses a continuous stroke on modern pages. For an IMG sheet the renderer projects onto the printer grid, clips each stroke into the original 16-dot strips, advances by whole 32-dot groups and emits runs of black dots.
 
-The [rendered sheet comparison](../../tools/oracle/321.md#slurs-and-lines) includes the browser component and monochrome conversion. It measures only marks visible clear of other ink. The comparison reports one intentionally different overflow case separately. At 180 dpi an end just one file tick beyond the cutoff can push the projected start outside a signed word. The original wraps to the opposite side of the sheet. The renderer keeps the projected start on the left and clips before stepping through visible dots.
+At 180 dpi a slur from tick 960 to 1,633 has just one file tick left after the 1,536 system break plus 96. The next line starts at x = 61 and the slur ends at 142. The projected start is 61 − 81 × 672 = −54,371. At `F:200b0` a word subtraction wraps this to 11,165 (`$2b9d`), observed in D0 at `F:13630` on all six strips. The pen also uses word sums and differences at `F:13666` and `F:137dc–13886`.
+
+The normal score clips the curve to the phrase. When an IMG contains such a continuation, **Match the 3.21 slur** uses the signed word and jumps to the first affected page for review. The [rendered sheet comparison](../../tools/oracle/321.md#slurs-and-lines) checks the full visible mark with the original arithmetic, excluding ink hidden by other symbols.
 
 ## Chords, text and lyrics
 

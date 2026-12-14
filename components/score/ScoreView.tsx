@@ -1469,6 +1469,7 @@ export function ScoreView({
                   leading={labels+score.measures[0].contentStartX-12}
                   edge={labels+last.x+last.width}
                   printer={metrics && dpi && imagePage && system ? {
+                    legacySlurs:imagePage.legacySlurs,
                     step:layout.spec.step, unit:layout.spec.unit,column:geometry.metrics.unit,
                     dpi,width:imagePage.width,origin:Math.round(system.x),leading:system.leadingDots,
                     height:geometry.dots,staff:Math.round((markY(sym)*factor+geometry.offset)*metrics.scale)
