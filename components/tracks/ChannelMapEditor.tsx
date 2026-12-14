@@ -215,14 +215,22 @@ export function ChannelMapEditor({
         });
         return;
       }
-      if (profile?.layers?.length) {
-        const layers = profile.layers;
+      const layers = profile?.layers ?? profile?.m1?.voices[profile.m1.initial]?.layers;
+      if (profile && layers?.length) {
         await synth.preloadForSong(
           layers.filter((l) => l.drumKey === undefined && !l.k1?.oscillator).map((l) => l.gm),
           layers.flatMap((l) => (l.drumKey === undefined ? [] : [l.drumKey])),
         );
         if (id !== previewId.current) return;
-        synth.setProfiles([{ ...profile, channel: 0, port: 0 }]);
+        // Give the preview a finite key-up even on a latched M1 patch.
+        // The staged program retains Hold for actual song playback.
+        const previewLayers = layers.map((l) =>
+          l.m1?.hold ? { ...l, m1: { ...l.m1, hold: false } } : l,
+        );
+        synth.setProfiles([{ ...profile, layers: previewLayers, channel: 0, port: 0 }]);
+        if (profile.m1 && profile.mix) {
+          synth.setChannelMix(0, profile.mix.level, profile.mix.pan);
+        }
         const now = synth.getAudioContext()!.currentTime;
         for (const { note, velocity, offset, duration } of auditionLayers(
           layers,

@@ -13,6 +13,7 @@ import { k1Gain, k1Wave, shapeK1Gain } from "./k1-voice";
 import { hrAllocation, hrCents } from "./hr16";
 import { U20Mixer } from "./u20-mixer";
 import { u20Gain, u20Velocity } from "./u20-voice";
+import { m1Dynamics, m1Envelope, m1Filter, m1Times } from "./m1-voice";
 import { yieldToBrowser } from "../playback/yield";
 
 // The internal player has a separate set of sixteen channels per Notator port.
@@ -156,6 +157,8 @@ interface Voice {
   envelope?: Envelope;
   output: GainNode;
   pressure?: GainNode;
+  m1Filter?: ReturnType<typeof m1Filter>;
+  m1Release?: number;
   /** Original pitch for releases and aftertouch, sounding pitch for choke groups. */
   note: number;
   sounding?: number;
@@ -392,7 +395,9 @@ export class SynthFallback {
       if (profile?.m1) {
         state.program = profile.m1.initial;
         for (const sound of Object.values(profile.m1.voices)) {
-          if (!sound.drum) void this.loadPreset(sound.gm);
+          if (sound.layers) {
+            for (const layer of sound.layers) void this.loadPreset(layer.gm);
+          } else if (!sound.drum) void this.loadPreset(sound.gm);
         }
       }
       state.bendSemitones = profile?.mix?.bend ?? 2;
@@ -523,7 +528,10 @@ export class SynthFallback {
     const number = program & 0x7f;
     if (bank && (!bank.changes || !bank.voices[number])) return;
     this.channelAt(ch, this.time(when), true).program = number;
-    void this.loadPreset(bank?.voices[number]?.gm ?? number);
+    const sound = bank?.voices[number];
+    if (sound?.layers) {
+      for (const layer of sound.layers) void this.loadPreset(layer.gm);
+    } else void this.loadPreset(sound?.gm ?? number);
   }
 
   setDrumChannels(channels: Set<number>, perPort = false): void {
@@ -738,7 +746,7 @@ export class SynthFallback {
         voice.pressure = ctx.createGain();
         voice.source.disconnect();
         voice.source.connect(voice.pressure);
-        voice.pressure.connect(voice.output);
+        voice.pressure.connect(voice.m1Filter?.filter ?? voice.output);
       }
       const amount = (value & 127) / 127;
       voice.pressure.gain.setTargetAtTime(1 + amount * (route ? route.amplitude / 64 : 0.2), t, 0.005);
@@ -839,8 +847,11 @@ export class SynthFallback {
     if (queue.length >= 512) queue.shift();
     queue.push(strike);
     this.strikes[ch].set(owner, queue);
-    if (profile?.layers) {
-      for (const layer of profile.layers) {
+    const bank = profile?.m1;
+    const sound = bank?.voices[channelState.program] ?? (bank && bank.voices[bank.initial]);
+    const layers = profile?.layers ?? sound?.layers;
+    if (layers) {
+      for (const layer of layers) {
         if (key < layer.low || key > layer.high || velocity < layer.minVelocity ||
             velocity > layer.maxVelocity || layer.level <= 0) continue;
         this.startLayer(attack, layer, strike);
@@ -849,8 +860,6 @@ export class SynthFallback {
     }
     const drum = this.isDrumLane(ch);
     const mix = profile?.mix;
-    const bank = profile?.m1;
-    const sound = bank?.voices[channelState.program] ?? (bank && bank.voices[bank.initial]);
     if (mix && (key < mix.low || key > mix.high)) return;
     if (bank && (velocity < bank.minVelocity || velocity > bank.maxVelocity)) return;
     const pad: DrumTrigger | undefined = drum && gs && gs.program !== channelState.program
@@ -967,6 +976,7 @@ export class SynthFallback {
     const t = pressed + (layer?.delayMs ?? 0) / 1000;
     const pan = layer?.pan ?? pad?.pan;
     const u20 = layer?.u20;
+    const m1 = layer?.m1?.settings;
     const level = u20?.level ?? layer?.level ?? pad?.level ?? 127;
     const group = pad?.group ?? layer?.group;
     // A U-series instrument can mute one other source key without
@@ -1009,12 +1019,13 @@ export class SynthFallback {
       target = panner;
     }
     let dynamics = k1 ? k1Gain(k1, key, velocity)
+      : m1 ? m1Dynamics(m1, key, velocity)
       : u20 ? u20Velocity(u20.velocity, velocity) : Math.min(127, velocity) / 127;
     if (u20?.crossfade) {
       const mix = (velocity - 1) / 126;
       dynamics *= u20.crossfade === "soft" ? 1 - mix : mix;
     }
-    if ((k1 || u20) && (!dynamics || !level)) return;
+    if ((k1 || u20 || m1) && (!dynamics || !level)) return;
     const volume = dynamics * 0.8 * (level / 127);
     const percussive = drum || (layer?.rhythm && !layer.gate);
     const envelope = preset
@@ -1044,6 +1055,22 @@ export class SynthFallback {
       : this.localVoice(ctx, target, nn, volume, !!percussive, t, k1);
     if (u20?.envelope && !drum) {
       u20Gain(voice.gain, u20.envelope, voice.start, volume * (envelope ? 1 : 0.2));
+    }
+    if (m1 && !drum) {
+      const times = m1Times(m1, key, velocity);
+      const end = m1Envelope(voice.gain, m1, times, voice.start, volume * (envelope ? 1 : 0.2));
+      voice.m1Release = times[3];
+      voice.m1Filter = m1Filter(ctx, m1, key, velocity, voice.start);
+      if (voice.m1Filter) {
+        voice.source.disconnect();
+        voice.source.connect(voice.m1Filter.filter);
+        voice.m1Filter.filter.connect(voice.output);
+      }
+      if (!m1.amp[5] && end < voice.end) {
+        voice.end = end;
+        voice.source.stop(end);
+        if (envelope) envelope.duration = end - envelope.when;
+      }
     }
     if (k1) {
       // Reuse the sample's per-strike GainNode. Allocating a new target
@@ -1096,6 +1123,7 @@ export class SynthFallback {
     voice.source.onended = () => {
       voices.delete(voice);
       voice.hrPool?.delete(voice);
+      voice.m1Filter?.filter.disconnect();
       voice.finishStrip?.();
       if (voice.source.detune) this.vibrato.get(ch)?.disconnect(voice.source.detune);
     };
@@ -1156,6 +1184,7 @@ export class SynthFallback {
     for (const voice of this.voices[ch]) {
       if (
         voice.strike !== strike ||
+        voice.layer?.m1?.hold ||
         ((voice.layer?.drumKey !== undefined || voice.layer?.rhythm) && !voice.gate) ||
         (voice.drum && !voice.gate) ||
         voice.slot !== slot ||
@@ -1235,7 +1264,13 @@ export class SynthFallback {
     // pool reservation too, so dense passages reuse finished GainNodes.
     if (gain.cancelAndHoldAtTime) gain.cancelAndHoldAtTime(when);
     else gain.cancelScheduledValues(when);
-    const release = voice.layer?.k1?.release ?? (!voice.drum ? voice.layer?.u20?.envelope?.release : undefined);
+    const release = voice.m1Release ?? voice.layer?.k1?.release ?? (!voice.drum ? voice.layer?.u20?.envelope?.release : undefined);
+    if (voice.m1Filter && !silence && when > voice.start) {
+      const { filter, target, release: seconds } = voice.m1Filter;
+      if (filter.frequency.cancelAndHoldAtTime) filter.frequency.cancelAndHoldAtTime(when);
+      else filter.frequency.cancelScheduledValues(when);
+      filter.frequency.setTargetAtTime(target, when, seconds / 5);
+    }
     gain.setTargetAtTime(release ? 0 : 0.0001, when, silence ? 0.002 : release ? release / 6 : 0.012);
     // Key up during the delay must cancel the source before it starts.
     // A release ramp here could make a short, unintended hit audible.

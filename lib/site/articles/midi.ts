@@ -141,6 +141,16 @@ export const midiGuides: Guide[] = [
         note: "The bank picker reads the file locally. It never transmits the bank. These audition settings do not rewrite the song or clone the original instrument.",
       },
       {
+        title: "Separate two Korg M1 sounds",
+        body: "A Double program can play two sounds from one key. If you hear a second attack or a chord, check the program before moving any notes.",
+        steps: [
+          "Open **Browse saved sounds** in the M1 bank and select **Programs**. Search by name, slot or the suggested GM instrument.",
+          "Use **Hear** under OSC 1 and OSC 2 separately. Compare their levels, semitone offsets, fine tuning and start delay. A silent oscillator has no preview.",
+          "Open **Envelope settings** to compare how volume and filtering change during a note. Use **Preview** to hear the two sounds together, then **Stage** and **Apply** to try the whole program in the song.",
+        ],
+        note: "The numbers come from the saved program. The samples and timing are approximations. A preview releases the note automatically, even if the saved program uses Hold.",
+      },
+      {
         title: "Hear a Roland U-20 or U-220 patch",
         body: "Open **Browse sounds and part routing** under **Device setup**. Select a sound patch. The same MIDI channel can play two parts with different keys, velocities or pedal settings.",
         steps: [

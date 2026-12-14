@@ -18,7 +18,11 @@ vm.runInNewContext(
 );
 async function signal(opts = {}) {
   const sr = 44100;
-  const ctx = new OfflineAudioContext(2, sr * 2, sr);
+  const ctx = new OfflineAudioContext(
+    2,
+    Math.ceil(sr * (opts.seconds ?? 2)),
+    sr,
+  );
   Object.defineProperty(ctx, "state", { get: () => "running" });
   const saved = global.AudioContext;
   const synth = new SynthFallback();
@@ -280,6 +284,57 @@ if (
     ),
   });
 
+test("M1 • play each internal multisound separately, measure shifts, delay and key-up", async (t) => {
+  const { input } = require("./korg-voices321.cjs");
+  const { openSonDocument } = require("./midi-corpus.cjs");
+  const seen = new Set();
+  let peakError = 0,
+    delayed = 0;
+  for (let n = 0; n < 50; n++) {
+    const probe = await input(n, 1);
+    const d = await openSonDocument(probe.bytes);
+    try {
+      const [p] = probe.profiles(d.songData());
+      for (const layer of p.layers) {
+        const play = (velocity, duration, extra) =>
+          signal({
+            loop: true,
+            steady: true,
+            sequence: (s) => {
+              s.setProfiles([{ ...p, layers: [layer] }]);
+              s.noteOn(0, 60, velocity, 0.05, 1);
+              extra?.(s);
+              s.noteOff(0, 60, 0.05 + duration, 1);
+            },
+          });
+        const second = layer.m1.number === 2;
+        seen.add(n + (second ? 50 : 0));
+        const cents = second
+          ? 100 * (12 * (1 - (n % 3)) + (n % 25) - 12) + ((7 * n) % 101) - 50
+          : 1200 * ((n % 3) - 1);
+        const expected = 221 * 2 ** (cents / 1200);
+        const out = await play(64, 1.1);
+        const delay = layer.delayMs / 1000;
+        if (delay > 0.002) {
+          delayed++;
+          assert.equal(rms(out, 0, 0.05 + delay - 0.001), 0);
+          const short = await play(64, delay / 2);
+          assert.equal(rms(short, 0, 2), 0);
+        }
+        assert(rms(out, 0.12, 0.25) > 1e-5);
+        const error = Math.abs(frequency(out, 20) - expected);
+        peakError = Math.max(peakError, error);
+        assert(error < 0.12, [n, second, error].join("/"));
+        assert.equal(rms(out, 1.6, 1.99), 0);
+      }
+    } finally {
+      d.close();
+    }
+  }
+  assert.equal(seen.size, 100);
+  t.diagnostic(JSON.stringify({ delayed, peakError }));
+});
+
 if (process.env.SON_M1_BACKUP)
   test("M1 • render all playable selections in a local SON backup", async (t) => {
     const { readSetupFile } = require("../../lib/midi/setup-file.ts");
@@ -310,20 +365,25 @@ if (process.env.SON_M1_BACKUP)
           for (const profile of parts) {
             totals.parts++;
             const presses = auditionLayers(profile.layers);
+            const last = presses.at(-1);
+            assert(last);
             const out = await signal({
+              seconds: 0.2 + last.offset + last.duration,
+              loop: true,
+              steady: true,
               sequence: (s) => {
                 s.setProfiles([{ ...profile, port: 0, channel: 0 }]);
-                for (const [n, p] of presses.entries()) {
-                  const at = 0.05 + n * 0.22;
+                for (const p of presses) {
+                  const at = 0.05 + p.offset;
                   s.noteOn(0, p.note, p.velocity, at, 1);
-                  s.noteOff(0, p.note, at + 0.16, 1);
+                  s.noteOff(0, p.note, at + p.duration, 1);
                 }
               },
             });
-            for (const n of presses.keys()) {
-              const at = 0.05 + n * 0.22;
+            for (const [n, p] of presses.entries()) {
+              const at = 0.05 + p.offset;
               assert.ok(
-                rms(out, at, at + 0.08) > 0.0000001,
+                rms(out, at, at + p.duration) > 0.0000001,
                 [kind, i, n].join("/"),
               );
               totals.checks++;
@@ -405,11 +465,11 @@ if (process.env.SON_K1_FACTORY)
       t.diagnostic(JSON.stringify({ parts: parts.length, peak }));
     });
 
-function frequency([data]) {
+function frequency([data], minCrossings = 50) {
   const crossings = [];
   for (let i = 22050; i < 44100; i++)
     if (data[i - 1] <= 0 && data[i] > 0) crossings.push(i);
-  assert(crossings.length > 50);
+  assert(crossings.length > minCrossings);
   return (44100 * (crossings.length - 1)) / (crossings.at(-1) - crossings[0]);
 }
 

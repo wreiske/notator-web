@@ -86,7 +86,7 @@ async function checkBank(slots, fixture) {
           "--work",
           folder,
           "--seconds",
-          "6",
+          String(expected.seconds ?? 6),
         ],
         { timeout: 60000 },
       );

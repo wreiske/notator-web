@@ -664,10 +664,10 @@ export const checklist: Area[] = [
         "Across 128 runs, the player matched 6,784 scheduled messages, including all 528 Roland writes. The editor checked 784 packets, including 256 continuations. Parts and drum maps play locally.",
         "sound-canvas-bank-playback",
       ),
-      tested(
+      compared(
         "Korg M1",
-        "Read program and combination banks, global settings and sounds in full dumps. The original M1 sequencer section stays in the file.",
-        bank + "korg-m1-banks",
+        "All 2,944 messages matched 3.21 across 128 runs. Hear each oscillator separately, compare its tuning and envelopes, or play the selected Multi. The M1 sequencer data stays in the file.",
+        "m1-bank-playback",
       ),
       tested(
         "Separate local banks",
@@ -746,7 +746,7 @@ export const checklist: Area[] = [
       ),
       partial(
         "Original instrument tone",
-        "Offline tests rendered 134 K1 parts in each mode and 128 U-20 tones. The browser approximates the original samples, tuning, envelope times and effects. A bank may omit a patch or refer to a card.",
+        "Offline checks covered 134 K1 parts in each mode, 128 U-20 tones and 100 M1 multisounds. Samples, tuning, envelope times and effects are approximate. A bank may omit a patch or refer to a card.",
         report + "#hardware",
       ),
       compared(

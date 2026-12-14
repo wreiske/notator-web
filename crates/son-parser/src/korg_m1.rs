@@ -19,6 +19,40 @@ pub struct Program {
     pub octave: i8,
     pub second: Option<u8>,
     pub second_octave: i8,
+    pub mono: bool,
+    pub hold: bool,
+    pub bend: Option<i8>,
+    /// Omit detailed playback for an unrecognized field rather than
+    /// losing the name or the other 99 programs in the bank.
+    pub oscillators: Option<Vec<Oscillator>>,
+}
+
+/// M1 MIDI implementation, table 1. The second block is 40 bytes after
+/// the first. Signed quantities are full bytes after seven-bit unpacking.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "wasm", derive(Serialize), serde(rename_all = "camelCase"))]
+pub struct Oscillator {
+    pub level: u8,
+    pub interval: i8,
+    pub detune: i8,
+    pub delay: u8,
+    pub velocity: i8,
+    pub center: u8,
+    pub key_track: i8,
+    pub time_key: u8,
+    pub time_velocity: u8,
+    pub key_mask: u8,
+    pub velocity_mask: u8,
+    /// Attack time/level, decay time, break point, slope time, sustain
+    /// level and release time.
+    pub amp: [u8; 7],
+    pub cutoff: u8,
+    pub filter_center: u8,
+    pub filter_track: i8,
+    pub intensity: u8,
+    pub filter_velocity: i8,
+    /// VDF uses signed levels and an additional release level.
+    pub filter: [i8; 8],
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -109,6 +143,46 @@ fn name(data: &[u8]) -> String {
         .to_owned()
 }
 
+fn oscillator(data: &[u8], second: bool) -> Option<Oscillator> {
+    let block = &data[if second { 40 } else { 0 }..];
+    let signed = |n: u8, limit: i8| {
+        let value = n as i8;
+        (-limit..=limit).contains(&value).then_some(value)
+    };
+    let param = |n: u8| (n <= 99).then_some(n);
+    let amp: [u8; 7] = block[92..99].try_into().ok()?;
+    let filter: [u8; 8] = block[78..86].try_into().ok()?;
+    if amp.iter().any(|&x| x > 99)
+        || filter.iter().enumerate().any(|(i, &x)| {
+            if i % 2 == 0 { x > 99 } else { signed(x, 99).is_none() }
+        })
+        || block[87] > 127
+        || block[72] > 127
+    {
+        return None;
+    }
+    Some(Oscillator {
+        level: param(block[86])?,
+        interval: if second { signed(data[16], 12)? } else { 0 },
+        detune: if second { signed(data[17], 50)? } else { 0 },
+        delay: if second { param(data[18])? } else { 0 },
+        velocity: signed(block[89], 99)?,
+        center: block[87],
+        key_track: signed(block[88], 99)?,
+        time_key: param(block[90])?,
+        time_velocity: param(block[91])?,
+        key_mask: block[101],
+        velocity_mask: block[102],
+        amp,
+        cutoff: param(block[71])?,
+        filter_center: block[72],
+        filter_track: signed(block[73], 99)?,
+        intensity: param(block[74])?,
+        filter_velocity: signed(block[77], 99)?,
+        filter: filter.map(|v| v as i8),
+    })
+}
+
 fn program(data: &[u8]) -> Result<Program, &'static str> {
     let mode = data[10];
     if mode > 2
@@ -125,6 +199,12 @@ fn program(data: &[u8]) -> Result<Program, &'static str> {
         octave: data[13] as i8,
         second: (mode == 1).then_some(data[14]),
         second_octave: data[15] as i8,
+        mono: data[11] & 1 != 0,
+        hold: data[11] & 2 != 0,
+        bend: Some(data[32] as i8).filter(|v| (-12..=12).contains(v)),
+        oscillators: (0..if mode == 1 { 2 } else { 1 })
+            .map(|i| oscillator(data, i != 0))
+            .collect(),
     })
 }
 

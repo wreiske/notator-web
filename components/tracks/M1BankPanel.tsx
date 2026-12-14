@@ -9,6 +9,7 @@ import {
   type M1Selection,
 } from "@/lib/midi/korg-m1";
 import { getInstrumentName } from "@/lib/midi/gm-instruments";
+import { m1DelayMs } from "@/lib/midi/m1-voice";
 
 import { BankAudition, type BankActions } from "./BankAudition";
 import type { BankHint } from "@/lib/midi/device-setup";
@@ -16,6 +17,8 @@ import type { BankHint } from "@/lib/midi/device-setup";
 const kinds = ["Single", "Layer", "Keyboard split", "Velocity switch", "Multi"];
 const slot = (n: number, card = false) =>
   (card ? "C" : "I") + String(n).padStart(2, "0");
+const count = (n: number, item: string) =>
+  n + " " + item + (n === 1 ? "" : "s");
 
 function Parts({
   combo,
@@ -96,6 +99,110 @@ function Parts({
 const field =
   "min-w-0 max-w-full rounded-md border border-notator-border bg-notator-bg px-2 py-1.5";
 
+const signed = (n: number) => (n > 0 ? "+" : "") + n;
+
+function Oscillators({
+  program,
+  part,
+  actions,
+}: {
+  program: M1Library["programs"][number];
+  part?: ReturnType<typeof m1Audition>["parts"][number];
+  actions?: BankActions;
+}) {
+  if (program.mode === 2 || !program.oscillators) return null;
+  return (
+    <div className="space-y-2">
+      <p className="text-notator-text-muted">
+        {program.mode === 1 ? "Double" : "Single"} ·{" "}
+        {program.mono ? "Mono" : "Poly"}
+        {program.hold && " · Hold"}
+        {program.bend != null && " · Bend " + signed(program.bend) + " st"}
+      </p>
+      <div className="grid gap-2 [grid-template-columns:repeat(auto-fit,minmax(min(100%,13rem),1fr))]">
+        {program.oscillators.map((o, i) => {
+          const layer = part?.layers?.find((l) => l.m1?.number === i + 1);
+          const octave = i ? program.secondOctave : program.octave;
+          const silent = !o.level || (!o.amp[1] && !o.amp[3] && !o.amp[5]);
+          return (
+            <div
+              key={i}
+              className="min-w-0 space-y-1 rounded-md border border-notator-border bg-notator-bg p-2 tabular-nums"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-1">
+                <strong>
+                  OSC {i + 1} · PCM {i ? program.second : program.sound}
+                </strong>
+                {layer && part && actions && (
+                  <button
+                    type="button"
+                    aria-label={"Hear M1 oscillator " + (i + 1)}
+                    onClick={() => actions.listen({ ...part, layers: [layer] })}
+                    className="rounded border border-notator-border bg-notator-panel px-2 py-1 text-notator-cyan hover:border-notator-cyan"
+                  >
+                    ▶ Hear
+                  </button>
+                )}
+              </div>
+              <p className="text-notator-text-muted">
+                {silent
+                  ? "Silent"
+                  : layer
+                    ? "≈ " + getInstrumentName(layer.gm)
+                    : "Preview unavailable"}
+              </p>
+              <p>
+                Level {o.level} · {signed(12 * octave + o.interval)} st ·{" "}
+                {signed(o.detune)}¢
+              </p>
+              <p>
+                Cutoff {o.cutoff} · Delay {o.delay}
+                {o.delay > 0 && " (≈ " + m1DelayMs(o.delay) + " ms)"}
+              </p>
+              <details className="text-notator-text-muted">
+                <summary className="cursor-pointer py-1 text-notator-accent">
+                  Envelope settings
+                </summary>
+                <table className="w-full text-left">
+                  <thead>
+                    <tr>
+                      <th>Stage</th>
+                      <th>Volume</th>
+                      <th>Filter</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {[
+                      "Attack time",
+                      "Peak",
+                      "Decay time",
+                      "Break point",
+                      "Slope time",
+                      "Sustain",
+                      "Release time",
+                      "Release level",
+                    ].map((name, j) => (
+                      <tr key={name}>
+                        <td>{name}</td>
+                        <td>{o.amp[j] ?? "—"}</td>
+                        <td>{o.filter[j]}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                <p className="mt-1">
+                  Velocity {signed(o.velocity)} · Key tracking{" "}
+                  {signed(o.keyTrack)} at {o.center}
+                </p>
+              </details>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 export function M1BankPanel({
   library,
   actions,
@@ -163,14 +270,19 @@ export function M1BankPanel({
           ? "Drum kit " + (item.sound + 1)
           : "PCM " +
             item.sound +
-            (item.second !== undefined ? " + " + item.second : "");
+            (item.second != null ? " + " + item.second : "");
+      const second =
+        item.second != null
+          ? m1Voice({ ...item, sound: item.second }, i)
+          : null;
       return {
         i,
         text:
           name +
           " · " +
           info +
-          (v && !v.drum ? " ≈ " + getInstrumentName(v.gm) : ""),
+          (v && !v.drum ? " ≈ " + getInstrumentName(v.gm) : "") +
+          (second ? " + " + getInstrumentName(second.gm) : ""),
       };
     })
     .filter((r) => r.text.toLowerCase().includes(term));
@@ -179,7 +291,7 @@ export function M1BankPanel({
   const entry = rows.find((r) => r.i === preferred) ?? rows[0];
   const idx = entry?.i;
   const preview =
-    idx != null && actions
+    idx != null && (actions || tab === "program")
       ? m1Audition(library, tab, idx, hint?.port ?? port, hint?.channel)
       : undefined;
   const combo =
@@ -193,8 +305,9 @@ export function M1BankPanel({
           {String.fromCharCode(65 + port)} · {bank}
         </h3>
         <p className="text-notator-text-muted">
-          {programs.length} programs · {combinations.length} combinations ·{" "}
-          {global?.kits.length ?? 0} drum kits · Global ch{" "}
+          {count(programs.length, "program")} ·{" "}
+          {count(combinations.length, "combination")} ·{" "}
+          {count(global?.kits.length ?? 0, "drum kit")} · Global ch{" "}
           {library.globalChannel + 1}
         </p>
         {current && selected != null && (
@@ -262,6 +375,14 @@ export function M1BankPanel({
               No sounds match this search.
             </p>
           )}
+          {tab === "program" && idx != null && (
+            <Oscillators
+              key={idx}
+              program={programs[idx]}
+              part={preview?.parts[0]}
+              actions={actions}
+            />
+          )}
           {preview && actions && (
             <>
               <BankAudition
@@ -276,9 +397,9 @@ export function M1BankPanel({
                 </p>
               )}
               <p className="text-notator-text-muted">
-                Uses GM samples for the stored oscillators, key and velocity
-                ranges, level, pan and pitch. Full effects, envelopes and card
-                waveforms are unavailable.
+                Uses GM samples with the saved levels, tuning and ranges.
+                Envelope timing and filtering are estimates. Original effects
+                and PCM cards are unavailable.
               </p>
             </>
           )}

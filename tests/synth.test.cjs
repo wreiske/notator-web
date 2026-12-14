@@ -372,6 +372,56 @@ test("internal hardware profiles preserve source keys while applying split, tran
   assert.equal(synth.drumSample(9,10),10);
 });
 
+async function m1Probe(n) {
+  const { input } = require("../tools/oracle/korg-voices321.cjs");
+  const { openSonDocument } = require("../tools/oracle/midi-corpus.cjs");
+  const probe = await input(n, 1);
+  const d = await openSonDocument(probe.bytes);
+  try { return probe.profiles(d.songData())[0]; } finally { d.close(); }
+}
+
+test("M1 MULTI follows both programs, respects their bend and keeps the old releases", async t => {
+  const { synth, piano, sources } = fixture(t);
+  const part = await m1Probe(64);
+  await synth.init();
+  for (let n = 0; n < 128; n++) synth.presets.set(n, piano);
+  synth.setProfiles([part]);
+  synth.programChange(1, 5, 1.2);
+  synth.noteOn(1, 60, 96, 1.1);
+  synth.noteOn(1, 60, 96, 1.22);
+  assert.deepEqual([...synth.voices[1]].map(v => v.sounding), [65, 54, 77, 46]);
+  synth.pitchWheel(1, -4096, 1.24);
+  assert.deepEqual(sources.map(s => s.detune.events.at(-1)[1]), [538, 495, 338, 323]);
+  synth.noteOff(1, 60, 1.28);
+  assert.deepEqual([...synth.voices[1]].map(v => v.state), ["released", "released", "held", "held"]);
+  synth.noteOff(1, 60, 1.3);
+  assert(sources.every(s => s.stopTime < 1.5));
+});
+
+test("M1 delayed oscillator cancels on early release, Hold survives key up and clears on mute", async t => {
+  const { synth, piano, sources } = fixture(t);
+  const part = await m1Probe(18);
+  await synth.init();
+  for (let n = 0; n < 128; n++) synth.presets.set(n, piano);
+  synth.setProfiles([part]);
+  synth.noteOn(0, 60, 100, 1.2, 0);
+  synth.noteOff(0, 60, 1.203, 0);
+  assert.equal(sources[1].startTime, 1.206);
+  assert.equal(sources[1].stopTime, 1.203);
+  assert(sources[0].stopTime > 1.203);
+  const hold = structuredClone(part);
+  for (const l of hold.layers) { l.m1.hold = true; l.assignment = "solo"; }
+  synth.setProfiles([hold]);
+  synth.noteOn(0, 62, 90, 1.35, 1);
+  synth.noteOn(0, 64, 90, 1.4, 1);
+  synth.noteOff(0, 62, 1.42, 1);
+  synth.noteOff(0, 64, 1.5, 1);
+  assert(sources.slice(2,4).every(s => s.stopTime < 1.42));
+  assert(sources.slice(-2).every(s => s.stopTime > 1.5));
+  synth.silenceTrack(1);
+  assert(sources.slice(-2).every(s => s.stopTime <= 1.35));
+});
+
 test("M1 dynamic patch changes, pitch and drum regions are isolated to the selected port", async t => {
   const {synth,sources} = fixture(t);
   await synth.init();

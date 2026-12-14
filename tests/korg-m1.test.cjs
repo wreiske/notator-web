@@ -14,6 +14,83 @@ const { suggestOpeningMap } = require("../lib/midi/opening-map.ts");
 const {
   DeviceSetupPanel,
 } = require("../components/tracks/DeviceSetupPanel.tsx");
+
+test("an M1 edit buffer exposes the two pitches, delay, amp and filter stages in the bank and audition", async () => {
+  const { input } = require("../tools/oracle/korg-voices321.cjs");
+  const { openSonDocument } = require("../tools/oracle/midi-corpus.cjs");
+  const { M1BankPanel } = require("../components/tracks/M1BankPanel.tsx");
+  const { m1Audition } = require("../lib/midi/korg-m1.ts");
+  const probe = await input(18, 2);
+  const d = await openSonDocument(probe.bytes);
+  try {
+    const s = d.songData(),
+      [library] = m1Libraries(s.korgM1);
+    const [part] = probe.profiles(s);
+    assert.deepEqual(
+      part.layers.map((l) => [l.gm, l.level, l.shift, l.cents, l.delayMs]),
+      [
+        [39, 60, -12, 0, 0],
+        [36, 53, 18, -25, 6],
+      ],
+    );
+    const html = renderToStaticMarkup(
+      createElement(M1BankPanel, {
+        library,
+        actions: { stage() {}, listen() {} },
+      }),
+    );
+    for (const text of [
+      "Hear M1 oscillator 1",
+      "Hear M1 oscillator 2",
+      "Envelope settings",
+      "Cutoff 66",
+      "-25¢",
+      "PCM 18 + 68",
+    ])
+      assert(html.includes(text), text);
+    const p = library.programs[0];
+    p.oscillators[0].level = 0;
+    assert.deepEqual(
+      m1Audition(library, "program", 0).parts[0].layers.map((l) => l.m1.number),
+      [2],
+    );
+    p.oscillators[1].amp.fill(0);
+    assert.match(m1Audition(library, "program", 0).warnings[0], /no audible/);
+    p.oscillators = null;
+    const basic = m1Audition(library, "program", 0);
+    assert.match(basic.warnings[0], /unknown oscillator/);
+    assert.equal(basic.parts[0].layers.length, 2);
+    assert.deepEqual(Buffer.from(d.toBytes()), probe.bytes);
+  } finally {
+    d.close();
+  }
+});
+
+test("M1 attack and release time masks have independent switches, polarity and key centers", () => {
+  const { m1Times, m1Dynamics } = require("../lib/midi/m1-voice.ts");
+  const o = {
+    amp: [36, 99, 36, 72, 36, 64, 36],
+    center: 60,
+    timeKey: 99,
+    timeVelocity: 99,
+    keyMask: 0x23,
+    velocityMask: 0x8c,
+    velocity: 99,
+    keyTrack: 0,
+  };
+  assert.deepEqual(m1Times(o, 60, 64), [0.032, 0.032, 0.032, 0.032]);
+  assert.deepEqual(m1Times(o, 120, 127), [0.008, 0.128, 0.008, 0.128]);
+  assert.deepEqual(m1Times(o, 0, 1), [0.128, 0.008, 0.128, 0.008]);
+  assert.deepEqual(
+    [1, 127].map((v) => m1Dynamics(o, 60, v)),
+    [0, 1],
+  );
+  assert.deepEqual(
+    [1, 127].map((v) => m1Dynamics({ ...o, velocity: -99 }, 60, v)),
+    [1, 0],
+  );
+  assert.equal(m1Dynamics({ ...o, keyTrack: 99 }, 24, 127), 0.5);
+});
 function setup() {
   const parts = [1, 2].map((channel, index) => ({
     channel,

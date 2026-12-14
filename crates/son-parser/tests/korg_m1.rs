@@ -48,6 +48,46 @@ fn global() -> Vec<u8> {
 }
 
 #[test]
+fn reads_both_m1_oscillators_after_unpacking_and_isolates_bad_contours() {
+    let mut data = patch();
+    data[11] = 3;
+    data[16..19].copy_from_slice(&[244, 206, 99]);
+    data[32] = 251;
+    data[71..75].copy_from_slice(&[54, 72, 248, 55]);
+    data[77..86].copy_from_slice(&[226, 1, 90, 10, 208, 70, 230, 32, 157]);
+    data[86..92].copy_from_slice(&[82, 48, 246, 207, 10, 63]);
+    data[92..99].copy_from_slice(&[1, 99, 2, 94, 3, 70, 4]);
+    data[101] = 0x55;
+    data[102] = 0xcc;
+    data[126] = 70;
+    data[132..139].copy_from_slice(&[5, 92, 9, 80, 31, 63, 82]);
+    let mut bank = data.repeat(50);
+    bank[143 + 138] = 100;
+    let decoded = decode(&packet(0x4c, &[2], &bank)).unwrap();
+    let p = &decoded.programs[0];
+    assert!(p.mono && p.hold);
+    assert_eq!(p.bend, Some(-5));
+    let voices = p.oscillators.as_ref().unwrap();
+    assert_eq!(voices.len(), 2);
+    let (a, b) = (&voices[0], &voices[1]);
+    assert_eq!((a.interval, a.detune, a.delay), (0, 0, 0));
+    assert_eq!((a.level, a.velocity, a.key_track), (82, -49, -10));
+    assert_eq!((a.key_mask, a.velocity_mask), (0x55, 0xcc));
+    assert_eq!((a.cutoff, a.filter_track, a.filter_velocity), (54, -8, -30));
+    assert_eq!(a.filter, [1, 90, 10, -48, 70, -26, 32, -99]);
+    assert_eq!(a.amp, [1, 99, 2, 94, 3, 70, 4]);
+    assert_eq!((b.interval, b.detune, b.delay, b.level), (-12, -50, 99, 70));
+    assert_eq!(b.amp, [5, 92, 9, 80, 31, 63, 82]);
+    assert!(decoded.programs[1].oscillators.is_none());
+    assert_eq!(decoded.programs[1].name, p.name);
+    assert_eq!(decoded.programs[49], *p);
+    data[10] = 0;
+    data[16..19].fill(255);
+    let single = decode(&packet(0x40, &[], &data)).unwrap();
+    assert_eq!(single.programs[0].oscillators.as_ref().unwrap(), std::slice::from_ref(a));
+}
+
+#[test]
 fn both_bank_sizes_and_edit_buffers_decode_signed_high_bits() {
     for (count, flags) in [(50, 2), (100, 0)] {
         let data = decode(&packet(76, &[flags], &patch().repeat(count))).unwrap();

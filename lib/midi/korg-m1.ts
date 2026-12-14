@@ -1,6 +1,7 @@
 // The Rust reader checks the packed banks. This module connects selected
 // MULTI timbres to playable GM approximations, only for the internal synth.
 import type { DevicePart } from "./device-dumps";
+import { m1DelayMs, m1Source, type M1Oscillator } from "./m1-voice";
 import type {
   DrumTrigger,
   PartProfile,
@@ -14,8 +15,12 @@ export type M1Program = {
   mode: number;
   sound: number;
   octave: number;
-  second?: number;
+  second?: number | null;
   secondOctave: number;
+  mono?: boolean;
+  hold?: boolean;
+  bend?: number | null;
+  oscillators?: M1Oscillator[] | null;
 };
 export type M1Timbre = {
   index: number;
@@ -81,6 +86,7 @@ export interface M1Voice {
   gm: number;
   drum: boolean;
   shift: number;
+  layers?: VoiceLayer[];
 }
 export interface M1Player {
   initial: number;
@@ -122,6 +128,62 @@ export function m1Voice(p: M1Program, slot: number): M1Voice | null {
   if (/(ooh|aah|choir)/i.test(name)) gm = 52;
   if (/(synth|solo)/i.test(name) && p.sound >= 89) gm = 81;
   return { name, gm, drum: false, shift: p.octave * 12 };
+}
+
+// Share the rendering of a program between fixed auditions and the
+// selected MULTI, where a Program Change can replace both sources.
+function pitchedLayers(
+  p: M1Program,
+  slot: number,
+  base: Omit<VoiceLayer, "gm" | "name">,
+  warn: (suffix: string) => void,
+) {
+  const layers: VoiceLayer[] = [];
+  const voices = [m1Voice(p, slot)];
+  if (p.mode === 1 && p.second != null)
+    voices.push(
+      m1Voice({ ...p, sound: p.second, octave: p.secondOctave }, slot),
+    );
+  const count = voices.filter(Boolean).length;
+  if (p.oscillators === null)
+    warn(" has unknown oscillator settings. Using the basic sound.");
+  for (const [i, v] of voices.entries()) {
+    if (!v) {
+      warn(" needs an external or unknown PCM waveform.");
+      continue;
+    }
+    const osc = p.oscillators?.[i];
+    if (osc && (!osc.level || (!osc.amp[1] && !osc.amp[3] && !osc.amp[5])))
+      continue;
+    const shift = base.shift + v.shift + (osc?.interval ?? 0);
+    if (base.low + shift > 127 || base.high + shift < 0) {
+      warn(" is outside the playable key range.");
+      continue;
+    }
+    const layer: VoiceLayer = {
+      ...base,
+      name: v.name,
+      gm: v.gm,
+      shift,
+      cents: base.cents + (osc?.detune ?? 0),
+      level: clamp((base.level * (osc?.level ?? 99)) / (99 * count), 1),
+      low: Math.max(base.low, -shift),
+      high: Math.min(base.high, 127 - shift),
+    };
+    if (osc) {
+      layer.m1 = m1Source(osc, i + 1, !!p.hold);
+      layer.delayMs = m1DelayMs(osc.delay);
+      if (p.mono) layer.assignment = "solo";
+      else layer.poly = p.mode === 1 ? 8 : 16;
+      if (p.bend != null) {
+        layer.bendUp = p.bend;
+        layer.bendDown = -p.bend;
+      }
+    }
+    layers.push(layer);
+  }
+  if (!layers.length && count) warn(" has no audible oscillators in range.");
+  return layers;
 }
 
 /** The particular key is a pitched region's upper bound. The drum
@@ -252,32 +314,9 @@ export function m1Audition(
       if (layers.length === start)
         problems.add(part + " has no playable drum keys in range.");
     } else {
-      const voices = [m1Voice(p, num % 100)];
-      if (p.mode === 1 && p.second != null)
-        voices.push(
-          m1Voice({ ...p, sound: p.second, octave: p.secondOctave }, num % 100),
-        );
-      const count = voices.filter(Boolean).length;
-      for (const v of voices) {
-        if (!v) {
-          problems.add(part + " needs an external or unknown PCM waveform.");
-          continue;
-        }
-        const transposed = shift + v.shift;
-        if (low + transposed > 127 || high + transposed < 0) {
-          problems.add(part + " is outside the playable key range.");
-          continue;
-        }
-        layers.push({
-          ...common,
-          name: v.name,
-          gm: v.gm,
-          shift: transposed,
-          level: clamp(level / count, 1),
-          low: Math.max(low, -transposed),
-          high: Math.min(high, 127 - transposed),
-        });
-      }
+      layers.push(
+        ...pitchedLayers(p, num % 100, common, (s) => problems.add(part + s)),
+      );
     }
     if (layers.length > start) layersByChannel.set(ch, layers);
   }
@@ -345,6 +384,32 @@ function part(library: M1Library, t: M1Timbre, changes: number[]): DevicePart {
     }
   }
   const shift = (global?.transpose ?? 0) + t.transpose;
+  if (!first.drum) {
+    for (const [num, voice] of Object.entries(voices)) {
+      const source = programs[Number(num)];
+      // Channel level and pan already run through the MULTI mixer.
+      let unknown = false;
+      const layers = pitchedLayers(
+        source,
+        Number(num),
+        {
+          low: t.low,
+          high: t.high,
+          minVelocity: t.minVelocity,
+          maxVelocity: t.maxVelocity,
+          level: 127,
+          pan: 64,
+          shift,
+          cents: (global?.tune ?? 0) + t.detune,
+        },
+        () => {
+          unknown = true;
+        },
+      );
+      if (unknown || !layers.length) return hint;
+      if (source.oscillators || source.mode === 1) voice.layers = layers;
+    }
+  }
   const profile: PartProfile = {
     name: M1 + " · " + patch,
     mix: {
@@ -431,7 +496,9 @@ export function m1Libraries(setup?: M1Setup): M1Library[] {
       libraries.filter((l) => l.port === port).length !== 1
     ) {
       lib.reason =
-        "Bank contents only. A unique matching program and combination bank is required.";
+        lib.buffer && programs.length
+          ? "Edit buffer only. Preview the sound and stage it on the channel you want."
+          : "Bank contents only. Auto Map needs one matching program and combination bank.";
       continue;
     }
     const pending = new Set(used.get(lib)!);

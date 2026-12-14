@@ -29,6 +29,7 @@ export interface VoiceLayer {
   /** Optional per-source rendering of a Kawai Single or a Multi section. */
   k1?: import("./k1-voice").K1Voice;
   u20?: import("./u20-voice").U20Voice;
+  m1?: import("./m1-voice").M1Source;
   gm: number;
   low: number;
   high: number;
@@ -83,7 +84,7 @@ export function auditionLayers(layers: readonly VoiceLayer[], keyNumber?: number
     for (const l of layers) {
       if (note >= l.low && note <= l.high && velocity >= l.minVelocity &&
           velocity <= l.maxVelocity && l.level > 0)
-        delay = Math.max(delay, (l.delayMs ?? 0) + Math.min(2200, (l.k1?.attack ?? l.u20?.envelope?.attack ?? 0) * 1000));
+        delay = Math.max(delay, (l.delayMs ?? 0) + Math.min(2200, (l.k1?.attack ?? l.u20?.envelope?.attack ?? l.m1?.attack ?? 0) * 1000));
     }
     const duration = 0.31 + delay / 1000;
     sequence.push({note, velocity, offset, duration});
