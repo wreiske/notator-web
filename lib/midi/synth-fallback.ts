@@ -10,6 +10,7 @@ import { gsController, gsPrograms, gsReceivesNotes, gsTuning,
   gsVelocity, gsWritesTone, type GsSetup } from "./sound-canvas";
 import type { DrumTrigger, RoutedProfile, VoiceLayer } from "./device-profile";
 import { k1Gain, k1Wave, shapeK1Gain } from "./k1-voice";
+import { hrAllocation, hrCents } from "./hr16";
 import { yieldToBrowser } from "../playback/yield";
 
 // The internal player has a separate set of sixteen channels per Notator port.
@@ -152,6 +153,8 @@ interface Voice {
   /** Original pitch for releases and aftertouch, sounding pitch for choke groups. */
   note: number;
   sounding?: number;
+  hrPool?: Set<Voice>;
+  nextCrash?: number;
   layer?: VoiceLayer;
   strike?: number;
   finishStrip?: () => void;
@@ -207,6 +210,7 @@ export class SynthFallback {
     defaultChannel(),
   ]);
   private voices = Array.from({ length: 16 * PORTS }, () => new Set<Voice>());
+  private hrPools = new Map<number, Set<Voice>>();
   private clicks = new Set<OscillatorNode>();
 
   /** Initialize on a user gesture. Sample downloads never block transport. */
@@ -847,7 +851,8 @@ export class SynthFallback {
       }
     }
     const tuning = gs ? gsTuning(gs, nn, pad)
-      : bank ? bank.cents + Math.round(100 * (pad?.pitch ?? 0)) : 0;
+      : bank ? bank.cents + Math.round(100 * (pad?.pitch ?? 0))
+      : pad?.hrTune !== undefined ? hrCents(pad.hrTune) : 0;
     this.startVoice(attack, nn, drum, id, tuning, pad, undefined, strike);
   }
 
@@ -905,6 +910,34 @@ export class SynthFallback {
     if (!stacks.size) this.soloKeys.delete(ch);
   }
 
+  private assignHrVoice(ch: number, pad: number, voice: Voice) {
+    const { group, voices } = hrAllocation(pad);
+    // Kit changes in a preview may cross virtual lanes. Normal playback
+    // keeps the six ports and their MIDI channels completely separate.
+    const index = (this.profiles.get(ch)?.hrPreview ? -1 : ch) * 16 + group;
+    const pool = this.hrPools.get(index) ?? new Set<Voice>();
+    this.hrPools.set(index, pool);
+    // A live hit can arrive between two attacks already queued ahead of
+    // the playhead. Compare in audio time, breaking ties by strike.
+    for (const hit of pool) {
+      const older = hit.start <= voice.start ? hit : voice;
+      const newer = older === hit ? voice : hit;
+      let time = newer.start;
+      if (older.end <= time || newer.end <= time) continue;
+      if (voices === 2) {
+        // Remember the next strike even if that sample finishes early.
+        // The second following strike takes this voice back.
+        const next = older.nextCrash;
+        older.nextCrash = Math.min(next ?? time, time);
+        if (next === undefined) continue;
+        time = Math.max(time, next);
+      }
+      if (older.end > time) this.releaseVoice(older, time, true);
+    }
+    pool.add(voice);
+    voice.hrPool = pool;
+  }
+
   private startVoice(
     { ctx, ch, key, velocity, t: pressed, slot, state }: Attack,
     nn: number, drum: boolean, id: number, tuning: number,
@@ -924,12 +957,13 @@ export class SynthFallback {
           this.releaseVoice(voice, t);
       }
     }
-    const closeHat = drum && !layer?.rhythm && group === undefined && (nn === 42 || nn === 44);
+    const closeHat = drum && !layer?.rhythm && group === undefined &&
+      pad?.hrPad === undefined && (nn === 42 || nn === 44);
     if (group || closeHat) {
       for (const voice of this.voices[ch]) {
         if (
           voice.start <= t &&
-          (group ? voice.group === group : voice.sounding === 46)
+          (group ? voice.group === group : !voice.hrPool && voice.sounding === 46)
         )
           this.releaseVoice(voice, t);
       }
@@ -1028,8 +1062,10 @@ export class SynthFallback {
     const bus=this.vibrato.get(ch);
     if (bus) this.attachVibrato(ch,bus,voice);
     voices.add(voice);
+    if (pad?.hrPad !== undefined) this.assignHrVoice(ch, pad.hrPad, voice);
     voice.source.onended = () => {
       voices.delete(voice);
+      voice.hrPool?.delete(voice);
       voice.finishStrip?.();
       if (voice.source.detune) this.vibrato.get(ch)?.disconnect(voice.source.detune);
     };
@@ -1210,6 +1246,7 @@ export class SynthFallback {
   /** Cancel scheduled as well as sounding voices, clicks and mixer changes. */
   panic(): void {
     this.cancelClicks();
+    this.hrPools.clear();
     this.cancelPortVolumes(false);
     this.soloKeys.clear();
     for (const queue of this.strikes) queue.clear();

@@ -239,6 +239,8 @@ Use **MIDI Map → Device setup** to inspect the source. For example, the tested
 
 The [offline listening tests](../tools/oracle/321.md#offline-sound-canvas-listening-checks) measure signal output, pitch, levels and routing. The [clock](../tools/oracle/321.md), [timecode](../tools/oracle/321.md#sync-reference-fittime-and-midi-time-code), [tape sync](../tools/oracle/321.md#tape-sync-and-ltc-stripes) and [Human Touch](../tools/oracle/321.md#human-touch) tests use captured or generated input. Hardware validation still requires the actual interfaces, peripherals and banks.
 
+An HR-16 pattern supplies its saved tuning, level and pan. The local player keeps pad identity when a kit moves a sound. Two pads can play the same sample independently, the three hats interrupt each other and Crash alternates voices. The [3.21 comparison](../tools/oracle/321.md#hr-16-bank-playback) checks the outgoing messages separately from the [estimated pitch and samples](device-setup.md#alesis-hr-16-and-hr-16b-memory).
+
 ## Repeating the checks
 
 Run these from the repository root after installing dependencies.

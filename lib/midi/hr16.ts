@@ -124,6 +124,20 @@ function originalLayout(m: Hr16Memory, p: Hr16Pattern) {
   );
 }
 
+// The manual gives a span (an octave and a half), not a rate table.
+// Interpolate between the two end settings and keep Tune 0 unshifted.
+export const hrCents = (tune: number) =>
+  Math.round((Math.max(-16, Math.min(15, tune)) * 1800) / 31);
+
+/** All three hats share one voice. Crash alternates between two.
+ * Pad identity is fixed even if every button plays the same sample. */
+export function hrAllocation(pad: number) {
+  return {
+    group: pad >= 2 && pad <= 4 ? 2 : pad,
+    voices: pad === 13 ? 2 : 1,
+  };
+}
+
 export function hrKit(m: Hr16Memory, p: Hr16Pattern, internalPads = false) {
   const original = originalLayout(m, p);
   const triggers = hrPadKeys(m.triggers).map((base, i) => {
@@ -133,6 +147,8 @@ export function hrKit(m: Hr16Memory, p: Hr16Pattern, internalPads = false) {
     if (!unique && !internalPads) return base;
     return {
       ...base,
+      hrPad: i,
+      hrTune: pad.tune,
       gm: original ? keys[pad.voice - 1] : base.gm,
       level: Math.round((pad.volume * 127) / 99),
       // The player reserves zero for random pan. Keep hard left at 1.

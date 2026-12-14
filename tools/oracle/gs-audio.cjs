@@ -34,13 +34,13 @@ async function signal(opts = {}) {
     else global.AudioContext = saved;
   }
   synth.player = new env.WebAudioFontPlayer();
-  const buffer = ctx.createBuffer(1, sr * 0.08, sr);
+  const buffer = ctx.createBuffer(1, sr * (opts.steady ? 2 : 0.08), sr);
   const mono = buffer.getChannelData(0);
   for (let i = 0; i < mono.length; i++)
     mono[i] =
       Math.sin((Math.PI * 2 * 221 * i) / sr) *
       Math.min(i / 22, 1) *
-      Math.exp(-i / 770);
+      (opts.steady ? 1 : Math.exp(-i / 770));
   const preset = {
     zones: [
       {
@@ -405,6 +405,63 @@ if (process.env.SON_K1_FACTORY)
       t.diagnostic(JSON.stringify({ parts: parts.length, peak }));
     });
 
+function frequency([data]) {
+  const crossings = [];
+  for (let i = 22050; i < 44100; i++)
+    if (data[i - 1] <= 0 && data[i] > 0) crossings.push(i);
+  assert(crossings.length > 50);
+  return (44100 * (crossings.length - 1)) / (crossings.at(-1) - crossings[0]);
+}
+
+test("HR-16 • all 32 estimated Tune positions and physical pad retriggers", async () => {
+  const { hrCents } = require("../../lib/midi/hr16.ts");
+  const play = (hrTune, events = [0]) =>
+    signal({
+      steady: true,
+      originalPitch: 3600,
+      sequence(s) {
+        const triggers = Array.from({ length: 16 }, (_, i) => ({
+          note: 48 + i,
+          gm: 36,
+          hrPad: i,
+          hrTune,
+        }));
+        s.setProfiles([{ port: 0, channel: 0, hr16Kit: 0, triggers }]);
+        for (const [i, pad] of events.entries()) {
+          const time = 0.1 + i * 0.15;
+          s.noteOn(0, 48 + pad, i ? 1 : 127, time);
+          s.noteOff(0, 48 + pad, time + 0.01);
+        }
+      },
+    });
+  for (let n = -16; n <= 15; n++) {
+    const hz = frequency(await play(n));
+    assert(
+      Math.abs(hz - 221 * 2 ** (hrCents(n) / 1200)) < 0.1,
+      "Tune " + n + " rendered " + hz + " Hz",
+    );
+  }
+  const base = rms(await play(0));
+  assert(base > 0.01);
+  for (const pads of [
+    [2, 4],
+    [4, 3],
+    [3, 2],
+    [0, 0],
+    [12, 12],
+    [13, 13, 13],
+  ])
+    assert(rms(await play(0, pads)) < base * 0.02, "retrigger " + pads);
+  for (const pads of [
+    [0, 1],
+    [4, 1],
+    [13, 13],
+    [13, 2, 13],
+    [15, 3],
+  ])
+    assert(rms(await play(0, pads)) > base * 0.95, "independent " + pads);
+});
+
 test("K1 • measured source pitch, delay, sustain and release with no live output", async () => {
   const { k1Parts } = require("../../lib/midi/kawai-k1.ts");
   const source = {
@@ -448,13 +505,6 @@ test("K1 • measured source pitch, delay, sustain and release with no live outp
         if (damper) s.controlChange(0, 64, 0, 1.1);
       },
     });
-  function frequency([data]) {
-    const crossings = [];
-    for (let i = 22050; i < 44100; i++)
-      if (data[i - 1] <= 0 && data[i] > 0) crossings.push(i);
-    assert(crossings.length > 50);
-    return (44100 * (crossings.length - 1)) / (crossings.at(-1) - crossings[0]);
-  }
   const main = await play(),
     fixed = await play({ keyTrack: false, fixed: 81, fine: 0 });
   assert(Math.abs(frequency(main) - 440 * 2 ** (1 / 12)) < 0.1);

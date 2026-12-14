@@ -732,3 +732,70 @@ test("a queued GM attack, an HR-16 hit and a layered strike share a key through 
   assert.equal(sources[2].stopTime,hatTail);
   assert.equal(synth.strikes[24].size,0);
 });
+
+test("HR-16 voice ownership follows the pads across swapped samples and stays on its port", async t => {
+  const { synth, sources } = fixture(t);
+  await synth.init();
+  await synth.preloadForSong([], [36,38,42,46]);
+  const part = { channel: 9, port: 0, hr16Kit: 0, triggers: [
+    { note: 60, gm: 46, hrPad: 0, hrTune: -16 },
+    { note: 61, gm: 42, hrPad: 1, hrTune: 15 },
+    { note: 62, gm: 36, hrPad: 2, hrTune: 0 },
+    { note: 63, gm: 36, hrPad: 3, hrTune: -1 },
+    { note: 64, gm: 38, hrPad: 4, hrTune: 1 },
+    { note: 65, gm: 36, hrPad: 5, hrTune: 0 },
+    { note: 66, gm: 36, hrPad: 13, hrTune: 0 },
+  ] };
+  synth.setProfiles([part, { ...part, port: 1 }]);
+  synth.noteOn(9,60,127,1.01);
+  synth.noteOn(9,61,127,1.02);
+  synth.noteOn(9,42,127,1.03); // unknown key uses the ordinary GM fallback
+  assert.deepEqual(sources[0].detune.events,[["set",-929,1.01]]);
+  assert.deepEqual(sources[1].detune.events,[["set",871,1.02]]);
+  assert.ok(sources[0].stopTime > 2);
+  synth.noteOn(9,60,127,1.04);
+  assert.equal(sources[0].stopTime,1.04 + 0.012);
+  synth.noteOff(9,60,1.05);
+  assert.ok(sources[3].stopTime > 2);
+  synth.noteOn(9,65,127,1.06);
+  synth.noteOn(25,62,127,1.07);
+  synth.noteOn(9,62,127,1.08);
+  synth.noteOn(9,64,127,1.14);
+  synth.noteOn(9,63,127,1.10); // inserted into the lookahead window
+  assert.ok(sources[4].stopTime > 2 && sources[5].stopTime > 2);
+  assert.equal(sources[6].stopTime,1.10 + 0.012);
+  assert.equal(sources[8].stopTime,1.14 + 0.012);
+  assert.ok(sources[7].stopTime > 2);
+  assert.deepEqual(sources[8].detune.events,[["set",-58,1.10]]);
+  synth.noteOn(9,66,127,1.2);
+  synth.noteOn(9,66,127,1.3);
+  assert.ok(sources[9].stopTime > 2);
+  sources[10].onended(); // a short second sample still counts for alternation
+  synth.noteOn(9,66,127,1.4);
+  assert.equal(sources[9].stopTime,1.4 + 0.012);
+  assert.ok(sources[11].stopTime > 2);
+  synth.noteOn(9,66,127,1.6);
+  synth.noteOn(9,66,127,1.7);
+  synth.noteOn(9,66,127,1.5);
+  assert.equal(sources[11].stopTime,1.6 + 0.012);
+  assert.equal(sources[14].stopTime,1.7 + 0.012);
+  assert.ok(sources[12].stopTime > 2 && sources[13].stopTime > 2);
+  assert.ok(sources[4].stopTime > 2);
+});
+
+test("HR-16 previews share physical hat pads across pattern banks, including at a common tick", async t => {
+  const { synth, sources } = fixture(t);
+  await synth.init();
+  await synth.preloadForSong([], [36,38]);
+  synth.setDrumChannels(new Set([0,1,2]));
+  const p = { port:0, channel:0, hrPreview:true, triggers:[{note:4,hrPad:4,gm:36}] };
+  synth.setProfiles([p,{...p,channel:1,triggers:[{note:2,hrPad:2,gm:38}]},
+    {...p,channel:2,hrPreview:false}]);
+  synth.noteOn(0,4,127,1.04);
+  synth.noteOn(2,4,127,1.04);
+  synth.noteOn(1,2,127,1.04);
+  assert.equal(sources[0].stopTime,1.04);
+  assert.ok(sources[1].stopTime > 2 && sources[2].stopTime > 2);
+  synth.panic();
+  assert.equal(synth.hrPools.size,0);
+});

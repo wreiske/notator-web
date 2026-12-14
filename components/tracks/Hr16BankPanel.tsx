@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import {
+  hrCents,
   hrKit,
   hrProfile,
   hrSlot,
@@ -37,17 +38,18 @@ const button =
   "rounded-md border border-notator-border bg-notator-bg px-2.5 py-1.5 font-semibold hover:border-notator-accent disabled:cursor-not-allowed disabled:opacity-50";
 const percent = (x: number) => String(x * 100) + "%";
 
-function Rhythm({ pattern }: { pattern: Hr16Pattern }) {
+function Rhythm({ pattern, lanes }: { pattern: Hr16Pattern; lanes: number[] }) {
   const width = 768,
-    height = 16 * 10;
+    height = lanes.length * 10;
+  const rows = new Map(lanes.map((pad, row) => [pad, row]));
   const paths = Array.from({ length: 8 }, () => "");
   for (const h of pattern.hits) {
     paths[h.dynamic] +=
       "M" +
       ((h.clock * width) / pattern.clocks).toFixed(2) +
       " " +
-      (h.pad * 10 + 1) +
-      "v8";
+      (rows.get(h.pad)! * 10 + 2) +
+      "v6";
   }
   const beats = pattern.clocks / 96;
   const step = Math.max(1, Math.ceil(beats / 64));
@@ -62,8 +64,20 @@ function Rhythm({ pattern }: { pattern: Hr16Pattern }) {
       }
       viewBox={"0 0 " + width + " " + height}
       preserveAspectRatio="none"
-      className="block h-36 w-full rounded bg-notator-bg"
+      className="block h-full w-full bg-notator-bg"
     >
+      {lanes.map((lane, i) =>
+        i % 2 ? (
+          <rect
+            key={lane}
+            y={i * 10}
+            width={width}
+            height={10}
+            fill="currentColor"
+            opacity={0.04}
+          />
+        ) : null,
+      )}
       {Array.from({ length: Math.ceil(beats / step) }, (_, i) => {
         const x = (i * step * width) / beats;
         return (
@@ -82,7 +96,8 @@ function Rhythm({ pattern }: { pattern: Hr16Pattern }) {
             d={d}
             className="text-notator-cyan"
             stroke="currentColor"
-            strokeWidth={3}
+            strokeWidth={5}
+            vectorEffect="non-scaling-stroke"
             opacity={0.32 + i * 0.095}
           />
         ) : null,
@@ -108,6 +123,7 @@ function BankBrowser({ library, exportMidi, source, actions, hint }: Props) {
   const [active, setActive] = useState<"loading" | "playing" | null>(null);
   const [error, setError] = useState("");
   const audio = useRef<SynthFallback | null>(null);
+  const liveKit = useRef<Hr16Pattern | null>(null);
   const playhead = useRef<HTMLDivElement | null>(null);
   const status = useRef<HTMLSpanElement | null>(null);
   const cancel = useRef<(() => void) | null>(null);
@@ -116,6 +132,7 @@ function BankBrowser({ library, exportMidi, source, actions, hint }: Props) {
   const root = useRef<HTMLDivElement | null>(null);
   function stop() {
     id.current = null;
+    liveKit.current = null;
     cancel.current?.();
     cancel.current = null;
     audio.current?.panic();
@@ -175,7 +192,11 @@ function BankBrowser({ library, exportMidi, source, actions, hint }: Props) {
     }
   }
   async function play(pad?: number) {
-    stop();
+    // Successive pad taps share the same drum machine. Cancelling the
+    // status timer must let the other pads finish ringing.
+    const resumeKit = pad !== undefined && p && liveKit.current === p;
+    if (resumeKit) cancel.current?.();
+    else stop();
     setError("");
     if (!item) return;
     const token = Symbol();
@@ -189,23 +210,36 @@ function BankBrowser({ library, exportMidi, source, actions, hint }: Props) {
       await synth.preloadForSong([], plan.samples);
       if (token !== id.current) return;
       setActive("playing");
+      const done = () => {
+        if (token !== id.current) return;
+        setActive(null);
+        if (playhead.current) playhead.current.style.left = "0%";
+        if (status.current) status.current.textContent = "";
+      };
+      if (pad !== undefined && p) {
+        if (!resumeKit) {
+          synth.setDrumChannels(
+            new Set(plan.profiles.map((row) => row.channel)),
+          );
+          synth.setProfiles(plan.profiles);
+          liveKit.current = p;
+        }
+        const { lane, key } = plan.spans[0];
+        synth.noteOn(lane, key + pad, 110);
+        if (status.current) status.current.textContent = "Pad " + (pad + 1);
+        const timer = setTimeout(done, plan.seconds * 1000);
+        cancel.current = () => clearTimeout(timer);
+        return;
+      }
       cancel.current = playHrPreview(
         synth,
         plan,
         (slot, pos) => {
           if (status.current)
-            status.current.textContent =
-              pad !== undefined
-                ? "Pad " + (pad + 1)
-                : "Pattern " + hrSlot(slot);
-          if (playhead.current && pad === undefined)
-            playhead.current.style.left = percent(pos);
+            status.current.textContent = "Pattern " + hrSlot(slot);
+          if (playhead.current) playhead.current.style.left = percent(pos);
         },
-        () => {
-          setActive(null);
-          if (playhead.current) playhead.current.style.left = "0%";
-          if (status.current) status.current.textContent = "";
-        },
+        done,
       );
     } catch {
       if (token === id.current) {
@@ -224,6 +258,7 @@ function BankBrowser({ library, exportMidi, source, actions, hint }: Props) {
     );
   const totals = Array<number>(16).fill(0);
   for (const hit of p?.hits ?? []) totals[hit.pad]++;
+  const lanes = totals.flatMap((total, pad) => (total ? [pad] : []));
   return (
     <div ref={root} className="space-y-2 px-3 pb-3">
       <div className="flex flex-wrap items-center gap-2">
@@ -335,23 +370,39 @@ function BankBrowser({ library, exportMidi, source, actions, hint }: Props) {
               {Number((p.clocks / 96).toFixed(3))} beats.
             </p>
           )}
-          <div className="relative overflow-hidden">
-            <Rhythm pattern={p} />
-            <div
-              ref={playhead}
-              className="pointer-events-none absolute inset-y-0 left-0 w-px bg-notator-accent"
-            />
-          </div>
+          {!!lanes.length && (
+            <div className="flex overflow-hidden rounded-md border border-notator-border">
+              <div
+                className="px-2 text-[11px] leading-5 text-notator-text-muted"
+                aria-hidden
+              >
+                {lanes.map((i) => (
+                  <div key={i} className="whitespace-nowrap">
+                    {kit.triggers[i].label}
+                  </div>
+                ))}
+              </div>
+              <div className="relative min-w-0 flex-1">
+                <div className="absolute inset-0">
+                  <Rhythm pattern={p} lanes={lanes} />
+                </div>
+                <div
+                  ref={playhead}
+                  className="pointer-events-none absolute inset-y-0 left-0 w-px bg-notator-accent"
+                />
+              </div>
+            </div>
+          )}
           <p className="text-notator-text-muted">
             {kit.original
               ? m.version
                 ? "HR-16 factory layout."
                 : "Firmware unknown. Voice suggestions assume the original HR-16 layout."
               : "Voice ROM unconfirmed. Suggestions use pad roles."}{" "}
-            Click a pad to listen.
+            Tap a pad to listen.
           </p>
-          <div className="max-h-64 overflow-auto rounded-md border border-notator-border">
-            <table className="w-full whitespace-nowrap text-left tabular-nums">
+          <div className="@container max-h-72 overflow-auto rounded-md border border-notator-border">
+            <table className="w-full text-left tabular-nums @[34rem]:whitespace-nowrap">
               <thead className="sticky top-0 z-10 bg-notator-bg text-notator-text-muted">
                 <tr>
                   {[
@@ -365,7 +416,14 @@ function BankBrowser({ library, exportMidi, source, actions, hint }: Props) {
                     "Tune",
                     "Out",
                   ].map((label) => (
-                    <th key={label} className="px-2 py-1.5">
+                    <th
+                      key={label}
+                      className={
+                        label === "Pad" || label === "GM preview"
+                          ? "px-2 py-1.5"
+                          : "hidden px-2 py-1.5 @[34rem]:table-cell"
+                      }
+                    >
                       {label}
                     </th>
                   ))}
@@ -374,18 +432,28 @@ function BankBrowser({ library, exportMidi, source, actions, hint }: Props) {
               <tbody>
                 {kit.triggers.map((t, i) => {
                   const pad = p.pads[i];
+                  const pan = ["L3", "L2", "L1", "C", "R1", "R2", "R3"][
+                    pad.pan
+                  ];
+                  const tuning = `Estimated pitch shift · ${hrCents(pad.tune)} cents`;
                   return (
                     <tr
                       key={i}
                       className="border-t border-notator-border hover:bg-notator-bg"
                     >
-                      <th scope="row" className="px-2">
+                      <th scope="row" className="whitespace-nowrap px-2">
                         <button
                           type="button"
-                          className="py-1.5 text-notator-cyan hover:underline"
+                          className="min-h-12 w-full touch-manipulation text-left text-notator-cyan hover:underline @[34rem]:min-h-9"
                           onClick={() => void play(i)}
                         >
                           ▶ {t.label}
+                          <span
+                            aria-hidden
+                            className="block font-normal text-notator-text-muted @[34rem]:hidden"
+                          >
+                            {totals[i]} {totals[i] === 1 ? "hit" : "hits"}
+                          </span>
                         </button>
                       </th>
                       {[
@@ -396,12 +464,32 @@ function BankBrowser({ library, exportMidi, source, actions, hint }: Props) {
                           ? t.gm + " " + hrSound(t.gm)
                           : "Original key",
                         pad.volume,
-                        ["L3", "L2", "L1", "C", "R1", "R2", "R3"][pad.pan],
+                        pan,
                         pad.tune,
                         pad.output,
                       ].map((cell, j) => (
-                        <td className="px-2" key={j}>
+                        <td
+                          className={
+                            j === 3
+                              ? "px-2 py-1.5"
+                              : "hidden px-2 @[34rem]:table-cell"
+                          }
+                          key={j}
+                          title={j === 6 ? tuning : undefined}
+                        >
                           {cell}
+                          {j === 3 && (
+                            <div className="text-[11px] text-notator-text-muted @[34rem]:hidden">
+                              <div>
+                                Key {t.note} · Voice {hrSlot(pad.voice)} ·{" "}
+                                <span title={tuning}>Tune {pad.tune}</span>
+                              </div>
+                              <div>
+                                Level {pad.volume} · Pan {pan} · Out{" "}
+                                {pad.output}
+                              </div>
+                            </div>
+                          )}
                         </td>
                       ))}
                     </tr>
@@ -413,8 +501,9 @@ function BankBrowser({ library, exportMidi, source, actions, hint }: Props) {
         </>
       )}
       <p className="text-notator-text-muted">
-        Preview uses GM approximations, saved levels and pan. Tuning and output
-        pairs are shown for reference. MIDI saves use original keys on channel{" "}
+        Preview uses GM sounds, saved levels and pan, and estimated tuning. The
+        hats share one voice and Crash alternates between two. Both output pairs
+        play in stereo. MIDI saves use original keys on channel{" "}
         {m.channel || 10} with no SysEx.
       </p>
     </div>
@@ -435,7 +524,8 @@ export function Hr16BankPanel(props: Props) {
           {m.channel ? "Ch " + m.channel : "Omni"}
         </h3>
         <p className="text-notator-text-muted">
-          {m.patterns.length} patterns · {m.songs.length} songs ·{" "}
+          {m.patterns.length} {m.patterns.length === 1 ? "pattern" : "patterns"}{" "}
+          · {m.songs.length} {m.songs.length === 1 ? "song" : "songs"} ·{" "}
           {companion
             ? "Local bank"
             : scheduled

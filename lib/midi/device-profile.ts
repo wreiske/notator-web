@@ -8,6 +8,10 @@ export interface DrumTrigger {
   sampleKey?: number;
   /** The GM sample. Pitch is separate and never selects a different sample. */
   gm?: number;
+  /** Zero-based physical pad, independent of the assigned sample. */
+  hrPad?: number;
+  /** Signed HR-16 Tune setting, -16 to +15. */
+  hrTune?: number;
   level?: number;
   pan?: number;
   pitch?: number;
@@ -94,6 +98,8 @@ export interface PartProfile {
   m1?: import("./korg-m1").M1Player;
   /** Explicit browser-only drum assignment. Pattern 00 is valid. */
   hr16Kit?: number;
+  /** A single private audition can span several virtual kit channels. */
+  hrPreview?: boolean;
   name: string;
   mix?: {
     level: number;
@@ -151,7 +157,7 @@ export function hrPadKeys(keys: number[]): DrumTrigger[] {
     const note = keys[i];
     // Pads may share a trigger. Do not pick a winner in that case.
     const unique = keys.indexOf(note) === keys.lastIndexOf(note);
-    return { note, label, gm: unique ? gm : undefined };
+    return { note, label, gm: unique ? gm : undefined, hrPad: unique ? i : undefined };
   });
 }
 

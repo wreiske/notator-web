@@ -141,6 +141,16 @@ export const midiGuides: Guide[] = [
         note: "The bank picker reads the file locally. It never transmits the bank. These audition settings do not rewrite the song or clone the original instrument.",
       },
       {
+        title: "Listen to the saved HR-16 kit",
+        body: "Under **Device setup**, open **Browse kits, patterns and drum songs**. Choose a pattern and play a pad. Check the voice, level, pan and Tune columns, then choose **Preview** to hear the rhythm.",
+        steps: [
+          "Try Open hat followed by Closed hat. The three hats share a voice. Crash can ring twice before a new hit cuts off the first.",
+          "Compare two patterns that use the same drum. Tune changes its pitch while keeping the drum key. The browser estimates the pitch on a General MIDI sample.",
+          "Use a fixed kit when the trigger keys match the track. If two pads share a key, audition each pad in the pattern before deciding.",
+        ],
+        note: "A drum machine backup contains settings. It can’t tell you which replacement samples were installed in the studio.",
+      },
+      {
         title: "Check whether a setup could delay the first notes",
         body: "Select the track and open **MIDI → SysEx Bulk Dump Editor**. The estimate above the packets counts the bytes that travel over the cable. You can inspect a shared song with MIDI disabled.",
         steps: [

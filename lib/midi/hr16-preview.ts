@@ -50,6 +50,7 @@ export function hrPreview(
       channel: lane,
       port: 0,
       name: "HR-16 preview",
+      hrPreview: true,
       triggers: [],
     };
     const pads = hrKit(m, pattern, true).triggers;

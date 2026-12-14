@@ -634,10 +634,10 @@ export const checklist: Area[] = [
         "Program comments, labeled tracks and decoded SysEx supply different levels of evidence. Conflicting setups can require a manual choice.",
         bank + "program-comments",
       ),
-      tested(
+      compared(
         "Alesis HR-16 and HR-16B",
-        "Read memory, inspect pad assignments, play stored patterns or songs and save MIDI. Replacement ROMs and front-panel settings can change the result.",
-        bank + "alesis-hr-16-and-hr-16b-memory",
+        "All 8,448 scheduled messages matched 3.21 in 128 captures at both resolutions. Listen to the saved kits with shared hi-hats, alternating Crash voices and estimated tuning, or save the drum sequence as MIDI.",
+        "hr-16-bank-playback",
       ),
       compared(
         "Kawai K1 and K1m",

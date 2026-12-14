@@ -64,6 +64,10 @@ You can use a single pattern as a fixed kit on one local channel. The review cou
 
 The RAM has no PCM samples. Suggestions approximate the [original voice order](https://www.matrixsynth.com/2011/04/alesis-hr-16-custom-sounds-eproms-linn.html) with GM sounds, pad levels and pan. Without a version string the kick, snare, hats, ride and crash positions must all match that layout. Identified B units and unrecognized layouts use pad roles. Replacement ROMs, hardware tuning, output pairs and analog dynamics can sound different. The source dump and original trigger notes stay intact.
 
+The browser follows the [HR-16 pad allocation](https://manuals.plus/m/d8234acf52b6ac148afaa8b8a87167beed4d1edf258781a7c2e5e5ea02d82770.pdf#page=5) for named pads. Closed, Mid and Open Hat interrupt one another. Hit Crash three times and the third takes the first voice back. The other twelve pads retrigger independently. Swap the sounds and the rules stay with the pads. A pattern change keeps that relationship during a song preview. Separate MIDI ports and channels keep separate kits.
+
+The [service manual’s pitch field](https://audioschematics.dk/wp-content/uploads/media/manuals/instruments/ALESIS-HR-16-Service-Manual.pdf#page=32) has 32 settings from −16 through +15. The estimate spreads the documented octave and a half evenly between those endpoints with zero unchanged. The browser pitches the sample itself, so tuning a snare never selects the adjacent drum. Both output pairs feed one stereo preview. External MIDI keeps the original keys and tuning bytes.
+
 ## Kawai K1 and K1m
 
 Use **MIDI Map → Device setup** for embedded sounds. **Load a local sound bank** opens a separate `.SON`, `.syx` or `.mid` in a temporary document. Search by slot or name, follow a section to its Single, and audition the GM approximations. The player shows which channels a Multi actually uses. You can retarget a single-channel sound. Stage the channels you want and choose **Apply**. These local sounds last for this listening session. They preserve the source .SON, MIDI program numbers and hardware output.

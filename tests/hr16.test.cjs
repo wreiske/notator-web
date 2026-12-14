@@ -17,47 +17,18 @@ const { renderToStaticMarkup } = require("react-dom/server");
 const { Hr16BankPanel } = require("../components/tracks/Hr16BankPanel.tsx");
 const { analyzeDeviceSetup } = require("../lib/midi/device-setup.ts");
 const { suggestChannelMap } = require("../lib/midi/auto-map.ts");
-const { hrKit, hrLibraries, hrSongInfo } = require("../lib/midi/hr16.ts");
+const {
+  hrKit,
+  hrLibraries,
+  hrSongInfo,
+  hrCents,
+  hrProfile,
+  hrAllocation,
+} = require("../lib/midi/hr16.ts");
 const { hrPreview, playHrPreview } = require("../lib/midi/hr16-preview.ts");
 
-function packet() {
-  const b = Buffer.alloc(0x443);
-  b.set(
-    [
-      9, 1, 1, 34, 36, 38, 42, 44, 46, 39, 67, 68, 48, 45, 41, 63, 51, 49, 65,
-      62,
-    ],
-    0xc8,
-  );
-  b[0xdd] = 1;
-  b.set([0x27, 0xb5], 0xfe);
-  b[0x2d8] = 120;
-  b.writeUInt16BE(0x8600, 0x210);
-  b.writeUInt16BE(0x863c, 0x302);
-  b.writeUInt16LE(0x8200 + b.length, 0x2cd);
-  b.writeUInt16LE(0x7d00 - b.length, 0x2d1);
-  b.set([60, 0, 3, 0], 0x400);
-  [4, 15, 23, 25, 26, 46, 45, 31, 20, 20, 19, 22, 28, 30, 30, 37].forEach(
-    (n, i) => b.set([n, 227, 112], 0x404 + 3 * i),
-  );
-  b.set(
-    [128, 112, 33, 224, 0, 224, 128, 255, 7, 0, 100, 8, 150, 8, 255],
-    0x434,
-  );
-  const data = [240, 0, 0, 14, 1, 0];
-  let bits = 0,
-    word = 0;
-  for (const x of b) {
-    word = (word << 8) | x;
-    bits += 8;
-    while (bits >= 7) {
-      bits -= 7;
-      data.push((word >> bits) & 127);
-    }
-  }
-  if (bits) data.push((word << (7 - bits)) & 127);
-  return [...data, 247];
-}
+const { packet } = require("./hr16-fixture.cjs");
+
 async function setup(t) {
   const doc = await newSonDocument();
   t.after(() => doc.close());
@@ -99,6 +70,12 @@ test("HR-16 selected pattern supplies the local mix and remains a separate read-
   );
   assert.equal(part.triggers[0].pan, 64);
   assert.equal(part.triggers[0].level, 127);
+  assert.equal(part.triggers[0].hrTune, 0);
+  assert.deepEqual(
+    part.triggers.map((p) => p.hrPad),
+    [...Array(16).keys()],
+  );
+  assert.match(html, /1 pattern · 1 song/);
   const songFile = doc.exportHr16Midi(0, lib.slot, true, 0);
   assert.equal(Buffer.from(songFile.subarray(0, 4)).toString(), "MThd");
   assert.throws(
@@ -106,6 +83,38 @@ test("HR-16 selected pattern supplies the local mix and remains a separate read-
     /unavailable/,
   );
   assert.deepEqual(doc.toBytes(), bytes);
+});
+test("all 32 HR-16 Tune settings preserve the sample, trigger and physical voice in a fixed kit or a pattern", async (t) => {
+  const { m } = await setup(t);
+  const p = m.patterns[0];
+  assert.equal(hrCents(0), 0);
+  assert.equal(hrCents(15) - hrCents(-16), 1800);
+  const voices = new Map(
+    [...p.pads.keys()]
+      .map((i) => hrAllocation(i))
+      .map((x) => [x.group, x.voices]),
+  );
+  assert.equal(
+    [...voices.values()].reduce((a, b) => a + b),
+    15,
+  );
+  for (let n = -16; n <= 15; n++) {
+    for (const pad of p.pads) pad.tune = n;
+    const fixed = hrProfile(m, p, 1, 11);
+    const audition = hrPreview(m, p);
+    assert(audition.profiles[0].hrPreview);
+    assert.equal(fixed.hrPreview, undefined);
+    for (const [i, trigger] of fixed.triggers.entries()) {
+      assert.equal(trigger.note, m.triggers[i]);
+      assert.equal(trigger.hrTune, n);
+      assert.equal(trigger.hrPad, i);
+      assert.deepEqual(audition.profiles[0].triggers[i], {
+        ...trigger,
+        note: i,
+      });
+    }
+    if (n > -16) assert(hrCents(n) > hrCents(n - 1));
+  }
 });
 test("HR-16 matching uses effective channels and declines ambiguous, disabled, manual or changing kits", async (t) => {
   const { doc, hr } = await setup(t);
@@ -181,6 +190,9 @@ test("HR-16B and uncertain ROMs retain pad roles. Shared trigger keys are left a
   m.triggers[0] = m.triggers[1];
   assert.equal(hrKit(m, p).triggers[0].gm, undefined);
   assert.equal(hrKit(m, p).triggers[1].gm, undefined);
+  assert.equal(hrKit(m, p).triggers[1].hrPad, undefined);
+  assert.equal(hrKit(m, p).triggers[1].hrTune, undefined);
+  assert.equal(hrKit(m, p, true).triggers[1].hrPad, 1);
   assert.equal(hrKit(m, p, true).triggers[0].gm, 38);
   assert.equal(hrPreview(m, p, 1).profiles[0].triggers[1].gm, 40);
 });
