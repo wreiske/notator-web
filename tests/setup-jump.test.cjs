@@ -112,7 +112,7 @@ test("delayed jumps reproduce the message order and clocks in 336 original 3.21 
   const totals = await checkCapturedJumps(later, fixture, 2);
   assert.deepEqual(totals, {
     jumps: 336,
-    alternate: 11,
+    alternate: 9,
     held: 1670,
     attacks: 13095,
     releases: 14491,
@@ -242,7 +242,7 @@ test("setup replay refuses a different packet, output or session before any MIDI
   engine.setTempo(135);
   assert.match(engine.inspectSetupJump(1, 0).reason, /saved tempo/);
 });
-test("an overlapping transfer, malformed packet, controller, reply gate or crossed window prevents replay", async (t) => {
+test("a skipped packet is counted and malformed data, controllers, waits or crossed windows prevent replay", async (t) => {
   const { doc } = await local(t);
   const timing = doc.sysexTiming(1, 0),
     parts = doc.rowTracks(0),
@@ -259,8 +259,13 @@ test("an overlapping transfer, malformed packet, controller, reply gate or cross
     15,
     "notes at the transfer tick play before the jump",
   );
+  const omitted = check([
+    ...parts,
+    { slot: 99, port: 0, events: [{ ...sysex, tick: 10 }] },
+  ]);
+  assert.equal(omitted.skipped, 1);
+  assert.equal(omitted.packets[1].skipped, true);
   for (const event of [
-    { ...sysex, tick: 10 },
     { type: "control_change", tick: 48, controller: 7, value: 120 },
     { ...onset, tick: -1 },
   ])

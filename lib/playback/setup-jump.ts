@@ -4,6 +4,7 @@ import type {
   TrackEvent,
 } from "@/lib/son-parser/types";
 import { validSysEx } from "@/lib/midi/bulk-transfer";
+import { AtariRunningStatus, ST_DUMP_BYTE_MS } from "./midi-wire";
 import { atariTickRate, stDoubleStep } from "./tempo-clock";
 
 type Packet = {
@@ -11,6 +12,7 @@ type Packet = {
   slot: number;
   data: Uint8Array;
   skipped?: boolean;
+  between?: number;
 };
 
 export interface Landing {
@@ -22,6 +24,7 @@ export interface Landing {
 
 export interface JumpStep extends Landing {
   through: number;
+  liveTick: number;
   primary: number;
   alternate?: Landing;
 }
@@ -39,7 +42,38 @@ export interface SetupJump extends JumpStep {
 }
 export type JumpCheck = SetupJump | { reason: string };
 
-type Part = { slot: number; port: number; events: TrackEvent[] };
+type Part = {
+  slot: number;
+  port: number;
+  events: TrackEvent[];
+  channel?: number;
+  eventChannels?: number[];
+};
+type Write =
+  { tick: number; packet: Packet } | { tick: number; channel: number };
+
+// The ST sends F8 before the track scan. A note and its zero-velocity
+// release use the same status, which F8 and a dump both invalidate.
+function countTraffic(writes: Write[], clock: boolean) {
+  const status = new AtariRunningStatus();
+  let pulse = 0,
+    bytes = 0;
+  for (const w of writes.sort((a, b) => a.tick - b.tick)) {
+    const now = Math.floor(w.tick / 8);
+    if (clock && now > pulse) {
+      bytes += now - pulse;
+      status.reset();
+      pulse = now;
+    }
+    if ("packet" in w) {
+      w.packet.between = bytes;
+      bytes = 0;
+      status.reset();
+    } else {
+      bytes += status.size(0x90 | w.channel, 3);
+    }
+  }
+}
 
 export function jumpSteps(plan: SetupJump): JumpStep[] {
   return [plan, ...(plan.following ?? [])];
@@ -58,8 +92,8 @@ function countBefore(ticks: number[], before: number) {
 
 /** N:15bc8 requests a locate once lag reaches 0x600 file ticks.
  * N:17514..17588 aligns to the previous sixteenth. Analyze the first
- * playback window only. Require enough time for the queue to drain
- * between transfers, even at the later of two possible landings. */
+ * playback window only. Nearby writes share a ring. Require time for
+ * it to drain between groups, even at the later possible landing. */
 export function checkOpening(
   timing: SysExTiming | undefined,
   slot: number,
@@ -69,6 +103,7 @@ export function checkOpening(
   track: number,
   estimate: PlaySource["openingTiming"],
   muted: TrackEvent[][] = [],
+  clock = true,
 ): JumpCheck {
   if (!timing?.bytes || !estimate || timing.risk === "waitForReply")
     return {
@@ -84,11 +119,12 @@ export function checkOpening(
     }
   }
   const packets: Packet[] = [];
+  const writes: Write[] = [];
   const attacks: number[] = [],
     releases: number[] = [];
   let unsupported = Infinity;
   for (const part of parts) {
-    for (const event of part.events) {
+    for (const [idx, event] of part.events.entries()) {
       if (event.tick >= end + scanLength) break;
       if (event.type !== "sysex") {
         scans.push(event.tick);
@@ -98,10 +134,14 @@ export function checkOpening(
           (event.type !== "note_on" && event.type !== "note_off")
         ) {
           unsupported = Math.min(unsupported, event.tick);
-        } else if (event.type === "note_on" && event.velocity > 0) {
-          attacks.push(event.tick);
         } else {
-          releases.push(event.tick);
+          if (event.type === "note_on" && event.velocity > 0)
+            attacks.push(event.tick);
+          else releases.push(event.tick);
+          writes.push({
+            tick: event.tick,
+            channel: part.eventChannels?.[idx] ?? part.channel ?? 0,
+          });
         }
         continue;
       }
@@ -116,17 +156,20 @@ export function checkOpening(
         };
       if (event.tick < 0 || !Number.isInteger(event.tick * scale))
         return { reason: "The setup has a pickup or a fractional file tick." };
-      packets.push({
+      const packet = {
         tick: event.tick,
         slot: part.slot,
         data: Uint8Array.from(event.data),
-      });
+      };
+      packets.push(packet);
+      writes.push({ tick: event.tick, packet });
     }
   }
   if (!packets.some((p) => p.slot === slot))
     return { reason: "Choose an unmuted setup track in the opening pattern." };
   // Stable sort retains scheduler order for simultaneous writes.
   packets.sort((a, b) => a.tick - b.tick);
+  if (packets.length > 1) countTraffic(writes, clock);
   for (const ticks of [scans, attacks, releases]) ticks.sort((a, b) => a - b);
   const count = (ticks: number[], from: number, to: number) =>
     countBefore(ticks, to) - countBefore(ticks, from);
@@ -139,11 +182,7 @@ export function checkOpening(
   for (let i = 0; i < packets.length;) {
     const start = packets[i].tick;
     let last = i + 1;
-    while (
-      last < packets.length &&
-      (packets[last].tick === start || (start === 0 && packets[last].tick < 8))
-    )
-      last++;
+    while (last < packets.length && packets[last].tick - start <= 96) last++;
     if (previous) {
       const gap = start - previous.tick;
       // Bound the earlier work at three bytes per note, one per F8 and
@@ -155,15 +194,20 @@ export function checkOpening(
         3 *
           (count(attacks, previous.tick, start) +
             count(releases, previous.tick, start));
-      if (gap * msPerTick < queue * 0.32064 + 50)
+      if (gap * msPerTick < queue * ST_DUMP_BYTE_MS + 50)
         return {
           reason:
             "The Atari could still be sending an earlier packet. These transfers are too close to compare separately.",
         };
     }
     const group = packets.slice(i, last);
+    group[0].between = 0;
     const plan = estimate(
-      group.map((p) => ({ tick: p.tick * scale, bytes: p.data.length })),
+      group.map((p) => ({
+        tick: p.tick * scale,
+        bytes: p.data.length,
+        between: p.between ?? 0,
+      })),
       count(scans, start, start + scanLength),
     );
     if (!plan?.packets || plan.packets > group.length)
@@ -194,7 +238,10 @@ export function checkOpening(
         (start
           ? "No jump expected at the saved tempo."
           : "No opening jump expected at the saved tempo.");
-      previous = { tick: group.at(-1)!.tick, queued: plan.bytes };
+      previous = {
+        tick: group.at(-1)!.tick,
+        queued: group.reduce((n, p) => n + (p.between ?? 0), plan.bytes),
+      };
       continue;
     }
     const through = group[plan.packets - 1].tick;
@@ -226,7 +273,20 @@ export function checkOpening(
     const alternate = plan.alternatePosition
       ? landing(plan.alternatePosition)
       : undefined;
-    steps.push({ ...primary, through, primary: primary.position, alternate });
+    steps.push({
+      ...primary,
+      through,
+      liveTick: plan.liveTick,
+      primary: primary.position,
+      alternate,
+    });
+    // A write between the transfer and either possible restart cannot
+    // reach the cable. An incomplete setup is always synth-only.
+    const earliest = Math.min(primary.resume, alternate?.resume ?? Infinity);
+    while (i < packets.length && packets[i].tick < earliest) {
+      packets[i++].skipped = true;
+      skipped++;
+    }
     previous = {
       tick: Math.max(primary.resume, alternate?.resume ?? 0),
       queued: 511,
@@ -301,7 +361,8 @@ export function sameOpening(check: SetupJump, current: SetupJump) {
         step.resume === now.resume &&
         step.attacks === now.attacks &&
         step.releases === now.releases &&
-        step.through === now.through
+        step.through === now.through &&
+        step.liveTick === now.liveTick
       );
     }) &&
     check.packets.length === current.packets.length &&
@@ -311,6 +372,7 @@ export function sameOpening(check: SetupJump, current: SetupJump) {
         p.tick === now.tick &&
         p.slot === now.slot &&
         p.skipped === now.skipped &&
+        p.between === now.between &&
         p.data.length === now.data.length &&
         p.data.every((byte, j) => byte === now.data[j])
       );

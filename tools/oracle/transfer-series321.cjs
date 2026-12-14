@@ -189,7 +189,7 @@ async function observe(dir, key, p, record) {
   assert.deepEqual(fs.readFileSync(file), bytes);
   return { bytes, ref: read(name) };
 }
-async function main() {
+async function main(items = cases) {
   const [d, mode = "record", ix = "0", step = "1", ...names] =
     process.argv.slice(2);
   assert(d && ["record", "progress", "compare", "export"].includes(mode));
@@ -206,7 +206,7 @@ async function main() {
     messages: 0,
     clocks: 0,
   };
-  const work = names.length ? names : Object.keys(cases),
+  const work = names.length ? names : Object.keys(items),
     diffs = [],
     out = {};
   let peak = 0;
@@ -215,7 +215,7 @@ async function main() {
     if (mode === "progress" && !fs.existsSync(join(dir, key, "setup.json")))
       continue;
     try {
-      const p = cases[key],
+      const p = items[key],
         { bytes, ref } = await observe(dir, key, p, mode === "record");
       // A zero SPP during FA can also reach the align branch. Match that
       // byte separately and take each subsequent sample after a lag request.
@@ -256,5 +256,5 @@ async function main() {
     });
   if (failed) process.exitCode = 1;
 }
-module.exports = { cases, source, observe };
+module.exports = { cases, source, observe, main };
 if (require.main === module) void main();

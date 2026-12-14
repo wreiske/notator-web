@@ -176,7 +176,13 @@ async function compare(bytes, p, live, ref) {
       initial = engine.inspectSetupJump(1, 0);
       engine.setDinTiming(false);
     });
+    const missed = p.transfers?.filter((t) => t.skipped).length ?? 0;
+    if (missed) {
+      assert.match(initial.reason ?? "", /incomplete setup/);
+      initial = require("./burst321.cjs").inspect(doc, s, false);
+    }
     assert(!initial.reason, initial.reason);
+    assert.equal(initial.skipped, missed);
     assert(direct.closed);
     assert.equal(direct.late, 0);
     const landings = Array.isArray(live) ? live : [live];
@@ -201,23 +207,15 @@ async function compare(bytes, p, live, ref) {
       alternate += +(step.primary !== measured);
       const hit = p.transfers?.filter((t) => !t.small)[j]?.tick ?? p.position;
       assert.equal(step.through, hit);
-      const timer = doc.openingTiming(
-        plan.packets
-          .filter((q) => q.tick === hit)
-          .map((packet) => ({
-            tick: packet.tick * p.scale,
-            bytes: packet.data.length,
-          })),
-        direct.messages.length - plan.packets.length,
-      );
-      timerError = Math.max(timerError, Math.abs(timer.liveTick - at));
+      timerError = Math.max(timerError, Math.abs(step.liveTick - at));
       const before = rest.filter((m) => m.tick <= step.through);
       const loss = rest.filter(
         (m) => m.tick > step.through && m.tick < step.resume,
       );
       rest = rest.filter((m) => m.tick >= step.resume);
-      assert.equal(loss.filter((m) => m.bytes[2]).length, step.attacks);
-      assert.equal(loss.filter((m) => !m.bytes[2]).length, step.releases);
+      const notes = loss.filter((m) => m.bytes[0] < 240);
+      assert.equal(notes.filter((m) => m.bytes[2]).length, step.attacks);
+      assert.equal(notes.filter((m) => !m.bytes[2]).length, step.releases);
       attacks += step.attacks;
       releases += step.releases;
       const keys = new Map();
@@ -244,6 +242,81 @@ async function compare(bytes, p, live, ref) {
       : [];
     const spp = p.clock ? direct.spp.concat(steps.map((s) => s.position)) : [];
     const trace = [];
+    if (missed) {
+      // No device can receive an incomplete setup. Check the synth
+      // strikes, clock and transport, and separately compare the kept
+      // messages (including the held-key sweep) with the capture.
+      const strikes = [];
+      const local = await playback(
+        doc,
+        s,
+        0,
+        end,
+        trace,
+        (engine) => {
+          engine.setMidiOutput(null, () => null);
+          const synth = engine.getSynth();
+          synth.noteOn = (channel, key, vel) =>
+            strikes.push([144 + channel, key, vel]);
+          synth.noteOff = () => {};
+        },
+        undefined,
+        false,
+        plan,
+      );
+      assert(local.closed);
+      assert.deepEqual(local.spp, spp);
+      assert.equal(local.clocks.length, clocks.length);
+      const kept = messages.map((m) => m.bytes);
+      assert.deepEqual(
+        strikes,
+        kept.filter((b) => b[0] >> 4 === 9 && b[2] > 0),
+        "synth attacks",
+      );
+      const actual = hash(
+        [kept, local.spp],
+        local.clocks.length,
+        local.transport,
+      );
+      if (ref) {
+        assert.equal(ref.lag.length, steps.length);
+        const original = ref.midi.messages.map((m) => m.bytes);
+        assert.deepEqual(
+          original.splice(-16),
+          Array.from({ length: 16 }, (_, i) => [176 + i, 123, 0]),
+        );
+        const positions = original
+          .filter((b) => b[0] === 242)
+          .map((b) => b[1] + 128 * b[2]);
+        if (positions[0] === 0 && positions.length === local.spp.length + 1)
+          positions.shift();
+        assert.deepEqual(positions, local.spp);
+        assert.deepEqual(
+          original.filter((b) => b[0] !== 242),
+          kept,
+          "kept stream",
+        );
+        assert.equal(
+          local.clocks.length,
+          ref.midi.clocks.length,
+          "synth pulses",
+        );
+        assert.deepEqual(local.transport, ref.midi.transport);
+      }
+      return {
+        actual,
+        jumps: landings.length,
+        timerError,
+        alternate,
+        held,
+        attacks,
+        releases,
+        messages: kept.length,
+        clocks: local.clocks.length,
+        diffs: [],
+        synth: strikes.length,
+      };
+    }
     const pace = await playback(
       doc,
       s,

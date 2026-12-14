@@ -3385,8 +3385,19 @@ impl SonDocument {
 
     #[wasm_bindgen(js_name = openingTiming)]
     pub fn opening_timing(&self, entries: JsValue, scan_events: usize) -> Result<JsValue, JsError> {
-        let packets: Vec<sysex::OpeningPacket> = from_js(entries)?;
-        to_js(&sysex::opening_timing(&self.image, &packets, scan_events))
+        #[derive(serde::Deserialize)]
+        struct Transfer {
+            tick: u32,
+            bytes: u32,
+            #[serde(default)]
+            between: u32,
+        }
+        let transfers: Vec<Transfer> = from_js(entries)?;
+        let (packets, between): (Vec<_>, Vec<_>) = transfers
+            .into_iter()
+            .map(|t| (sysex::OpeningPacket { tick: t.tick, bytes: t.bytes }, t.between))
+            .unzip();
+        to_js(&sysex::opening_timing_with_traffic(&self.image, &packets, &between, scan_events))
     }
 
     // ── Loop 12: Batch Score Engraver Metadata, Groove Design & MIDI Mixer ──

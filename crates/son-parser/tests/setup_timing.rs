@@ -2,7 +2,7 @@ use son_parser::file_ops::new_song;
 use son_parser::image::{TrackBlock, TICK_ORIGIN, TRACK_HEADER_LEN};
 use son_parser::options::set_hi_res_1536;
 use son_parser::sysex::{
-    encode_sysex_handshake, opening_timing, pack_sysex_event, setup_timing, OpeningPacket, SetupRisk,
+    encode_sysex_handshake, opening_timing, opening_timing_with_traffic, pack_sysex_event, setup_timing, OpeningPacket, SetupRisk,
     SetupWatchdog, SysExHandshake, RELOCATE_LAG,
 };
 
@@ -126,10 +126,29 @@ fn the_opening_queue_finishes_the_current_tick_before_servicing_a_jump() {
     let delayed = opening_timing(&img, &[late], 90).unwrap();
     assert_eq!(delayed.song_position, Some(17));
     assert!(delayed.live_tick >= separate.live_tick);
-    assert!(opening_timing(&img, &[next, late], 90).is_none());
+    assert_eq!(opening_timing(&img, &[next, late], 90).unwrap().packets, 2);
     assert!(opening_timing(&img, &[half, next, half], 0).is_none());
-    assert!(opening_timing(&img, &[half, OpeningPacket { tick: 16, ..next }], 0).is_none());
+    assert_eq!(opening_timing(&img, &[half, OpeningPacket { tick: 16, ..next }], 0).unwrap().packets, 2);
+    assert!(opening_timing(&img, &[half, OpeningPacket { tick: 193, ..next }], 0).is_none());
     assert!(opening_timing(&img, &[OpeningPacket { bytes: 0, ..half }], 0).is_none());
+}
+
+#[test]
+fn a_busy_ring_can_reach_a_later_sixteenth_without_extra_sysex_bytes() {
+    let mut img = new_song();
+    set_hi_res_1536(&mut img, true);
+    img.set_tempo_bpm(120.0);
+    let packets = [OpeningPacket { tick: 384, bytes: 5048 }, OpeningPacket { tick: 556, bytes: 2862 }];
+    let empty = opening_timing(&img, &packets, 180).unwrap();
+    // N:17514 read 2217 after 36 note and clock bytes between F7 and F0.
+    let busy = opening_timing_with_traffic(&img, &packets, &[0, 36], 180).unwrap();
+    assert_eq!((empty.bytes, busy.bytes, busy.packets), (7910, 7910, 2));
+    assert_eq!((empty.song_position, busy.song_position), (Some(22), Some(23)));
+    assert_eq!(busy.live_tick, 2216);
+    // The last byte enters the ring a little before N:17514 samples it.
+    assert_eq!(busy.peak_lag, 1658);
+    assert!(opening_timing_with_traffic(&img, &packets, &[1, 0], 180).is_none());
+    assert!(opening_timing_with_traffic(&img, &packets, &[0], 180).is_none());
 }
 
 #[test]

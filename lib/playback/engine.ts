@@ -2440,7 +2440,8 @@ export class PlaybackEngine {
     for (const part of parts) if (!this.isTrackAudible(part.slot)) extra.push(part.events);
     const end = Math.min(this.playUntil(row), this.windowed(row) ? WINDOW_TICKS : Infinity);
     const timing = this.source.setupTiming?.(pattern, track);
-    const check = checkOpening(timing, lane.slot, audible, end, pattern, track, this.source.openingTiming, extra);
+    const check = checkOpening(timing, lane.slot, audible, end, pattern, track,
+      this.source.openingTiming, extra, this.midiClockEnabled);
     if ("reason" in check) return check;
     if (out && check.skipped)
       return { reason: `The Atari could skip ${check.skipped} of ${check.packets.length} setup packets. Choose the built-in synth to compare without sending an incomplete setup.` };

@@ -157,7 +157,7 @@ export const midiGuides: Guide[] = [
           "Read the minimum DIN time. An 8,192-byte bank takes about 2.62 seconds, even before gaps or replies.",
           "Look for a 3.21 warning. At 120 BPM and 384 ticks per quarter note, that bank made the original sequencer jump to MIDI song position 19. The web player keeps the notes, so they can arrive late.",
           "On a local song, choose **Check opening tracks** or **Compare Atari jump**. The check combines the active tracks. Expand the list to see which packets could go missing. If the Atari might stop during setup, the comparison stays off.",
-          "Look for **Transfer at**. Notes through that tick still play. The player releases held keys at the restart. Several tracks can send at once. If a later transfer starts after the cable has cleared, you can compare another jump in the same passage.",
+          "Look for **Transfer at**. Notes through that tick still play. The player releases held keys at the restart. Several tracks can send at once. Open the list of packets to see how many note and clock bytes pass between nearby transfers. You can compare a second jump once the cable has cleared.",
           "Read each restart and the number of notes it skips. Near a sixteenth boundary, try either position for that jump. With the built-in synth, choose **Play Atari jump** to hear one pass. Press Start afterward to hear all the notes.",
           "Leave enough time between the setup and the first notes. If the instrument needs to reply, allow extra time. Test a copy before changing the original.",
         ],

@@ -1508,6 +1508,8 @@ export interface SysExTiming {
 export interface OpeningPacket {
   tick: number;
   bytes: number;
+  /** Bytes on the same cable since the preceding packet ended. */
+  between?: number;
 }
 export interface OpeningTiming {
   packets: number;

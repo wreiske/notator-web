@@ -462,25 +462,29 @@ pub struct OpeningTiming {
     pub watchdog: Option<SetupWatchdog>,
 }
 
-/// Between the first two F8 pulses, the track scan finishes *all* writes
-/// on a file tick before servicing a jump. It can therefore send another
-/// lane's packet at that tick and skip the very next packet on this lane.
-/// A later burst shares the ring and relocation timer. Accept it on a
-/// single isolated tick. An initial delay shorter than the first F8
-/// interval can still overlap the Start sequence. SetupQueue::enqueue
-/// uses whichever is later. The caller verifies that any earlier
-/// transfers have drained, rules out waits and supplies the scan count.
+/// Estimate a burst with no intervening channel or clock traffic.
 pub fn opening_timing(img: &SonImage, packets: &[OpeningPacket], scan_events: usize) -> Option<OpeningTiming> {
+    opening_timing_with_traffic(img, packets, &[], scan_events)
+}
+
+/// The scan finishes every write on a file tick before it services a
+/// jump. For nearby packets the notes and F8s between two writes also
+/// occupy the ring. 'between[i]' is the number of bytes after packet
+/// i-1 and before i. These consume time but never count as SysEx bytes.
+/// A half beat bounds the estimate. At either resolution even the latest
+/// packet inside this window is well before a possible relocation.
+pub fn opening_timing_with_traffic(
+    img: &SonImage,
+    packets: &[OpeningPacket],
+    between: &[u32],
+    scan_events: usize,
+) -> Option<OpeningTiming> {
     let mut queue = SetupQueue::new(img);
     let first = packets.first()?.tick;
-    let second_clock = queue.ppqn / 24;
-    let times = if first == 0 {
-        0..second_clock
-    } else if first < 0x100000 - TICK_ORIGIN {
-        first..first + 1
-    } else {
+    if first >= 0x100000 - TICK_ORIGIN || (!between.is_empty() && (between.len() != packets.len() || between[0] != 0)) {
         return None;
-    };
+    }
+    let times = first..=(first + queue.ppqn / 2).min(0x100000 - TICK_ORIGIN - 1);
     if packets.iter().any(|p| p.bytes < 3 || !times.contains(&p.tick))
         || packets.windows(2).any(|p| p[0].tick > p[1].tick)
     {
@@ -490,6 +494,9 @@ pub fn opening_timing(img: &SonImage, packets: &[OpeningPacket], scan_events: us
     let mut peak = 0;
     let mut count = 0;
     for (i, p) in packets.iter().enumerate() {
+        // An idle cable drains while we wait for the next tick. On a
+        // blocked cable the entire preceding stream is still in front.
+        queue.ready_ms += f64::from(between.get(i).copied().unwrap_or(0)) * ST_BYTE_MS;
         bytes += u64::from(p.bytes);
         count += 1;
         peak = peak.max(queue.enqueue(p.tick, p.bytes as usize));

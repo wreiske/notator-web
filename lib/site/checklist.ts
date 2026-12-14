@@ -130,7 +130,7 @@ export const checklist: Area[] = [
       ),
       compared(
         "A setup jump after the music starts",
-        "In 336 captures, the first restart matched 325 times and the adjacent sixteenth matched 11. With the right restart, both DIN modes matched all 43,397 messages, including 1,670 held key releases.",
+        "In 336 captures, the first restart matched 327 times and the adjacent sixteenth matched nine. With the right restart, both DIN modes matched all 43,397 messages, including 1,670 held key releases.",
         "replaying-a-later-jump",
       ),
       compared(
@@ -145,7 +145,7 @@ export const checklist: Area[] = [
       ),
       partial(
         "Overload and running status",
-        "DIN timing matched all 456 long rests and 1,152 immediate repeats. Shorter gaps depend on an internal counter. The estimate differed by one byte in 158 of 792 cases. Closely spaced transfers still need separate checks.",
+        "DIN timing matched all 456 long rests and 1,152 immediate repeats. Shorter gaps depend on an internal counter. The estimate differed by one byte in 158 of 792 cases. Close transfers now include the notes and clock pulses between them.",
         "running-status-after-a-rest",
       ),
       compared(

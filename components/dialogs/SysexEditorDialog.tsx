@@ -259,7 +259,7 @@ function OpeningPackets({ song, jump }: { song: SongData; jump: SetupJump }) {
       <summary className="cursor-pointer text-notator-cyan">
         {count} {opening && "opening "}packets on port A ·{" "}
         {jump.bytes.toLocaleString("en-US")} bytes
-        {opening ? " before the jump" : " total"}
+        {opening ? " before the jump" : jump.skipped ? " played" : " total"}
       </summary>
       <ol
         aria-label={
@@ -281,6 +281,11 @@ function OpeningPackets({ song, jump }: { song: SongData; jump: SetupJump }) {
               {lanes.get(p.slot) ?? "Setup track"}
             </span>
             <span className="tabular-nums">
+              {!!p.between && !p.skipped && (
+                <span className="text-notator-text-muted">
+                  ~{p.between.toLocaleString("en-US")} intervening MIDI {p.between === 1 ? "byte" : "bytes"} ·{" "}
+                </span>
+              )}
               {p.data.length.toLocaleString("en-US")} bytes
               {p.skipped && (
                 <strong className="text-notator-amber"> · skipped</strong>

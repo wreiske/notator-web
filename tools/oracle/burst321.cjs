@@ -264,6 +264,7 @@ function inspect(doc, song, device) {
       song,
       livePlaybackSource(() => doc),
     );
+    engine.setMidiClockEnabled(!doc.songFlags().midiClockTxOff);
     if (device) {
       engine.setMidiOutput({
         id: "memory",
@@ -459,4 +460,14 @@ if (require.main === module) {
   for (const key of ids) assert(Object.hasOwn(cases, key), key);
   void (cmd === "record" ? record : compare)(dir, cases, ids);
 }
-module.exports = { source, burst, timer, scan, density, edge, extra, muted };
+module.exports = {
+  source,
+  burst,
+  timer,
+  scan,
+  density,
+  edge,
+  extra,
+  muted,
+  inspect,
+};
