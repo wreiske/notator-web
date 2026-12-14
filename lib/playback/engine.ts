@@ -2435,15 +2435,19 @@ export class PlaybackEngine {
     // Muted lanes still take time to scan on the Atari. The Rust play
     // view already excludes saved mutes. Count their source events too,
     // without redispatching them or including their packets in the queue.
-    const collect = (entry?: ArrangementEntry) => {
-      const parts = entry ? this.entryTracks(entry) : this.patternTracks(source!, undefined, 0, true);
+    const collect = (entry?: ArrangementEntry, from = 0) => {
+      const parts = entry
+        ? this.entryTracks(entry, undefined, from)
+        : this.patternTracks(source!, undefined, from, true);
       const playing = entry
         ? (entry.chains?.length ? entry.chains.map(c => c.pattern) : [entry.patternIndex])
         : [source!.index];
       const base = entry?.tickPosition ?? 0;
       const absolute = (events: TrackEvent[]) =>
         base ? events.map(e => ({ ...e, tick: base + e.tick })) : events;
-      for (const index of playing) {
+      // A saved, fully muted lane supplies its entire unexpanded scan
+      // list once. Later windows contain only new scheduled events.
+      for (const index of from === 0 ? playing : []) {
         for (const t of song.patterns.find(p => p.index === index)?.tracks ?? []) {
           if (!parts.some(p => p.slot === t.slot)) extra.push(absolute(t.events));
         }
@@ -2453,12 +2457,12 @@ export class PlaybackEngine {
         else extra.push(absolute(part.events));
       }
     };
-    const rowEnd = (r: number) => (song.arrangement[r]?.tickPosition ?? 0) +
-      Math.min(this.playUntil(r), this.windowed(r) ? WINDOW_TICKS : Infinity);
+    const rowEnd = (r: number, from = 0) => (song.arrangement[r]?.tickPosition ?? 0) +
+      Math.min(this.playUntil(r), this.windowed(r) ? from + WINDOW_TICKS : Infinity);
     const timing = this.source.setupTiming?.(pattern, track);
     const estimate = this.source.openingTiming;
-    const inspect = (end: number) => checkOpening(timing, lane.slot, audible, end, pattern, track,
-      estimate, extra, this.midiClockEnabled, this.channelConfig?.channels);
+    const inspect = (end: number, probeEnd = false) => checkOpening(timing, lane.slot, audible, end, pattern, track,
+      estimate, extra, this.midiClockEnabled, this.channelConfig?.channels, probeEnd);
     // Include the intro when checking a later pattern. An earlier
     // transfer can itself jump over the selected track.
     let end = 0;
@@ -2479,12 +2483,36 @@ export class PlaybackEngine {
         if (!appendRow()) return { reason: "This setup follows a stop or a gap in Arrange." };
       }
     }
-    let check = inspect(end);
-    if (row === 0 && "reason" in check && check.needed !== undefined) {
+    // A window edge is not a musical boundary. Read the same disjoint
+    // slices as playback, including repeated lanes in an open last row.
+    const extend = (target: number) => {
+      while (end <= target) {
+        const current = row < 0 ? -1 : nextRow - 1;
+        if (!this.windowed(current)) {
+          if (current < 0 || !appendRow()) break;
+          continue;
+        }
+        const entry = song.arrangement[current];
+        const from = end - (entry?.tickPosition ?? 0);
+        if (from >= this.playUntil(current)) break;
+        collect(entry, from);
+        end = rowEnd(current, from);
+      }
+    };
+    if (this.windowed(selectedRow)) {
+      const entry = song.arrangement[selectedRow];
+      const base = entry?.chains?.find(c => c.pattern === pattern)?.startTick ?? entry?.tickPosition ?? 0;
+      const first = lane.events.find(e => e.type === "sysex");
+      // Read through the end of the possible 96-tick transfer group.
+      // The Atari cannot locate beyond the MIDI position field.
+      if (first && first.tick + base < 0x4000 * 48) extend(first.tick + base + 96);
+    }
+    let check = inspect(end, true);
+    if ("reason" in check && check.needed !== undefined) {
       // Expand only as far as the proposed landing. Scan again with
       // all intervening events, including packets a jump could omit.
       const target = check.needed;
-      while (end <= target) if (!appendRow()) break;
+      extend(target);
       check = inspect(Math.min(end, target + 1 / (song.fileTickScale || 1)));
     }
     if ("reason" in check) return check;

@@ -149,6 +149,11 @@ export const checklist: Area[] = [
         "setup-jumps-across-arrange-rows",
       ),
       compared(
+        "Setup jumps without a Stop marker",
+        "The player followed late transfers and loops in Pattern and Arrange. The first restart matched in all 128 runs, including 288 held keys released at the restart.",
+        "setup-jumps-without-a-stop-marker",
+      ),
+      compared(
         "Program and volume after a setup jump",
         "In 256 runs the first estimate matched 245 of 288 restarts. Choosing the recorded position matched all 880 held-key releases and 448 program or volume restores. The TRUE switches control which settings come back.",
         "channel-messages-during-a-jump",

@@ -26,6 +26,7 @@ const series = require("../tools/oracle/transfer-series321.cjs");
 const nearby = require("../tools/oracle/close-transfers321.cjs");
 const controls = require("../tools/oracle/jump-controls321.cjs");
 const rows = require("../tools/oracle/row-jump321.cjs");
+const windowJumps = require("../tools/oracle/window-jump321.cjs");
 const chainJumps = require("../tools/oracle/chain-jump321.cjs");
 const arrangeJumps = require("../tools/oracle/arrange-jump321.cjs");
 const arrange = require("../tools/oracle/arrange-jump321.cjs");
@@ -174,6 +175,38 @@ test("104 multi-chain jumps release keys per track, even when the channels and p
     synthOnly: 0,
     strikes: 0,
   });
+});
+
+test("128 jumps without a Stop marker compare through the next full bars in Arrange and Pattern", async () => {
+  const fixture = require("./fixtures/window-jump321.json");
+  const totals = await checkCapturedJumps(windowJumps, fixture, 2);
+  assert.deepEqual(totals, {
+    jumps: 128,
+    alternate: 0,
+    held: 288,
+    changes: 0,
+    restores: 0,
+    attacks: 2440,
+    releases: 2696,
+    messages: 10496,
+    clocks: 40816,
+    synthOnly: 0,
+    strikes: 0,
+  });
+});
+
+test("a second restart choice on the first tick of the next window is still playable", async (t) => {
+  const bytes = await windowJumps.source({
+    ...windowJumps.cases.early_1_120_2, position: 635,
+  });
+  const { engine, advance, clock, doc } = await local(t, bytes);
+  const jump = engine.inspectSetupJump(1, 0);
+  assert.equal(jump.position, 31);
+  assert.equal(jump.alternate?.resume, 1536);
+  await engine.start(false, chooseLanding(jump, 32));
+  advance(4400);
+  assert(clock.includes(32));
+  assert(Buffer.from(doc.toBytes()).equals(bytes));
 });
 
 test("delayed jumps reproduce the message order and clocks in 336 original 3.21 runs", async () => {

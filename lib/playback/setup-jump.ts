@@ -133,6 +133,7 @@ export function checkOpening(
   muted: TrackEvent[][] = [],
   clock = true,
   mapped?: readonly number[],
+  probeEnd = false,
 ): JumpCheck {
   if (!timing?.bytes || !estimate || timing.risk === "waitForReply")
     return {
@@ -298,13 +299,18 @@ export function checkOpening(
       };
     };
     const primary = landing(plan.songPosition);
-    if (!primary)
+    // A lookahead slice can end exactly on the second candidate.
+    // Ask the player to read that far once. At a real Stop only the
+    // earlier candidate remains available.
+    const beyond = plan.songPosition * 48 >= end ||
+      (probeEnd && !!primary && (plan.alternatePosition ?? 0) * 48 >= end);
+    if (!primary || beyond)
       return {
-        needed: plan.songPosition * 48 >= end
+        needed: beyond
           ? Math.max(plan.songPosition, plan.alternatePosition ?? 0) * 48
           : undefined,
         reason:
-          plan.songPosition * 48 >= end
+          beyond
             ? "The jump crosses the end of the song or playback window."
             : "Replay needs channel messages and complete setup packets on port A before the restart.",
       };

@@ -169,7 +169,7 @@ async function compare(bytes, p, live, ref) {
   const doc = await openSonDocument(bytes);
   try {
     const s = doc.songData(),
-      end = s.stopTick;
+      end = p.open ? p.end : s.stopTick;
     let initial;
     const direct = await playback(doc, s, 0, end, [], (engine) => {
       engine.setDinTiming(true);
@@ -183,7 +183,7 @@ async function compare(bytes, p, live, ref) {
     }
     assert(!initial.reason, initial.reason);
     assert.equal(initial.skipped, missed);
-    assert(direct.closed);
+    assert.equal(direct.closed, !p.open);
     assert.equal(direct.late, 0);
     const landings = Array.isArray(live) ? live : [live];
     assert.equal(jumpSteps(initial).length, landings.length, "restart count");
@@ -338,19 +338,29 @@ async function compare(bytes, p, live, ref) {
       plan,
     );
     const packets = trace.filter((m) => m.bytes[0] < 248);
+    // Lookahead may queue the start of the next bar on an open track.
+    if (p.open) packets.splice(messages.length + spp.length);
     const ordered = packets.map((m) => m.bytes);
     const actual = hash(ordered, pace.pulses.length, direct.transport);
     const diffs = [];
     if (ref) {
       const { midi, lag } = ref;
       assert.equal(lag.length, steps.length);
-      const stopped = midi.messages.splice(-16);
+      const stopped = p.open ? [] : midi.messages.splice(-16);
       assert.deepEqual(
         stopped.map((m) => m.bytes),
-        Array.from({ length: 16 }, (_, i) => [176 + i, 123, 0]),
+        Array.from({ length: p.open ? 0 : 16 }, (_, i) => [176 + i, 123, 0]),
       );
       if (!direct.spp.length && midi.messages[0].bytes[0] === 242) {
         assert.deepEqual(midi.messages.shift().bytes, [242, 0, 0]);
+      }
+      if (p.open) {
+        // The file recorder runs past the cut. Compare the entire
+        // prefix up to the first F8 of the next bar, excluding that F8.
+        assert(midi.clocks.length > clocks.length);
+        const boundary = midi.clocks[clocks.length];
+        midi.clocks.splice(clocks.length);
+        midi.messages = midi.messages.filter(m => m.time < boundary);
       }
       const expected = hash(
         midi.messages.map((m) => m.bytes),
