@@ -99,8 +99,43 @@ async function compare(input, backup, output) {
   }
 }
 
+// check321.py verifies the conversion of each file. Separately compare
+// the actual target and Undo track *before* and *after* Notator saves it.
+function resaves(folder, backupDir, undoDir) {
+  const manifest = JSON.parse(fs.readFileSync(join(folder, "manifest.json")));
+  let backup = 0, undo = 0, records = 0, withUndo = 0;
+  for (const [id, hash] of Object.entries(manifest)) {
+    assert(/^\d{3}$/.test(id) && /^[0-9a-f]{64}$/.test(hash));
+    const input = fs.readFileSync(join(folder, id + ".in.SON"));
+    const output = fs.readFileSync(join(folder, id + ".out.SON"));
+    assert.equal(createHash("sha256").update(input).digest("hex"), hash);
+    const fromBackup = fs.existsSync(join(backupDir, hash + ".SON"));
+    const fromUndo = fs.existsSync(join(undoDir, hash + ".SON"));
+    assert(fromBackup || fromUndo, "Unknown timing copy");
+    for (const slot of new Set([
+      ...(fromBackup ? [36] : []),
+      ...(fromUndo ? [input.readUInt16BE(0x24)] : []),
+    ])) {
+      const target = block(input, slot);
+      assert(target.length > 44 && target.equals(block(output, slot)), "Changed target in " + id);
+      records += (target.length - 44) / 6;
+    }
+    const saved = block(input, 2);
+    assert(saved.equals(block(output, 2)), "Changed Undo slot in " + id);
+    if (saved.length > 44) withUndo++;
+    if (fromBackup) backup++;
+    if (fromUndo) undo++;
+  }
+  assert(backup + undo > 0);
+  return { files: Object.keys(manifest).length, backup, undo, records, withUndo };
+}
+
 async function main() {
-  const [folder, kind, work] = process.argv.slice(2);
+  const [folder, kind, work, undo] = process.argv.slice(2);
+  if (kind === "resaves") {
+    console.log(resaves(folder, work, undo));
+    return;
+  }
   assert(folder && ["undo", "backup"].includes(kind));
   let output;
   if (work) {

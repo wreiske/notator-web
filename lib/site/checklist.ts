@@ -456,9 +456,9 @@ export const checklist: Area[] = [
         "All six Quantize Off modes matched 3.21 on 1,032 test saves and 93 archived tracks. On 76 of the archived tracks, the mode changed the attacks. Listen to each rhythm and download a copy.",
         "reading-timing-memory",
       ),
-      tested(
+      compared(
         "Use another take’s timing",
-        "Compare a backup or the Undo track. All 858 eligible tests and 26 archive downloads matched the expected bytes, preserving the current routing and Undo slot.",
+        "Notator 3.21 opened and saved all 395 distinct timing copies from backups or Undo. Every target header, all 72,131 target records and the Undo slots survived unchanged.",
         "timing-from-a-second-take",
       ),
       partial(
