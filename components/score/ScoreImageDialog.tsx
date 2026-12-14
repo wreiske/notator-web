@@ -12,6 +12,8 @@ import {
 } from "@/lib/score/img";
 import { imageArchive } from "@/lib/score/image-archive";
 import { scorePdf, sheetDimensions } from "@/lib/score/print-pdf";
+import type { PaperSetup } from "@/lib/score/paper-check";
+import { PrintSizeCheck } from "./PrintSizeCheck";
 import { PAPER } from "@/lib/score/pages";
 import { encodeGemImg } from "@/lib/son-parser/wasm-adapter";
 import type { ImgPrinter } from "@/lib/son-parser/types";
@@ -216,7 +218,7 @@ export function ScoreImageDialog({ score, name, printerDriver, close }: Props) {
     }
   }
 
-  async function save(format: "page" | "zip" | "pdf") {
+  async function save(format: "page" | "zip" | "pdf", setup?: PaperSetup) {
     if (!preview || !job || !output || !printer || exporting.current) return;
     const request = new AbortController();
     exporting.current = request;
@@ -227,10 +229,10 @@ export function ScoreImageDialog({ score, name, printerDriver, close }: Props) {
         return i === index ? preview : rasterPage(job.sheets[i], job.profile, request.signal);
       };
       if (format === "pdf") {
-        const file = await scorePdf(output, count, readPage, request.signal);
+        const file = await scorePdf(output, count, readPage, request.signal, setup);
         request.signal.throwIfAborted();
         const title = name.replace(/[^\p{L}\p{N}_.-]+/gu, "_").slice(0, 120);
-        triggerDownload(file, (title || "Score") + ".pdf");
+        triggerDownload(file, (title || "Score") + (setup ? "-print.pdf" : ".pdf"));
         return;
       }
       const all = format === "zip";
@@ -254,6 +256,7 @@ export function ScoreImageDialog({ score, name, printerDriver, close }: Props) {
         triggerDownload(pages[0], imgName(name, index, count));
       }
     } catch (e) {
+      if (setup && !request.signal.aborted) return message(e);
       if (!request.signal.aborted) setError(message(e));
     } finally {
       exporting.current = null;
@@ -505,6 +508,13 @@ export function ScoreImageDialog({ score, name, printerDriver, close }: Props) {
           radius={radius} setRadius={setRadius}
           bracket={overflow === "1" && legacyEndBracket ? bracket.mode : undefined}
           setBracket={chooseBracket}
+        />}
+        {output && <PrintSizeCheck
+          profile={output}
+          bits={preview}
+          page={index + 1}
+          total={count}
+          save={setup => save("pdf", setup)}
         />}
       </fieldset>
       <div className="my-3 rounded border border-notator-border bg-notator-bg p-2">

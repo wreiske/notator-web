@@ -665,9 +665,14 @@ export const checklist: Area[] = [
         "Print Single Pattern produced 148 sheets on 65 drivers, including two that waited for paper. Every ink dot matched within four dots. Compare the whole capture or choose a different archived page.",
         "multi-page-printer-jobs",
       ),
+      compared(
+        "Print copy on standard paper",
+        "All 568 placements of 284 Atari sheets preserved the embedded dots. A test sheet lets you check width, height and the margins. The print copy checks every page for clipped ink.",
+        "paper-placement-and-calibration",
+      ),
       partial(
         "Printed size and printer differences",
-        "The player reads the nominal dot pitch for all 68 printer profiles. Physical margins, paper feed and scaling still need a test on the printer. Check the PDF dimensions before printing.",
+        "The player reads the nominal dot pitch for all 68 printer profiles. Use Check printed size to allow for margins and scaling. Physical paper feed and repeatability still depend on your printer.",
         report + "#score",
       ),
     ],

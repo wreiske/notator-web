@@ -52,6 +52,18 @@ The [Atari laser printer](https://atarimuseum.nl/wp-content/uploads/2018/07/SLM8
 
 The [comparison runs](../../tools/oracle/321.md#parallel-printer-pages) measure data before it reaches any equipment. Margins, clipping, ribbon wear, paper feed, driver substitutions and scaling at the destination still need a physical print check.
 
+## Check printed size
+
+Open **Score → IMG / PDF → Check printed size** to put an Atari print on a standard sheet without changing its driver. Choose A4, Letter, Legal, A3, A2 or Tabloid and an orientation. The controls apply only to **Save print copy (.PDF)**. The ordinary PDF and .IMG use the size shown under the main preview.
+
+1. Save **Test sheet (.PDF)**. Print it at 100% with the same paper, tray and printer settings you plan to use. Disable automatic fitting.
+2. Measure the horizontal and vertical sides of the 100 mm square between the centres of the corner crosses. Enter both readings. A width of 98 mm applies a horizontal correction of 100/98. The height has its own correction.
+3. On each edge, read the first complete mark. The marks are one millimetre apart. Enter the largest of those four distances as **Margin**. Zero checks only the paper boundary.
+4. Inspect the small preview. The dashed outline marks the protected edge. Use **Shift the score** to move the whole print in millimetres. Positive values move right or down. Changing paper or orientation resets the measurements.
+5. Choose **Save print copy (.PDF)**. Every page must clear the margin before the player downloads the copy. Use the same 100% setting to print it.
+
+The player centres the source bitmap on the sheet, scales each axis by 100 divided by its measurement and applies the offsets in corrected units. It checks the outer edges of set bits, including partial bytes. Only blank paper may cross a margin. The PDF contains the original one-bit rows, so the correction never rescales the stored bitmap. A printer can still introduce nonuniform feed or change its scaling by tray or driver. See the [file-backed comparison](../../tools/oracle/321.md#paper-placement-and-calibration).
+
 ## PDF page size
 
 **IMG / PDF** shows the intended dimensions in millimeters. A4 uses 210 × 297 mm and Letter uses 8.5 × 11 inches. An original or song printer uses the bitmap dimensions divided by its nominal resolution. The PDF page size therefore avoids interpreting the sign-extended pixel word as an unsigned length. At 180 dpi the 1,064 × 710 page measures 150.1 × 100.2 mm. The .IMG export still writes the original header.

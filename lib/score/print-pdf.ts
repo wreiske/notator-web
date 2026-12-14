@@ -1,4 +1,13 @@
 import type { ImageProfile } from "./img";
+import {
+  checkPlacement,
+  inkBounds,
+  paperSize,
+  placeOnPaper,
+  type TargetPaper,
+  type PaperSetup,
+} from "./paper-check";
+import { printerTestMarks } from "./printer-test";
 
 const encoder = new TextEncoder();
 const limit = 128 * 1024 * 1024;
@@ -17,7 +26,7 @@ export function sheetDimensions({ paper, printer }: ImageProfile) {
     height > 8192 ||
     width * height > (printer.pitch ? 24_000_000 : 16_000_000) ||
     pitch.length !== 2 ||
-    pitch.some(n => !Number.isInteger(n) || n < 1 || n > 1200) ||
+    pitch.some((n) => !Number.isInteger(n) || n < 1 || n > 1200) ||
     ![72, 180, 300].includes(dpi)
   )
     throw new Error("Invalid score page size.");
@@ -40,6 +49,8 @@ export function sheetDimensions({ paper, printer }: ImageProfile) {
   return {
     w,
     h,
+    mmWidth: mm[0],
+    mmHeight: mm[1],
     label: mm.map((n) => Number(n.toFixed(1))).join(" × ") + " mm",
   };
 }
@@ -56,19 +67,9 @@ async function imageStream(page: Uint8Array, signal?: AbortSignal) {
   return { data: raw, filter: "" };
 }
 
-/** One lossless image per page. Construct the PDF in order and release
- * each uncompressed page before rendering the next. No fonts, source
- * song bytes, paths or arbitrary text enter the PDF syntax. */
-export async function scorePdf(
-  profile: ImageProfile,
-  count: number,
-  readPage: (index: number) => Promise<Uint8Array>,
-  signal?: AbortSignal,
-) {
-  const { width, height } = profile.printer;
-  const { w, h } = sheetDimensions(profile);
-  if (!Number.isInteger(count) || count < 1 || count > 65534)
-    throw new Error("Invalid score page count.");
+const points = (mm: number) => Number(((mm * 72) / 25.4).toFixed(7));
+
+function pdfFile() {
   const parts: BlobPart[] = [];
   const offsets = [0];
   let length = 0;
@@ -89,11 +90,64 @@ export async function scorePdf(
     } else write(" >>\n");
     write("endobj\n");
   }
-  signal?.throwIfAborted();
   write("%PDF-1.7\n%âãÏÓ\n");
   object(
     "/Type /Catalog /Pages 2 0 R /ViewerPreferences << /PrintScaling /None /PickTrayByPDFSize true >>",
   );
+
+  function finish() {
+    const start = length;
+    write(`xref\n0 ${offsets.length}\n0000000000 65535 f \n`);
+    write(
+      offsets
+        .slice(1)
+        .map((n) => String(n).padStart(10, "0") + " 00000 n \n")
+        .join(""),
+    );
+    write(
+      `trailer\n<< /Root 1 0 R /Size ${offsets.length} >>\nstartxref\n${start}\n%%EOF\n`,
+    );
+    return new Blob(parts, { type: "application/pdf" });
+  }
+
+  return { object, finish };
+}
+
+/** A vector ruler, on a separate sheet with no song data. */
+export function printerTestSheet(target: TargetPaper) {
+  const paper = paperSize(target);
+  const { object, finish } = pdfFile();
+  object(
+    `/Type /Pages /Count 1 /Kids [3 0 R] /MediaBox [0 0 ${points(paper.width)} ${points(paper.height)}]`,
+  );
+  object(
+    "/Type /Page /Parent 2 0 R /Contents 4 0 R /Resources << /Font << /Regular 5 0 R /Bold 6 0 R >> >>",
+  );
+  object("", new Blob([printerTestMarks(paper)]));
+  object("/Type /Font /Subtype /Type1 /BaseFont /Helvetica");
+  object("/Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold");
+  return finish();
+}
+
+/** One lossless image per page. Construct the PDF in order and release
+ * each uncompressed page before rendering the next. No fonts, source
+ * song bytes, paths or arbitrary text enter the PDF syntax. */
+export async function scorePdf(
+  profile: ImageProfile,
+  count: number,
+  readPage: (index: number) => Promise<Uint8Array>,
+  signal?: AbortSignal,
+  setup?: PaperSetup,
+) {
+  const { width, height } = profile.printer;
+  const pageSize = sheetDimensions(profile);
+  const placement = setup ? placeOnPaper(pageSize, setup) : undefined;
+  const w = placement ? points(placement.paper.width) : pageSize.w;
+  const h = placement ? points(placement.paper.height) : pageSize.h;
+  if (!Number.isInteger(count) || count < 1 || count > 65534)
+    throw new Error("Invalid score page count.");
+  signal?.throwIfAborted();
+  const { object, finish } = pdfFile();
   const kids = Array.from({ length: count }, (_, i) => 3 + 3 * i + " 0 R");
   object(
     `/Type /Pages /Count ${count} /Kids [${kids.join(" ")}] /MediaBox [0 0 ${w} ${h}]`,
@@ -101,8 +155,14 @@ export async function scorePdf(
   // Keep both edges just inside the sheet. Without this guard, a
   // fractional transform can move the first row to y = -1 in PDFium.
   const edge = Math.ceil(Math.max(w, h) * 2 ** -22 * 10000) / 10000;
+  const widthPt = placement ? points(placement.width) : w;
+  const heightPt = placement ? points(placement.height) : h;
+  const x = placement ? points(placement.x) : 0;
+  const y = placement
+    ? points(placement.paper.height - placement.y - placement.height)
+    : 0;
   const draw = new Blob([
-    `q ${(w - 2 * edge).toFixed(7)} 0 0 ${(h - 2 * edge).toFixed(7)} ${edge} ${edge} cm /Score Do Q`,
+    `q ${(widthPt - 2 * edge).toFixed(7)} 0 0 ${(heightPt - 2 * edge).toFixed(7)} ${(x + edge).toFixed(7)} ${(y + edge).toFixed(7)} cm /Score Do Q`,
   ]);
   for (let i = 0; i < count; i++) {
     signal?.throwIfAborted();
@@ -110,6 +170,11 @@ export async function scorePdf(
     signal?.throwIfAborted();
     if (bits.byteLength !== Math.ceil(width / 8) * height)
       throw new Error("Incomplete score bitmap.");
+    if (placement) {
+      const check = checkPlacement(placement, inkBounds(bits, profile.printer));
+      if (check.warning)
+        throw new Error("Page " + (i + 1) + ". " + check.warning);
+    }
     const { data, filter } = await imageStream(bits, signal);
     signal?.throwIfAborted();
     const page = 3 + i * 3;
@@ -123,16 +188,5 @@ export async function scorePdf(
       data,
     );
   }
-  const start = length;
-  write(`xref\n0 ${offsets.length}\n0000000000 65535 f \n`);
-  write(
-    offsets
-      .slice(1)
-      .map((n) => String(n).padStart(10, "0") + " 00000 n \n")
-      .join(""),
-  );
-  write(
-    `trailer\n<< /Root 1 0 R /Size ${offsets.length} >>\nstartxref\n${start}\n%%EOF\n`,
-  );
-  return new Blob(parts, { type: "application/pdf" });
+  return finish();
 }

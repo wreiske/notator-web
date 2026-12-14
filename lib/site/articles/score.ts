@@ -180,6 +180,18 @@ export const scoreGuides: Guide[] = [
         note: "A 1064-dot line measures about 150 mm at 180 dpi and 90 mm at 300 dpi. The PDF keeps that distinction. Actual pixels zooms the preview on screen.",
       },
       {
+        title: "Check the printed size with a ruler",
+        body: "If a score prints smaller than the Atari original or the printer cuts off a staff, open **IMG / PDF → Check printed size**. Choose the paper and orientation first.",
+        steps: [
+          "Save **Test sheet (.PDF)** and print it at 100%. Turn off Fit. Measure the width and height of the square between the corner crosses.",
+          "Enter the two lengths in millimetres. If the square measures 98 mm across and 100 mm down, only the width needs correction.",
+          "Read the first complete mark at each edge. Set **Margin** to the largest distance. The dashed line in the preview shows that boundary.",
+          "Use **Shift the score** or choose larger paper if the ink crosses the line. Changing paper resets the measurements.",
+          "Choose **Save print copy (.PDF)** and print at 100% with the same settings. The player checks every page, including the ones outside the preview.",
+        ],
+        note: "The correction applies only to this PDF copy. The song, printer driver, regular PDF and GEM image keep their settings.",
+      },
+      {
         title: "Match an old printer",
         body: "A Notator printer file can tell you how far apart the staves were and how large the page should be. The score grid and the printer’s dots per inch can differ.",
         steps: [
