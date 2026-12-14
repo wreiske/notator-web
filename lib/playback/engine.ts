@@ -1456,6 +1456,8 @@ export class PlaybackEngine {
     // A loop, its release, or the beginning of another window can already
     // be in the output queue. Rebuild from the audible position.
     if (this.state === "playing") this.seekSongTick(this.getSongTick());
+    else if (this.getSongTick() > this.timerLimit())
+      this.seekSongTick(this.timerLimit(), false);
     else {
       this.resetTrackState();
       this.pausePosition = Math.min(this.pausePosition, this.playUntil(this.currentArrangementIndex));
@@ -2081,7 +2083,7 @@ export class PlaybackEngine {
     if (!this.song) return;
     this.externalResume = false;
     const first = this.isUsingArrangement() ? Math.min(0, this.song.startTick ?? 0) : 0;
-    const clamped = Math.max(first, this.quantizeTick(songTick));
+    const clamped = Math.min(this.timerLimit(), Math.max(first, this.quantizeTick(songTick)));
 
     if (!this.isUsingArrangement()) {
       this.seekTo(clamped, chase);
@@ -2301,7 +2303,7 @@ export class PlaybackEngine {
       this.state = "stopped";
       this.seekSongTick(startTarget, false);
     } else {
-      const clamped = Math.max(0, startTarget);
+      const clamped = Math.min(this.timerLimit(), Math.max(0, startTarget));
       this.pausePosition = clamped;
       this.resetTrackState();
       if (clamped > 0) this.resetTrackStateFromTick(clamped);
@@ -2552,6 +2554,10 @@ export class PlaybackEngine {
       arrangementIndex >= this.song.arrangement.length
     )
       return;
+    if (this.song.arrangement[arrangementIndex].tickPosition > this.timerLimit()) {
+      this.seekSongTick(this.timerLimit());
+      return;
+    }
 
     this.callbacks.onBufferReset?.();
     const wasPlaying = this.state === "playing";
@@ -2801,11 +2807,18 @@ export class PlaybackEngine {
       (song.tracks32Mode && c.upperActive && loops(c.pattern + 1, c.muteMaskHi)));
   }
 
+  /** N:16410 tests the global position even before the last row or
+   * a later Stop marker. A shorter arrangement still ends normally. */
+  private timerLimit(): number {
+    if (this.endingMode !== "atari" || this.external?.timecode ||
+        this.loopEnabled || this.editorLength !== null) return Infinity;
+    return this.song?.atariStop?.lastTick ?? Infinity;
+  }
+
   private playUntil(row: number): number {
-    if (!this.openEnd(row)) return this.rowLength(row) || Infinity;
-    const limit = this.song?.atariStop;
-    if (this.endingMode !== "atari" || !limit || this.external?.timecode) return Infinity;
-    return Math.max(0, limit.lastTick - (this.song?.arrangement[row]?.tickPosition ?? 0));
+    const length = this.openEnd(row) ? Infinity : this.rowLength(row) || Infinity;
+    const base = this.song?.arrangement[row]?.tickPosition ?? 0;
+    return Math.min(length, Math.max(0, this.timerLimit() - base));
   }
 
   private windowed(row: number): boolean {
@@ -3000,6 +3013,8 @@ export class PlaybackEngine {
       from = end;
     } else if (row >= 0 && row + 1 < rows.length) {
       row++;
+      // A row beginning on the interrupt still has its first tick.
+      if (rows[row].tickPosition > this.timerLimit()) return null;
       if (rows[row].patternIndex === 0 && !rows[row].chains?.length)
         return null;
       transition = "row";
@@ -3080,10 +3095,9 @@ export class PlaybackEngine {
     if (!this.song) return;
     const rows = this.song.arrangement;
     const last = rows.length - 1;
-    const songEnd =
-      tail.row >= 0
-        ? rows[last].tickPosition + this.playUntil(last)
-        : this.playUntil(-1);
+    const songEnd = Math.min(this.timerLimit(), tail.row >= 0
+      ? rows[last].tickPosition + this.playUntil(last)
+      : this.playUntil(-1));
     const boundary = this.boundary(tail);
     let end = songEnd;
     let repeat = this.loopEnabled
@@ -3297,8 +3311,7 @@ export class PlaybackEngine {
       until >= end && this.song?.arrangement[span.row + 1]?.tickPosition === span.base + end;
     const terminal = this.editorLength === null && !this.loopEnabled && linear && until >= end &&
       ((span.row >= 0 && this.song?.stopTick === span.base + end) ||
-       (this.endingMode === "atari" && this.song?.atariStop?.lastTick === span.base + end &&
-        !this.external?.timecode && this.openEnd(span.row)));
+       (!nextRow && this.timerLimit() === span.base + end));
     const cut = !linear && until >= end && this.classicTiming?.release === span.base + end;
     const lastPulse = terminal || nextRow || cut ? span.base + end : absEnd;
     // START may sound a pickup before bar one. F8 begins at zero.

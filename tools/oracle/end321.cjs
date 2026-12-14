@@ -19,10 +19,63 @@ for (const bpm of [25, 46, 60, 120, 144, 145, 250])
   for (const scale of [1, 2])
     boundary[bpm + "-" + scale] = [bpm, scale, true, 6];
 const positions = { last: [120, 1, true, 6], beyond: [120, 1, true, 6] };
-const cases = { ...full, ...boundary, ...positions };
+const rows = {};
+for (const bpm of [120, 145])
+  for (const scale of [1, 2])
+    for (const placement of [
+      "marker",
+      "split",
+      "splitmarker",
+      "onmarker",
+      "same",
+      "near",
+      "before",
+    ])
+      rows[placement + "_" + bpm + "_" + scale] = [
+        bpm,
+        scale,
+        true,
+        5,
+        placement,
+      ];
+const cases = { ...full, ...boundary, ...positions, ...rows };
 
 async function input(name) {
-  const [tempo, scale, arrange] = cases[name];
+  const [tempo, scale, arrange, , placement] = cases[name];
+  if (placement) {
+    // Keep the first boundary song unchanged up to the new commands.
+    const d = await openSonDocument(await input("120-" + scale));
+    try {
+      const edge = 1038848 / scale;
+      d.setTempo(tempo);
+      const first = d.arrangeEntries()[0];
+      function insert(tick, pattern) {
+        const entry = { ...first, tick, pattern };
+        if (!pattern) entry.name = "";
+        assert(d.insertArrangeEntry(entry) >= 0);
+      }
+      if (placement.startsWith("split")) insert(edge + 64, 2);
+      if (placement === "onmarker") insert(edge, 2);
+      if (placement === "before") insert(edge - 24, 2);
+      if (placement.endsWith("marker") || placement === "before")
+        insert(edge + 128, 0);
+      if (placement === "same") insert(edge, 0);
+      if (placement === "near") insert(edge - 16, 0);
+      if (
+        placement.startsWith("split") ||
+        placement === "onmarker" ||
+        placement === "before"
+      ) {
+        d.createTrack(2, 0);
+        const offset = placement === "before" ? 20 : 0;
+        for (let i = 0; i < 10; i++)
+          assert(d.insertEvent(2, 0, 11, i + offset, 5, i + 64, 0) >= 0);
+      }
+      return Buffer.from(d.toBytes());
+    } finally {
+      d.close();
+    }
+  }
   const doc = await openSonDocument(await song(tempo, scale, 0));
   try {
     while (doc.arrangeEntries().length > 1) doc.deleteArrangeEntry(1);
@@ -72,7 +125,13 @@ async function compare(doc, folder, name) {
   const { pollAfter, lastTick } = s.atariStop;
   assert.equal(lastTick * scale, 1038848);
   assert.equal(pollAfter * scale, 1037824);
-  assert(s.stopTick == null);
+  const placement = rows[name]?.[4];
+  if (!placement || placement === "split") assert(s.stopTick == null);
+  else
+    assert.equal(
+      s.stopTick,
+      lastTick + (placement === "near" ? -16 : placement === "same" ? 0 : 128),
+    );
   const end = long ? lastTick + 64 : 3456;
   const timeline = [];
   const configure = (e) => e.setEndingMode("atari");
@@ -99,13 +158,60 @@ async function compare(doc, folder, name) {
   assert.deepEqual(raw.splice(-16), sweep);
   assert.deepEqual(b.immediate.filter((m) => m[1] === 123).slice(-16), sweep);
   const stop = entries.find((e) => e.branch === "limit" || e.branch === "stop");
+  const expected = raw.filter((m) => m[0] !== 242);
+  const actual = b.messages.map((m) => m.bytes);
+  if (placement) {
+    assert.equal(ref.clocks.length, b.clocks.length);
+    // The incoming row owns the last tick. P_PATT 0 there precedes a
+    // controller on the outgoing row. An earlier Stop wins outright.
+    const values =
+      placement === "near"
+        ? []
+        : placement === "same"
+          ? [0, 1, 2, 3]
+          : placement === "before"
+            ? [64, 65, 66, 67, 68]
+            : placement === "onmarker"
+              ? [0, 1, 2, 3, 64]
+              : [0, 1, 2, 3, 4];
+    assert.deepEqual(
+      actual.map((m) => m[2]),
+      values,
+    );
+    assert.deepEqual(actual, expected.slice(0, actual.length));
+    if (placement === "near") assert(!stop);
+    else assert.equal(stop?.branch, "limit");
+    const extra = expected.slice(actual.length);
+    if (extra.length) {
+      assert(
+        stop.live > lastTick * scale &&
+          ["onmarker", "before"].includes(placement),
+      );
+      extra.forEach((m, i) =>
+        assert.deepEqual(m, [
+          ...actual.at(-1).slice(0, 2),
+          values.at(-1) + i + 1,
+        ]),
+      );
+    }
+    console.log(
+      name,
+      "matched",
+      actual.length,
+      "clocks",
+      b.clocks.length,
+      "extra ST",
+      extra.length,
+      "timer",
+      stop?.live,
+    );
+    return;
+  }
   assert(stop, name + " STOP trace");
   if (stop.branch === "stop") {
     const poll = entries.find((e) => e.branch === "poll");
     assert(poll && poll.live > pollAfter * scale && poll.live <= stop.live);
   } else assert(stop.live >= lastTick * scale);
-  const expected = raw.filter((m) => m[0] !== 242);
-  const actual = b.messages.map((m) => m.bytes);
   const n = Math.min(actual.length, expected.length);
   assert.deepEqual(actual.slice(0, n), expected.slice(0, n));
   if (stop.live === lastTick * scale) {
@@ -137,6 +243,7 @@ async function compare(doc, folder, name) {
 async function main() {
   const [dir, mode, ...names] = process.argv.slice(2);
   assert(dir && ["record", "compare"].includes(mode));
+  if (names[0] === "rows") names.splice(0, 1, ...Object.keys(rows));
   if (mode === "record") fs.mkdirSync(dir, { recursive: true });
   for (const name of names.length ? names : Object.keys(cases)) {
     assert(Object.hasOwn(cases, name));

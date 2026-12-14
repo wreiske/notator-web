@@ -72,7 +72,7 @@ interface TransportBarProps {
   timecodeAt?: (tick: number, seconds: number) => { text:string; reference:boolean } | undefined;
   arrangeMode: boolean;
   loopEnabled: boolean;
-  endingMode?: EndingMode;
+  endingMode?: EndingMode | "saved";
   onCycleEnding?: () => void;
   classicCycle?: boolean;
   onToggleCycleTiming?: () => void;
@@ -742,7 +742,7 @@ export function TransportBar({
           },
           ...(endingMode ? [{
             label: "Playback end",
-            suffix: { auto: "Follow track loops", untilStop: "Manual stop", atari: "Atari limit", finite: "Play once" }[endingMode],
+            suffix: { auto: "Follow track loops", untilStop: "Manual stop", atari: "Atari limit", finite: "Play once", saved: "Saved Stop" }[endingMode],
             onClick: onCycleEnding,
             disabled: loopEnabled || !onCycleEnding,
           }] : []),

@@ -62,7 +62,7 @@ export const playbackGuide: Guide = {
     {
       title: "Choose where an open song ends",
       body: "If the song has no saved Stop, turn off whole-song looping and select **Flags → Playback end**. **Follow track loops** keeps repeating parts running. **Play once** uses the last pattern’s estimated length. **Manual stop** keeps the clock going, even in silence.",
-      note: "**Atari limit** stops at the timer limit in Notator 3.21. At 120 BPM that is about 45 minutes at 192 ticks per quarter or 22½ minutes at 384. The original screen could request Stop slightly earlier. The choice stays in the player and leaves the file alone.",
+      note: "At 120 BPM, **Atari limit** stops after about 45 minutes at 192 ticks per quarter or 22½ minutes at 384. If a Stop marker comes later, **Playback end** lets you switch between **Saved Stop** and **Atari limit**. A busy Atari can stop a little earlier or later. Changing this setting leaves the file alone.",
     },
     {
       title: "Narrow down a hardware issue",

@@ -140,7 +140,7 @@ export const checklist: Area[] = [
       ),
       partial(
         "Atari playback limit",
-        "3.21 has a finite timer range even without a Stop marker. Atari limit includes the final timer tick. Screen updates and busy passages can shift the original cutoff.",
+        "Atari limit also works across Arrange rows and before a later Stop. All 1,552 pulses matched in 56 tests. In six cases the Atari sent one more controller on a row change. Screen updates can also stop playback early.",
         "open-playback-and-the-atari-stop-limit",
       ),
       tested(

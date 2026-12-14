@@ -444,6 +444,84 @@ for (const arrange of [true, false]) {
   });
 }
 
+// Use short rows to exercise both sides of the measured 3.21 timer
+// interrupt without scheduling 45 minutes of unrelated music.
+function timerRows(t, edge) {
+  const result = setup(
+    t,
+    [
+      [track([on(0), off(12), on(127, 61), on(128, 62), on(129, 63)])],
+      [track([on(0, 70), on(1, 71), on(2, 72), on(3, 73)])],
+      [track([on(0, 80)])],
+    ],
+    128,
+    {
+      arrangeMode: true,
+      stopTick: 384,
+      atariStop: { lastTick: edge, pollAfter: edge - 8 },
+    },
+  );
+  result.engine.setMidiClockEnabled(true);
+  return result;
+}
+
+for (const [edge, keys] of [
+  [127, [60, 61]],
+  [128, [60, 61, 70]],
+  [130, [60, 61, 70, 71, 72]],
+]) {
+  test(`Atari limit at ${edge} wins over a later Stop and row changes`, async (t) => {
+    const { engine, pump, output, clocks } = timerRows(t, edge);
+    engine.setEndingMode("atari");
+    await engine.start();
+    for (let n = 1; n <= 22; n++) pump(n / 50);
+    assert.equal(engine.getState(), "stopped");
+    assert.deepEqual(
+      output.filter((x) => x[0] === "on").map((x) => x[1]),
+      keys,
+    );
+    assert.equal(clocks.length, Math.floor(edge / 8) + 1);
+    engine.seekSongTick(320);
+    assert.equal(engine.getSongTick(), edge);
+    engine.jumpToArrangementEntry(2);
+    assert.equal(engine.getSongTick(), edge);
+    engine.setEndingMode("auto");
+    engine.seekSongTick(320);
+    assert.equal(engine.getSongTick(), 320);
+    engine.setEndingMode("atari");
+    assert.equal(engine.getSongTick(), edge);
+  });
+}
+
+test("a saved Stop before the timer limit wins", async (t) => {
+  const { engine, pump, clocks } = timerRows(t, 512);
+  engine.setEndingMode("atari");
+  await engine.start();
+  for (let n = 1; n <= 55; n++) pump(n / 50);
+  assert.equal(engine.getState(), "stopped");
+  assert.equal(clocks.length, 49);
+});
+
+test("a stall and a whole-song loop respect the selected ending", async (t) => {
+  const { engine, pump, output } = timerRows(t, 130);
+  engine.setEndingMode("atari");
+  await engine.start();
+  pump(0.89);
+  assert.equal(engine.getState(), "stopped");
+  engine.setLoop(true);
+  await engine.start();
+  pump(1.51);
+  assert.equal(engine.getState(), "playing");
+  engine.setLoop(false);
+  assert(engine.getSongTick() <= 130);
+  engine.stop();
+  engine.setEndingMode("auto");
+  await engine.start();
+  for (let n = 1; n <= 55; n++) pump(1.51 + n / 50);
+  assert.equal(engine.getState(), "stopped");
+  assert(output.some((x) => x[1] === 80));
+});
+
 test("a locate beyond SPP range keeps Continue without claiming the last representable bar", async t => {
   const { engine } = streaming(t, true);
   const log = [];

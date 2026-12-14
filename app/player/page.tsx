@@ -1290,17 +1290,21 @@ function PlayerContent() {
     engineRef.current?.setArrangeMode(next);
   }, [arrangeMode, captureEdit, currentArrangementIndex, selectedChain]);
 
+  const lateStop = Boolean(arrangeMode && song?.arrangement.length && song.atariStop &&
+    song.stopTick != null && song.stopTick > song.atariStop.lastTick);
   const handleCycleEnding = useCallback(() => {
-    const next = ({ auto: "untilStop", untilStop: "finite", finite: "atari", atari: "auto" } as const)[endingMode];
+    const next = lateStop
+      ? (endingMode === "atari" ? "auto" : "atari")
+      : ({ auto: "untilStop", untilStop: "finite", finite: "atari", atari: "auto" } as const)[endingMode];
     setEndingMode(next);
     engineRef.current?.setEndingMode(next);
     showNotice({
-      auto: "Follow track loops until you press Stop.",
+      auto: lateStop ? "Play through to the saved Stop marker." : "Follow track loops until you press Stop.",
       untilStop: "Keep the clock running until you press Stop.",
       atari: "Stop at the 3.21 timer limit. The Atari screen could request Stop a little earlier.",
       finite: "Stop after one pass, including the final track loops.",
     }[next]);
-  }, [endingMode, showNotice]);
+  }, [endingMode, lateStop, showNotice]);
 
   const handleToggleLoop = useCallback(() => {
     const next = !loopEnabled;
@@ -3530,8 +3534,10 @@ function PlayerContent() {
         timecodeAt={timecodeAt}
         arrangeMode={arrangeMode}
         loopEnabled={loopEnabled}
-        endingMode={(arrangeMode && song.arrangement.length ? song.stopTick == null : patternLengthOverride == null)
-          ? endingMode : undefined}
+        endingMode={lateStop
+          ? (endingMode === "atari" ? "atari" : "saved")
+          : (arrangeMode && song.arrangement.length ? song.stopTick == null : patternLengthOverride == null)
+            ? endingMode : undefined}
         onCycleEnding={handleCycleEnding}
         classicCycle={classicCycle}
         atariTiming={atariTiming}
