@@ -5,6 +5,7 @@ const { song, surface } = require("../tools/oracle/staff321.cjs");
 const { sheets } = require("../tools/oracle/format321.cjs");
 const { beamDirection, beamLine } = require("../lib/score/beams.ts");
 const { ledgerColumns, augmentationDot } = require("../lib/score/stems.ts");
+const { applyPrinterDraft } = require("../lib/score/img.ts");
 
 const normal = { factor: 3, minimum: 1, maximum: 5 };
 function run(...positions) {
@@ -26,6 +27,22 @@ async function staff(key) {
     d.close();
   }
 }
+
+test("the P6 draft pass ends at column 1279 after a sloping beam on either page", async () => {
+  const { render } = require("../tools/oracle/staff-raster.cjs");
+  const printer = { dpi: 180, width: 1440, height: 528 };
+  for (const [page, y] of [[1, 340], [2, 124]]) {
+    const pixels = await render({
+      ...printer, bandRows: 24, page, bars: 6, fixed: 2, rhythm: [8],
+      seq: [64, 65, 67, 69, 71, 72, 74, 76, 72, 71, 67, 64, 60, 59, 62, 65],
+    });
+    const offset = y * printer.width / 8;
+    assert(pixels[offset + 160], "normal output retains the note");
+    applyPrinterDraft(pixels, { printer, draft: { passes: 1, trim: true, bandRows: 24 } });
+    assert(pixels[offset + 159] & 1, "last dot in the original captured row");
+    assert(!pixels.subarray(offset + 160, offset + 180).some(Boolean));
+  }
+});
 
 test("SL 3.21 chooses beam side from extreme pitches and applies a slope cutoff", () => {
   assert.equal(beamDirection(run(0, 0, 0, 8)), -1);

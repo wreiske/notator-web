@@ -1608,6 +1608,10 @@ export async function decodePrinterPage(driver: Uint8Array, data: Uint8Array) {
   return (await loadWasm()).decodePrinterPage(driver, data);
 }
 
+export async function decodePrinterJob(driver: Uint8Array, data: Uint8Array): Promise<Uint8Array[]> {
+  return (await loadWasm()).decodePrinterJob(driver, data);
+}
+
 export async function decodeGemImg(data: Uint8Array) {
   const pixels = (await loadWasm()).decodeGemImg(data);
   const header = new DataView(data.buffer, data.byteOffset, 16);

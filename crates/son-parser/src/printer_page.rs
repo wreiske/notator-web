@@ -1,12 +1,12 @@
-//! Page Preview and single-page printer captures. The .PRT sequences below
+//! Page Preview and Print Single Pattern captures. The .PRT sequences below
 //! are compared with local bytes only. No printer or path is ever opened.
 //! See docs/re/score-image.md for the 3.21 routines and measured output.
 
-const WRONG: &str =
-    "This print job does not match the song printer. Choose a single page and its original .PRT.";
+const WRONG: &str = "This print job does not match the song printer. Choose its original .PRT.";
 const SHORT: &str = "Incomplete line in the captured printer page.";
 const DRIVER: &str = "Choose a supported 3.21 printer adaptation.";
 const LIMIT: &str = "The captured page exceeds the printer dimensions.";
+const JOB_LIMIT: &str = "This print job expands to more than 64 MiB of pages.";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[cfg_attr(feature = "wasm", derive(serde::Serialize))]
@@ -27,6 +27,9 @@ pub struct PagePrinter {
     /// A feed shorter than the head can print two rows in the same place.
     #[cfg_attr(feature = "wasm", serde(skip_serializing_if = "Option::is_none"))]
     pub feed_rows: Option<u16>,
+    /// F:2d360..2d36a loads bit 0 for the F:2d2ac paper prompt.
+    #[cfg_attr(feature = "wasm", serde(skip_serializing_if = "std::ops::Not::not"))]
+    pub manual_feed: bool,
     pub can_compare: bool,
 }
 
@@ -73,6 +76,7 @@ impl PagePrinter {
                 pitch: Some([300, 300]),
                 draft: None,
                 feed_rows: None,
+                manual_feed: false,
                 can_compare: true,
             });
         }
@@ -104,6 +108,7 @@ impl PagePrinter {
                     && c.feed == b"\r\n")
                     .then_some(7)
             }),
+            manual_feed: b[11] & 1 != 0,
             can_compare: commands.is_some(),
         })
     }
@@ -134,6 +139,7 @@ fn command(b: &[u8], offset: usize, words: usize) -> Option<Vec<u8>> {
 
 struct Commands {
     start: Vec<u8>,
+    page_start: Vec<u8>,
     line: Vec<u8>,
     feed: Vec<u8>,
     end: Vec<u8>,
@@ -147,7 +153,10 @@ impl Commands {
         let feed = command(b, 96, 16)?;
         let page = command(b, 128, 16)?;
         let end = command(b, 160, 16)?;
-        start.extend(command(b, 266, 16)?);
+        // F:2d38c..2d3ea loads separate commands at slot offsets
+        // 0x4c and 0x136. Only the latter repeats after a form feed.
+        let page_start = command(b, 266, 16)?;
+        start.extend_from_slice(&page_start);
         if b[2] == 2 {
             if !start.ends_with(b"\x1b*r0A") || !end.starts_with(b"\x1b*rB") {
                 return None;
@@ -168,6 +177,7 @@ impl Commands {
         }
         Some(Self {
             start,
+            page_start,
             line,
             feed,
             end,
@@ -243,18 +253,18 @@ fn take<'a>(data: &mut &'a [u8], count: usize) -> Result<&'a [u8], &'static str>
 
 /// Decode the row data with its declared length. Never search for the next
 /// escape inside a row. A score can contain any byte including ESC and FF.
-fn pcl(
-    mut data: &[u8],
+fn pcl<'a>(
+    mut data: &'a [u8],
     compressed: bool,
     page: &[u8],
     rows: &mut [u8],
     stride: usize,
-) -> Result<(), &'static str> {
+) -> Result<&'a [u8], &'static str> {
     let mut dest = rows.chunks_exact_mut(stride);
-    if data == page {
+    if !page.is_empty() && data.starts_with(page) {
         return Err(SHORT);
     }
-    while !data.is_empty() && data != page {
+    while !data.is_empty() && (page.is_empty() || !data.starts_with(page)) {
         data = data.strip_prefix(b"\x1b*b").ok_or(WRONG)?;
         let digits = data.iter().take(6).position(|&b| b == b'W').ok_or(SHORT)?;
         let count = usize::from(decimal(take(&mut data, digits)?).ok_or(WRONG)?);
@@ -279,16 +289,16 @@ fn pcl(
             row.copy_from_slice(payload)
         }
     }
-    Ok(())
+    Ok(data)
 }
 
-fn pins(
-    mut data: &[u8],
+fn pins<'a>(
+    mut data: &'a [u8],
     b: &[u8],
     cmd: &Commands,
     width: usize,
     rows: &mut [u8],
-) -> Result<(), &'static str> {
+) -> Result<&'a [u8], &'static str> {
     let stride = width.div_ceil(8);
     let height = rows.len() / stride;
     let pins = match b[2] {
@@ -303,7 +313,7 @@ fn pins(
     let advance = if b[2] < 2 && b[7] == 1 { 2 } else { 1 };
     let mut band = 0;
     let mut pass = 0;
-    while !data.is_empty() && data != cmd.page {
+    while !data.is_empty() && (cmd.page.is_empty() || !data.starts_with(cmd.page.as_slice())) {
         if band >= height {
             return Err(LIMIT);
         }
@@ -365,17 +375,26 @@ fn pins(
     if pass != 0 || band == 0 {
         return Err(SHORT);
     }
-    Ok(())
+    Ok(data)
 }
 
-/// Accept the current .PRT exported by the loaded document. Its fixed
-/// adaptation fields also cover legacy drivers after 3.21 conversion.
+/// Page Preview prints one sheet. Keep the strict single-page contract.
 pub fn decode(driver: &[u8], data: &[u8]) -> Result<Vec<u8>, &'static str> {
+    read_job(driver, data, true)?.pop().ok_or(SHORT)
+}
+
+/// Read consecutive pages made by one Print Single Pattern command.
+/// The current .PRT also covers legacy drivers after 3.21 conversion.
+pub fn decode_job(driver: &[u8], data: &[u8]) -> Result<Vec<Vec<u8>>, &'static str> {
+    read_job(driver, data, false)
+}
+
+fn read_job(driver: &[u8], data: &[u8], single: bool) -> Result<Vec<Vec<u8>>, &'static str> {
     if driver.len() != 464 || driver[2] != 0xff {
         return Err(DRIVER);
     }
     if data.is_empty() || data.len() > 16 * 1024 * 1024 {
-        return Err("Choose a single printer page up to 16 MiB.");
+        return Err("Choose a printer capture up to 16 MiB.");
     }
     let b = &driver[44..];
     let profile = PagePrinter::from_slot(b).ok_or(DRIVER)?;
@@ -389,23 +408,44 @@ pub fn decode(driver: &[u8], data: &[u8]) -> Result<Vec<u8>, &'static str> {
         if data.len() != stride * (usize::from(lines) + 1) || data[size..].iter().any(|&x| x != 0) {
             return Err(WRONG);
         }
-        return Ok(data[..size].to_vec());
+        return Ok(vec![data[..size].to_vec()]);
     }
     let cmd = Commands::read(b).ok_or(DRIVER)?;
-    let body = data
+    let mut body = data
         .strip_prefix(cmd.start.as_slice())
         .and_then(|d| d.strip_suffix(cmd.end.as_slice()))
         .ok_or(WRONG)?;
     if body.is_empty() {
         return Err(SHORT);
     }
-    let mut rows = vec![0u8; size];
-    if b[2] == 2 {
-        pcl(body, b[3] == 1, &cmd.page, &mut rows, stride)?;
-    } else {
-        pins(body, b, &cmd, width, &mut rows)?;
+    let mut pages = Vec::new();
+    // Never split on a byte pattern inside raster data. Only a complete
+    // row or a whole group of interlaced passes can end a page.
+    loop {
+        if pages.len() >= (64 * 1024 * 1024) / size {
+            return Err(JOB_LIMIT);
+        }
+        let mut rows = vec![0u8; size];
+        body = if b[2] == 2 {
+            pcl(body, b[3] == 1, &cmd.page, &mut rows, stride)?
+        } else {
+            pins(body, b, &cmd, width, &mut rows)?
+        };
+        pages.push(rows);
+        if body.is_empty() || body == cmd.page {
+            return Ok(pages);
+        }
+        if single || cmd.page.is_empty() {
+            return Err(WRONG);
+        }
+        body = body
+            .strip_prefix(cmd.page.as_slice())
+            .and_then(|page| page.strip_prefix(cmd.page_start.as_slice()))
+            .ok_or(WRONG)?;
+        if body.is_empty() {
+            return Err(SHORT);
+        }
     }
-    Ok(rows)
 }
 
 #[cfg(test)]
@@ -429,6 +469,58 @@ mod tests {
         cmd(&mut p, 128, b"\x0c");
         cmd(&mut p, 160, b"END");
         p
+    }
+
+    #[test]
+    fn pattern_feeds_only_split_after_a_full_raster_command() {
+        let mut p = printer(0, 1, 3);
+        cmd(&mut p, 266, b"NEXT");
+        let body = b"STARTNEXT\x1b*\x03\x05\0\x0cNEXT\r\x0cNEXT\x1b*\x03\x01\0\x80\rEND";
+        let pages = decode_job(&p, body).unwrap();
+        assert_eq!(pages.len(), 2);
+        assert_eq!(pages[1][0], 128);
+        assert!(pages[0].iter().any(|&b| b != 0));
+        assert!(decode(&p, body).is_err());
+        for length in 0..body.len() {
+            assert!(decode_job(&p, &body[..length]).is_err());
+        }
+        for malformed in [
+            b"STARTNEXT\x0cNEXT\x1b*\x03\x01\0\x80\rEND".as_slice(),
+            b"STARTNEXT\x1b*\x03\x01\0\x80\r\x0cNEXTEND",
+            b"STARTNEXT\x1b*\x03\x01\0\x80\r\x0c\x1b*\x03\x01\0\x80\rEND",
+        ] {
+            assert!(decode_job(&p, malformed).is_err());
+        }
+        p[54] = 1;
+        assert!(decode_job(&p, body).is_err(), "incomplete pin pass");
+    }
+
+    #[test]
+    fn pattern_feed_supports_uncompressed_and_paired_pcl_pages() {
+        for packed in [false, true] {
+            let p = single(packed);
+            let cmd = Commands::read(&p[44..]).unwrap();
+            let row = if packed {
+                b"\x1b*b2W\x07\x0c".as_slice()
+            } else {
+                b"\x1b*b8W\x0c\x0c\x0c\x0c\x0c\x0c\x0c\x0c"
+            };
+            let mut job = cmd.start;
+            for n in 1..=3 {
+                if n > 1 {
+                    job.extend_from_slice(&cmd.page);
+                    job.extend_from_slice(&cmd.page_start);
+                }
+                job.extend_from_slice(&row.repeat(n));
+            }
+            job.extend_from_slice(&cmd.end);
+            let pages = decode_job(&p, &job).unwrap();
+            assert_eq!(pages.len(), 3);
+            for (i, page) in pages.iter().enumerate() {
+                assert!(page[..8 * (i + 1)].iter().all(|&x| x == 12));
+                assert!(page[8 * (i + 1)..].iter().all(|&x| x == 0));
+            }
+        }
     }
 
     #[test]

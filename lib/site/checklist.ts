@@ -625,6 +625,11 @@ export const checklist: Area[] = [
         "Two scores on 65 parallel drivers and three SLM page sizes gave 136 pages. All ink matched within four dots using the original draft settings. Compare print opens .PRN and .BIN locally. You can also match the SMM804 paper feed.",
         "parallel-printer-pages",
       ),
+      compared(
+        "Multi-page printer jobs",
+        "Print Single Pattern produced 148 sheets on 65 drivers, including two that waited for paper. Every ink dot matched within four dots. Compare the whole capture or choose a different archived page.",
+        "multi-page-printer-jobs",
+      ),
       partial(
         "Printed size and printer differences",
         "The player reads the nominal dot pitch for all 68 printer profiles. Physical margins, paper feed and scaling still need a test on the printer. Check the PDF dimensions before printing.",

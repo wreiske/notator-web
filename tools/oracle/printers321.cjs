@@ -45,6 +45,28 @@ async function fixture(p) {
   try {
     const prt = fs.readFileSync(p.file);
     doc.loadPrt(prt);
+    if (p.whole) {
+      // Save through the 3.21 conversion first to include legacy
+      // adaptations. Keep the mechanism and dot pitch, shorten the
+      // printable area to exercise page feeds on a six-bar example.
+      const { dpi, bandRows, width } = doc.printPageLayout().pagePrinter;
+      const driver = Buffer.from(doc.savePrt());
+      driver.writeUInt16BE(Math.ceil((2.9 * dpi) / bandRows) * bandRows, 48);
+      doc.loadPrt(driver);
+      const passes = p.type === 2 || width >= 2700 ? 9 : 5;
+      // Two A3 adaptations pause between sheets for manual loading.
+      const feed = driver[55] & 1 ? "@1600 c @1600 c 28 " : "";
+      // Edit → Printer → Print Single Pattern.
+      const actions =
+        "28 @55 18 @85 480,8 @44 480,75 @30 l L @85 337,345 l L " +
+        "@70 c @85 c " + feed + "@1600 c ".repeat(passes - (feed ? 2 : 0)).trimEnd();
+      return {
+        son: Buffer.from(doc.toBytes()),
+        keys: Buffer.from(plan({ actions, capture: false })),
+        clock: Buffer.alloc(180, 254),
+        seconds: Math.ceil((passes * 1622 + 350) / 69),
+      };
+    }
     const short =
       p.type === 2
         ? p.width >= 2200
@@ -206,5 +228,5 @@ async function main() {
   console.log({ count, failed, ...totals });
   if (failed) process.exitCode = 1;
 }
-module.exports = { capture, drivers, fixture, compare };
+module.exports = { capture, drivers, fixture, compare, dots };
 if (require.main === module) void main();

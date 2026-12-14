@@ -19,7 +19,7 @@ import { triggerDownload } from "@/lib/notator/download";
 import { imageSheets, type ScoreOutput } from "./score-output";
 import { watchPreview, rasterPage } from "./score-raster";
 import { compareInk, matchBracket } from "@/lib/score/print-compare";
-import { PrintComparison, openArchive, type ArchivePage, type PreviewMode, type BracketMode } from "./PrintComparison";
+import { PrintComparison, archivePage, openArchive, type ArchivePage, type PreviewMode, type BracketMode } from "./PrintComparison";
 
 interface Props {
   score: ScoreOutput;
@@ -72,7 +72,7 @@ export function ScoreImageDialog({ score, name, printerDriver, close }: Props) {
     ? imageProfile(mode, paper, dpi, loaded, { ...device, pitch }, legacyHead)
     : job?.profile, [job, mode, device, pitch, paper, dpi, loaded, legacyHead]);
   const printer = output?.printer;
-  const original = archive?.index === index ? archive : undefined;
+  const original = useMemo(() => archivePage(archive, index), [archive, index]);
   const shown = original && previewMode === "archive" ? original.pixels : preview;
   const diff = useMemo(() =>
     original && preview && printer && previewMode === "changes"
@@ -139,6 +139,10 @@ export function ScoreImageDialog({ score, name, printerDriver, close }: Props) {
   useEffect(() => () => exporting.current?.abort(), []);
 
   function showPage(number: number) {
+    if (number !== index) {
+      setArchive(a => a?.job ? archivePage(a, number) : a);
+      if (bracket.mode === "archive") setBracket({ mode: "natural" });
+    }
     setActual(false);
     setPreview(undefined);
     setError("");
@@ -190,11 +194,11 @@ export function ScoreImageDialog({ score, name, printerDriver, close }: Props) {
       const { columns, rows } = printerTiles(printer);
       const fixed = (side: 1 | -1) => Array<1 | -1>(columns * rows).fill(side);
       const renderSide = async (dir: 1 | -1) => {
-        const [sheet] = imageSheets(score, {
+        const pages = imageSheets(score, {
           ...job.profile.page, legacyEndBracket: true, legacyBracketStrips: fixed(dir),
           legacySlurs, legacyFontReduction, legacyNarrow,
         });
-        return rasterPage(sheet, job.profile, request.signal);
+        return rasterPage(pages[index], job.profile, request.signal);
       };
       const strips =
         mode === "archive" && original
@@ -257,7 +261,7 @@ export function ScoreImageDialog({ score, name, printerDriver, close }: Props) {
     }
   }
 
-  const sheet = job?.sheets[0];
+  const sheet = job?.sheets[index];
   const overflow = sheet?.getAttribute("data-legacy-overflow");
   const hasTie = sheet?.hasAttribute("data-legacy-end-tie");
   const mark = overflow != null ? "print grid" : hasTie ? "end tie" : "end bracket";
@@ -367,6 +371,7 @@ export function ScoreImageDialog({ score, name, printerDriver, close }: Props) {
             name={score.printLayout?.printerAdaptationName}
             pitch={printer.pitch}
             original={device.pitch ?? [device.dpi, device.dpi]}
+            manualFeed={device.manualFeed}
             inferred={!device.pitch}
             changed={!!pitch}
             setPitch={setPitch}
@@ -407,7 +412,7 @@ export function ScoreImageDialog({ score, name, printerDriver, close }: Props) {
               className="mt-1"
               checked={legacyEndBracket}
               onChange={(e) => {
-                showPage(0);
+                showPage(index);
                 setLegacyEndBracket(e.target.checked);
                 setBracket({ mode: "natural" });
               }}
@@ -489,6 +494,13 @@ export function ScoreImageDialog({ score, name, printerDriver, close }: Props) {
         {printer && <PrintComparison
           device={!!capture}
           index={index} archive={original} load={compare}
+          selectCapture={page => {
+            setArchive(archivePage(archive, index, page));
+            if (bracket.mode === "archive") {
+              setBracket({ mode: "natural" });
+              showPage(index);
+            }
+          }}
           mode={previewMode} setMode={setPreviewMode} diff={diff}
           radius={radius} setRadius={setRadius}
           bracket={overflow === "1" && legacyEndBracket ? bracket.mode : undefined}
@@ -579,11 +591,12 @@ export function ScoreImageDialog({ score, name, printerDriver, close }: Props) {
 }
 
 function PrinterPitch({
-  name, pitch, original, inferred, changed, setPitch,
+  name, pitch, original, manualFeed, inferred, changed, setPitch,
 }: {
   name?: string;
   pitch: readonly [number, number];
   original: readonly [number, number];
+  manualFeed?: boolean;
   inferred: boolean;
   changed: boolean;
   setPitch: (pitch?: readonly [number, number]) => void;
@@ -598,7 +611,14 @@ function PrinterPitch({
       <summary className="cursor-pointer wrap-anywhere">
         {name || "Song printer"} · {pitch[0]} × {pitch[1]} dpi
         {changed ? " · Custom" : inferred ? " · Estimated" : ""}
+        {manualFeed && " · Manual feed"}
       </summary>
+      {manualFeed && (
+        <p className="mt-2 text-notator-text-muted">
+          On the Atari, load the next sheet and press a key between pages.
+          PDF and image exports include every page without pausing.
+        </p>
+      )}
       <p className="mt-2 text-notator-text-muted">
         {inferred && "This driver has no recognized dot pitch. "}
         Set the horizontal and vertical dots per inch for the PDF and GEM image.

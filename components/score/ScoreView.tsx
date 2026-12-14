@@ -1004,7 +1004,11 @@ export function ScoreView({
                               };
                               const a = endpoint(left);
                               const b = endpoint(right);
+                              // The Atari fills an integer polygon (F:24ec2).
+                              // A faint edge in the next 16-dot word can make
+                              // a draft printer copy 32 extra dots per row.
                               return <polygon key={`${level}-${index}`}
+                                shapeRendering={printStep ? "crispEdges" : undefined}
                                 points={`${left-edge},${a} ${right+edge},${b} ${right+edge},${b+weight} ${left-edge},${a+weight}`}
                                 fill={pal.ink} />;
                             };

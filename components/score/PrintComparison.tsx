@@ -2,7 +2,7 @@ import { useRef } from "react";
 import type { InkComparison } from "@/lib/score/print-compare";
 import type { ImgPrinter } from "@/lib/son-parser/types";
 import { applyPrinterFeed, type ImageProfile } from "@/lib/score/img";
-import { decodeGemImg, decodePrinterPage } from "@/lib/son-parser/wasm-adapter";
+import { decodeGemImg, decodePrinterJob } from "@/lib/son-parser/wasm-adapter";
 
 export type ArchivePage = {
   index: number;
@@ -10,7 +10,24 @@ export type ArchivePage = {
   pixels: Uint8Array;
   differentHeader: boolean;
   device?: boolean;
+  job?: { pages: Uint8Array[]; selected: number };
 };
+
+/** Follow the score page by default. One loose image remains associated
+ * with the page it was opened on. A complete job can also be re-paired
+ * by hand, e.g. when the old range started one sheet earlier. */
+export function archivePage(
+  archive: ArchivePage | undefined,
+  index: number,
+  selected?: number,
+): ArchivePage | undefined {
+  if (!archive?.job) return archive?.index === index ? archive : undefined;
+  if (selected === undefined && archive.index === index) return archive;
+  const pages = archive.job.pages;
+  const page = selected ?? Math.min(index, pages.length - 1);
+  if (!pages[page]) return;
+  return { ...archive, index, pixels: pages[page], job: { pages, selected: page } };
+}
 export type PreviewMode = "print" | "archive" | "changes";
 export type BracketMode = "natural" | "above" | "below" | "archive";
 
@@ -24,20 +41,25 @@ export async function openArchive(
   if (file.size > 16 * 1024 * 1024)
     throw new Error(
       driver
-        ? "Choose a single printer page up to 16 MiB."
+        ? "Choose a printer capture up to 16 MiB."
         : "Choose a GEM .IMG page up to 16 MiB.",
     );
   const data = new Uint8Array(await file.arrayBuffer());
   if (driver && !/\.img$/i.test(file.name)) {
-    const pixels = applyPrinterFeed(await decodePrinterPage(driver, data), feed);
-    if (pixels.length !== Math.ceil(printer.width / 8) * printer.height)
-      throw new Error("Choose the song printer for this page.");
+    const pages = (await decodePrinterJob(driver, data)).map((page) => {
+      const pixels = applyPrinterFeed(page, feed);
+      if (pixels.length !== Math.ceil(printer.width / 8) * printer.height)
+        throw new Error("Choose the song printer for this page.");
+      return pixels;
+    });
+    const selected = pages.length > 1 ? Math.min(index, pages.length - 1) : 0;
     return {
       index,
       name: file.name,
-      pixels,
+      pixels: pages[selected],
       differentHeader: false,
       device: true,
+      ...(pages.length > 1 ? { job: { pages, selected } } : {}),
     };
   }
   const page = await decodeGemImg(data);
@@ -60,6 +82,7 @@ type Props = {
   index: number;
   device?: boolean;
   archive?: ArchivePage;
+  selectCapture?: (page: number) => void;
   load: (file?: File) => void;
   mode: PreviewMode;
   setMode: (mode: PreviewMode) => void;
@@ -76,6 +99,7 @@ export function PrintComparison({
   index,
   device,
   archive,
+  selectCapture,
   load,
   mode,
   setMode,
@@ -121,7 +145,7 @@ export function PrintComparison({
         {!archive ? (
           <span className="text-notator-text-muted">
             {device
-              ? "Open a single .PRN or .BIN capture from this printer, or a matching .IMG. Files stay on this device."
+              ? "Open a .PRN or .BIN job from this printer, or a matching .IMG. Files stay on this device."
               : "Check an old Atari print on this device."}
           </span>
         ) : (
@@ -141,6 +165,22 @@ export function PrintComparison({
       {archive && (
         <>
           <div className="flex flex-wrap items-end gap-2">
+            {archive.job && selectCapture && (
+              <label className="grid grow gap-1">
+                Capture page
+                <select
+                  className="notator-piano-roll-select"
+                  value={archive.job.selected}
+                  onChange={(e) => selectCapture(Number(e.target.value))}
+                >
+                  {archive.job.pages.map((_, page, pages) => (
+                    <option key={page} value={page}>
+                      {page + 1} of {pages.length}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
             <label className="grid grow gap-1">
               Preview
               <select
@@ -197,8 +237,14 @@ export function PrintComparison({
           <p className="text-notator-text-muted">
             {archive.differentHeader &&
               "The header specifies a different pixel size. "}
-            Comparing page {index + 1} at the same dot positions. Only the new
-            print is exported.
+            {archive.job ? (
+              <span className={archive.job.selected !== index ? "font-semibold text-notator-amber" : undefined}>
+                Comparing print page {index + 1} with capture page {archive.job.selected + 1}.{" "}
+              </span>
+            ) : (
+              <>Comparing page {index + 1} at the same dot positions.{" "}</>
+            )}
+            Only the new print is exported.
           </p>
         </>
       )}

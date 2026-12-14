@@ -34,7 +34,11 @@ The [C. Itoh manual](https://manualzz.com/doc/59814601/c.itoh-8510a-user-manual)
 
 **Match the 3.21 draft printer** reproduces a special case on EPSONMFD and P6_DRAFT. F:2d120–2d168 scans 16-dot words of the left half of each pass before it knows the final length of the line. F:2d18a–2d23a combines pairs of dots into a single strike. On a staff with sparse marks, this can drop ink on the right. The option starts off to preserve the complete music. It leaves the notes, staff layout and printer settings intact.
 
-**Compare print…** reads a single page from the matching 3.21 printer port capture (.PRN or .BIN) or a monochrome .IMG. The [Rust decoder](../../crates/son-parser/src/printer_page.rs) compares the adaptation's startup, line, feed and end sequences as data. It reads rows by length, expands paired PCL runs, separates interlaced pin passes and reconstructs the dot grid. No printer commands are executed. A driver can end the job after the final staff and leave the bottom of the sheet blank. The capture stays local. Only the new print is exported.
+**Compare print…** reads a Page Preview sheet, a [Print Single Pattern job](../../tools/oracle/321.md#multi-page-printer-jobs) from the same 3.21 parallel printer (.PRN or .BIN) or a monochrome .IMG. Use **Previous** and **Next** to turn both sets of pages. Use **Capture page** to pair a sheet with a different page of the archive. If the archive ends first, the player keeps the last archived sheet visible and highlights the page numbers. The capture stays local. Only the new print is exported.
+
+The [Rust decoder](../../crates/son-parser/src/printer_page.rs) checks driver commands as data. It never runs them. A capture may occupy up to 16 MiB and expand to 64 MiB of bitmaps. F:2d38c–2d3ea loads the job prefix, line, feed, page break, job suffix and page prefix from Slot 6 body offsets 32, 64, 96, 128, 160 and 266. The job prefix is sent once. The page prefix can repeat after each page break. The decoder reads rows by length, expands paired PCL runs and separates pin passes. It accepts a page break only after a complete row or group of interlaced passes. The same byte can be part of a note. A job can end after the final staff, leaving the bottom of the sheet blank.
+
+**Manual feed** comes from Slot 6 body byte 11, bit 0. F:2d360–2d36a saves this flag and F:2d2ac–2d2c0 pauses after the page break for a keypress. The P7 and SL230 A3 jobs both stopped at the paper prompt on the Atari. Digital exports need no pause.
 
 ### SLM laser frames
 

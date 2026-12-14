@@ -152,6 +152,17 @@ pub fn decode_printer_page(driver: &[u8], data: &[u8]) -> Result<Vec<u8>, JsErro
     crate::printer_page::decode(driver, data).map_err(JsError::new)
 }
 
+/// Transfer individual bitmaps without converting dots to JS numbers.
+#[wasm_bindgen(js_name = decodePrinterJob)]
+pub fn decode_printer_job(driver: &[u8], data: &[u8]) -> Result<js_sys::Array, JsError> {
+    let pages = crate::printer_page::decode_job(driver, data).map_err(JsError::new)?;
+    let result = js_sys::Array::new();
+    for page in pages {
+        result.push(&js_sys::Uint8Array::from(page.as_slice()));
+    }
+    Ok(result)
+}
+
 /// Decode a browser-selected GDOS font. Font data is kept separate from the song.
 #[wasm_bindgen(js_name = parseGdosFont)]
 pub fn parse_gdos_font(data: &[u8], notator_order: Option<bool>) -> Result<JsValue, JsError> {

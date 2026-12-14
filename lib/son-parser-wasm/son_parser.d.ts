@@ -995,6 +995,11 @@ export class SonDocument {
 export function decodeGemImg(data: Uint8Array): Uint8Array;
 
 /**
+ * Transfer individual bitmaps without converting dots to JS numbers.
+ */
+export function decodePrinterJob(driver: Uint8Array, data: Uint8Array): Array<any>;
+
+/**
  * Compare a single captured Atari print job using its local .PRT file.
  */
 export function decodePrinterPage(driver: Uint8Array, data: Uint8Array): Uint8Array;
@@ -1063,6 +1068,7 @@ export interface InitOutput {
     readonly ataridisk_new: (a: number, b: number, c: number) => [number, number, number];
     readonly ataridisk_songBytes: (a: number, b: number) => [number, number, number, number];
     readonly decodeGemImg: (a: number, b: number) => [number, number, number, number];
+    readonly decodePrinterJob: (a: number, b: number, c: number, d: number) => [number, number, number];
     readonly decodePrinterPage: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly delayTicksToTenthsMs: (a: number, b: number, c: number) => number;
     readonly encodeGemImg: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];

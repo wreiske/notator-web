@@ -26,7 +26,7 @@ const {
 } = require("../lib/score/img.ts");
 const { imageArchive } = require("../lib/score/image-archive.ts");
 const { matchBracket, compareInk } = require("../lib/score/print-compare.ts");
-const { openArchive } = require("../components/score/PrintComparison.tsx");
+const { openArchive, archivePage } = require("../components/score/PrintComparison.tsx");
 
 test("a local print must decode and align with the selected sheet before comparison", async () => {
   const printer = { width: 11, height: 2, pixelWord: 0xff8d, dpi: 180 };
@@ -417,7 +417,12 @@ test("a saved matrix printer keeps its 3.21 grid and physical pitch when exporti
   command(32, [27, 65, 8]);
   command(64, [27, 42, 1]);
   command(96, [13, 10]);
+  command(128, [12]);
   command(160, [27, 64]);
+  const manual = driver.slice();
+  manual[55] = 1;
+  doc.loadPrt(manual);
+  assert.equal(doc.printPageLayout().pagePrinter.manualFeed, true);
   doc.loadPrt(driver);
   const bytes = doc.toBytes();
   const layout = doc.printPageLayout();
@@ -462,6 +467,23 @@ test("a saved matrix printer keeps its 3.21 grid and physical pitch when exporti
   assert(saved.device && !saved.differentHeader);
   assert.equal(saved.pixels[0], 128);
   assert.equal(saved.pixels[7 * 120], 64);
+  assert.equal(archivePage(saved, 0), undefined);
+  const two = new File([
+    captured.slice(0, -2),
+    Uint8Array.of(12, 27, 42, 1, 3, 0, 12, 0, 128, 13, 10, 27, 64),
+  ], "JOB.PRN");
+  const all = await openArchive(two, printer, 1, doc.savePrt());
+  assert.equal(all.job.pages.length, 2);
+  assert.equal(all.job.selected, 1);
+  assert.equal(all.pixels[0], 32);
+  assert.equal(all.pixels[4 * 120], 128);
+  assert.deepEqual(archivePage(all, 0).pixels, saved.pixels);
+  assert.equal(archivePage(all, 2).job.selected, 1);
+  const pair = archivePage(all, 1, 0);
+  assert.equal(pair.index, 1);
+  assert.equal(archivePage(pair, 1).job.selected, 0);
+  assert.equal(archivePage(all, 1, 2), undefined);
+  assert.deepEqual(pair.pixels, saved.pixels);
   const img = await encodeGemImg(saved.pixels, printer);
   const round = await openArchive(
     new File([img], "ROUND.IMG"),

@@ -1179,6 +1179,8 @@ export interface PagePrinter {
   bandRows: number;
   draft?: { passes: number; trim: boolean };
   feedRows?: number;
+  /** 3.21 pauses for the next sheet after a form feed. */
+  manualFeed?: boolean;
   canCompare: boolean;
 }
 
