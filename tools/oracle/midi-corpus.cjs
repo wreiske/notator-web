@@ -18,7 +18,8 @@ require("../../tests/register.cjs");
 const { wire } = require("./midi-reference.cjs");
 const { checkStatus } = require("./status321.cjs");
 const { PlaybackEngine } = require("../../lib/playback/engine.ts");
-const { AtariRunningStatus } = require("../../lib/playback/midi-wire.ts");
+const { AtariRunningStatus, AtariServiceCounter } = require("../../lib/playback/midi-wire.ts");
+const { counterSchedule } = require("../../lib/playback/recorded-counter.ts");
 const { drumDefaults } = require("../../lib/midi/channel-map.ts");
 const { suggestOpeningMap } = require("../../lib/midi/opening-map.ts");
 const { TempoClock } = require("../../lib/playback/tempo-clock.ts");
@@ -84,7 +85,7 @@ async function record(job, doc, song) {
         String(length),
         ...flags,
       ],
-      { timeout: 155000 },
+      { timeout: process.env.ORACLE_STATUS === "counter" ? 755000 : 155000 },
     );
     const path = join(folder, "midi.txt");
     try {
@@ -436,6 +437,10 @@ async function compare(jobs) {
   const statusBytes = { channelMessages: 0, omitted: 0, extraStatus: 0, missedStatus: 0 };
   const scheduled = { channelMessages: 0, omitted: 0, extraStatus: 0, missedStatus: 0 };
   const dispatch = running && process.env.ORACLE_STATUS ? { totals: {}, inferred: {}, missed: {} } : null;
+  const counter = running && process.env.ORACLE_STATUS === "counter" ? {
+    runs: 0, pickups: 0, servicesMissed: 0, channels: 0, omitted: 0,
+    estimate: 0, startWord: 0, recorded: 0, exact: 0, reasons: {},
+  } : null;
   const cableErrors = [],
     cableClocks = [],
     directErrors = [],
@@ -570,6 +575,34 @@ async function compare(jobs) {
               if (reserved === full && !sent) scheduled.extraStatus++;
               if (reserved < full && sent) scheduled.missedStatus++;
             }
+            if (counter && start < 0) counter.pickups++;
+            else if (counter) {
+              const schedule = await counterSchedule(
+                readFileSync(join(dest, "counter.json"), "utf8"), doc.toBytes(), song,
+                song.arrangeMode && song.arrangement.length
+                  ? song.tempoMap : doc.patternTempoMap(song.activePatternIndex),
+              );
+              const run = (profile) => playback(doc, song, start, end, [],
+                (engine) => engine.useDinCounter(profile), browser);
+              const seeded = await run(new AtariServiceCounter(schedule.word,[],schedule.origin));
+              const recorded = await run(schedule);
+              const errors = (result) => result.reserved.filter((n,i) => {
+                const [full, sent] = lengths[i];
+                return n !== full - +!sent;
+              }).length;
+              const audit = checkStatus(dest, lengths, recorded.reserved);
+              for (const [reason,n] of Object.entries(audit.missed))
+                counter.reasons[reason] = (counter.reasons[reason] || 0) + n;
+              counter.runs++;
+              counter.servicesMissed += schedule.missed;
+              counter.channels += recorded.reserved.length;
+              counter.omitted += recorded.reserved.filter((_,i) => !lengths[i][1]).length;
+              counter.estimate += errors(paced);
+              counter.startWord += errors(seeded);
+              counter.recorded += errors(recorded);
+              if (!errors(recorded)) counter.exact++;
+              else console.warn(job.id, errors(recorded), "counter discrepancies");
+            }
             if (dispatch) {
               const audit = checkStatus(dest, lengths, paced.reserved);
               for (const [key, totals] of Object.entries(dispatch))
@@ -672,6 +705,7 @@ async function compare(jobs) {
         withoutClockMs: summarize(clockless),
         ...(running ? { statusBytes, scheduled } : {}),
         ...(dispatch ? { dispatch } : {}),
+        ...(counter ? { counter } : {}),
         ...(checkCable
           ? {
               directFromFirstPulseMs: summarize(directErrors),

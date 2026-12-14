@@ -12,7 +12,11 @@ This report compares the player and its Rust library with Notator SL 3.21 runnin
 
 ## Playback
 
+In [129 recorded starts](../tools/oracle/321.md#running-status-with-a-recorded-timer) the player matched every channel message length, including all 216,005 omitted status bytes. Without that run’s clock readings the estimate differed at 667 of 918,866 messages. Those readings depend on the Atari’s workload and cannot be recovered from a song alone.
+
 Use **MIDI → Studio check → Playback** with DIN timing enabled to see the paced message count, estimated cable bytes, status byte savings and longest wait behind earlier messages on one output. These counters leave out direct sends, failed requests, cancelled packets and the opening hold. They measure the scheduler’s reservations. A physical MIDI interface can use different framing.
+
+For a repeatable comparison with a specific launch, use **Atari ST** timing and **DIN running status → Assume on**. Under **Atari running status**, choose **Check counter…** and select the [counter.json from that run](../tools/oracle/321.md#running-status-with-a-recorded-timer). Review the result, choose **Use recorded counter**, then Start from the saved position. Only the matching song revision can use the recording. A seek or Continue still uses the estimate. **Use estimated counter** restores normal behavior.
 
 The [recorded timer check](../tools/oracle/321.md#running-status-with-a-recorded-timer) reconstructs the 3.21 service counter from its initial value and interrupted scans. In 90 uninterrupted captures, all 5,370 scheduled channel lengths matched, including 4,395 omitted status bytes. The normal player has to estimate the counter from the song. The same runs had 415 one-byte differences with this estimate. Six other captures took a different playback path at note release.
 

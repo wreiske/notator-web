@@ -120,7 +120,7 @@ export const checklist: Area[] = [
       ),
       compared(
         "Running status with a recorded timer",
-        "In 90 uninterrupted runs, all 5,370 channel lengths matched given the initial counter and busy interrupts. The Atari omitted 4,395 status bytes. Ordinary song files lack these clock inputs.",
+        "With the timer readings from 129 songs, the player matched all 918,866 message lengths, including 216,005 omitted status bytes. The ordinary estimate differed 667 times. A song file alone lacks these clock readings.",
         "running-status-with-a-recorded-timer",
       ),
       compared(

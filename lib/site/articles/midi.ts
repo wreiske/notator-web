@@ -247,6 +247,16 @@ export const midiGuides: Guide[] = [
         note: "Leave this off if you are unsure. The player cannot switch the interface itself. A loop cut, a mixer move or a clock pulse on another port can change the spacing. With **Atari ST** timing and the saved tempo, the player also allows for a new status byte after a rest. Try a dense passage followed by a pause.",
       },
       {
+        title: "Use a recorded Atari counter",
+        body: "The Atari can repeat a status byte after a quiet gap. The timing counter keeps running even while the song is stopped. A song file alone leaves its starting value unknown.",
+        steps: [
+          "If you captured a performance with the 3.21 comparison tools, open the exact .SON that was used. Choose Atari ST timing, DIN cable and **DIN running status → Assume on**.",
+          "Stop playback and use internal sync. In **MIDI → Studio check → Playback**, expand **Atari running status** and choose **Check counter…**. Select **counter.json** from that run.",
+          "Check the starting counter and missed timer services. Choose **Use recorded counter**, then Start at the saved position. Choose **Use estimated counter** to return to ordinary playback.",
+        ],
+        note: "The player checks the file locally. Loading a counter does not start playback or send MIDI. Seeking and Continue use estimates. Editing the music, changing timing or opening another song clears the recording.",
+      },
+      {
         title: "Check the cable queue",
         body: "With **DIN cable** selected, play the passage and open **MIDI → Studio check → Playback**. **Longest cable wait** is the additional time behind earlier packets on the same output. It excludes the opening hold and browser delay. Separate output ports can help if one part holds up another.",
         note: "The player estimates bytes on the cable. **Status bytes saved** assumes the interface compresses repeated channel messages. The browser still sends complete messages. Use **Reset counts** before changing settings and comparing another pass.",

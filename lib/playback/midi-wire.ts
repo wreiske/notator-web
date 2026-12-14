@@ -106,10 +106,14 @@ const STATUS_PERIOD = 254;
 export class AtariServiceCounter {
   private readonly phase: number;
   private readonly skipped: number[];
+  get word() { return this.phase * 4 + 8; }
+  get missed() { return this.skipped.length; }
 
-  constructor(startWord: number, skipped: readonly number[] = []) {
+  constructor(startWord: number, skipped: readonly number[] = [], readonly origin = 0) {
     if (!Number.isInteger(startWord) || startWord < 8 || startWord >= 0x400 || startWord % 4)
       throw new RangeError("Invalid ST service counter at Start.");
+    if (!Number.isSafeInteger(origin) || origin < 0)
+      throw new RangeError("Invalid ST counter origin.");
     this.phase = (startWord - 8) / 4;
     this.skipped = [...skipped];
     for (const [i, tick] of this.skipped.entries()) {
@@ -119,6 +123,7 @@ export class AtariServiceCounter {
   }
 
   wrapsAt(service: number) {
+    service -= this.origin;
     let lo = 0, hi = this.skipped.length;
     while (lo < hi) {
       const mid = (lo + hi) >>> 1;
@@ -137,7 +142,12 @@ export class AtariRunningStatus {
   private last = 0;
   private service?: number;
 
-  constructor(private readonly counter?: AtariServiceCounter) {}
+  constructor(private counter?: AtariServiceCounter) {}
+
+  forgetCounter() {
+    this.counter = undefined;
+    this.reset();
+  }
 
   reset() {
     this.last = 0;
@@ -190,11 +200,18 @@ export class MidiWire {
   private readonly cables = new Map<string, Cable>();
   private closed = false;
   private fault?: string;
+  private counter?: AtariServiceCounter;
   constructor(
     private readonly start: number,
     private readonly timing: Launch,
     private readonly attack: (note: PendingAttack) => void,
-  ) {}
+  ) { this.counter = timing.counter; }
+
+  forgetCounter() {
+    if (!this.counter) return;
+    this.counter = undefined;
+    for (const cable of this.cables.values()) cable.running?.forgetCounter();
+  }
 
   cancel() {
     this.closed = true;
@@ -226,7 +243,7 @@ export class MidiWire {
     if (!cable) {
       cable = {
         ready: this.start + this.timing.hold,
-        running: this.timing.runningStatus ? new AtariRunningStatus(this.timing.counter) : undefined,
+        running: this.timing.runningStatus ? new AtariRunningStatus(this.counter) : undefined,
         bytes: 0,
         packets: [],
         unsorted: false,

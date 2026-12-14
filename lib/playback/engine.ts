@@ -452,7 +452,8 @@ export class PlaybackEngine {
   private timingCheck = new PlaybackTiming();
 
   getPlaybackTiming() {
-    return { ...this.timingCheck.read(), buffer: this.buffer, dinEnabled: this.dinEnabled };
+    return { ...this.timingCheck.read(), buffer: this.buffer, dinEnabled: this.dinEnabled,
+      runningStatus: this.runningStatus };
   }
 
   resetPlaybackTiming() {
@@ -579,7 +580,10 @@ export class PlaybackEngine {
 
   /** Enable or disable 24 PPQN MIDI Clock + Start/Cont/Stop/SPP TX */
   setMidiClockEnabled(enabled: boolean): void {
-    if (enabled !== this.clockTx) this.clockSwitches = [];
+    if (enabled !== this.clockTx) {
+      this.clockSwitches = [];
+      this.clearDinCounter();
+    }
     this.clockTx = enabled;
   }
 
@@ -591,7 +595,7 @@ export class PlaybackEngine {
   /** Selecting an input clock never starts an unattended transport. */
   setSyncMode(mode: SyncMode): void {
     if (this.syncMode === mode) return;
-    this.recordedLimit = undefined;
+    this.clearRecordedTiming();
     if (this.external) this.pause();
     this.syncMode = mode;
     this.ignoredTimecode = undefined;
@@ -931,7 +935,45 @@ export class PlaybackEngine {
   setDinTiming(enabled: boolean, runningStatus = false, counter?: AtariServiceCounter): void {
     this.dinEnabled = enabled;
     this.runningStatus = enabled && runningStatus;
-    this.dinCounter = this.runningStatus ? counter : undefined;
+    if (!this.runningStatus) this.clearDinCounter();
+    else if (counter) this.dinCounter = counter;
+  }
+
+  getDinCounter() { return this.dinCounter; }
+
+  /** Apply only to the matching internal Start. A launch after a seek or
+   * a SysEx relocation has a different counter history. */
+  counterBlocker(): string | undefined {
+    const song = this.song;
+    if (!song || this.state !== "stopped" || !this.canPaceOutput() || !this.runningStatus)
+      return "Stop playback and recording. Use internal sync and DIN running status.";
+    if (!this.atariTiming || this.cycleEnabled || song.transport.cycle ||
+        this.loopEnabled || (this.isUsingArrangement() && (song.startTick ?? 0) < 0) ||
+        (!this.isUsingArrangement() && this.patternLengthOverride !== null))
+      return "Use the Atari ST clock and saved Start without a pickup, Cycle or a loop override.";
+    if (this.getTempo() !== song.tempo ||
+        (song.arrangeMode != null && this.arrangeMode !== song.arrangeMode) ||
+        (!this.isUsingArrangement() && this.currentPatternIndex !== song.activePatternIndex))
+      return "Restore the saved tempo, Arrange switch and active pattern.";
+    if (this.mutedTracks.size || this.soloedTracks.size || this.clickEnabled !== !!song.transport.playClick)
+      return "Clear live mutes and solos and restore the saved Click setting.";
+  }
+
+  useDinCounter(counter?: AtariServiceCounter): void {
+    if (!counter) return this.clearDinCounter();
+    const reason = this.counterBlocker();
+    if (reason) throw new Error(reason);
+    this.dinCounter = counter;
+  }
+
+  private clearDinCounter() {
+    this.dinCounter = undefined;
+    this.wire?.forgetCounter();
+  }
+
+  private clearRecordedTiming() {
+    this.recordedLimit = undefined;
+    this.clearDinCounter();
   }
 
   private canPaceOutput() {
@@ -1064,7 +1106,7 @@ export class PlaybackEngine {
   /** Toggle ARRANGE ON (Arrange mode) vs ARRANGE -- (Pattern mode) */
   setArrangeMode(enabled: boolean): void {
     if (this.arrangeMode === enabled) return;
-    this.recordedLimit = undefined;
+    this.clearRecordedTiming();
     this.callbacks.onBufferReset?.();
     const wasPlaying = this.state === "playing";
     this.stopScheduler();
@@ -1112,7 +1154,7 @@ export class PlaybackEngine {
   /** Set Pattern LENGTH override in Pattern mode (null = auto from pattern, 0 = no limit, >0 = ticks) */
   setPatternLengthTicks(ticks: number | null): void {
     if (ticks === this.patternLengthOverride) return;
-    this.recordedLimit = undefined;
+    this.clearRecordedTiming();
     this.patternLengthOverride = ticks;
     if (!this.song || this.isUsingArrangement()) return;
     const pattern = this.song.patterns.find(
@@ -1190,7 +1232,7 @@ export class PlaybackEngine {
     this.synth.resetControllers();
     this.patternLengthOverride = null;
     this.endingMode = "auto";
-    this.recordedLimit = undefined;
+    this.clearRecordedTiming();
     this.loopEnabled = false;
     this.editorLoopStart = -1;
     this.editorLoopEnd = -1;
@@ -1269,7 +1311,7 @@ export class PlaybackEngine {
       this.song = song;
       return;
     }
-    this.recordedLimit = undefined;
+    this.clearRecordedTiming();
     this.scrubRow = undefined;
     if ((change === "mutes" && this.refreshNotes(song)) ||
         (typeof change === "object" && this.refreshNotes(song, change.notes))) {
@@ -1430,7 +1472,7 @@ export class PlaybackEngine {
   /** Set playback tempo (live-safe during playback — zero jump!) */
   setTempo(bpm: number): void {
     if (!Number.isFinite(bpm)) return;
-    if (this.tempo !== bpm) this.recordedLimit = undefined;
+    if (this.tempo !== bpm) this.clearRecordedTiming();
     if (this.state === "playing" && bpm !== this.tempo) this.liveUntil = this.now() + 2;
     this.tempo = Math.max(25, Math.min(250, bpm));
   }
@@ -1454,7 +1496,7 @@ export class PlaybackEngine {
   /** Set pattern/song loop mode */
   setLoop(enabled: boolean): void {
     if (this.loopEnabled === enabled) return;
-    this.recordedLimit = undefined;
+    this.clearRecordedTiming();
     this.loopEnabled = enabled;
     this.refreshEnding();
   }
@@ -1516,7 +1558,7 @@ export class PlaybackEngine {
    * Keep the playhead fixed and the setting local to this player. */
   setAtariTiming(enabled: boolean): void {
     if (this.atariTiming === enabled) return;
-    this.recordedLimit = undefined;
+    this.clearRecordedTiming();
     this.atariTiming = enabled;
     if (!this.song) return;
     const pos = this.getSongTick();
@@ -1539,7 +1581,7 @@ export class PlaybackEngine {
   /** Set Cycle mode (loops between Left and Right Locators) */
   setCycle(enabled: boolean): void {
     if (this.cycleEnabled === enabled) return;
-    this.recordedLimit = undefined;
+    this.clearRecordedTiming();
     this.cycleEnabled = enabled;
     this.checkCyclePosition();
   }
@@ -1569,7 +1611,7 @@ export class PlaybackEngine {
   /** Set Left & Right Locators (song-absolute ticks in Arrange mode, pattern ticks in Pattern mode) */
   setLocators(leftTick: number, rightTick: number, locate = false): void {
     if (leftTick !== this.leftLocator || rightTick !== this.rightLocator)
-      this.recordedLimit = undefined;
+      this.clearRecordedTiming();
     this.leftLocator = Math.max(0, this.quantizeTick(leftTick));
     this.rightLocator = Math.max(0, this.quantizeTick(rightTick));
     this.updateCycleTiming();
@@ -1634,6 +1676,7 @@ export class PlaybackEngine {
 
   /** Toggle metronome click */
   setClickEnabled(enabled: boolean): void {
+    if (this.clickEnabled !== enabled) this.clearDinCounter();
     this.clickEnabled = enabled;
     if (!enabled) this.synth.cancelClicks();
   }
@@ -2191,6 +2234,7 @@ export class PlaybackEngine {
 
   /** Toggle mute for the track in file slot `slot` */
   toggleMute(slot: number): void {
+    this.clearDinCounter();
     if (this.mutedTracks.has(slot)) {
       this.mutedTracks.delete(slot);
       this.restoreUpcoming(new Set([slot]));
@@ -2208,6 +2252,7 @@ export class PlaybackEngine {
 
   /** Toggle solo for the track in file slot `slot` */
   toggleSolo(slot: number): void {
+    this.clearDinCounter();
     const silent = new Set<number>();
     for (const p of this.localNotes) {
       if (!this.isTrackAudible(p.track.slot)) silent.add(p.track.slot);
@@ -2611,6 +2656,8 @@ export class PlaybackEngine {
     if (!this.song) return;
     const pattern = this.song.patterns.find((p) => p.index === patternIndex);
     if (!pattern) return;
+    if (this.arrangeMode || this.currentPatternIndex !== patternIndex)
+      this.clearRecordedTiming();
 
     this.callbacks.onBufferReset?.();
     const wasPlaying = this.state === "playing";

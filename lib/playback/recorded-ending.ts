@@ -6,21 +6,18 @@ import type {
   SongData,
 } from "@/lib/son-parser/types";
 import type { PlaybackEngine } from "./engine";
+import { readTimingRecording } from "./timing-recording";
+export { maxRecordingBytes } from "./timing-recording";
 
-export const maxRecordingBytes = 2 * 1024 * 1024;
 export async function endingSchedule(
   text: string,
   document: Uint8Array,
 ): Promise<AtariInterruptSchedule> {
-  if (text.length > maxRecordingBytes)
-    throw new Error("Choose a timing recording up to 2 MB.");
-  let record;
-  try {
-    record = JSON.parse(text);
-  } catch {
-    throw new Error("Choose ending.json from a 3.21 timing capture.");
-  }
-  const pairs = (rows: unknown, phase: boolean): boolean =>
+  const record = await readTimingRecording(text, document, "ending");
+  const pairs = <P extends boolean>(
+    rows: unknown,
+    phase: P,
+  ): rows is [number, P extends true ? 1 | 2 | 3 | 4 : number][] =>
     Array.isArray(rows) &&
     rows.every(
       (row) =>
@@ -29,21 +26,8 @@ export async function endingSchedule(
         row.every((n) => Number.isSafeInteger(n) && n >= 0 && n <= 0x100000) &&
         (!phase || (row[1] >= 1 && row[1] <= 4)),
     );
-  if (
-    record?.format !== "notator-3.21-interrupts-v1" ||
-    typeof record.songSha256 !== "string" ||
-    !pairs(record.busy, true) ||
-    !pairs(record.polls, false)
-  )
+  if (!pairs(record.busy, true) || !pairs(record.polls, false))
     throw new Error("Choose ending.json from a 3.21 timing capture.");
-  const bytes = await crypto.subtle.digest("SHA-256", document.slice());
-  const hash = Array.from(new Uint8Array(bytes), (b) =>
-    b.toString(16).padStart(2, "0"),
-  ).join("");
-  if (hash !== record.songSha256)
-    throw new Error(
-      "The recording belongs to a different song or revision. Open the exact .SON used for the capture.",
-    );
   return { busy: record.busy, polls: record.polls };
 }
 

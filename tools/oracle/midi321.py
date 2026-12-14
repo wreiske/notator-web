@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Capture MIDI or the score editor from 3.21. Never opens a host MIDI device."""
 import argparse
+import hashlib
 import importlib.util
 import json
 import os
@@ -618,7 +619,8 @@ def instrument(hatari, work, options):
                         elif key != 'capture' and not key.startswith('gate '):
                             conn.sendall(f'hatari-event {key}\n'.encode())
                     # Full interrupt traces can span 22 minutes in Atari time.
-                    wait = 720 if os.getenv('ORACLE_TRACE_FROM_VBL') else 135
+                    long_trace = os.getenv('ORACLE_TRACE_FROM_VBL') or os.getenv('ORACLE_STATUS') == 'counter'
+                    wait = 720 if long_trace else 135
                     if process.wait(timeout=wait):
                         raise RuntimeError('Hatari exited abnormally')
             finally:
@@ -765,6 +767,14 @@ def main():
     if os.getenv('ORACLE_LIMIT') == 'inputs':
         import limit321
         limit321.package(args.song, work)
+    if os.getenv('ORACLE_STATUS') == 'counter':
+        # Give the player only pre-dispatch timer readings tied to this
+        # source revision. Never package the measured wire or status trace.
+        path = work / 'counter.json'
+        readings = json.loads(path.read_text())
+        readings['format'] = 'notator-3.21-counter-v1'
+        readings['songSha256'] = hashlib.sha256(args.song.read_bytes()).hexdigest()
+        path.write_text(json.dumps(readings, separators=(',', ':')) + '\n')
     if rc:
         print('Song could not be re-saved after playback. Check end.png.', file=sys.stderr)
     print(f'Recorded {work / "midi.txt"}')
