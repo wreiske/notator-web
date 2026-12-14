@@ -207,6 +207,14 @@ def record_trace(init, root):
         runtime = address + 0x5f94
         init.write(f'b pc = ${runtime:x} && VBL > {START_FRAME} :trace :file {marker} :noinit\n')
 
+    if os.getenv('ORACLE_MONITOR_CLOCK'):
+        # The live voice and key-release service run on the foreground
+        # clock. Keep their order relative to the ACIA interrupt. Never
+        # sample the monitor decision, the key bitmap or the stored data.
+        for address in (0x17762, 0x1607a, 0x15162):
+            runtime = address + 0x5f94
+            init.write(f'b pc = ${runtime:x} && VBL > {START_FRAME} :trace :file {marker} :noinit\n')
+
     if os.getenv('ORACLE_PUNCH'):
         # The screen polls the remote command asynchronously. Record
         # the interrupt that observes the new Punch state (D0).
@@ -228,9 +236,14 @@ def record_trace(init, root):
 def record_ticks(log, target):
     actions = []
     pc = gate_tick = None
+    display_pending = sort_pending = False
     for line in log.read_text(errors='replace').splitlines():
         if m := re.search(r'pc = \$(\w+) && VBL > 2600 :trace', line):
             pc = int(m[1], 16) - 0x5f94
+        elif line.startswith('0002013E:') and pc in (0x17762, 0x1607a, 0x15162):
+            tick = int(''.join(line.split()[1:5]), 16) - 7680
+            actions.append([{0x17762: 'poll', 0x1607a: 'service', 0x15162: 'seal'}[pc], tick])
+            pc = None
         elif pc == 0x15fe0 and line.startswith('0002013E:'):
             gate_tick = int(''.join(line.split()[1:5]), 16) - 7680
         elif pc == 0x15fe0 and line.startswith('  D0 ') and gate_tick is not None:
@@ -238,14 +251,17 @@ def record_ticks(log, target):
             pc = gate_tick = None
         elif line.startswith('  D0 ') and pc == 0x1a68c + 0x130ba - 0x5f94:
             actions.append(['display', (int(line.split()[5], 16) & 0xfffff) - 7680])
+            display_pending = sort_pending = True
             pc = None
         elif line.startswith('0002013E:') and pc == 0x154b0:
-            if actions and actions[-1][0] == 'display':
+            if sort_pending:
                 actions.append(['sorted', int(''.join(line.split()[1:5]), 16) - 7680])
+                sort_pending = False
             pc = None
         elif line.startswith('0002013E:') and pc == 0x1a6dc + 0x130ba - 0x5f94:
-            if actions and actions[-1][0] in ('display', 'sorted'):
+            if display_pending:
                 actions.append(['ready', int(''.join(line.split()[1:5]), 16) - 7680])
+                display_pending = sort_pending = False
             pc = None
         elif line.startswith('0002013E:') and pc == 0x145ce:
             tick = int(''.join(line.split()[1:5]), 16) - 7680

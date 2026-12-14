@@ -20,6 +20,7 @@ export function recordingBackend(host: Host): RecordingBackend {
   let owner: SonDocument | null = null;
   let clip: ((position: number) => void) | undefined;
   let onCycleCut: (() => void) | undefined;
+  let clipped = 0;
   const current = () => (owner && owner === host.doc() ? owner : null);
   const send = (packets?: ThruOutput[]) => packets?.forEach(host.output);
   return {
@@ -60,6 +61,7 @@ export function recordingBackend(host: Host): RecordingBackend {
       doc.recordCycleReplace(mode !== "tempo" && (window.replace ?? mode === "punch"));
       owner = doc;
       onCycleCut = window.onCycleCut;
+      clipped = 0;
       clip = undefined;
       if (
         take === "punch" &&
@@ -101,6 +103,7 @@ export function recordingBackend(host: Host): RecordingBackend {
     mute: (tick, slot, muted) => current()?.recordMute(tick, slot, muted) ?? false,
     ingestMidi(viewTick, bytes, port = 0) {
       const result = current()?.recordIngestMidi(port, viewTick, bytes);
+      clipped += result?.cycleReleases ?? 0;
       if (result?.cycleCut) onCycleCut?.();
       return result?.thru;
     },
@@ -128,9 +131,12 @@ export function recordingBackend(host: Host): RecordingBackend {
         host.error("The arrangement changed during the take. Kept the newer mutes and the recorded events.");
       if (count || result.undoSaved || result.groupsSaved !== undefined) {
         host.refresh(pattern);
+        const cycle = clipped > 0
+          ? ` Cycle Replace clipped ${clipped} held note${clipped === 1 ? "" : "s"}.`
+          : "";
         host.notice(
           count
-            ? `Recorded ${count} MIDI event${count === 1 ? "" : "s"}. Undo restores the previous take.`
+            ? `Recorded ${count} MIDI event${count === 1 ? "" : "s"}.${cycle} Undo restores the previous take.`
             : result.groupsSaved ? "Saved the mute group in Arrange."
             : result.groupsSaved === false ? "The current arrangement was kept."
             : "Cleared events in the punch range. Undo restores them.",

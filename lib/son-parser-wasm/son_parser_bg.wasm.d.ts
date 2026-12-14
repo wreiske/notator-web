@@ -148,6 +148,7 @@ export const sondocument_quantizeTrack: (a: number, b: number, c: number, d: num
 export const sondocument_readLtcEdges: (a: number, b: number, c: number, d: number) => [number, number, number];
 export const sondocument_readMtc: (a: number, b: number, c: number, d: number) => [number, number, number];
 export const sondocument_reassembleSysexStreams: (a: number, b: number, c: number) => [number, number, number];
+export const sondocument_recordAtariBoundaryClock: (a: number, b: number, c: number, d: number) => [number, number];
 export const sondocument_recordCancel: (a: number) => void;
 export const sondocument_recordCommit: (a: number) => [number, number, number];
 export const sondocument_recordCycleReplace: (a: number, b: number) => void;

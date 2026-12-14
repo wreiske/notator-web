@@ -488,6 +488,8 @@ export interface SonDocument extends PlaySource {
   recordPunchIn(viewTick: number): ThruOutput[];
   recordPunchOut(viewTick: number): ThruOutput[];
   recordCycleReplace(replace: boolean): void;
+  /** Replay one 3.21 clock interval offline. Never used during live recording. */
+  recordAtariBoundaryClock(ticks: number[], beforePoll: boolean): void;
   recordObservePosition(viewTick: number): CycleUpdate | undefined;
   recordLayerState(): number;
   recordDeleteLayer(index?: number): ThruOutput[];
@@ -720,6 +722,7 @@ export interface SonDocument extends PlaySource {
 function thruResult(result: {
   recordable: boolean;
   cycleCut?: boolean;
+  cycleReleases?: number;
   thru?: ThruOutput;
   extraThru?: ThruOutput[];
   transformed?: number[][];
@@ -732,6 +735,7 @@ function thruResult(result: {
     recordable, thru,
     ...(result.transformed && { transformed: result.transformed }),
     ...(result.cycleCut && { cycleCut: true }),
+    ...(result.cycleReleases && { cycleReleases: result.cycleReleases }),
   };
   if (!control) return { ...messages, control: null };
   if ("dropControl" in control)
@@ -1193,6 +1197,8 @@ function wrapDoc(doc: InstanceType<WasmModule["SonDocument"]>, mod: WasmModule):
       return update === 2 ? "relocate" : update === 1 ? "retime" : undefined;
     },
     recordCycleReplace: replace => doc.recordCycleReplace(replace),
+    recordAtariBoundaryClock: (ticks, beforePoll) =>
+      doc.recordAtariBoundaryClock(new Float64Array(ticks), beforePoll),
     recordLayerState: () => doc.recordLayerState(),
     recordDeleteLayer: index => {
       if (index !== undefined && (!Number.isInteger(index) || index < 0 || index >= 16))

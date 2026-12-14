@@ -436,6 +436,106 @@ test("Cycle Replace keeps an empty pass, preserves the prefix, and clips its hel
   );
 });
 
+test("Cycle Replace closes stacked attacks together and reports them once, including after a silent lap", async (t) => {
+  const { d, backend: b, notices } = await setup(t);
+  d.setArrangeMode(false);
+  b.start("fresh", 1, { ...window, cycle: true, replace: true });
+  b.punchIn(0);
+  for (const at of [32, 55, 84]) b.ingestMidi(at, [0x95, 61, 88]);
+  for (const at of [102, 310, 442]) b.ingestMidi(at, [0x85, 61, 46]);
+  b.cycleWrap();
+  b.cycleWrap();
+  b.ingestMidi(211.5, [0x98, 70, 110]);
+  b.ingestMidi(296, [0x88, 70, 52]);
+  b.punchOut(324);
+  b.commit(1);
+  assert.deepEqual(
+    d.eventSnapshot(1, 0).events.filter(e => e.data1 === 61)
+      .map(e => [e.fileTick, e.channel, e.data2]),
+    [[64, 5, 88], [110, 5, 88], [168, 5, 88], [204, 5, 46], [423, 5, 0], [423, 5, 0]],
+  );
+  assert.match(notices.at(-1), /Cycle Replace clipped 2 held notes/);
+  b.start("fresh", 1, window);
+  b.punchIn(0);
+  b.ingestMidi(40, [0x92, 63, 89]);
+  b.ingestMidi(64, [0x82, 63, 34]);
+  b.punchOut(85);
+  b.commit(1);
+  assert.doesNotMatch(notices.at(-1), /clipped/);
+});
+
+test("the offline 3.21 clock keeps the sounding channel separate from the stored release and repairs only on Stop", async (t) => {
+  for (const late of [true, false]) {
+    const { d, backend: b } = await setup(t);
+    d.setArrangeMode(false);
+    d.createTrack(1, 0);
+    d.setTrackParams(1, 0, {
+      ...d.songData().patterns[1].tracks[0].params,
+      channel: 7,
+    });
+    assert.throws(() => d.recordAtariBoundaryClock([0], false), /Start a take/);
+    b.start("fresh", 1, { ...window, cycle: true, replace: true });
+    assert.throws(() => d.recordAtariBoundaryClock([NaN], false), /finite/);
+    assert.throws(() => d.recordAtariBoundaryClock(Array(129).fill(2), true), /128/);
+    b.punchIn(0);
+    b.ingestMidi(64, [0x95, 61, 87]);
+    b.ingestMidi(196, [0x85, 61, 59]);
+    b.ingestMidi(270, [0xb3, 7, 90]);
+    b.cycleWrap();
+    d.recordAtariBoundaryClock([late ? 144 : 145.5], late);
+    const cut = d.recordIngestMidi(0, 144, [0x98, 66, 90]);
+    assert.equal(cut.cycleReleases, 1);
+    assert.deepEqual(
+      cut.thru.map(o => o.bytes),
+      late ? [[0x96, 61, 0]] : [[0x96, 66, 90], [0x96, 61, 0]],
+    );
+    assert.deepEqual(b.ingestMidi(218, [0x88, 66, 50]).map(o => o.bytes), [[0x86, 66, 50]]);
+    assert.deepEqual(
+      b.preview(0, 768).events.filter(e => e.note === 61).map(e => e.tick),
+      [64, late ? 144 : 145.5],
+    );
+    b.punchOut(250);
+    b.commit(1);
+    const events = d.eventSnapshot(1, 0).events.filter(e => e.data1 === 61);
+    assert.deepEqual(events.map(e => [e.fileTick, e.channel]), [
+      [128, 5], [224, 5], [late ? 288 : 291, 3],
+    ]);
+  }
+});
+
+test("Quantize All sorts a consumed remote key on the live lap and keeps displacement in the repaired release", async (t) => {
+  const { source, timingCases } = require("../tools/oracle/record-cycle321.cjs");
+  const spec = timingCases["1152_earlier_2_2_0_5"];
+  const d = await openSonDocument((await source(spec)).song);
+  t.after(() => d.close());
+  const input = (tick, bytes, releases = []) => {
+    d.recordAtariBoundaryClock(releases.map(t => t / 2), false);
+    return d.recordIngestMidi(0, tick / 2, bytes);
+  };
+  d.recordStart("fresh", 1, 0, false, 0, 5);
+  d.recordCycleReplace(true);
+  d.recordPunchIn(0);
+  assert.equal(input(86, [0x80, 37, 33]).control, "keyRelease");
+  const ticks = [261, 377, 651, 675, 1166, 1256];
+  ticks.forEach((at, i) => input(at, spec.events[i].slice(1)));
+  d.recordObservePosition(1335 / 2);
+  d.recordCycleWrap();
+  assert.equal(d.recordObservePosition(1161 / 2), "relocate");
+  assert.equal(d.recordPreview(0, 1152).events.length, 6);
+  d.recordObservePosition(1210 / 2);
+  d.recordCycleWrap();
+  input(613, [0x94, 70, 87], [614]);
+  input(713, [0x84, 70, 59]);
+  d.recordObservePosition(1065 / 2);
+  d.recordPunchOut(1429 / 2);
+  d.recordCommit();
+  assert.deepEqual(
+    d.eventSnapshot(1, 0).events.map(e => [e.fileTick, e.data1, e.channel, e.data2]),
+    [[192, 60, 6, 87], [384, 60, 6, 59], [576, 61, 7, 87], [576, 61, 5, 0],
+      [576, 70, 4, 87], [768, 61, 7, 0], [768, 70, 4, 59]],
+  );
+});
+
 test("Cycle Replace cuts at the current note position after an observed timing edit", async (t) => {
   for (const hi of [false, true]) {
     for (const [at, cut, grid] of [[332, 313, 288], [350, 369, 384]]) {

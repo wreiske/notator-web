@@ -96,6 +96,63 @@ for (const scale of [1, 2])
     }
   }
 
+// Vary the last monitored channel of the old lap independently of the
+// held chord, its release data and the input which cuts the new lap.
+const heldCases = {};
+for (const scale of [1, 2]) {
+  for (const channel of ["fixed", "original"]) {
+    const held = note(196, 61, 5, 252);
+    const pair = [...held, ...note(226, 66, 4, 192)];
+    const chord = [...pair, ...note(256, 58, 2, 130)];
+    const pass = [...held, ...note(480, 63, 12, 36)];
+    const input = [...next];
+    const add = (name, events, end = input) => {
+      heldCases[[name, channel, scale].join("_")] = {
+        name,
+        scale,
+        channel,
+        replace: true,
+        events: [...events, ...end],
+      };
+    };
+    add("solo", held);
+    for (const c of [0, 2, 9, 14, 15])
+      add("c" + c, [...held, ...note(480, 63, c)]);
+    add("cc", [...pass, [560, 0xb3, 7, 90]]);
+    add("prg", [...pass, [560, 0xc9, 22]]);
+    add("pedal", [...pass, [560, 0xb7, 64, 127]]);
+    add("pair", pair);
+    add("trio", chord);
+    add("trio2", [...chord, ...note(505, 65, 10)]);
+    add("twice", [...pass, ...note(262, 61, 5, 138)]);
+    add("twoInputs", [...pass, ...note(262, 61, 2, 138)]);
+    add("foldKeys", [...pass, ...note(262, 77, 4, 138)]);
+    add("sameKey", pass, note(768 + 330, 61, 5));
+    add("controller", pass, [
+      [768 + 330, 0xb4, 12, 34],
+      ...note(768 + 434, 64, 8),
+    ]);
+    add("prelude", pass, [[768 + 236, 0xc9, 23], ...input]);
+    add("cross", [on(196, 61, 5), on(250, 66, 4), ...note(499, 63, 7)]);
+    add("silent", pair, note(1536 + 330, 64, 8));
+    add("noTail", [...held, ...note(263, 66, 4, 25)]);
+    add("oneLate", [on(196, 61, 5), ...note(499, 63, 7)]);
+  }
+}
+
+const stopCases = {};
+for (const scale of [1, 2])
+  for (const offset of [
+    5, 10, 14, 16, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 32, 35,
+    38, 39, 40, 41, 42, 44, 50, 60,
+  ]) {
+    const key = "stop_" + offset + "_" + scale;
+    stopCases[key] = {
+      ...heldCases["twice_fixed_" + scale],
+      stopOffset: offset,
+    };
+  }
+
 const punchCases = {};
 const punchStart = [
   ...note(360, 61, 5, 39),
@@ -211,6 +268,7 @@ async function source({
   events,
   keyboard,
   punch,
+  stopOffset,
   name,
 }) {
   const doc = await openSonDocument(
@@ -286,7 +344,7 @@ async function source({
     if (!keyboard)
       messages.push(
         [stop, 0x90, 38, 95],
-        [stop + (punch ? 120 : 40), 0x80, 38, 33],
+        [stop + (stopOffset ?? (punch ? 120 : 40)), 0x80, 38, 33],
       );
     const parts = [f(1000)];
     let index = 0;
@@ -332,20 +390,25 @@ async function record(dir, spec) {
     ],
     {
       timeout: 45000,
-      env: spec.punch ? { ...process.env, ORACLE_PUNCH: "1" } : process.env,
+      env: {
+        ...process.env,
+        ORACLE_MONITOR_CLOCK: "1",
+        ...(spec.punch && { ORACLE_PUNCH: "1" }),
+      },
     },
   );
 }
 
-function pendingAttacks(pass, from = 0) {
+function pendingNotes(pass, from = 0) {
   return (
     pass?.events.flatMap((e, j) =>
-      e.type === "note_on" && e.velocity > 0 && e.tick >= from
+      (e.type === "note_on" || e.type === "note_off") && e.tick >= from
         ? [
             {
               tick: e.tick,
               bytes: [
-                0x90 | (pass.eventChannels?.[j] ?? pass.channel),
+                (e.type === "note_on" || e.viaNoteOn ? 0x90 : 0x80) |
+                  (pass.eventChannels?.[j] ?? pass.channel),
                 e.note,
                 e.velocity,
               ],
@@ -356,7 +419,7 @@ function pendingAttacks(pass, from = 0) {
   );
 }
 
-async function replay(dir, spec) {
+async function replay(dir, spec, clocked = false) {
   const { song, gestures, input } = await source(spec);
   assert.deepEqual(fs.readFileSync(dir + ".SON"), song);
   assert.deepEqual(fs.readFileSync(dir + ".bin"), input);
@@ -377,7 +440,32 @@ async function replay(dir, spec) {
     let i = 0,
       wraps = 0;
     const attack = ([s, , v]) => s >> 4 === 9 && v > 0;
-    const attacks = [];
+    const noteMessage = ([s]) => [8, 9].includes(s >> 4);
+    const notes = [];
+    const send = (packets) => {
+      for (const { bytes } of packets)
+        if (noteMessage(bytes)) notes.push(bytes);
+    };
+    const boundary = (step) => {
+      if (!clocked) return;
+      const ticks = [];
+      let pending = true,
+        beforePoll = false;
+      for (let j = step + 1; j < actions.length; ++j) {
+        const [kind, at] = actions[j];
+        if (kind === "midi" || kind === "close") break;
+        if (kind === "poll") pending = false;
+        if (kind === "seal") {
+          if (pending) beforePoll = true;
+          break;
+        }
+        if (kind === "release") {
+          if (pending) beforePoll = true;
+          ticks.push(at / spec.scale);
+        }
+      }
+      doc.recordAtariBoundaryClock(ticks, beforePoll);
+    };
     // The first source note plays before Drop. The second is in
     // the open gate. The third lies beyond the right locator.
     let scheduled = spec.punch
@@ -397,17 +485,20 @@ async function replay(dir, spec) {
       assert(closings.length <= 1);
     }
     for (const [step, [kind, tick]] of actions.entries()) {
-      if (kind === "release") continue;
+      if (["poll", "service", "release", "seal"].includes(kind)) continue;
       if (kind === "open") doc.recordPunchIn(tick / spec.scale);
       // Compare the actual MIDI OUT stream as well as the saved block.
       // The fixtures avoid attacks coincident with the cut.
       while (scheduled.length && scheduled[0].tick * spec.scale < tick)
-        attacks.push(scheduled.shift().bytes);
+        notes.push(scheduled.shift().bytes);
       if (kind === "display" || kind === "ready") {
         const update = doc.recordObservePosition(tick / spec.scale);
         if (update) {
           edits++;
-          const [phase, sorted] = actions[step + 1] ?? [];
+          const [phase, sorted] =
+            actions
+              .slice(step + 1)
+              .find(([k]) => ["display", "sorted", "ready"].includes(k)) ?? [];
           assert.equal(phase, "sorted", "missing sort clock");
           if (scheduled.length) {
             refresh(
@@ -417,7 +508,7 @@ async function replay(dir, spec) {
               tick / spec.scale,
               sorted / spec.scale,
             );
-            scheduled = pendingAttacks(pass, tick / spec.scale);
+            scheduled = pendingNotes(pass, tick / spec.scale);
           }
         }
       }
@@ -426,38 +517,57 @@ async function replay(dir, spec) {
         break;
       }
       if (kind === "close" && i <= stop) {
-        doc.recordCycleWrap();
+        boundary(step);
+        send(doc.recordCycleWrap().noteOffs);
         wraps++;
         pass = doc.recordPreview(0, length);
-        scheduled = pendingAttacks(pass);
+        scheduled = pendingNotes(pass);
       }
       if (kind !== "midi") continue;
       if (!spec.punch && i === 0) doc.recordPunchIn(tick / spec.scale);
       if (i === stop) {
         // The wire reaches N:1829a before the Key Remote decoder.
         // In the app, transport keys are instead consumed upstream.
+        boundary(step);
         const remote = doc.recordIngestMidi(
           0,
           tick / spec.scale,
           messages[i].bytes,
         );
         assert.equal(remote.control, "keyRemote");
+        send(remote.thru);
         const end = spec.punch
           ? (closings[0] ?? actions.findLast(([k]) => k === "close"))[1]
           : tick;
         assert(end >= tick);
-        doc.recordPunchOut(end / spec.scale);
+        if (clocked) {
+          // A final release may reach the ACIA before the record buffer
+          // is sealed. Let Rust decide whether Key Remote consumed it.
+          const last = actions.findIndex(([k], j) => j > step && k === "midi");
+          const seal = actions.findIndex(([k], j) => j > step && k === "seal");
+          if (last > 0 && last < seal) {
+            boundary(last);
+            send(
+              doc.recordIngestMidi(
+                0,
+                actions[last][1] / spec.scale,
+                messages[i + 1].bytes,
+              ).thru,
+            );
+          }
+        }
+        send(doc.recordPunchOut(end / spec.scale));
         break;
       }
-      if (i >= (spec.punch ? 6 : 2)) {
+      if (i >= (spec.punch ? 6 : clocked ? 1 : 2)) {
+        boundary(step);
         const result = doc.recordIngestMidi(
           0,
           tick / spec.scale,
           messages[i].bytes,
         );
         if (result.cycleCut) scheduled = [];
-        for (const { bytes } of result.thru)
-          if (attack(bytes)) attacks.push(bytes);
+        send(result.thru);
       } else doc.thruProcessMidi(1, 0, 0, messages[i].bytes);
       i++;
     }
@@ -472,10 +582,21 @@ async function replay(dir, spec) {
     const actual = block(Buffer.from(doc.toBytes()), 32);
     const ref = block(fs.readFileSync(join(dir, "result.SON")), 32);
     assert(ref.length > 44);
-    const wireAttacks = wire(join(dir, "midi.txt"))
+    const wireNotes = wire(join(dir, "midi.txt"))
       .messages.map((m) => m.bytes)
-      .filter(attack);
-    return { actual, ref, actions, attacks, wireAttacks, edits };
+      .filter(noteMessage);
+    const attacks = notes.filter(attack);
+    const wireAttacks = wireNotes.filter(attack);
+    return {
+      actual,
+      ref,
+      actions,
+      attacks,
+      wireAttacks,
+      edits,
+      notes,
+      wireNotes,
+    };
   } finally {
     doc.close();
   }
@@ -572,10 +693,18 @@ function compare(
     assert.equal(flagged[newAttack], 64);
     flagged[newAttack + 5] |= 0x10;
     const remoteOff = Buffer.from([38, 0x80, 0, 0, 0x43, 0x10]);
-    const [kind, tick] = actions.at(-1);
+    const [kind, tick] = actions.findLast(([k]) => k === "midi");
     assert.equal(kind, "midi");
     remoteOff.writeUInt32BE(0x26800000 + 7680 + tick, 0);
-    assert.deepEqual(Buffer.concat([flagged, remoteOff]), atari.other);
+    const tail = actions.slice(
+      actions.findLastIndex(([k]) => k === "midi") + 1,
+    );
+    const retained =
+      !actions.some(([k]) => k === "poll") || tail[0]?.[0] === "seal";
+    assert.deepEqual(
+      retained ? Buffer.concat([flagged, remoteOff]) : flagged,
+      atari.other,
+    );
   } else assert.deepEqual(browser.other, atari.other);
   const keys = spec.name === "heldPair" ? [61, 66] : [61];
   const stale = spec.channel === "fixed" && spec.name !== "same";
@@ -613,28 +742,34 @@ function compare(
 
 async function main() {
   const [root, action, ...names] = process.argv.slice(2);
-  const all =
-    names[0] === "punch"
-      ? punchCases
-      : names[0] === "timing"
-        ? timingCases
-        : cases;
+  const suites = {
+    held: heldCases,
+    stop: stopCases,
+    punch: punchCases,
+    timing: timingCases,
+  };
+  const all = Object.hasOwn(suites, names[0]) ? suites[names[0]] : cases;
   if (all !== cases) names.shift();
   const keys = names.length ? names : Object.keys(all);
   if (action === "list") {
     console.log(keys.join("\n"));
     return;
   }
-  assert(root && ["record", "compare"].includes(action));
+  assert(root && ["record", "compare", "clock"].includes(action));
+  const clocked = action === "clock" || all === heldCases || all === stopCases;
+  assert(
+    !(clocked && all === punchCases),
+    "Punch currently compares attacks and saved tracks",
+  );
   fs.mkdirSync(root, { recursive: true });
   const counts = {
     tracks: 0,
     exact: 0,
     attacks: 0,
-    unmonitored: 0,
     held: 0,
-    extraReleases: 0,
-    maxReleaseLag: 0,
+    ...(clocked
+      ? { offs: 0, events: 0, edits: 0 }
+      : { unmonitored: 0, extraReleases: 0, maxReleaseLag: 0 }),
   };
   for (const key of keys) {
     assert(Object.hasOwn(all, key), key);
@@ -642,14 +777,40 @@ async function main() {
     if (action === "record") await record(dir, all[key]);
     else {
       try {
-        compare(all[key], await replay(dir, all[key]), counts);
+        const result = await replay(dir, all[key], clocked);
+        if (clocked) {
+          const { actual, ref, actions, notes, wireNotes, attacks, edits } =
+            result;
+          assert(
+            actions.some(([k]) => k === "poll"),
+            "Record again with the monitor clock",
+          );
+          assert.deepEqual(actual, ref);
+          assert.deepEqual(notes, wireNotes);
+          const count = actions.filter(([kind]) => kind === "release").length;
+          counts.tracks++;
+          counts.attacks += attacks.length;
+          counts.offs += wireNotes.length - attacks.length;
+          counts.held += count;
+          counts.events += (ref.length - 44) / 6;
+          counts.edits += edits;
+          counts.exact++;
+        } else compare(all[key], result, counts);
       } catch (e) {
         console.error(key);
         throw e;
       }
     }
   }
-  if (action === "compare") console.log(counts);
+  if (action !== "record") console.log(counts);
 }
 if (require.main === module) void main();
-module.exports = { source, cases, punchCases, timingCases, replay };
+module.exports = {
+  source,
+  cases,
+  punchCases,
+  timingCases,
+  heldCases,
+  stopCases,
+  replay,
+};

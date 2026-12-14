@@ -506,6 +506,10 @@ export class SonDocument {
      */
     reassembleSysexStreams(pattern: number, track: number): any;
     /**
+     * For a single offline comparison boundary. The player never sets this clock.
+     */
+    recordAtariBoundaryClock(ticks: Float64Array, before_poll: boolean): void;
+    /**
      * Cancel an active recording session without mutating the song.
      */
     recordCancel(): void;
@@ -1154,6 +1158,7 @@ export interface InitOutput {
     readonly sondocument_readLtcEdges: (a: number, b: number, c: number, d: number) => [number, number, number];
     readonly sondocument_readMtc: (a: number, b: number, c: number, d: number) => [number, number, number];
     readonly sondocument_reassembleSysexStreams: (a: number, b: number, c: number) => [number, number, number];
+    readonly sondocument_recordAtariBoundaryClock: (a: number, b: number, c: number, d: number) => [number, number];
     readonly sondocument_recordCancel: (a: number) => void;
     readonly sondocument_recordCommit: (a: number) => [number, number, number];
     readonly sondocument_recordCycleReplace: (a: number, b: number) => void;

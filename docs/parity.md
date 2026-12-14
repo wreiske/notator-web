@@ -43,7 +43,8 @@ A **Recovered** badge marks a track with a readable start and a damaged ending. 
 | [Recording with Quantize and Groove](../tools/oracle/321.md#recording-with-quantize-and-groove) | 272 saved tracks and 1,722 events matched byte for byte. The 1,029 MIDI messages checked during repeats matched in order and content, with less than 1.472 file ticks of timing error. |
 | [Buffer recording](../tools/oracle/321.md#buffer-recording) | 52 Shift+Return saves, including pickup timing, track 17, controller data and separate checks on held-key releases |
 | [Step Input](../tools/oracle/321.md#midi-step-input) | 40 cases and 328 saved records |
-| [Record Cycle Replace](../tools/oracle/321.md#layer-undo-and-cycle-replace) | Two runs of 132 takes including Overdub controls. 120 and 121 byte-identical tracks. The ST sent 748 then 747 matching attacks. Its held-key releases and one missing live attack are covered separately. |
+| [Record Cycle Replace](../tools/oracle/321.md#layer-undo-and-cycle-replace) | The live policy matched 120 then 121 of 132 tracks. With the Atari clock all 132 tracks and 1,508 note messages matched. |
+| [Held notes and Stop](../tools/oracle/321.md#held-keys-and-the-stop-clock) | Replaying the original service times matched both runs of 88 held-note takes and 54 Stop tests, including every outgoing note-on and note-off. |
 | [Punch Cycle Overdub](../tools/oracle/321.md#punch-cycle-overdub) | Two runs each produced 104 byte-identical tracks and 738 matching attacks at the observed Punch positions. Web Drop responds immediately. The original could miss an incoming note while polling the screen. |
 | [MIDI In](../tools/oracle/321.md#midi-in-in-the-event-list) | 33 captures of MIDI edits to event fields |
 | [Fast Transform, Delete and Keep](../tools/oracle/321.md#fast-transform-and-delete--keep) | 89 original saves |
@@ -54,7 +55,11 @@ Open **Song memories** below the locators. **F3–F10** recall both positions an
 
 During MIDI recording, the original writes changes on tracks 1–15 as timed events. The complete group is saved in the Arrange entry when the take is committed. A cancelled take leaves both unchanged. If the arrangement changes during recording, the current entry takes precedence and the MIDI events are kept. Changes begin at the first tick the player has not already sent to the audio or MIDI output.
 
-In **Cycle**, choose **Replace from input** to redo an ending. After a wrap, the first note, note release, ordinary controller, pitch bend or polyphonic pressure message cuts the unplayed part of the take. A silent lap keeps it. Input channels survive even on a fixed output. **Add a layer** uses those channel bits for layer numbers on fixed outputs. A held note closes on its recorded channel at the cut in the browser. Already sent MIDI cannot be recalled.
+In **Cycle**, choose **Replace from input** to redo an ending. After a wrap, the first note, note release, ordinary controller, pitch bend or polyphonic pressure message cuts the unplayed part of the take. A silent lap keeps it. Input channels survive even on a fixed output. **Add a layer** uses those channel bits for layer numbers on fixed outputs.
+
+The player closes each held attack at the cut on its own recorded channel. If two presses of the same key are still down, both get releases. The recording notice counts how many notes were clipped during the take. Undo restores your previous take. A physical device may already have received MIDI scheduled before the cut.
+
+The Atari can send one release to the synth and save another channel in the song. It can even skip monitoring the next attack. The offline comparison replays those behaviors from measured service times. Live recording keeps the new attack audible and leaves transport keys out of the take.
 
 **Record** starts with **Add a layer**. **Punch** has a separate setting that starts with **Replace from input**. These settings control successive passes of the incoming take. With either choice, Punch erases the original inside the open range. Player checks cover both Drop and Autodrop, locking the selector while recording and Undo after Stop.
 
@@ -101,7 +106,7 @@ The [full timing sweep](../tools/oracle/321.md) used the 122 eligible files from
 
 These are repeated operations on the same inputs. The user and Dynamic passes build templates from the music in each file and include edits to the template itself. On one source a comment made 3.21 stop before saving. For that template the comparison uses a separate copy of the notes and keeps the original comments in the target. Rust also handles the [original input](re/06-quantize-groove.md#user-grooves-on-written-parts). Reapplying saved settings also matched 369 Adaptive edits and 72 groove edits on the original program. A separate historical test asks if a song still contains the result of its last recorded Adaptive operation. It reconstructed 1,572 of 1,688 displaced attacks. Edits made after quantizing can change that result even in the original program. The historical ratio does not measure implementation coverage.
 
-In [Cycle Replace with timing correction](../tools/oracle/321.md#cycle-replace-with-timing-correction), the cut keeps the notes that precede it **after** any live Quantize or Groove change. To keep a pickup at exactly the played time, apply the correction after recording. Both 112-take runs matched all 862 outgoing attacks and 108 saved tracks exactly. On the other four tracks the Atari added a release on another channel while the browser closed the note once on its own channel.
+In [Cycle Replace with timing correction](../tools/oracle/321.md#cycle-replace-with-timing-correction), the cut keeps the notes that precede it **after** any live Quantize or Groove change. To keep a pickup at exactly the played time, apply the correction after recording. Using the Atari service times, all 112 tracks, 862 attacks and 866 releases matched. In four cases live recording deliberately closes a note once on its own channel where the original also saves a release on another channel.
 
 ## Score
 

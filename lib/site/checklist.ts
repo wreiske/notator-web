@@ -204,13 +204,13 @@ export const checklist: Area[] = [
       ),
       compared(
         "Record Cycle Replace",
-        "Two runs of 132 takes each covered both resolutions, silent passes and two ways to stop. All 120 tracks without a held-key cut matched byte for byte in both runs.",
+        "Replaying the Atari clock matched all 132 takes and 1,508 note messages across two resolutions, silent passes and two ways to stop.",
         "layer-undo-and-cycle-replace",
       ),
-      partial(
+      compared(
         "Held notes at a Cycle cut",
-        "3.21 can add a late or duplicate release. In 14 of 20 repeats with two keys held on a fixed output, it also skipped the next live attack. The player keeps that attack and closes the old notes at the cut.",
-        "layer-undo-and-cycle-replace",
+        "Offline replay matched two runs of 88 held-note takes and 54 Stop tests. The live player keeps the next attack audible and closes each held note on its own channel.",
+        "held-keys-and-the-stop-clock",
       ),
       compared(
         "Punch Cycle Overdub",
@@ -341,9 +341,9 @@ export const checklist: Area[] = [
         "Two runs of 112 takes each matched all 862 outgoing note attacks per run. A live timing edit can move a note across the cut in either direction.",
         "cycle-replace-with-timing-correction",
       ),
-      partial(
+      compared(
         "Quantized releases at the cut",
-        "In each run, 108 of 112 saved tracks matched exactly. The other four had an extra Atari release on a different channel. The player closes the note once on its own channel.",
+        "Replaying the original service times matched 112 saved tracks and all 1,728 note messages. The live player avoids four extra releases that 3.21 saved on another channel.",
         "cycle-replace-with-timing-correction",
       ),
       compared(

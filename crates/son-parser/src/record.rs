@@ -129,6 +129,8 @@ pub struct ThruProcessResult {
     pub recordable: bool,
     /// The running take just replaced the unplayed tail of its previous pass.
     pub cycle_cut: bool,
+    /// Number of notes carried across the cut and closed in the saved take.
+    pub cycle_releases: usize,
     /// Live MIDI Thru output to send (if Thru is active and filters pass).
     pub thru: Option<ThruOutput>,
     /// TransCOPY and automatic releases, in send order after the first output.
@@ -651,6 +653,14 @@ pub struct RecordCommitResult {
     pub groups_saved: Option<bool>,
 }
 
+/// One observed 3.21 service interval. No channels, notes, output data or
+/// record offsets are taken from the reference machine.
+#[derive(Debug, Clone)]
+struct BoundaryClock {
+    ticks: Vec<u32>,
+    before_poll: bool,
+}
+
 /// Active real-time recording session mirroring Slot 1 + `CREATOR.RSC` commit pipeline.
 #[derive(Debug, Clone)]
 pub struct RecordSession {
@@ -676,6 +686,9 @@ pub struct RecordSession {
     /// Between the rewind and that cut, short channel messages remain
     /// provisional. A new pass or a normal Stop commits them instead.
     before_cut: Option<Vec<Event>>,
+    boundary_clock: Option<BoundaryClock>,
+    last_live_channel: u8,
+    wrap_channel: u8,
     layer_mask: u16,
     /// Hosts using a pinned source track supply local ticks and expect
     /// Undo even when dropping in silence or creating a track.
@@ -745,6 +758,9 @@ impl RecordSession {
             cycle_layer: 0,
             cycle_replace: mode == RecordMode::PunchReplace,
             before_cut: None,
+            boundary_clock: None,
+            last_live_channel: 0,
+            wrap_channel: 0,
             layer_mask: 0,
             editing: false,
             arrange_transpose: 0,
@@ -828,28 +844,74 @@ impl RecordSession {
         Some(offs)
     }
 
-    /// Only a played pass replaces the tail. Keep a sounding prefix
-    /// musically complete when its original release falls into the cut.
-    fn replace_from(&mut self, tick: u32) {
-        let mut held = [0u128; 16];
-        self.slot1_events.retain(|e| {
-            if e.position() >= tick {
-                // The cursor rewind also discards the synthetic release
-                // at the right locator if its attack was in the cut.
-                return false;
-            }
-            if matches!(e.status(), 8 | 9) {
-                let bits = &mut held[e.channel() as usize];
-                let key = 1u128 << (e.data1() & 127);
-                if e.status() == 9 && e.data2() != 0 { *bits |= key; } else { *bits &= !key; }
-            }
-            true
+    /// Offline comparison only. Apply the raw release clock to exactly
+    /// one incoming message, punch-out or wrap. The player always uses
+    /// musical cut times and each attack's own stored channel.
+    pub fn atari_boundary_clock(&mut self, ticks: &[u32], before_poll: bool) {
+        self.boundary_clock = Some(BoundaryClock {
+            ticks: ticks.iter().take(128).map(|&t| t.min(MAX_EVENT_TICK)).collect(),
+            before_poll,
         });
-        for (ch, mut keys) in held.into_iter().enumerate() {
-            while keys != 0 {
-                let pitch = keys.trailing_zeros() as u8;
-                self.slot1_events.push(Event::new(9, pitch, tick, 0, ch as u8, 0x10));
-                keys &= keys - 1;
+    }
+
+    /// N:14db8..14e74 has a single 128-bit map per voice, even when
+    /// multiple keys map to the same bit. Each attack overwrites its
+    /// channel nibble. N:14cba..14ce6 visits set bits in descending order.
+    fn atari_held(&self, notes: impl Iterator<Item = (bool, u8, u8)>) -> Vec<(u8, u8)> {
+        let mut keys = [None; 128];
+        for (on, pitch, ch) in notes {
+            let out = if self.track_forced_ch == 0 { ch } else { self.track_forced_ch - 1 };
+            let sounding = self.sounding_key(pitch, out);
+            let index = (sounding.wrapping_add(out << 4) & 127) as usize;
+            keys[index] = on.then_some((sounding, out));
+        }
+        keys.into_iter().rev().flatten().collect()
+    }
+
+    /// N:145d2..14616 latches the previous live input at the wrap.
+    /// N:16080 reuses that value for playback voice 66, although the
+    /// actual MIDI output still uses the sounding channel (N:14d78).
+    fn atari_releases(&mut self, held: Vec<(u8, u8)>, clock: &BoundaryClock, fallback: u32) -> Vec<ThruOutput> {
+        let mut offs = Vec::with_capacity(held.len());
+        for (i, (pitch, out)) in held.into_iter().enumerate() {
+            // The 1-based override is masked to four bits at N:14d0a.
+            let ch = if self.track_forced_ch == 0 || self.wrap_channel == 15 {
+                out
+            } else {
+                self.wrap_channel
+            };
+            let tick = clock.ticks.get(i).copied().unwrap_or(fallback);
+            self.slot1_events.push(Event::new(9, pitch, tick, 0, ch, 0x10));
+            offs.push(ThruOutput { port: self.track_port, bytes: vec![0x90 | out, pitch, 0] });
+        }
+        offs
+    }
+
+    /// Only a played pass replaces the tail. Close every unmatched
+    /// attack, including stacked repetitions of one pitch. A single bit
+    /// loses these and lets orphan repair move releases to another beat.
+    fn replace_from(&mut self, tick: u32, clock: Option<&BoundaryClock>, result: &mut ThruProcessResult) {
+        self.slot1_events.retain(|e| e.position() < tick);
+        let notes = self.slot1_events.iter()
+            .filter(|e| matches!(e.status(), 8 | 9))
+            .map(|e| (e.status() == 9 && e.data2() != 0, e.data1(), e.channel()));
+        if let Some(clock) = clock {
+            let held = self.atari_held(notes);
+            result.cycle_releases = held.len();
+            result.extra_thru.extend(self.atari_releases(held, clock, tick));
+            return;
+        }
+        let mut counts = [0usize; 16 * 128];
+        for (on, pitch, ch) in notes {
+            let n = &mut counts[ch as usize * 128 + pitch as usize];
+            if on { *n += 1; } else { *n = n.saturating_sub(1); }
+        }
+        for (key, n) in counts.into_iter().enumerate() {
+            result.cycle_releases += n;
+            for _ in 0..n {
+                let pitch = (key & 127) as u8;
+                let ch = (key / 128) as u8;
+                self.slot1_events.push(Event::new(9, pitch, tick, 0, ch, 0x10));
             }
         }
     }
@@ -897,6 +959,7 @@ impl RecordSession {
         msg: &IncomingMidi,
         thru: &mut LiveThruProcessor,
     ) -> ThruProcessResult {
+        let clock = self.boundary_clock.take();
         let (events, mut result) = thru.process_group(msg);
         if !self.punch_active || self.mode == RecordMode::TempoTrack {
             result.recordable = false;
@@ -914,8 +977,31 @@ impl RecordSession {
             };
             if self.before_cut.is_some() && cut && (result.recordable || result.control.is_some()) {
                 self.before_cut = None;
-                self.replace_from(msg.tick);
+                self.replace_from(msg.tick, clock.as_ref(), &mut result);
                 result.cycle_cut = true;
+            }
+            // If N:14d3a advances voice 67 or N:15162 seals the track
+            // before N:17762 polls, the raw input (including Key Remote)
+            // can survive with its $10 flag. Only offline clocks do this.
+            if clock.as_ref().is_some_and(|c| c.before_poll) {
+                result.thru = None;
+                let n = result.extra_thru.len() - result.cycle_releases;
+                result.extra_thru.drain(..n);
+                if let Some(mut raw) = pack_midi_to_event(&msg.bytes, msg.tick) {
+                    raw.lead[5] |= 0x10;
+                    // The interrupt reserves its slot before the releases.
+                    let pos = self.slot1_events.len() - result.cycle_releases;
+                    self.slot1_events.insert(pos, raw);
+                }
+                return result;
+            }
+            if clock.is_some() && self.cycle && result.control.is_some() {
+                // N:15706 replaces a consumed remote record with $7f,
+                // status zero and cleared velocity. It can still sort
+                // past an attack under Quantize All on the next lap.
+                let ch = msg.bytes.first().copied().unwrap_or(0) & 15;
+                let tick = msg.tick.min(MAX_EVENT_TICK);
+                self.slot1_events.push(Event::new(0, 127, tick, 0, ch, 0));
             }
             for ev in events {
                 self.store_live(ev);
@@ -925,6 +1011,9 @@ impl RecordSession {
     }
 
     fn store_live(&mut self, mut ev: Event) {
+        if (8..=14).contains(&ev.status()) {
+            self.last_live_channel = ev.channel();
+        }
         if matches!(ev.status(), 12 | 13) {
             if let Some(short) = &mut self.before_cut {
                 short.push(ev);
@@ -933,6 +1022,7 @@ impl RecordSession {
         }
         if (8..=14).contains(&ev.status()) && self.cycle_layers().is_some() {
             ev.set_channel(self.cycle_layer);
+            self.last_live_channel = self.cycle_layer;
             self.layer_mask |= 1 << self.cycle_layer;
         }
         // Track held live notes for boundary closing (`N:0x145ca(0)`).
@@ -1050,6 +1140,12 @@ impl RecordSession {
     }
 
     fn close_held_live_notes(&mut self, tick: u32) -> Vec<ThruOutput> {
+        self.wrap_channel = self.last_live_channel;
+        if let Some(clock) = self.boundary_clock.take() {
+            let notes = std::mem::take(&mut self.active_live_notes);
+            let held = self.atari_held(notes.into_iter().map(|(p, c)| (true, p, c)));
+            return self.atari_releases(held, &clock, tick);
+        }
         let mut offs = Vec::new();
         for (pitch, ch) in std::mem::take(&mut self.active_live_notes) {
             self.slot1_events.push(Event::new(9, pitch, tick, 0, ch, 0x10));
@@ -1140,7 +1236,7 @@ impl RecordSession {
 
     /// C:306ce runs at Stop on incoming events before merging.
     fn prepare_take(&mut self, img: &mut SonImage) -> TrackBlock {
-        let take = self.collect_take(img);
+        let take = self.collect_take(img, true);
         self.apply_timing(img, take, self.target_slot, false).0
     }
 
@@ -1209,7 +1305,7 @@ impl RecordSession {
         (take, update)
     }
 
-    fn collect_take(&mut self, img: &SonImage) -> TrackBlock {
+    fn collect_take(&mut self, img: &SonImage, committing: bool) -> TrackBlock {
         let slot = self.target_slot;
         // ── Stage A: Post-record pipeline on NEW take (`C:0x3062e`) ──────
         // 1. Bar-1 anticipation snap (`C:0x30a46`: 0x1DDD..=0x1DFF -> 0x1E00).
@@ -1225,6 +1321,9 @@ impl RecordSession {
         // 2. Sort new take chronologically.
         let mut take = TrackBlock::empty(self.take_header(img));
         take.events = std::mem::take(&mut self.slot1_events);
+        // Discard the consumed remote commands in the offline buffer.
+        // No such records go to a playback voice or a finished track.
+        take.events.retain(|e| e.status() != 0 || e.data1() != 127);
         // A fresh take is written in buffer order (N:1112a). A full
         // pitch resort changes simultaneous copies and generated releases.
         // Cycle wraps still use the original track resort.
@@ -1235,7 +1334,9 @@ impl RecordSession {
         }
 
         // 3. CYCLE orphan NoteOn cleanup (`C:0x2d02a` -> `C:0x1e932`).
-        if self.cycle {
+        // It runs at Stop. Doing it in the audible pass cuts a held
+        // note short before the actual release service can reach it.
+        if self.cycle && committing {
             let grid_ticks = display_grid_ticks(img);
             close_orphan_note_ons(&mut take, grid_ticks);
         }
@@ -1272,7 +1373,7 @@ impl RecordSession {
         let mut scratch = self.clone();
         scratch.keep_short_messages();
         scratch.close_held_live_notes(self.locators.right_stored);
-        let track = scratch.collect_take(img);
+        let track = scratch.collect_take(img, false);
         crate::play::recording_track(
             img, self.target_slot, &track, from, through, self.arrange_transpose,
         )
@@ -1463,7 +1564,10 @@ fn close_orphan_note_ons(t: &mut TrackBlock, grid_ticks: u32) {
             *count -= 1;
         } else {
             let off_tick = (ev.position() + grid_ticks).min(MAX_EVENT_TICK);
-            synthetics.push(Event::new(9, key, off_tick, 0, ch, 0x10));
+            // C:1e932..1e99c inserts a copy of the attack, advances its
+            // position and clears velocity. The five displacement bits
+            // survive. C:306ce then uses them during the final quantize.
+            synthetics.push(Event::new(9, key, off_tick, 0, ch, ev.quant()));
         }
     }
     synthetics.reverse();

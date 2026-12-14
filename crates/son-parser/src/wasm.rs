@@ -2094,6 +2094,18 @@ impl SonDocument {
         Ok(())
     }
 
+    /// For a single offline comparison boundary. The player never sets this clock.
+    #[wasm_bindgen(js_name = recordAtariBoundaryClock)]
+    pub fn record_atari_boundary_clock(&mut self, ticks: &[f64], before_poll: bool) -> Result<(), JsError> {
+        if ticks.len() > 128 || ticks.iter().any(|v| !v.is_finite()) {
+            return Err(err("Expected at most 128 finite release times."));
+        }
+        let raw: Vec<_> = ticks.iter().map(|&v| self.raw_time(v)).collect();
+        let take = self.rec_session.as_mut().ok_or_else(|| err("Start a take first."))?;
+        take.atari_boundary_clock(&raw, before_poll);
+        Ok(())
+    }
+
     /// Ingest a live MIDI message during recording (timestamp in signed view ticks relative to Bar 1,
     /// allowing negative Count-In / Bar-1 anticipation ticks!).
     #[wasm_bindgen(js_name = recordIngestMidi)]

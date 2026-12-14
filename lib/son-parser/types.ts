@@ -966,6 +966,8 @@ export interface ThruProcessResult {
   recordable: boolean;
   /** The recorder cut the remaining events of its current Cycle pass. */
   cycleCut?: boolean;
+  /** Number of held attacks closed by this cut. */
+  cycleReleases?: number;
   /** Input after realtime Transform, before track overrides. */
   transformed?: number[][];
   thru: ThruOutput[];
