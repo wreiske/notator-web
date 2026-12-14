@@ -139,6 +139,11 @@ export const checklist: Area[] = [
         "repeated-jumps-and-notes-on-the-transfer-tick",
       ),
       compared(
+        "Closely spaced setup packets",
+        "The editor includes MIDI traffic between packets. In 504 Atari runs the first restart matched 486 times and the neighboring sixteenth covered the other 18. In 180 cases a packet would be skipped, so only the built-in synth can replay the jump.",
+        "nearby-transfers-on-a-busy-cable",
+      ),
+      compared(
         "Multiple opening packets",
         "Two runs matched all 192 packets sent by 3.21, including setups spread across tracks. The player shows which packets the Atari could skip and limits those comparisons to the built-in synth.",
         "multiple-packets-and-timer-stops",

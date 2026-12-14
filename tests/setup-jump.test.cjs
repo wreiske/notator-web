@@ -23,6 +23,7 @@ const {
 const { PlaybackEngine } = require("../lib/playback/engine.ts");
 const later = require("../tools/oracle/later321.cjs");
 const series = require("../tools/oracle/transfer-series321.cjs");
+const nearby = require("../tools/oracle/close-transfers321.cjs");
 const controls = require("../tools/oracle/jump-controls321.cjs");
 
 async function local(t, key = "bank_120_2") {
@@ -93,21 +94,28 @@ async function checkCapturedJumps(generator, fixture, peak) {
     jumps: 0,
     alternate: 0,
     held: 0,
+    changes: 0,
+    restores: 0,
     attacks: 0,
     releases: 0,
     messages: 0,
     clocks: 0,
   };
+  let synthOnly = 0, strikes = 0;
   for (const [name, p] of Object.entries(generator.cases)) {
     const [live, digest] = fixture[name];
     const result = await later.compare(await generator.source(p), p, live);
     assert.equal(result.actual, digest, name);
     assert(result.timerError <= peak, name);
+    if (result.synth !== undefined) {
+      synthOnly++;
+      strikes += result.synth;
+    }
     for (const k of Object.keys(totals)) {
       totals[k] += result[k];
     }
   }
-  return totals;
+  return { ...totals, synthOnly, strikes };
 }
 
 test("delayed jumps reproduce the message order and clocks in 336 original 3.21 runs", async () => {
@@ -116,6 +124,10 @@ test("delayed jumps reproduce the message order and clocks in 336 original 3.21 
   const totals = await checkCapturedJumps(later, fixture, 2);
   assert.deepEqual(totals, {
     jumps: 336,
+    changes: 0,
+    restores: 0,
+    synthOnly: 0,
+    strikes: 0,
     alternate: 9,
     held: 1670,
     attacks: 13095,
@@ -131,12 +143,35 @@ test("684 restarts across 432 runs preserve simultaneous attacks and key sweeps"
   const totals = await checkCapturedJumps(series, fixture, 4);
   assert.deepEqual(totals, {
     jumps: 684,
+    changes: 0,
+    restores: 0,
+    synthOnly: 0,
+    strikes: 0,
     alternate: 52,
     held: 2045,
     attacks: 26451,
     releases: 27736,
     messages: 41678,
     clocks: 48810,
+  });
+});
+
+test("504 short gaps keep intervening traffic and restrict skipped packets to the synth", async () => {
+  const fixture = require("./fixtures/close-transfers321.json");
+  assert.equal(Object.keys(fixture).length, 504);
+  const totals = await checkCapturedJumps(nearby, fixture, 6);
+  assert.deepEqual(totals, {
+    jumps: 504,
+    alternate: 18,
+    held: 1716,
+    changes: 0,
+    restores: 0,
+    synthOnly: 180,
+    strikes: 5828,
+    attacks: 18541,
+    releases: 19892,
+    messages: 38715,
+    clocks: 46134,
   });
 });
 
