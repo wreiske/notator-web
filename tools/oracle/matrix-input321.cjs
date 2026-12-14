@@ -24,10 +24,10 @@ async function inputEdit(p, trail, bytes) {
       .filter(Boolean);
     let brush, motion, initialY, original;
     let stamp = g.stampDefaults(scale, 0);
-    const view = { top: 0, step, notes, scale, signatures: [] };
+    const view = { top: 0, step, notes, scale, signatures: [], rows: p.rows };
     for (const [cx, cy, buttons] of trail) {
       const x = cx - 65,
-        y = cy - 228;
+        y = cy - (372 - (p.rows ?? m.matrixHeight.normal));
       const key = g.matrixPoint(36, 0, x, y, zoom, snap, true);
       const tick = y * step;
       const cursor = { point: key, top: 0, tick };

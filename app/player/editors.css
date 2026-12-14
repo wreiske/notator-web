@@ -348,6 +348,66 @@
 /* The matrix is a second view on a phone, sharing the current event and
    the same undo history. The keyboard itself is deliberately pannable. */
 .event-return { display: none; }
+.matrix-divider {
+  display: none;
+  position: relative;
+  flex: none;
+  height: 12px;
+  cursor: row-resize;
+  user-select: none;
+  touch-action: none;
+  color: var(--color-notator-text-muted);
+  background: var(--color-notator-surface);
+}
+.matrix-divider::before {
+  position: absolute;
+  content: "";
+  height: 3px;
+  width: 48px;
+  background: currentColor;
+  border-radius: 3px;
+}
+.matrix-divider span {
+  position: absolute;
+  right: 12px;
+  font-size: 10px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.matrix-divider:is(:hover, :focus-visible, [data-moving]) {
+  color: var(--color-notator-cyan);
+  background: color-mix(in srgb, currentColor 12%, var(--color-notator-surface));
+  outline-offset: -2px;
+}
+@media (min-width: 641px) and (min-height: 521px) {
+  #event-list-dialog:has(.event-matrix) {
+    height: min(92dvh, 1160px);
+  }
+  #event-list-dialog .event-body:has(.event-matrix) .event-scroll {
+    min-height: clamp(68px, 12dvh, 116px);
+    max-height: none;
+  }
+  .matrix-divider { display: flex; align-items: center; justify-content: center; }
+  .event-matrix {
+    display: flex;
+    flex-direction: column;
+    flex: 0 1 auto;
+    min-height: 0;
+  }
+  .event-matrix > :not(.matrix-sheet) { flex-shrink: 0; }
+  .event-matrix .matrix-sheet {
+    position: relative;
+    height: calc(clamp(180px, 29dvh, 340px) * var(--matrix-height, 1));
+    min-height: 36px;
+  }
+  .matrix-sheet > svg { position: absolute; inset: 0 auto auto 0; height: 100%; }
+}
+@media (min-width: 641px) and (min-height: 521px) and (max-width: 1100px) {
+  #event-list-dialog:has(.event-matrix) { height: 100dvh; }
+}
+@media (pointer: coarse) {
+  .matrix-divider { height: 24px; }
+}
 .matrix-toolbar { flex-wrap: wrap; }
 .matrix-sheet svg[data-grab] [data-note],
 .matrix-sheet svg[data-grab] [data-resize] { cursor: inherit; }

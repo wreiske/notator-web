@@ -130,6 +130,8 @@ export const editingGuides: Guide[] = [
         note: "Choose **Right-button repeat** to alternate between placing and lifting while the mouse stays still. For single taps, **Draw** and **Erase** also work on touchscreens.",
         table: [
           ["In Matrix", "Action"],
+          ["Drag the divider above the grid", "Trade list space for 16 more or fewer rows at a time. Double-click to reset."],
+          ["Focus the divider on a larger screen", "Use the up and down arrows. Home gives the tallest grid, End keeps the keyboard, and Enter restores the usual split."],
           ["Z / Shift + Z", "Zoom out / in"],
           ["C / Shift + C", "Scroll forward / back"],
           ["Insert / Shift + Insert", "Insert a controller / note"],

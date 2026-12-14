@@ -52,6 +52,7 @@ A **Recovered** badge marks a track with a readable start and a damaged ending. 
 | [Atari mouse](../tools/oracle/321.md#matrix-mouse-and-keyboard) | 665 gestures including the 42 placements and 112 lifts. 651 matched on the first run, 662 within three starts and all 665 at some tested start. Shifting the initial press gave different Atari results on 40 trails. |
 | [Matrix pointer replay](../tools/oracle/321.md#matrix-pointer-replay) | A second set of 1,527 saves includes 5,904 right-button samples. Every event byte matched with those samples. Estimating the sampling times instead changed 90 results. |
 | [Matrix velocity buttons](../tools/oracle/321.md#matrix-velocity-buttons) | 8,370 pointer samples in 248 saved tracks at both resolutions. Replaying these samples matched every event byte. Repeat speed in the browser is approximate. |
+| [Matrix divider](../tools/oracle/321.md#matrix-divider) | 122 checks of the divider position and saved track at both resolutions. Includes all 17 heights and 32 cases where lifting a note can move the page. |
 | [Matrix drags and stamps](../tools/oracle/321.md#matrix-drags-and-stamps) | 240 drags and clicks near the edges of gates, 96 sequences of separate edits, and 80 insertions sharing a tick with a note or controller. All 416 saved event streams matched. |
 | [Cue and Catch](../tools/oracle/321.md#cue-and-catch) | Eight Atari interactions and a separate comparison against 417,566 scheduled attacks on editable tracks |
 | [Insert Mode, Pickup Clock and comments](../tools/oracle/321.md#insert-mode-pickup-clock-and-comments) | 296 saves including the stored loop interval and complete event stream |
@@ -122,6 +123,8 @@ The **Mouse** selector in Matrix starts in **Direct** mode. **Right-button repea
 In **Atari mouse**, the whole key column counts, including two rows before and after the gate. Drag the body four pixels across for pitch or vertically for time. Press and hold the other button during that left drag to change both. Drag the tip to set the length. A left click samples the note without removing it. After a lift, resize or move, right-click on blank cells to reuse the channel, velocity and length. Each separate click has its own Undo. Changing the source or filter channel, leaving Atari mouse or receiving an unrelated revision clears the sample.
 
 In **Velocity** with **Atari mouse**, the first click can select the note or the velocity field. Hold left for louder attacks or right for softer ones. Hold both to continue in steps of ten. Move between notes, release for one edit or press **Esc** to discard the stroke. Ctrl + click sets velocity to 1. A mouse in Direct or Right-button repeat, a finger and a pen all use a vertical drag. Alt-drag is also a shortcut in the other two mouse modes.
+
+Drag the horizontal divider between the list and the Matrix on larger screens. Each list line occupies 16 rows. Focus the divider to use the up and down arrows, Home for the largest grid or End for just the keyboard. Double-click or press Enter for 144 rows.
 
 Use the keypad parentheses or **Page Up / Page Down** for a bar and hold Shift for 16 rows. **Shift+A** moves up an octave. The ISO key next to left Shift zooms out and its shifted form zooms in. **Z**, **Shift+Z** and **C** also work. Keyboard bindings saved in the song can take priority when enabled.
 

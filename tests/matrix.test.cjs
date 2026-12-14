@@ -231,3 +231,21 @@ test("the sampled pointer trail determines the saved bytes in all 1,527 independ
   }
   assert.deepEqual({ saves, variants, presses }, { saves: 1527, variants: 708, presses: 5904 });
 });
+
+test("all 17 Matrix heights place the divider and notes like the 3.21 screen and save", async () => {
+  const m = require("../tools/oracle/matrix-height321.cjs");
+  const records = require("./fixtures/matrix-height321.json");
+  assert.deepEqual(Object.keys(records), Object.keys(m.cases));
+  const heights = new Set();
+  let requested = 0;
+  for (const [key, p] of Object.entries(m.cases)) {
+    const [line, hash, input] = records[key];
+    const [top, bytes] = await m.actual(p, input);
+    assert.equal(top, line, key);
+    assert.equal(digest(bytes), hash, key);
+    if (digest((await m.actual(p))[1]) === hash) requested++;
+    heights.add(370 - top);
+  }
+  assert.deepEqual([...heights].sort((a, b) => a - b), Array.from({ length: 17 }, (_, i) => 16 * i));
+  assert(requested >= 121, requested + " saves matched without the input trace");
+});

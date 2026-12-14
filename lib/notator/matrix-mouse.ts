@@ -50,6 +50,7 @@ export type MatrixView = {
   top: number;
   scale: number;
   step: number;
+  rows?: number;
   signatures: SignatureChange[];
   notes: readonly Attack[];
 };
@@ -150,16 +151,33 @@ export function mouseMotion(
   return { x: lastX, y: lastY, note, axis };
 }
 
+export const matrixHeight = {
+  min: 0,
+  normal: 144,
+  max: 256,
+  step: 16,
+} as const;
+
+/** C:20138–20144 and C:1e248. From the first row below the horizontal
+ * rule the next list line starts nine display pixels down or eight up.
+ * At this step, a new list line takes sixteen rows out of the Matrix. */
+export function resizeMatrix(rows: number, delta: number) {
+  const { min, max, step } = matrixHeight;
+  const lines = Math.floor((Math.round(delta) + 7) / step);
+  return Math.min(max, Math.max(min, rows - lines * step));
+}
+
 function pageOrigin(
   tick: number,
   step: number,
   scale: number,
   signatures: SignatureChange[],
+  rows: number,
 ) {
   const bar = barAt(signatures, scale, tick);
   const beats = Math.max(
     0,
-    Math.ceil((tick - bar.start - 142 * step) / bar.beat),
+    Math.ceil((tick - bar.start - Math.max(0, rows - 2) * step) / bar.beat),
   );
   return Math.round(bar.start + beats * bar.beat);
 }
@@ -173,6 +191,7 @@ export function matrixNavigation(
   shift: boolean,
   scale: number,
   signatures: SignatureChange[],
+  rows: number = matrixHeight.normal,
 ) {
   const { first, top, zoom } = state;
   const step = matrixStep(matrixZoom[zoom]);
@@ -187,7 +206,7 @@ export function matrixNavigation(
     return {
       ...state,
       zoom: z,
-      top: pageOrigin(top, matrixStep(matrixZoom[z]), scale, signatures),
+      top: pageOrigin(top, matrixStep(matrixZoom[z]), scale, signatures, rows),
     };
   }
   const back = code === "NumpadParenLeft" || code === "PageUp";
@@ -201,7 +220,7 @@ export function matrixNavigation(
   const bar = barAt(signatures, scale, top);
   const next =
     top + (back ? -1 : 1) * (shift ? 16 * step : bar.end - bar.start);
-  const target = shift ? next : pageOrigin(next, step, scale, signatures);
+  const target = shift ? next : pageOrigin(next, step, scale, signatures, rows);
   return { ...state, top: Math.max(FIRST_TICK, Math.min(LAST_TICK, target)) };
 }
 
@@ -237,7 +256,7 @@ export function repeatInterval(
 }
 
 // After a deletion 3.21 moves the event cursor past the removed gate.
-// C:3db9a tests two margins on the 142-row grid. C:3dcf0 resets the top to
+// C:3db9a tests two margins inside the grid. C:3dcf0 resets the top to
 // a bar and then advances by beats until the new cursor fits on the page.
 function afterLift(
   view: MatrixView | undefined,
@@ -257,10 +276,11 @@ function afterLift(
   for (const n of view.notes) if (!erased.has(n.index)) check(n);
   for (const n of edit.notes) check(n);
   const tick = Number.isFinite(next) ? next : last;
-  const span = 142 * step;
+  const rows = view.rows ?? matrixHeight.normal;
+  const span = (rows - 2) * step;
   if (!Number.isFinite(tick) || (tick + 17 >= top && tick + 32 < top + span))
     return view;
-  const origin = pageOrigin(tick, step, scale, signatures);
+  const origin = pageOrigin(tick, step, scale, signatures, rows);
   return { ...view, top: Math.min(LAST_TICK, Math.max(FIRST_TICK, origin)) };
 }
 
@@ -290,7 +310,9 @@ export function sampleRightButton(
   // grid, the snapped start can be more than two rows below the mouse.
   // A second press there adds another note at the same position.
   const lifted = edit.notes.find(
-    (n) => under(n) || (!view && n.key === point.key && n.fileTick === point.fileTick),
+    (n) =>
+      under(n) ||
+      (!view && n.key === point.key && n.fileTick === point.fileTick),
   );
   if (lifted) {
     const { channel, velocity, length, copyFrom } = lifted;

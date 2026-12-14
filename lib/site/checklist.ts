@@ -208,6 +208,11 @@ export const checklist: Area[] = [
         "matrix-drags-and-stamps",
       ),
       compared(
+        "Matrix divider",
+        "Drag to resize the grid in steps of 16 rows. We checked the divider and saved track in 122 cases, from keyboard only to 256 rows.",
+        "matrix-divider",
+      ),
+      compared(
         "Matrix velocity buttons",
         "In Atari mouse mode, choose Velocity and hold left to raise or right to lower. All 248 saves matched when replaying the original pointer samples. Repeat speed depends on the browser.",
         "matrix-velocity-buttons",

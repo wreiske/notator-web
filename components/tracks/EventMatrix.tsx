@@ -1,8 +1,10 @@
 "use client";
 
 import { useEventTick, type EventPlayback } from "./EventTransport";
+import { MatrixDivider } from "./MatrixDivider";
 import {
   memo,
+  useId,
   useState,
   useMemo,
   useRef,
@@ -10,6 +12,7 @@ import {
   useEffectEvent,
   useImperativeHandle,
   type PointerEvent,
+  type CSSProperties,
   type Ref,
 } from "react";
 import {
@@ -45,6 +48,7 @@ import {
 } from "@/lib/notator/event-graphics";
 import {
   matrixGrab,
+  matrixHeight,
   matrixNavigation,
   mouseMotion,
   nextStamp,
@@ -75,11 +79,9 @@ import type {
 import { eventPosition, FIRST_TICK, LAST_TICK } from "@/lib/notator/event-list";
 import { midiNoteName } from "@/lib/notator/format";
 
-const rows = 144,
-  keys = 62,
+const keys = 62,
   gutter = 32,
-  width = keys * 8 + gutter,
-  height = rows + 20;
+  width = keys * 8 + gutter;
 const ink = "var(--color-notator-text)",
   accent = "var(--color-notator-accent)",
   highlight = "var(--color-notator-amber)",
@@ -153,7 +155,7 @@ const clampTop = (n: number) =>
 const lowKey = (n: number) =>
   Math.min(128 - keys, Math.max(0, Math.floor(n / 12) * 12));
 const black = (key: number) => [1, 3, 6, 8, 10].includes(key % 12);
-function pointer(e: PointerEvent<SVGSVGElement>) {
+function pointer(e: PointerEvent<SVGSVGElement>, height: number) {
   const rect = e.currentTarget.getBoundingClientRect();
   return {
     x: ((e.clientX - rect.left) * width) / Math.max(1, rect.width) - gutter,
@@ -161,11 +163,13 @@ function pointer(e: PointerEvent<SVGSVGElement>) {
   };
 }
 const MatrixGrid = memo(function MatrixGrid({
+  rows,
   lines,
   first,
   top,
   step,
 }: {
+  rows: number;
   lines: ReturnType<typeof matrixLines>;
   first: number;
   top: number;
@@ -190,7 +194,7 @@ const MatrixGrid = memo(function MatrixGrid({
       ))}
       <rect
         width={gutter}
-        height={height}
+        height={rows + 20}
         fill="var(--color-notator-surface)"
       />
       {lines.map(({ tick, beat, label }) => {
@@ -226,11 +230,13 @@ const MatrixGrid = memo(function MatrixGrid({
   );
 });
 const MatrixKey = memo(function MatrixKey({
+  rows,
   pitch: key,
   i,
   label: name,
   selected,
 }: {
+  rows: number;
   pitch: number;
   i: number;
   label?: string;
@@ -400,6 +406,9 @@ export function EventMatrix({
     focused?.fileTick ?? events[focus]?.fileTick ?? Math.round(cursor * scale);
   const [zoom, setZoom] = useState(4);
   const step = matrixStep(matrixZoom[zoom]);
+  const [rows, setRows] = useState<number>(matrixHeight.normal);
+  const sheetId = useId();
+  const height = rows + 20;
   const span = rows * step;
   const [first, setFirst] = useState(() =>
     focused && (focused.key < 36 || focused.key >= 36 + keys)
@@ -452,7 +461,7 @@ export function EventMatrix({
     ].join(" · ");
   const endOf = (note: MatrixNote) => note.fileTick + (note.length ?? step * 4);
   const visible = (note: MatrixNote) =>
-    note.key >= first &&
+    rows > 0 && note.key >= first &&
     note.key < first + keys &&
     note.fileTick < top + span &&
     endOf(note) >= top;
@@ -483,7 +492,7 @@ export function EventMatrix({
   }
   function navigate(code: string, shift: boolean) {
     if (!atari && code !== "NumpadParenLeft" && code !== "NumpadParenRight") return false;
-    const next = matrixNavigation({ top, first, zoom }, code, shift, scale, signatures);
+    const next = matrixNavigation({ top, first, zoom }, code, shift, scale, signatures, rows);
     if (!next) return false;
     if (gesture.current || pan.current) return true;
     setFirst(next.first);
@@ -557,6 +566,9 @@ export function EventMatrix({
   useLayoutEffect(() => {
     field.current = velocityCursor(-1);
   }, [snapshot.sourceSlot, channel, mouse, scale, velocity, tool]);
+  useLayoutEffect(() => {
+    if (gesture.current || pan.current) cancel();
+  }, [rows]);
   useLayoutEffect(() => {
     synchronize();
     // The parent dialog calls showModal after this layout effect. Wait
@@ -643,7 +655,7 @@ export function EventMatrix({
 
   function start(e: PointerEvent<SVGSVGElement>) {
     if (gesture.current || pan.current || !e.isPrimary || ![0, 2].includes(e.button)) return;
-    const { x, y } = pointer(e);
+    const { x, y } = pointer(e, height);
     const mark = (e.target as Element).closest("[data-note]");
     if (tool === "pan" || (e.pointerType === "touch" && tool === "select" && !mark && y < rows)) {
       e.preventDefault();
@@ -714,7 +726,7 @@ export function EventMatrix({
       const p = point(x, y, native && drag.toggle);
       const cursor = { point: p, tick: top + Math.floor(y) * step, top };
       const control = drag.toggle && (native || !!lift) && (e.ctrlKey || e.metaKey);
-      const view = native && drag.toggle ? { top, step, scale, signatures, notes } : undefined;
+      const view = native && drag.toggle ? { top, step, scale, signatures, notes, rows } : undefined;
       const brush = pressRightButton(cursor, template, lift, control, view);
       if (brush.view) {
         if (sample || lift) drag.stamp = nextStamp(brush.stamp);
@@ -734,7 +746,7 @@ export function EventMatrix({
   }
 
   function move(e: PointerEvent<SVGSVGElement>) {
-    const { x, y } = pointer(e);
+    const { x, y } = pointer(e, height);
     if (pan.current) {
       const from = pan.current;
       if (from.id !== e.pointerId) return;
@@ -885,7 +897,9 @@ export function EventMatrix({
     <section
       className="event-matrix shrink-0 border-t border-notator-border-bright bg-notator-bg text-[11px]"
       aria-label="Matrix editor"
+      style={{ "--matrix-height": height / (matrixHeight.normal + 20) } as CSSProperties}
     >
+      <MatrixDivider rows={rows} target={sheetId} resize={setRows} />
       <div className="matrix-toolbar flex items-center gap-1 overflow-x-auto border-b border-notator-border bg-notator-surface px-2 py-1 whitespace-nowrap">
         <div className="matrix-modes flex items-center gap-1">
         {tools.map(([mode, label, Icon]) => (
@@ -1008,6 +1022,7 @@ export function EventMatrix({
       </div>
       <div ref={scroller} className="matrix-sheet overflow-x-auto overscroll-contain">
         <svg
+          id={sheetId}
           viewBox={`0 0 ${width} ${height}`}
           role="group"
           aria-label="Notes by pitch and time"
@@ -1038,7 +1053,7 @@ export function EventMatrix({
             if (e.key === "Control" && held) held.control = held.reset = false;
           }}
         >
-          <MatrixGrid first={first} lines={lines} step={step} top={top} />
+          <MatrixGrid rows={rows} first={first} lines={lines} step={step} top={top} />
           {readout && readout.key >= first && readout.key < first + keys && (
             <rect
               x={gutter + (readout.key - first) * 8}
@@ -1069,6 +1084,7 @@ export function EventMatrix({
           />
           {pitches.map((key, i) => (
             <MatrixKey
+              rows={rows}
               key={key}
               pitch={key}
               i={i}

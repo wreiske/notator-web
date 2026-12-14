@@ -598,3 +598,73 @@ test("VELOC only resets the clicked note, while pen and Direct keep the vertical
     [[[65, 1]], [[65, 51]], [[65, 51]]],
   );
 });
+
+test("Matrix divider changes visible time, the hit row and the keyboard without editing a note", async (t) => {
+  const { grid, pointer, edits, sounds, toggle } = await matrix(t);
+  const divider = $('[role="separator"][aria-label="Matrix height"]');
+  divider.setPointerCapture = () => {};
+  assert.equal(divider.getAttribute("aria-controls"), grid.id);
+  const rows = () => Number(divider.getAttribute("aria-valuenow"));
+  const drag = (name, y) =>
+    pointer(name, divider, { button: 0, clientY: y, buttons: 1 });
+  const count = () => grid.querySelectorAll("[data-note]").length;
+  assert.equal(rows(), 144);
+  assert.equal(count(), 3);
+  await drag("pointerdown", 0);
+  await drag("pointermove", 48);
+  assert.equal(rows(), 96);
+  assert.equal(count(), 2);
+  await press(divider, "Escape");
+  await drag("pointerup", 48);
+  assert.equal(rows(), 144);
+  await drag("pointerdown", 0);
+  await drag("pointermove", 96);
+  await drag("pointerup", 96);
+  assert.equal(rows(), 48);
+  assert.equal(count(), 1);
+  assert.equal(grid.getAttribute("viewBox"), "0 0 528 68");
+  await press(divider, "ArrowUp");
+  assert.equal(rows(), 64);
+  await press(divider, "ArrowDown");
+  assert.equal(rows(), 48);
+  await press(divider, "Home");
+  assert.equal(rows(), 256);
+  await press(divider, "End");
+  assert.equal(rows(), 0);
+  assert.equal(count(), 0);
+  await pointer("pointerdown", grid, leftKey);
+  assert.deepEqual(sounds, [[65, 80]]);
+  assert.deepEqual(edits, []);
+  await press(divider, "Enter");
+  assert.equal(rows(), 144);
+  await setValue(toggle, "atari");
+  await drag("pointerdown", 0);
+  await drag("pointermove", 96);
+  await drag("pointerup", 96);
+  await pointer("pointerdown", grid, {
+    ...rightKey,
+    clientX: 300,
+    clientY: 63,
+  });
+  await pointer("pointerup");
+  assert.equal(edits[0].notes[0].fileTick, 192);
+});
+
+test("switching to a single-pane viewport restores a collapsed grid", async (t) => {
+  let onResize;
+  const media = window.matchMedia;
+  window.matchMedia = () => ({
+    matches: true,
+    addEventListener: (_, fn) => {
+      onResize = fn;
+    },
+    removeEventListener: () => {},
+  });
+  t.after(() => (window.matchMedia = media));
+  const { grid, edits } = await matrix(t);
+  await press($('[role="separator"]'), "End");
+  assert.equal(grid.getAttribute("viewBox"), "0 0 528 20");
+  await act(() => onResize());
+  assert.equal(grid.getAttribute("viewBox"), "0 0 528 164");
+  assert.deepEqual(edits, []);
+});
