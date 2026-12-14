@@ -32,7 +32,7 @@ fn payload(e: &Event) -> (Record, &[Record]) {
     (lead, &e.ext)
 }
 
-fn comparable(t: &TrackBlock) -> bool {
+pub(super) fn comparable(t: &TrackBlock) -> bool {
     !t.events.is_empty()
         && t.leading_ext.is_empty()
         && t.events
@@ -137,6 +137,7 @@ pub fn compare_backup(
         current: Take::from(now),
         saved: Take::from(saved),
         timing: timing_match(Some(now), saved),
+        replay: super::replay::check(img, slot, Some(now), saved, Some(other)),
     })
 }
 

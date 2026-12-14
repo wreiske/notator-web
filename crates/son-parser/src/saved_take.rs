@@ -1,7 +1,9 @@
 //! Compare the other physical track in the file's Undo / Redo slot.
 //! The slot has no direction bit and no relationship to cloud revisions.
 use crate::image::*;
+mod replay;
 mod timing;
+pub use replay::{Command, Replay, Trials};
 pub use timing::{compare_backup, export_timing, TimingMatch};
 
 #[derive(Debug, PartialEq, Eq, Default)]
@@ -47,6 +49,7 @@ pub struct Comparison {
     pub current: Take,
     pub saved: Take,
     pub timing: TimingMatch,
+    pub replay: Option<Replay>,
 }
 
 /// Skip special tracks (arrangement, signature, etc.), raw blocks, empty
@@ -91,6 +94,7 @@ pub fn compare(img: &SonImage) -> Option<Comparison> {
         current: current.map(Take::from).unwrap_or_default(),
         saved: Take::from(saved),
         timing: timing::timing_match(current, saved),
+        replay: replay::check(img, slot, current, saved, None),
     })
 }
 

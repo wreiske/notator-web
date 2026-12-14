@@ -471,6 +471,11 @@ export const checklist: Area[] = [
         "Notator 3.21 opened and saved all 395 distinct timing copies from backups or Undo. Every target header, all 72,131 target records and the Undo slots survived unchanged.",
         "timing-from-a-second-take",
       ),
+      compared(
+        "Replaying a timing edit",
+        "Timing command check found the recorded operation in all 948 changed grid and Dynamic examples. In 98 cases another command also produced the same events, releases and saved offsets.",
+        "replaying-timing-commands-in-both-directions",
+      ),
       partial(
         "Earlier performances",
         "Of 61 different takes, Off brought five back to an exact attack match with the Undo slot and four closer. A backup may preserve more. Neither take proves which was recorded first.",

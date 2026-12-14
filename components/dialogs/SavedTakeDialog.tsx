@@ -6,6 +6,7 @@ import { NativeDialog } from "@/components/ui/NativeDialog";
 import { triggerDownload } from "@/lib/notator/download";
 import type { SonDocument } from "@/lib/son-parser/wasm-adapter";
 import type { SavedTake, SavedTakeComparison } from "@/lib/son-parser/types";
+import { TakeReplay } from "./TakeReplay";
 import { GroovePreview } from "./GroovePreview";
 
 function TrackCard({ take, backup }: { take: SavedTake; backup?: string }) {
@@ -296,6 +297,9 @@ export function SavedTakeDialog({
               <p>Neither track contains note attacks.</p>
             )}
             <p role="status">{timingInfo[take.timing]}</p>
+            {take.replay && (
+              <TakeReplay key={take.revision} replay={take.replay} other={other} />
+            )}
             <p>
               {!backupTarget &&
                 `An Undo copy swaps the entire track at ${position} with the Undo slot. `}

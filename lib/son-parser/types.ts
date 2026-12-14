@@ -1671,12 +1671,22 @@ export interface SavedTake {
   offsets: number;
   attacks: TimingAttack[];
 }
+export type TakeCommand =
+  | { kind: "quantize"; index: number; mode: number }
+  | { kind: "adaptive"; index: number; interrupted: boolean }
+  | { kind: "groove" | "dynamic"; index: number }
+  | { kind: "fix" };
+export interface TakeTrials {
+  tried: number;
+  matches: TakeCommand[];
+}
 export interface SavedTakeComparison {
   slot: number;
   revision: string;
   ppq: number;
   current: SavedTake;
   saved: SavedTake;
+  replay?: { toCurrent: TakeTrials; toSaved: TakeTrials };
   timing: "available" | "offsetsOnly" | "same" | "differentEvents" | "unavailable";
 }
 export type TimingChange = [

@@ -105,6 +105,25 @@ test("preview is read-only, identical to Apply, and track Undo restores timing",
         [saved.songFlags().captureRange, saved.songFlags().captureWeak],
         [20, 35],
       );
+    if (cmd.kind !== "humanize") {
+      const beforeCheck = saved.toBytes();
+      const { toCurrent, toSaved } = saved.savedTake().replay;
+      assert.ok(
+        toCurrent.matches.some(
+          (m) =>
+            m.kind === cmd.kind &&
+            m.index === cmd.index &&
+            (m.kind !== "quantize" || cmd.mode === m.mode),
+        ),
+        JSON.stringify({ cmd, toCurrent }),
+      );
+      assert.deepEqual(saved.toBytes(), beforeCheck);
+      saved.undoTrack();
+      assert.deepEqual(saved.savedTake().replay, {
+        toSaved: toCurrent,
+        toCurrent: toSaved,
+      });
+    }
     saved.close();
     assert.equal(doc.undoTrack(), before.sourceSlot);
     const restored = doc.pianoRoll(1, 5);
@@ -338,6 +357,97 @@ test("a local backup can supply exact timing for a matching track while preservi
   assert.match(initial, /P1 T5/);
   assert.match(initial, /Choose or drop a .SON backup/);
   assert.doesNotMatch(initial, /Download Undo copy|Download timing copy/);
+});
+
+test("opposite takes can fit different commands and an exact match includes release times", async (t) => {
+  const {
+    SavedTakeDialog,
+  } = require("../components/dialogs/SavedTakeDialog.tsx");
+  const doc = await newSonDocument();
+  t.after(() => doc.close());
+  const notes = [12, 60, 80, 96, 190, 365, 405].map((start, i) => ({
+    start,
+    end: start + 44,
+    key: 60 + i,
+    velocity: 56 + 2 * i,
+  }));
+  doc.setTrackNotes(1, 2, notes);
+  const prior = doc.toBytes().slice();
+  const cmd = { kind: "quantize", index: 4, mode: 1, range: 22, strength: 55 };
+  const prev = doc.timingEdit(1, 2, cmd);
+  doc.timingEdit(1, 2, cmd, prev.revision);
+  const saved = doc.toBytes().slice();
+  const check = doc.savedTake().replay;
+  assert.deepEqual(check.toCurrent, {
+    tried: 7,
+    matches: [{ kind: "quantize", index: 4, mode: 1 }],
+  });
+  assert.deepEqual(
+    check.toSaved.matches,
+    [0, 1, 2].map((mode) => ({ kind: "quantize", index: 10, mode })),
+  );
+  assert.deepEqual(doc.compareBackup(1, 2, prior).replay, check);
+  assert.equal(doc.compareBackup(1, 2, saved).replay, undefined);
+  const html = renderToStaticMarkup(
+    createElement(SavedTakeDialog, {
+      doc,
+      open: true,
+      tempo: 120,
+      filename: "TAKES.SON",
+      onClose() {},
+    }),
+  );
+  assert.match(html, /both directions/);
+  assert.match(html, /Quantize 1\/16 · Musical II/);
+  assert.match(html, /Quantize Off · Musical I, Musical II, Capture/);
+  const changed = await openSonDocument(prior);
+  t.after(() => changed.close());
+  changed.setTrackNotes(
+    1,
+    2,
+    notes.map((n, i) => (i ? n : { ...n, end: n.end - 1 })),
+  );
+  const comparison = doc.compareBackup(1, 2, changed.toBytes());
+  assert.deepEqual(comparison.saved.attacks, doc.savedTake().saved.attacks);
+  assert.deepEqual(comparison.replay.toCurrent.matches, []);
+  assert.deepEqual(comparison.replay.toSaved.matches, []);
+  assert.deepEqual(doc.toBytes(), saved);
+});
+
+test("Fix and velocity changes use the source template, and no command changes the live Undo slot", async (t) => {
+  const doc = await song(t);
+  const template = doc.userGrooves()[0];
+  const prior = doc.toBytes().slice();
+  const dynamic = { kind: "dynamic", index: 1, template };
+  const first = doc.timingEdit(1, 5, dynamic);
+  doc.timingEdit(1, 5, dynamic, first.revision);
+  const view = doc.compareBackup(1, 5, prior);
+  assert.equal(view.timing, "differentEvents");
+  assert.ok(
+    view.replay.toCurrent.matches.some(
+      (m) => m.kind === "dynamic" && m.index === 1,
+    ),
+  );
+  const other = await openSonDocument(prior);
+  t.after(() => other.close());
+  other.setUserGroove(0, { ...template, dynamic: 0 });
+  assert.deepEqual(
+    doc.compareBackup(1, 5, other.toBytes()).replay.toCurrent.matches,
+    [],
+  );
+  assert.throws(
+    () => doc.backupTimingCopy(1, 5, prior, view.revision),
+    /matching events/,
+  );
+  const q = { kind: "quantize", index: 4, mode: 1, range: 20, strength: 100 };
+  doc.timingEdit(1, 5, q, doc.timingEdit(1, 5, q).revision);
+  const fix = { kind: "fix" };
+  doc.timingEdit(1, 5, fix, doc.timingEdit(1, 5, fix).revision);
+  const bytes = doc.toBytes().slice();
+  assert.ok(
+    doc.savedTake().replay.toCurrent.matches.some((m) => m.kind === "fix"),
+  );
+  assert.deepEqual(doc.toBytes(), bytes);
 });
 
 test("Quantize Off offers distinct interpretations and a download with no live edits", async (t) => {

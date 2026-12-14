@@ -101,7 +101,7 @@ fn template(img: &mut SonImage, index: u8, entry: &UserGrooveEntry) -> Result<()
 }
 
 impl TimingEdit {
-    fn run(
+    pub(crate) fn run(
         &self,
         img: &mut SonImage,
         slot: u16,

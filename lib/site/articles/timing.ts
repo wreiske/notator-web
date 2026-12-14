@@ -49,6 +49,7 @@ export const timingGuides: Guide[] = [
         steps: [
           "Select the track and use **Edit → Compare backup**. Choose or drop a local .SON at the same resolution. The player checks the same pattern and track number. For a linked part, select its source.",
           "If the song already contains a second version in its Undo slot, use **Edit → Compare Undo track**. Listen to the two rhythms and use **Next difference** to find changed attacks.",
+          "Open **Timing command check** when it appears. Read each arrow from the starting take to the result. If Backup → Current shows Quantize 1/16, that command reproduces the current event sequence from the backup. More than one mode or direction can match.",
           "Choose **Download timing copy** to take the other version’s positions, order, offsets and grid settings. The track keeps its name, routing and loop. The current Undo slot stays available in the copy.",
         ],
         note: "The two versions must contain the same events, down to velocities, releases and other MIDI data. A template number still refers to the current song’s template. Review the copy before saving it to your library.",
