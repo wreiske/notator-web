@@ -174,6 +174,7 @@ export const sondocument_recordQuantizeMode: (a: number, b: number) => [number, 
 export const sondocument_recordStart: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number];
 export const sondocument_recordStartTick: (a: number, b: number, c: number, d: number) => number;
 export const sondocument_recordTempo: (a: number, b: number, c: number) => number;
+export const sondocument_recordThinEvents: (a: number, b: number) => void;
 export const sondocument_recordTrigger: (a: number, b: number) => number;
 export const sondocument_refTrack: (a: number) => [number, number, number];
 export const sondocument_renamePattern: (a: number, b: number, c: number, d: number) => number;

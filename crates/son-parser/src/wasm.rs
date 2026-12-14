@@ -2215,6 +2215,13 @@ impl SonDocument {
         }
     }
 
+    #[wasm_bindgen(js_name = recordThinEvents)]
+    pub fn record_thin_events(&mut self, enabled: bool) {
+        if let Some(take) = &mut self.rec_session {
+            take.thin_events = enabled;
+        }
+    }
+
     /// Low nibble is zero-based layer, upper sixteen bits are the mask.
     /// This query runs on input and must not allocate a new object per byte.
     #[wasm_bindgen(js_name = recordLayerState)]

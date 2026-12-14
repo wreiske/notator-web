@@ -87,6 +87,26 @@ test("Data latches belong to input ports, independent of the destination channel
     [70, 71, 72],
   );
 });
+test("SysEx updates the second input byte before live Transform, except when masked", async (t) => {
+  for (const [mask, expected] of [[0, [3, 88]], [8, [31, 43]], [136, [33, 33]]]) {
+    const d = await setup(t, { ...cases.latch, mask });
+    d.recordStart("fresh", 1, 0);
+    d.recordPunchIn(0);
+    d.recordIngestMidi(0, 0, [128, 13, 33]);
+    const send = (bytes) => d.recordIngestMidi(0, 42, bytes).thru;
+    send([240, 125, 54, 67, 80, 93, 106, 119, 5, 18, 31, 44, 247]);
+    send([176, 7, 3]);
+    assert.deepEqual(send([196, 76])[0].bytes, [180, 76, expected[0]]);
+    send([240, 125, 43, 56, 247]);
+    send([177, 7, 88]);
+    assert.deepEqual(send([195, 78])[0].bytes, [179, 78, expected[1]]);
+    d.recordCommit();
+    assert.deepEqual(
+      d.eventSnapshot(1, 0).events.filter(e => e.status === 11 && e.data1 > 7).map(e => e.data2),
+      expected,
+    );
+  }
+});
 test("Key Remote and Drop consume generated control events and never retrigger on release", async (t) => {
   for (const [plan, events, cmd] of [
     [

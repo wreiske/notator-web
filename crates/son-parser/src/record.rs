@@ -214,7 +214,7 @@ pub fn pack_midi_to_event(bytes: &[u8], raw_tick: u32) -> Option<Event> {
             if payload.last() == Some(&0xF7) {
                 payload = &payload[..payload.len() - 1];
             }
-            // `N:0x17e9a..0x17f70`: MIDI IN ISR requires >= 2 payload bytes (`1a05e = 2`)
+            // `N:0x181e0..0x18284`: MIDI IN ISR requires >= 2 payload bytes
             // before emitting a SysEx lead record; 0- and 1-byte SysEx are dropped.
             if payload.len() < 2 {
                 return None;
@@ -325,7 +325,7 @@ pub struct LiveThruProcessor {
     /// Active live notes per 0-based stored channel (`128-bit` bitmap per channel).
     pub active_live_notes: [u128; 16],
     live_sets: [[Option<realtime::Stage>; 2]; 3],
-    /// N:18254 / N:18c9e leave the previous data byte in the input buffer
+    /// N:181e8 / N:18c74 leave the previous data byte in the input buffer
     /// for program changes and channel pressure. This is per input, not channel.
     pub(crate) live_latch: [u8; 3],
 }
@@ -377,15 +377,33 @@ impl LiveThruProcessor {
             return (events, result);
         };
         let port = msg.input_port as usize;
+        // A masked status never opens the receiver for its data bytes
+        // (N:183a4..183d0). A later channel-mode CC rejection is different.
+        let cfg = self.input_handling.ports.get(port).copied().unwrap_or_default();
+        if cfg.blocks_status(msg.bytes[0]) {
+            return (events, result);
+        }
         if let Some(latch) = self.live_latch.get_mut(port) {
             match primary.status() {
                 12 | 13 => primary.set_data2(*latch),
                 8..=11 | 14 => *latch = primary.data2(),
+                15 => {
+                    // N:18244..18284 reuses the input buffer after the
+                    // first two bytes, then every six. A one-byte tail
+                    // leaves its previous second byte in place. Transform
+                    // can turn that value into an audible controller.
+                    *latch = (0..primary.ext.len())
+                        .rev()
+                        .find_map(|i| {
+                            let (data, count) = primary.ext_payload(i);
+                            (count >= 2).then_some(data[1])
+                        })
+                        .unwrap_or_else(|| primary.data2());
+                }
                 _ => {}
             }
         }
         // N:1837c filters the wire status once, before the first set.
-        let cfg = self.input_handling.ports.get(port).copied().unwrap_or_default();
         if cfg.drops_midi(msg.bytes[0], primary.data1()) {
             return (events, result);
         }
@@ -646,6 +664,7 @@ pub fn record_start_tick(
 pub struct RecordCommitResult {
     pub target_slot: u16,
     pub recorded_events: usize,
+    pub thinned_events: usize,
     pub total_track_events: usize,
     pub undo_saved: bool,
     /// Some(false) if a newer Arrange edit prevented committing the masks.
@@ -708,6 +727,10 @@ pub struct RecordSession {
     pub saved_custom_name: Option<[u8; 8]>,
     /// Bar-1 anticipation snap (`DAT_00043858`: `0x1DDD..=0x1DFF -> 0x1E00`).
     pub bar1_snap_enabled: bool,
+    /// C:30652..30662, session word C:438b6. Opt in before committing
+    /// to thin frequent non-note events on the incoming take only.
+    pub thin_events: bool,
+    thinned: usize,
     pub hi_res_1536: bool,
     pub arrange_mode: bool,
     /// Upper-bank tracks 17..32 are owned by the previous pattern's
@@ -772,6 +795,8 @@ impl RecordSession {
             active_live_notes: Vec::new(),
             saved_custom_name,
             bar1_snap_enabled: true,
+            thin_events: false,
+            thinned: 0,
             hi_res_1536: img.ticks_per_quarter() > 192,
             arrange_mode: img.param_u8(0x324) != 0,
             upper_bank: false,
@@ -1333,6 +1358,12 @@ impl RecordSession {
             take.events.sort_by_key(Event::position);
         }
 
+        // Live monitoring and Cycle previews retain the full input.
+        // C:30652 precedes orphan repair, Quantize, Groove and merging.
+        if self.thin_events && committing && self.mode != RecordMode::TempoTrack {
+            self.thinned = crate::functions::events::thin_non_notes(&mut take, true);
+        }
+
         // 3. CYCLE orphan NoteOn cleanup (`C:0x2d02a` -> `C:0x1e932`).
         // It runs at Stop. Doing it in the audible pass cuts a held
         // note short before the actual release service can reach it.
@@ -1399,6 +1430,7 @@ impl RecordSession {
             return RecordCommitResult {
                 target_slot: slot,
                 recorded_events: 0,
+                thinned_events: 0,
                 total_track_events: 0,
                 groups_saved: None,
                 undo_saved: false,
@@ -1431,6 +1463,7 @@ impl RecordSession {
             return RecordCommitResult {
                 target_slot: slot,
                 recorded_events: 0,
+                thinned_events: 0,
                 total_track_events: img.track(slot).map_or(0, |t| t.events.len()),
                 groups_saved,
                 undo_saved,
@@ -1442,6 +1475,7 @@ impl RecordSession {
             return RecordCommitResult {
                 target_slot: slot,
                 recorded_events: 0,
+                thinned_events: 0,
                 total_track_events: total,
                 groups_saved,
                 undo_saved: false,
@@ -1520,7 +1554,8 @@ impl RecordSession {
 
         RecordCommitResult {
             target_slot: slot,
-            recorded_events: recorded_count,
+            recorded_events: recorded_count - self.thinned,
+            thinned_events: self.thinned,
             total_track_events,
             undo_saved: had_allocated || self.editing,
             groups_saved,

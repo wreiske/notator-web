@@ -336,6 +336,91 @@ fn midi_pack_unpack_thru_modes_and_live_filters() {
 }
 
 #[test]
+fn accepted_sysex_updates_the_second_input_byte_per_port_before_transform() {
+    let mut img = new_song();
+    let slot = track_slot(1, 0);
+    img.create_track(slot);
+    let mut rx = LiveThruProcessor::from_image_and_track(&img, slot);
+    for cfg in &mut rx.input_handling.ports {
+        cfg.filter_mask = 0;
+    }
+    let send = |rx: &mut LiveThruProcessor, input_port, bytes| {
+        rx.process_incoming(&IncomingMidi { input_port, bytes, tick: TICK_ORIGIN }).0
+    };
+    for n in 2..=148 {
+        let payload: Vec<u8> = (0..n).map(|i| (i % 127) as u8).collect();
+        let mut frame = vec![0xf0];
+        frame.extend_from_slice(&payload);
+        frame.push(0xf7);
+        let event = send(&mut rx, 1, frame.clone()).unwrap();
+        assert_eq!(unpack_event_to_midi(&event).unwrap(), frame);
+        let index = if n < 4 { 1 } else { 3 + (n - 4) / 6 * 6 };
+        for status in [0xc5, 0xd3] {
+            assert_eq!(send(&mut rx, 1, vec![status, 77]).unwrap().data2(), payload[index]);
+        }
+    }
+    send(&mut rx, 0, vec![0xe0, 0, 81]);
+    rx.input_handling.ports[0].filter_mask = 0x88;
+    assert!(send(&mut rx, 0, vec![0xf0, 125, 2, 3, 4, 0xf7]).is_none());
+    assert!(send(&mut rx, 0, vec![0xb0, 1, 3]).is_none());
+    assert_eq!(send(&mut rx, 0, vec![0xc2, 65]).unwrap().data2(), 81);
+}
+
+#[test]
+fn optional_321_thinning_uses_strict_file_tick_windows_only_on_the_new_take() {
+    for hi in [false, true] {
+        let mut img = new_song();
+        if hi {
+            assert!(son_parser::options::set_hi_res_1536(&mut img, true));
+        }
+        let slot = track_slot(1, 0);
+        img.create_track(slot);
+        for (status, width) in [(10, 23), (11, 15), (12, 95), (13, 23), (14, 7)] {
+            let tick = TICK_ORIGIN + 192;
+            let event = |offset: u32, channel: u8, num: u8| {
+                Event::new(status, num, tick + offset, 66, channel, 0x10)
+            };
+            for (difference, removed) in [(width - 1, 1), (width, 0), (width + 1, 0)] {
+                let mut take = RecordSession::start(&img, RecordMode::FreshOrReplace, slot);
+                take.thin_events = true;
+                take.slot1_events = vec![
+                    event(0, 0, 20),
+                    event(1, 1, 20),
+                    event(difference, 0, if status < 12 { 20 } else { 41 }),
+                ];
+                let r = take.commit(&mut img);
+                assert_eq!(r.thinned_events, removed, "status {status}, gap {difference}");
+                assert_eq!(r.recorded_events, 3 - removed);
+                assert_eq!(img.track(slot).unwrap().events.len(), 3 - removed);
+            }
+        }
+    }
+}
+
+#[test]
+fn receive_padding_affects_the_321_scan_but_never_leaks_to_saved_sysex() {
+    let mut img = new_song();
+    let slot = track_slot(1, 0);
+    img.create_track(slot);
+    for (second, removed) in [(73, 1), (64, 0)] {
+        let mut take = RecordSession::start(&img, RecordMode::FreshOrReplace, slot);
+        take.thin_events = true;
+        let tick = TICK_ORIGIN + 47;
+        let frame = [0xf0, 125, second, 86, 0xf7];
+        let packet = pack_midi_to_event(&frame, tick + 32).unwrap();
+        take.slot1_events = vec![
+            Event::new(12, 31, tick, 66, 5, 0x10),
+            packet.clone(),
+            Event::new(12, 32, tick + 64, second, 5, 0x10),
+        ];
+        assert_eq!(take.commit(&mut img).thinned_events, removed);
+        let saved = &img.track(slot).unwrap().events[1 - removed];
+        assert_eq!(saved.ext, packet.ext);
+        assert_eq!(unpack_event_to_midi(saved).unwrap(), frame);
+    }
+}
+
+#[test]
 fn record_fresh_overdub_punch_autodrop_cycle_and_undo_toggle() {
     let mut img = new_song();
     let slot = track_slot(1, 0);

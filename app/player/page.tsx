@@ -262,6 +262,8 @@ function PlayerContent() {
   const [bufferState, setBufferState] = useState<BufferState>("empty");
   const [cycleReplace, setCycleReplace] = useState(false);
   const [punchCycleReplace, setPunchCycleReplace] = useState(true);
+  const [thinEvents, setThinEvents] = useState(false);
+  const thinEventsRef = useRef(false);
   const [recordMode, setRecordMode] = useState<RecordMode>("overdub");
   const [countInBars, setCountInBars] = useState(0);
   const [countInBeatsRemaining, setCountInBeatsRemaining] = useState(0);
@@ -630,6 +632,7 @@ function PlayerContent() {
       song: () => songRef.current,
       selected: () => selectedTrackSlotRef.current,
       quantizeMode: () => quantizeModeRef.current,
+      thinEvents: () => thinEventsRef.current,
       output: packet => { engine.liveMessage(packet.bytes, packet.port); },
       refresh: refreshFromDocument,
       notice: showNotice,
@@ -4021,6 +4024,12 @@ function PlayerContent() {
               }}
               onDeleteLayer={handleDeleteLayer}
               cycleReplace={punchActive ? punchCycleReplace : cycleReplace}
+              thinEvents={thinEvents}
+              onChangeThinEvents={enabled => {
+                thinEventsRef.current = enabled;
+                docRef.current?.recordThinEvents(enabled);
+                setThinEvents(enabled);
+              }}
               onChangeCycleReplace={replace => {
                 engineRef.current?.setCycleReplace(replace, punchActive ? "punch" : "record");
                 if (punchActive) setPunchCycleReplace(replace);

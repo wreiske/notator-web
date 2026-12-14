@@ -8,6 +8,7 @@ interface Host {
   song(): SongData | null;
   selected(): number;
   quantizeMode?(): number;
+  thinEvents?(): boolean;
   output(packet: ThruOutput): void;
   refresh(pattern: number): void;
   notice(text: string): void;
@@ -52,6 +53,7 @@ export function recordingBackend(host: Host): RecordingBackend {
       const take = !source ? "fresh" : mode === "tempo" ? "overdub" : mode;
       const slot = source?.slot ?? 16 + target.pattern * 16 + track;
       doc.recordStart(take, target.pattern, track, false, window.transpose, host.quantizeMode?.());
+      if (mode !== "tempo" && host.thinEvents?.()) doc.recordThinEvents(true);
       doc.recordInPattern(
         window.cycle,
         window.left,
@@ -134,9 +136,12 @@ export function recordingBackend(host: Host): RecordingBackend {
         const cycle = clipped > 0
           ? ` Cycle Replace clipped ${clipped} held note${clipped === 1 ? "" : "s"}.`
           : "";
+        const trimmed = result.thinnedEvents
+          ? ` 3.21 thinning removed ${result.thinnedEvents} rapid change${result.thinnedEvents === 1 ? "" : "s"}.`
+          : "";
         host.notice(
           count
-            ? `Recorded ${count} MIDI event${count === 1 ? "" : "s"}.${cycle} Undo restores the previous take.`
+            ? `Recorded ${count} MIDI event${count === 1 ? "" : "s"}.${trimmed}${cycle} Undo restores the previous take.`
             : result.groupsSaved ? "Saved the mute group in Arrange."
             : result.groupsSaved === false ? "The current arrangement was kept."
             : "Cleared events in the punch range. Undo restores them.",

@@ -159,7 +159,7 @@ export const editingGuides: Guide[] = [
     description:
       "Record with a MIDI controller or the computer keyboard. Set a count-in, overdub in Cycle and keep an idea played before you armed Record.",
     keywords:
-      "keyboard record overdub cycle replace from input buffer recording punch autodrop layers count in shift enter computer qwerty fresh",
+      "keyboard record overdub cycle replace from input buffer recording punch autodrop layers count in shift enter computer qwerty fresh thinning controllers pressure pitch bend program changes",
     action: studio,
     parts: [
       {
@@ -179,6 +179,11 @@ export const editingGuides: Guide[] = [
           "Rewind and play the same bars. If you hear nothing, check the selected pattern, mutes and destination.",
           "Open the [piano roll](/guides/edit-piano-roll) to inspect lengths and velocities. Save a copy before experimenting with replacement.",
         ],
+      },
+      {
+        title: "Keep every change or use 3.21 MIDI thinning",
+        body: "If a pitch bend or pressure sweep fills the event list, arm **Record** or **Punch** and turn on **3.21 MIDI thinning** before you start. You hear the full performance as you play. At Stop, the recorder works backward through the new take, keeping the last change in each short interval. The confirmation tells you how many changes it removed.",
+        note: "Leave thinning off to keep a detailed automation curve or several quick sound changes. The setting also affects program changes. Notes, SysEx and earlier overdub layers are preserved. Undo restores the track as it was before recording.",
       },
       {
         title: "Build a part in layers",

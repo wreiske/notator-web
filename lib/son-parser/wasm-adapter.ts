@@ -478,6 +478,7 @@ export interface SonDocument extends PlaySource {
     quantizeMode?: number,
   ): void;
   recordQuantizeMode(mode: number): void;
+  recordThinEvents(enabled: boolean): void;
   /** Already in the recording track's coordinates. Make every take undoable. */
   recordInPattern(cycle: boolean, left: number, release: number, transpose: number): void;
   recordTrigger(viewTick:number): boolean;
@@ -1182,6 +1183,7 @@ function wrapDoc(doc: InstanceType<WasmModule["SonDocument"]>, mod: WasmModule):
         recordingMode(quantizeMode),
       ),
     recordQuantizeMode: mode => doc.recordQuantizeMode(recordingMode(mode)),
+    recordThinEvents: enabled => doc.recordThinEvents(enabled),
     recordInPattern: (cycle, left, release, transpose) =>
       doc.recordInPattern(cycle, left, release, transpose),
     recordTrigger: tick=>doc.recordTrigger(tick),
@@ -1228,8 +1230,9 @@ function wrapDoc(doc: InstanceType<WasmModule["SonDocument"]>, mod: WasmModule):
         noteOffs: ThruOutput[];
       },
     recordCommit: () => {
-      const { targetSlot, recordedEvents, undoSaved, groupsSaved } = doc.recordCommit();
+      const { targetSlot, recordedEvents, thinnedEvents, undoSaved, groupsSaved } = doc.recordCommit();
       return { committedSlot: targetSlot, eventsWritten: recordedEvents, undoSaved,
+        ...(thinnedEvents ? { thinnedEvents } : {}),
         ...(groupsSaved === undefined ? {} : { groupsSaved }) };
     },
     recordCancel: () => doc.recordCancel(),

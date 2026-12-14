@@ -256,6 +256,28 @@ test("the Punch Cycle picker warns about the original part and locks during reco
   assert.doesNotMatch(document.body.textContent, /even in silence/);
 });
 
+test("MIDI thinning is opt-in, explained and locked for the current recording", async (t) => {
+  const { TransportControlsPanel } = require("../components/transport/TransportControlsPanel.tsx");
+  const changes = [];
+  const panel = (props = {}) => h(TransportControlsPanel, {
+    getSongTick: () => 0, leftLocator: 0, rightLocator: 768, playbackState: "stopped",
+    recordArmed: true, onChangeThinEvents: x => changes.push(x), ...props,
+  });
+  const render = await mount(t, panel());
+  const box = () => Array.from(document.querySelectorAll('input[type="checkbox"]'))
+    .find(input => input.parentElement.textContent.includes("MIDI thinning"));
+  assert.equal(box().checked, false);
+  await click(box());
+  assert.deepEqual(changes, [true]);
+  await render(panel({ thinEvents: true, recordingActive: true }));
+  assert.equal(box().disabled, true);
+  assert.match(document.body.textContent, /Notes and SysEx stay intact/);
+  await render(panel({ thinEvents: true, countInBeatsRemaining: 4 }));
+  assert.equal(box().disabled, true);
+  await render(panel({ recordMode: "tempo" }));
+  assert.equal(box(), undefined);
+});
+
 test("full score owns focus, respects nested tools and gives focus back on Escape", async (t) => {
   const { ScoreEditorModal } = require("../components/score/ScoreEditorModal.tsx");
   // Exercise the nested dialog without rendering a print root or a canvas.

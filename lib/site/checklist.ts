@@ -293,6 +293,16 @@ export const checklist: Area[] = [
         "realtime-transform",
       ),
       compared(
+        "Transform after a SysEx dump",
+        "60 takes checked 308 saved packets and the values of following controls. The player also ends short messages with F7 and protects the score settings from an empty packet.",
+        "sysex-input-and-recording-thinning",
+      ),
+      compared(
+        "3.21 MIDI thinning",
+        "Two passes over 112 takes matched 122 then 124 removals. The option acts at Stop on new input. Live monitoring plays every change.",
+        "sysex-input-and-recording-thinning",
+      ),
+      compared(
         "RMG live faders",
         "120 saved tracks, 638 movements, 382 added records and 548 MIDI messages were compared.",
         "realtime-midi-generator",

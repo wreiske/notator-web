@@ -1190,17 +1190,49 @@ fn rec_pos(r: &Record) -> i64 {
 /// records are then purged (trap 0x22). The track is changed in place: no
 /// undo.
 pub fn delete_duplicated_events(img: &mut SonImage, slot: u16) -> bool {
-    let Some(old) = img.track(slot) else {
+    let Some(t) = img.track_mut(slot) else {
         return false;
     };
-    if old.events.is_empty() {
+    if t.events.is_empty() {
         return false;
     }
-    let mut t = old.clone();
+    thin_non_notes(t, false);
+    true
+}
+
+/// C:30652 calls the same pass on the incoming take before merging.
+/// Extensions participate in the look-back boundary, but cannot be
+/// marked. Only copy the lead words back into their original events.
+pub(crate) fn thin_non_notes(t: &mut TrackBlock, recording: bool) -> usize {
+    let before = t.events.len();
+    if before == 0 {
+        return 0;
+    }
     let mut recs: Vec<Record> = t.leading_ext.clone();
+    let mut rx = [0u8; 4];
     for e in &t.events {
         recs.push(e.lead);
         recs.extend(e.ext.iter().copied());
+        if recording && e.status() == 15 {
+            // N:181e8 reuses the six-byte receive area. C:3098a reads
+            // through its padding as though it were part of a timestamp.
+            // Recreate just those bits for the scan. Never copy the
+            // scratch bytes to a song or to the monitored MIDI stream.
+            rx[1] = e.data2();
+            for (j, ext) in e.ext.iter().enumerate() {
+                let (_, n) = e.ext_payload(j);
+                let n = usize::from(n).min(4);
+                for k in 0..n {
+                    rx[k] = ext[k] & 127;
+                }
+                if n < 4 {
+                    let pos = recs.len() - e.ext.len() + j;
+                    for (byte, &value) in recs[pos][n..4].iter_mut().zip(&rx[n..]) {
+                        *byte |= value;
+                    }
+                }
+            }
+        }
     }
     let mut a = recs.len() - 1;
     while a > 0 {
@@ -1257,27 +1289,13 @@ pub fn delete_duplicated_events(img: &mut SonImage, slot: u16) -> bool {
         }
         a -= 1;
     }
-    // Back into events; trap 0x22 drops marked leads with their extensions.
-    let mut events: Vec<Event> = Vec::new();
-    let mut leading = Vec::new();
-    for r in recs {
-        if is_extension(&r) {
-            match events.last_mut() {
-                Some(e) => e.ext.push(r),
-                None => leading.push(r),
-            }
-        } else {
-            events.push(Event {
-                lead: r,
-                ext: Vec::new(),
-            });
-        }
+    let mut offset = t.leading_ext.len();
+    for e in &mut t.events {
+        e.lead = recs[offset];
+        offset += 1 + e.ext.len();
     }
-    t.leading_ext = leading;
-    t.events = events;
-    purge(&mut t);
-    *img.track_mut(slot).expect("checked above") = t;
-    true
+    purge(t);
+    before - t.events.len()
 }
 
 /// The mark the note rebuild worker `C:0x2cd4e` gives the track after it

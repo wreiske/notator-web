@@ -707,20 +707,19 @@ impl InputPortConfig {
         }
     }
 
+    // Status filtering happens before the two receive data bytes can
+    // change. Channel-mode CC suppression follows the first data byte.
+    pub(crate) fn blocks_status(&self, status: u8) -> bool {
+        (0x80..=0xf0).contains(&status) && ((self.filter_mask >> ((status >> 4) & 7)) & 1 != 0)
+    }
+
     /// True if incoming MIDI status byte `0x80..=0xFF` is dropped by this port's filter.
     /// Matches `N:0x1837c`/`N:0x17e9a`/`N:0x180b6`: `cmp.b #0xF0, D0b; bhi` bypasses
     /// System Common & Real-Time (`0xF1..=0xFF`), bit `(status >> 4) & 7` filters
     /// `0x80..=0xF0` (bit 7 = `0xF0` SysEx only), and CC `122..=127` (Channel Mode
     /// Messages) are unconditionally dropped.
     pub fn drops_midi(&self, status: u8, data1: u8) -> bool {
-        if !(0x80..=0xF0).contains(&status) {
-            return false;
-        }
-        if (status & 0xF0) == 0xB0 && data1 >= 122 {
-            return true;
-        }
-        let bit = (status >> 4) & 7;
-        (self.filter_mask >> bit) & 1 != 0
+        self.blocks_status(status) || ((status & 0xF0) == 0xB0 && data1 >= 122)
     }
 }
 

@@ -76,6 +76,33 @@ test("take on an empty track retains pickups and survives a save, Undo and Redo"
   assert.deepEqual(copy.eventSnapshot(1, 1).events, events);
 });
 
+test("3.21 thinning runs on Stop before overdub and leaves the original controls intact", async (t) => {
+  const { d, backend: b, host, notices } = await setup(t);
+  const input = (at, value) => b.ingestMidi(at, [0xb2, 11, value]);
+  b.start("fresh", 1, window);
+  b.punchIn(0);
+  input(20, 61);
+  input(21, 73);
+  b.punchOut(40);
+  assert.equal(b.commit(1), 2);
+  const original = d.eventSnapshot(1, 0).events;
+  assert.deepEqual(original.map(e => e.data2), [61, 73]);
+  host.thinEvents = () => true;
+  b.start("overdub", 1, window);
+  b.punchIn(0);
+  assert.equal(input(22, 81)[0].bytes[2], 81);
+  assert.equal(input(29, 92)[0].bytes[2], 92);
+  input(36.5, 108);
+  b.punchOut(41);
+  assert.equal(b.commit(1), 2);
+  assert.match(notices.at(-1), /thinning removed 1 rapid change\./);
+  const copy = await openSonDocument(d.toBytes());
+  t.after(() => copy.close());
+  assert.deepEqual(copy.eventSnapshot(1, 0).events.map(e => e.data2), [61, 73, 92, 108]);
+  assert.equal(d.undoTrack(), 32);
+  assert.deepEqual(d.eventSnapshot(1, 0).events, original);
+});
+
 test("silent Punch edits are visible, persist, undo and leave Undo alone on a miss", async (t) => {
   const { d, backend: b, refresh } = await setup(t);
   d.setTrackNotes(1, 0, [

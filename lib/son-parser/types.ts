@@ -984,6 +984,7 @@ export interface ThruProcessResult {
 
 export interface RecordCommitResult {
   groupsSaved?: boolean;
+  thinnedEvents?: number;
   committedSlot: number;
   undoSaved: boolean;
   eventsWritten: number;

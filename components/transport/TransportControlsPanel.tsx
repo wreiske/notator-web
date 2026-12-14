@@ -28,6 +28,8 @@ interface TransportControlsPanelProps {
   onDeleteLayer?: (index:number) => void;
   cycleReplace?: boolean;
   onChangeCycleReplace?: (replace:boolean) => void;
+  thinEvents?: boolean;
+  onChangeThinEvents?: (enabled: boolean) => void;
   recordMode?: "overdub" | "fresh" | "tempo";
   countInBars?: number;
   countInBeatsRemaining?: number;
@@ -175,6 +177,8 @@ export function TransportControlsPanel({
   onDeleteLayer,
   cycleReplace = false,
   onChangeCycleReplace,
+  thinEvents = false,
+  onChangeThinEvents,
   recordMode = "overdub",
   countInBars = 0,
   countInBeatsRemaining = 0,
@@ -386,6 +390,26 @@ export function TransportControlsPanel({
               </select>
             )}
           </div>
+          {(punchActive || recordMode !== "tempo") && onChangeThinEvents && (
+            <div className="text-[10px] leading-snug text-notator-text-dim">
+              <label className="flex min-h-7 cursor-pointer items-center gap-1.5 font-medium text-notator-text">
+                <input
+                  type="checkbox"
+                  className="size-3.5 shrink-0 accent-notator-red"
+                  checked={thinEvents}
+                  disabled={recordingActive || countInBeatsRemaining > 0}
+                  aria-describedby={thinEvents ? "record-thinning-help" : undefined}
+                  onChange={e => onChangeThinEvents(e.target.checked)}
+                />
+                3.21 MIDI thinning
+              </label>
+              {thinEvents && (
+                <p id="record-thinning-help">
+                  Stop keeps the last of rapid changes to a control, program, pressure or bend. Notes and SysEx stay intact.
+                </p>
+              )}
+            </div>
+          )}
           {cycleEnabled && (punchActive || recordMode !== "tempo") && onChangeCycleReplace && (
             <label className="block space-y-1 text-[10px] text-notator-text-dim">
               <span>{punchActive ? "On each Punch pass" : "On each Record pass"}</span>

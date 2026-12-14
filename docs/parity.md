@@ -61,6 +61,11 @@ A **Recovered** badge marks a track with a readable start and a damaged ending. 
 | [Fast Transform, Delete and Keep](../tools/oracle/321.md#fast-transform-and-delete--keep) | 89 original saves |
 | [Transform, Delete and TransCOPY](../tools/oracle/321.md#transform-delete-and-transcopy) | 23,844 archive track comparisons |
 | [Realtime Transform](../tools/oracle/321.md#realtime-transform) | 55 monitored and recorded input runs |
+| [SysEx input and recording thinning](../tools/oracle/321.md#sysex-input-and-recording-thinning) | Two passes over 112 takes each. All 1,572 then 1,570 musical events matched in order, file tick and data with 3.21 thinning enabled. One additional Stop release was checked separately. |
+
+Arm **Record** or **Punch** and select **3.21 MIDI thinning** to keep the last of rapid controller, pressure, program and bend changes at Stop. The setting starts off. Thru and the current pass play the full input. The reduction runs on the new take before track timing and overdub. An older layer stays intact. The recorder reports how many changes it removed. Undo returns to the track before the take.
+
+A program change or channel pressure event has only one data byte. Transform may use the receiver’s previous second byte to create a new controller value. A SysEx message updates that byte on its own input. A filtered status leaves it alone. The browser always ends a complete two-byte payload with F7 and protects the lower staff transpose from an empty packet.
 
 Open **Song memories** below the locators. **F3–F10** recall both positions and jump to the left one without switching Cycle. **Alt+F1–F10** recall the selected chain’s Arrange mutes. Hold **Shift** to store instead. The panel provides the same controls if your computer reserves a key. **Groups** above the Arrange mute buttons uses that same chain. Track Hide, local mute and solo are separate.
 

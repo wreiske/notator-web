@@ -587,6 +587,7 @@ export class SonDocument {
      */
     recordStartTick(use_count_in: boolean, arrange_mode: boolean, current_view_tick: number): number;
     recordTempo(view_tick: number, bpm: number): boolean;
+    recordThinEvents(enabled: boolean): void;
     recordTrigger(view_tick: number): boolean;
     /**
      * Read Slot 5 Reference Track (`{ header, events }`), or `null` if unallocated.
@@ -1201,6 +1202,7 @@ export interface InitOutput {
     readonly sondocument_recordStart: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number];
     readonly sondocument_recordStartTick: (a: number, b: number, c: number, d: number) => number;
     readonly sondocument_recordTempo: (a: number, b: number, c: number) => number;
+    readonly sondocument_recordThinEvents: (a: number, b: number) => void;
     readonly sondocument_recordTrigger: (a: number, b: number) => number;
     readonly sondocument_refTrack: (a: number) => [number, number, number];
     readonly sondocument_renamePattern: (a: number, b: number, c: number, d: number) => number;
