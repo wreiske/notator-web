@@ -70,6 +70,54 @@ async function fixture(t, cycle = false) {
   return { ...run, doc, song, outputs, updates, send, keep };
 }
 
+test("buffered dumps require an opt-in, keep complete payloads and are never echoed at recovery", async t => {
+  const { doc, engine, send, outputs, pump, keep, song } = await fixture(t);
+  const packet = [240, 125, 55, 71, 52, 4, 23, 67, 88, 101, 247];
+  const original = doc.toBytes();
+  await engine.start();
+  pump(0.125);
+  send(packet, 125, false);
+  assert.equal(doc.bufferPacketCount(), 0);
+  doc.bufferIncludeSysEx(true);
+  send(packet, 125, false);
+  assert.equal(doc.bufferPacketCount(), 1);
+  assert.throws(() => keep(0), /empty/);
+  assert.equal(doc.bufferPacketCount(), 1);
+  pump(0.25);
+  send([176, 7, 62], 248, false);
+  send([176, 7, 85], 250, false);
+  assert.deepEqual(doc.toBytes(), original);
+  assert.deepEqual(outputs, []);
+  const r = recoverPerformance(engine, doc, song, 1, true);
+  assert.equal(r.packets, 1);
+  assert.equal(r.eventsWritten, 2);
+  assert.equal(r.thinnedEvents, 1);
+  assert.equal(doc.bufferPacketCount(), 0);
+  assert.deepEqual(outputs, []);
+  engine.stop();
+  const copy = await openSonDocument(doc.toBytes());
+  t.after(() => copy.close());
+  assert.deepEqual(copy.extractBulkDump(1, 1)[0].message.data, packet.slice(1, -1));
+  assert.equal(copy.eventSnapshot(1, 1).events[1].data2, 85);
+  assert.equal(copy.undoTrack(), 33);
+  assert.equal(copy.eventSnapshot(1, 1).events.length, 0);
+});
+
+test("oversize packets leave a visible warning and no partial event", async t => {
+  const { doc, engine, send, pump, updates, keep } = await fixture(t);
+  doc.bufferIncludeSysEx(true);
+  await engine.start();
+  pump(0.125);
+  send([240, 125, ...new Array(100000).fill(1), 247], 125, false);
+  assert.equal(doc.bufferSize(), 0);
+  assert.equal(updates.at(-1), "oversize");
+  send([240, 125, 9, 247], 125, false);
+  assert.equal(updates.at(-1), "recent");
+  assert.equal(keep(1).packets, 1);
+  assert.equal(doc.extractBulkDump(1, 1)[0].message.hasEox, true);
+  engine.stop();
+});
+
 test("listening has no document effects and recovery uses the final cursor, including tracks 17–32", async (t) => {
   const { doc, song, engine, send, outputs, updates, pump, keep } =
     await fixture(t);
@@ -217,7 +265,7 @@ test("performance filtering, empty slots and the accessible keyboard alternative
   } = require("../components/transport/BufferRecording.tsx");
   const { renderToStaticMarkup } = require("react-dom/server");
   const { createElement } = require("react");
-  const render = (slot, state = "ready", enabled = true) =>
+  const render = (slot, state = "ready", enabled = true, overrides = {}) =>
     renderToStaticMarkup(
       createElement(BufferRecording, {
         slot,
@@ -229,6 +277,7 @@ test("performance filtering, empty slots and the accessible keyboard alternative
         onChange() {},
         onKeep() {},
         onSelect() {},
+        ...overrides,
       }),
     );
   assert.match(render(1), /aria-keyshortcuts="Shift\+Enter"/);
@@ -236,6 +285,18 @@ test("performance filtering, empty slots and the accessible keyboard alternative
   assert.doesNotMatch(render(1), />Track 1</);
   assert.match(render(1), />Track 32</);
   assert.match(render(1, "recent"), /Buffer full/);
+  assert.doesNotMatch(render(1), /Include SysEx/);
+  assert.doesNotMatch(render(1, "oversize"), /Keep take/);
+  const packets = render(1, "ready", true, {
+    includeSysEx: true,
+    packets: 2,
+    onChangeSysEx() {},
+    onChangeThin() {},
+  });
+  assert.match(packets, /Keep with SysEx/);
+  assert.match(packets, /2 SysEx packets in this take/);
+  assert.match(packets, /change hardware/);
+  assert.match(packets, /3.21 MIDI thinning/);
   assert.doesNotMatch(render(1, "empty"), /Keep take/);
   assert.doesNotMatch(render(1, "ready", false), /Keep take/);
 });

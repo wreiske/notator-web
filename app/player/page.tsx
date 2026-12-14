@@ -105,7 +105,7 @@ import type { EventPlayback } from "@/components/tracks/EventTransport";
 import { changePickup, insertRow, launchIndex, removeRow, swapRows } from "@/lib/notator/arrangement";
 import { TrackParamsEditor } from "@/components/tracks/TrackParamsEditor";
 import { recordingBackend } from "@/lib/playback/recording";
-import { emptySlots, monitorPerformance, recoverPerformance, type BufferState } from "@/lib/playback/buffer";
+import { emptySlots, monitorPerformance, recoverPerformance, reportPerformance, type BufferState } from "@/lib/playback/buffer";
 import { tempoTap } from "@/lib/midi/tempo-tap";
 import type { MidiInputMessage } from "@/lib/midi/midi-manager";
 import { keyRemote, remoteDisplayQueue, type RemoteCommand, type RemoteSource } from "@/lib/midi/key-remote";
@@ -260,6 +260,9 @@ function PlayerContent() {
   const [recordingLayers, setRecordingLayers] = useState(-1);
   const [bufferEnabled, setBufferEnabled] = useState(true);
   const [bufferState, setBufferState] = useState<BufferState>("empty");
+  const [bufferSysEx, setBufferSysEx] = useState(false);
+  const [bufferPackets, setBufferPackets] = useState(0);
+  const [bufferThin, setBufferThin] = useState(false);
   const [cycleReplace, setCycleReplace] = useState(false);
   const [punchCycleReplace, setPunchCycleReplace] = useState(true);
   const [thinEvents, setThinEvents] = useState(false);
@@ -419,12 +422,30 @@ function PlayerContent() {
   const clearBuffer = useCallback(() => {
     docRef.current?.bufferClear();
     setBufferState("empty");
+    setBufferPackets(0);
     for (const [key, held] of heldQwertyNotesRef.current) {
       if (!held.buffered) continue;
       heldQwertyNotesRef.current.delete(key);
       engineRef.current?.getSynth().noteOff(held.ch, held.note);
     }
   }, []);
+
+  const reportBuffer = useCallback((state: BufferState, packets: number) => {
+    setBufferState(state);
+    setBufferPackets(packets);
+  }, []);
+  const allowBufferSysEx = bufferEnabled && midi.initialized && midi.sysexEnabled && !communitySource && !cloud;
+  const changeBufferSysEx = useCallback((include: boolean) => {
+    const doc = docRef.current;
+    if (doc) {
+      doc.bufferIncludeSysEx(include);
+      reportPerformance(doc, reportBuffer);
+    }
+    setBufferSysEx(include);
+  }, [reportBuffer]);
+  useEffect(() => {
+    if (bufferSysEx && !allowBufferSysEx) changeBufferSysEx(false);
+  }, [allowBufferSysEx, bufferSysEx, changeBufferSysEx]);
 
   // Editors can hold unsaved drafts. Never rebind them to a newer document.
   const modalEditing = !!(loadingFile || showSongPicker || showStudioCheck || memoryBank ||
@@ -716,6 +737,8 @@ function PlayerContent() {
       }
       setActivePanel("tracks");
       setScoreFontFiles({});
+      setBufferSysEx(false);
+      setBufferPackets(0);
       docRef.current = doc;
       transportRef.current = data.transport;
       setChannelMap(null);
@@ -1179,15 +1202,19 @@ function PlayerContent() {
     if (!engine || !doc || !data || !listenForTake) return;
     const slot = selectedTrackSlotRef.current;
     try {
-      const result = recoverPerformance(engine, doc, data, slot);
+      if (!allowBufferSysEx && doc.bufferPacketCount()) changeBufferSysEx(false);
+      const result = recoverPerformance(engine, doc, data, slot, bufferThin);
       handleStop();
       setPreferredTrackSlot(slot);
       refreshFromDocument(result.pattern);
-      showNotice(`Kept ${result.eventsWritten} ${result.recent ? "recent " : ""}MIDI events on Track ${slot + 1}. Undo removes this take.`);
+      const packets = result.packets ? ` including ${result.packets} SysEx packet${result.packets === 1 ? "" : "s"}` : "";
+      const thinned = result.thinnedEvents ? ` 3.21 thinning removed ${result.thinnedEvents}.` : "";
+      const count = result.eventsWritten;
+      showNotice(`Kept ${count} ${result.recent ? "recent " : ""}MIDI event${count === 1 ? "" : "s"}${packets} on Track ${slot + 1}.${thinned} Undo removes this take.`);
     } catch (err) {
       showNotice(err instanceof Error ? err.message : "Could not recover the take.");
     }
-  }, [handleStop, listenForTake, refreshFromDocument, showNotice]);
+  }, [handleStop, listenForTake, refreshFromDocument, showNotice, allowBufferSysEx, changeBufferSysEx, bufferThin]);
 
   const handleSeekPattern = useCallback((patTick: number) => {
     engineRef.current?.seekPatternTick(patTick);
@@ -1834,7 +1861,7 @@ function PlayerContent() {
       const engine = engineRef.current, doc = docRef.current, data = songRef.current;
       if (engine && doc && data && listenForTake)
         monitorPerformance(engine, doc, data, activePatternRef.current, selectedTrackSlotRef.current,
-          [status, note, velocity], 0, at, false, true, setBufferState);
+          [status, note, velocity], 0, at, false, true, reportBuffer);
     };
     const releaseKeys = () => {
       const engine = engineRef.current;
@@ -1860,6 +1887,7 @@ function PlayerContent() {
     keepBuffer,
     bufferEnabled,
     listenForTake,
+    reportBuffer,
     playbackState,
     selectedTrackIndex,
     handleOpenEventList,
@@ -2038,7 +2066,7 @@ function PlayerContent() {
         try {
           monitorPerformance(engine, doc, data, activePatternRef.current, selectedTrackSlotRef.current,
             msg.data, msg.port ?? 0, msg.timestamp, !manager.midiThruEnabled,
-            listenForTake && !stepInputActiveRef.current, setBufferState);
+            listenForTake && !stepInputActiveRef.current, reportBuffer);
         } catch {
           // The target can disappear when a song is closed.
         }
@@ -2055,7 +2083,7 @@ function PlayerContent() {
       detach();
     };
   }, [refreshFromDocument, handleToggleCycle, handleCont, handleStart, handleStop, handleStepBars,
-    handleTogglePunch, handleDrop, handleTempoTap, editor, tape, showNotice, stepMonitor, listenForTake, remotePolling]);
+    handleTogglePunch, handleDrop, handleTempoTap, editor, tape, showNotice, stepMonitor, listenForTake, remotePolling, reportBuffer]);
 
   // ─── Pattern & Arrangement Actions ──────────────────────────────────
 
@@ -4009,6 +4037,11 @@ function PlayerContent() {
                 enabled: bufferEnabled,
                 playing: playbackState === "playing",
                 state: bufferState,
+                includeSysEx: bufferSysEx,
+                packets: bufferPackets,
+                onChangeSysEx: allowBufferSysEx ? changeBufferSysEx : undefined,
+                thin: bufferThin,
+                onChangeThin: setBufferThin,
                 slot: selectedTrackSlot,
                 slots: bufferState === "empty" ? [] : emptySlots(song, activePatternIndex),
                 pattern: activePatternIndex,

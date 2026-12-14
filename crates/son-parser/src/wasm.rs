@@ -2302,6 +2302,14 @@ impl SonDocument {
     #[wasm_bindgen(js_name = bufferTruncated)]
     pub fn buffer_truncated(&self) -> bool { self.buffer.truncated() }
 
+    #[wasm_bindgen(js_name = bufferPacketCount)]
+    pub fn buffer_packet_count(&self) -> usize { self.buffer.packet_count() }
+
+    #[wasm_bindgen(js_name = bufferIncludeSysEx)]
+    pub fn buffer_include_sysex(&mut self, enabled: bool) {
+        self.buffer.include_sysex(enabled);
+    }
+
     #[wasm_bindgen(js_name = bufferClear)]
     pub fn buffer_clear(&mut self) { self.buffer.clear(); }
 
@@ -2311,13 +2319,14 @@ impl SonDocument {
 
     #[wasm_bindgen(js_name = bufferRecover)]
     pub fn buffer_recover(
-        &mut self, pattern: u16, track: u16, release: f64, upper: bool,
+        &mut self, pattern: u16, track: u16, release: f64, upper: bool, thin: Option<bool>,
     ) -> Result<JsValue, JsError> {
         if !self.buffer_available() || !release.is_finite() {
             return Err(err("Recovery needs ordinary playback without Record or Step Input."));
         }
         let slot = self.slot(pattern, track)?;
         let tick = self.raw_time(release);
+        self.buffer.thin_events = thin.unwrap_or(false);
         let take = self.buffer.recover_on_bank(&mut self.image, slot, tick, upper).map_err(err)?;
         self.song = None;
         to_js(&take)

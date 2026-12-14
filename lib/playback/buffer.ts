@@ -3,7 +3,20 @@ import type { SongData } from "@/lib/son-parser/types";
 import type { SonDocument } from "@/lib/son-parser/wasm-adapter";
 import type { PlaybackEngine } from "./engine";
 
-export type BufferState = "empty" | "ready" | "recent";
+export type BufferState = "empty" | "ready" | "recent" | "oversize";
+type Report = (state: BufferState, packets: number) => void;
+
+export function reportPerformance(doc: SonDocument, update: Report) {
+  const truncated = doc.bufferTruncated();
+  const state = doc.bufferSize()
+    ? truncated
+      ? "recent"
+      : "ready"
+    : truncated
+      ? "oversize"
+      : "empty";
+  update(state, doc.bufferPacketCount());
+}
 
 export function emptySlots(song: SongData, pattern: number): number[] {
   if (pattern < 1 || pattern > 99) return [];
@@ -38,10 +51,10 @@ export function monitorPerformance(
   timestamp: number | undefined,
   monitor: boolean,
   listen: boolean,
-  update: (state: BufferState) => void,
+  update: Report,
 ) {
   const position =
-    listen && bytes[0] >= 0x80 && bytes[0] < 0xf0
+    listen && bytes[0] >= 0x80 && bytes[0] <= 0xf0
       ? engine.bufferPosition(timestamp)
       : undefined;
   if (!monitor && !position) return;
@@ -55,8 +68,7 @@ export function monitorPerformance(
     engine.getArrangeTranspose(),
     position?.tick,
   );
-  if (position && doc.bufferSize())
-    update(doc.bufferTruncated() ? "recent" : "ready");
+  if (position) reportPerformance(doc, update);
   if (monitor)
     for (const out of result.thru) engine.liveMessage(out.bytes, out.port);
 }
@@ -68,6 +80,7 @@ export function recoverPerformance(
   doc: SonDocument,
   song: SongData,
   slot: number,
+  thin = false,
 ) {
   const position = engine.bufferPosition();
   if (!position) throw Error("Recover during playback, before pressing Stop.");
@@ -75,11 +88,13 @@ export function recoverPerformance(
   if (!target || slot < 0 || slot >= 32)
     throw Error("Choose an empty track in this pattern.");
   const recent = doc.bufferTruncated();
+  const packets = doc.bufferPacketCount();
   const result = doc.bufferRecover(
     target.pattern,
     target.track,
     position.tick,
     slot >= 16,
+    thin,
   );
-  return { ...result, pattern: position.pattern, recent };
+  return { ...result, pattern: position.pattern, recent, packets };
 }

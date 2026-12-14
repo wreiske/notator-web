@@ -10,12 +10,17 @@ use crate::image::{
 use std::collections::VecDeque;
 
 /// Retain recent performances without allowing a continuous controller
-/// stream to grow the player indefinitely. Each record has no extensions.
+/// stream to grow the player indefinitely. Count the six-byte records
+/// occupied by each event, including any extension chain.
 pub const BUFFER_LIMIT: usize = 16_384;
 
 #[derive(Debug, Default)]
 pub struct RecordingBuffer {
     events: VecDeque<Event>,
+    records: usize,
+    packets: usize,
+    include_sysex: bool,
+    pub thin_events: bool,
     truncated: bool,
 }
 
@@ -32,9 +37,26 @@ impl RecordingBuffer {
         self.truncated
     }
 
+    pub fn packet_count(&self) -> usize {
+        self.packets
+    }
+
+    /// Off by default for every document. Revoking consent drops any
+    /// pending packets without losing the performance around them.
+    pub fn include_sysex(&mut self, enabled: bool) {
+        self.include_sysex = enabled;
+        if !enabled && self.packets != 0 {
+            self.events.retain(|e| e.status() != 15);
+            self.records = self.events.len();
+            self.packets = 0;
+        }
+    }
+
     /// Call on Stop, a discontinuous seek or the *audible* Cycle boundary.
     pub fn clear(&mut self) {
         self.events.clear();
+        self.records = 0;
+        self.packets = 0;
         self.truncated = false;
     }
 
@@ -48,18 +70,39 @@ impl RecordingBuffer {
     ) -> ThruProcessResult {
         let (events, result) = thru.process_group(msg);
         for event in events {
-            // Unarmed recovery is for channel music only. In particular
-            // never place a dump, channel mode or P_USER command in a take.
-            if !(8..=14).contains(&event.status())
+            let packet = event.status() == 15;
+            if packet {
+                // Never record a message made by Transform, an incomplete
+                // packet or a stream containing a second status.
+                if !self.include_sysex
+                    || msg.bytes.len() < 4
+                    || msg.bytes[0] != 0xf0
+                    || msg.bytes.last() != Some(&0xf7)
+                    || msg.bytes[1..msg.bytes.len() - 1].iter().any(|b| *b >= 128)
+                {
+                    continue;
+                }
+            } else if !(8..=14).contains(&event.status())
                 || !event.ext.is_empty()
                 || (event.status() == 11 && event.data1() >= 120)
             {
                 continue;
             }
-            if self.events.len() == BUFFER_LIMIT {
-                self.events.pop_front();
+            let size = event.record_count();
+            if size > BUFFER_LIMIT {
+                // A single oversize packet must never displace music
+                // only to leave a truncated dump behind.
+                self.truncated = true;
+                continue;
+            }
+            while self.records + size > BUFFER_LIMIT {
+                let first = self.events.pop_front().expect("buffer contains records");
+                self.records -= first.record_count();
+                self.packets -= usize::from(first.status() == 15);
                 self.truncated = true;
             }
+            self.records += size;
+            self.packets += usize::from(packet);
             self.events.push_back(event);
         }
         result
@@ -112,8 +155,20 @@ impl RecordingBuffer {
         // Cycle clears the unarmed buffer. The latest pass keeps the
         // actual input channels, unlike a layered Record session.
         take.cycle = false;
+        take.thin_events = self.thin_events;
         take.upper_bank = upper;
         take.editing = true;
+        // N:18262 sets the receive length to six. With a two-byte
+        // payload there is no extension for N:18bb8 to mark, so N:17762
+        // waits for a subsequent event. Shift+Return seals any such
+        // trailing leads with the raw input flag still set. The web
+        // monitor can still deliver a complete, terminated message.
+        for event in self.events.iter_mut().rev() {
+            if event.status() != 15 || !event.ext.is_empty() {
+                break;
+            }
+            event.lead[5] |= 0x10;
+        }
         let mut end = release_tick.min(MAX_EVENT_TICK);
         // N:14cba scans the held bitmap from the highest key down. Track
         // each attack on its original channel so overlapping notes do
@@ -129,7 +184,7 @@ impl RecordingBuffer {
             }
             take.slot1_events.push(event);
         }
-        self.truncated = false;
+        self.clear();
         for (pitch, channels) in held.iter().enumerate().rev() {
             for (channel, count) in channels.iter().enumerate() {
                 for _ in 0..*count {

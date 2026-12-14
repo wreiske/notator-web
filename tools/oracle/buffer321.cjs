@@ -49,7 +49,102 @@ const second = [
   520,
   [0x86, 72, 36],
 ];
+const sx = (n, k = 12) => [
+  240,
+  ...Array.from({ length: n }, (_, i) => (i ? (i + k) % 127 : 125)),
+  247,
+];
+const packetNotes = [
+  sx(12),
+  380,
+  [145, 62, 103],
+  100,
+  sx(59),
+  810,
+  [129, 62, 18],
+  325,
+  sx(97),
+];
+const sysexCases = {
+  sxTwo: { short: true, data: [sx(2), 200, sx(2, 35)] },
+  sxAfter: { short: true, data: [sx(2), 240, sx(3, 21)] },
+  sxTail: { short: true, data: [sx(3), 240, sx(2, 64)] },
+  sxLast: { short: true, data: [[176, 23, 123], 310, sx(2)] },
+  sxRun: { short: true, data: [sx(2), 320, sx(2), 180, [177, 61, 28]] },
+  sxLastOff: {
+    short: true,
+    silent: true,
+    data: [sx(2), 160, sx(2, 18), 50, sx(2, 61)],
+  },
+  sxEndless: { data: [sx(7), 890, sx(9), 620, sx(8), 200, sx(6)] },
+  sxBlocks: {
+    data: [sx(1536), 250, sx(769), 50, sx(385), 70, sx(30), 42, sx(18)],
+  },
+  sxAll: {
+    data: [
+      sx(6),
+      110,
+      [184, 72, 53],
+      580,
+      sx(17),
+      150,
+      [176, 7, 58],
+      940,
+      sx(127),
+    ],
+    again: true,
+  },
+  sxCount: {
+    burst: true,
+    data: Array.from({ length: 260 }, (_, i) => [sx(4, i % 125), 4]).flat(),
+  },
+  sxTight: { data: [sx(10), sx(15), sx(17), sx(301), sx(128), sx(63), sx(21)] },
+  sxMix: {
+    data: [
+      sx(36),
+      40,
+      [192, 29],
+      35,
+      [192, 76],
+      92,
+      sx(55),
+      188,
+      [144, 69, 96],
+      250,
+      [128, 69, 87],
+    ],
+  },
+  sxSingle: { data: [sx(11)] },
+  sxBasic: { data: packetNotes },
+  sxOnly: { data: [sx(3), 480, sx(266), 180, sx(4), 410, sx(17)] },
+  sxLarge: { data: [sx(1861), 290, sx(257)] },
+  sxShort: { short: true, data: [sx(2)] },
+  sxMasked: { data: packetNotes, mask: 128 },
+  sxMuted: { data: packetNotes, silent: true },
+  sxCycle: {
+    data: [sx(9), 2430, sx(471), 630, sx(32)],
+    cycle: true,
+    grab: 148,
+  },
+  sxStopped: { data: packetNotes, stop: true },
+  sxNext: { data: packetNotes, next: true },
+  sxShift: { data: packetNotes, shift: true },
+  sxClose: {
+    data: [
+      sx(3),
+      37,
+      [177, 61, 110],
+      19,
+      [177, 61, 33],
+      3,
+      [192, 60],
+      380,
+      [192, 67],
+    ],
+  },
+};
 const cases = {
+  ...sysexCases,
   notes: {},
   mixed: { data: mixed },
   control: { data: cc },
@@ -168,7 +263,12 @@ async function source(p, scale) {
       };
       d.transformEdit(1, 0, cmd, d.transformEdit(1, 0, cmd).revision);
     }
-    d.setInputHandling({ ...input, thruModeByte: 255, sysexThru: true });
+    if (p.mask) input.ports[0].filterMask = p.mask;
+    d.setInputHandling({
+      ...input,
+      thruModeByte: p.silent ? 0 : 255,
+      sysexThru: !p.silent,
+    });
     return Buffer.from(d.toBytes());
   } finally {
     d.close();
@@ -215,7 +315,8 @@ async function main() {
   mkdirSync(dir, { recursive: true });
   let total = 0,
     events = 0,
-    heldCases = 0;
+    heldCases = 0,
+    packets = 0;
   for (const scale of [1, 2])
     for (const [name, p] of Object.entries(cases)) {
       const key = name + scale;
@@ -255,6 +356,7 @@ async function main() {
         try {
           const result = await compare(file, song, p, scale);
           events += result.count;
+          packets += result.packets ?? 0;
           if (result.partial) heldCases++;
         } catch (e) {
           console.error(key);
@@ -264,13 +366,28 @@ async function main() {
       total++;
     }
   assert.ok(total);
-  console.log({ mode, total, comparedRecords: events, heldCases });
+  console.log({ mode, total, comparedRecords: events, packets, heldCases });
 }
-module.exports = { block };
-if (require.main === module) main().catch((e) => {
-  console.error(e);
-  process.exitCode = 1;
-});
+// Only discard the unused seven bits of padding after a short final
+// extension. The ST leaves old receive data in those bytes. The player
+// writes zero there when making a new recording.
+function cleanPacketPadding(bytes) {
+  const b = Buffer.from(bytes);
+  for (let i = 44; i < b.length; i += 6) {
+    if (!(b[i] & 128)) continue;
+    const n = ((b[i + 1] >> 7) << 2) | ((b[i + 4] >> 7) << 1) | (b[i + 5] >> 7);
+    assert(n > 0 && n <= 6);
+    for (let j = n; j < 6; j++) b[i + j] &= 128;
+  }
+  return b;
+}
+
+module.exports = { block, cleanPacketPadding };
+if (require.main === module)
+  main().catch((e) => {
+    console.error(e);
+    process.exitCode = 1;
+  });
 
 function block(bytes, slot) {
   const cursor = bytes.readUInt32BE(1024 + 4 * slot);
@@ -289,9 +406,11 @@ async function compare(file, song, p, scale) {
   const path = join(file, "midi.txt");
   // The ST can reissue a note status halfway through the automatic
   // release in the stacked input test. Measure the transport via F8
-  // alone in these cases. Do not repair or compare that output stream.
+  // alone in these cases, when N:14862 omits EOX for two bytes,
+  // and during bursts where Thru can drop bytes at a clock pulse.
+  // Do not repair or compare that output stream.
   const pulses =
-    p.stacked || p.held
+    p.stacked || p.held || p.short || p.burst
       ? {
           clocks: readFileSync(path, "utf8")
             .trim()
@@ -314,20 +433,25 @@ async function compare(file, song, p, scale) {
   const times = stamps
     .filter(([kind]) => kind === "midi")
     .map(([, tick]) => tick / scale);
-  assert.equal(times.length, inputs.length);
+  const packets = inputs.some((msg) => msg.bytes[0] === 240);
+  const filtered = (msg) => p.mask === 128 && msg.bytes[0] === 240;
+  assert.equal(times.length, inputs.filter((msg) => !filtered(msg)).length);
   const original = readFileSync(join(file, "result.SON"));
   const d = await openSonDocument(song);
   try {
-    let pass = 0;
+    d.bufferIncludeSysEx(packets);
+    let pass = 0,
+      i = 0;
     const advance = (ms) => {
       while (pass < wraps.length && ms > wraps[pass].time) {
         d.bufferClear();
         pass++;
       }
     };
-    for (const [i, msg] of inputs.entries()) {
+    for (const msg of inputs) {
       advance(msg.time);
-      d.thruProcessMidi(1, 0, 0, msg.bytes, 0, times[i]);
+      d.thruProcessMidi(1, 0, 0, msg.bytes, 0, times[i] ?? times.at(-1));
+      if (!filtered(msg)) i++;
     }
     advance(stop);
     if (p.stop) d.bufferClear();
@@ -341,12 +465,14 @@ async function compare(file, song, p, scale) {
       .filter(([kind]) => kind === "release" || kind === "close")
       .at(-1)?.[1];
     const destination = p.upper ? p.later + 1 : (p.later ?? 1);
+    const kept = d.bufferPacketCount();
     if (d.bufferSize()) {
       const result = d.bufferRecover(
         destination,
         track,
         release == null ? times.at(-1) : release / scale,
         !!p.upper,
+        packets,
       );
       assert.equal(result.committedSlot, 16 + destination * 16 + track);
       assert.ok(result.undoSaved);
@@ -382,15 +508,33 @@ async function compare(file, song, p, scale) {
       );
       return { count: inputs.length, partial: true };
     }
+    if (packets) {
+      assert.equal(d.bufferPacketCount(), 0);
+      const ref = await openSonDocument(original);
+      try {
+        const stored = ref.extractBulkDump(destination, track);
+        assert.equal(kept, stored.filter((s) => s.step === "packet").length);
+        assert.deepEqual(d.extractBulkDump(destination, track), stored);
+      } finally {
+        ref.close();
+      }
+    }
+    const bytes = Buffer.from(d.toBytes());
     for (const slot of [32, 33, 48, 64, 80]) {
       assert.deepEqual(
-        block(Buffer.from(d.toBytes()), slot),
-        block(original, slot),
+        block(bytes, slot),
+        packets
+          ? cleanPacketPadding(block(original, slot))
+          : block(original, slot),
         "slot " + slot,
       );
     }
     const length = block(original, 16 + destination * 16 + track).length;
-    return { count: length ? (length - 44) / 6 : 0, partial: false };
+    return {
+      count: length ? (length - 44) / 6 : 0,
+      packets: kept,
+      partial: false,
+    };
   } finally {
     d.close();
   }

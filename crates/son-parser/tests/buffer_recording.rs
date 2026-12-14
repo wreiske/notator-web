@@ -49,6 +49,89 @@ fn buffer_is_bounded_and_does_not_store_device_commands() {
 }
 
 #[test]
+fn opting_into_packets_counts_complete_records_and_never_retains_a_fragment() {
+    let mut img = new_song();
+    let slot = track_slot(1, 0);
+    let mut live = LiveThruProcessor::from_image_and_track(&img, slot);
+    live.input_handling.ports[0].filter_mask = 0;
+    let mut b = RecordingBuffer::default();
+    let packet = |records: usize| {
+        let mut bytes = vec![0xf0, 125, 3];
+        bytes.resize(3 + 6 * (records - 1), 23);
+        bytes.push(247);
+        bytes
+    };
+    b.include_sysex(true);
+    for invalid in [
+        &[240, 247][..],
+        &[240, 125, 247],
+        &[240, 125, 3, 56],
+        &[240, 125, 3, 0xb7, 47, 3, 247],
+    ] {
+        b.monitor(&incoming(1, invalid), &mut live);
+    }
+    assert_eq!(b.packet_count(), 0);
+    assert!(b.is_empty());
+    b.monitor(&incoming(2, &[176, 7, 54]), &mut live);
+    b.monitor(&incoming(3, &packet(BUFFER_LIMIT + 1)), &mut live);
+    assert_eq!((b.len(), b.packet_count(), b.truncated()), (1, 0, true));
+    b.clear();
+    b.monitor(&incoming(20, &packet(BUFFER_LIMIT - 1)), &mut live);
+    b.monitor(&incoming(21, &[176, 7, 70]), &mut live);
+    assert_eq!((b.len(), b.packet_count(), b.truncated()), (2, 1, false));
+    b.monitor(&incoming(25, &packet(5)), &mut live);
+    assert_eq!((b.len(), b.packet_count(), b.truncated()), (2, 1, true));
+    let r = b.recover(&mut img, slot, TICK_ORIGIN + 48).unwrap();
+    assert_eq!((r.recorded_events, b.packet_count(), b.truncated()), (2, 0, false));
+    let events = &img.track(slot).unwrap().events;
+    assert_eq!(events[0].data2(), 70);
+    assert_eq!(son_parser::record::unpack_event_to_midi(&events[1]).unwrap(), packet(5));
+}
+
+#[test]
+fn shift_return_preserves_the_raw_flag_only_on_unserviced_two_byte_packets() {
+    for follow in [false, true] {
+        let mut img = new_song();
+        let slot = track_slot(1, 0);
+        let mut live = LiveThruProcessor::from_image_and_track(&img, slot);
+        live.input_handling.ports[0].filter_mask = 0;
+        let mut b = RecordingBuffer::default();
+        b.include_sysex(true);
+        for n in 0..2 {
+            b.monitor(&incoming(n, &[240, 125, 62, 247]), &mut live);
+        }
+        if follow {
+            b.monitor(&incoming(3, &[240, 125, 61, 60, 247]), &mut live);
+        }
+        b.recover(&mut img, slot, TICK_ORIGIN + 18).unwrap();
+        for e in &img.track(slot).unwrap().events[..2] {
+            assert_eq!(e.lead[5], if follow { 0 } else { 0x10 });
+            assert_eq!(son_parser::record::unpack_event_to_midi(e).unwrap(), [240, 125, 62, 247]);
+        }
+    }
+}
+
+#[test]
+fn packet_consent_can_be_revoked_without_clearing_the_notes() {
+    let mut img = new_song();
+    let slot = track_slot(1, 0);
+    let mut live = LiveThruProcessor::from_image_and_track(&img, slot);
+    live.input_handling.ports[0].filter_mask = 0;
+    let mut b = RecordingBuffer::default();
+    let packet = incoming(1, &[240, 125, 3, 14, 53, 247]);
+    b.include_sysex(true);
+    b.monitor(&incoming(0, &[144, 60, 72]), &mut live);
+    b.monitor(&packet, &mut live);
+    assert_eq!(b.packet_count(), 1);
+    b.include_sysex(false);
+    b.monitor(&packet, &mut live);
+    b.monitor(&incoming(2, &[144, 60, 0]), &mut live);
+    assert_eq!((b.packet_count(), b.len()), (0, 2));
+    assert_eq!(b.recover(&mut img, slot, TICK_ORIGIN + 3).unwrap().recorded_events, 2);
+    assert!(img.track(slot).unwrap().events.iter().all(|e| e.status() == 9));
+}
+
+#[test]
 fn no_replacement_of_existing_events_opaque_tracks_or_pattern_zero() {
     let mut img = new_song();
     let a = track_slot(1, 0);

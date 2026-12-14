@@ -506,8 +506,10 @@ export interface SonDocument extends PlaySource {
   recordCancel(): void;
   bufferSize(): number;
   bufferTruncated(): boolean;
+  bufferIncludeSysEx(enabled: boolean): void;
+  bufferPacketCount(): number;
   bufferClear(): void;
-  bufferRecover(pattern: number, track: number, release: number, upper?: boolean): RecordCommitResult;
+  bufferRecover(pattern: number, track: number, release: number, upper?: boolean, thin?: boolean): RecordCommitResult;
   thruProcessMidi(
     pattern: number,
     track: number,
@@ -1238,10 +1240,13 @@ function wrapDoc(doc: InstanceType<WasmModule["SonDocument"]>, mod: WasmModule):
     recordCancel: () => doc.recordCancel(),
     bufferSize: () => doc.bufferSize(),
     bufferTruncated: () => doc.bufferTruncated(),
+    bufferIncludeSysEx: enabled => doc.bufferIncludeSysEx(enabled),
+    bufferPacketCount: () => doc.bufferPacketCount(),
     bufferClear: () => doc.bufferClear(),
-    bufferRecover: (pattern, track, release, upper = false) => {
-      const { targetSlot, recordedEvents, undoSaved } = doc.bufferRecover(pattern, track, release, upper);
-      return { committedSlot: targetSlot, eventsWritten: recordedEvents, undoSaved };
+    bufferRecover: (pattern, track, release, upper = false, thin = false) => {
+      const { targetSlot, recordedEvents, undoSaved, thinnedEvents } = doc.bufferRecover(pattern, track, release, upper, thin);
+      return { committedSlot: targetSlot, eventsWritten: recordedEvents, undoSaved,
+        ...(thinnedEvents ? { thinnedEvents } : {}) };
     },
     thruProcessMidi: (
       pattern,

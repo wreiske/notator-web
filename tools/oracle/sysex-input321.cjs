@@ -1,7 +1,7 @@
 // Exercise actual monitoring, filtering and Transform after consecutive
 // SysEx packets. The original and the player both use file-backed input.
 const { cases: live, source, stream } = require("./live321.cjs");
-const { block } = require("./buffer321.cjs");
+const { block, cleanPacketPadding: clean } = require("./buffer321.cjs");
 const { openSonDocument } = require("./midi-corpus.cjs");
 const assert = require("node:assert/strict");
 const fs = require("node:fs"),
@@ -286,19 +286,6 @@ function readPort(path, file) {
     .split("\n")
     .filter(Boolean)
     .map((line) => parseInt(line.split(" ")[1], 16));
-}
-// Only discard the unused seven bits of padding after a short final
-// extension. The ST leaves old receive data in those bytes. The player
-// writes zero there when making a new recording.
-function clean(bytes) {
-  const b = Buffer.from(bytes);
-  for (let i = 44; i < b.length; i += 6) {
-    if (!(b[i] & 128)) continue;
-    const n = ((b[i + 1] >> 7) << 2) | ((b[i + 4] >> 7) << 1) | (b[i + 5] >> 7);
-    assert(n > 0 && n <= 6);
-    for (let j = n; j < 6; j++) b[i + j] &= 128;
-  }
-  return b;
 }
 function add(c, key, n = 1) {
   c[key] = (c[key] || 0) + n;

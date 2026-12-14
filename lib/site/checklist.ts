@@ -233,6 +233,11 @@ export const checklist: Area[] = [
         "buffer-recording",
       ),
       compared(
+        "Recover a buffered SysEx dump",
+        "48 more Shift+Return cases checked 3,586 records including 632 retained packets. Choose Include SysEx in a local song to keep complete packets with your notes.",
+        "buffer-recording",
+      ),
+      compared(
         "Layer Undo",
         "A three-pass take checks the saved channel of each layer when Undo is used before or after a wrap.",
         "layer-undo-and-cycle-replace",

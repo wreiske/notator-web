@@ -5,6 +5,11 @@ import type { BufferState } from "@/lib/playback/buffer";
 export interface BufferControl {
   enabled: boolean;
   state: BufferState;
+  includeSysEx?: boolean;
+  packets?: number;
+  onChangeSysEx?: (enabled: boolean) => void;
+  thin?: boolean;
+  onChangeThin?: (enabled: boolean) => void;
   playing: boolean;
   slots: number[];
   slot: number;
@@ -17,6 +22,11 @@ export interface BufferControl {
 export function BufferRecording({
   enabled,
   state,
+  includeSysEx = false,
+  packets = 0,
+  onChangeSysEx,
+  thin = false,
+  onChangeThin,
   playing,
   slots,
   slot,
@@ -25,7 +35,8 @@ export function BufferRecording({
   onChange,
   onKeep,
 }: BufferControl) {
-  const available = state !== "empty" && playing && enabled;
+  const available =
+    (state === "ready" || state === "recent") && playing && enabled;
   const selected = slots.includes(slot);
   return (
     <div className="space-y-1.5 border-b border-notator-border/60 px-2 py-1.5">
@@ -41,14 +52,62 @@ export function BufferRecording({
         />
         Buffer recording
       </label>
+      {enabled && onChangeSysEx && (
+        <label className="flex min-h-7 cursor-pointer items-center gap-1.5 text-notator-text">
+          <input
+            type="checkbox"
+            className="size-3.5 shrink-0 accent-notator-accent"
+            checked={includeSysEx}
+            onChange={(e) => onChangeSysEx(e.target.checked)}
+            aria-describedby={includeSysEx ? "buffer-packet-help" : undefined}
+          />
+          Include SysEx
+        </label>
+      )}
+      {enabled && onChangeSysEx && includeSysEx && (
+        <p
+          id="buffer-packet-help"
+          className="text-[10px] leading-snug text-notator-text-dim"
+        >
+          Thru still applies. Kept packets can change hardware on playback.
+          Uncheck to discard only the packets.
+        </p>
+      )}
       {enabled && (
         <div className="leading-snug text-notator-text-muted" role="status">
-          {!available
-            ? "Play MIDI or Shift + A–K during playback. Shift + Enter keeps your take before Stop."
-            : state === "recent"
-              ? "Buffer full. Only the most recent events remain."
-              : "Take ready. Keep it before Stop or the next loop."}
+          {state === "oversize"
+            ? "Packet too large for the buffer. Use Record for a large dump."
+            : !available
+              ? "Play MIDI or Shift + A–K during playback. Shift + Enter keeps your take before Stop."
+              : state === "recent"
+                ? "Buffer full. Some events could not be kept."
+                : "Take ready. Keep it before Stop or the next loop."}
+          {available && packets > 0 && (
+            <strong className="block pt-1 text-notator-accent">
+              {packets} SysEx packet{packets === 1 ? "" : "s"} in this take
+            </strong>
+          )}
         </div>
+      )}
+      {available && onChangeThin && (
+        <label className="flex min-h-7 cursor-pointer items-center gap-1.5 text-notator-text">
+          <input
+            type="checkbox"
+            className="size-3.5 shrink-0 accent-notator-accent"
+            checked={thin}
+            onChange={(e) => onChangeThin(e.target.checked)}
+            aria-describedby={thin ? "buffer-thinning-help" : undefined}
+          />
+          3.21 MIDI thinning
+        </label>
+      )}
+      {available && onChangeThin && thin && (
+        <p
+          id="buffer-thinning-help"
+          className="text-[10px] leading-snug text-notator-text-dim"
+        >
+          Keep the last of rapid control, pressure, program and bend changes.
+        </p>
       )}
       {available &&
         (slots.length ? (
@@ -91,7 +150,7 @@ export function BufferRecording({
               aria-keyshortcuts="Shift+Enter"
               title="Keep MIDI on the selected empty track and stop playback (Shift+Enter)"
             >
-              Keep take
+              {packets ? "Keep with SysEx" : "Keep take"}
             </button>
           </div>
         ) : (

@@ -211,7 +211,12 @@ export const editingGuides: Guide[] = [
       },
       {
         title: "Catch an unplanned idea",
-        body: "Enable **Buffer recording** before playing around during playback. Play a controller or use Shift with the note keys. Pick an empty destination and choose **Keep take** or **Shift + Enter** before Stop or the next loop. The local buffer holds the latest 16,384 events and excludes device dumps. Stopping or disabling the buffer clears it.",
+        body: "Enable **Buffer recording** before playing around during playback. Play a controller or use Shift with the note keys. Pick an empty destination and choose **Keep take** or **Shift + Enter** before Stop or the next loop. Select **3.21 MIDI thinning** to reduce rapid control changes when you keep the take. Stopping or disabling the buffer clears it.",
+      },
+      {
+        title: "Recover a device dump during playback",
+        body: "Open a local song, then choose **MIDI → MIDI Settings & 6-Port Routing**. Select your input and allow **System Exclusive msgs**. Check the output and Thru settings first. Under **Buffer recording**, choose **Include SysEx** before sending the dump. When the packet count looks right, choose an empty track and **Keep with SysEx**. Uncheck **Include SysEx** to keep just the music.",
+        note: "Saved [SysEx messages](/guides/sysex-and-banks) can change hardware settings on playback. Capture starts off for every new song. The buffer holds 16,384 records including packet data. If it fills, entire events can be lost. Use Record for a large bank.",
       },
     ],
     related: ["connect-midi", "step-input", "quantize-groove"],

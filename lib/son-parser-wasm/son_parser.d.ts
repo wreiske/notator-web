@@ -93,7 +93,9 @@ export class SonDocument {
      */
     batchEdit(pattern: number, track: number, command: any, revision?: string | null): any;
     bufferClear(): void;
-    bufferRecover(pattern: number, track: number, release: number, upper: boolean): any;
+    bufferIncludeSysEx(enabled: boolean): void;
+    bufferPacketCount(): number;
+    bufferRecover(pattern: number, track: number, release: number, upper: boolean, thin?: boolean | null): any;
     bufferSize(): number;
     bufferTruncated(): boolean;
     /**
@@ -1066,7 +1068,9 @@ export interface InitOutput {
     readonly sondocument_audioTrigger: (a: number, b: number) => number;
     readonly sondocument_batchEdit: (a: number, b: number, c: number, d: any, e: number, f: number) => [number, number, number];
     readonly sondocument_bufferClear: (a: number) => void;
-    readonly sondocument_bufferRecover: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
+    readonly sondocument_bufferIncludeSysEx: (a: number, b: number) => void;
+    readonly sondocument_bufferPacketCount: (a: number) => number;
+    readonly sondocument_bufferRecover: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number];
     readonly sondocument_bufferSize: (a: number) => number;
     readonly sondocument_bufferTruncated: (a: number) => number;
     readonly sondocument_changeMeter: (a: number, b: number, c: number, d: number) => number;
