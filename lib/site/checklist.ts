@@ -134,13 +134,18 @@ export const checklist: Area[] = [
         "replaying-a-later-jump",
       ),
       compared(
+        "Repeated setup jumps",
+        "Across 432 runs, 632 restarts matched the first position and 52 matched the adjacent sixteenth. Choosing each recorded position reproduced all 41,678 messages, including releases of 2,045 held keys.",
+        "repeated-jumps-and-notes-on-the-transfer-tick",
+      ),
+      compared(
         "Multiple opening packets",
         "Two runs matched all 192 packets sent by 3.21, including setups spread across tracks. The player shows which packets the Atari could skip and limits those comparisons to the built-in synth.",
         "multiple-packets-and-timer-stops",
       ),
       partial(
         "Overload and running status",
-        "DIN timing matched all 456 long rests and 1,152 immediate repeats. Shorter gaps depend on an internal counter. The estimate differed by one byte in 158 of 792 cases. Repeated overloads can still differ.",
+        "DIN timing matched all 456 long rests and 1,152 immediate repeats. Shorter gaps depend on an internal counter. The estimate differed by one byte in 158 of 792 cases. Closely spaced transfers still need separate checks.",
         "running-status-after-a-rest",
       ),
       compared(

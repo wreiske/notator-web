@@ -460,16 +460,17 @@ pub struct OpeningTiming {
 /// on a file tick before servicing a jump. It can therefore send another
 /// lane's packet at that tick and skip the very next packet on this lane.
 /// A later burst shares the ring and relocation timer. Accept it on a
-/// single isolated tick, once the Start sequence has drained. The caller
-/// merges audible parts, counts events through the watchdog window and
-/// rules out earlier transfers, waits or other commands.
+/// single isolated tick. An initial delay shorter than the first F8
+/// interval can still overlap the Start sequence. SetupQueue::enqueue
+/// uses whichever is later. The caller verifies that any earlier
+/// transfers have drained, rules out waits and supplies the scan count.
 pub fn opening_timing(img: &SonImage, packets: &[OpeningPacket], scan_events: usize) -> Option<OpeningTiming> {
     let mut queue = SetupQueue::new(img);
     let first = packets.first()?.tick;
     let second_clock = queue.ppqn / 24;
     let times = if first == 0 {
         0..second_clock
-    } else if (second_clock..0x100000 - TICK_ORIGIN).contains(&first) {
+    } else if first < 0x100000 - TICK_ORIGIN {
         first..first + 1
     } else {
         return None;

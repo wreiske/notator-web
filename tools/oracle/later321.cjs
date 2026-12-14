@@ -3,7 +3,10 @@
 const { input } = require("./setup321.cjs");
 const { openSonDocument, playback } = require("./midi-corpus.cjs");
 const { wire } = require("./midi-reference.cjs");
-const { chooseLanding } = require("../../lib/playback/setup-jump.ts");
+const {
+  chooseLanding,
+  jumpSteps,
+} = require("../../lib/playback/setup-jump.ts");
 const { join, resolve } = require("node:path");
 const { execFileSync } = require("node:child_process");
 const fs = require("node:fs"),
@@ -176,48 +179,70 @@ async function compare(bytes, p, live, ref) {
     assert(!initial.reason, initial.reason);
     assert(direct.closed);
     assert.equal(direct.late, 0);
-    const measured = Math.floor(live / (48 * p.scale));
-    const plan = chooseLanding(initial, measured);
-    assert.equal(
-      plan.position,
-      measured,
-      "landing " + plan.position + " vs " + measured,
-    );
-    const timer = doc.openingTiming(
-      plan.packets.map((packet) => ({
-        tick: packet.tick * p.scale,
-        bytes: packet.data.length,
-      })),
-      direct.messages.length - plan.packets.length,
-    );
-    const timerError = Math.abs(timer.liveTick - live);
-    assert.equal(plan.through, p.position);
-    const before = direct.messages.filter((m) => m.tick <= p.position);
-    const after = direct.messages.filter((m) => m.tick >= plan.resume);
-    const loss = direct.messages.filter(
-      (m) => m.tick > p.position && m.tick < plan.resume,
-    );
-    assert.equal(loss.filter((m) => m.bytes[2]).length, plan.attacks);
-    assert.equal(loss.filter((m) => !m.bytes[2]).length, plan.releases);
-    const keys = new Map();
-    for (const m of before) {
-      const [status, key, vel] = m.bytes;
-      if (status >= 240) continue;
-      if (vel) keys.set((status << 7) + key, { bytes: [status, key, 0] });
-      else keys.delete((status << 7) + key);
+    const landings = Array.isArray(live) ? live : [live];
+    assert.equal(jumpSteps(initial).length, landings.length, "restart count");
+    let plan = initial,
+      timerError = 0,
+      alternate = 0,
+      held = 0,
+      attacks = 0,
+      releases = 0;
+    let rest = direct.messages;
+    const messages = [];
+    for (const [j, at] of landings.entries()) {
+      const measured = Math.floor(at / (48 * p.scale));
+      plan = chooseLanding(plan, measured, j);
+      const step = jumpSteps(plan)[j];
+      assert.equal(
+        step.position,
+        measured,
+        "landing #" + j + " at " + step.position + " vs " + measured,
+      );
+      alternate += +(step.primary !== measured);
+      const hit = p.transfers?.filter((t) => !t.small)[j]?.tick ?? p.position;
+      assert.equal(step.through, hit);
+      const timer = doc.openingTiming(
+        plan.packets
+          .filter((q) => q.tick === hit)
+          .map((packet) => ({
+            tick: packet.tick * p.scale,
+            bytes: packet.data.length,
+          })),
+        direct.messages.length - plan.packets.length,
+      );
+      timerError = Math.max(timerError, Math.abs(timer.liveTick - at));
+      const before = rest.filter((m) => m.tick <= step.through);
+      const loss = rest.filter(
+        (m) => m.tick > step.through && m.tick < step.resume,
+      );
+      rest = rest.filter((m) => m.tick >= step.resume);
+      assert.equal(loss.filter((m) => m.bytes[2]).length, step.attacks);
+      assert.equal(loss.filter((m) => !m.bytes[2]).length, step.releases);
+      attacks += step.attacks;
+      releases += step.releases;
+      const keys = new Map();
+      for (const m of before) {
+        const [status, key, vel] = m.bytes;
+        if (status >= 240) continue;
+        if (vel) keys.set((status << 7) + key, { bytes: [status, key, 0] });
+        else keys.delete((status << 7) + key);
+      }
+      const down = Array.from(keys.values()).sort((a, b) => {
+        const index = ({ bytes: [status, key] }) =>
+          status * 128 + ((key + 16 * status) & 127);
+        return index(b) - index(a);
+      });
+      held += down.length;
+      messages.push(...before, ...down);
     }
-    const held = Array.from(keys.values()).sort((a, b) => {
-      const index = ({ bytes: [status, key] }) =>
-        status * 128 + ((key + 16 * status) & 127);
-      return index(b) - index(a);
-    });
-    const messages = [...before, ...held, ...after];
+    messages.push(...rest);
+    const steps = jumpSteps(plan);
     const clocks = p.clock
-      ? direct.clocks.filter(
-          (_, i) => 8 * i <= p.position || 8 * i >= plan.resume,
+      ? direct.clocks.filter((_, i) =>
+          steps.every((s) => 8 * i <= s.through || 8 * i >= s.resume),
         )
       : [];
-    const spp = p.clock ? direct.spp.concat(measured) : [];
+    const spp = p.clock ? direct.spp.concat(steps.map((s) => s.position)) : [];
     const trace = [];
     const pace = await playback(
       doc,
@@ -236,7 +261,7 @@ async function compare(bytes, p, live, ref) {
     const diffs = [];
     if (ref) {
       const { midi, lag } = ref;
-      assert.equal(lag.length, 1);
+      assert.equal(lag.length, steps.length);
       const stopped = midi.messages.splice(-16);
       assert.deepEqual(
         stopped.map((m) => m.bytes),
@@ -267,11 +292,12 @@ async function compare(bytes, p, live, ref) {
     assert.deepEqual(doc.toBytes(), new Uint8Array(bytes));
     return {
       actual,
+      jumps: landings.length,
       timerError,
-      alternate: +(initial.position !== measured),
-      held: held.length,
-      attacks: plan.attacks,
-      releases: plan.releases,
+      alternate,
+      held,
+      attacks,
+      releases,
       messages: ordered.length,
       clocks: pace.pulses.length,
       max: Math.max(0, ...diffs),

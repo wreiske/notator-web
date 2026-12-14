@@ -99,6 +99,7 @@ import {
   type RecordMode,
   type SyncMode,
 } from "@/lib/playback/engine";
+import { jumpSteps } from "@/lib/playback/setup-jump";
 import { watchTrackEdit } from "@/lib/playback/track-edit";
 import { eventChain, eventCueTick, eventSourceTick, eventTimeline, type EventTimeline } from "@/lib/notator/event-playback";
 import type { EventPlayback } from "@/components/tracks/EventTransport";
@@ -4803,7 +4804,8 @@ function PlayerContent() {
             await player.start(false, plan, signal);
             if (signal.aborted) return;
             if (player.getState() !== "playing") throw new Error("Playback did not start. Check the audio output.");
-            showNotice(`Atari setup replay · ${plan.attacks} note starts skipped on this pass.`);
+            const skipped = jumpSteps(plan).reduce((sum, step) => sum + step.attacks, 0);
+            showNotice(`Atari setup replay · ${skipped} note starts skipped on this pass.`);
           }}
           onSendDump={(port, commands, status) =>
             engineRef.current?.sendDump(port, commands, status) ?? (() => {})

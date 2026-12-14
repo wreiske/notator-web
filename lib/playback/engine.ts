@@ -32,7 +32,7 @@ import type {
 } from "@/lib/son-parser/types";
 import { updateCycleCursor, type CycleUpdate } from "./cycle-timing";
 import { PlaybackTiming } from "./timing-check";
-import { checkOpening, chooseLanding, sameOpening, type JumpCheck, type SetupJump } from "./setup-jump";
+import { applyLandings, checkOpening, jumpSteps, sameOpening, type JumpCheck, type SetupJump } from "./setup-jump";
 import { MidiPerformance, templateMessage } from "@/lib/midi/performance";
 import { MIDI_BYTE_MS, type DumpCommand } from "@/lib/midi/bulk-transfer";
 import { drumDefaults, GM_KIT, sharedPatchWarning } from "@/lib/midi/channel-map";
@@ -208,7 +208,7 @@ type PendingNote = { track: ScheduledTrack; when: number } & (
 /** One uninterrupted part of a row, pattern or tempo change, on the audio clock. */
 interface Span {
   /** Single-launch replay of a 3.21 setup relocation. Never inherited by a loop. */
-  jump?: Pick<SetupJump, "position" | "resume" | "through">;
+  jumps?: Pick<SetupJump, "position" | "resume" | "through">[];
   /** A timestamped MIDI callback may reach the wrap before the UI timer. */
   recordedWrap?: boolean;
   bufferReset?: boolean;
@@ -2356,7 +2356,7 @@ export class PlaybackEngine {
     if (replay) {
       const fresh = this.inspectSetupJump(replay.pattern, replay.track);
       if ("reason" in fresh) throw new Error(fresh.reason);
-      const current = chooseLanding(fresh, replay.position);
+      const current = applyLandings(fresh, replay);
       if (!sameOpening(replay, current))
         throw new Error("The setup, song or MIDI output changed. Check the jump again.");
       replay = current;
@@ -2445,10 +2445,12 @@ export class PlaybackEngine {
     if (out && check.skipped)
       return { reason: `The Atari could skip ${check.skipped} of ${check.packets.length} setup packets. Choose the built-in synth to compare without sending an incomplete setup.` };
     const map = row === 0 ? song.tempoMap : this.source.patternTempoMap(this.currentPatternIndex);
-    if (check.bpm !== song.tempo || map.some(p => p.tick < check.resume && p.bpm !== check.bpm))
-      return { reason: "The tempo changes before this jump." };
-    const alternate = check.alternate;
-    if (alternate && map.some(p => p.tick < alternate.resume && p.bpm !== check.bpm)) check.alternate = undefined;
+    const changed = map.find(p => p.bpm !== check.bpm)?.tick ?? Infinity;
+    for (const step of jumpSteps(check)) {
+      if (check.bpm !== song.tempo || changed < step.resume)
+        return { reason: "The tempo changes before this jump." };
+      if (step.alternate && changed < step.alternate.resume) step.alternate = undefined;
+    }
     if (out) check.output = { id: out.id, name: out.name || "MIDI port A" };
     return check;
   }
@@ -2806,7 +2808,7 @@ export class PlaybackEngine {
       this.isUsingArrangement() ? this.currentArrangementIndex : -1,
       from, this.now(), this.scheduledTracks, "start",
     );
-    if (replay) span.jump = { position: replay.position, resume: replay.resume, through: replay.through };
+    if (replay) span.jumps = jumpSteps(replay).map(({ position, resume, through }) => ({ position, resume, through }));
     if (withCountIn && !this.external) this.prepareCountIn(span, from);
     if (this.external?.ready) {
       const tape = this.external.timecode;
@@ -3286,7 +3288,7 @@ export class PlaybackEngine {
       if (!tail.pulse && (tail.scale !== this.getTempoScale() || tap?.pending) && tail.nextTick < end) {
         // Already queued events cannot be retimed. Apply live changes at the
         // first unscheduled tick, preserving phase without dropping voices.
-        const jump = tail.jump;
+        const jumps = tail.jumps;
         tail = this.makeSpan(
           tail.row,
           tail.nextTick,
@@ -3294,7 +3296,7 @@ export class PlaybackEngine {
           tail.tracks,
           "tempo",
         );
-        tail.jump = jump;
+        tail.jumps = jumps;
         if (tap?.pending) {
           tap.pending = false;
           const target = tap.origin + this.clock.seconds(tail.base + tail.nextTick) / tail.scale;
@@ -3394,11 +3396,11 @@ export class PlaybackEngine {
     // The ST sends a due F8 before processing events at that tick,
     // including the pulse at an explicit terminal P_PATT 0.
     const clocksThrough = (limit: number) => {
-      if (!span.jump && !this.touch && (!this.midiClockTransport || this.syncMode === "midiClock")) return;
+      if (!span.jumps && !this.touch && (!this.midiClockTransport || this.syncMode === "midiClock")) return;
       for (; pulse <= Math.min(limit, lastPulse); pulse += 8) {
-        if (span.jump && pulse > span.jump.through && pulse < span.jump.resume) continue;
+        const landing = span.jumps?.find(step => pulse > step.through && pulse <= step.resume);
+        if (landing && pulse < landing.resume) continue;
         const when = this.timeAt(span, pulse - span.base);
-        const landing = span.jump && pulse === span.jump.resume ? span.jump : undefined;
         if (!landing && when < now - 0.01) continue;
         if (this.editorLength===null) this.touch?.clock(this.midiTime(when));
         const clock = this.clockAt(when);
@@ -3407,7 +3409,7 @@ export class PlaybackEngine {
           if (clock) this.scheduleClock(this.midiTime(at), landing.position);
           // N:17560 sends SPP. N:175a0 then releases held keys before
           // scanning the next sixteenth, even when Clock Tx is off.
-          if (landing.through >= 8) this.releaseAtariKeys(span, at);
+          this.releaseAtariKeys(span, at);
         }
         if (clock) this.scheduleClock(this.midiTime(landing ? Math.max(when, now) : when));
       }
@@ -3475,7 +3477,7 @@ export class PlaybackEngine {
         const event = track.events[idx];
         if (event.tick > until) break;
         track.nextEventIndex++;
-        if (span.jump && event.tick > span.jump.through && event.tick < span.jump.resume &&
+        if (span.jumps?.some(step => event.tick > step.through && event.tick < step.resume) &&
             (event.type === "note_on" || event.type === "note_off" || event.type === "sysex")) continue;
         if (!terminal && event.tick >= end && (cut || event.type !== "note_off"))
           continue;

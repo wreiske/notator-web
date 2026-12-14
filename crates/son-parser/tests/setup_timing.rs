@@ -120,7 +120,13 @@ fn the_opening_queue_finishes_the_current_tick_before_servicing_a_jump() {
     assert_eq!(uncertain.risk, SetupRisk::NearLimit);
     assert_eq!(uncertain.song_position, None);
     assert!(opening_timing(&img, &[], 0).is_none());
-    assert!(opening_timing(&img, &[next], 0).is_none());
+    // A single delayed transfer can also start before the second clock.
+    assert_eq!(opening_timing(&img, &[next], 0).unwrap().risk, SetupRisk::Low);
+    let late = OpeningPacket { tick: 8, ..early };
+    let delayed = opening_timing(&img, &[late], 90).unwrap();
+    assert_eq!(delayed.song_position, Some(17));
+    assert!(delayed.live_tick >= separate.live_tick);
+    assert!(opening_timing(&img, &[next, late], 90).is_none());
     assert!(opening_timing(&img, &[half, next, half], 0).is_none());
     assert!(opening_timing(&img, &[half, OpeningPacket { tick: 16, ..next }], 0).is_none());
     assert!(opening_timing(&img, &[OpeningPacket { bytes: 0, ..half }], 0).is_none());
