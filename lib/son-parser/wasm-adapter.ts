@@ -693,13 +693,15 @@ export interface SonDocument extends PlaySource {
   packetRecovery(
     pattern: number,
     track: number,
-    backup?: Uint8Array,
+    reference?: Uint8Array,
+    kind?: "backup" | "capture",
   ): PacketRecoveryReport;
   packetRecoveryCopy(
     pattern: number,
     track: number,
     expected: string,
-    backup?: Uint8Array,
+    reference?: Uint8Array,
+    kind?: "backup" | "capture",
   ): Uint8Array;
   atariDumpPlan(pattern: number, track: number): AtariDumpStep[];
   addSysexPacket(
@@ -1475,10 +1477,10 @@ function wrapDoc(doc: InstanceType<WasmModule["SonDocument"]>, mod: WasmModule):
       doc.loadSetupFromBytes(srcSon, flags),
     extractBulkDump: (pattern, track) =>
       doc.extractBulkDump(pattern, track) as BulkDumpStep[],
-    packetRecovery: (pattern, track, backup = new Uint8Array()) =>
-      doc.packetRecovery(pattern, track, backup) as PacketRecoveryReport,
-    packetRecoveryCopy: (pattern, track, expected, backup = new Uint8Array()) =>
-      doc.packetRecoveryCopy(pattern, track, expected, backup),
+    packetRecovery: (pattern, track, reference = new Uint8Array(), kind) =>
+      doc.packetRecovery(pattern, track, reference, kind === "capture") as PacketRecoveryReport,
+    packetRecoveryCopy: (pattern, track, expected, reference = new Uint8Array(), kind) =>
+      doc.packetRecoveryCopy(pattern, track, expected, reference, kind === "capture"),
     atariDumpPlan: (pattern, track) =>
       doc.atariDumpPlan(pattern, track) as AtariDumpStep[],
     addSysexPacket: (pattern, track, viewTick, bytes) =>

@@ -213,10 +213,11 @@ export const midiGuides: Guide[] = [
       },
       {
         title: "Recover a damaged block length",
-        body: "Open a local song and select the affected track. In **MIDI → SysEx Bulk Dump Editor**, a bad count of 0 or 7 brings up two ways to check it. Both run locally and leave your open song alone.",
+        body: "Open a local song and select the affected track. In **MIDI → SysEx Bulk Dump Editor**, a bad count of 0 or 7 brings up recovery tools. All checks run locally and leave your open song alone.",
         steps: [
           "Choose **Check block lengths** to look in Undo. If you have another copy, choose **Compare local backup…** and select a .SON or .BON. The resolution, track position and event records must agree apart from the damaged counts.",
           "With no matching Undo, the player checks GS, U-20/U-220, MT-32 and Kawai K1 messages. It follows a message across a wait and checks all its damaged lengths together. For a K1 bank, all 32 patch checksums must agree. Several lengths can still fit.",
+          "Have a recording from before the damage? Choose **Match MIDI capture…** and open a .syx, .bin or Hatari MIDI log (.txt) up to 4 MiB. Include every SysEx message from that track in order. This works across devices, even without a checksum. A recording can’t confirm waits or unused bytes.",
           "When every block has one answer, download the separate copy. **Download possible .SON** means the result relies on checksums. If any block has several answers or no match, look for a backup or replace the packet from trusted records.",
         ],
         note: "Keep MIDI output off when inspecting a recovered file. A matching checksum can hide other changes to the data or device address.",

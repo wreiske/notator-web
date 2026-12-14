@@ -806,7 +806,7 @@ export const checklist: Area[] = [
       ),
       partial(
         "Incomplete and ambiguous SysEx",
-        "A matching backup restored 65,926 damaged test copies. Roland and Kawai K1 checksums gave a single answer for 40,040. Missing endings, skipped waits, damaged payloads and ambiguous lengths can still require the original records.",
+        "A backup restored all 65,926 damaged test copies. In a separate test, MIDI recordings resolved 3,882 copies and left 12 ambiguous. Missing endings, skipped waits and damaged data can still require original records.",
         "recovering-damaged-sysex-counts",
       ),
       compared(

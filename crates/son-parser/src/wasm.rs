@@ -3283,19 +3283,26 @@ impl SonDocument {
         Ok(ok)
     }
 
-    /// Review bad counts in place. The optional second song is never loaded into the player.
+    /// Check stored counts against Undo, a song backup or the complete SysEx
+    /// bytes of this track. The reference stays outside the open document.
     #[wasm_bindgen(js_name = packetRecovery)]
-    pub fn packet_recovery(&self, pattern: u16, track: u16, data: &[u8]) -> Result<JsValue, JsError> {
+    pub fn packet_recovery(&self, pattern: u16, track: u16, data: &[u8], capture: bool) -> Result<JsValue, JsError> {
         let slot = self.slot(pattern, track)?;
+        if capture {
+            return to_js(&sysex::recovery::inspect_capture(&self.image, slot, data).map_err(err)?);
+        }
         let backup = optional_backup(data)?;
         to_js(&sysex::recovery::inspect(&self.image, slot, backup.as_ref()).map_err(err)?)
     }
 
     #[wasm_bindgen(js_name = packetRecoveryCopy)]
     pub fn packet_recovery_copy(
-        &self, pattern: u16, track: u16, expected: &str, data: &[u8],
+        &self, pattern: u16, track: u16, expected: &str, data: &[u8], capture: bool,
     ) -> Result<Vec<u8>, JsError> {
         let slot = self.slot(pattern, track)?;
+        if capture {
+            return sysex::recovery::export_capture(&self.image, slot, data, expected).map_err(err);
+        }
         let backup = optional_backup(data)?;
         sysex::recovery::export(&self.image, slot, backup.as_ref(), expected).map_err(err)
     }

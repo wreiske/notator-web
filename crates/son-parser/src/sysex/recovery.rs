@@ -1,6 +1,7 @@
 //! Offline lengths for damaged SysEx blocks. N:18bce reads three bits per
 //! extension, independently of the marker. Never run a damaged count through
 //! the original transmitter. The guesses here are a preservation aid only.
+mod capture;
 mod lengths;
 
 use super::{atari_dump_plan, roland_checksum, transmission, valid_dump, AtariDumpAction};
@@ -17,6 +18,7 @@ pub enum Source {
     Undo,
     Backup,
     Checksum,
+    Capture,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -145,10 +147,16 @@ fn infer(track: &mut TrackBlock, changes: &mut [Damage]) {
     }
 }
 
+enum Reference<'a> {
+    Backup(&'a SonImage),
+    Capture(&'a [u8]),
+    Auto,
+}
+
 fn candidate(
     img: &SonImage,
     slot: u16,
-    backup: Option<&SonImage>,
+    input: Reference<'_>,
 ) -> Result<(Report, TrackBlock), &'static str> {
     if !(track_slot(1, 0)..SLOT_COUNT as u16).contains(&slot) {
         return Err("Select a track in patterns 1 to 99.");
@@ -167,9 +175,14 @@ fn candidate(
         for index in 0..e.ext.len() {
             let stored = e.ext_payload(index).1;
             if !(1..=6).contains(&stored) {
-                if changes.len() == 4096 {
+                if changes.len() == 4096 && matches!(input, Reference::Auto) {
                     return Err(
-                        "More than 4,096 damaged blocks. Check the source file before continuing.",
+                        "More than 4,096 damaged blocks. Choose a matching capture or song backup.",
+                    );
+                }
+                if changes.len() == 65_536 {
+                    return Err(
+                        "More than 65,536 damaged blocks. Check the source file before continuing.",
                     );
                 }
                 changes.push(Damage {
@@ -184,7 +197,11 @@ fn candidate(
     if changes.is_empty() {
         return Err("The track has no invalid SysEx byte counts.");
     }
-    let (source, reference) = if let Some(other) = backup {
+    let mut track = original.clone();
+    let (source, reference) = if let Reference::Capture(bytes) = input {
+        capture::infer(original, &mut changes, bytes)?;
+        (Source::Capture, None)
+    } else if let Reference::Backup(other) = input {
         if other.ticks_per_quarter() != img.ticks_per_quarter() {
             return Err("Choose a backup with the same file resolution (192 or 384 PPQN).");
         }
@@ -199,12 +216,11 @@ fn candidate(
     } else {
         (Source::Checksum, None)
     };
-    let mut track = original.clone();
     if let Some(saved) = reference {
         for item in &mut changes {
             item.mask = 1 << saved.events[item.event].ext_payload(item.index).1;
         }
-    } else {
+    } else if source == Source::Checksum {
         infer(&mut track, &mut changes);
     }
     let (mut unmatched, mut ambiguous) = (0, 0);
@@ -222,6 +238,11 @@ fn candidate(
                 stored: item.stored,
                 choices: (1..=6).filter(|&n| item.mask & (1 << n) != 0).collect(),
             });
+        }
+    }
+    if let Reference::Capture(bytes) = input {
+        if unmatched + ambiguous == 0 {
+            capture::verify(&track, bytes)?;
         }
     }
     let revision = format!(
@@ -245,7 +266,14 @@ pub fn inspect(
     slot: u16,
     backup: Option<&SonImage>,
 ) -> Result<Report, &'static str> {
-    candidate(img, slot, backup).map(|(report, _)| report)
+    candidate(img, slot, backup.map_or(Reference::Auto, Reference::Backup))
+        .map(|(report, _)| report)
+}
+
+/// Fit counts to an entire local wire capture. Expects SysEx only,
+/// including F0 and F7 but without interleaved real-time bytes.
+pub fn inspect_capture(img: &SonImage, slot: u16, bytes: &[u8]) -> Result<Report, &'static str> {
+    candidate(img, slot, Reference::Capture(bytes)).map(|(report, _)| report)
 }
 
 pub fn export(
@@ -254,7 +282,30 @@ pub fn export(
     backup: Option<&SonImage>,
     expected: &str,
 ) -> Result<Vec<u8>, &'static str> {
-    let (report, track) = candidate(img, slot, backup)?;
+    copy(
+        img,
+        slot,
+        backup.map_or(Reference::Auto, Reference::Backup),
+        expected,
+    )
+}
+
+pub fn export_capture(
+    img: &SonImage,
+    slot: u16,
+    bytes: &[u8],
+    expected: &str,
+) -> Result<Vec<u8>, &'static str> {
+    copy(img, slot, Reference::Capture(bytes), expected)
+}
+
+fn copy(
+    img: &SonImage,
+    slot: u16,
+    input: Reference<'_>,
+    expected: &str,
+) -> Result<Vec<u8>, &'static str> {
+    let (report, track) = candidate(img, slot, input)?;
     if report.revision != expected {
         return Err("The track or its proposed lengths changed. Check the blocks again.");
     }

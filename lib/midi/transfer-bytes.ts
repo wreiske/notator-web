@@ -78,7 +78,11 @@ export const MAX_CAPTURE = 4 * 1024 * 1024;
 /** Read raw SysEx or a Hatari MIDI log. Keep every F7, including extras.
  * Clocks and other realtime bytes can interrupt a packet at any point.
  * A timestamped log can also include Thru, note and transport data. */
-export function readTransferCapture(data: Uint8Array, log = false) {
+export function readTransferCapture(
+  data: Uint8Array,
+  log = false,
+  requireComplete = false,
+) {
   if (data.byteLength > MAX_CAPTURE)
     throw new Error("Choose a capture up to 4 MiB.");
   const result = new Uint8Array(data.byteLength);
@@ -86,6 +90,10 @@ export function readTransferCapture(data: Uint8Array, log = false) {
     inside = false;
   function append(byte: number) {
     if (byte >= 0xf8) return;
+    // Trace comparison can display incomplete transfers. Length recovery
+    // must never hide an interruption by dropping channel data from a log.
+    if (requireComplete && inside && byte >= 0x80 && byte !== 0xf7)
+      throw new Error("A MIDI message interrupts this SysEx recording.");
     if (byte >= 0x80) inside = byte === 0xf0;
     if (inside || byte === 0xf7) result[n++] = byte;
     else if (!log)
@@ -114,10 +122,11 @@ export function firstDifference(a: Uint8Array, b: Uint8Array) {
   return a.length === b.length ? -1 : n;
 }
 
-export async function openTransferCapture(file: File) {
+export async function openTransferCapture(file: File, requireComplete = false) {
   if (file.size > MAX_CAPTURE) throw new Error("Choose a capture up to 4 MiB.");
   return readTransferCapture(
     new Uint8Array(await file.arrayBuffer()),
     /\.txt$/i.test(file.name),
+    requireComplete,
   );
 }

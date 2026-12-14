@@ -142,8 +142,8 @@ export const sondocument_openPatternTracks: (a: number, b: number, c: number, d:
 export const sondocument_openRowTracks: (a: number, b: number, c: number) => [number, number, number];
 export const sondocument_openTempoMap: (a: number, b: number, c: number, d: number) => [number, number, number];
 export const sondocument_openingTiming: (a: number, b: any, c: number) => [number, number, number];
-export const sondocument_packetRecovery: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
-export const sondocument_packetRecoveryCopy: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number, number, number];
+export const sondocument_packetRecovery: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number];
+export const sondocument_packetRecoveryCopy: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number, number];
 export const sondocument_pasteTrack: (a: number, b: number, c: number) => [number, number, number];
 export const sondocument_patternMuteSource: (a: number, b: number, c: number) => void;
 export const sondocument_patternTempoMap: (a: number, b: number) => [number, number, number];

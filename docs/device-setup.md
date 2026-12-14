@@ -68,6 +68,12 @@ The browser follows the [HR-16 pad allocation](https://manuals.plus/m/d8234acf52
 
 The [service manual’s pitch field](https://audioschematics.dk/wp-content/uploads/media/manuals/instruments/ALESIS-HR-16-Service-Manual.pdf#page=32) has 32 settings from −16 through +15. The estimate spreads the documented octave and a half evenly between those endpoints with zero unchanged. The browser pitches the sample itself, so tuning a snare never selects the adjacent drum. Both output pairs feed one stereo preview. External MIDI keeps the original keys and tuning bytes.
 
+## Recover block lengths with a recording
+
+If a local song has invalid SysEx counts, select its track and open **MIDI → SysEx Bulk Dump Editor → Match MIDI capture…**. Use a known good recording of that entire track, in order, with no other SysEx traffic. Choose a raw `.syx` or `.bin` file, or a timestamped Hatari MIDI `.txt` log up to 4 MiB. Clock bytes can interrupt a message. In a log, notes between messages are fine too.
+
+This [comparison](../tools/oracle/321.md#comparing-counts-with-a-capture) also works for manufacturers without a supported checksum. It never takes new data bytes from the recording. If several lengths fit the same bytes, select **Compare local backup…** and use a matching .SON or .BON. A recording cannot verify the original delays, flags or contents of unused storage. Keep the original and check a downloaded copy with MIDI output off.
+
 ## Kawai K1 and K1m
 
 When the **SysEx Bulk Dump Editor** reports an invalid byte count, use **Check block lengths** on a local copy. The player can check one complete Single, one Multi, or a complete bank. It requires the exact message size and a separate checksum for every program, even across a wait. If more than one set of lengths fits, use **Compare local backup…**. [Recovery tests](../tools/oracle/321.md#recovering-damaged-sysex-counts) cover count errors with the other bytes intact. Keep the original file and check any proposed copy with MIDI output disabled.

@@ -1474,7 +1474,7 @@ export type SysExHandshake =
   | { kind: "waitBytesRestart"; count: number };
 
 export interface PacketRecoveryReport {
-  source: "backup" | "undo" | "checksum";
+  source: "backup" | "undo" | "checksum" | "capture";
   revision: string;
   invalid: number;
   ambiguous: number;
