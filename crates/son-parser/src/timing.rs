@@ -6,7 +6,7 @@ use crate::quantize::{self, QuantizeMode, UserGrooveEntry};
 use std::hash::{Hash, Hasher};
 
 mod memory;
-pub use memory::{EventCounts, OffsetTrial, TimingMemory};
+pub use memory::{EventCounts, GridReplay, OffsetTrial, TimingMemory};
 
 #[derive(Debug, Clone)]
 #[cfg_attr(

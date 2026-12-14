@@ -533,8 +533,8 @@ export const checklist: Area[] = [
       ),
       partial(
         "Earlier performances",
-        "Of 61 different takes, Off brought five back to an exact attack match with Undo and four closer. Another take can supply exact timing and accents. A single track can’t confirm which settings were used or how often.",
-        "reading-timing-memory",
+        "Of 61 different takes, Off brought five back to an exact attack match with Undo and four closer. In a separate check, only 5 of 75 tracks replayed exactly in one grid mode. A replay alone can’t identify the original performance.",
+        "reapplying-the-saved-grid",
       ),
     ],
   },

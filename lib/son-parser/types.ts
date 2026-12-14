@@ -1743,6 +1743,8 @@ export interface TimingMemory {
   stored: EventCounts;
   back?: OffsetTrial;
   choices: OffsetTrial[];
+  /** Modes that recreate the complete track from their own Off preview. */
+  gridReplay?: { index: number; matches: number[] };
   undoAttacks?: number;
   matchingNow?: number;
 }

@@ -554,6 +554,8 @@ test("Quantize Off offers distinct interpretations and a download with no live e
   const m = p.memory;
   assert.equal(m.back, undefined);
   assert.ok(m.stored.attacks > 0);
+  assert.equal(m.gridReplay.index, 4);
+  assert(m.gridReplay.matches.includes(1));
   assert.deepEqual(
     m.choices.map((c) => c.mode),
     [1, 3, 4, 5],
@@ -576,6 +578,8 @@ test("Quantize Off offers distinct interpretations and a download with no live e
     }),
   );
   assert.match(html, /Linked notes/);
+  assert.match(html, /Saved grid replay/);
+  assert.match(html, /Exact replays/);
   assert.match(html, /7 match Undo/);
   assert.match(html, /Download preview as .SON/);
   const bytes = await timingPreviewCopy(doc, 1, 5, cmd, p.revision);
@@ -588,6 +592,61 @@ test("Quantize Off offers distinct interpretations and a download with no live e
   const group = doc.patternTiming(1, 5, "pattern", cmd);
   assert.deepEqual(group.memory, m);
   assert.deepEqual(doc.toBytes(), input);
+});
+
+test("Off and back uses all saved grid settings, including Capture, without guessing the producing mode", async (t) => {
+  const doc = await song(t);
+  const check = (d, mode) =>
+    d.timingEdit(1, 5, {
+      kind: "quantize",
+      index: 10,
+      mode,
+      range: 0,
+      strength: 0,
+    });
+  assert.equal(check(doc, 0).memory.gridReplay, undefined);
+  const bytes = doc.toBytes().slice();
+  for (const produced of [0, 1, 2, 3, 4, 5]) {
+    const d = await openSonDocument(bytes);
+    t.after(() => d.close());
+    const cmd = {
+      kind: "quantize",
+      index: 4,
+      mode: produced,
+      range: 24,
+      strength: 61,
+    };
+    d.timingEdit(1, 5, cmd, d.timingEdit(1, 5, cmd).revision);
+    const original = Buffer.from(d.toBytes());
+    const saved = check(d, 1).memory.gridReplay;
+    const expected = [];
+    for (const mode of [0, 1, 2, 3, 4, 5]) {
+      const off = { ...cmd, index: 10, mode };
+      const replay = await openSonDocument(original);
+      try {
+        const preview = check(replay, mode);
+        assert.deepEqual(preview.memory.gridReplay, saved);
+        replay.timingEdit(1, 5, off, preview.revision);
+        const flags = d.songFlags();
+        const next = {
+          ...cmd,
+          mode,
+          range: flags.captureRange,
+          strength: 100 - flags.captureWeak,
+        };
+        replay.timingEdit(1, 5, next, replay.timingEdit(1, 5, next).revision);
+        const { block } = require("../tools/oracle/buffer321.cjs");
+        if (
+          block(Buffer.from(replay.toBytes()), 37).equals(block(original, 37))
+        )
+          expected.push(mode);
+      } finally {
+        replay.close();
+      }
+    }
+    assert.deepEqual(saved, { index: 4, matches: expected });
+    assert.deepEqual(Buffer.from(d.toBytes()), original);
+  }
 });
 
 test("all four Groove Design panels render without triggering an edit", async (t) => {

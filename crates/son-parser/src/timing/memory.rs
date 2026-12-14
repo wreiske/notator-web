@@ -2,7 +2,9 @@
 //! field in the file. Treat different results as alternatives.
 use super::TimingEdit;
 use crate::image::{Event, SonImage, TrackBlock, SLOT_UNDO, TICK_ORIGIN};
-use crate::quantize::{trial_off, QuantizeMode, F_NONE, QUANTIZE_OFF};
+use crate::quantize::{
+    trial_grid, trial_off, QuantizeMode, F_NONE, H_GROOVE, H_QUANTIZE, QUANTIZE_OFF,
+};
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 #[cfg_attr(
@@ -45,6 +47,15 @@ pub struct OffsetTrial {
     pub matching: Option<usize>,
 }
 
+/// Can the same mode reproduce this track after going to Off and back?
+/// Several modes can produce exactly the same records.
+#[derive(Debug, Clone)]
+#[cfg_attr(feature = "wasm", derive(serde::Serialize))]
+pub struct GridReplay {
+    pub index: u8,
+    pub matches: Vec<u8>,
+}
+
 #[derive(Debug, Clone)]
 #[cfg_attr(
     feature = "wasm",
@@ -58,6 +69,8 @@ pub struct TimingMemory {
     pub back: Option<OffsetTrial>,
     /// For Off, the different interpretations of the *existing* memory.
     pub choices: Vec<OffsetTrial>,
+    #[cfg_attr(feature = "wasm", serde(skip_serializing_if = "Option::is_none"))]
+    pub grid_replay: Option<GridReplay>,
     pub undo_attacks: Option<usize>,
     pub matching_now: Option<usize>,
 }
@@ -132,6 +145,7 @@ pub(super) fn report(
         stored: EventCounts::default(),
         back: None,
         choices: Vec::new(),
+        grid_replay: None,
         undo_attacks: None,
         matching_now: None,
     };
@@ -165,21 +179,48 @@ pub(super) fn report(
         } else {
             mode
         };
+        let index = t.header[H_QUANTIZE];
+        if index < QUANTIZE_OFF && t.header[H_GROOVE] == 0 {
+            report.grid_replay = Some(GridReplay {
+                index,
+                matches: Vec::new(),
+            });
+        }
         for candidate in [
             QuantizeMode::MusicalII,
             QuantizeMode::OnAndOff,
             QuantizeMode::On,
             QuantizeMode::All,
         ] {
-            let trial = if candidate == selected {
-                compare(t, changed, ids, candidate, saved.as_deref())
+            let (mut trial, mut order);
+            let (off, source_ids) = if candidate == selected {
+                (changed, ids)
             } else {
-                let mut trial = t.clone();
-                let mut order: Vec<_> = (0..t.events.len()).collect();
+                trial = t.clone();
+                order = (0..t.events.len()).collect::<Vec<_>>();
                 trial_off(&mut trial, candidate, &mut order);
-                compare(t, &trial, &order, candidate, saved.as_deref())
+                (&trial, order.as_slice())
             };
-            report.choices.push(trial);
+            if let Some(grid) = &mut report.grid_replay {
+                let modes = [
+                    QuantizeMode::MusicalI,
+                    QuantizeMode::MusicalII,
+                    QuantizeMode::Capture,
+                ];
+                let retry = if candidate == QuantizeMode::MusicalII {
+                    modes.as_slice()
+                } else {
+                    std::slice::from_ref(&candidate)
+                };
+                for &mode in retry {
+                    if trial_grid(img, off, t, mode) {
+                        grid.matches.push(mode as u8);
+                    }
+                }
+            }
+            report
+                .choices
+                .push(compare(t, off, source_ids, candidate, saved.as_deref()));
         }
     } else {
         // Retain input record identity across both sorts. This includes

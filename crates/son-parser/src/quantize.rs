@@ -263,6 +263,17 @@ pub(crate) fn trial_off(t: &mut TrackBlock, mode: QuantizeMode, ids: &mut [usize
     apply_quantize(t, QUANTIZE_OFF, 1, mode, 0, 0, ids);
 }
 
+/// Test the saved grid on one Off result using the file's Capture settings.
+/// Comparing an isolated track keeps both live and Undo takes unchanged.
+pub(crate) fn trial_grid(img: &SonImage, off: &TrackBlock, saved: &TrackBlock, mode: QuantizeMode) -> bool {
+    let index = saved.header[H_QUANTIZE];
+    let Some(grid) = quantize_grid(img, index) else { return false };
+    let mut t = off.clone();
+    apply_quantize(&mut t, index, i64::from(grid), mode,
+        i64::from(img.param_u8(P_CAPTURE_RANGE)), i64::from(img.param_u8(P_CAPTURE_WEAK)), &mut []);
+    t == *saved
+}
+
 fn apply_quantize(t: &mut TrackBlock, index: u8, mut grid: i64, mode: QuantizeMode,
                   range: i64, weak: i64, ids: &mut [usize]) {
     let old = t.header[H_QUANTIZE];

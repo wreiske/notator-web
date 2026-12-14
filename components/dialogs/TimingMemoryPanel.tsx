@@ -1,7 +1,7 @@
 "use client";
 
 import type { EventCounts, TimingMemory } from "@/lib/son-parser/types";
-import { quantizeModes } from "@/lib/notator/timing";
+import { quantizeModes, quantizeNames } from "@/lib/notator/timing";
 
 function total(c: EventCounts) {
   return c.attacks + c.releases + c.other;
@@ -30,7 +30,7 @@ export function TimingMemoryPanel({
   busy: boolean;
   group: boolean;
 }) {
-  const { stored, back, choices, undoAttacks, matchingNow } = memory;
+  const { stored, back, choices, undoAttacks, matchingNow, gridReplay } = memory;
   const selected = choices.find((c) => c.mode === (mode < 3 ? 1 : mode));
   const title = group ? "Selected track only" : "Timing memory";
   if (back) {
@@ -99,6 +99,38 @@ export function TimingMemoryPanel({
           Matching attacks in the Undo slot · {format(matchingNow ?? 0)} of{" "}
           {format(undoAttacks)}. Either take can be newer.
         </p>
+      )}
+      {gridReplay && (
+        <div
+          role="group"
+          aria-label="Saved grid replay"
+          className="space-y-1 rounded-md border border-notator-border bg-notator-bg p-2"
+        >
+          <p className="flex flex-wrap justify-between gap-x-2 font-medium">
+            <span>Saved grid · {quantizeNames[gridReplay.index]}</span>
+            <span>Exact replays · {gridReplay.matches.length} of 6</span>
+          </p>
+          {gridReplay.matches.length > 0 && (
+            <div className="flex flex-wrap gap-1">
+              {gridReplay.matches.map((i) => (
+                <button
+                  key={i}
+                  type="button"
+                  className="notator-btn min-h-8 rounded-md px-2 text-xs aria-pressed:border-notator-cyan aria-pressed:text-notator-cyan"
+                  aria-pressed={i === mode}
+                  onClick={() => onReview(i)}
+                >
+                  {quantizeModes[i]}
+                </button>
+              ))}
+            </div>
+          )}
+          <p className="text-notator-text-muted">
+            {gridReplay.matches.length
+              ? "Choose a mode to preview Off. Reapplying this grid in the same mode recreates every saved event. The original performance may still differ."
+              : "Switching Off and back to this grid changes at least one event in every mode. Rounding or later edits can cause this. Try a backup for an exact comparison."}
+          </p>
+        </div>
       )}
       <div
         role="group"
