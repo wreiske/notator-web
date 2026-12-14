@@ -322,6 +322,9 @@ export interface SonDocument extends PlaySource {
   undoTrack(): number;
   savedTake(): SavedTakeComparison | undefined;
   savedTakeCopy(revision: string): Uint8Array;
+  savedTimingCopy(revision: string): Uint8Array;
+  compareBackup(pattern: number, track: number, data: Uint8Array): SavedTakeComparison;
+  backupTimingCopy(pattern: number, track: number, data: Uint8Array, revision: string): Uint8Array;
   liveTransformNames(): string[];
   transformBank(pattern: number, track: number): TransformBank;
   /** Without a revision this only previews the change. */
@@ -1037,6 +1040,9 @@ function wrapDoc(doc: InstanceType<WasmModule["SonDocument"]>, mod: WasmModule):
     undoTrack: () => doc.undoTrack(),
     savedTake: () => doc.savedTake() as SavedTakeComparison | undefined,
     savedTakeCopy: (revision) => doc.savedTakeCopy(revision),
+    savedTimingCopy: (revision) => doc.savedTimingCopy(revision),
+    compareBackup: (pattern, track, data) => doc.compareBackup(pattern, track, data) as SavedTakeComparison,
+    backupTimingCopy: (pattern, track, data, revision) => doc.backupTimingCopy(pattern, track, data, revision),
     liveTransformNames: () => doc.liveTransformNames() as string[],
     transformBank: (p, t) => doc.transformBank(p, t) as TransformBank,
     transformEdit: (p, t, edit, revision) => doc.transformEdit(p, t, edit, revision) as TransformPreview,

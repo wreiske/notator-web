@@ -136,6 +136,8 @@ Use the keypad parentheses or **Page Up / Page Down** for a bar and hold Shift f
 
 ## Groove
 
+Use **Edit → Compare backup** with a selected source track to check the same position in a local .SON. **Edit → Compare Undo track** checks the saved alternative within one file. When both versions contain the same events, **Download timing copy** takes the positions, order, displacements and two grid settings from the other version, preserving the name, routing and current Undo slot. The [whole-file comparison](../tools/oracle/321.md#timing-from-a-second-take) matched all 858 eligible downloads from 1,032 timing edits and 26 from 93 archive tracks. The player leaves both originals alone.
+
 **Quantize → Preview quantize & capture → Grid → Off** compares the linked and independent readings of [stored timing offsets](../tools/oracle/321.md#reading-timing-memory). All six modes matched the program on 1,032 test saves and 93 archive tracks, for 6,750 comparisons. Different choices changed the attacks on 76 of the archive tracks. Where the file contains a second version, the comparison counts identical attacks in the Undo slot. It cannot establish the recording order or recover offsets overwritten by an edit. Previewing a correction also reports any positions that would differ from the current track if you immediately switched it off.
 
 The [main screen controls](../tools/oracle/321.md#main-screen-timing-commands) matched 272 original input sequences. These include Quantize, Groove, Dynamic, Fix, repeated commands, and modifier clicks affecting muted and linked tracks. The web player adds a preview and an in-session Undo for the whole group. Timing changes are made to the stored events, so repeats play the new source.

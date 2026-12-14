@@ -1659,6 +1659,7 @@ export interface SavedTakeComparison {
   ppq: number;
   current: SavedTake;
   saved: SavedTake;
+  timing: "available" | "offsetsOnly" | "same" | "differentEvents" | "unavailable";
 }
 export type TimingChange = [
   sourceIndex: number, status: number, key: number, channel: number,

@@ -1282,6 +1282,30 @@ impl SonDocument {
         crate::saved_take::export(&self.image, expected).map_err(err)
     }
 
+    /// Copy exact event timing from the Undo slot, keeping the current routing and other settings.
+    #[wasm_bindgen(js_name = savedTimingCopy)]
+    pub fn saved_timing_copy(&self, expected: &str) -> Result<Vec<u8>, JsError> {
+        crate::saved_take::export_timing(&self.image, None, expected).map_err(err)
+    }
+
+    /// Compare one physical slot across two songs, without loading the other song.
+    #[wasm_bindgen(js_name = compareBackup)]
+    pub fn compare_backup(&self, pattern: u16, track: u16, data: &[u8]) -> Result<JsValue, JsError> {
+        let slot = self.slot(pattern, track)?;
+        let other = SonImage::parse(data).map_err(|e| JsError::new(&e.to_string()))?;
+        to_js(&crate::saved_take::compare_backup(&self.image, slot, &other).map_err(err)?)
+    }
+
+    /// Recheck both versions before producing a separate file.
+    #[wasm_bindgen(js_name = backupTimingCopy)]
+    pub fn backup_timing_copy(
+        &self, pattern: u16, track: u16, data: &[u8], expected: &str,
+    ) -> Result<Vec<u8>, JsError> {
+        let slot = self.slot(pattern, track)?;
+        let other = SonImage::parse(data).map_err(|e| JsError::new(&e.to_string()))?;
+        crate::saved_take::export_timing(&self.image, Some((slot, &other)), expected).map_err(err)
+    }
+
     /// Notator 3.21 Track Undo (`0x8E`): swaps Undo slot 2 back into the track
     /// recorded in header word `0x24`. Returns the restored slot, or -1 if none.
     #[wasm_bindgen(js_name = undoTrack)]

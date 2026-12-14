@@ -383,8 +383,8 @@ function PlayerContent() {
   const [grooveDesignDialog, setGrooveDesignDialog] =
     useState<{ tab: GrooveDesignTab; pattern: number; track: number; mode?: number; index?: number; scope?: TimingScope } | null>(null);
   const [showMidiMixer, setShowMidiMixer] = useState(false);
-  const [compareUndo, setCompareUndo] = useState(false);
-  const openSavedTake = useCallback(() => setCompareUndo(true), []);
+  const [takeDialog, setTakeDialog] = useState<"undo" | { pattern: number; track: number } | null>(null);
+  const openSavedTake = useCallback(() => setTakeDialog("undo"), []);
   const [promptRequest, setPromptRequest] = useState<PromptRequest | null>(
     null,
   );
@@ -454,7 +454,7 @@ function PlayerContent() {
     arrangeDialog || showSongSettings || showScoreEditor || showNotepad || keyWindow ||
     showFittime || processDialog || mapsDialog || copyDialog || tempoSyncDialog ||
     rmgHyperDialog || showSysexEditor || scoreLayoutDialog || midiOptionsDialog ||
-    grooveDesignDialog || compareUndo || showMidiMixer || promptRequest || showPublish || channelMapDialog);
+    grooveDesignDialog || takeDialog || showMidiMixer || promptRequest || showPublish || channelMapDialog);
   const tracking = recordingActive || recordArmed || punchActive;
   const editing = modalEditing || tracking;
   useEffect(() => {
@@ -745,7 +745,7 @@ function PlayerContent() {
       setChannelMap(null);
       setChannelMapDialog(null);
       setGrooveDesignDialog(null);
-      setCompareUndo(false);
+      setTakeDialog(null);
       setProcessDialog(null);
       setDirty(false);
       setError(null);
@@ -2909,7 +2909,7 @@ function PlayerContent() {
   const openArrangeCopy = useCallback(() => setCopyDialog("arr2pat"), []);
   const closeSong = useCallback(() => {
     setGrooveDesignDialog(null);
-    setCompareUndo(false);
+    setTakeDialog(null);
     setProcessDialog(null);
     loadId.current++;
     setShowSongPicker(false);
@@ -3305,7 +3305,7 @@ function PlayerContent() {
   const stepTarget = editor ? { pattern: editor.filePattern, track: editor.fileTrack } : eventList ?? selectedTrackTarget;
   const stepHost: StepHost | undefined = song && stepTarget && !(
     showSongPicker || memoryBank || showSongSettings || showNotepad || mapsDialog || scoreLayoutDialog ||
-    processDialog || arrangeDialog || copyDialog || midiOptionsDialog || grooveDesignDialog || compareUndo ||
+    processDialog || arrangeDialog || copyDialog || midiOptionsDialog || grooveDesignDialog || takeDialog ||
     rmgHyperDialog || showSysexEditor || showMidiMixer || showFittime || tempoSyncDialog ||
     promptRequest || showPublish || showLogin || channelMapDialog || loadingFile
   ) ? {
@@ -3585,6 +3585,10 @@ function PlayerContent() {
         onToggleClick={handleToggleClick}
         onUndoTrack={handleUndoTrack}
         onCompareUndo={song.hasSavedTake && !tracking ? openSavedTake : undefined}
+        onCompareBackup={selectedTrack && selectedTrackTarget?.source && !tracking &&
+          !selectedTrackTarget.source.recovered && !selectedTrackTarget.source.params.ghostOf
+          ? () => setTakeDialog({ pattern: selectedTrackTarget.pattern, track: selectedTrackTarget.track })
+          : undefined}
         onNewSong={() => confirmReplace(handleNewSong)}
         onLoadFileClick={handleLoadFileClick}
         onDemoLoad={(path, name) => confirmReplace(() => handleDemoLoad(path, name))}
@@ -4828,12 +4832,13 @@ function PlayerContent() {
         />
       )}
 
-      {compareUndo && docRef.current && (
+      {takeDialog && docRef.current && (
         <SavedTakeDialog
+          backupTarget={takeDialog === "undo" ? undefined : takeDialog}
           doc={docRef.current}
           filename={songFileName || songName || "SONG"}
           tempo={tempo}
-          onClose={() => setCompareUndo(false)}
+          onClose={() => setTakeDialog(null)}
         />
       )}
       {grooveDesignDialog && docRef.current && (

@@ -10,7 +10,7 @@ export const timingGuides: Guide[] = [
     description:
       "Try a timing correction, preview which notes move and transfer the feel of one track to another with a user groove or adaptive set.",
     keywords:
-      "swing shuffle quantise quantize capture musical II groove design dynamic velocity user timing shift grid humanize presets",
+      "swing shuffle quantise quantize capture musical II groove design dynamic velocity user timing shift grid humanize presets compare backup undo recover performance offsets",
     action: alexa,
     parts: [
       {
@@ -42,6 +42,16 @@ export const timingGuides: Guide[] = [
           "Choose **Download preview as .SON** with **Selected track** to try the result without changing the open song. To hear the saved alternative directly, use [Compare Undo track](/guides/edit-piano-roll).",
         ],
         note: "A match means the same tick, pitch, channel and velocity. Either take can be newer. Fix or an earlier edit may have cleared the original offsets.",
+      },
+      {
+        title: "Take the timing from a backup",
+        body: "If Off doesn’t bring the performance back, look for a second take. A backup can give you the exact positions of both notes and releases even after an edit cleared their offsets.",
+        steps: [
+          "Select the track and use **Edit → Compare backup**. Choose or drop a local .SON at the same resolution. The player checks the same pattern and track number. For a linked part, select its source.",
+          "If the song already contains a second version in its Undo slot, use **Edit → Compare Undo track**. Listen to the two rhythms and use **Next difference** to find changed attacks.",
+          "Choose **Download timing copy** to take the other version’s positions, order, offsets and grid settings. The track keeps its name, routing and loop. The current Undo slot stays available in the copy.",
+        ],
+        note: "The two versions must contain the same events, down to velocities, releases and other MIDI data. A template number still refers to the current song’s template. Review the copy before saving it to your library.",
       },
       {
         title: "Borrow the drummer’s feel",

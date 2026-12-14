@@ -189,10 +189,12 @@ export function GroovePreview({
   preview,
   bpm,
   savedTake = false,
+  savedTakeLabel = "Undo slot",
 }: {
   preview: TimingPreview;
   bpm: number;
   savedTake?: boolean;
+  savedTakeLabel?: string;
 }) {
   const { length, starts } = useMemo(() => timingWindows(preview), [preview]);
   const changes = useMemo(() => timingChanges(preview), [preview]);
@@ -350,7 +352,7 @@ export function GroovePreview({
             {savedTake
               ? side === "before"
                 ? "Current"
-                : "Undo slot"
+                : savedTakeLabel
               : side === "before"
                 ? "Before"
                 : "After"}

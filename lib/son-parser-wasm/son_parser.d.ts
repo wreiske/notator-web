@@ -89,6 +89,10 @@ export class SonDocument {
     atariDumpPlan(pattern: number, track: number): any;
     audioTrigger(ms: number): number;
     /**
+     * Recheck both versions before producing a separate file.
+     */
+    backupTimingCopy(pattern: number, track: number, data: Uint8Array, expected: string): Uint8Array;
+    /**
      * Review changes to the physical track, then apply with the matching revision.
      */
     batchEdit(pattern: number, track: number, command: any, revision?: string | null): any;
@@ -112,6 +116,10 @@ export class SonDocument {
     cleanGrooveCopy(index: number, entry: any): Uint8Array;
     clearLtc(): void;
     clearMtc(): void;
+    /**
+     * Compare one physical slot across two songs, without loading the other song.
+     */
+    compareBackup(pattern: number, track: number, data: Uint8Array): any;
     /**
      * Pattern Copy (`0xB4`, `C:0x2dcd6`).
      */
@@ -658,6 +666,10 @@ export class SonDocument {
      */
     savedTakeCopy(expected: string): Uint8Array;
     /**
+     * Copy exact event timing from the Undo slot, keeping the current routing and other settings.
+     */
+    savedTimingCopy(expected: string): Uint8Array;
+    /**
      * Read Slot 7 Score Font Styles (`+0x27B0..+0x2825`), or `null` if no Slot 7.
      */
     scoreFontStyles(): any;
@@ -1076,6 +1088,7 @@ export interface InitOutput {
     readonly sondocument_arrangementSnapshot: (a: number) => [number, number, number];
     readonly sondocument_atariDumpPlan: (a: number, b: number, c: number) => [number, number, number];
     readonly sondocument_audioTrigger: (a: number, b: number) => number;
+    readonly sondocument_backupTimingCopy: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number, number, number];
     readonly sondocument_batchEdit: (a: number, b: number, c: number, d: any, e: number, f: number) => [number, number, number];
     readonly sondocument_bufferClear: (a: number) => void;
     readonly sondocument_bufferIncludeSysEx: (a: number, b: number) => void;
@@ -1088,6 +1101,7 @@ export interface InitOutput {
     readonly sondocument_cleanGrooveCopy: (a: number, b: number, c: any) => [number, number, number, number];
     readonly sondocument_clearLtc: (a: number) => void;
     readonly sondocument_clearMtc: (a: number) => void;
+    readonly sondocument_compareBackup: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
     readonly sondocument_copyPattern: (a: number, b: number, c: number, d: number, e: number) => number;
     readonly sondocument_copyTrack321: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number];
     readonly sondocument_copyTrackTempoToRef: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number];
@@ -1235,6 +1249,7 @@ export interface InitOutput {
     readonly sondocument_saveSeq: (a: number, b: number, c: number) => [number, number, number, number];
     readonly sondocument_savedTake: (a: number) => [number, number, number];
     readonly sondocument_savedTakeCopy: (a: number, b: number, c: number) => [number, number, number, number];
+    readonly sondocument_savedTimingCopy: (a: number, b: number, c: number) => [number, number, number, number];
     readonly sondocument_scoreFontStyles: (a: number) => [number, number, number];
     readonly sondocument_scoreFonts: (a: number) => [number, number, number];
     readonly sondocument_segmentCopy: (a: number, b: number, c: number, d: number, e: number, f: any) => [number, number, number];

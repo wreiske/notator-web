@@ -85,6 +85,7 @@ export const editingGuides: Guide[] = [
           "Compare the number of attacks and events. Offsets count events with timing corrections in memory.",
           "Press **Current** or **Undo slot** to hear the accents as clicks. Choose **Next difference** to skip to another four-beat window with a different tick, key, channel or velocity.",
           "Choose **Download Undo copy** to save a separate song with the other take in place. The open song stays unchanged.",
+          "To keep the current track name and routing, choose **Download timing copy** when the events match. **Edit → Compare backup** checks the selected track against a local .SON. See [recovering timing](/guides/quantize-groove).",
         ],
         note: "The file has one shared Undo slot. A new edit can replace it. [Cloud revisions](/guides/revision-history) keep separate versions of the whole song.",
       },

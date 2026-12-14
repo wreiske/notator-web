@@ -1,14 +1,14 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import { Download } from "lucide-react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Download, FileMusic } from "lucide-react";
 import { NativeDialog } from "@/components/ui/NativeDialog";
 import { triggerDownload } from "@/lib/notator/download";
 import type { SonDocument } from "@/lib/son-parser/wasm-adapter";
-import type { SavedTake } from "@/lib/son-parser/types";
+import type { SavedTake, SavedTakeComparison } from "@/lib/son-parser/types";
 import { GroovePreview } from "./GroovePreview";
 
-function TrackCard({ take, backup }: { take: SavedTake; backup?: boolean }) {
+function TrackCard({ take, backup }: { take: SavedTake; backup?: string }) {
   return (
     <div
       className={`min-w-0 rounded-lg border p-3 ${
@@ -18,7 +18,7 @@ function TrackCard({ take, backup }: { take: SavedTake; backup?: boolean }) {
       }`}
     >
       <p className={backup ? "text-notator-cyan" : "text-notator-text-muted"}>
-        {backup ? "Undo slot" : "Current"}
+        {backup ?? "Current"}
         {take.muted && " · Muted"}
       </p>
       <h3 className="mb-2 break-words text-sm font-semibold">
@@ -42,20 +42,46 @@ function TrackCard({ take, backup }: { take: SavedTake; backup?: boolean }) {
   );
 }
 
+const timingInfo = {
+  available:
+    "Both tracks contain the same events. A timing copy uses their order, positions, saved offsets and grid settings from the other take. It keeps the current name, routing and Undo slot.",
+  offsetsOnly:
+    "The positions are identical. Only the stored timing offsets differ. A timing copy takes those offsets and grid settings from the other take.",
+  same: "Every event, position and timing offset is identical. There is no timing to recover.",
+  differentEvents:
+    "The event data differs. A timing copy needs the same events, including releases, velocities, channels and extensions.",
+  unavailable:
+    "Timing recovery needs two complete tracks with events in time order.",
+};
+
 export function SavedTakeDialog({
   doc,
   filename,
   tempo,
+  backupTarget,
   onClose,
 }: {
   doc: SonDocument;
   filename: string;
   tempo: number;
+  backupTarget?: { pattern: number; track: number };
   onClose: () => void;
 }) {
-  const [take] = useState(() => doc.savedTake());
+  const [take, setTake] = useState<SavedTakeComparison | undefined>(() =>
+    backupTarget ? undefined : doc.savedTake(),
+  );
+  const [backup, setBackup] = useState<{ data: Uint8Array; name: string }>();
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
+  const fileInput = useRef<HTMLInputElement>(null);
+  const request = useRef(0);
+  // An old file read must never access a closed WASM document.
+  useLayoutEffect(
+    () => () => {
+      request.current++;
+    },
+    [doc],
+  );
   const preview = useMemo(
     () =>
       take && {
@@ -67,30 +93,92 @@ export function SavedTakeDialog({
       },
     [take],
   );
-  const position = take && `P${(take.slot >> 4) - 1} T${(take.slot & 15) + 1}`;
-  function download() {
+  const position = backupTarget
+    ? `P${backupTarget.pattern} T${backupTarget.track + 1}`
+    : take && `P${(take.slot >> 4) - 1} T${(take.slot & 15) + 1}`;
+  const other = backupTarget ? "Backup" : "Undo slot";
+
+  async function choose(files: FileList) {
+    if (!backupTarget || !files.length) return;
+    const id = ++request.current;
+    const file = files[0];
+    setTake(undefined);
+    setBackup(undefined);
+    setError("");
+    setStatus("");
+    if (
+      files.length !== 1 ||
+      !/\.(son|bon)$/i.test(file.name) ||
+      file.size > 20 * 1024 * 1024
+    ) {
+      setError("Choose one .SON or .BON file up to 20 MB.");
+      return;
+    }
+    setStatus("Comparing…");
+    try {
+      const data = new Uint8Array(await file.arrayBuffer());
+      if (request.current !== id) return;
+      const result = doc.compareBackup(
+        backupTarget.pattern,
+        backupTarget.track,
+        data,
+      );
+      setBackup({ data, name: file.name });
+      setTake(result);
+      setStatus("");
+    } catch (err) {
+      if (request.current !== id) return;
+      setStatus("");
+      setError(
+        err instanceof Error ? err.message : "Could not read the backup.",
+      );
+    }
+  }
+
+  function download(timing: boolean) {
     if (!take || !position) return;
     setStatus("");
     try {
-      const bytes = doc.savedTakeCopy(take.revision);
+      let bytes: Uint8Array;
+      if (backupTarget) {
+        if (!backup || !timing) return;
+        bytes = doc.backupTimingCopy(
+          backupTarget.pattern,
+          backupTarget.track,
+          backup.data,
+          take.revision,
+        );
+      } else {
+        bytes = timing
+          ? doc.savedTimingCopy(take.revision)
+          : doc.savedTakeCopy(take.revision);
+      }
       triggerDownload(
         bytes,
-        `${filename.replace(/\.(son|bon)$/i, "")}-undo-${position.replace(" ", "-")}.SON`,
+        `${filename.replace(/\.(son|bon)$/i, "")}-${timing ? "timing" : "undo"}-${position.replace(" ", "-")}.SON`,
       );
-      setStatus("Downloaded a copy with the tracks swapped.");
+      setStatus(
+        timing
+          ? "Downloaded a timing copy."
+          : "Downloaded a copy with the tracks swapped.",
+      );
     } catch (err) {
       setError(
         err instanceof Error ? err.message : "Unable to download this take.",
       );
     }
   }
+
   return (
     <NativeDialog
       id="saved-take-dialog"
       open
       onClose={onClose}
-      title="Compare Undo track"
-      subtitle={position && `${position} · Saved in this .SON`}
+      title={backupTarget ? "Compare backup" : "Compare Undo track"}
+      subtitle={
+        position &&
+        `${position} · ${backupTarget ? "Same track in another song" : "Saved in this .SON"}`
+      }
       widthClass="w-[652px]"
       footer={
         <>
@@ -104,59 +192,123 @@ export function SavedTakeDialog({
           >
             Close
           </button>
-          {take && (
+          {take && !backupTarget && (
             <button
               type="button"
               id="btn-saved-take-copy"
               className="notator-btn inline-flex items-center gap-2 rounded px-3 text-xs"
-              onClick={download}
+              onClick={() => download(false)}
               disabled={!!error}
             >
               <Download aria-hidden size={15} />
               Download Undo copy
             </button>
           )}
+          {(take?.timing === "available" || take?.timing === "offsetsOnly") && (
+            <button
+              type="button"
+              id="btn-timing-take-copy"
+              className="notator-btn inline-flex items-center gap-2 rounded px-3 text-xs text-notator-cyan"
+              onClick={() => download(true)}
+              disabled={!!error}
+            >
+              <Download aria-hidden size={15} />
+              Download timing copy
+            </button>
+          )}
         </>
       }
     >
-      {take && preview ? (
-        <div className="space-y-3 text-xs leading-relaxed text-notator-text">
+      <div className="space-y-3 text-xs leading-relaxed text-notator-text">
+        {backupTarget ? (
+          <>
+            <p>
+              Compare {position} with the same pattern and track in a backup at
+              the same resolution. Your file stays on this device.
+            </p>
+            <input
+              ref={fileInput}
+              type="file"
+              accept=".son,.SON,.bon,.BON"
+              hidden
+              aria-label="Local track backup"
+              onChange={(e) => {
+                if (e.target.files) void choose(e.target.files);
+                e.target.value = "";
+              }}
+            />
+            <button
+              type="button"
+              data-dialog-focus
+              className="flex w-full flex-wrap items-center justify-center gap-2 rounded-lg border border-dashed border-notator-border-bright bg-notator-surface px-3 py-4 text-notator-cyan hover:border-notator-cyan"
+              onClick={() => fileInput.current?.click()}
+              onDragOver={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+              }}
+              onDrop={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                void choose(e.dataTransfer.files);
+              }}
+            >
+              <FileMusic size={16} aria-hidden />
+              {backup ? "Change backup" : "Choose or drop a .SON backup"}
+              {backup && (
+                <span className="min-w-0 break-all text-notator-text">
+                  {backup.name}
+                </span>
+              )}
+            </button>
+          </>
+        ) : take ? (
           <p>
             Notator kept a second version of {position}. Undo and Redo swap
             these tracks, so either version could be newer.
           </p>
-          <div className="grid grid-cols-2 gap-2">
-            <TrackCard take={take.current} />
-            <TrackCard take={take.saved} backup />
-          </div>
-          {preview.before.length || preview.after.length ? (
-            <>
-              <GroovePreview preview={preview} bpm={tempo} savedTake />
-              <p className="text-notator-text-muted">
-                Matching attacks share the same tick, pitch, channel and
-                velocity. Listen to timing and accents with local clicks. No
-                MIDI goes to your devices.
-              </p>
-            </>
-          ) : (
-            <p>
-              Neither track contains note attacks. The download includes the
-              stored events.
-            </p>
-          )}
-          <p>
-            In the download, the Undo slot takes the place of {position} and the
-            current track goes into Undo. Your open song stays unchanged.
+        ) : (
+          <p className="text-sm">
+            There is no alternate track in the Undo slot.
           </p>
-          {error && (
-            <p role="alert" className="text-notator-amber">
-              {error}
+        )}
+        {take && preview && (
+          <>
+            <div className="grid grid-cols-2 gap-2">
+              <TrackCard take={take.current} />
+              <TrackCard take={take.saved} backup={other} />
+            </div>
+            {preview.before.length || preview.after.length ? (
+              <>
+                <GroovePreview
+                  key={take.revision}
+                  preview={preview}
+                  bpm={tempo}
+                  savedTake
+                  savedTakeLabel={other}
+                />
+                <p className="text-notator-text-muted">
+                  Matching attacks share the same tick, pitch, channel and
+                  velocity. Listen to timing and accents with local clicks. No
+                  MIDI goes to your devices.
+                </p>
+              </>
+            ) : (
+              <p>Neither track contains note attacks.</p>
+            )}
+            <p role="status">{timingInfo[take.timing]}</p>
+            <p>
+              {!backupTarget &&
+                `An Undo copy swaps the entire track at ${position} with the Undo slot. `}
+              Your open song stays unchanged.
             </p>
-          )}
-        </div>
-      ) : (
-        <p className="text-sm">There is no alternate track in the Undo slot.</p>
-      )}
+          </>
+        )}
+        {error && (
+          <p role="alert" className="text-notator-amber">
+            {error}
+          </p>
+        )}
+      </div>
     </NativeDialog>
   );
 }

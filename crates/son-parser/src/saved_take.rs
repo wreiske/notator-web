@@ -1,6 +1,8 @@
 //! Compare the other physical track in the file's Undo / Redo slot.
 //! The slot has no direction bit and no relationship to cloud revisions.
 use crate::image::*;
+mod timing;
+pub use timing::{compare_backup, export_timing, TimingMatch};
 
 #[derive(Debug, PartialEq, Eq, Default)]
 #[cfg_attr(
@@ -44,6 +46,7 @@ pub struct Comparison {
     pub ppq: u32,
     pub current: Take,
     pub saved: Take,
+    pub timing: TimingMatch,
 }
 
 /// Skip special tracks (arrangement, signature, etc.), raw blocks, empty
@@ -87,6 +90,7 @@ pub fn compare(img: &SonImage) -> Option<Comparison> {
         ppq: img.ticks_per_quarter(),
         current: current.map(Take::from).unwrap_or_default(),
         saved: Take::from(saved),
+        timing: timing::timing_match(current, saved),
     })
 }
 
@@ -102,6 +106,10 @@ pub fn export(img: &SonImage, expected: &str) -> Result<Vec<u8>, &'static str> {
     if crate::functions::undo_track(&mut copy) != Some(slot) {
         return Err("Could not swap the tracks.");
     }
+    verified_copy(copy)
+}
+
+fn verified_copy(copy: SonImage) -> Result<Vec<u8>, &'static str> {
     let bytes = copy.to_bytes();
     if SonImage::parse(&bytes).as_ref() != Ok(&copy) {
         return Err("Could not verify the copy. Your original is unchanged.");
@@ -140,6 +148,118 @@ mod tests {
         assert_eq!(song.to_bytes(), before);
         assert_eq!(crate::functions::undo_track(&mut restored), Some(ACTIVE));
         assert_eq!(restored.to_bytes(), before);
+    }
+
+    #[test]
+    fn only_matching_timing_and_grid_fields_enter_the_new_song() {
+        let mut song = sample();
+        let saved = song.track_mut(SLOT_UNDO).unwrap();
+        saved.header[4] = 3;
+        saved.header[8] = 7;
+        let mut expected = saved.clone();
+        expected.set_name("TODAY");
+        expected.header[6] ^= 1;
+        expected.end_mark[4] = 53;
+        let t = song.track_mut(ACTIVE).unwrap();
+        *t = expected.clone();
+        t.header[4] = 11;
+        t.header[8] = 0;
+        t.events[0].set_position(TICK_ORIGIN);
+        crate::quantize::set_quant(&mut t.events[1], 1);
+
+        let original = song.to_bytes();
+        let undo = compare(&song).unwrap();
+        assert_eq!(undo.timing, TimingMatch::Available);
+        let out = export_timing(&song, None, &undo.revision).unwrap();
+        assert_eq!(song.to_bytes(), original);
+        let mut other = song.clone();
+        *other.track_mut(ACTIVE).unwrap() = song.track(SLOT_UNDO).unwrap().clone();
+        let summary = compare_backup(&song, ACTIVE, &other).unwrap();
+        let backup = Some((ACTIVE, &other));
+        assert_eq!(
+            export_timing(&song, backup, &summary.revision).unwrap(),
+            out
+        );
+        assert!(export_timing(&song, backup, &undo.revision).is_err());
+        *song.track_mut(ACTIVE).unwrap() = expected;
+        assert_eq!(out, song.to_bytes());
+        assert_eq!(compare(&song).unwrap().timing, TimingMatch::Same);
+        assert!(export_timing(&song, None, &undo.revision).is_err());
+        assert!(export_timing(&song, backup, &summary.revision).is_err());
+
+        let offset = &mut other.track_mut(ACTIVE).unwrap().events[1];
+        crate::quantize::set_quant(offset, offset.quant() ^ 1);
+        let again = compare_backup(&song, ACTIVE, &other).unwrap();
+        assert_eq!(again.timing, TimingMatch::OffsetsOnly);
+        assert!(export_timing(&song, Some((ACTIVE, &other)), &again.revision).is_ok());
+        other.track_mut(ACTIVE).unwrap().set_name("CHANGED");
+        assert!(export_timing(&song, Some((ACTIVE, &other)), &again.revision).is_err());
+    }
+
+    #[test]
+    fn require_matching_content_even_if_all_attacks_match() {
+        let mut song = sample();
+        let t = song.track_mut(ACTIVE).unwrap();
+        t.events.clear();
+        t.insert_note(TICK_ORIGIN, 12, 49, 89, 11);
+        t.insert_note(TICK_ORIGIN, 12, 55, 89, 1);
+        t.insert_note(TICK_ORIGIN + 48, 12, 55, 89, 1);
+        t.events[0].ext.push([0x80, 0x80, 0, 0, 0, 0]);
+        t.insert_event(Event::new(7, 42, TICK_ORIGIN + 99, 23, 2, 1));
+        for n in [1, 2] {
+            t.insert_event(Event::new(15, n, TICK_ORIGIN + 100, 23, 2, 1));
+        }
+        let mut earlier = song.clone();
+        let t = earlier.track_mut(ACTIVE).unwrap();
+        t.events[0].set_position(TICK_ORIGIN + 1);
+        t.events.swap(0, 1);
+        let compare = |backup: &SonImage| compare_backup(&song, ACTIVE, backup).unwrap();
+        assert_eq!(compare(&earlier).timing, TimingMatch::Available);
+        for i in 0..9 {
+            let mut bad = earlier.clone();
+            let e = &mut bad.track_mut(ACTIVE).unwrap().events;
+            match i {
+                0 => e[1].set_data1(55),
+                1 => e[1].set_data2(88),
+                2 => e[1].set_channel(10),
+                3 => e[1].ext[0][3] ^= 32,
+                4 => e[2].set_status(8),
+                5 => e[3].set_data2(12),
+                6 => e[4].set_channel(2),
+                7 => crate::quantize::set_quant(&mut e[6], 5),
+                _ => e.swap(7, 8),
+            }
+            let check = compare(&bad);
+            assert_eq!(check.timing, TimingMatch::DifferentEvents, "case {i}");
+            assert!(export_timing(&song, Some((ACTIVE, &bad)), &check.revision).is_err());
+        }
+        let t = earlier.track_mut(ACTIVE).unwrap();
+        t.events.swap(1, 2);
+        assert_eq!(compare(&earlier).timing, TimingMatch::Unavailable);
+        let t = earlier.track_mut(ACTIVE).unwrap();
+        t.events.swap(1, 2);
+        t.leading_ext.push([0x80; 6]);
+        assert_eq!(compare(&earlier).timing, TimingMatch::Unavailable);
+    }
+
+    #[test]
+    fn compare_only_like_slots_and_resolutions() {
+        let mut song = sample();
+        let saved = song.track(SLOT_UNDO).unwrap().clone();
+        *song.track_mut(ACTIVE).unwrap() = saved;
+        let mut backup = song.clone();
+        assert!(compare_backup(&song, SLOT_UNDO, &backup).is_err());
+        let offset = crate::song::P_HIGH_RESOLUTION;
+        backup.set_param_u8(offset, song.param_u8(offset) ^ 1);
+        assert!(compare_backup(&song, ACTIVE, &backup).is_err());
+        backup.set_param_u8(offset, song.param_u8(offset));
+        backup.track_mut(ACTIVE).unwrap().header[0x15] = 33;
+        assert!(compare_backup(&song, ACTIVE, &backup).is_err());
+        backup.track_mut(ACTIVE).unwrap().header[0x15] = 0;
+        backup.track_mut(ACTIVE).unwrap().events.clear();
+        assert!(compare_backup(&song, ACTIVE, &backup).is_err());
+        backup.delete_block(ACTIVE);
+        assert!(compare_backup(&song, ACTIVE, &backup).is_err());
     }
 
     #[test]

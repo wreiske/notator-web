@@ -268,6 +268,13 @@ test("the separate Undo comparison follows the file swap and leaves the open son
   assert.match(body, /3 matching attacks/);
   assert.match(body, /Next difference/);
   assert.match(body, /Download Undo copy/);
+  assert.match(body, /Download timing copy/);
+  assert.equal(r.timing, "available");
+  const timing = await openSonDocument(doc.savedTimingCopy(r.revision));
+  t.after(() => timing.close());
+  assert.deepEqual(timing.savedTake().saved, r.saved);
+  assert.deepEqual(timing.savedTake().current.attacks, r.saved.attacks);
+  assert.equal(timing.savedTake().timing, "same");
   const copy = await openSonDocument(doc.savedTakeCopy(r.revision));
   t.after(() => copy.close());
   assert.deepEqual(copy.savedTake().current, r.saved);
@@ -275,6 +282,7 @@ test("the separate Undo comparison follows the file swap and leaves the open son
   assert.deepEqual(doc.toBytes(), before);
   doc.undoTrack();
   assert.throws(() => doc.savedTakeCopy(r.revision), /changed/);
+  assert.throws(() => doc.savedTimingCopy(r.revision), /changed/);
   assert.deepEqual(doc.toBytes(), copy.toBytes());
   const a = [-10, 42, 1, 88],
     b = [78, 48, 1, 33];
@@ -282,6 +290,54 @@ test("the separate Undo comparison follows the file swap and leaves the open son
     matches: 2,
     different: new Set([-10]),
   });
+});
+
+test("a local backup can supply exact timing for a matching track while preserving settings and Undo", async (t) => {
+  const { SavedTakeDialog } = require("../components/dialogs/SavedTakeDialog.tsx");
+  const { compare } = require("../tools/oracle/take-time321.cjs");
+  const current = await newSonDocument(), other = await newSonDocument();
+  t.after(() => { current.close(); other.close(); });
+  const notes = [40, 44, 200, 212].map((tick, i) => ({
+    start: tick, end: tick + 7, key: 50 + i, velocity: 65 + i,
+  }));
+  current.setTrackNotes(1, 4, notes.slice(2));
+  current.setTrackNotes(1, 4, notes);
+  current.renameTrack(1, 4, "NEW NAME");
+  const earlier = notes.map((n) => ({ ...n, start: n.start - 3, end: n.end - 1 }));
+  other.setTrackNotes(1, 4, earlier);
+  const ref = other.toBytes().slice(), before = current.toBytes().slice();
+  const view = current.compareBackup(1, 4, ref);
+  assert.equal(view.slot, 36);
+  assert.equal(view.timing, "available");
+  const output = current.backupTimingCopy(1, 4, ref, view.revision);
+  const changed = await openSonDocument(output);
+  t.after(() => changed.close());
+  const again = changed.compareBackup(1, 4, ref);
+  assert.equal(again.timing, "same");
+  assert.equal(again.current.name, "NEW NAME");
+  assert.deepEqual(again.current.attacks, view.saved.attacks);
+  assert.deepEqual(changed.savedTake()?.saved, current.savedTake()?.saved);
+  assert.deepEqual(current.toBytes(), before);
+  assert.deepEqual(other.toBytes(), ref);
+  assert.equal((await compare(Buffer.from(before), Buffer.from(ref))).result, "available");
+  assert.throws(() => current.compareBackup(1, 4, new Uint8Array(8)));
+  assert.throws(() => current.compareBackup(1, 16, ref), /range/);
+  const high = ref.slice();
+  high[0x32f] ^= 1;
+  assert.throws(() => current.compareBackup(1, 4, high), /resolution/);
+  earlier[0].velocity++;
+  other.setTrackNotes(1, 4, earlier);
+  const mismatch = other.toBytes();
+  assert.throws(() => current.backupTimingCopy(1, 4, mismatch, view.revision), /changed/);
+  assert.equal((await compare(Buffer.from(before), Buffer.from(mismatch))).result, "differentEvents");
+  assert.throws(() => current.backupTimingCopy(1, 4, ref, again.revision), /changed/);
+  const initial = renderToStaticMarkup(createElement(SavedTakeDialog, {
+    doc: current, tempo: 120, filename: "TEST.SON", onClose: assert.fail,
+    backupTarget: { pattern: 1, track: 4 },
+  }));
+  assert.match(initial, /P1 T5/);
+  assert.match(initial, /Choose or drop a .SON backup/);
+  assert.doesNotMatch(initial, /Download Undo copy|Download timing copy/);
 });
 
 test("Quantize Off offers distinct interpretations and a download with no live edits", async (t) => {

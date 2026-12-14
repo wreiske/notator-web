@@ -451,9 +451,14 @@ export const checklist: Area[] = [
         "All six Quantize Off modes matched 3.21 on 1,032 test saves and 93 archived tracks. On 76 of the archived tracks, the mode changed the attacks. Listen to each rhythm and download a copy.",
         "reading-timing-memory",
       ),
+      tested(
+        "Use another take’s timing",
+        "Compare a backup or the Undo track. All 858 eligible tests and 26 archive downloads matched the expected bytes, preserving the current routing and Undo slot.",
+        "timing-from-a-second-take",
+      ),
       partial(
         "Earlier performances",
-        "Of 61 different takes, Off brought five back to an exact attack match with the Undo slot and four closer. The song can lose offsets and cannot establish which take came first.",
+        "Of 61 different takes, Off brought five back to an exact attack match with the Undo slot and four closer. A backup may preserve more. Neither take proves which was recorded first.",
         "reading-timing-memory",
       ),
     ],
