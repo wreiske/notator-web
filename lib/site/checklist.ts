@@ -412,10 +412,10 @@ export const checklist: Area[] = [
         "The editor estimates how long Notator takes to redraw the list, scrollbar and notes. From the hold duration alone, 147 of 2,000 saves differed, down from 776. Keyboard layout and system shortcuts also matter.",
         "matrix-holds-with-controllers",
       ),
-      partial(
-        "All gesture combinations",
-        "651 of 665 Matrix gestures matched on the first run. All 665 occurred in 1,527 Atari saves, but 40 varied with the timing of the press. Other combinations remain untested.",
-        "matrix-mouse-and-keyboard",
+      compared(
+        "Matrix gesture combinations",
+        "All 15,360 saved event lists matched for eight taps and drags, ten zoom levels, twelve Format settings, every Shift/Ctrl/Alt combination and both resolutions. Long holds and freehand paths depend on timing.",
+        "matrix-gesture-combinations",
       ),
     ],
   },
