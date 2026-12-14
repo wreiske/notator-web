@@ -147,6 +147,7 @@ export const editingGuides: Guide[] = [
         note: "Release to keep the preview as one edit. **Esc** discards it and returns to the original view. Ctrl or Command with the right button acts twice at the pointer. If the grid places a note more than two rows below the pointer, the second press can add another note at the same spot. Otherwise it lifts the new note.",
         table: [
           ["In Atari mouse", "Action"],
+          ["Hold the right button on a busy page", "Watch the preview before releasing. More notes and longer gates can slow the repeat, as they did on the Atari. For a single change, use a quick click."],
           ["Click the lowest pitch or zoom value", "Left raises, right lowers. Hold to repeat. You can also focus the value and press an arrow key."],
           ["Drag the body with the left button", "Move across for pitch or vertically for time. The first four pixels set the direction."],
           ["Hold the right button during a left drag", "Move in both directions. Release both buttons to commit one edit."],

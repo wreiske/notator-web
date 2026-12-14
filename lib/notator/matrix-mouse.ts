@@ -47,6 +47,7 @@ export function stampCommand(edit: MatrixStroke, focus: number): EventEdit {
 }
 export type MatrixCursor = { point: MatrixPoint; tick: number; top: number };
 export type MatrixView = {
+  first?: number;
   top: number;
   scale: number;
   step: number;
@@ -257,27 +258,127 @@ export function matrixFieldRepeat(
   return { delay: ms(delay), interval: ms(interval) };
 }
 
+// Estimate GEM work in monochrome frames. The list starts scrolling
+// after three notes. Long gates cost more scan lines, pitches outside
+// the viewport need no ink, and a lift can move the page under the
+// pointer. Re-evaluate against that page, never against the full song.
+// Coefficients come from the two layout sweeps in matrix-density321.
+// Bound both the scan and the wait outside their measured range.
+function redrawFrames(view: MatrixView, cursor: MatrixCursor, first: boolean) {
+  const { notes, step, top, scale } = view;
+  const high = scale === 2;
+  const pitch = view.first ?? 36;
+  const end = top + (view.rows ?? matrixHeight.normal) * step;
+  const tick = top + cursor.point.fileTick - cursor.top;
+  let ink = 0,
+    side = 0,
+    lines = 0,
+    past = 0,
+    later = 0;
+  // The event snapshot is ordered by time. Include up to 384 earlier
+  // starts in case a long gate crosses the top of this page.
+  let low = 0,
+    highIndex = notes.length;
+  while (low < highIndex) {
+    const mid = (low + highIndex) >> 1;
+    if (notes[mid].fileTick < top) low = mid + 1;
+    else highIndex = mid;
+  }
+  past = Math.max(0, low - 384);
+  for (let i = past; i < notes.length; i++) {
+    const n = notes[i];
+    if (n.fileTick >= end) {
+      later = Math.min(384, notes.length - i);
+      break;
+    }
+    if (n.fileTick < tick) past++;
+    const bottom = n.fileTick + (n.length ?? 0);
+    if (bottom < top) continue;
+    if (n.key < pitch || n.key >= pitch + 62) side++;
+    else {
+      ink++;
+      lines += Math.max(
+        1,
+        (Math.min(end, bottom) - Math.max(n.fileTick, top)) / step,
+      );
+    }
+    if (side + ink === 384) break;
+  }
+  // Short lists have a higher cost per gate. The transition from a
+  // short to a long list spans about 48–80 notes in the captures.
+  const long = Math.min(1, Math.max(0, (notes.length - 48) / 32));
+  const extra = Math.max(-4, Math.min(4, step - 8));
+  const work =
+    (high ? 0.105 : 0.085) * ink +
+    (high ? 0.016 : 0.029) * lines +
+    (high ? 0.04 : 0.03) * side +
+    (high ? 0.02 : 0.03) * Math.min(384, past) +
+    0.003 * Math.max(0, later) +
+    (high ? 0.11 : 0.14) * extra;
+  const list = first
+    ? -0.3 - 0.75 * long + (high ? ink * 0.012 : 0)
+    : -(high ? 0.3 : 0.6) +
+      Math.min(20, ink) * (high ? 0.034 : 0.014) -
+      long * ((high ? 1.4 : 2) + (top ? (high ? 1.7 : 2.2) : 0));
+  return Math.min(80, Math.max(0, 4 + work + list));
+}
+
 export function repeatDelay(
   scale: number,
   sampled: boolean,
   control: boolean,
   lifted = false,
+  view?: MatrixView,
+  cursor?: MatrixCursor,
 ) {
   const high = scale === 2;
-  if (control) return ms(high ? 50.25 : 47);
-  if (sampled) return ms(high ? 38.5 : 36);
-  return ms(high ? 50.75 : lifted ? 47.5 : 47);
+  const start = control
+    ? high
+      ? 50.25
+      : 47
+    : sampled
+      ? high
+        ? 38.5
+        : 36
+      : high
+        ? 50.75
+        : lifted
+          ? 47.5
+          : 47;
+  if (!view || !cursor) return ms(start);
+  if (view.notes.length <= 3)
+    return ms(start + (view.notes.length - 3) * (control ? 1 : 0.5));
+  const extra = redrawFrames(view, cursor, true);
+  // The Ctrl shortcut has already dispatched twice by the first repeat.
+  return ms(
+    (sampled && !control ? start : high ? 51 : 47.5) +
+      (control ? 2 : 1) * extra,
+  );
 }
 
-// Placing and lifting take different paths. Redrawing additional gates
-// costs more. Bound the estimate outside the measured density range.
 export function repeatInterval(
   scale: number,
   control: boolean,
-  { edit, placed }: MatrixBrush,
+  { edit, placed, view }: MatrixBrush,
+  cursor?: MatrixCursor,
 ) {
   const delta = edit.notes.length - edit.erase.length - (placed ? 1 : 0);
-  const redraw = delta > 0 ? 4 : Math.max(-2, delta) * 0.6;
+  if (view && cursor && view.notes.length > 3) {
+    const size = view.notes.length + delta;
+    const cost =
+      size <= 3 ? (size - 3) * 0.52 : redrawFrames(view, cursor, false);
+    const base = control
+      ? scale === 2
+        ? 28.1
+        : 26.15
+      : scale === 2
+        ? 25.65
+        : 24.1;
+    return ms(base + cost - (placed ? 0.9 : 0));
+  }
+  // Short lists fit in the event pane. Only the line count changes.
+  const change = delta + (view?.notes.length ?? 3) - 3;
+  const redraw = change > 0 ? 4 : Math.max(-3, change) * 0.6;
   if (control)
     return ms((scale === 2 ? 27.65 : 25.9) + (placed ? 0.6 : 0) + redraw);
   return ms((scale === 2 ? 25.7 : 24.1) + (placed ? -0.55 : 0) + redraw);

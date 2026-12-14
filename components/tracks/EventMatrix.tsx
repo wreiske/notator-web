@@ -582,6 +582,8 @@ export function EventMatrix({
 
   function hold(drag: Gesture, cursor: MatrixCursor, initial: MatrixBrush, control: boolean) {
     let brush = initial;
+    const initialWait = repeatDelay(scale, !!sampled.current, control, !!drag.source, initial.view, cursor);
+    let due = performance.now() + initialWait;
     const tick = () => {
       if (gesture.current !== drag || !drag.hold) return;
       brush = sampleRightButton(brush, drag.hold.cursor);
@@ -593,12 +595,17 @@ export function EventMatrix({
       drag.auditioned = brush.placed?.key;
       if (brush.placed) audition?.(brush.placed.key, brush.placed.velocity);
       // Start from this dispatch. Never replay a backlog after a slow frame.
-      drag.hold.timer = window.setTimeout(tick, repeatInterval(scale, control, brush));
+      const interval = repeatInterval(scale, control, brush, drag.hold.cursor);
+      // Keep the phase through small scheduling delays. Never replay a
+      // backlog of edits after a long stall or a suspended browser tab.
+      const now = performance.now();
+      due = Math.max(now + interval / 2, Math.min(now, due) + interval);
+      drag.hold.timer = window.setTimeout(tick, Math.ceil(due - now));
     };
     drag.hold = {
       cursor,
       follow: atari,
-      timer: window.setTimeout(tick, repeatDelay(scale, !!sampled.current, control, !!drag.source)),
+      timer: window.setTimeout(tick, initialWait),
     };
   }
 
@@ -727,7 +734,7 @@ export function EventMatrix({
       const p = point(x, y, native && drag.toggle);
       const cursor = { point: p, tick: top + Math.floor(y) * step, top };
       const control = drag.toggle && (native || !!lift) && (e.ctrlKey || e.metaKey);
-      const view = native && drag.toggle ? { top, step, scale, signatures, notes, rows } : undefined;
+      const view = native && drag.toggle ? { first, top, step, scale, signatures, notes, rows } : undefined;
       const brush = pressRightButton(cursor, template, lift, control, view);
       if (brush.view) {
         if (sample || lift) drag.stamp = nextStamp(brush.stamp);

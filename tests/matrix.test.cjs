@@ -247,6 +247,30 @@ test("the sampled pointer trail determines the saved bytes in all 1,527 independ
   assert.deepEqual({ saves, variants, presses }, { saves: 1527, variants: 708, presses: 5904 });
 });
 
+test("Matrix right holds account for gate density and the page after a lift", async () => {
+  const density = require("../tools/oracle/matrix-density321.cjs");
+  const { inputEdit } = require("../tools/oracle/matrix-input321.cjs");
+  const saved = require("./fixtures/matrix-density321.json");
+  for (const [tag, total, samples, tolerance] of [
+    ["cases", 176, 1982, 21],
+    ["mixed", 144, 1011, 12],
+  ]) {
+    let misses = 0, inputs = 0;
+    assert.equal(Object.keys(saved[tag]).length, total);
+    assert.deepEqual(Object.keys(saved[tag]), Object.keys(density[tag]));
+    for (const [name, [count, hash]] of Object.entries(saved[tag])) {
+      const p = density[tag][name];
+      const bytes = await density.source(p);
+      const trail = Array.from({ length: count }, () => [...p.points[0], 2]);
+      assert.equal(digest(await inputEdit(p, trail, bytes)), hash, name);
+      if (digest(await density.simulate(p, bytes)) !== hash) misses++;
+      inputs += count;
+    }
+    assert.equal(inputs, samples);
+    assert(misses <= tolerance, tag + " mismatched " + misses + " saves");
+  }
+});
+
 test("all 17 Matrix heights place the divider and notes like the 3.21 screen and save", async () => {
   const m = require("../tools/oracle/matrix-height321.cjs");
   const records = require("./fixtures/matrix-height321.json");

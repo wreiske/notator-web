@@ -384,8 +384,8 @@ export const checklist: Area[] = [
       ),
       partial(
         "Original mouse and keyboard behavior",
-        "Atari mouse estimates when the screen redraws. That changed 90 of 1,527 results in the second run. Keyboard layout and system shortcuts also matter.",
-        "matrix-pointer-replay",
+        "Atari mouse estimates redraw time. Accounting for the notes in view cut differences from 152 to 33 across 320 calibration holds. Keyboard layout and system shortcuts also matter.",
+        "matrix-redraw-time",
       ),
       partial(
         "All gesture combinations",
