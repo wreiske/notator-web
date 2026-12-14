@@ -256,6 +256,7 @@ test("Matrix right holds account for gate density and the page after a lift", as
     ["mixed", 144, 1011, 12],
     ["varied", 240, 1493, 19],
     ["via", 16, 88, 0],
+    ["zooms", 192, 1173, 11],
   ]) {
     let misses = 0, inputs = 0;
     assert.equal(Object.keys(saved[tag]).length, total);

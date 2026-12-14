@@ -394,7 +394,7 @@ export const checklist: Area[] = [
       ),
       partial(
         "Original mouse and keyboard behavior",
-        "All 576 saves matched with the recorded mouse samples. Estimating the time to draw the notes and find their releases still gave 47 different saves. Keyboard layout and system shortcuts also matter.",
+        "All 768 saves matched with the recorded mouse samples. Estimated repeat timing differed in 58 cases, including 11 of 192 in a separate zoom test. Keyboard layout and system shortcuts also matter.",
         "matrix-redraw-time",
       ),
       partial(
