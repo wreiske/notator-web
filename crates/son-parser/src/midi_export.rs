@@ -7,6 +7,12 @@
 use crate::image::{Event, SonImage, TrackBlock, PATTERN_COUNT, TICK_ORIGIN, TRACKS_PER_PATTERN, track_slot};
 use crate::types::*;
 
+mod daw;
+pub use daw::{
+    export_daw_midi, export_midi_detailed, export_midi_with_options, ExportReport, ExportScope,
+    ExportedTrackSummary, MidiExportOptions, TrackLayout,
+};
+
 /// Time-signature denominator code (`header[0x1E]`) -> SMF power-of-2 byte
 /// (`DAT_00047628`, 12 entries).
 const DENOM_TO_SMF_POW2: [u8; 12] = [2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7];

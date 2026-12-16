@@ -54,7 +54,11 @@ pub(crate) const WRAP_KEEP: i32 = 16;
 mod interrupt;
 pub use interrupt::{interrupt_ending, InterruptEnding, InterruptSchedule};
 mod schedule;
-pub(crate) use schedule::{recording_track, setup_timeline};
+pub(crate) use schedule::{
+    opening_lead_in_setup, pattern_symbols_for_len, pattern_tempo_map_for_len,
+    pattern_tracks_for_len, recording_track, row_symbols_for_len, row_tempo_map_for_len,
+    row_tracks_for_len, setup_timeline, ProjectedSymbol,
+};
 pub use schedule::{
     held_before, open_pattern_tracks, open_row_tracks, open_tempo_map, pattern_tempo_map,
     pattern_tracks, row_tracks, tempo_map, HeldKey,

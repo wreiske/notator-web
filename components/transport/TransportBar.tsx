@@ -119,6 +119,7 @@ interface TransportBarProps {
   onUpgradeSon?: () => void;
   onImportMidi?: () => void;
   onExportMidi?: () => void;
+  onExportDawMidi?: () => void;
   onExportPortsMidi?: () => void;
   onExportPatternMidi321?: () => void;
   onLoadArr?: () => void;
@@ -277,6 +278,7 @@ export function TransportBar({
   onUpgradeSon,
   onImportMidi,
   onExportMidi,
+  onExportDawMidi,
   onExportPortsMidi,
   onExportPatternMidi321,
   onLoadArr,
@@ -428,6 +430,11 @@ export function TransportBar({
             label: "Import Standard MIDI (.MID)…",
             onClick: onImportMidi,
             disabled: !hasSong || !onImportMidi,
+          },
+          {
+            label: "Export MIDI for DAW (.MID)…",
+            onClick: onExportDawMidi,
+            disabled: !hasSong || !onExportDawMidi,
           },
           {
             label: "Export Song as MIDI (.MID)…",
@@ -973,6 +980,7 @@ export function TransportBar({
       onUpgradeSon,
       onImportMidi,
       onExportMidi,
+      onExportDawMidi,
       onExportPortsMidi,
       onExportPatternMidi321,
       onLoadArr,

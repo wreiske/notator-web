@@ -405,24 +405,65 @@ impl Bank<'_> {
             }
         });
     }
+
+    fn symbols(&self, base: i32, out: &mut Vec<ProjectedSymbol>) {
+        self.visit(|_, track, lane| {
+            if track.params.muted {
+                return;
+            }
+            for sym in &track.symbols {
+                if !matches!(sym.subtype, 0x3C | 0x3D) {
+                    continue;
+                }
+                let Some(text) = sym.text.as_deref().filter(|t| !t.is_empty()) else {
+                    continue;
+                };
+                self.w.repeats(track, sym.file_tick as i64, 0, |rel| {
+                    if rel >= 0 && !lane.at(rel) {
+                        out.push(ProjectedSymbol {
+                            file_tick: (base as i64 + rel).max(0) as u32,
+                            port: track.params.port.min(5),
+                            channel: track.channel & 15,
+                            slot: track.slot,
+                            is_lyric: sym.subtype == 0x3D,
+                            text: text.to_string(),
+                        });
+                    }
+                });
+            }
+        });
+    }
 }
 
 fn row_banks(song: &SongData, row: usize, mut visit: impl FnMut(Bank<'_>)) {
+    row_banks_with_len(song, row, None, |b| visit(b));
+}
+
+fn row_banks_with_len(
+    song: &SongData,
+    row: usize,
+    file_len_override: Option<u32>,
+    mut visit: impl FnMut(Bank<'_>),
+) {
     let Some(entry) = song.arrangement.get(row) else {
         return;
     };
     let scale = song.file_tick_scale.max(1) as i64;
-    let end = entry.file_tick_position + entry.file_length_ticks as i32;
+    let len = file_len_override.unwrap_or(entry.file_length_ticks);
+    let end = entry.file_tick_position + len as i32;
     for c in &entry.chains {
-        let next = song
-            .arrangement
-            .get(row + 1)
-            .filter(|n| n.file_tick_position == end)
-            .and_then(|n| {
-                n.chains.iter().find(|n| {
-                    (n.chain, n.pattern, n.start_file_tick) == (c.chain, c.pattern, c.start_file_tick)
+        let next = if file_len_override.is_some() {
+            None
+        } else {
+            song.arrangement
+                .get(row + 1)
+                .filter(|n| n.file_tick_position == end)
+                .and_then(|n| {
+                    n.chains.iter().find(|n| {
+                        (n.chain, n.pattern, n.start_file_tick) == (c.chain, c.pattern, c.start_file_tick)
+                    })
                 })
-            });
+        };
         for upper in [false, true] {
             if upper && !(song.tracks_32_mode && c.upper_active && c.chain <= 2 && c.pattern <= 98)
             {
@@ -438,7 +479,7 @@ fn row_banks(song: &SongData, row: usize, mut visit: impl FnMut(Bank<'_>)) {
                 mask: if upper { c.mute_mask_hi } else { c.mute_mask },
                 w: Window {
                     scale,
-                    len: entry.file_length_ticks as i64,
+                    len: len as i64,
                     prior: entry.file_tick_position.saturating_sub(c.start_file_tick) as i64,
                     offset: c.offset_file_ticks as i64,
                     skip_launch: c.start_file_tick < 0 && c.start_file_tick == song.start_file_tick,
@@ -451,7 +492,17 @@ fn row_banks(song: &SongData, row: usize, mut visit: impl FnMut(Bank<'_>)) {
     }
 }
 
-fn pattern_banks(song: &SongData, index: usize, mut visit: impl FnMut(Bank<'_>)) {
+fn pattern_banks(song: &SongData, index: usize, visit: impl FnMut(Bank<'_>)) {
+    pattern_banks_with_len(song, index, None, false, visit);
+}
+
+fn pattern_banks_with_len(
+    song: &SongData,
+    index: usize,
+    file_len: Option<u32>,
+    ignore_arrange_mutes: bool,
+    mut visit: impl FnMut(Bank<'_>),
+) {
     let Some(pattern) = song.patterns.get(index) else {
         return;
     };
@@ -461,7 +512,9 @@ fn pattern_banks(song: &SongData, index: usize, mut visit: impl FnMut(Bank<'_>))
         None
     };
     let scale = song.file_tick_scale.max(1) as i64;
-    let len = pattern.total_ticks.max(upper.map_or(0, |p| p.total_ticks)) as i64 * scale;
+    let len = file_len
+        .map(i64::from)
+        .unwrap_or_else(|| pattern.total_ticks.max(upper.map_or(0, |p| p.total_ticks)) as i64 * scale);
     let w = Window {
         scale,
         len,
@@ -476,10 +529,14 @@ fn pattern_banks(song: &SongData, index: usize, mut visit: impl FnMut(Bank<'_>))
     // through the selected Arrange entry's mute words. The source
     // survives selecting another pattern with the number keys.
     let (row, chain) = song.pattern_mute_source;
-    let selected = song.arrangement.get(row).filter(|_| !song.arrange_mode)
-        .and_then(|r| r.chains.iter().find(|c| Some(c.chain) == chain)
-            .or_else(|| r.chains.iter().find(|c| c.start_file_tick == r.file_tick_position))
-            .or_else(|| r.chains.first()));
+    let selected = if ignore_arrange_mutes {
+        None
+    } else {
+        song.arrangement.get(row).filter(|_| !song.arrange_mode)
+            .and_then(|r| r.chains.iter().find(|c| Some(c.chain) == chain)
+                .or_else(|| r.chains.iter().find(|c| c.start_file_tick == r.file_tick_position))
+                .or_else(|| r.chains.first()))
+    };
     visit(Bank {
         pattern,
         chain: -1,
@@ -734,4 +791,151 @@ pub(crate) fn setup_timeline(
     }
     out.sort_by_key(|m| m.file_tick);
     complete && remaining > 0
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct ProjectedSymbol {
+    pub file_tick: u32,
+    pub port: u8,
+    pub channel: u8,
+    pub slot: u16,
+    pub is_lyric: bool,
+    pub text: String,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct LeadInSetup {
+    pub port: u8,
+    pub channel: u8,
+    pub slot: u16,
+    pub event: TrackEvent,
+}
+
+pub(crate) fn pattern_tracks_for_len(
+    song: &SongData,
+    pattern: usize,
+    file_len: u32,
+    ignore_arrange_mutes: bool,
+) -> Vec<PlayTrack> {
+    let mut out = Vec::new();
+    pattern_banks_with_len(song, pattern, Some(file_len), ignore_arrange_mutes, |b| b.play(&mut out));
+    out
+}
+
+pub(crate) fn pattern_tempo_map_for_len(
+    song: &SongData,
+    pattern: usize,
+    file_len: u32,
+    ignore_arrange_mutes: bool,
+) -> Vec<TempoChange> {
+    let mut map = vec![TempoChange::new(0, song.file_tick_scale as u32, song.tempo)];
+    pattern_banks_with_len(song, pattern, Some(file_len), ignore_arrange_mutes, |b| b.tempo(0, &mut map));
+    super::tidy(map)
+}
+
+pub(crate) fn pattern_symbols_for_len(
+    song: &SongData,
+    pattern: usize,
+    file_len: u32,
+    ignore_arrange_mutes: bool,
+) -> Vec<ProjectedSymbol> {
+    let mut out = Vec::new();
+    pattern_banks_with_len(song, pattern, Some(file_len), ignore_arrange_mutes, |b| b.symbols(0, &mut out));
+    out
+}
+
+pub(crate) fn row_tracks_for_len(
+    song: &SongData,
+    row: usize,
+    file_len_override: Option<u32>,
+) -> Vec<PlayTrack> {
+    let mut out = Vec::new();
+    row_banks_with_len(song, row, file_len_override, |b| b.play(&mut out));
+    out
+}
+
+pub(crate) fn row_tempo_map_for_len(
+    song: &SongData,
+    row: usize,
+    file_len_override: Option<u32>,
+) -> Vec<TempoChange> {
+    let mut map = Vec::new();
+    if let Some(entry) = song.arrangement.get(row) {
+        row_banks_with_len(song, row, file_len_override, |b| {
+            b.tempo(entry.file_tick_position, &mut map)
+        });
+    }
+    super::tidy(map)
+}
+
+pub(crate) fn row_symbols_for_len(
+    song: &SongData,
+    row: usize,
+    file_len_override: Option<u32>,
+) -> Vec<ProjectedSymbol> {
+    let mut out = Vec::new();
+    if let Some(entry) = song.arrangement.get(row) {
+        row_banks_with_len(song, row, file_len_override, |b| {
+            b.symbols(entry.file_tick_position, &mut out)
+        });
+    }
+    out
+}
+
+/// Collect setup messages stored in `track.lead_in` (pre-bar-1) that were not
+/// already dispatched by an upbeat or negative delay, so DAW exports can chase
+/// opening bank/program/mix/SysEx state to tick 0.
+pub(crate) fn opening_lead_in_setup(
+    song: &SongData,
+    pattern: Option<usize>,
+    ignore_arrange_mutes: bool,
+) -> Vec<LeadInSetup> {
+    let mut out = Vec::new();
+    let collect_bank = |bank: Bank<'_>, out: &mut Vec<LeadInSetup>| {
+        bank.visit(|_, track, lane| {
+            if track.params.muted || lane.initial {
+                return;
+            }
+            if bank.w.offset(track) < 0 {
+                // Upbeat or negative track delay already covers pre-bar-1 events in playback.
+                return;
+            }
+            for (i, ev) in track.lead_in.iter().enumerate() {
+                let (ch, ev) = match ev {
+                    TrackEvent::Hardware(HardwareEvent {
+                        tick,
+                        message: HardwareMessage::Rmg { bytes },
+                    }) => match TrackEvent::from_template(*tick, bytes) {
+                        Some(pair) if !matches!(pair.1, TrackEvent::NoteOn(_) | TrackEvent::NoteOff(_)) => pair,
+                        _ => continue,
+                    },
+                    TrackEvent::Hardware(_)
+                    | TrackEvent::NoteOn(_)
+                    | TrackEvent::NoteOff(_)
+                    | TrackEvent::Aftertouch(_) => continue,
+                    TrackEvent::ControlChange(cc)
+                        if !matches!(cc.controller, 0 | 32 | 7 | 10 | 11 | 91 | 93) =>
+                    {
+                        continue
+                    }
+                    other => (
+                        track.lead_in_channels.get(i).copied().unwrap_or(track.channel) & 15,
+                        other.clone(),
+                    ),
+                };
+                out.push(LeadInSetup {
+                    port: track.params.port.min(5),
+                    channel: ch,
+                    slot: track.slot,
+                    event: ev.with_tick(0),
+                });
+            }
+        });
+    };
+    if let Some(p) = pattern {
+        pattern_banks_with_len(song, p, None, ignore_arrange_mutes, |b| collect_bank(b, &mut out));
+    } else if !song.arrangement.is_empty() {
+        row_banks_with_len(song, 0, None, |b| collect_bank(b, &mut out));
+    }
+    out
 }

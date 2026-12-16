@@ -92,6 +92,9 @@ pub struct SongData {
     pub transport: crate::edit::Transport,
     /// Time signatures in order; the first starts at tick 0.
     pub signatures: Vec<crate::edit::SignatureChange>,
+    /// Dominant melodic key signature `(sharps_flats: -7..=7, minor)` inferred from track staff styles.
+    #[cfg_attr(feature = "wasm", serde(skip))]
+    pub key_signature: Option<(i8, bool)>,
     /// True when `.SON` header `0x324` (`ARRANGE` switch) is ON.
     pub arrange_mode: bool,
     /// Arrange cursor used by Pattern mode. This is runtime selection,

@@ -21,6 +21,8 @@ import type {
   BulkDumpStep,
   PacketRecoveryReport,
   ChannelConfig,
+  DawMidiExportOptions,
+  DawMidiExportReport,
   DrumMapData,
   EditedNote,
   EventChange,
@@ -306,6 +308,20 @@ export interface SonDocument extends PlaySource {
     channels?: ChannelConfig,
     programOverrides?: number[],
   ): Uint8Array;
+  /** DAW/Reason-ready Standard MIDI File export with smart GM mapping, arrangement/loop expansion, markers and clean note pairing. */
+  exportDawMidi(
+    name: string,
+    channels?: ChannelConfig,
+    programOverrides?: number[],
+    options?: DawMidiExportOptions,
+  ): Uint8Array;
+  /** Same as `exportDawMidi`, returning diagnostics and per-track summaries alongside the `.mid` bytes. */
+  exportDawMidiReport(
+    name: string,
+    channels?: ChannelConfig,
+    programOverrides?: number[],
+    options?: DawMidiExportOptions,
+  ): DawMidiExportReport;
   /** Original MIDI per port. Zero selects the arrangement, 1–99 a pattern. */
   exportPortsMidi(name: string, pattern: number): Uint8Array;
   exportHr16Midi(index: number, slot: number, song: boolean, number: number): Uint8Array;
@@ -1040,6 +1056,20 @@ function wrapDoc(doc: InstanceType<WasmModule["SonDocument"]>, mod: WasmModule):
       const empty = new Uint8Array();
       return doc.exportMidi(name, empty, empty, empty);
     },
+    exportDawMidi: (name, channels, programOverrides = [], options) =>
+      doc.exportDawMidi(
+        name,
+        channels ?? null,
+        new Uint8Array(programOverrides),
+        options ?? null,
+      ),
+    exportDawMidiReport: (name, channels, programOverrides = [], options) =>
+      doc.exportDawMidiReport(
+        name,
+        channels ?? null,
+        new Uint8Array(programOverrides),
+        options ?? null,
+      ) as DawMidiExportReport,
     exportPortsMidi: (name, pattern) => doc.exportPortsMidi(name, pattern),
     exportHr16Midi: (index, slot, song, number) => doc.exportHr16Midi(index, slot, song, number),
     exportTrackMidi: (pattern, track, name) =>
@@ -1575,6 +1605,15 @@ export async function exportMidiWasm(
 ): Promise<Uint8Array> {
   const mod = await loadWasm();
   return mod.export_midi_wasm(new Uint8Array(buffer), songName);
+}
+
+/** Export a .SON file to a DAW/Reason-ready Standard MIDI File using the Rust exporter. */
+export async function exportDawMidiWasm(
+  buffer: ArrayBuffer,
+  songName: string,
+): Promise<Uint8Array> {
+  const mod = await loadWasm();
+  return mod.export_daw_midi_wasm(new Uint8Array(buffer), songName);
 }
 
 /** Exact Notator SL 3.21 MIDI Manufacturer ID lookup (`C:0x2a022`). */

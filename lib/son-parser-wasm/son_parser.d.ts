@@ -213,6 +213,15 @@ export class SonDocument {
      */
     eventSnapshot(pattern: number, track: number): any;
     /**
+     * Export a DAW/Reason-ready Standard MIDI File with full arrangement/loop
+     * expansion, markers, key/time signatures, note sanitization, and smart GM mapping.
+     */
+    exportDawMidi(name: string, config: any, program_overrides: Uint8Array, options: any): Uint8Array;
+    /**
+     * Export a DAW/Reason-ready Standard MIDI File and return diagnostics + byte array.
+     */
+    exportDawMidiReport(name: string, config: any, program_overrides: Uint8Array, options: any): any;
+    /**
      * One HR-16 pattern or song, using the original trigger assignments.
      */
     exportHr16Midi(index: number, slot: number, song: boolean, number: number): Uint8Array;
@@ -1029,6 +1038,11 @@ export function delayTicksToTenthsMs(ticks: number, bpm_100: number, hi_res_1536
 export function encodeGemImg(pixels: Uint8Array, width: number, height: number, pixel_word: number): Uint8Array;
 
 /**
+ * Export a .SON file to a DAW/Reason-ready Standard MIDI File.
+ */
+export function export_daw_midi_wasm(data: Uint8Array, song_name: string): Uint8Array;
+
+/**
  * Export a .SON file to Standard MIDI File bytes.
  */
 export function export_midi_wasm(data: Uint8Array, song_name: string): Uint8Array;
@@ -1085,6 +1099,7 @@ export interface InitOutput {
     readonly decodePrinterPage: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly delayTicksToTenthsMs: (a: number, b: number, c: number) => number;
     readonly encodeGemImg: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
+    readonly export_daw_midi_wasm: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly export_midi_wasm: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly formatTimecode: (a: number, b: number, c: number) => [number, number];
     readonly ltcPcm: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
@@ -1151,6 +1166,8 @@ export interface InitOutput {
     readonly sondocument_editUniversalMap: (a: number, b: number, c: number) => [number, number, number];
     readonly sondocument_eventList: (a: number, b: number, c: number) => [number, number, number];
     readonly sondocument_eventSnapshot: (a: number, b: number, c: number) => [number, number, number];
+    readonly sondocument_exportDawMidi: (a: number, b: number, c: number, d: any, e: number, f: number, g: any) => [number, number, number, number];
+    readonly sondocument_exportDawMidiReport: (a: number, b: number, c: number, d: any, e: number, f: number, g: any) => [number, number, number];
     readonly sondocument_exportHr16Midi: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
     readonly sondocument_exportMappedMidi: (a: number, b: number, c: number, d: any, e: number, f: number) => [number, number, number, number];
     readonly sondocument_exportMidi: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => [number, number];

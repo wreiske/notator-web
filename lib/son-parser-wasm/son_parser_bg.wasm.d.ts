@@ -11,6 +11,7 @@ export const decodePrinterJob: (a: number, b: number, c: number, d: number) => [
 export const decodePrinterPage: (a: number, b: number, c: number, d: number) => [number, number, number, number];
 export const delayTicksToTenthsMs: (a: number, b: number, c: number) => number;
 export const encodeGemImg: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
+export const export_daw_midi_wasm: (a: number, b: number, c: number, d: number) => [number, number, number, number];
 export const export_midi_wasm: (a: number, b: number, c: number, d: number) => [number, number, number, number];
 export const formatTimecode: (a: number, b: number, c: number) => [number, number];
 export const ltcPcm: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
@@ -77,6 +78,8 @@ export const sondocument_editScoreSymbol: (a: number, b: number, c: number, d: a
 export const sondocument_editUniversalMap: (a: number, b: number, c: number) => [number, number, number];
 export const sondocument_eventList: (a: number, b: number, c: number) => [number, number, number];
 export const sondocument_eventSnapshot: (a: number, b: number, c: number) => [number, number, number];
+export const sondocument_exportDawMidi: (a: number, b: number, c: number, d: any, e: number, f: number, g: any) => [number, number, number, number];
+export const sondocument_exportDawMidiReport: (a: number, b: number, c: number, d: any, e: number, f: number, g: any) => [number, number, number];
 export const sondocument_exportHr16Midi: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
 export const sondocument_exportMappedMidi: (a: number, b: number, c: number, d: any, e: number, f: number) => [number, number, number, number];
 export const sondocument_exportMidi: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => [number, number];

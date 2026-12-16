@@ -188,6 +188,90 @@ pub fn export_midi_wasm(data: &[u8], song_name: &str) -> Result<Vec<u8>, JsError
     Ok(crate::export_to_midi(&song, song_name))
 }
 
+/// Export a .SON file to a DAW/Reason-ready Standard MIDI File.
+#[wasm_bindgen]
+pub fn export_daw_midi_wasm(data: &[u8], song_name: &str) -> Result<Vec<u8>, JsError> {
+    let song = crate::parse_song_data(data).map_err(|e| JsError::new(&e.to_string()))?;
+    Ok(crate::export_daw_midi(&song, song_name))
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+struct JsDawMidiExportOptions {
+    scope: Option<String>,
+    pattern: Option<usize>,
+    layout: Option<String>,
+    gm_mapping: Option<crate::gm_map::GmMappingMode>,
+    open_loop_repeats: Option<u32>,
+    sanitize_notes: Option<bool>,
+    include_markers: Option<bool>,
+    include_text_and_lyrics: Option<bool>,
+    include_key_signature: Option<bool>,
+    include_sysex: Option<bool>,
+    include_setup_only_channels: Option<bool>,
+    chase_lead_in_setup: Option<bool>,
+    emit_channel_prefix: Option<bool>,
+    emit_instrument_names: Option<bool>,
+}
+
+impl JsDawMidiExportOptions {
+    fn into_export_options(
+        self,
+        custom_map: Option<(crate::types::ChannelConfig, Vec<u8>)>,
+    ) -> Result<midi_export::MidiExportOptions, JsError> {
+        let mut opts = midi_export::MidiExportOptions::daw();
+        opts.custom_map = custom_map;
+        if let Some(p) = self.pattern {
+            if !(1..=99).contains(&p) {
+                return Err(err("Pattern must be between 1 and 99"));
+            }
+            opts.scope = midi_export::ExportScope::Pattern(p);
+        } else if let Some(scope) = self.scope.as_deref() {
+            opts.scope = match scope {
+                "auto" => midi_export::ExportScope::Auto,
+                "arrange" | "arrangement" => midi_export::ExportScope::Arrangement,
+                "allPatterns" | "all-patterns" => midi_export::ExportScope::AllPatterns,
+                _ => return Err(err("Unknown MIDI export scope")),
+            };
+        }
+        if let Some(layout) = self.layout.as_deref() {
+            opts.layout = match layout {
+                "channel" | "byChannel" => midi_export::TrackLayout::ByChannel,
+                "slot" | "bySlot" => midi_export::TrackLayout::BySlot,
+                "port" | "byPort" => midi_export::TrackLayout::ByPort,
+                _ => return Err(err("Unknown MIDI track layout")),
+            };
+        }
+        if let Some(gm) = self.gm_mapping {
+            opts.gm_mapping = gm;
+        }
+        if let Some(r) = self.open_loop_repeats {
+            opts.open_loop_repeats = r.clamp(1, 64);
+        }
+        if let Some(v) = self.sanitize_notes { opts.sanitize_notes = v; }
+        if let Some(v) = self.include_markers { opts.include_markers = v; }
+        if let Some(v) = self.include_text_and_lyrics { opts.include_text_and_lyrics = v; }
+        if let Some(v) = self.include_key_signature { opts.include_key_signature = v; }
+        if let Some(v) = self.include_sysex { opts.include_sysex = v; }
+        if let Some(v) = self.include_setup_only_channels { opts.include_setup_only_channels = v; }
+        if let Some(v) = self.chase_lead_in_setup { opts.chase_lead_in_setup = v; }
+        if let Some(v) = self.emit_channel_prefix { opts.emit_channel_prefix = v; }
+        if let Some(v) = self.emit_instrument_names { opts.emit_instrument_names = v; }
+        Ok(opts)
+    }
+}
+
+fn parse_optional_custom_map(
+    config: JsValue,
+    program_overrides: &[u8],
+) -> Result<Option<(crate::types::ChannelConfig, Vec<u8>)>, JsError> {
+    if config.is_undefined() || config.is_null() {
+        return Ok(None);
+    }
+    let cfg: crate::types::ChannelConfig = from_js(config)?;
+    Ok(Some((cfg, program_overrides.to_vec())))
+}
+
 #[derive(Deserialize)]
 struct JsNote {
     start: u32,
@@ -550,6 +634,50 @@ impl SonDocument {
         }
         midi_export::export_mapped_song_to_midi(self.song(), name, &config, program_overrides)
             .map_err(err)
+    }
+
+    /// Export a DAW/Reason-ready Standard MIDI File with full arrangement/loop
+    /// expansion, markers, key/time signatures, note sanitization, and smart GM mapping.
+    #[wasm_bindgen(js_name = exportDawMidi)]
+    pub fn export_daw_midi(
+        &mut self,
+        name: &str,
+        config: JsValue,
+        program_overrides: &[u8],
+        options: JsValue,
+    ) -> Result<Vec<u8>, JsError> {
+        let custom_map = parse_optional_custom_map(config, program_overrides)?;
+        let js_opts: JsDawMidiExportOptions = if options.is_undefined() || options.is_null() {
+            JsDawMidiExportOptions::default()
+        } else {
+            from_js(options)?
+        };
+        let opts = js_opts.into_export_options(custom_map)?;
+        Ok(midi_export::export_midi_with_options(self.song(), name, &opts))
+    }
+
+    /// Export a DAW/Reason-ready Standard MIDI File and return diagnostics + byte array.
+    #[wasm_bindgen(js_name = exportDawMidiReport)]
+    pub fn export_daw_midi_report(
+        &mut self,
+        name: &str,
+        config: JsValue,
+        program_overrides: &[u8],
+        options: JsValue,
+    ) -> Result<JsValue, JsError> {
+        let custom_map = parse_optional_custom_map(config, program_overrides)?;
+        let js_opts: JsDawMidiExportOptions = if options.is_undefined() || options.is_null() {
+            JsDawMidiExportOptions::default()
+        } else {
+            from_js(options)?
+        };
+        let opts = js_opts.into_export_options(custom_map)?;
+        let report = midi_export::export_midi_detailed(self.song(), name, &opts);
+        let obj = to_js(&report)?;
+        let bytes = js_sys::Uint8Array::from(report.bytes.as_slice());
+        js_sys::Reflect::set(&obj, &JsValue::from_str("bytes"), &bytes)
+            .map_err(|e| JsError::new(&format!("{e:?}")))?;
+        Ok(obj)
     }
 
     /// One ordered Standard MIDI File track per device port. Pattern zero

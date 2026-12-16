@@ -532,6 +532,7 @@ pub fn build_through(img: &SonImage, last: u16) -> SongData {
         .collect();
     let mut slots: Vec<u16> = img.blocks.iter().map(|b| b.slot).filter(|&s| s >= SLOT_FIRST_TRACK).collect();
     slots.sort_unstable();
+    let mut key_votes: HashMap<(i8, bool), usize> = HashMap::new();
     let mut warnings = Vec::new();
     for slot in slots {
         let pi = ((slot - SLOT_FIRST_TRACK) / TRACKS_PER_PATTERN) as usize;
@@ -552,6 +553,13 @@ pub fn build_through(img: &SonImage, last: u16) -> SongData {
             &recovered
         };
         let track = view_track(img, slot, t);
+        if pi > 0 && !track.params.muted && track.channel != 9 {
+            let style = crate::score_layout::TrackStaffStyle::from_track(t);
+            if !style.drum_staff {
+                let sf = style.upper_key.min(14) as i8 - 7;
+                *key_votes.entry((sf, style.upper_minor)).or_default() += 1;
+            }
+        }
         // There may be a final ritardando after the last release. The
         // calculated playback window must also cover delayed tails.
         let last_stored = track.events.iter().map(TrackEvent::tick).max().unwrap_or(0);
@@ -754,6 +762,19 @@ pub fn build_through(img: &SonImage, last: u16) -> SongData {
             ((r.tick_position - crate::edit::bar_at(&signatures, r.tick_position).1) * sc) as i32
         }
     });
+    let key_signature = key_votes
+        .into_iter()
+        .max_by_key(|&((sf, minor), count)| {
+            (
+                count,
+                sf == 0 && !minor,
+                std::cmp::Reverse(sf.abs()),
+                !minor,
+                std::cmp::Reverse(sf),
+            )
+        })
+        .map(|(key, _)| key);
+
     let mut song = SongData {
         human_touch_sync: crate::tempo::read_tempo_interpreter(img).is_some_and(|c|c.human_touch_sync),
         reference: crate::timecode::Reference::read(img),
@@ -798,6 +819,7 @@ pub fn build_through(img: &SonImage, last: u16) -> SongData {
         file_tick_scale: scale(img) as u8,
         transport,
         signatures,
+        key_signature,
         arrange_mode,
         pattern_mute_source: (0, None),
         tracks_32_mode,

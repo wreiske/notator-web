@@ -257,4 +257,11 @@ fn ts_camel_case_schema_matches_rust_serde() {
 
     let hs: SysExHandshake = serde_json::from_str(r#"{"kind":"waitBytesContinue","count":4}"#).unwrap();
     assert_eq!(hs, SysExHandshake::WaitBytesContinue { count: 4 });
+
+    use son_parser::gm_map::GmMappingMode;
+    assert_eq!(
+        serde_json::from_str::<GmMappingMode>(r#""preserveExplicit""#).unwrap(),
+        GmMappingMode::PreserveExplicit
+    );
+    assert_eq!(serde_json::to_value(GmMappingMode::Auto).unwrap(), "auto");
 }

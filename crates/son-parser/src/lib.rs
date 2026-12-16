@@ -20,6 +20,7 @@ pub mod file_ops;
 pub mod functions;
 pub mod gdos;
 pub mod gem_img;
+pub mod gm_map;
 pub mod printer_page;
 pub mod groove_template;
 pub mod image;
@@ -71,4 +72,10 @@ pub fn parse_song_data(data: &[u8]) -> Result<SongData, ParseError> {
 /// Export song data to Standard MIDI File bytes.
 pub fn export_to_midi(song: &SongData, name: &str) -> Vec<u8> {
     midi_export::export_song_to_midi(song, name)
+}
+
+/// Export song data to a DAW/Reason-ready Standard MIDI File using smart GM mapping,
+/// full arrangement/loop expansion, markers, key/time signatures, and clean note pairing.
+pub fn export_daw_midi(song: &SongData, name: &str) -> Vec<u8> {
+    midi_export::export_daw_midi(song, name)
 }

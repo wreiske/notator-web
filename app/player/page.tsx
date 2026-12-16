@@ -1564,6 +1564,29 @@ function PlayerContent() {
     downloadMidi(midiData, filename);
   }, [song, songName, channelMap]);
 
+  const handleExportDawMidi = useCallback(() => {
+    const doc = docRef.current;
+    if (!song || !doc) return;
+    const hasCustomMix = Boolean(
+      channelMap &&
+        (channelMap.overrides.size > 0 ||
+          channelMap.config.channels.some((c, i) => c !== song.channelConfig.channels[i]) ||
+          channelMap.config.volumes.some((v, i) => v !== song.channelConfig.volumes[i]) ||
+          channelMap.config.pans.some((p, i) => p !== song.channelConfig.pans[i])),
+    );
+    const report = doc.exportDawMidiReport(
+      songName || "",
+      hasCustomMix ? channelMap?.config : undefined,
+      hasCustomMix && channelMap ? [...channelMap.overrides] : undefined,
+    );
+    const filename = (songName || "export").replace(/\s+/g, "_") + "_daw.mid";
+    downloadMidi(report.bytes, filename);
+    const dataTracks = Math.max(0, report.trackCount - 1);
+    showNotice(
+      `Exported ${filename}: ${dataTracks} track(s), ${report.noteCount} notes (${report.ppqn} PPQN).`,
+    );
+  }, [song, songName, channelMap, showNotice]);
+
   const handleExportPortsMidi = useCallback(() => {
     const doc = docRef.current;
     if (!song || !doc) return;
@@ -3616,6 +3639,7 @@ function PlayerContent() {
         onUpgradeSon={handleUpgradeSon}
         onImportMidi={() => triggerAuxImport("mid", ".mid,.MID,.midi")}
         onExportMidi={handleExportMidi}
+        onExportDawMidi={handleExportDawMidi}
         onExportPortsMidi={handleExportPortsMidi}
         onExportPatternMidi321={handleExportPatternMidi321}
         onLoadArr={() => triggerAuxImport("arr", ".arr,.ARR")}

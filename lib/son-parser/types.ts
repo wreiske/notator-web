@@ -767,6 +767,50 @@ export interface MidiImportReport {
   importedSlots: number[];
 }
 
+export interface DawMidiExportOptions {
+  scope?: "auto" | "arrange" | "allPatterns";
+  pattern?: number;
+  layout?: "channel" | "slot" | "port";
+  gmMapping?: "off" | "auto" | "preserveExplicit";
+  openLoopRepeats?: number;
+  sanitizeNotes?: boolean;
+  includeMarkers?: boolean;
+  includeTextAndLyrics?: boolean;
+  includeKeySignature?: boolean;
+  includeSysex?: boolean;
+  includeSetupOnlyChannels?: boolean;
+  chaseLeadInSetup?: boolean;
+  emitChannelPrefix?: boolean;
+  emitInstrumentNames?: boolean;
+}
+
+export interface DawMidiTrackSummary {
+  name: string;
+  instrument: string | null;
+  port: number;
+  channel: number | null;
+  program: number | null;
+  isDrum: boolean;
+  notes: number;
+  controllers: number;
+  sysex: number;
+}
+
+export interface DawMidiExportReport {
+  bytes: Uint8Array;
+  ppqn: number;
+  trackCount: number;
+  noteCount: number;
+  totalTicks: number;
+  scopeUsed: string;
+  markers: number;
+  tempoChanges: number;
+  hangingNotesFixed: number;
+  orphanOffsDropped: number;
+  overlapsResolved: number;
+  tracks: DawMidiTrackSummary[];
+}
+
 export type QuantizeModeName =
   | "musicalI"
   | "musicalII"
