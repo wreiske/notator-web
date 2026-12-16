@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { BookOpen, Check, ArrowUpRight, Cloud, Users, History, CircleCheck } from "lucide-react";
+import { ArrowRight, Check, ArrowUpRight, Cloud, Users, History, CircleCheck } from "lucide-react";
 import {
   ArrowLink,
   Kicker,
@@ -32,7 +32,7 @@ export default function HomePage() {
       <div className="nt-container nt-opening">
         <section className="nt-hero" aria-labelledby="studio-heading">
           <div className="nt-lede">
-            <Kicker>MIDI sequencer &amp; score editor</Kicker>
+            <Kicker>MIDI sequencer, .SON converter &amp; score editor</Kicker>
             <h1 id="studio-heading">
               Your Atari ST <br />
               studio,{" "}
@@ -44,14 +44,15 @@ export default function HomePage() {
               </em>
             </h1>
             <p>
-              Play and edit original Notator SL and Creator <strong>.SON</strong> files in your
-              browser. Use built-in sounds or connect your own MIDI gear.
+              Play, edit, and convert original C-Lab Notator SL and Creator <strong>.SON</strong>{" "}
+              files to Standard MIDI (<strong>.MID</strong>) in your browser. Open{" "}
+              <strong>.ST</strong> disk images, use built-in sounds, or connect MIDI gear.
             </p>
             <div className="nt-actions">
               <OpenPlayer id="cta-open-player" />
-              <Link href="/guides/getting-started" prefetch={false} className="nt-button nt-soft">
-                <BookOpen size={19} aria-hidden />
-                Getting started
+              <Link href="/son-to-midi" prefetch={false} className="nt-button nt-soft">
+                <ArrowRight size={19} aria-hidden />
+                Convert .SON to MIDI
               </Link>
             </div>
             <p className="nt-trust">

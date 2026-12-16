@@ -17,6 +17,13 @@ import { demos } from "./demos";
 import { definitions } from "./glossary";
 import { questions } from "./faq";
 import { differences, advances } from "./differences";
+import {
+  converterComparison,
+  converterFaqs,
+  converterSteps,
+  exportModes,
+  supportedFormats,
+} from "./converter";
 import type { SearchItem } from "./search";
 import type { Guide } from "./types";
 
@@ -27,7 +34,9 @@ export const paths = [
 ];
 
 const keywords: Record<StaticPath, string> = {
-  "/": "atari st home web community",
+  "/": "atari st home web community sequencer son to midi converter",
+  "/son-to-midi":
+    "atari st c-lab emagic creator notator sl son to mid midi converter online free daw logic cubase ableton reaper reason export smf",
   "/features": "interactive four part mixer mute solo studio tour controls",
   "/community": "public upload browse rate members share listen comment",
   "/player": "open song open son local midi play edit song sequencer web app",
@@ -42,11 +51,11 @@ const keywords: Record<StaticPath, string> = {
 };
 const shortcuts = [
   "/player",
+  "/son-to-midi",
   "/guides/getting-started",
   "/guides/upload-son-files",
   "/demos",
   "/guides/auto-map",
-  "/compatibility",
 ];
 export function searchIndex(): SearchItem[] {
   const pages: SearchItem[] = (Object.keys(publicPages) as StaticPath[]).map((path) => ({
@@ -118,7 +127,7 @@ export function searchIndex(): SearchItem[] {
 }
 
 const summary =
-  "Notator Online plays and edits Atari ST C-Lab Notator SL and Creator .SON files in a browser. It runs a Rust engine compiled to WebAssembly. Local playback and editing need no account. The free private drive has 20 MB of storage including retained versions.";
+  "Notator Online plays, edits, and converts Atari ST C-Lab Notator SL and Creator .SON, .BON, and .ST disk image files to Standard MIDI (.MID) in a browser. It runs a Rust engine compiled to WebAssembly. Local playback, editing, and MIDI conversion need no account. The free private drive has 20 MB of storage including retained versions.";
 const scope =
   "Reference comparisons use Notator SL 3.21 running under Hatari. Matching MIDI messages, saved changes or print measurements apply to the tested cases only. Browser synth sounds are approximations. Full parity is unproven.";
 const link = (text: string, path: string) => "[" + text + "](" + absolute(path) + ")";
@@ -204,6 +213,15 @@ export function fullDocs() {
         (a) => "### " + a.title + "\n\n" + a.body + " " + link(a.link, "/guides/" + a.guide),
       ),
       table(differences),
+      "## Atari ST .SON to MIDI converter",
+      absolute("/son-to-midi"),
+      converterSteps.map((s, i) => i + 1 + ". " + s.name + " — " + s.text).join("\n"),
+      table(exportModes),
+      table(converterComparison),
+      table(supportedFormats),
+      ...converterFaqs.map(
+        (q) => "### " + q.question + "\n\n" + q.answer + " " + link(q.linkLabel, q.linkHref),
+      ),
       ...features.map((f) =>
         [
           "## " + f.title,

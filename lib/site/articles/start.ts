@@ -91,7 +91,7 @@ export const firstSteps: Guide[] = [
       },
       {
         title: "Keep the right master",
-        body: "Keep the original .SON even if you also export a .MID. The Notator file can carry score layout, loops, comments and working settings that other sequencers won’t reconstruct from MIDI. To share the sound itself, make an audio recording of the performance through your chosen instrument.",
+        body: "Keep the original .SON even if you [convert a .SON file to Standard MIDI (.MID)](/son-to-midi). The Notator file can carry score layout, loops, comments and working settings that other sequencers won’t reconstruct from MIDI. To share the sound itself, make an audio recording of the performance through your chosen instrument.",
       },
     ],
     related: ["atari-disk-images", "export-midi", "sysex-and-banks"],

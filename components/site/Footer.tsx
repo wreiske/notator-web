@@ -9,6 +9,7 @@ const links = [
     "Studio",
     [
       ["Open player", "/player"],
+      [".SON to MIDI converter", "/son-to-midi"],
       ["Features", "/features"],
       ["What’s different", "/whats-new"],
       ["Demo songs", "/demos"],
@@ -20,6 +21,7 @@ const links = [
     [
       ["Getting started", "/guides/getting-started"],
       ["Import old songs", "/guides/upload-son-files"],
+      ["Convert .SON to .MID", "/guides/export-midi"],
       ["MIDI setup", "/guides/connect-midi"],
       ["All guides", "/guides"],
       ["Glossary", "/glossary"],

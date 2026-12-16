@@ -19,6 +19,7 @@ const links = [
   ["Community", "/community"],
 ];
 const more = [
+  [".SON to MIDI", "/son-to-midi"],
   ["What’s different", "/whats-new"],
   ["Glossary", "/glossary"],
   ["FAQ", "/faq"],

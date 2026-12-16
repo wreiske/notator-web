@@ -119,7 +119,7 @@ const entries: [string, string, string, string?][] = [
   ],
   [
     ".MID",
-    "A Standard MIDI File for exchanging a performance between programs. Keep the .SON alongside it for Notator’s own pattern structure and score settings.",
+    "A Standard MIDI File for exchanging a performance between Notator and modern DAWs. Convert .SON to .MID with four export modes, or import Format 0/1 .MID files back into editable .SON patterns.",
     "import-midi",
     "SMF .midi",
   ],
@@ -210,7 +210,7 @@ const entries: [string, string, string, string?][] = [
   ],
   [
     ".SON",
-    "The native Notator SL and Creator song file. It can contain MIDI tracks, arrangement instructions, notation and data for the original hardware.",
+    "The native Atari ST C-Lab Creator and Emagic Notator SL song file. It stores MIDI tracks, Arrange patterns, score notation and hardware setup data, and can be played or converted to .MID online.",
     "son-file-format",
   ],
   [

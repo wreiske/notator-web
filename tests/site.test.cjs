@@ -158,6 +158,9 @@ test("search handles natural tasks, model spellings and common music vocabulary"
   assert.equal(search(index, "convert .SON to .MID")[0].path, "/faq#convert");
   assert.equal(search(guideCards, "convert .SON to .MID")[0].path, "/guides/export-midi");
   assert.equal(search(index, "create free account")[0].path, "/faq#login");
+  assert(paths.includes("/son-to-midi"));
+  assert(search(index, "atari st son to midi converter").some((c) => c.path === "/son-to-midi"));
+  assert(fullDocs().includes(absolute("/son-to-midi")));
   assert.equal(search(index, "  "), index);
   assert.equal(search(index, "zxqq zzqz").length, 0);
   assert(search(guideCards, "floppy disk").some((c) => c.path.endsWith("atari-disk-images")));

@@ -379,22 +379,26 @@ export const midiGuides: Guide[] = [
     aliases: ["SON to MIDI", "export MIDI file"],
     topic: "MIDI & hardware",
     art: "disk",
-    title: "Convert a Notator .SON to a MIDI file",
+    title: "Convert Atari ST .SON to a MIDI (.MID) file",
     description:
-      "Choose the right .MID export for a DAW, a classic setup or a single pattern. Check the tempo map, ports, instrument assignments and first notes.",
+      "Convert C-Lab Notator SL and Creator .SON files to Standard MIDI (.MID) in your browser. Compare DAW, GM, multi-port, and 3.21 exports for Logic or Cubase.",
     keywords:
-      "convert SON to MID Standard MIDI File SMF DAW Logic Cubase Ableton Reaper MIDI port 3.21 export multitrack",
+      "convert Atari ST C-Lab Emagic Creator Notator SON to MID Standard MIDI File SMF DAW Logic Pro Cubase Ableton Live Reaper Reason FL Studio GarageBand MIDI port 3.21 export multitrack converter online free",
     action: pickSong,
     parts: [
       {
         title: "Keep the original alongside the export",
-        body: "Open a copy of the .SON. Listen through the intro and a pattern change. Note the first sounding bar, tempo and the track that carries the tune. A MIDI file carries musical messages. Keep the .SON for its editable pattern structure and score settings.",
+        body: "Open a copy of the .SON in [the .SON to MIDI converter](/son-to-midi) or directly in [the player](/player?open=1). Everything runs locally in your browser. Listen through the intro and a pattern change, and note the first sounding bar, tempo and lead part. A MIDI file carries musical messages. Keep the .SON for its editable pattern structure and score settings.",
       },
       {
-        title: "Choose one of three exports",
-        body: "Open **File**. Pick the command that matches what the receiving program needs. For a modern synth, [check Auto Map](/guides/auto-map) before using the first option.",
+        title: "Choose one of four MIDI exports",
+        body: "Open **File**. Pick the command that matches what the receiving program needs. For a modern synth, [check Auto Map](/guides/auto-map) before using the DAW or song exports.",
         table: [
           ["File command", "What you get"],
+          [
+            "Export MIDI for DAW (.MID)",
+            "SMF Type 1 with one track per port and channel, track names, markers, tempo/key/time signatures, lead-in chase, note cleanup, and smart GM mapping",
+          ],
           [
             "Export Song as MIDI (.MID)",
             "Tracks grouped by source slot with the applied GM channel map and mixer defaults",
@@ -407,6 +411,16 @@ export const midiGuides: Guide[] = [
             "Export Pattern 3.21 MIDI",
             "A single pattern using the original sequencer’s export rules",
           ],
+        ],
+        note: "You can also right-click any track row in Tracks and export a single track as MIDI.",
+      },
+      {
+        title: "Use DAW export for Logic, Cubase, Ableton or Reaper",
+        body: "Choose **File → Export MIDI for DAW (.MID)** when importing an Atari song into Logic Pro, Cubase, Ableton Live, Reaper, Reason, FL Studio or MuseScore. It writes a Standard MIDI File Type 1 arranged with one track per `(port, channel)` destination alongside track and instrument names.",
+        steps: [
+          "Section markers, tempo changes, time signatures, key signatures, and embedded text or lyric events travel cleanly to Track 0.",
+          "Pre-bar-1 lead-in setup (bank, program, volume, pan, expression and pitch wheel) is chased to tick 0 so patches sound from beat one.",
+          "Note sanitization fixes zero-length notes, resolves overlapping hits, drops orphan note-offs and resets sustain at the end so instruments do not hang.",
         ],
       },
       {

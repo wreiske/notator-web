@@ -35,7 +35,7 @@ export async function generateMetadata(route: Route) {
 
 export default async function GuidePage(route: Route) {
   const { guide, path, minutes, count, image } = await article(route);
-  const { title, description, art, topic, parts, action } = guide;
+  const { title, description, keywords, art, topic, parts, action } = guide;
   const outline = (
     <ol>
       {parts.map(({ title }) => (
@@ -60,6 +60,7 @@ export default async function GuidePage(route: Route) {
           image: absolute(image),
           inLanguage: "en",
           articleSection: topic,
+          keywords,
           wordCount: count,
           timeRequired: "PT" + minutes + "M",
           isAccessibleForFree: true,

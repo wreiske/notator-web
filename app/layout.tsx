@@ -19,7 +19,8 @@ export const metadata: Metadata = {
   metadataBase: new URL("https://notator.online"),
   title: "Notator Online",
   applicationName: "Notator Online",
-  description: "A web sequencer, editor and private library for Atari ST Notator SL and Creator songs.",
+  description:
+    "Play, edit, and convert Atari ST Notator SL and Creator .SON files to Standard MIDI (.MID) in your browser.",
   referrer: "strict-origin-when-cross-origin",
   icons: {apple: "/studio/mark.png"},
 };

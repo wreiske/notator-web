@@ -125,6 +125,7 @@ function heading(face, title) {
 
 const covers = [
   ["/", "Atari ST MIDI sequencer"],
+  ["/son-to-midi", "Atari ST .SON to MIDI converter", "disk", "Converter"],
   ["/player", "Open the sequencer", "keys"],
   ["/community", "Community songs", "listen"],
   ["/guides", "Guides and how-tos", "disk"],
@@ -223,7 +224,7 @@ async function render() {
   for (const [url, title, object, subtitle] of covers) {
     const dir = path.join("public", shareImage(url));
     fs.mkdirSync(path.dirname(dir), { recursive: true });
-    const line = subtitle ?? (object ? "Notator Online" : "MIDI sequencer & score editor");
+    const line = subtitle ?? (object ? "Notator Online" : "Sequencer & .SON converter");
     const cover = svg(
       1200,
       630,

@@ -16,11 +16,12 @@ export const features: Feature[] = [
     id: "son-player",
     art: "disk",
     name: "Song player",
-    title: "An Atari .SON player for your browser",
+    title: "Atari ST .SON player & MIDI converter",
     summary:
-      "Open an original Notator or Creator file, listen with the built-in synth and explore the arrangement. Start locally, even with a full .ST disk image.",
+      "Open an Atari ST Notator SL or Creator .SON file, play it with the built-in synth, browse .ST floppy images, and convert songs to Standard MIDI (.MID).",
     lead: "Start with the file you have. Pick a format below for the shortest route into the music.",
     action: pickSong,
+    extra: [".SON to MIDI converter", "/son-to-midi"],
     area: "playback",
     examples: [
       [
@@ -34,8 +35,8 @@ export const features: Feature[] = [
         "recover-damaged-songs",
       ],
       [
-        "Bring the music into a DAW",
-        "Keep the .SON for editable patterns and notation. Export a mapped MIDI arrangement, a single pattern or an ordered file with separate port tracks for an external rig.",
+        "Convert .SON to MIDI for a DAW",
+        "Keep the .SON for editable patterns and notation. Export MIDI for DAW (.MID) for clean multitrack stems, a GM-mapped song, a single pattern 3.21 export, or an ordered multi-port file for an external rig.",
         "export-midi",
       ],
     ],

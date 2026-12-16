@@ -69,8 +69,26 @@ export const questions = [
     [
       "convert",
       "Can I convert .SON to .MID?",
-      "Yes. Use Export Song as MIDI for the applied GM map, Export Original MIDI by Port to preserve ordered hardware messages, or Export Pattern 3.21 MIDI for one pattern. Keep your .SON to preserve its score and arrangement settings.",
+      "Yes. Everything runs locally in your browser via Rust/WebAssembly. Use Export MIDI for DAW (.MID) for multitrack Logic, Cubase, Ableton, Reaper, or Reason import, Export Song as MIDI for GM playback, Export Original MIDI by Port for hardware messages, or Export Pattern 3.21 MIDI for one pattern. Keep your .SON to preserve its score and arrangement settings.",
       "export-midi",
+    ],
+    [
+      "creator-compat",
+      "Does Notator Online open C-Lab Creator and Emagic Notator SL files?",
+      "Yes. The parser reads both C-Lab Creator and Emagic Notator SL .SON and .BON songs on the Atari ST, including 3.21 arrangements and earlier 32-byte track header songs at 192 and 384 PPQN.",
+      "son-file-format",
+    ],
+    [
+      "daw-import",
+      "How do I import Atari ST Notator songs into Logic Pro, Cubase, Ableton, or Reaper?",
+      "Open your .SON, .BON, or .ST disk song in Notator Online, review Auto Map if needed, and choose File → Export MIDI for DAW (.MID). It writes a clean SMF Type 1 file with per-channel tracks, instrument names, tempo map, markers, and repaired note-offs.",
+      "export-midi",
+    ],
+    [
+      "midi-to-son",
+      "Can I convert a Standard MIDI (.MID) file into a Notator .SON file?",
+      "Yes. Open the player, start a blank or existing song, and choose File → Import Standard MIDI (.MID) to load Format 0 or Format 1 MIDI files into editable patterns, then save a .SON file.",
+      "import-midi",
     ],
     [
       "dates",

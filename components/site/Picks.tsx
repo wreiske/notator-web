@@ -4,25 +4,25 @@ import { ArrowLink, Illustration, Kicker } from "./Shared";
 
 const paths = [
   {
+    name: "Convert .SON to MIDI",
+    href: "/son-to-midi",
+    art: "disk",
+    sub: ".SON to .MID converter",
+    body: "Turn Atari ST Notator SL and Creator .SON, .BON, or .ST disk files into DAW-ready Standard MIDI (.MID) locally in your browser.",
+  },
+  {
     name: "Open your first song",
     href: "/guides/getting-started",
-    art: "disk",
+    art: "listen",
     sub: "Getting started",
-    body: "Find an old .SON file or try a demo. Learn the transport and hear the first few bars.",
+    body: "Drop in an old .SON file or try a demo. Learn the transport, Auto Map sounds, and hear the first few bars.",
   },
   {
     name: "Connect your MIDI gear",
     href: "/guides/connect-midi",
     art: "midi",
     sub: "MIDI setup",
-    body: "Play a hardware synth, route a keyboard, and check which channels you’re hearing.",
-  },
-  {
-    name: "Share a private drive",
-    href: "/guides/share-a-drive",
-    art: "cloud",
-    sub: "Collaboration",
-    body: "Invite a bandmate to listen or edit, follow playback together, and save revisions.",
+    body: "Play a hardware synth, route a 6-port studio, and check which channels you’re hearing.",
   },
 ] as const;
 

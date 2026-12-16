@@ -4,12 +4,13 @@
 
 **🌐 Live Demo: [notator.online](https://notator.online)**
 
-A browser-based sequencer, score editor and player for **Notator SL 3.21** `.SON` files, built with modern Web Audio and Web MIDI APIs. A tribute to the legendary C-Lab/eMagic Notator sequencer for the Atari ST.
+A browser-based sequencer, **Atari ST `.SON` to MIDI converter**, score editor and player for **C-Lab / eMagic Notator SL 3.21 and Creator** `.SON` files, built with Rust/WebAssembly, Web Audio, and Web MIDI APIs.
 
-Explore the [interactive studio tour](https://notator.online/features), [guides](https://notator.online/guides), [demo songs](https://notator.online/demos) and [Notator SL compatibility checklist](https://notator.online/compatibility). See [Website maintenance](docs/website.md) for the public pages, artwork, search and export checks.
+Explore the **[Online Atari ST .SON to MIDI Converter](https://notator.online/son-to-midi)**, [interactive studio tour](https://notator.online/features), [guides](https://notator.online/guides), [demo songs](https://notator.online/demos) and [Notator SL compatibility checklist](https://notator.online/compatibility). See [Website maintenance](docs/website.md) for the public pages, artwork, search and export checks.
 
 ## ✨ Features
 
+- **Convert Atari ST `.SON`, `.BON`, and `.ST` disk songs to Standard MIDI (`.MID`)** locally in your browser — with DAW-ready SMF Type 1 export (for Logic Pro, Cubase, Ableton Live, Reaper, and Reason), GM song export, multi-port SysEx export, single-pattern 3.21 export, and `.MID` to `.SON` import.
 - Play patterns, loops and four Arrange chains with either Atari ST clock timing or exact BPM. Mute and solo tracks, change tempo, and follow the same track through pattern changes.
 - Use browser instruments or route MIDI to external devices. Review Auto Map suggestions, inspect setup data and audition compatible [device banks](docs/device-setup.md).
 - Record MIDI, enter chords in steps, edit notes in the piano roll or vertical Matrix, draw controller data in Hyper Edit and apply saved Transform and Groove settings.
