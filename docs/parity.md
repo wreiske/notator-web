@@ -1,6 +1,6 @@
 # Compatibility with Notator SL 3.21
 
-This report compares the player and its Rust library with Notator SL 3.21 running under Hatari. Each result has a specific scope. An exact event comparison establishes what will be sent or saved. Audio latency, a device's sound, page appearance and interaction with the physical equipment need separate checks.
+This report compares the player and its Rust library with Notator SL 3.21 running under Hatari. Each result has a specific scope. An exact event comparison establishes what will be sent or saved. Audio latency, a device's sound, page appearance and interaction with the physical equipment need separate checks. For the full feature-by-feature parity checklist and remaining milestones across Rust, WASM and the web player, see the [Notator SL 3.21 parity roadmap](parity-roadmap.md).
 
 | Area | What was measured | Remaining uncertainty |
 | --- | --- | --- |

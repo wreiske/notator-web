@@ -64,6 +64,85 @@ pub use schedule::{
     pattern_tracks, row_tracks, tempo_map, HeldKey,
 };
 
+/// A single event emitted by [`merge_tracks`] across multiple tracks with resolved dispatch order.
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "wasm", derive(Serialize))]
+#[cfg_attr(feature = "wasm", serde(rename_all = "camelCase"))]
+pub struct ScheduledEvent {
+    pub tick: u32,
+    pub original_tick: u32,
+    pub track_index: usize,
+    pub slot: u16,
+    pub port: u8,
+    pub channel: u8,
+    pub event: TrackEvent,
+}
+
+/// Merge expanded [`PlayTrack`] streams into a single timeline honoring Notator SL 3.21's
+/// `Play Algorithm` (`CR3 0x87`, `N:0x17c1c..0x17c50`, `N:0x1A07A`).
+///
+/// - `OldTrackByTrack`: drains every due event from track `i` at tick `T` before advancing to `i + 1`.
+/// - `NewInterleaved`: keeps consecutive Note Ons (`vel > 0`) and `Hardware` (`P_USER`) events
+///   together on track `i` at tick `T`, and yields to later tracks (`i + 1..`) whenever a track's
+///   next same-tick event is a non-NoteOn event (`ControlChange`, `ProgramChange`, `PitchWheel`,
+///   pressure, `SysEx`, or `NoteOff`), deferring that event to `T + 1`.
+pub fn merge_tracks(tracks: &[PlayTrack], algo: crate::options::PlayAlgorithm) -> Vec<ScheduledEvent> {
+    let total: usize = tracks.iter().map(|t| t.events.len()).sum();
+    let mut out = Vec::with_capacity(total);
+    let mut cursors = vec![0usize; tracks.len()];
+    let mut next_ticks: Vec<Option<u32>> = tracks
+        .iter()
+        .map(|t| t.events.first().map(TrackEvent::tick))
+        .collect();
+
+    loop {
+        let Some(min_tick) = next_ticks.iter().flatten().copied().min() else {
+            break;
+        };
+        for (ti, track) in tracks.iter().enumerate() {
+            while next_ticks[ti].is_some_and(|nt| nt <= min_tick) {
+                let idx = cursors[ti];
+                let ev = &track.events[idx];
+                let channel = track
+                    .event_channels
+                    .get(idx)
+                    .copied()
+                    .unwrap_or(track.channel);
+                let orig_tick = ev.tick();
+                out.push(ScheduledEvent {
+                    tick: min_tick,
+                    original_tick: orig_tick,
+                    track_index: ti,
+                    slot: track.slot,
+                    port: track.port,
+                    channel,
+                    event: ev.clone().with_tick(min_tick),
+                });
+                cursors[ti] = idx + 1;
+                if let Some(next_ev) = track.events.get(idx + 1) {
+                    let raw_next = next_ev.tick().max(min_tick);
+                    let stay_same_tick = match algo {
+                        crate::options::PlayAlgorithm::OldTrackByTrack => true,
+                        crate::options::PlayAlgorithm::NewInterleaved => matches!(
+                            next_ev,
+                            TrackEvent::NoteOn(n) if n.velocity > 0
+                        ) || matches!(next_ev, TrackEvent::Hardware(_)),
+                    };
+                    if raw_next > min_tick || stay_same_tick {
+                        next_ticks[ti] = Some(raw_next);
+                    } else {
+                        next_ticks[ti] = Some(min_tick.saturating_add(1));
+                        break;
+                    }
+                } else {
+                    next_ticks[ti] = None;
+                }
+            }
+        }
+    }
+    out
+}
+
 /// Apply Arrange transpose matching `N:0x14b22` and `N:0x14ab6`:
 /// - `NoteOn` / `NoteOff`: skipped if bit `out_ch` is set in `off_mask` (`hdr 0x042 + 4*port`).
 /// - `Aftertouch` (`0xA0` Poly Pressure): ALWAYS transposed regardless of `off_mask` (`N:0x14ab6`).

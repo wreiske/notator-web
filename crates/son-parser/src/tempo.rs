@@ -1150,6 +1150,158 @@ pub fn smooth_and_rebuild_ref(img: &mut SonImage) -> Option<usize> {
     Some(thinned_count)
 }
 
+/// Unitor Learn Mode (`CR3 0x8e..0x90`, `C:0x11cb4`, `C:0x13a54`, `N:0x18510..0x18574`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "wasm", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "wasm", serde(rename_all = "camelCase"))]
+pub enum UnitorLearnMode {
+    /// `CR3 0x8e` (`D7=-1`, `N:0x19fd9=0xB1`): records at every Tap / Click pulse.
+    SmpteTap,
+    /// `CR3 0x8f` (`D7=1`, `N:0x19fd9=0xA3`): records on `0xFA` Start and every 6th `0xF8` pulse (`1/16`).
+    SmpteMidi,
+    /// `CR3 0x90` (`D7=2`, `N:0x19fd9=0xA0`): records on start and internal tempo changes.
+    SmpteIntern,
+}
+
+/// Captured anchor pair recorded into Slot 5 by `N:0x18510..0x18574`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "wasm", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "wasm", serde(rename_all = "camelCase"))]
+pub struct UnitorLearnAnchor {
+    pub raw_tick: u32,
+    pub smpte_subframes: u32,
+    pub bpm_100: u16,
+    #[cfg_attr(feature = "wasm", serde(default))]
+    pub bpm_frac: u8,
+}
+
+/// Stateful capture helper mirroring `NOTATOR.PRG`'s live Unitor learn interrupt triggers.
+#[derive(Debug, Clone)]
+pub struct UnitorLearnRecorder {
+    pub mode: UnitorLearnMode,
+    pub fps: SmpteFps,
+    clock_countdown: u8,
+    anchors: Vec<UnitorLearnAnchor>,
+}
+
+impl UnitorLearnRecorder {
+    pub fn new(mode: UnitorLearnMode, fps: SmpteFps) -> Self {
+        Self {
+            mode,
+            fps,
+            clock_countdown: 0,
+            anchors: Vec::new(),
+        }
+    }
+
+    pub fn record_tap(&mut self, raw_tick: u32, smpte_subframes: u32, tempo_10000: u32) {
+        self.push_anchor(raw_tick, smpte_subframes, tempo_10000);
+    }
+
+    /// Mirror `N:0x18a7e` / `N:0x1891a..0x1893c`: records on `0xFA` Start (`is_start`) and
+    /// then every 6th `0xF8` MIDI Clock pulse (reload `0x1a34a = 5` after decrement hits 0).
+    pub fn record_midi_clock(
+        &mut self,
+        raw_tick: u32,
+        smpte_subframes: u32,
+        is_start: bool,
+        tempo_10000: u32,
+    ) -> bool {
+        if is_start {
+            self.clock_countdown = 6;
+            self.push_anchor(raw_tick, smpte_subframes, tempo_10000);
+            return true;
+        }
+        if self.clock_countdown > 1 {
+            self.clock_countdown -= 1;
+            return false;
+        }
+        self.clock_countdown = 6;
+        self.push_anchor(raw_tick, smpte_subframes, tempo_10000);
+        true
+    }
+
+    pub fn record_intern_tempo(&mut self, raw_tick: u32, smpte_subframes: u32, tempo_10000: u32) {
+        self.push_anchor(raw_tick, smpte_subframes, tempo_10000);
+    }
+
+    fn push_anchor(&mut self, raw_tick: u32, smpte_subframes: u32, tempo_10000: u32) {
+        let t = tempo_10000.clamp(TEMPO_10000_MIN, TEMPO_10000_MAX);
+        self.anchors.push(UnitorLearnAnchor {
+            raw_tick,
+            smpte_subframes,
+            bpm_100: (t / 100) as u16,
+            bpm_frac: (t % 100) as u8,
+        });
+    }
+
+    pub fn anchors(&self) -> &[UnitorLearnAnchor] {
+        &self.anchors
+    }
+
+    pub fn commit(&self, img: &mut SonImage) -> usize {
+        commit_unitor_learn(img, self.mode, self.fps, &self.anchors)
+    }
+}
+
+/// Encode captured Unitor Learn Mode `(tick, smpte_subframes, bpm)` anchors into Slot 5
+/// (`N:0x18510..0x18574`) and run post-stop analysis (`C:0x2d672 -> C:0x3d0a6`):
+/// - `SmpteTap` & `SmpteMidi` (`D0 = 1`): writes raw anchors then invokes `smooth_and_rebuild_ref`.
+/// - `SmpteIntern` (`D0 = 0`): writes internal tempo/SMPTE anchors directly to Slot 5.
+/// Returns the number of events written into Slot 5.
+pub fn commit_unitor_learn(
+    img: &mut SonImage,
+    mode: UnitorLearnMode,
+    fps: SmpteFps,
+    anchors: &[UnitorLearnAnchor],
+) -> usize {
+    if anchors.is_empty() {
+        return 0;
+    }
+    let mut clean: Vec<UnitorLearnAnchor> = anchors
+        .iter()
+        .copied()
+        .filter(|a| a.raw_tick <= 0x000F_FFFE)
+        .collect();
+    clean.sort_by_key(|a| (a.raw_tick, a.smpte_subframes));
+    clean.dedup_by_key(|a| a.raw_tick);
+    if clean.is_empty() {
+        return 0;
+    }
+
+    let events: Vec<Event> = clean
+        .iter()
+        .map(|a| {
+            let tempo_10000 = u32::from(a.bpm_100) * 100 + u32::from(a.bpm_frac % 100);
+            let mut ev = encode_tempo_event(&TempoEvent {
+                tick: a.raw_tick,
+                tempo_10000,
+                smpte_subframes: Some(a.smpte_subframes),
+                legacy_6byte: false,
+                quant: 0x10,
+            });
+            // Match `N:0x18510..0x18574`: `byte4 = ((bpm_frac & 0x7F) << 1) | 1`.
+            ev.lead[4] |= 0x01;
+            ev
+        })
+        .collect();
+
+    let tb = TrackBlock {
+        header: make_ref_header(img, fps, RefOrigin::Variable),
+        leading_ext: Vec::new(),
+        events,
+        end_mark: [0x7F, 0xFF, 0xFF, 0xFF, 0x00, 0x00],
+        trailer: Vec::new(),
+    };
+    commit_track_unmarked(img, SLOT_REF, tb);
+
+    if matches!(mode, UnitorLearnMode::SmpteTap | UnitorLearnMode::SmpteMidi) && clean.len() >= 2 {
+        smooth_and_rebuild_ref(img);
+    }
+
+    img.track(SLOT_REF).map_or(0, |t| t.events.len())
+}
+
 // ── 6. Transform Operations on `P_USER 1` (`C:0x33040..0x332de`) ────────────
 
 /// Apply a Transform operation to `P_USER 1` tempo events in `slot` within `tick_range`

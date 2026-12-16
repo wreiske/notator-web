@@ -17,6 +17,12 @@ import {
   type Ref,
 } from "react";
 import {
+  formatTicksAsMs,
+  normalizeMouseButton,
+  normalizeMouseButtonsMask,
+} from "@/lib/notator/mouse-ux";
+import { useMouseUx } from "@/lib/ui/mouse-ux-context";
+import {
   ChevronLeft,
   ChevronRight,
   ChevronUp,
@@ -112,6 +118,9 @@ interface Props {
   snap: number;
   channel: number;
   drumNames?: string[];
+  lengthTimeDisplay?: boolean;
+  bpm?: number;
+  hiRes1536?: boolean;
   select: (index: number) => void;
   audition?: (key: number, velocity: number) => void;
   edit: (edit: EventEdit) => string | void;
@@ -286,6 +295,9 @@ const NoteShape = memo(function NoteShape({
   draft,
   tool,
   velocity,
+  lengthTimeDisplay,
+  bpm = 120,
+  hiRes1536 = false,
 }: {
   n: MatrixNote;
   first: number;
@@ -299,12 +311,21 @@ const NoteShape = memo(function NoteShape({
   draft: boolean;
   tool: Tool;
   velocity: boolean;
+  lengthTimeDisplay?: boolean;
+  bpm?: number;
+  hiRes1536?: boolean;
 }) {
   const x = gutter + (n.key - first) * 8 + 1;
   const y = (n.fileTick - top) / step;
   const end = (n.fileTick + (n.length ?? step * 4) - top) / step;
   const color = draft ? cyan : selected ? highlight : accent;
   const drawHeight = Math.max(2.5, end - y);
+  const lengthLabel =
+    n.length == null
+      ? "missing release"
+      : lengthTimeDisplay
+        ? `${n.length}t (${formatTicksAsMs(n.length, bpm, hiRes1536)})`
+        : `${n.length} ticks`;
   const label =
     (drumNames?.[n.key]?.trim() || midiNoteName(n.key)) +
     " · " +
@@ -312,7 +333,7 @@ const NoteShape = memo(function NoteShape({
     " · " +
     n.velocity +
     " · " +
-    (n.length == null ? "missing release" : n.length + " ticks");
+    lengthLabel;
   return (
     <g
       data-note={n.index}
@@ -396,11 +417,15 @@ export function EventMatrix({
   snap,
   channel,
   drumNames,
+  lengthTimeDisplay = false,
+  bpm = 120,
+  hiRes1536 = false,
   select,
   audition,
   edit,
   ref,
 }: Props) {
+  const { swapMouseButtons } = useMouseUx();
   const { events, fileTickScale: scale, revision } = snapshot;
   const focused = matrixSource(events, focus);
   const at =
@@ -664,7 +689,9 @@ export function EventMatrix({
   }
 
   function start(e: PointerEvent<SVGSVGElement>) {
-    if (gesture.current || pan.current || !e.isPrimary || ![0, 2].includes(e.button)) return;
+    const btn = normalizeMouseButton(e.button, swapMouseButtons);
+    const btns = normalizeMouseButtonsMask(e.buttons, swapMouseButtons);
+    if (gesture.current || pan.current || !e.isPrimary || ![0, 2].includes(btn)) return;
     const { x, y } = pointer(e, height);
     const mark = (e.target as Element).closest("[data-note]");
     if (tool === "pan" || (e.pointerType === "touch" && tool === "select" && !mark && y < rows)) {
@@ -686,26 +713,26 @@ export function EventMatrix({
       return;
     }
     const native = atari && e.pointerType === "mouse";
-    const useGrab = native && (e.button === 2 || tool === "select") && x < keys * 8;
+    const useGrab = native && (btn === 2 || tool === "select") && x < keys * 8;
     const grab = useGrab ? matrixGrab(notes, key, top + Math.floor(y) * step, top, step) : undefined;
     const note = useGrab ? grab?.note : mark
       ? matrixSource(events, Number(mark.getAttribute("data-note")))
       : undefined;
     const veloc = native && tool === "select" && velocity;
-    let mode = !veloc && e.button === 2 ? "draw" : tool;
+    let mode = !veloc && btn === 2 ? "draw" : tool;
     if (mode === "select" && !note && !veloc) {
       if (e.detail < 2) return;
       mode = "draw";
     }
     if (mode === "erase" && !note) return;
-    const lift = e.button === 2 ? note : undefined;
+    const lift = btn === 2 ? note : undefined;
     const sample = native ? sampled.current : focused ?? sampled.current;
     const template = sample ?? stampDefaults(scale, channel < 0 ? 0 : channel);
     const drag: Gesture = {
       pointer: e.pointerId,
       revision,
       mode,
-      toggle: e.button === 2,
+      toggle: btn === 2,
       x,
       y,
       source: mode === "draw" ? lift : note,
@@ -715,7 +742,7 @@ export function EventMatrix({
     e.currentTarget.setPointerCapture(e.pointerId);
     gesture.current = drag;
     if (veloc) {
-      holdVelocity(drag, e.buttons || (e.button === 2 ? 2 : 1), e.ctrlKey);
+      holdVelocity(drag, btns || (btn === 2 ? 2 : 1), e.ctrlKey);
       return;
     }
     if (mode === "select" && note) {
@@ -784,12 +811,13 @@ export function EventMatrix({
       return;
     }
     if (e.pointerId !== drag.pointer || drag.revision !== revision) return;
+    const btns = normalizeMouseButtonsMask(e.buttons, swapMouseButtons);
     if (drag.veloc) {
       const inside = x >= 0 && x < keys * 8 && y >= 0 && y < rows;
       drag.veloc.note = inside
         ? matrixGrab(notes, p.key, top + Math.floor(y) * step, top, step)?.note
         : undefined;
-      drag.veloc.buttons = e.buttons & 3;
+      drag.veloc.buttons = btns & 3;
       drag.veloc.control = e.ctrlKey;
       if (!e.ctrlKey) drag.veloc.reset = false;
       setHover(inside ? p : undefined);
@@ -812,7 +840,7 @@ export function EventMatrix({
     if (drag.motion && drag.source) {
       drag.motion = mouseMotion(
         drag.motion, drag.source, Math.floor(drag.y), Math.floor(x), Math.floor(y),
-        e.buttons, first, top, step, snap,
+        btns, first, top, step, snap,
       );
       const n = drag.motion.note;
       const s = drag.source;
@@ -906,6 +934,9 @@ export function EventMatrix({
         draft={draft}
         tool={tool}
         velocity={velocity}
+        lengthTimeDisplay={lengthTimeDisplay}
+        bpm={bpm}
+        hiRes1536={hiRes1536}
       />
     );
   }
@@ -1046,7 +1077,13 @@ export function EventMatrix({
               ? describe(readout)
               : null}
           {last
-            ? ` · v${last.velocity} · ${last.length ?? "?"} ticks`
+            ? ` · v${last.velocity} · ${
+                last.length == null
+                  ? "?"
+                  : lengthTimeDisplay
+                    ? formatTicksAsMs(last.length, bpm, hiRes1536)
+                    : `${last.length} ticks`
+              }`
             : velocity && readout?.velocity != null && !preview ? ` · v${readout.velocity}` : ""}
           {preview && last && (preview.notes.length > 1 || preview.erase.length > 1)
             ? ` · +${preview.notes.length} −${preview.erase.length}`

@@ -267,3 +267,8 @@ these fields): 0x3F0 (from 0x006), 0x330–0x36F (groove defaults when
   analysis used a linear-sweep disassembly made in a scratch project. A header
   access through a computed (non-constant) offset in the engine would have
   been missed.
+
+### Milestone 3 header & disassembly resolution
+
+- **Header fields confirmed & unused slack**: Confirmed `0x008` = `SyncDELAY`, `0x03C`/`0x03E` = score window vertical spacing and top margin offsets, `0x3D8` = session RAM pointer; the remaining 109 constant/unknown header bytes are dead/unreferenced across `NOTATOR.PRG`, `CREATOR.RSC`, `NOTATOR.FTN`, and all 167 unique corpus files (preserved verbatim on round-trip).
+- **`NOTATOR.PRG` Ghidra disassembly**: Updated via `st/ghidra_proj/scripts/SeedNotatorPrg.java`, seeding all 65 TRAP #8 vectors (`0x130d2..0x131d6`), indirect pointer tables, dispatcher `0x13384`, and named code spans while keeping embedded non-code blocks (`0x12254..0x130bf`, `0x130d0..0x132a3`, `0x135a2..0x139d9`, `0x18d64..0x18d85`, `0x193c8..0x1ace7`) cleared. Coverage increased from **142 → 303 functions**, reaching **96.67%** (`31,446 / 32,530` bytes, `8,577` instructions) of the non-data `TEXT` region.

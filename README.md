@@ -17,7 +17,7 @@ Explore the [interactive studio tour](https://notator.online/features), [guides]
 - Open local `.SON` songs, `.BON` backups or songs inside Atari `.ST` images. Raw disk searches are optional and local.
 - Sign in by email for a private 20 MB drive. Search shared drives, collaborate on songs, restore revisions, or publish selected songs to the community. Optional Stripe subscriptions add storage.
 
-See [compatibility with Notator SL 3.21](docs/parity.md) for measured results and limitations. The [reference guide](tools/oracle/321.md) explains how the Atari and browser tests work.
+See [compatibility with Notator SL 3.21](docs/parity.md) for measured results and limitations, and the [feature parity roadmap](docs/parity-roadmap.md) for tracked implementation status. The [reference guide](tools/oracle/321.md) explains how the Atari and browser tests work.
 
 ## Editing a looping track
 

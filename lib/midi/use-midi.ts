@@ -13,6 +13,7 @@ import {
   type MidiDeviceInfo,
   type MidiInputMessage,
 } from "./midi-manager";
+import type { SendMidiCommandName } from "@/lib/son-parser/types";
 
 export interface UseMidiResult {
   /** Whether the Web MIDI API is available in this browser */
@@ -50,6 +51,13 @@ export interface UseMidiResult {
   lastInputMessage: MidiInputMessage | null;
   /** Send All Notes Off on all channels */
   panic: () => void;
+  /** Send one of Notator's `MIDI -> SEND TO MIDI` 16-channel commands */
+  sendMidiCommand: (
+    command: SendMidiCommandName,
+    options?: { suppressActiveSensing?: boolean },
+  ) => number;
+  /** Send Active Sensing (0xFE) on Stop unless Active-Sense NoBreak is enabled */
+  sendActiveSenseStop: (suppressActiveSensing: boolean) => number;
   /** Request MIDI access (call on user gesture) */
   requestAccess: () => Promise<boolean>;
 }
@@ -151,6 +159,18 @@ export function useMidi(monitorInput = true): UseMidiResult {
     manager.panic();
   }, [manager]);
 
+  const sendMidiCommand = useCallback(
+    (command: SendMidiCommandName, opts?: { suppressActiveSensing?: boolean }) =>
+      manager.sendMidiCommand(command, opts),
+    [manager],
+  );
+
+  const sendActiveSenseStop = useCallback(
+    (suppressActiveSensing = false) =>
+      manager.sendActiveSenseStop(suppressActiveSensing),
+    [manager],
+  );
+
   const requestAccess = useCallback(async () => {
     const ok = await manager.init();
     if (ok) {
@@ -182,6 +202,8 @@ export function useMidi(monitorInput = true): UseMidiResult {
     toggleSysex,
     lastInputMessage,
     panic,
+    sendMidiCommand,
+    sendActiveSenseStop,
     requestAccess,
   };
 }

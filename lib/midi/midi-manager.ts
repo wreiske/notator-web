@@ -13,6 +13,7 @@ import {
   portControls,
   sendToPort,
 } from "./port-queue";
+import type { SendMidiCommandName } from "@/lib/son-parser/types";
 
 // ─── Types ────────────────────────────────────────────────────────────
 
@@ -639,6 +640,81 @@ export class MidiManager {
     }
   }
 
+  /**
+   * Send Notator SL 3.21's Stop-time Active Sensing (`0xFE`) burst (`hdr 0x375 bit 3` inverted):
+   * when `suppressActiveSensing` (`Active-Sense NoBreak`) is false, sends `0xFE` x3 on port A
+   * and x1 on additional active ports B..F (`N:0x173a6..0x173ea`); when true, suppresses `0xFE`.
+   */
+  sendActiveSenseStop(suppressActiveSensing = false): number {
+    if (suppressActiveSensing) return 0;
+    let sent = 0;
+    const seen = new Set<string>();
+    const portA = this.getOutputForPort(0) ?? this.getSelectedOutput();
+    if (portA) {
+      seen.add(portA.id);
+      for (let i = 0; i < 3; i++) {
+        try {
+          sendToPort(portA, [0xfe]);
+        } catch {
+          break;
+        }
+      }
+      sent++;
+    }
+    for (let p = 1; p < 6; p++) {
+      const out = this.getOutputForPort(p);
+      if (out && !seen.has(out.id)) {
+        seen.add(out.id);
+        try {
+          sendToPort(out, [0xfe]);
+          sent++;
+        } catch {
+          // Ignore disconnected secondary port.
+        }
+      }
+    }
+    if (sent > 0) this.emit("outputActivity");
+    return sent;
+  }
+
+  /**
+   * Send one of Notator SL 3.21's `MIDI -> SEND TO MIDI` 16-channel commands
+   * (`CR3 0x6a..0x6d`, `NOTATOR.PRG 0x018d64..0x018d82`).
+   * When `command === "resetControls"` and `!opts?.suppressActiveSensing`, also
+   * sends trailing `0xFE` Active Sensing (`N:0x18980..0x18990`).
+   * Returns the number of connected outputs the packets were sent to.
+   */
+  sendMidiCommand(
+    command: SendMidiCommandName,
+    opts?: { suppressActiveSensing?: boolean },
+  ): number {
+    const packets = midiCommandPackets(command);
+    const outputs = this.getDistinctActiveOutputs();
+    let sentOutputs = 0;
+    for (const output of outputs) {
+      if (command === "resetControls") clearPending(output);
+      let ok = true;
+      for (const bytes of packets) {
+        try {
+          sendToPort(output, bytes);
+        } catch {
+          ok = false;
+          break;
+        }
+      }
+      if (ok && command === "resetControls" && !opts?.suppressActiveSensing) {
+        try {
+          sendToPort(output, [0xfe]);
+        } catch {
+          ok = false;
+        }
+      }
+      if (ok) sentOutputs++;
+    }
+    if (command === "resetControls") this.emit("panic");
+    return sentOutputs;
+  }
+
   // ─── Event Emitter ────────────────────────────────────────────────
 
   on(event: MidiEventType, callback: MidiEventCallback): void {
@@ -676,6 +752,33 @@ export class MidiManager {
     this.listeners.clear();
     this._initialized = false;
   }
+}
+
+/** Exact 16-channel MIDI packets emitted by `NOTATOR.PRG` (`0x018d64..0x018d82`). */
+export function midiCommandPackets(command: SendMidiCommandName): number[][] {
+  const out: number[][] = [];
+  for (let ch = 0; ch < 16; ch++) {
+    switch (command) {
+      case "resetControls":
+        out.push([0xd0 | ch, 0x00]);
+        out.push([0xe0 | ch, 0x00, 0x40]);
+        out.push([0xb0 | ch, 0x01, 0x00]);
+        out.push([0xb0 | ch, 0x40, 0x00]);
+        out.push([0xb0 | ch, 0x7b, 0x00]);
+        break;
+      case "omniOffPoly":
+        out.push([0xb0 | ch, 0x7c, 0x00]);
+        out.push([0xb0 | ch, 0x7f, 0x00]);
+        break;
+      case "omniOnPoly":
+        out.push([0xb0 | ch, 0x7d, 0x00]);
+        break;
+      case "maxVolume":
+        out.push([0xb0 | ch, 0x07, 0x7f]);
+        break;
+    }
+  }
+  return out;
 }
 
 // ─── Singleton ──────────────────────────────────────────────────────

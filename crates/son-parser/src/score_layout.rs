@@ -554,6 +554,226 @@ impl PrintPageLayout {
     }
 }
 
+fn read_esc_seq(body: &[u8], off: usize) -> [i16; 16] {
+    let mut seq = [-1i16; 16];
+    for (i, slot) in seq.iter_mut().enumerate() {
+        if let Some(pair) = body.get(off + i * 2..off + i * 2 + 2) {
+            let v = i16::from_be_bytes([pair[0], pair[1]]);
+            *slot = if v < 0 { -1 } else { v.clamp(0, 255) };
+        }
+    }
+    seq
+}
+
+fn write_esc_seq(body: &mut [u8], off: usize, seq: &[i16; 16]) {
+    for (i, &val) in seq.iter().enumerate() {
+        if let Some(pair) = body.get_mut(off + i * 2..off + i * 2 + 2) {
+            let encoded = if val < 0 { -1i16 } else { val.clamp(0, 255) };
+            pair.copy_from_slice(&encoded.to_be_bytes());
+        }
+    }
+}
+
+/// Complete Slot 6 Printer Adaptation editor model (`CR3.RSC Tree 3`, `C:0x45644`, `C:0x2b0fc`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "wasm", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "wasm", serde(rename_all = "camelCase"))]
+pub struct PrinterAdaptation {
+    /// `+0xC8..+0x103`: 60-byte Atari ASCII name.
+    pub name: String,
+    /// `+0x00..+0x01` BE u16: printable dots per line (`0..=30000`).
+    pub width: u16,
+    /// `+0x04..+0x05` BE u16: printable height in dots per page (`0..=9999`).
+    pub length: u16,
+    /// `+0x02`: printer type `0..=5`.
+    pub printer_type: PrinterType,
+    /// `+0x03`: `+ WIDTH LOW/HIGH BYTE` (or PCL compression).
+    pub width_low_high_byte: bool,
+    /// `+0x06`: `HOR. REPEAT` (`0..=3`, repeat = `val + 1`).
+    pub hor_repeat: u8,
+    /// `+0x07`: `SKIP 2.STEPS` (horizontal draft mode).
+    pub skip_two_steps: bool,
+    /// `+0x08`: `REVERSE DOTS` (bit-reverse pin output byte).
+    pub reverse_dots: bool,
+    /// `+0x09`: version sentinel (`0` legacy 268B, `1` current 408B+ v3.21).
+    pub version: u8,
+    /// `+0x0A`: `MICRO-FEEDS` (`0..=3`, interlaced passes = `val + 1`).
+    pub micro_feeds: u8,
+    /// `+0x0B bit 0`: `SINGLE PAPER` (manual sheet pause).
+    pub single_paper: bool,
+    /// `+0x0B bit 1` **INVERTED**: `SPEEDER` (`bit1 == 0` -> `true` ON, `bit1 == 1` -> `false` OFF).
+    pub speeder: bool,
+    /// `+0x0B bits 5..4`: `FIXED FONT` (`0=Auto, 1=72, 2=180, 3=300` dpi).
+    pub fixed_font: u8,
+    /// `+0x20..+0x3F`: `START PRINT` (`16 x BE i16`, `-1` empty, `0..=255` byte).
+    pub start_print: [i16; 16],
+    /// `+0x10A..+0x129`: `START PAGE` (`16 x BE i16`).
+    pub start_page: [i16; 16],
+    /// `+0x40..+0x5F`: `START LINE` (`16 x BE i16`).
+    pub start_line: [i16; 16],
+    /// `+0x60..+0x7F`: `END LINE` (`16 x BE i16`).
+    pub end_line: [i16; 16],
+    /// `+0x80..+0x9F`: `END PAGE` (`16 x BE i16`).
+    pub end_page: [i16; 16],
+    /// `+0xA0..+0xBF`: `EXIT PRINT` (`16 x BE i16`).
+    pub exit_print: [i16; 16],
+    /// `SLM804 Laser` (`printer_type == Laser`): `+0x3A` (`start_print[13]`) copy count.
+    pub slm_copy: u16,
+    /// `SLM804 Laser`: `+0x3C` (`start_print[14]`) ACSI device ID.
+    pub slm_dev: u16,
+    /// `SLM804 Laser`: `+0x3E` (`start_print[15]`) page format (`0=A4, 1=STD, 2=LETTER`).
+    pub slm_fmt: u16,
+}
+
+impl Default for PrinterAdaptation {
+    fn default() -> Self {
+        Self::default_nec_p6()
+    }
+}
+
+impl PrinterAdaptation {
+    /// Default NEC P6 24-pin adaptation from `DEFAULT_SLOT6_BODY` (`F:0x1e416`).
+    pub fn default_nec_p6() -> Self {
+        Self::from_body(&DEFAULT_SLOT6_BODY)
+    }
+
+    /// Decode a Slot 6 body slice (either 268 B legacy or 408 B+ 3.21).
+    pub fn from_body(body: &[u8]) -> Self {
+        let u8_at = |i: usize| body.get(i).copied().unwrap_or(0);
+        let u16_at = |i: usize| {
+            body.get(i..i + 2)
+                .map_or(0, |p| u16::from_be_bytes([p[0], p[1]]))
+        };
+        let f0b = u8_at(0x0B);
+        let name = body
+            .get(S6_PRINT_HEADER_TEXT..S6_PRINT_HEADER_TEXT + S6_PRINT_HEADER_TEXT_LEN)
+            .map(|sl| {
+                let end = sl.iter().position(|&b| b == 0).unwrap_or(sl.len());
+                decode_atari_st(&sl[..end]).trim_end().to_string()
+            })
+            .unwrap_or_default();
+        let start_print = read_esc_seq(body, 0x20);
+        let slm_raw = |idx: usize, fallback: u16| -> u16 {
+            body.get(0x20 + idx * 2..0x22 + idx * 2)
+                .map_or(fallback, |p| u16::from_be_bytes([p[0], p[1]]))
+        };
+        Self {
+            name,
+            width: u16_at(0x00).min(30_000),
+            length: u16_at(0x04).min(9_999),
+            printer_type: PrinterType::from_raw(u8_at(0x02)),
+            width_low_high_byte: u8_at(0x03) != 0,
+            hor_repeat: u8_at(0x06).min(3),
+            skip_two_steps: u8_at(0x07) != 0,
+            reverse_dots: u8_at(0x08) != 0,
+            version: u8_at(0x09),
+            micro_feeds: u8_at(0x0A).min(3),
+            single_paper: f0b & 0x01 != 0,
+            speeder: f0b & 0x02 == 0, // inverted!
+            fixed_font: (f0b >> 4) & 0x03,
+            start_print,
+            start_page: read_esc_seq(body, 0x10A),
+            start_line: read_esc_seq(body, 0x40),
+            end_line: read_esc_seq(body, 0x60),
+            end_page: read_esc_seq(body, 0x80),
+            exit_print: read_esc_seq(body, 0xA0),
+            slm_copy: slm_raw(13, 1),
+            slm_dev: slm_raw(14, 7),
+            slm_fmt: slm_raw(15, 0),
+        }
+    }
+
+    /// Read Slot 6 adaptation from `img`, falling back to NEC P6 default if absent.
+    pub fn from_image(img: &SonImage) -> Self {
+        match slot_body(img, SLOT_PRINTER) {
+            Some(body) if body.len() >= 0x104 => Self::from_body(body),
+            _ => Self::default_nec_p6(),
+        }
+    }
+
+    /// Write all adaptation fields into Slot 6, allocating/migrating legacy Slot 6 blocks
+    /// as needed while preserving reserved/unused body bytes.
+    pub fn write_to_image(&self, img: &mut SonImage) {
+        let min_len = TRACK_HEADER_LEN + DEFAULT_SLOT6_BODY.len() + RECORD_LEN;
+        match img.block_index(SLOT_PRINTER) {
+            None => {
+                let mut raw = vec![0u8; min_len];
+                if let Some(Block { data: BlockData::Track(t0), .. }) = img.blocks.first() {
+                    raw[..TRACK_HEADER_LEN].copy_from_slice(&t0.header);
+                }
+                raw[0x02] = 0xFF;
+                raw[TRACK_HEADER_LEN..TRACK_HEADER_LEN + DEFAULT_SLOT6_BODY.len()]
+                    .copy_from_slice(&DEFAULT_SLOT6_BODY);
+                let tail = raw.len() - RECORD_LEN;
+                raw[tail..].copy_from_slice(&[0x7F, 0xFF, 0xFF, 0xFF, 0x00, 0x00]);
+                let insert_at = img
+                    .blocks
+                    .iter()
+                    .position(|b| b.slot > SLOT_PRINTER)
+                    .unwrap_or(img.blocks.len().saturating_sub(1));
+                img.blocks.insert(insert_at, Block { slot: SLOT_PRINTER, data: BlockData::Raw(raw) });
+            }
+            Some(idx) => {
+                if let BlockData::Raw(raw) = &mut img.blocks[idx].data {
+                    if raw.len() < min_len {
+                        let old_body_end = raw.len().saturating_sub(RECORD_LEN);
+                        let mut migrated = vec![0u8; min_len];
+                        let copy_hdr = old_body_end.min(TRACK_HEADER_LEN + 0xFC);
+                        migrated[..copy_hdr].copy_from_slice(&raw[..copy_hdr]);
+                        migrated[0x02] = 0xFF;
+                        // Fill newly added 0x10A..0x169 ESC/P slots with 0xFFFF matching C:0x2b0fc
+                        for off in (TRACK_HEADER_LEN + 0x10A..TRACK_HEADER_LEN + 0x16A).step_by(2) {
+                            migrated[off] = 0xFF;
+                            migrated[off + 1] = 0xFF;
+                        }
+                        let tail = migrated.len() - RECORD_LEN;
+                        migrated[tail..].copy_from_slice(&[0x7F, 0xFF, 0xFF, 0xFF, 0x00, 0x00]);
+                        *raw = migrated;
+                    }
+                }
+            }
+        }
+        if let Some(body) = slot_body_mut(img, SLOT_PRINTER) {
+            body[0x00..0x02].copy_from_slice(&self.width.min(30_000).to_be_bytes());
+            body[0x02] = self.printer_type as u8;
+            body[0x03] = u8::from(self.width_low_high_byte);
+            body[0x04..0x06].copy_from_slice(&self.length.min(9_999).to_be_bytes());
+            body[0x06] = self.hor_repeat.min(3);
+            body[0x07] = u8::from(self.skip_two_steps);
+            body[0x08] = u8::from(self.reverse_dots);
+            body[0x09] = 1; // v3.21 adaptation
+            body[0x0A] = self.micro_feeds.min(3);
+            let prev_0b = body[0x0B];
+            body[0x0B] = (prev_0b & 0xCC)
+                | u8::from(self.single_paper)
+                | (if self.speeder { 0 } else { 0x02 })
+                | ((self.fixed_font & 0x03) << 4);
+            let mut sp = self.start_print;
+            if self.printer_type == PrinterType::Laser {
+                sp[13] = (self.slm_copy as i16).clamp(0, 255);
+                sp[14] = (self.slm_dev as i16).clamp(0, 255);
+                sp[15] = (self.slm_fmt as i16).clamp(0, 2);
+            }
+            write_esc_seq(body, 0x20, &sp);
+            if self.printer_type == PrinterType::Laser {
+                body[0x3A..0x3C].copy_from_slice(&self.slm_copy.to_be_bytes());
+                body[0x3C..0x3E].copy_from_slice(&self.slm_dev.to_be_bytes());
+                body[0x3E..0x40].copy_from_slice(&(self.slm_fmt.min(2)).to_be_bytes());
+            }
+            write_esc_seq(body, 0x40, &self.start_line);
+            write_esc_seq(body, 0x60, &self.end_line);
+            write_esc_seq(body, 0x80, &self.end_page);
+            write_esc_seq(body, 0xA0, &self.exit_print);
+            if body.len() >= 0x12A {
+                write_esc_seq(body, 0x10A, &self.start_page);
+            }
+            if let Some(dst) = body.get_mut(S6_PRINT_HEADER_TEXT..S6_PRINT_HEADER_TEXT + S6_PRINT_HEADER_TEXT_LEN) {
+                encode_atari_st(&self.name, dst, b' ');
+            }
+        }
+    }
+}
+
 // ── 3. Decoded Track Staff Style & 4-Voice Polyphonic Display (`C:0x44ffa`, `CR3.RSC` tree 9) ─
 
 /// Stem / N-Tuplet direction (`fmt=0x81`: `auto / UP / DOWN / HIDE`).
@@ -707,8 +927,8 @@ impl TrackStaffStyle {
             flag_0b_bit5: h[0x0B] & 0x20 != 0,
             split_point_midi: (h[0x20] & 0x3F) + 32,
             split_enabled: h[0x20] & 0x40 != 0,
-            upper_clef: h[0x23] & 7,
-            lower_clef: h[0x24] & 7,
+            upper_clef: (h[0x23] & 7) | ((h[0x0B] & 0x10) >> 1),
+            lower_clef: (h[0x24] & 7) | (h[0x0B] & 0x08),
             upper_key: ((h[0x23] >> 3) & 0x0F).min(14),
             upper_minor: h[0x23] & 0x80 != 0,
             lower_key: ((h[0x24] >> 3) & 0x0F).min(14),
@@ -733,9 +953,11 @@ impl TrackStaffStyle {
 
     pub fn write_to_track(&self, t: &mut TrackBlock) {
         let h = &mut t.header;
-        h[0x0B] = (h[0x0B] & !0xA0)
+        h[0x0B] = (h[0x0B] & !0xB8)
+            | ((self.drum_staff as u8) << 7)
             | ((self.flag_0b_bit5 as u8) << 5)
-            | ((self.drum_staff as u8) << 7);
+            | (((self.upper_clef >> 3) & 1) << 4)
+            | (((self.lower_clef >> 3) & 1) << 3);
         h[0x1F] = self.voices[0].to_byte();
         let split_raw = self.split_point_midi.clamp(32, 95) - 32;
         h[0x20] = (h[0x20] & 0x80) | (split_raw & 0x3F) | ((self.split_enabled as u8) << 6);

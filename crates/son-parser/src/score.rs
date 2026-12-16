@@ -53,6 +53,23 @@ pub const FORMAT_SCORE: u8 = 85;
 pub const LINE_REPEAT_ENDING: u8 = 3;
 /// Longest text the program's dialog takes.
 pub const MAX_TEXT: usize = 80;
+/// Longest lyric string NOTATOR.FTN accepts interactively (`F:0x4498`: `0x63` = 99 chars).
+pub const MAX_LYRIC_FTN: usize = 99;
+/// Graphic Tempo (`P_USER 74`) note-unit lengths in sixteenths (`F:0x2ab3b`: `[0, 4, 6, 8, 12, 2, 3]`).
+pub const GRAPHIC_TEMPO_NOTE_UNITS: [u8; 7] = [0, 4, 6, 8, 12, 2, 3];
+
+/// Compute Graphic Tempo (`P_USER 74`) `data2` BPM value from variant `1..=6` and song tempo
+/// in `BPM × 100` (`F:0x00df84..0x00dfb0`: `d7 = table[variant] * 25; (bpm_100 + d7 / 2) / d7`).
+pub fn graphic_tempo_bpm(variant: u8, song_bpm_100: u32) -> u8 {
+    let Some(&units) = GRAPHIC_TEMPO_NOTE_UNITS.get(usize::from(variant)) else {
+        return 0;
+    };
+    if units == 0 {
+        return 0;
+    }
+    let d7 = u32::from(units) * 25;
+    ((song_bpm_100 + d7 / 2) / d7).min(255) as u8
+}
 
 /// A new symbol.
 #[derive(Debug, Clone, Default)]
@@ -207,6 +224,56 @@ pub(crate) fn text_records(text: &str) -> Vec<Record> {
         out.push(Event::pack_ext(payload, count));
     }
     out
+}
+
+/// Pack Score Lyric extension records (`params` + text records) using NOTATOR.FTN's
+/// native 99-char rule (`F:0x4346..0x4688`): max 99 encoded bytes, no 80-char space-pad,
+/// carrying uncleared struct tail bytes across consecutive records matching FTN's unpack buffer.
+pub fn lyric_ftn_records(text: &str, init_y: u8) -> Vec<Record> {
+    let Some(enc) = crate::options::encode_score_text_7bit(text) else {
+        return Vec::new();
+    };
+    let len = enc.len().min(MAX_LYRIC_FTN);
+    let mut struct_buf = [0x40u8, init_y, 0, 0, 0, 0];
+    let mut out = Vec::with_capacity(1 + len.div_ceil(6));
+    out.push(Event::pack_ext(struct_buf, 2));
+    if len == 0 {
+        return out;
+    }
+    let mut i = 0;
+    while i < len {
+        let end = (i + 6).min(len);
+        let chunk = &enc[i..end];
+        let count = chunk.len() as u8;
+        struct_buf[..chunk.len()].copy_from_slice(chunk);
+        out.push(Event::pack_ext(struct_buf, count));
+        i = end;
+    }
+    out
+}
+
+/// Insert a Score Lyric using NOTATOR.FTN's native 99-char packing (`F:0x4566..0x4688`),
+/// placing the lyric before events at the exact same file tick.
+pub fn insert_lyric_ftn(
+    img: &mut SonImage,
+    slot: u16,
+    file_tick: i32,
+    y_offset: i8,
+    font_style: u8,
+    text: &str,
+) -> Option<usize> {
+    let enc = crate::options::encode_score_text_7bit(text)?;
+    if enc.is_empty() || enc.len() > MAX_LYRIC_FTN || font_style > 15 {
+        return None;
+    }
+    let scale = i64::from(img.ticks_per_quarter() / 192);
+    let raw_tick = i64::from(file_tick) * scale;
+    let position = crate::edit::score_position(raw_tick, 0, 0)?;
+    let (_, ry) = crate::score_layout::signed_to_score_offset(0, y_offset);
+    let mut ev = Event::new(7, LYRICS, position, 0, font_style, 0x10);
+    ev.ext = lyric_ftn_records(text, ry);
+    let target = crate::edit::source_slot(img, slot)?;
+    crate::edit::with_track_undo(img, target, |img, s| insert_event(img.track_mut(s)?, ev))
 }
 
 fn to_position(img: &SonImage, tick: u32) -> u32 {
@@ -478,7 +545,17 @@ pub fn symbol_offset(ev: &Event) -> Option<(i8, i8)> {
 pub fn set_symbol_offset(img: &mut SonImage, slot: u16, index: usize, x_offset: i8, y_offset: i8) -> bool {
     let Some(t) = img.track_mut(slot) else { return false };
     let Some(ev) = t.events.get_mut(index) else { return false };
-    if !is_symbol(ev) || !has_xy_offset(ev.data1()) || ev.ext.is_empty() {
+    if !is_symbol(ev) || ev.ext.is_empty() {
+        return false;
+    }
+    if ev.data1() == GRAPHIC_NOTE {
+        let (mut p, count) = ev.ext_payload(0);
+        let (_, ry) = crate::score_layout::signed_to_score_offset(0, y_offset);
+        p[1] = ry;
+        ev.ext[0] = Event::pack_ext(p, count);
+        return true;
+    }
+    if !has_xy_offset(ev.data1()) {
         return false;
     }
     let (mut p, count) = ev.ext_payload(0);
@@ -660,6 +737,7 @@ pub fn edit_symbol(img: &mut SonImage, slot: u16, change: &SymbolEdit) -> Option
             if let Some(kind) = change.kind {
                 match change.subtype {
                     GRAPHIC_TEMPO if kind <= 7 => p[2] = kind,
+                    GRAPHIC_NOTE if kind <= 127 => p[4] = kind,
                     LINE if kind <= 7 => {
                         if p[5] & 7 == LINE_REPEAT_ENDING && kind != LINE_REPEAT_ENDING {
                             ev.ext.truncate(1);

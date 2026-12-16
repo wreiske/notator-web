@@ -22,6 +22,7 @@ import {
   realtime,
 } from "@/lib/notator/event-list";
 import { midiNoteName, signatureAtTick } from "@/lib/notator/format";
+import { formatTicksAsMs } from "@/lib/notator/mouse-ux";
 import {
   CommitNumberInput,
   CommitTextInput,
@@ -103,6 +104,9 @@ interface RowProps {
   event: EventInfo;
   partner?: EventInfo;
   drumNames?: string[];
+  lengthTimeDisplay?: boolean;
+  bpm?: number;
+  hiRes1536?: boolean;
   onEdit: (edit: EventEdit) => void;
 }
 
@@ -112,6 +116,9 @@ export function EventFields({
   event: e,
   partner,
   drumNames,
+  lengthTimeDisplay = false,
+  bpm = 120,
+  hiRes1536 = false,
   onEdit,
 }: RowProps) {
   const set: Change = (field, value) =>
@@ -257,7 +264,11 @@ export function EventFields({
                   value={partner ? partner.fileTick - e.fileTick : 0}
                   onCommit={(v) => set("length", v)}
                 />
-                {!partner && "Open"}
+                {!partner
+                  ? "Open"
+                  : lengthTimeDisplay
+                    ? formatTicksAsMs(partner.fileTick - e.fileTick, bpm, hiRes1536)
+                    : null}
               </label>
             )}
             {release && (

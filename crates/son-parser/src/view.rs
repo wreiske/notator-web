@@ -77,10 +77,15 @@ fn hardware_message(img: &SonImage, ev: &Event) -> Option<HardwareMessage> {
             HardwareMessage::Rmg { bytes }
         }
         (7, 21..=25) => HardwareMessage::Touch { write: crate::tempo::touch_write(ev)? },
+        (7, sub @ 31..=34) if ev.data2() <= 99 => HardwareMessage::PatternSwitch {
+            column: (sub - 21) & 3,
+            pattern: ev.data2(),
+        },
         (7, 50) => HardwareMessage::SongSelect { song: ev.data2() },
         (7, 100) => HardwareMessage::MidiByte { value: ev.data2() | ((ev.channel() & 8) << 4) },
         (7, 101) => HardwareMessage::ClockSwitch { enabled: ev.data2() != 0 },
         (7, 120 | 125..=127) => HardwareMessage::Handshake { handshake: crate::sysex::decode_sysex_handshake(ev)? },
+        // P_USER 56 (Repeat) and 16..=20 are confirmed playback no-ops in NOTATOR.PRG (N:0x142ce..0x1435c).
         _ => return None,
     })
 }
@@ -1095,4 +1100,50 @@ pub fn move_track(img: &mut SonImage, from: u16, to: u16) -> bool {
         }
         None => false,
     }
+}
+
+/// Summary row for `Options -> Pattern Overview` (`CR3 0x96`, `SUP16 Tree 24`,
+/// `C:0x3acf6`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "wasm", derive(serde::Serialize))]
+#[cfg_attr(feature = "wasm", serde(rename_all = "camelCase"))]
+pub struct PatternOverviewEntry {
+    pub pattern: u8,
+    pub name: String,
+    pub non_empty: bool,
+    pub track_count: u8,
+    /// Bitmask of Arrange chains referencing this pattern (`0x01=A, 0x02=B, 0x04=C, 0x08=D`).
+    pub arrange_chains: u8,
+}
+
+/// Return the 99-pattern occupancy & Arrange usage grid (`1..=99`) matching
+/// `CREATOR.RSC` `FUN_0003acf6`.
+pub fn pattern_overview(img: &SonImage) -> Vec<PatternOverviewEntry> {
+    let mut chains = [0u8; 100];
+    for e in img.arrangement() {
+        let p = e.pattern as usize;
+        if (1..=99).contains(&p) {
+            chains[p] |= 1u8 << (e.chain & 3);
+        }
+    }
+    (1u8..=99)
+        .map(|p| {
+            let base = SLOT_FIRST_TRACK + u16::from(p) * TRACKS_PER_PATTERN;
+            let track_count = (0..TRACKS_PER_PATTERN)
+                .filter(|&t| img.block_index(base + t).is_some())
+                .count() as u8;
+            let raw_name = img
+                .pattern_name(u16::from(p))
+                .map(|n| n.trim().to_string())
+                .filter(|n| !n.is_empty() && n != "Pattern:")
+                .unwrap_or_default();
+            PatternOverviewEntry {
+                pattern: p,
+                name: raw_name,
+                non_empty: track_count > 0,
+                track_count,
+                arrange_chains: chains[p as usize],
+            }
+        })
+        .collect()
 }

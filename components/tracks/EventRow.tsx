@@ -15,6 +15,7 @@ import {
 } from "@/lib/notator/event-list";
 import { fastSource } from "@/lib/notator/fast-events";
 import { midiEditable } from "@/lib/notator/midi-entry";
+import { formatTicksAsMs } from "@/lib/notator/mouse-ux";
 import { CommitNumberInput } from "@/components/ui/CommitInput";
 import { EventBeam, type BeamPreview } from "./EventBeam";
 import { EventFields } from "./EventFields";
@@ -45,6 +46,11 @@ interface Props {
   learningIndex?: number;
   beam?: BeamPreview;
   setBeam: (preview?: BeamPreview) => void;
+  lengthTimeDisplay?: boolean;
+  positionInFrames?: boolean;
+  fps?: number;
+  bpm?: number;
+  hiRes1536?: boolean;
 }
 
 // Catch changes two rows per attack. Keep other fields, in-progress edits
@@ -67,6 +73,11 @@ export const EventRow = memo(function EventRow({
   learningIndex,
   beam,
   setBeam,
+  lengthTimeDisplay = false,
+  positionInFrames = false,
+  fps = 25,
+  bpm = 120,
+  hiRes1536 = false,
 }: Props) {
   const { events, fileTickScale: scale } = snapshot;
   const edit = (command: EventEdit) => actions.current?.edit(command);
@@ -102,7 +113,25 @@ export const EventRow = memo(function EventRow({
         </td>
       )}
       <td className="event-position whitespace-nowrap px-2 text-notator-text-dim">
-        {eventPosition(e.fileTick + globalOffset, scale, signatures)}
+        {(() => {
+          const posTick = e.fileTick + globalOffset;
+          if (positionInFrames) {
+            const viewTicks = posTick / scale;
+            const secs = (viewTicks / 192) * (60 / Math.max(1, bpm));
+            const totalFrames = Math.round(secs * fps);
+            const sign = totalFrames < 0 ? "-" : "";
+            const abs = Math.abs(totalFrames);
+            const ff = abs % Math.round(fps);
+            const ss = Math.floor(abs / Math.round(fps)) % 60;
+            const mm = Math.floor(abs / (Math.round(fps) * 60)) % 60;
+            const hh = Math.floor(abs / (Math.round(fps) * 3600));
+            return `${sign}${String(hh).padStart(2, "0")}:${String(mm).padStart(2, "0")}:${String(ss).padStart(2, "0")}:${String(ff).padStart(2, "0")}`;
+          }
+          if (lengthTimeDisplay) {
+            return formatTicksAsMs(posTick, bpm, hiRes1536);
+          }
+          return eventPosition(posTick, scale, signatures);
+        })()}
       </td>
       <td
         data-heading="Tick"
@@ -186,6 +215,9 @@ export const EventRow = memo(function EventRow({
           event={e}
           partner={e.partner == null ? undefined : events[e.partner]}
           drumNames={drumNames}
+          lengthTimeDisplay={lengthTimeDisplay}
+          bpm={bpm}
+          hiRes1536={hiRes1536}
           onEdit={edit}
         />
       )}

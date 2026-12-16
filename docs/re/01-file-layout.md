@@ -535,3 +535,11 @@ program; it is not evidence for or against §8-B.
    sample file.
 9. Target B of §8 needs an emulator capture to confirm (headless Hatari
    currently stops before the UI, see FINDINGS.md).
+
+---
+
+## 11. Milestone 3 slot & blob resolution
+
+- **Slots 4 and 8–14**: Slot 4 is used only as temporary `.PAT` import staging (`C:0x17cfc`/load path). Slots 8–14 have 0 references across `NOTATOR.PRG`, `CREATOR.RSC`, `NOTATOR.FTN`, and all 167 unique valid `.SON` corpus files.
+- **Slot 7 upper region (`0x2E04..0x39BB`) & `0x39D0`**: The 3,000 bytes after the 1,000-byte Keyboard Macro table (`0x2A1C..0x2E03`) are unused zero-filled slack across 167/167 corpus files; `0x39D0` (14,800 bytes) is an intermediate 3.1x Slot 7 layout size.
+- **Slot 6 Printer Adaptation blob (`CR3 Tree 3`)**: Decoded in `score_layout.rs::PrinterAdaptation` — holds `default_nec_p6`, `speeder` (inverted bit 1), `single_paper`, `fixed_font`, SLM `copy/dev/fmt` fields, and 6×16 ESC/P printer control words.

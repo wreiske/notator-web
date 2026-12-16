@@ -7,6 +7,8 @@ import type {
   TempoInterpreterConfig,
   TapTempoResult,
   TempoTransformOp,
+  UnitorLearnAnchor,
+  UnitorLearnMode,
 } from "@/lib/son-parser/types";
 import type { SonDocument } from "@/lib/son-parser/wasm-adapter";
 import { NativeDialog } from "@/components/ui/NativeDialog";
@@ -31,6 +33,7 @@ interface TempoSyncDialogProps {
   currentTick: number;
   isPlaying: boolean;
   initialTab?: TempoSyncTab;
+  initialLearnMode?: UnitorLearnMode | null;
   tape: TapeInput;
   touch: TouchControls;
   onTape: (device:string,channel:number)=>void;
@@ -62,6 +65,7 @@ export function TempoSyncDialog({
   currentTick,
   isPlaying,
   initialTab = "ref",
+  initialLearnMode = null,
   tape,
   touch,
   onTape,
@@ -120,6 +124,14 @@ export function TempoSyncDialog({
   const [preTapsRemaining, setPreTapsRemaining] = useState<number>(0);
   const [tapCount, setTapCount] = useState(0);
 
+  // Unitor Learn Modes state (CR3 0x8e..0x90)
+  const [learnMode, setLearnMode] = useState<UnitorLearnMode>(initialLearnMode ?? "smpteTap");
+  const [learnArmed, setLearnArmed] = useState(false);
+  const [learnStartMs, setLearnStartMs] = useState<number | null>(null);
+  const [learnAnchors, setLearnAnchors] = useState<UnitorLearnAnchor[]>([]);
+  const learnScale = song.fileTickScale || 1;
+  const learnSubframesPerSec = ([24, 25, 30, 30][fixedFps] ?? 25) * 80;
+
   const refreshFromDoc = () => {
     setReferenceVersion((version) => version + 1);
     try {
@@ -140,10 +152,16 @@ export function TempoSyncDialog({
   useEffect(() => {
     if (!open) return;
     setTab(initialTab);
+    if (initialLearnMode) {
+      setLearnMode(initialLearnMode);
+    }
+    setLearnArmed(false);
+    setLearnStartMs(null);
+    setLearnAnchors([]);
     setStatus(null);
     refreshFromDoc();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, initialTab, doc]);
+  }, [open, initialTab, initialLearnMode, doc]);
 
   const saveTap = () => {
     try {
@@ -168,6 +186,74 @@ export function TempoSyncDialog({
     refreshFromDoc();
     onDocumentMutated();
     setStatus(enabled ? "Timecode sync enabled." : "Using the internal clock.");
+  };
+
+  const handleCaptureUnitorPulse = () => {
+    const now = performance.now();
+    const startMs = learnStartMs ?? now;
+    if (learnStartMs === null) setLearnStartMs(now);
+    const beatStepRaw = Math.round(192 * learnScale);
+    const prevTick =
+      learnAnchors.length > 0
+        ? learnAnchors[learnAnchors.length - 1].rawTick + beatStepRaw
+        : 7680 + Math.round(Math.max(0, fixedStart) * learnScale);
+    const sf = Math.max(
+      0,
+      Math.round(fixedSmpte + ((now - startMs) / 1000) * learnSubframesPerSec),
+    );
+    const prev = learnAnchors.at(-1);
+    let bpm100 = Math.round((fixedBpm || song.tempo || 120) * 100);
+    if (prev && sf > prev.smpteSubframes) {
+      const ds = sf - prev.smpteSubframes;
+      const dt = prevTick - prev.rawTick;
+      const fpsVal = [24, 25, 30, 30][fixedFps] ?? 25;
+      bpm100 = Math.max(
+        2500,
+        Math.min(25000, Math.round((dt * 6000 * fpsVal * 80) / (ds * 192 * learnScale))),
+      );
+    }
+    setLearnAnchors((cur) => [
+      ...cur,
+      { rawTick: prevTick, smpteSubframes: sf, bpm100, bpmFrac: 0 },
+    ]);
+  };
+
+  const handleCommitUnitorLearn = () => {
+    try {
+      let anchors = learnAnchors;
+      if (learnMode === "smpteIntern" && anchors.length === 0) {
+        const originRaw = 7680 + Math.round(Math.max(0, fixedStart) * learnScale);
+        const rawBpm = Math.round((song.tempo || fixedBpm || 120) * 100);
+        const list = song.tempoMap?.length
+          ? song.tempoMap
+          : [{ tick: fixedStart, bpm: song.tempo || fixedBpm || 120 }];
+        let sfCursor = Math.max(0, Math.round(fixedSmpte));
+        let prevTick = originRaw;
+        let prevBpm = rawBpm;
+        anchors = list.map((t, i) => {
+          const rawTick = 7680 + Math.round(Math.max(0, t.tick) * learnScale);
+          if (i > 0 && rawTick > prevTick) {
+            const quarters = (rawTick - prevTick) / (192 * learnScale);
+            const secs = quarters * (6000 / Math.max(2500, prevBpm));
+            sfCursor += Math.round(secs * learnSubframesPerSec);
+          }
+          prevTick = rawTick;
+          prevBpm = Math.max(2500, Math.min(25000, Math.round(t.bpm * 100)));
+          return { rawTick, smpteSubframes: sfCursor, bpm100: prevBpm, bpmFrac: 0 };
+        });
+      }
+      if (anchors.length === 0) {
+        setStatus("Record at least one SMPTE anchor before committing.");
+        return;
+      }
+      const written = doc.commitUnitorLearn(learnMode, fixedFps, anchors);
+      setLearnArmed(false);
+      refreshFromDoc();
+      onDocumentMutated();
+      setStatus(`Committed ${written} Slot 5 Sync Ref event(s) via Unitor ${learnMode}.`);
+    } catch (err) {
+      setStatus(`Unitor Learn commit failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
   };
 
   const handleLoadRef = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -439,6 +525,98 @@ export function TempoSyncDialog({
                   ? "Load or create a reference with increasing timecode positions."
                   : "Send matching quarter frames to start playback. Full-frame locates require SysEx permission. Start plays locally."}
               </p>
+            </div>
+
+            {/* Unitor Learn Modes (CR3 0x8e..0x90 -> Slot 5) */}
+            <div className="rounded border border-notator-border/70 bg-notator-surface/40 p-2.5 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-notator-text-dim">
+                  Unitor Learn Modes (CR3 0x8e..0x90)
+                </span>
+                <div className="flex flex-wrap gap-1">
+                  {(
+                    [
+                      ["smpteTap", "Learn SMPTE/Tap"],
+                      ["smpteMidi", "Learn SMPTE/MIDI"],
+                      ["smpteIntern", "Learn SMPTE/intern"],
+                    ] as const
+                  ).map(([m, label]) => (
+                    <button
+                      key={m}
+                      type="button"
+                      aria-pressed={learnMode === m}
+                      disabled={learnArmed}
+                      onClick={() => {
+                        setLearnMode(m);
+                        setLearnAnchors([]);
+                        setLearnStartMs(null);
+                      }}
+                      className={`rounded border px-2 py-0.5 text-[10px] disabled:opacity-50 ${
+                        learnMode === m
+                          ? "border-notator-cyan bg-notator-cyan/15 text-notator-cyan font-semibold"
+                          : "border-notator-border bg-notator-bg text-notator-text-dim"
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <p className="text-[10px] text-notator-text-dim">
+                {learnMode === "smpteTap"
+                  ? "TAP/SMPTE LEARN: tap beats against live elapsed SMPTE time; commit runs 3.21 jitter thinning & quarter-note rebuild."
+                  : learnMode === "smpteMidi"
+                    ? "MIDI/SMPTE LEARN: pairs Start (0xFA) + every 6th MIDI Clock (1/16) against SMPTE frames and optimizes Slot 5."
+                    : "INTERN/SMPTE LEARN: captures the song's internal TempoMap against SMPTE time directly into Slot 5."}
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                {learnMode !== "smpteIntern" && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!learnArmed) {
+                          setLearnArmed(true);
+                          setLearnStartMs(performance.now());
+                          setLearnAnchors([]);
+                        } else {
+                          setLearnArmed(false);
+                        }
+                      }}
+                      className={`notator-btn rounded px-2.5 py-1 text-[10px] font-semibold ${
+                        learnArmed
+                          ? "border-notator-red bg-notator-red/20 text-notator-red"
+                          : "border-notator-cyan text-notator-cyan"
+                      }`}
+                    >
+                      {learnArmed ? "Stop Capture" : "Arm Learn"}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!learnArmed}
+                      onClick={handleCaptureUnitorPulse}
+                      className="notator-btn rounded border-notator-amber bg-notator-amber/15 px-3 py-1 text-[10px] font-bold text-notator-amber disabled:opacity-40"
+                    >
+                      {learnMode === "smpteTap" ? "Tap Beat Anchor" : "Capture 1/16 Clock Anchor"}
+                    </button>
+                  </>
+                )}
+                <button
+                  type="button"
+                  disabled={isPlaying || (learnMode !== "smpteIntern" && learnAnchors.length === 0)}
+                  onClick={handleCommitUnitorLearn}
+                  className="notator-btn rounded border-notator-accent bg-notator-accent px-2.5 py-1 text-[10px] font-bold text-white disabled:opacity-40"
+                >
+                  {learnMode === "smpteIntern"
+                    ? "Capture Internal Tempo → Slot 5"
+                    : `Commit ${learnAnchors.length} Anchors → Slot 5`}
+                </button>
+                {learnAnchors.length > 0 && (
+                  <span className="text-[10px] font-mono tabular-nums text-notator-cyan">
+                    {learnAnchors.length} recorded
+                  </span>
+                )}
+              </div>
             </div>
 
             {/* Create Fixed / Copy Track Tempo */}

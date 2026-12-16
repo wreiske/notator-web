@@ -15,6 +15,7 @@ import type {
   GdosFont,
   GlobalScoreParams,
   PageNumberAlign,
+  PrinterAdaptation,
   PrinterType,
   PrintPageLayout,
   ScoreFonts,
@@ -30,7 +31,66 @@ import { midiNoteName as midiPitchName } from "@/lib/notator/format";
 import { NativeDialog } from "@/components/ui/NativeDialog";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
 
-export type ScoreLayoutTab = "print" | "staff" | "fonts" | "notes";
+export type ScoreLayoutTab = "print" | "printer" | "staff" | "fonts" | "notes";
+
+type EscSeqKey = "startPrint" | "startPage" | "startLine" | "endLine" | "endPage" | "exitPrint";
+
+const ESC_SEQUENCES: { key: EscSeqKey; label: string }[] = [
+  { key: "startPrint", label: "START PRINT" },
+  { key: "startPage", label: "START PAGE" },
+  { key: "startLine", label: "START LINE" },
+  { key: "endLine", label: "END LINE" },
+  { key: "endPage", label: "END PAGE" },
+  { key: "exitPrint", label: "EXIT PRINT" },
+];
+
+const DEFAULT_NEC_P6_ADAPTATION: PrinterAdaptation = {
+  name: "NEC P6 default adaptation (24 pin dot matrix)",
+  width: 1440,
+  length: 1980,
+  printerType: "pin24",
+  widthLowHighByte: true,
+  horRepeat: 0,
+  skipTwoSteps: false,
+  reverseDots: false,
+  version: 1,
+  microFeeds: 0,
+  singlePaper: false,
+  speeder: true,
+  fixedFont: 0,
+  startPrint: [13, 27, 51, 24, ...Array(12).fill(-1)],
+  startPage: Array(16).fill(-1),
+  startLine: [27, 42, 39, ...Array(13).fill(-1)],
+  endLine: [13, 10, ...Array(14).fill(-1)],
+  endPage: [12, ...Array(15).fill(-1)],
+  exitPrint: Array(16).fill(-1),
+  slmCopy: 1,
+  slmDev: 7,
+  slmFmt: 0,
+};
+
+function formatEscCell(val: number, fmt: "dec" | "hex" | "ascii"): string {
+  if (val < 0) return "--";
+  if (fmt === "hex") return val.toString(16).toUpperCase().padStart(2, "0");
+  if (fmt === "ascii") return val >= 32 && val <= 126 ? String.fromCharCode(val) : ".";
+  return String(val);
+}
+
+function parseEscCell(raw: string, fmt: "dec" | "hex" | "ascii"): number | null {
+  const t = raw.trim();
+  if (!t || t === "--" || t === "-1") return -1;
+  if (fmt === "hex") {
+    const n = Number.parseInt(t, 16);
+    return Number.isInteger(n) && n >= 0 && n <= 255 ? n : null;
+  }
+  if (fmt === "ascii") {
+    if (t.length === 1) return t.charCodeAt(0) & 0xff;
+    const n = Number(t);
+    return Number.isInteger(n) && n >= 0 && n <= 255 ? n : null;
+  }
+  const n = Number(t);
+  return Number.isInteger(n) && n >= 0 && n <= 255 ? n : null;
+}
 
 interface ScoreLayoutDialogProps {
   open: boolean;
@@ -44,6 +104,7 @@ interface ScoreLayoutDialogProps {
   onFontLoaded: (filename: string, font: GdosFont)=>void;
   onDocumentMutated: (change?:"music"|"notation") => void;
   onPrint: (layout: PrintPageLayout, graphics?: GlobalScoreParams) => void;
+  onPrintSingleTracks?: (layout: PrintPageLayout, graphics?: GlobalScoreParams) => void;
   onClose: () => void;
 }
 
@@ -111,6 +172,7 @@ export function ScoreLayoutDialog({
   localFonts,onFontLoaded,
   onDocumentMutated,
   onPrint,
+  onPrintSingleTracks,
   onClose,
 }: ScoreLayoutDialogProps) {
   const [tab, setTab] = useState<ScoreLayoutTab>(initialTab);
@@ -141,6 +203,9 @@ export function ScoreLayoutDialog({
   };
 
   const [layout, setLayout] = useState<PrintPageLayout | null>(null);
+  const [adaptation, setAdaptation] = useState<PrinterAdaptation>(DEFAULT_NEC_P6_ADAPTATION);
+  const [escFmt, setEscFmt] = useState<"dec" | "hex" | "ascii">("hex");
+  const [activeEscCell, setActiveEscCell] = useState<number>(-1);
   const scoreDpi = layout?.imgPrinter?.dpi ?? layout?.pagePrinter?.dpi ?? 180;
   const [globalParams, setGlobalParams] = useState<GlobalScoreParams | null>(null);
   const [staffStyle, setStaffStyle] = useState<TrackStaffStyle | null>(null);
@@ -174,6 +239,11 @@ export function ScoreLayoutDialog({
       setLayout(doc.printPageLayout());
     } catch {
       setLayout(null);
+    }
+    try {
+      setAdaptation(doc.printerAdaptation());
+    } catch {
+      setAdaptation(DEFAULT_NEC_P6_ADAPTATION);
     }
     try {
       setGlobalParams(doc.globalScoreParams());
@@ -234,6 +304,11 @@ export function ScoreLayoutDialog({
       doc.loadPrt(bytes);
       const { printerAdaptationName, printerType, imgPrinter, pagePrinter } = doc.printPageLayout();
       setLayout((draft) => draft && { ...draft, printerAdaptationName, printerType, imgPrinter, pagePrinter });
+      try {
+        setAdaptation(doc.printerAdaptation());
+      } catch {
+        // Keep previous if unavailable.
+      }
       onDocumentMutated("notation");
       setStatus(`Loaded ${file.name} into this song.`);
     } catch (error) {
@@ -293,6 +368,7 @@ export function ScoreLayoutDialog({
           onChange={setTab}
           options={[
             { value: "print", label: "Print", id: "tab-score-print" },
+            { value: "printer", label: "Printer Adapt.", id: "tab-score-printer" },
             { value: "staff", label: "Staff Style", id: "tab-score-staff" },
             { value: "fonts", label: "Fonts", id: "tab-score-fonts" },
             { value: "notes", label: "Note Attrs", id: "tab-score-notes" },
@@ -536,6 +612,13 @@ export function ScoreLayoutDialog({
                   >
                     Save .PRT
                   </button>
+                  <button
+                    className="notator-btn border-notator-cyan/60 bg-notator-cyan/10 px-3 py-1 text-notator-cyan"
+                    type="button"
+                    onClick={() => setTab("printer")}
+                  >
+                    Edit Printer Adaptation…
+                  </button>
                   {layout.pagePrinter && (
                     <span className="text-notator-text-muted">
                       {layout.pagePrinter.width} × {layout.pagePrinter.height} dots.
@@ -638,6 +721,291 @@ export function ScoreLayoutDialog({
                   className="notator-btn rounded border-notator-border bg-notator-bg px-3 py-1 text-[10px]"
                 >
                   Print Score…
+                </button>
+                {onPrintSingleTracks && (
+                  <button
+                    type="button"
+                    id="btn-print-layout-single-tracks"
+                    onClick={() => {
+                      try {
+                        if (layout.flag3e8 && layout.rangeEnd <= layout.rangeStart) {
+                          throw new Error("The right limit must be after the left limit.");
+                        }
+                        onPrintSingleTracks(layout, globalParams ?? undefined);
+                      } catch (err) {
+                        setStatus(err instanceof Error ? err.message : "Could not print single tracks.");
+                      }
+                    }}
+                    className="notator-btn rounded border-notator-border bg-notator-bg px-3 py-1 text-[10px]"
+                  >
+                    Print Single Tracks…
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ── Tab 1b: Slot 6 Printer Adaptation Editor (CR3 Tree 3) ── */}
+        {tab === "printer" && (
+          <div className="space-y-3 rounded border border-notator-border/70 bg-notator-surface/40 p-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-[10px] font-bold uppercase text-notator-text-dim">
+                Printer Adaptation Page (Slot 6 · CR3 Tree 3)
+              </div>
+              <div className="flex items-center gap-1.5 text-[10px]">
+                <span>Display:</span>
+                {(["dec", "hex", "ascii"] as const).map((f) => (
+                  <button
+                    key={f}
+                    type="button"
+                    aria-pressed={escFmt === f}
+                    onClick={() => setEscFmt(f)}
+                    className={`rounded border px-2 py-0.5 font-mono uppercase ${
+                      escFmt === f
+                        ? "border-notator-cyan bg-notator-cyan/15 text-notator-cyan font-bold"
+                        : "border-notator-border bg-notator-bg text-notator-text-dim"
+                    }`}
+                  >
+                    {f}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+              <label className="col-span-2 flex flex-col gap-0.5 text-[9px] text-notator-text-dim sm:col-span-3">
+                Adaptation Name (60 chars)
+                <input
+                  type="text"
+                  maxLength={60}
+                  value={adaptation.name}
+                  onChange={(e) => setAdaptation({ ...adaptation, name: e.target.value })}
+                  className="rounded border border-notator-border bg-notator-bg px-1.5 py-1 font-mono text-[10px]"
+                />
+              </label>
+              <label className="flex flex-col gap-0.5 text-[9px] text-notator-text-dim">
+                DOTS / Type
+                <select
+                  value={adaptation.printerType}
+                  onChange={(e) =>
+                    setAdaptation({ ...adaptation, printerType: e.target.value as PrinterType })
+                  }
+                  className="rounded border border-notator-border bg-notator-bg px-1.5 py-1 text-[10px]"
+                >
+                  {PRINTER_TYPES.map((p) => (
+                    <option key={p.value} value={p.value}>
+                      {p.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="flex flex-col gap-0.5 text-[9px] text-notator-text-dim">
+                WIDTH (dots)
+                <input
+                  type="number"
+                  min={0}
+                  max={30000}
+                  value={adaptation.width}
+                  onChange={(e) => setAdaptation({ ...adaptation, width: Number(e.target.value) || 0 })}
+                  className="rounded border border-notator-border bg-notator-bg px-1.5 py-1 text-[10px] tabular-nums"
+                />
+              </label>
+              <label className="flex flex-col gap-0.5 text-[9px] text-notator-text-dim">
+                LENGTH (dots)
+                <input
+                  type="number"
+                  min={0}
+                  max={9999}
+                  value={adaptation.length}
+                  onChange={(e) => setAdaptation({ ...adaptation, length: Number(e.target.value) || 0 })}
+                  className="rounded border border-notator-border bg-notator-bg px-1.5 py-1 text-[10px] tabular-nums"
+                />
+              </label>
+              <label className="flex flex-col gap-0.5 text-[9px] text-notator-text-dim">
+                HOR. REPEAT (1..4x)
+                <select
+                  value={adaptation.horRepeat}
+                  onChange={(e) => setAdaptation({ ...adaptation, horRepeat: Number(e.target.value) })}
+                  className="rounded border border-notator-border bg-notator-bg px-1.5 py-1 text-[10px]"
+                >
+                  {[0, 1, 2, 3].map((v) => (
+                    <option key={v} value={v}>
+                      {v} ({v + 1}x)
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="flex flex-col gap-0.5 text-[9px] text-notator-text-dim">
+                MICRO-FEEDS (passes)
+                <select
+                  value={adaptation.microFeeds}
+                  onChange={(e) => setAdaptation({ ...adaptation, microFeeds: Number(e.target.value) })}
+                  className="rounded border border-notator-border bg-notator-bg px-1.5 py-1 text-[10px]"
+                >
+                  {[0, 1, 2, 3].map((v) => (
+                    <option key={v} value={v}>
+                      {v} ({v + 1} pass)
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="flex flex-col gap-0.5 text-[9px] text-notator-text-dim">
+                FIXED FONT (grid dpi)
+                <select
+                  value={adaptation.fixedFont}
+                  onChange={(e) => setAdaptation({ ...adaptation, fixedFont: Number(e.target.value) })}
+                  className="rounded border border-notator-border bg-notator-bg px-1.5 py-1 text-[10px]"
+                >
+                  <option value={0}>Auto</option>
+                  <option value={1}>72 dpi</option>
+                  <option value={2}>180 dpi</option>
+                  <option value={3}>300 dpi</option>
+                </select>
+              </label>
+
+              <div className="col-span-2 flex flex-wrap items-center gap-3 text-[10px] sm:col-span-3">
+                {(
+                  [
+                    ["speeder", "SPEEDER"],
+                    ["skipTwoSteps", "SKIP 2.STEPS"],
+                    ["reverseDots", "REVERSE DOTS"],
+                    ["singlePaper", "SINGLE PAPER"],
+                    ["widthLowHighByte", "+ WIDTH LO/HI"],
+                  ] as const
+                ).map(([k, lbl]) => (
+                  <label key={k} className="flex items-center gap-1">
+                    <input
+                      type="checkbox"
+                      checked={adaptation[k]}
+                      onChange={(e) => setAdaptation({ ...adaptation, [k]: e.target.checked })}
+                    />
+                    {lbl}
+                  </label>
+                ))}
+              </div>
+            </div>
+
+            {adaptation.printerType === "laser" && (
+              <div className="grid grid-cols-3 gap-2 rounded border border-notator-border/50 bg-notator-bg/40 p-2 text-[9px] text-notator-text-dim">
+                <label className="flex flex-col gap-0.5">
+                  SLM COPY
+                  <input
+                    type="number"
+                    min={1}
+                    max={255}
+                    value={adaptation.slmCopy}
+                    onChange={(e) => setAdaptation({ ...adaptation, slmCopy: Number(e.target.value) || 1 })}
+                    className="rounded border border-notator-border bg-notator-bg px-1.5 py-0.5 text-[10px] tabular-nums"
+                  />
+                </label>
+                <label className="flex flex-col gap-0.5">
+                  SLM DEV (ACSI)
+                  <input
+                    type="number"
+                    min={0}
+                    max={7}
+                    value={adaptation.slmDev}
+                    onChange={(e) => setAdaptation({ ...adaptation, slmDev: Number(e.target.value) || 0 })}
+                    className="rounded border border-notator-border bg-notator-bg px-1.5 py-0.5 text-[10px] tabular-nums"
+                  />
+                </label>
+                <label className="flex flex-col gap-0.5">
+                  SLM FMT
+                  <select
+                    value={adaptation.slmFmt}
+                    onChange={(e) => setAdaptation({ ...adaptation, slmFmt: Number(e.target.value) })}
+                    className="rounded border border-notator-border bg-notator-bg px-1.5 py-0.5 text-[10px]"
+                  >
+                    <option value={0}>0: A4 (2336x3386)</option>
+                    <option value={1}>1: STD (2400x4080)</option>
+                    <option value={2}>2: LETTER (2400x3180)</option>
+                  </select>
+                </label>
+              </div>
+            )}
+
+            <div
+              tabIndex={0}
+              role="region"
+              aria-label="Printer command sequences"
+              className="overflow-x-auto rounded border border-notator-border/60 bg-notator-bg p-2"
+            >
+              <table className="w-full font-mono text-[10px] tabular-nums">
+                <thead>
+                  <tr className="text-left text-[9px] text-notator-text-dim">
+                    <th className="pr-2 py-0.5">Sequence</th>
+                    {Array.from({ length: 16 }, (_, c) => (
+                      <th key={c} className="px-0.5 py-0.5 text-center">
+                        {c}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {ESC_SEQUENCES.map(({ key, label: rowLabel }) => (
+                    <tr key={key} className="border-t border-notator-border/20">
+                      <td className="pr-2 py-0.5 whitespace-nowrap font-bold text-notator-cyan">
+                        {rowLabel}
+                      </td>
+                      {adaptation[key].map((val, colIdx) => (
+                        <td key={colIdx} className="p-0.5">
+                          <input
+                            type="text"
+                            aria-label={`${rowLabel} byte ${colIdx}`}
+                            defaultValue={formatEscCell(val, escFmt)}
+                            key={`${key}-${colIdx}-${escFmt}-${val}`}
+                            onFocus={() => setActiveEscCell(val)}
+                            onBlur={(e) => {
+                              const parsed = parseEscCell(e.target.value, escFmt);
+                              if (parsed === null || parsed === val) {
+                                e.target.value = formatEscCell(val, escFmt);
+                                return;
+                              }
+                              const nextSeq = [...adaptation[key]];
+                              nextSeq[colIdx] = parsed;
+                              setAdaptation({ ...adaptation, [key]: nextSeq });
+                              setActiveEscCell(parsed);
+                            }}
+                            className="w-7 rounded border border-notator-border/60 bg-notator-surface px-0.5 py-0.5 text-center text-[10px] text-notator-text focus:border-notator-cyan"
+                          />
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[10px]">
+              <span className="font-mono text-notator-text-dim">
+                {activeEscCell < 0
+                  ? "VALUE: empty (-- / 0xFFFF)"
+                  : `DEC ${String(activeEscCell).padStart(3, " ")} · HEX $${activeEscCell.toString(16).toUpperCase().padStart(2, "0")} · ASCII '${activeEscCell >= 32 && activeEscCell <= 126 ? String.fromCharCode(activeEscCell) : "."}'`}
+              </span>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAdaptation(DEFAULT_NEC_P6_ADAPTATION);
+                    setStatus("Loaded NEC P6 default into adaptation draft.");
+                  }}
+                  className="notator-btn rounded border-notator-border bg-notator-bg px-2.5 py-1 text-[10px]"
+                >
+                  Reset NEC P6
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    doc.setPrinterAdaptation(adaptation);
+                    reloadAll();
+                    onDocumentMutated("notation");
+                    setStatus(`Saved Slot 6 Printer Adaptation ("${adaptation.name}").`);
+                  }}
+                  className="notator-btn rounded border-notator-accent bg-notator-accent px-3 py-1 text-[10px] font-bold text-white"
+                >
+                  Apply Printer Adaptation
                 </button>
               </div>
             </div>

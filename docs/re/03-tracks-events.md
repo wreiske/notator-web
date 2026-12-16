@@ -297,3 +297,8 @@ distributions split by slot class and block type (`-v` for the full distribution
 * Internal layout of the slot 6 (0xFF) and slot 7 (0xF5) blobs.
 * Unit of LOOP (+0x12) and the built-in groove numbering.
 * The 148 status-0 events without the deleted marker in pattern tracks.
+
+### Milestone 3 track header & `P_USER` resolution
+
+* **Track header bytes**: `+0x0B` bits 4 and 3 store clef MSBs (clefs `8..15`); `+0x0C` stores Hyper Edit per-track state (`hyper.rs::HyperTrackState`); `+0x1E` is the NUL terminator for the track name.
+* **`P_USER` subtypes**: `16..19` HD audio stub (`SUP16 Tree 31` uncalled in `CREATOR.RSC`, routed to no-op hook `N:0x1a2d2`); `20` Load Song filename unpacking; `24` Send SysEx / filename; `25` Touch / DIN switch; `31..34` Pattern Switch (`columns C=2, D=3, A=0, B=1`, `data2 <= 99`); `56` Repeat confirmed notation-only playback no-op (`N:0x1431c..0x14328`).

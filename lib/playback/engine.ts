@@ -21,6 +21,7 @@ import type {
   EditedNote,
   LocateChaseResult,
   Pattern,
+  PlayAlgorithm,
   PlaySource,
   PlayTrack,
   SignatureChange,
@@ -320,6 +321,11 @@ export class PlaybackEngine {
 
   // MIDI Clock & SPP TX (24 PPQN = every 8 view ticks) + External Clock Slave
   private clockTx = false;
+  private sppTx = true;
+  private arrPattCouple = true;
+  private startPlus96 = false;
+  private continuePlus96 = false;
+  private playAlgorithm: PlayAlgorithm = "oldTrackByTrack";
   // Sequence switches are time-stamped so an early Pause cannot inherit
   // a switch that was still in the lookahead queue.
   private clockSwitches: { time: number; enabled: boolean }[] = [];
@@ -609,6 +615,31 @@ export class PlaybackEngine {
     this.clockTx = enabled;
   }
 
+  /** Enable or disable Song Position Pointer (`0xF2`) messages (`CR3 0x72`). */
+  setPositionPointerEnabled(enabled: boolean): void {
+    this.sppTx = enabled;
+  }
+
+  /** Couple Arrange row transitions to displayed Pattern (`CR3 0x80`). */
+  setArrPattCouple(enabled: boolean): void {
+    this.arrPattCouple = enabled;
+  }
+
+  /** Offset external MIDI Start (`0xFA`) pre-credit by +1/96 bar (+1 pulse / 8 ticks, `CR3 0x6f`). */
+  setStartPlus96(enabled: boolean): void {
+    this.startPlus96 = enabled;
+  }
+
+  /** Offset external MIDI Continue (`0xFB`) pre-credit by +1/96 bar (+1 pulse / 8 ticks, `CR3 0x70`). */
+  setContinuePlus96(enabled: boolean): void {
+    this.continuePlus96 = enabled;
+  }
+
+  /** Switch Play Algorithm (`CR3 0x87`, `N:0x17c1c..0x17c50`: `"newInterleaved"` vs `"oldTrackByTrack"`). */
+  setPlayAlgorithm(algo: PlayAlgorithm): void {
+    this.playAlgorithm = algo;
+  }
+
   /** Set MIDI Clock / Real-Time transport sink */
   setMidiClockTransport(transport: MidiClockTransport | null): void {
     this.midiClockTransport = transport;
@@ -670,7 +701,10 @@ export class PlaybackEngine {
     const id = ++this.launchId;
     this.cancelCountIn();
     const run: ExternalRun = {
-      ready: false, pending: 0, lastInputMs: performance.now(), waiting: false,
+      ready: false,
+      pending: (rewind ? this.startPlus96 : this.continuePlus96) ? 1 : 0,
+      lastInputMs: performance.now(),
+      waiting: false,
       resumeAfterTick: !rewind && this.externalResume,
     };
     this.externalResume = false;
@@ -1044,12 +1078,13 @@ export class PlaybackEngine {
   // N:17544 skips an out-of-range SPP. Clamping to the last 14-bit
   // position would cue a different bar on the receiving sequencer.
   private sendPosition(tick: number) {
+    if (!this.sppTx) return;
     const position = Math.floor(Math.max(0, tick) / 48);
     if (position <= 0x3fff) this.midiClockTransport?.sendSpp(position);
   }
 
   private scheduleClock(at: number, position?: number) {
-    if (position !== undefined && position > 0x3fff) return;
+    if (position !== undefined && (!this.sppTx || position > 0x3fff)) return;
     const clock = this.midiClockTransport;
     if (!clock) return;
     const send = (time: number) => position === undefined
@@ -2428,7 +2463,7 @@ export class PlaybackEngine {
         ? this.dinCounter?.launchTick : undefined;
       const position = start === 0 && !fromTap && !this.recordArmed &&
         (captured === undefined ? stDoubleStep(this.getTempo(), this.song.fileTickScale) : captured >= 2);
-      if (position || (this.classicTiming && this.leftLocator > 0))
+      if ((position || (this.classicTiming && this.leftLocator > 0)) && this.sppTx)
         this.midiClockTransport.sendSpp(0);
       const paced = position && this.atariTiming && this.canPaceOutput() &&
         this.resolveOutput(this.song.transport?.midiTiming?.clockPort ?? 0);
@@ -3617,6 +3652,7 @@ export class PlaybackEngine {
       event: TrackEvent;
       channel: number;
       framing?: OutputFraming;
+      pass: number;
     }[] = [];
     const armed = this.punchActive && this.autodropEnabled && !this.take &&
       this.leftLocator < this.rightLocator && absEnd >= this.leftLocator && absStart < this.rightLocator;
@@ -3624,6 +3660,8 @@ export class PlaybackEngine {
       this.song?.arrangement[span.row]?.patternIndex ?? this.currentPatternIndex,
     ) : undefined;
     for (const track of span.tracks) {
+      let lastTrackTick = -1;
+      let pass = 0;
       if (track.retain) {
         const keys = track.retain;
         track.retain = undefined;
@@ -3648,18 +3686,37 @@ export class PlaybackEngine {
           const pos = event.tick + span.base;
           if (pos >= this.leftLocator && pos < this.rightLocator) continue;
         } else if (replace) continue;
+
+        let resolved: { event: TrackEvent; channel: number; framing?: OutputFraming };
         if (event.type === "hardware" && event.message.kind === "rmg") {
           const parsed = templateMessage(event.message.bytes, event.tick);
-          if (parsed) events.push({track, ...parsed, framing: "explicit"});
+          if (!parsed) continue;
+          resolved = { ...parsed, framing: "explicit" };
         } else {
-          events.push({track, event, channel:track.eventChannels?.[idx] ?? track.channel});
+          resolved = { event, channel: track.eventChannels?.[idx] ?? track.channel };
         }
+        if (resolved.event.tick !== lastTrackTick) {
+          lastTrackTick = resolved.event.tick;
+          pass = 0;
+        } else if (this.playAlgorithm === "newInterleaved") {
+          const staysImmediate =
+            resolved.event.type === "hardware" ||
+            (resolved.event.type === "note_on" && resolved.event.velocity > 0);
+          if (!staysImmediate) pass++;
+        }
+        events.push({ track, ...resolved, pass });
       }
     }
     // Preserve Rust's ordering for equally timed attacks and releases, even
     // when converting 1/1536 file ticks has collapsed them to one view tick.
-    events.sort((a, b) => a.event.tick - b.event.tick ||
-      (terminal && a.event.tick === end ? Number(!!b.track.stopFirst) - Number(!!a.track.stopFirst) : 0));
+    events.sort(
+      (a, b) =>
+        a.event.tick - b.event.tick ||
+        a.pass - b.pass ||
+        (terminal && a.event.tick === end
+          ? Number(!!b.track.stopFirst) - Number(!!a.track.stopFirst)
+          : 0),
+    );
     for (const { track, event, channel, framing } of events) {
       if (pulse <= span.base + event.tick) clocksThrough(span.base + event.tick);
       const when = this.timeAt(span, event.tick);
@@ -3814,7 +3871,9 @@ export class PlaybackEngine {
       entry.chains?.find((c) => c.pattern === entry.patternIndex)
         ?.offsetTicks ?? 0;
     this.currentEntryTotalTicks = this.rowLength(index);
-    this.callbacks.onPatternChange?.(entry.patternIndex);
+    if (this.arrPattCouple) {
+      this.callbacks.onPatternChange?.(entry.patternIndex);
+    }
     this.callbacks.onArrangementChange?.(index, entry.patternIndex);
   }
 
@@ -3878,8 +3937,20 @@ export class PlaybackEngine {
         (event.type === "control_change" && (event.controller === 0 || event.controller === 32))))
       return;
     if (event.type === "hardware") {
-      if (!this.allowSongSysEx) return;
       const message = event.message;
+      if (message.kind === "patternSwitch") {
+        if (message.pattern === 0) {
+          queueMicrotask(() => {
+            if (this.state === "playing") this.pause();
+          });
+        } else if (this.song?.patterns.some((p) => p.index === message.pattern)) {
+          queueMicrotask(() => {
+            if (this.state === "playing") this.setCurrentPattern(message.pattern);
+          });
+        }
+        return;
+      }
+      if (!this.allowSongSysEx) return;
       const time = whenSecs === undefined ? undefined : this.midiTime(whenSecs);
       if (message.kind === "touch") {
         if (this.editorLength===null) this.touch?.write(message.write,time ?? performance.now());

@@ -16,15 +16,16 @@ import type { PaperSetup } from "@/lib/score/paper-check";
 import { PrintSizeCheck } from "./PrintSizeCheck";
 import { PAPER } from "@/lib/score/pages";
 import { encodeGemImg } from "@/lib/son-parser/wasm-adapter";
-import type { ImgPrinter } from "@/lib/son-parser/types";
+import type { ImgPrinter, Track } from "@/lib/son-parser/types";
 import { triggerDownload } from "@/lib/notator/download";
-import { imageSheets, type ScoreOutput } from "./score-output";
+import { imageSheets, singleTrackImageSheets, type ScoreOutput } from "./score-output";
 import { watchPreview, rasterPage } from "./score-raster";
 import { compareInk, matchBracket } from "@/lib/score/print-compare";
 import { PrintComparison, archivePage, openArchive, type ArchivePage, type PreviewMode, type BracketMode } from "./PrintComparison";
 
 interface Props {
   score: ScoreOutput;
+  allTracks?: Track[];
   name: string;
   printerDriver?: Uint8Array;
   close: () => void;
@@ -36,10 +37,11 @@ function message(err: unknown) {
   return err instanceof Error ? err.message : "Unable to prepare this image.";
 }
 
-export function ScoreImageDialog({ score, name, printerDriver, close }: Props) {
+export function ScoreImageDialog({ score, allTracks, name, printerDriver, close }: Props) {
   const loaded = score.printLayout?.imgPrinter;
   const device = score.printLayout?.pagePrinter;
   const paper = score.paper ?? "a4";
+  const [singleTracksBatch, setSingleTracksBatch] = useState(false);
   const [mode, setMode] = useState<ImgMode>(loaded ? "loaded" : "paper");
   const [pitch, setPitch] = useState<readonly [number, number]>();
   const capture = mode === "device" && device?.canCompare ? printerDriver : undefined;
@@ -88,14 +90,18 @@ export function ScoreImageDialog({ score, name, printerDriver, close }: Props) {
       if (disposed) return;
       try {
         const profile = imageProfile(mode, paper, dpi, loaded, device, legacyHead);
-        const sheets = imageSheets(score, {
+        const surf = {
           ...profile.page,
           legacyEndBracket,
           legacyBracketStrips: bracket.strips,
           legacySlurs,
           legacyNarrow,
           legacyFontReduction,
-        });
+        };
+        const sheets =
+          singleTracksBatch && allTracks?.length
+            ? singleTrackImageSheets(score, allTracks, surf)
+            : imageSheets(score, surf);
         const slurPage = sheets.findIndex(s => s.querySelector("[data-legacy-slur]"));
         const missing = new Set<string>();
         for (const sheet of sheets) {
@@ -117,7 +123,7 @@ export function ScoreImageDialog({ score, name, printerDriver, close }: Props) {
     return () => {
       disposed = true;
     };
-  }, [score, mode, paper, dpi, loaded, device, legacyEndBracket, bracket.strips, legacySlurs, legacyNarrow, legacyFontReduction, legacyHead]);
+  }, [score, allTracks, singleTracksBatch, mode, paper, dpi, loaded, device, legacyEndBracket, bracket.strips, legacySlurs, legacyNarrow, legacyFontReduction, legacyHead]);
 
   useEffect(() => {
     if (!job?.sheets[index]) return;
@@ -350,6 +356,22 @@ export function ScoreImageDialog({ score, name, printerDriver, close }: Props) {
             ))}
           </select>
         </label>
+        {allTracks && allTracks.length > 1 && (
+          <label className="grid gap-1">
+            Part scope
+            <select
+              className="notator-piano-roll-select"
+              value={singleTracksBatch ? "singleTracks" : "current"}
+              onChange={(e) => {
+                reset();
+                setSingleTracksBatch(e.target.value === "singleTracks");
+              }}
+            >
+              <option value="current">Current score view</option>
+              <option value="singleTracks">All Single Tracks (batch)</option>
+            </select>
+          </label>
+        )}
         {mode === "paper" && (
           <label className="grid gap-1">
             Resolution

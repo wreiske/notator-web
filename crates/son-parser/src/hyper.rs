@@ -3,6 +3,38 @@
 use crate::image::{Event, SonImage, TrackBlock, TICK_ORIGIN};
 use crate::rmg::{HyperLane, HyperSet};
 
+/// Per-track Hyper Edit view state (`trk_hdr +0x0C`, `C:0x1de56`, `C:0x20e04`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "wasm", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "wasm", serde(rename_all = "camelCase"))]
+pub struct HyperTrackState {
+    /// Bit 3 (`0x08`): HYPER Display enabled.
+    pub enabled: bool,
+    /// Bits 2..0 (`0x07`): selected Hyper Edit set index (`0..=7`).
+    pub set_index: u8,
+}
+
+/// Read per-track Hyper Edit view state from `trk_hdr[0x0C]` (`C:0x1de56`).
+pub fn read_track_hyper_state(img: &SonImage, slot: u16) -> Option<HyperTrackState> {
+    let t = img.track(slot)?;
+    let b = t.header[0x0C];
+    Some(HyperTrackState {
+        enabled: (b & 0x08) != 0,
+        set_index: b & 0x07,
+    })
+}
+
+/// Write per-track Hyper Edit view state to `trk_hdr[0x0C]`, preserving upper nibble (`0xF0`)
+/// per `C:0x20e1e`.
+pub fn write_track_hyper_state(img: &mut SonImage, slot: u16, state: HyperTrackState) -> bool {
+    let Some(t) = img.track_mut(slot) else {
+        return false;
+    };
+    let prev = t.header[0x0C];
+    t.header[0x0C] = (prev & 0xF0) | (u8::from(state.enabled) << 3) | (state.set_index & 0x07);
+    true
+}
+
 /// Raw file ticks in a display column, C:46d8a. Unlike the grid table
 /// the same zoom uses the same number of raw ticks at both resolutions.
 pub const ZOOM: [u32; 11] = [1, 2, 3, 4, 6, 8, 12, 16, 24, 48, 96];

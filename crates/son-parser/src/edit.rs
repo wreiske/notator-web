@@ -77,7 +77,12 @@ pub(crate) fn p_user_name(subtype: u8) -> &'static str {
         21 => "HuTouch Click",
         22 => "HuTouch HIGH",
         23 => "HuTouch LOW",
+        24 => "Unitor Parallel",
         25 => "Switch DIN",
+        31 => "Pattern Switch C",
+        32 => "Pattern Switch D",
+        33 => "Pattern Switch A",
+        34 => "Pattern Switch B",
         50 => "Song Select",
         55 => "Signature",
         56 => "Repeat",
@@ -195,6 +200,58 @@ fn extension_text(ev: &Event) -> String {
     }
     let s = crate::options::decode_score_text_7bit(&raw);
     s.trim_end().to_string()
+}
+
+/// Decode an 8-character Atari filename stored across continuation records (`+6`/`+12`) of
+/// `P_USER 18` (`HD - Start`) or `P_USER 20` (`Load Song`) (`C:0x1b256`, `C:0x2836a`).
+pub fn decode_puser_filename(ev: &Event) -> Option<String> {
+    if ev.status() != 7 || !matches!(ev.data1(), 18 | 20) || ev.ext.is_empty() {
+        return None;
+    }
+    let mut raw = Vec::with_capacity(ev.ext.len() * 6);
+    for i in 0..ev.ext.len() {
+        let (payload, count) = ev.ext_payload(i);
+        let n = if count == 0 || count > 6 { 6 } else { count as usize };
+        for &b in &payload[..n] {
+            if b == 0 {
+                let s = crate::options::decode_atari_st(&raw).trim_end().to_string();
+                return (!s.is_empty()).then_some(s);
+            }
+            raw.push(b);
+        }
+    }
+    let s = crate::options::decode_atari_st(&raw).trim_end().to_string();
+    (!s.is_empty()).then_some(s)
+}
+
+/// Human-readable Notator SL 3.21 description for extended `P_USER` subtypes
+/// (`16..=20`, `24..=25`, `31..=34`, `56`).
+pub fn puser_subtype_description(subtype: u8, data2: u8) -> Option<String> {
+    Some(match subtype {
+        16 => format!("HD-Volume {data2}"),
+        17 => format!("HD-Prepare {data2}"),
+        18 => format!("HD-Start {data2}"),
+        19 => format!("HD-Stop {data2}"),
+        20 => format!("Load Song {data2}"),
+        24 => format!("Unitor 6-bit parallel strobe ({data2:#04x})"),
+        25 => format!(
+            "Switch DIN Sync Run/Stop ({})",
+            if data2 != 0 { "ON" } else { "OFF" }
+        ),
+        31..=34 => {
+            let col = ['A', 'B', 'C', 'D'][((subtype - 21) & 3) as usize];
+            if data2 == 0 {
+                format!("Pattern Switch Col {col} -> Stop")
+            } else {
+                format!("Pattern Switch Col {col} -> Pat {data2}")
+            }
+        }
+        56 => format!(
+            "Repeat ({} bar mark, notation-only)",
+            if data2 <= 1 { "single" } else { "multi" }
+        ),
+        _ => return None,
+    })
 }
 
 /// All events of a track block, in file order.

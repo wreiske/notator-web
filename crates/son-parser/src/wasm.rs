@@ -15,7 +15,7 @@ use crate::tempo;
 use crate::timecode;
 use crate::types::SongData;
 use crate::view::{self, EditedNote};
-use crate::{edit, file_ops, midi_export, midi_import, play};
+use crate::{edit, file_ops, hyper, midi_export, midi_import, play, score};
 use serde::{Deserialize, Serialize};
 use wasm_bindgen::prelude::*;
 
@@ -332,6 +332,33 @@ pub fn ltc_pcm(code: u8, first: u32, rate: u32, offset: u32, count: u32) -> Resu
         .ok_or_else(|| err("Invalid sample rate or block size for LTC"))
 }
 
+/// MTC Full Frame SysEx packet (`F0 7F <dev> 01 01 hh mm ss ff F7`, `timecode::full_frame`).
+#[wasm_bindgen(js_name = mtcFullFrame)]
+pub fn mtc_full_frame_wasm(fps_code: u8, frame: u32, device: u8) -> Vec<u8> {
+    timecode::full_frame(options::SmpteFps::from_code(fps_code), frame, device).to_vec()
+}
+
+/// MTC 8-nibble Quarter Frame sequence (`[[0xF1, nn]; 8]`, `timecode::quarter_frames`).
+#[wasm_bindgen(js_name = mtcQuarterFrames)]
+pub fn mtc_quarter_frames_wasm(fps_code: u8, frame: u32) -> Result<JsValue, JsError> {
+    to_js(&timecode::quarter_frames(options::SmpteFps::from_code(fps_code), frame))
+}
+
+/// Lookup one value in a 128-byte Universal Map (`options::apply_universal_map`).
+#[wasm_bindgen(js_name = applyUniversalMap)]
+pub fn apply_universal_map_wasm(values: &[u8], val: u8) -> Result<u8, JsError> {
+    let map: [u8; 128] = values
+        .try_into()
+        .map_err(|_| err("universal map must contain exactly 128 bytes"))?;
+    Ok(options::apply_universal_map(&map, val))
+}
+
+/// Exact `NOTATOR.FTN` `F:0x2ab3b` / `F:0x00df84` Graphic Tempo (`P_USER 74`) BPM calculation.
+#[wasm_bindgen(js_name = graphicTempoBpm)]
+pub fn graphic_tempo_bpm_wasm(variant: u8, song_bpm_100: u32) -> u8 {
+    score::graphic_tempo_bpm(variant, song_bpm_100)
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Reading {
@@ -575,6 +602,15 @@ impl SonDocument {
     #[wasm_bindgen(js_name = patternTracks)]
     pub fn pattern_tracks(&mut self, pattern: usize) -> Result<JsValue, JsError> {
         to_js(&play::pattern_tracks(self.song(), pattern))
+    }
+
+    /// Merge all tracks of `pattern` into one timeline using Notator's `PlayAlgorithm`
+    /// (`"newInterleaved"` or `"oldTrackByTrack"`, `N:0x17c1c..0x17c50`).
+    #[wasm_bindgen(js_name = mergePatternTracks)]
+    pub fn merge_pattern_tracks(&mut self, pattern: usize, algo: JsValue) -> Result<JsValue, JsError> {
+        let algo: options::PlayAlgorithm = from_js(algo)?;
+        let tracks = play::pattern_tracks(self.song(), pattern);
+        to_js(&play::merge_tracks(&tracks, algo))
     }
 
     /// Tempo over time when pattern `pattern` plays on its own.
@@ -862,6 +898,9 @@ impl SonDocument {
         let mut p: crate::song::TrackParams = from_js(params)?;
         let t = self.track_mut(pattern, track)?;
         let old = t.params();
+        if p.event_filter != old.event_filter {
+            p.event_filter = options::normalize_event_filter(p.event_filter);
+        }
         p.loop_len = old.loop_len;
         // Quantize and groove move notes: `quantizeTrack` / `grooveTrack`.
         p.quantize = old.quantize;
@@ -1570,6 +1609,14 @@ impl SonDocument {
         Ok(crate::functions::copy::delete_track(&mut self.image, slot))
     }
 
+    /// Delete a track permanently without touching Undo (`trap #8 0x28`).
+    #[wasm_bindgen(js_name = deleteTrackPermanent)]
+    pub fn delete_track_permanent(&mut self, pattern: u16, track: u16) -> Result<bool, JsError> {
+        let slot = self.slot(pattern, track)?;
+        self.song = None;
+        Ok(crate::functions::copy::delete_track_permanent(&mut self.image, slot))
+    }
+
     /// Segment Copy (`0xB2`, `C:0x2e4ca`).
     #[wasm_bindgen(js_name = segmentCopy)]
     pub fn segment_copy(
@@ -2014,6 +2061,43 @@ impl SonDocument {
         Ok(ih.write_to_image(&mut self.image))
     }
 
+    /// Read Soft Link event filter & SysEx Thru (`hdr 0x05C..0x05F`, `C:0x3c8a2`).
+    #[wasm_bindgen(js_name = softLink)]
+    pub fn soft_link(&self) -> Result<JsValue, JsError> {
+        to_js(&options::read_soft_link(&self.image))
+    }
+
+    /// Write Soft Link event filter & SysEx Thru (`hdr 0x05D bit 0`, `0x05E`).
+    #[wasm_bindgen(js_name = setSoftLink)]
+    pub fn set_soft_link(&mut self, settings: JsValue) -> Result<(), JsError> {
+        let s: options::SoftLinkSettings = from_js(settings)?;
+        self.song = None;
+        options::write_soft_link(&mut self.image, s);
+        Ok(())
+    }
+
+    /// 99-pattern occupancy & Arrange chain grid (`Options -> Pattern Overview`, `C:0x3acf6`).
+    #[wasm_bindgen(js_name = patternOverview)]
+    pub fn pattern_overview(&self) -> Result<JsValue, JsError> {
+        to_js(&view::pattern_overview(&self.image))
+    }
+
+    /// Read Sync Offset (`u32` subframes, `Slot 7 +0x1278..+0x127B`).
+    #[wasm_bindgen(js_name = syncOffset)]
+    pub fn sync_offset(&self) -> Option<u32> {
+        tempo::read_sync_offset(&self.image)
+    }
+
+    /// Write Sync Offset (`u32` subframes, `Slot 7 +0x1278..+0x127B`).
+    #[wasm_bindgen(js_name = setSyncOffset)]
+    pub fn set_sync_offset(&mut self, subframes: u32) -> bool {
+        let ok = tempo::write_sync_offset(&mut self.image, subframes);
+        if ok {
+            self.song = None;
+        }
+        ok
+    }
+
     /// Read song-level Options/Flags (`hdr 0x325, 0x329..0x32F, 0x375` + `slot7 + 0x1282`).
     #[wasm_bindgen(js_name = songFlags)]
     pub fn song_flags(&self) -> Result<JsValue, JsError> {
@@ -2431,6 +2515,20 @@ impl SonDocument {
         if let Some(take) = &mut self.rec_session {
             take.thin_events = enabled;
         }
+    }
+
+    /// Enable/disable `Flags -> No Push near 1` (`0x1DDD..=0x1DFF -> 0x1E00`) on the active take.
+    #[wasm_bindgen(js_name = recordSetNoPushNear1)]
+    pub fn record_set_no_push_near1(&mut self, enabled: bool) {
+        if let Some(take) = &mut self.rec_session {
+            take.bar1_snap_enabled = enabled;
+        }
+    }
+
+    /// Enable/disable `Flags -> No Push near 1` on buffer recovery (`Shift+Return`).
+    #[wasm_bindgen(js_name = bufferSetNoPushNear1)]
+    pub fn buffer_set_no_push_near1(&mut self, enabled: bool) {
+        self.buffer.bar1_snap_disabled = !enabled;
     }
 
     /// Low nibble is zero-based layer, upper sixteen bits are the mask.
@@ -2869,6 +2967,52 @@ impl SonDocument {
     #[wasm_bindgen(js_name = hasTimecode)]
     pub fn has_timecode(&mut self) -> bool { self.song().reference.is_some() }
 
+    /// Locate within Slot 5 Reference track at `(fpsCode, frame, direction)` (`timecode::Reference::locate`).
+    #[wasm_bindgen(js_name = timecodeLocate)]
+    pub fn timecode_locate(&mut self, fps_code: u8, frame: u32, direction: i8) -> Result<JsValue, JsError> {
+        let pos = timecode::Position {
+            fps: options::SmpteFps::from_code(fps_code),
+            frame,
+            direction,
+        };
+        match self.song().reference.as_ref().and_then(|r| r.locate(pos)) {
+            Some(w) => to_js(&w),
+            None => Ok(JsValue::NULL),
+        }
+    }
+
+    /// Commit captured Unitor Learn Mode (`"smpteTap" | "smpteMidi" | "smpteIntern"`)
+    /// anchors into Slot 5 (`N:0x18510`, `C:0x2d672 -> C:0x3d0a6`).
+    #[wasm_bindgen(js_name = commitUnitorLearn)]
+    pub fn commit_unitor_learn(
+        &mut self,
+        mode: JsValue,
+        fps_code: u8,
+        anchors: JsValue,
+    ) -> Result<usize, JsError> {
+        let mode: tempo::UnitorLearnMode = from_js(mode)?;
+        let anchors: Vec<tempo::UnitorLearnAnchor> = from_js(anchors)?;
+        self.song = None;
+        Ok(tempo::commit_unitor_learn(
+            &mut self.image,
+            mode,
+            options::SmpteFps::from_code(fps_code),
+            &anchors,
+        ))
+    }
+
+    /// Read/write `.SON` header `0x008` (`SyncDELAY` in ticks, `-999..=9999`).
+    #[wasm_bindgen(js_name = syncDelay)]
+    pub fn sync_delay(&self) -> i16 {
+        options::read_sync_delay(&self.image)
+    }
+
+    #[wasm_bindgen(js_name = setSyncDelay)]
+    pub fn set_sync_delay(&mut self, ticks: i16) {
+        options::write_sync_delay(&mut self.image, ticks);
+        self.song = None;
+    }
+
     /// Transform `P_USER 1` tempo events on a track (or `pattern == 0xFFFF` for Slot 5) (`C:0x33040`).
     #[wasm_bindgen(js_name = transformTempoEvents)]
     pub fn transform_tempo_events(
@@ -3048,6 +3192,105 @@ impl SonDocument {
         l.write_to_image(&mut self.image);
         self.song = None;
         Ok(())
+    }
+
+    /// Read full Slot 6 Printer Adaptation (`CR3 Tree 3`, pin geometry & ESC/P byte sequences).
+    #[wasm_bindgen(js_name = printerAdaptation)]
+    pub fn printer_adaptation(&self) -> Result<JsValue, JsError> {
+        to_js(&score_layout::PrinterAdaptation::from_image(&self.image))
+    }
+
+    /// Write full Slot 6 Printer Adaptation (`CR3 Tree 3`).
+    #[wasm_bindgen(js_name = setPrinterAdaptation)]
+    pub fn set_printer_adaptation(&mut self, adaptation: JsValue) -> Result<(), JsError> {
+        let adapt: score_layout::PrinterAdaptation = from_js(adaptation)?;
+        adapt.write_to_image(&mut self.image);
+        self.song = None;
+        Ok(())
+    }
+
+    /// Read/write `.SON` header `0x03C` (Score inter-system spacing) & `0x03E` (top margin).
+    #[wasm_bindgen(js_name = scoreVerticalSpacing)]
+    pub fn score_vertical_spacing(&self) -> Result<JsValue, JsError> {
+        let (system_distance, top_margin) = options::read_score_vertical_spacing(&self.image);
+        #[derive(Serialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Spacing {
+            system_distance: i16,
+            top_margin: i16,
+        }
+        to_js(&Spacing { system_distance, top_margin })
+    }
+
+    #[wasm_bindgen(js_name = setScoreVerticalSpacing)]
+    pub fn set_score_vertical_spacing(&mut self, system_distance: i16, top_margin: i16) {
+        options::write_score_vertical_spacing(&mut self.image, system_distance, top_margin);
+        self.song = None;
+    }
+
+    /// Read per-track Hyper Edit view state (`trk_hdr +0x0C`).
+    #[wasm_bindgen(js_name = trackHyperState)]
+    pub fn track_hyper_state(&self, pattern: u16, track: u16) -> Result<JsValue, JsError> {
+        let slot = self.slot(pattern, track)?;
+        to_js(&hyper::read_track_hyper_state(&self.image, slot))
+    }
+
+    /// Write per-track Hyper Edit view state (`trk_hdr +0x0C`, `enabled` + `setIndex`).
+    #[wasm_bindgen(js_name = setTrackHyperState)]
+    pub fn set_track_hyper_state(
+        &mut self,
+        pattern: u16,
+        track: u16,
+        state: JsValue,
+    ) -> Result<bool, JsError> {
+        let slot = self.slot(pattern, track)?;
+        let st: hyper::HyperTrackState = from_js(state)?;
+        let ok = hyper::write_track_hyper_state(&mut self.image, slot, st);
+        if ok {
+            self.song = None;
+        }
+        Ok(ok)
+    }
+
+    /// Insert a Score Lyric using NOTATOR.FTN's native 99-char packing (`F:0x4346..0x4688`).
+    #[wasm_bindgen(js_name = insertLyricFtn)]
+    pub fn insert_lyric_ftn(
+        &mut self,
+        pattern: u16,
+        track: u16,
+        file_tick: i32,
+        y_offset: i8,
+        font_style: u8,
+        text: &str,
+    ) -> Result<i32, JsError> {
+        let slot = self.slot(pattern, track)?;
+        self.song = None;
+        Ok(score::insert_lyric_ftn(&mut self.image, slot, file_tick, y_offset, font_style, text)
+            .map_or(-1, |idx| idx as i32))
+    }
+
+    /// Read `trk_hdr +0x0B` bit 7 (`Mapped Drum Mode`).
+    #[wasm_bindgen(js_name = trackDrumMapEnabled)]
+    pub fn track_drum_map_enabled(&self, pattern: u16, track: u16) -> Result<bool, JsError> {
+        let slot = self.slot(pattern, track)?;
+        Ok(self.image.track(slot).is_some_and(options::track_drum_map_enabled))
+    }
+
+    /// Toggle `trk_hdr +0x0B` bit 7 (`Mapped Drum Mode`).
+    #[wasm_bindgen(js_name = setTrackDrumMapEnabled)]
+    pub fn set_track_drum_map_enabled(
+        &mut self,
+        pattern: u16,
+        track: u16,
+        enabled: bool,
+    ) -> Result<bool, JsError> {
+        let slot = self.slot(pattern, track)?;
+        let Some(t) = self.image.track_mut(slot) else {
+            return Ok(false);
+        };
+        options::set_track_drum_map_enabled(t, enabled);
+        self.song = None;
+        Ok(true)
     }
 
     /// Read decoded Track Staff Style & 4 Polyphonic Voices (`trk_hdr +0x0B, +0x1F..+0x2B`).
@@ -3850,4 +4093,23 @@ pub fn roland_checksum_wasm(bytes: &[u8]) -> u8 {
 #[wasm_bindgen(js_name = xorChecksum)]
 pub fn xor_checksum_wasm(bytes: &[u8]) -> u8 {
     sysex::xor_checksum(bytes)
+}
+
+/// Yamaha 7-bit 2's-complement SysEx checksum.
+#[wasm_bindgen(js_name = yamahaChecksum)]
+pub fn yamaha_checksum_wasm(bytes: &[u8]) -> u8 {
+    sysex::yamaha_checksum(bytes)
+}
+
+/// Exact 16-channel MIDI packet list for `MIDI -> SEND TO MIDI` (`N:0x18d64..0x18d82`).
+#[wasm_bindgen(js_name = sendMidiCommandBytes)]
+pub fn send_midi_command_bytes_wasm(command: &str) -> Result<JsValue, JsError> {
+    let cmd = match command {
+        "resetControls" => options::SendMidiCommand::ResetControls,
+        "omniOffPoly" => options::SendMidiCommand::OmniOffPoly,
+        "omniOnPoly" => options::SendMidiCommand::OmniOnPoly,
+        "maxVolume" => options::SendMidiCommand::MaxVolume,
+        _ => return Err(err("unknown SEND TO MIDI command")),
+    };
+    to_js(&options::send_midi_command_messages(cmd))
 }

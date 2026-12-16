@@ -1232,6 +1232,77 @@ impl SongFlags {
     }
 }
 
+impl SongFlags {
+    /// Inverted Slot 7 `+0x1282` bit 1 (`NOTE Display` split in Event Editor, `C:0x13f24`, `CR3 0xa2`).
+    pub fn note_display_enabled(&self) -> bool {
+        (self.slot7_flags_1282 & 0x02) == 0
+    }
+
+    /// Set inverted Slot 7 `+0x1282` bit 1 (`NOTE Display`).
+    pub fn set_note_display_enabled(&mut self, enabled: bool) {
+        if enabled {
+            self.slot7_flags_1282 &= !0x02;
+        } else {
+            self.slot7_flags_1282 |= 0x02;
+        }
+    }
+
+    /// Inverted Slot 7 `+0x1282` bit 2 (`Edit -> Chord` MIDI-Out chord audition, `C:0x13f3a`, `CR3 0xaa`).
+    pub fn chord_audition_enabled(&self) -> bool {
+        (self.slot7_flags_1282 & 0x04) == 0
+    }
+
+    /// Set inverted Slot 7 `+0x1282` bit 2 (`Edit -> Chord`).
+    pub fn set_chord_audition_enabled(&mut self, enabled: bool) {
+        if enabled {
+            self.slot7_flags_1282 &= !0x04;
+        } else {
+            self.slot7_flags_1282 |= 0x04;
+        }
+    }
+
+    /// Inverted Slot 7 `+0x1282` bit 5 (`Flags -> Dynamic Mouse`, `C:0x13f50`, `N:0x010d16`).
+    pub fn dynamic_mouse_enabled(&self) -> bool {
+        (self.slot7_flags_1282 & 0x20) == 0
+    }
+
+    /// Set inverted Slot 7 `+0x1282` bit 5 (`Dynamic Mouse`).
+    pub fn set_dynamic_mouse_enabled(&mut self, enabled: bool) {
+        if enabled {
+            self.slot7_flags_1282 &= !0x20;
+        } else {
+            self.slot7_flags_1282 |= 0x20;
+        }
+    }
+}
+
+/// Read `.SON` header `0x008` (`SyncDELAY` in ticks, `-999..=9999`, `C:0x434c2[17]`, `N:0x17682`).
+pub fn read_sync_delay(img: &SonImage) -> i16 {
+    img.param_u16(0x008) as i16
+}
+
+/// Write `.SON` header `0x008` (`SyncDELAY` in ticks, clamped `-999..=9999`).
+pub fn write_sync_delay(img: &mut SonImage, ticks: i16) {
+    img.set_param_u16(0x008, ticks.clamp(-999, 9999) as u16);
+}
+
+/// Read `.SON` header `0x03C` (Score inter-system vertical spacing, `F:0x28574`, default `50`)
+/// and `0x03E` (Score top margin / first-stave offset, `F:0x27f78`).
+pub fn read_score_vertical_spacing(img: &SonImage) -> (i16, i16) {
+    (img.param_u16(0x03C) as i16, img.param_u16(0x03E) as i16)
+}
+
+/// Write `.SON` header `0x03C` (clamped `>= 10` or `0` to use default) and `0x03E`.
+pub fn write_score_vertical_spacing(img: &mut SonImage, system_distance: i16, top_margin: i16) {
+    let dist = if system_distance <= 0 {
+        50
+    } else {
+        system_distance.clamp(10, 999)
+    };
+    img.set_param_u16(0x03C, dist as u16);
+    img.set_param_u16(0x03E, top_margin.clamp(-999, 999) as u16);
+}
+
 /// Convert a track delay in file ticks (`trk_hdr + 0x10`) to tenths of a
 /// millisecond (`0.1 ms` units) exactly as Notator SL 3.21 displays it when
 /// `Delay in ms` (`hdr 0x32B bit 2`) is enabled (`C:0x38a4a..0x38a98`).
@@ -1579,4 +1650,92 @@ impl FittimeState {
         };
         img.set_param_u32(P_TEMPO_PRECISE, t);
     }
+}
+
+// ── 11. Soft Link (0x05C..0x05F, C:0x3c8a2) & SEND TO MIDI (N:0x18d64) ──────
+
+/// Soft Link filter & SysEx Thru configuration (`CR3 0x8c`, `SUP16 Tree 23`,
+/// `C:0x3c8a2`, `.SON` header `0x05C..0x05F`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "wasm", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "wasm", serde(rename_all = "camelCase"))]
+pub struct SoftLinkSettings {
+    /// Header `0x05D` bit 0 (`SUP16` Tree 23 obj 11: "SysEx THRU").
+    pub sysex_thru: bool,
+    /// Header `0x05E` (`C:0x47384`, struct `+0x22`):
+    /// bit 1 NOTES (mirrored to bit 0), bit 2 P-PRESS, bit 3 CONTROL,
+    /// bit 4 PROGRAM, bit 5 C-PRESS, bit 6 PITCH W, bit 7 SysEx.
+    pub event_filter: u8,
+}
+
+/// Normalize an event filter mask the way `CREATOR.RSC` does (`C:0x33934` /
+/// `C:0x3c8ca`): clear bit 0 (`Note Off`) and mirror bit 1 (`Notes`) into bit 0.
+pub fn normalize_event_filter(mask: u8) -> u8 {
+    let mut f = mask & !0x01;
+    if f & 0x02 != 0 {
+        f |= 0x01;
+    }
+    f
+}
+
+/// Read Soft Link settings from `.SON` header `0x05D` and `0x05E`.
+pub fn read_soft_link(img: &SonImage) -> SoftLinkSettings {
+    SoftLinkSettings {
+        sysex_thru: img.param_u8(0x05D) & 0x01 != 0,
+        event_filter: img.param_u8(0x05E),
+    }
+}
+
+/// Write Soft Link settings to `.SON` header `0x05D` bit 0 and `0x05E`,
+/// preserving all unrelated bits in `0x05C..0x05F`.
+pub fn write_soft_link(img: &mut SonImage, settings: SoftLinkSettings) {
+    let cur_d = img.param_u8(0x05D);
+    img.params[0x05D] = (cur_d & !0x01) | u8::from(settings.sysex_thru);
+    img.params[0x05E] = normalize_event_filter(settings.event_filter);
+}
+
+/// `MIDI -> SEND TO MIDI` commands (`CR3 0x6a..0x6d`, `C:0x15100..0x1512c`,
+/// `NOTATOR.PRG 0x018d64..0x018d82`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SendMidiCommand {
+    /// `0x6d` Reset Controls (`N:0x18d64`, also used for `MIDI-Reset On Stop`).
+    ResetControls,
+    /// `0x6b` Omni Off / Poly (3) (`N:0x18d73`).
+    OmniOffPoly,
+    /// `0x6a` Omni On / Poly (1) (`N:0x18d7a`).
+    OmniOnPoly,
+    /// `0x6c` Maximum Volume (`N:0x18d7e`).
+    MaxVolume,
+}
+
+/// Generate the exact 16-channel MIDI packets emitted by `NOTATOR.PRG`
+/// (`0x018d64..0x018d82`) for a `SEND TO MIDI` command.
+pub fn send_midi_command_messages(cmd: SendMidiCommand) -> Vec<Vec<u8>> {
+    let mut out = Vec::with_capacity(match cmd {
+        SendMidiCommand::ResetControls => 80,
+        SendMidiCommand::OmniOffPoly => 32,
+        SendMidiCommand::OmniOnPoly | SendMidiCommand::MaxVolume => 16,
+    });
+    for ch in 0u8..16 {
+        match cmd {
+            SendMidiCommand::ResetControls => {
+                out.push(vec![0xD0 | ch, 0x00]);
+                out.push(vec![0xE0 | ch, 0x00, 0x40]);
+                out.push(vec![0xB0 | ch, 0x01, 0x00]);
+                out.push(vec![0xB0 | ch, 0x40, 0x00]);
+                out.push(vec![0xB0 | ch, 0x7B, 0x00]);
+            }
+            SendMidiCommand::OmniOffPoly => {
+                out.push(vec![0xB0 | ch, 0x7C, 0x00]);
+                out.push(vec![0xB0 | ch, 0x7F, 0x00]);
+            }
+            SendMidiCommand::OmniOnPoly => {
+                out.push(vec![0xB0 | ch, 0x7D, 0x00]);
+            }
+            SendMidiCommand::MaxVolume => {
+                out.push(vec![0xB0 | ch, 0x07, 0x7F]);
+            }
+        }
+    }
+    out
 }

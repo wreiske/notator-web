@@ -258,3 +258,9 @@ data2, E3, E4, E5, count 0x317f4, f 0x317f8), pos 0x31874, record ptr 0x31878.
   Line kinds 0-2.
 - Selection move/copy (F:a73e) was read only for the params byte1 write and the lead
   re-pack; its handling of geometry records (Slur/Line) and of text records is not traced.
+
+### Milestone 3 resolution
+
+- **`F:0x2ab3b` Graphic Tempo unit table**: Confirmed `[0, 4, 6, 8, 12, 2, 3]` sixteenths (`F:0x00df84`, implemented in `score.rs::graphic_tempo_bpm` and exposed to WASM as `graphicTempoBpm`).
+- **Native FTN Lyric packing (`F:0x4346..0x4688`)**: Confirmed 99-char (`MAX_LYRIC_FTN = 99`) lyric packing (`score.rs::insert_lyric_ftn` / `insertLyricFtn` WASM export).
+- **Corpus residue**: `EXAMPLE.SON` contains legacy `E2=5` Texts; `SYB_DEMO.SON` Repeat & Lyrics anomalies are confirmed archival file residue rather than unmodeled 3.21 writers.

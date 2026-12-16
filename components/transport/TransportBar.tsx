@@ -10,9 +10,12 @@ import { NotatorMark } from "@/components/ui/NotatorMark";
 import type { ClockState } from "@/lib/playback/midi-clock";
 import type { EndingMode, PlaybackState } from "@/lib/playback/engine";
 import type {
+  PlayAlgorithm,
+  SendMidiCommandName,
   SignatureChange,
   SongFlags,
   TempoChange,
+  UnitorLearnMode,
 } from "@/lib/son-parser/types";
 import {
   formatNotatorPos,
@@ -133,6 +136,16 @@ interface TransportBarProps {
   // MIDI
   midiThruEnabled?: boolean;
   midiOutputName?: string | null;
+  sppEnabled?: boolean;
+  onToggleSpp?: () => void;
+  activeSenseNoBreak?: boolean;
+  onToggleActiveSenseNoBreak?: () => void;
+  startPlus96?: boolean;
+  onToggleStartPlus96?: () => void;
+  continuePlus96?: boolean;
+  onToggleContinuePlus96?: () => void;
+  onOpenUnitorLearn?: (mode: UnitorLearnMode) => void;
+  onSendMidiCommand?: (cmd: SendMidiCommandName) => void;
   onToggleMidiThru?: () => void;
   onMidiPanic?: () => void;
   onOpenMidiSettings?: () => void;
@@ -145,6 +158,19 @@ interface TransportBarProps {
   onOpenEventList?: () => void;
   onOpenMatrix?: () => void;
   onOpenArrangement?: () => void;
+  onOpenParameterMode?: () => void;
+  onOpenPatternOverview?: () => void;
+  onOpenSignatureChanges?: () => void;
+  mappedDrumMode?: boolean;
+  onToggleMappedDrumMode?: () => void;
+  midiOutAudition?: boolean;
+  onToggleMidiOutAudition?: () => void;
+  noteDisplay?: boolean;
+  onToggleNoteDisplay?: () => void;
+  chordAudition?: boolean;
+  onToggleChordAudition?: () => void;
+  barCycle?: boolean;
+  onToggleBarCycle?: () => void;
   onOpenSongSettings?: () => void;
   onRenamePattern?: () => void;
   onOpenProcessData?: (tab?: "data" | "attrs") => void;
@@ -153,20 +179,40 @@ interface TransportBarProps {
   onOpenFittime?: () => void;
   onOpenMaps?: (tab?: "universal" | "drum") => void;
   onOpenCopyTools?: (
-    tab?: "track" | "segment" | "pattern" | "arrange" | "arr2pat",
+    tab?: "track" | "segment" | "multi" | "pattern" | "arrange" | "arr2pat",
   ) => void;
   onOpenTempoSync?: (tab?: "ref" | "transform" | "tap" | "tape" | "touch") => void;
   tapeActive?: boolean;
   onOpenRmgHyper?: (tab?: "rmg" | "hyper" | "loadSetup") => void;
   onOpenSysexEditor?: () => void;
-  onOpenScoreLayout?: (tab?: "print" | "staff" | "fonts" | "notes") => void;
-  onOpenMidiOptions?: (tab?: "thru" | "flags" | "transpose" | "meaning") => void;
+  onOpenScoreLayout?: (tab?: "print" | "printer" | "staff" | "fonts" | "notes") => void;
+  onOpenMidiOptions?: (
+    tab?: "thru" | "outputFilter" | "softLink" | "flags" | "transpose" | "meaning",
+  ) => void;
   onOpenGrooveDesign?: (tab?: "user" | "adaptive" | "quantize" | "preset") => void;
   onOpenMidiMixer?: () => void;
   syncMode?: "internal" | "midiClock" | "tap" | "mtc";
   clockState?: ClockState;
   onToggleSyncMode?: (clockMenu?: boolean) => void;
   // Flags
+  noPushNear1?: boolean;
+  onToggleNoPushNear1?: () => void;
+  arrPattCouple?: boolean;
+  onToggleArrPattCouple?: () => void;
+  screenRecord?: boolean;
+  onToggleScreenRecord?: () => void;
+  positionInMs?: boolean;
+  onTogglePositionInMs?: () => void;
+  positionInFrames?: boolean;
+  onTogglePositionInFrames?: () => void;
+  playAlgorithm?: PlayAlgorithm;
+  onTogglePlayAlgorithm?: () => void;
+  mouseAsSlider?: boolean;
+  onToggleMouseAsSlider?: () => void;
+  dynamicMouse?: boolean;
+  onToggleDynamicMouse?: () => void;
+  swapMouseButtons?: boolean;
+  onToggleSwapMouseButtons?: () => void;
   onToggleHiRes1536?: () => void;
   onToggleDelayInMs?: () => void;
   onToggleTracks32?: () => void;
@@ -291,6 +337,16 @@ export function TransportBar({
   onNewArrange,
   midiThruEnabled,
   midiOutputName,
+  sppEnabled = true,
+  onToggleSpp,
+  activeSenseNoBreak = false,
+  onToggleActiveSenseNoBreak,
+  startPlus96 = false,
+  onToggleStartPlus96,
+  continuePlus96 = false,
+  onToggleContinuePlus96,
+  onOpenUnitorLearn,
+  onSendMidiCommand,
   onToggleMidiThru,
   onMidiPanic,
   onOpenMidiSettings,
@@ -302,6 +358,19 @@ export function TransportBar({
   onOpenEventList,
   onOpenMatrix,
   onOpenArrangement,
+  onOpenParameterMode,
+  onOpenPatternOverview,
+  onOpenSignatureChanges,
+  mappedDrumMode = false,
+  onToggleMappedDrumMode,
+  midiOutAudition = true,
+  onToggleMidiOutAudition,
+  noteDisplay = false,
+  onToggleNoteDisplay,
+  chordAudition = true,
+  onToggleChordAudition,
+  barCycle = false,
+  onToggleBarCycle,
   onOpenSongSettings,
   onRenamePattern,
   onOpenProcessData,
@@ -321,6 +390,24 @@ export function TransportBar({
   tapeActive = false,
   clockState = "internal",
   onToggleSyncMode,
+  noPushNear1 = true,
+  onToggleNoPushNear1,
+  arrPattCouple = true,
+  onToggleArrPattCouple,
+  screenRecord = true,
+  onToggleScreenRecord,
+  positionInMs = false,
+  onTogglePositionInMs,
+  positionInFrames = false,
+  onTogglePositionInFrames,
+  playAlgorithm = "newInterleaved",
+  onTogglePlayAlgorithm,
+  mouseAsSlider = false,
+  onToggleMouseAsSlider,
+  dynamicMouse = true,
+  onToggleDynamicMouse,
+  swapMouseButtons = false,
+  onToggleSwapMouseButtons,
   onToggleHiRes1536,
   onToggleDelayInMs,
   onToggleTracks32,
@@ -689,6 +776,69 @@ export function TransportBar({
             disabled: !hasSong || !onOpenMidiOptions,
           },
           {
+            label: "Output Filter (Track)…",
+            onClick: () => onOpenMidiOptions?.("outputFilter"),
+            disabled: !hasSong || !onOpenMidiOptions,
+          },
+          ...(onToggleSpp ? [{
+            label: sppEnabled ? "✓ Position Pointer (0xF2)" : "   Position Pointer (0xF2)",
+            onClick: onToggleSpp,
+            disabled: !hasSong,
+          }] : []),
+          ...(onToggleActiveSenseNoBreak ? [{
+            label: activeSenseNoBreak ? "✓ Active-Sense NoBreak (0xFE)" : "   Active-Sense NoBreak (0xFE)",
+            onClick: onToggleActiveSenseNoBreak,
+            disabled: !hasSong,
+          }] : []),
+          ...(onToggleStartPlus96 ? [{
+            label: startPlus96 ? "✓ Start +1/96" : "   Start +1/96",
+            onClick: onToggleStartPlus96,
+            disabled: !hasSong,
+          }] : []),
+          ...(onToggleContinuePlus96 ? [{
+            label: continuePlus96 ? "✓ Continue +1/96" : "   Continue +1/96",
+            onClick: onToggleContinuePlus96,
+            disabled: !hasSong,
+          }] : []),
+          ...(onOpenUnitorLearn ? [
+            { label: "", separator: true },
+            {
+              label: "Unitor: Learn SMPTE/Tap…",
+              onClick: () => onOpenUnitorLearn("smpteTap"),
+              disabled: !hasSong,
+            },
+            {
+              label: "Unitor: Learn SMPTE/MIDI…",
+              onClick: () => onOpenUnitorLearn("smpteMidi"),
+              disabled: !hasSong,
+            },
+            {
+              label: "Unitor: Learn SMPTE/intern…",
+              onClick: () => onOpenUnitorLearn("smpteIntern"),
+              disabled: !hasSong,
+            },
+          ] : []),
+          ...(onSendMidiCommand ? [
+            { label: "", separator: true },
+            {
+              label: "Send: Omni On / Poly (1)",
+              onClick: () => onSendMidiCommand("omniOnPoly"),
+            },
+            {
+              label: "Send: Omni Off / Poly (3)",
+              onClick: () => onSendMidiCommand("omniOffPoly"),
+            },
+            {
+              label: "Send: Maximum Volume",
+              onClick: () => onSendMidiCommand("maxVolume"),
+            },
+            {
+              label: "Send: Reset Controls",
+              onClick: () => onSendMidiCommand("resetControls"),
+            },
+          ] : []),
+          { label: "", separator: true },
+          {
             label: "MIDI Settings & 6-Port Routing…",
             onClick: onOpenMidiSettings,
           },
@@ -770,6 +920,51 @@ export function TransportBar({
             onClick: onToggleClickSound,
             disabled: !hasSong,
           }] : []),
+          ...(onToggleScreenRecord ? [{
+            label: screenRecord ? "✓ Screen Record" : "   Screen Record",
+            onClick: onToggleScreenRecord,
+            disabled: !hasSong,
+          }] : []),
+          ...(onToggleArrPattCouple ? [{
+            label: arrPattCouple ? "✓ Arr/Patt Couple" : "   Arr/Patt Couple",
+            onClick: onToggleArrPattCouple,
+            disabled: !hasSong,
+          }] : []),
+          ...(onToggleNoPushNear1 ? [{
+            label: noPushNear1 ? "✓ No Push near 1" : "   No Push near 1",
+            onClick: onToggleNoPushNear1,
+            disabled: !hasSong,
+          }] : []),
+          ...(onTogglePositionInMs ? [{
+            label: positionInMs ? "✓ Position in ms" : "   Position in ms",
+            onClick: onTogglePositionInMs,
+            disabled: !hasSong,
+          }] : []),
+          ...(onTogglePositionInFrames ? [{
+            label: positionInFrames ? "✓ Position in Frames" : "   Position in Frames",
+            onClick: onTogglePositionInFrames,
+            disabled: !hasSong,
+          }] : []),
+          ...(onTogglePlayAlgorithm ? [{
+            label: "Play Algorithm",
+            suffix: playAlgorithm === "newInterleaved" ? "New (Interleaved)" : "Old (Track-by-Track)",
+            onClick: onTogglePlayAlgorithm,
+            disabled: !hasSong,
+          }] : []),
+          ...(onToggleMouseAsSlider ? [{
+            label: mouseAsSlider ? "✓ Mouse as Slider" : "   Mouse as Slider",
+            onClick: onToggleMouseAsSlider,
+          }] : []),
+          ...(onToggleDynamicMouse ? [{
+            label: dynamicMouse ? "✓ Dynamic Mouse" : "   Dynamic Mouse",
+            onClick: onToggleDynamicMouse,
+            disabled: !hasSong,
+          }] : []),
+          ...(onToggleSwapMouseButtons ? [{
+            label: swapMouseButtons ? "✓ Swap Mouse Buttons" : "   Swap Mouse Buttons",
+            onClick: onToggleSwapMouseButtons,
+            disabled: !hasSong,
+          }] : []),
           { label: "", separator: true },
           {
             label:
@@ -798,6 +993,17 @@ export function TransportBar({
       {
         label: "Options",
         items: [
+          {
+            label: "Pattern Overview (1–99)…",
+            onClick: onOpenPatternOverview,
+            disabled: !hasSong || !onOpenPatternOverview,
+          },
+          {
+            label: "Soft Link Filter…",
+            onClick: () => onOpenMidiOptions?.("softLink"),
+            disabled: !hasSong || !onOpenMidiOptions,
+          },
+          { label: "", separator: true },
           {
             label: "Keyboard macros…",
             onClick: onOpenMacros,
@@ -892,6 +1098,43 @@ export function TransportBar({
             onClick: onOpenArrangement,
             disabled: !hasSong || !onOpenArrangement,
           },
+          {
+            label: "Parameter Mode…",
+            suffix: "X",
+            onClick: onOpenParameterMode,
+            disabled: !hasSong || !onOpenParameterMode,
+          },
+          {
+            label: "Signature Changes…",
+            onClick: onOpenSignatureChanges,
+            disabled: !hasSong || !onOpenSignatureChanges,
+          },
+          ...(onToggleMappedDrumMode ? [{
+            label: mappedDrumMode ? "✓ Mapped Drum Mode" : "   Mapped Drum Mode",
+            onClick: onToggleMappedDrumMode,
+            disabled: !hasSong,
+          }] : []),
+          ...(onToggleMidiOutAudition ? [{
+            label: midiOutAudition ? "✓ Edit: MIDI Out" : "   Edit: MIDI Out",
+            onClick: onToggleMidiOutAudition,
+            disabled: !hasSong,
+          }] : []),
+          ...(onToggleNoteDisplay ? [{
+            label: noteDisplay ? "✓ NOTE Display (Split)" : "   NOTE Display (Split)",
+            suffix: "N",
+            onClick: onToggleNoteDisplay,
+            disabled: !hasSong,
+          }] : []),
+          ...(onToggleChordAudition ? [{
+            label: chordAudition ? "✓ Chord Audition" : "   Chord Audition",
+            onClick: onToggleChordAudition,
+            disabled: !hasSong,
+          }] : []),
+          ...(onToggleBarCycle ? [{
+            label: barCycle ? "✓ Bar Cycle" : "   Bar Cycle",
+            onClick: onToggleBarCycle,
+            disabled: !hasSong,
+          }] : []),
           { label: "", separator: true },
           {
             label: "Compare Undo track…",
@@ -922,6 +1165,11 @@ export function TransportBar({
           {
             label: "Segment Copy…",
             onClick: () => onOpenCopyTools?.("segment"),
+            disabled: !hasSong || !onOpenCopyTools,
+          },
+          {
+            label: "Multi Copy (1–16 Tracks)…",
+            onClick: () => onOpenCopyTools?.("multi"),
             disabled: !hasSong || !onOpenCopyTools,
           },
           {
@@ -1030,6 +1278,9 @@ export function TransportBar({
       onToggleTracks32,
       midiThruEnabled,
       midiOutputName,
+      sppEnabled,
+      onToggleSpp,
+      onSendMidiCommand,
       onToggleMidiThru,
       onMidiPanic,
       onOpenMidiSettings,
@@ -1041,6 +1292,13 @@ export function TransportBar({
       onOpenEventList,
       onOpenMatrix,
       onOpenArrangement,
+      onOpenParameterMode,
+      onOpenPatternOverview,
+      onOpenSignatureChanges,
+      mappedDrumMode,
+      onToggleMappedDrumMode,
+      midiOutAudition,
+      onToggleMidiOutAudition,
       onOpenSongSettings,
       onRenamePattern,
       onOpenProcessData,
@@ -1059,10 +1317,41 @@ export function TransportBar({
       syncMode,
       tapeActive,
       onToggleSyncMode,
+      noPushNear1,
+      onToggleNoPushNear1,
+      arrPattCouple,
+      onToggleArrPattCouple,
+      screenRecord,
+      onToggleScreenRecord,
+      positionInMs,
+      onTogglePositionInMs,
+      positionInFrames,
+      onTogglePositionInFrames,
       quantizeMode,
       onQuantizeMode,
       onTimingKey,
       onTrackFunction,
+      activeSenseNoBreak,
+      onToggleActiveSenseNoBreak,
+      startPlus96,
+      onToggleStartPlus96,
+      continuePlus96,
+      onToggleContinuePlus96,
+      onOpenUnitorLearn,
+      noteDisplay,
+      onToggleNoteDisplay,
+      chordAudition,
+      onToggleChordAudition,
+      barCycle,
+      onToggleBarCycle,
+      playAlgorithm,
+      onTogglePlayAlgorithm,
+      mouseAsSlider,
+      onToggleMouseAsSlider,
+      dynamicMouse,
+      onToggleDynamicMouse,
+      swapMouseButtons,
+      onToggleSwapMouseButtons,
     ],
   );
 
@@ -1345,14 +1634,24 @@ export function TransportBar({
 
           <div
             className="notator-lcd flex items-center gap-1.5 rounded border-notator-border-bright bg-notator-surface-active px-2.5 py-0.5"
-            title="Song Position: BAR  BEAT  16th  TICK"
+            title={
+              positionInMs
+                ? "Song Position in milliseconds (h:mm:ss.ms)"
+                : positionInFrames
+                  ? "Song Position in SMPTE Frames"
+                  : "Song Position: BAR  BEAT  16th  TICK"
+            }
             id="song-position-lcd"
           >
             <span className="text-[9px] text-notator-text-dim hidden sm:inline">
-              POS
+              {positionInMs ? "MS" : positionInFrames ? "FRM" : "POS"}
             </span>
             <span className="whitespace-pre text-sm font-bold tracking-wider text-notator-text sm:text-base">
-              {pos.formatted}
+              {positionInMs
+                ? `${Math.floor(elapsedSecs / 60)}:${String(Math.floor(elapsedSecs % 60)).padStart(2, "0")}.${String(Math.round((elapsedSecs % 1) * 1000)).padStart(3, "0")}`
+                : positionInFrames
+                  ? smpteDisplay
+                  : pos.formatted}
             </span>
           </div>
 

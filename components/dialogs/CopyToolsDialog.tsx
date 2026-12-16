@@ -8,7 +8,13 @@ import type {
 import { NativeDialog } from "@/components/ui/NativeDialog";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
 
-export type CopyTab = "track" | "segment" | "pattern" | "arrange" | "arr2pat";
+export type CopyTab =
+  | "track"
+  | "segment"
+  | "multi"
+  | "pattern"
+  | "arrange"
+  | "arr2pat";
 
 interface CopyToolsDialogProps {
   open: boolean;
@@ -32,6 +38,7 @@ interface CopyToolsDialogProps {
     dstTrk: number,
     opts: SegmentCopyOptions,
     allTracks: boolean,
+    excludeMask: number,
   ) => void;
   onPatternCopy: (
     srcPat: number,
@@ -78,7 +85,8 @@ export function CopyToolsDialog({
   const [dstStart, setDstStart] = useState(defaultEnd);
   const [repeats, setRepeats] = useState(1);
   const [replace, setReplace] = useState(false);
-  const [allTracks, setAllTracks] = useState(false);
+  const [allTracks, setAllTracks] = useState(initialTab === "multi");
+  const [excludeMask, setExcludeMask] = useState(0);
 
   // Pattern copy state
   const [patSrc, setPatSrc] = useState(activePatternIndex);
@@ -110,14 +118,15 @@ export function CopyToolsDialog({
         dstPat,
         Math.max(0, dstTrk - 1),
       );
-    } else if (tab === "segment") {
+    } else if (tab === "segment" || tab === "multi") {
       onSegmentCopy(
         srcPat,
         Math.max(0, srcTrk - 1),
         dstPat,
         Math.max(0, dstTrk - 1),
         { srcStart, srcEnd, dstStart, repeats, replace },
-        allTracks,
+        tab === "multi" || allTracks,
+        excludeMask,
       );
     } else if (tab === "pattern") {
       onPatternCopy(patSrc, patDst, pat32, abortConflict);
@@ -164,6 +173,7 @@ export function CopyToolsDialog({
           options={[
             { value: "track", label: "Track" },
             { value: "segment", label: "Segment" },
+            { value: "multi", label: "Multi" },
             { value: "pattern", label: "Pattern" },
             { value: "arrange", label: "Arrange" },
             { value: "arr2pat", label: "Arr → Patt" },
@@ -239,12 +249,12 @@ export function CopyToolsDialog({
         </div>
       )}
 
-      {(tab === "segment" || tab === "arrange") && (
+      {(tab === "segment" || tab === "multi" || tab === "arrange") && (
         <div className="space-y-2">
-          {tab === "segment" && (
+          {(tab === "segment" || tab === "multi") && (
             <div className="grid grid-cols-2 gap-2">
               <label className="flex items-center justify-between rounded border border-notator-border/50 bg-notator-surface/50 px-2 py-1">
-                <span>Src Pat / Trk</span>
+                <span>{tab === "multi" ? "Src Pattern" : "Src Pat / Trk"}</span>
                 <div className="flex gap-1">
                   <input
                     type="number"
@@ -254,18 +264,20 @@ export function CopyToolsDialog({
                     onChange={(e) => setSrcPat(Number(e.target.value))}
                     className="w-12 rounded border border-notator-border bg-notator-bg px-1 text-right text-[10px]"
                   />
-                  <input
-                    type="number"
-                    min={1}
-                    max={16}
-                    value={srcTrk}
-                    onChange={(e) => setSrcTrk(Number(e.target.value))}
-                    className="w-12 rounded border border-notator-border bg-notator-bg px-1 text-right text-[10px]"
-                  />
+                  {tab === "segment" && (
+                    <input
+                      type="number"
+                      min={1}
+                      max={16}
+                      value={srcTrk}
+                      onChange={(e) => setSrcTrk(Number(e.target.value))}
+                      className="w-12 rounded border border-notator-border bg-notator-bg px-1 text-right text-[10px]"
+                    />
+                  )}
                 </div>
               </label>
               <label className="flex items-center justify-between rounded border border-notator-border/50 bg-notator-surface/50 px-2 py-1">
-                <span>Dst Pat / Trk</span>
+                <span>{tab === "multi" ? "Dst Pattern" : "Dst Pat / Trk"}</span>
                 <div className="flex gap-1">
                   <input
                     type="number"
@@ -275,14 +287,16 @@ export function CopyToolsDialog({
                     onChange={(e) => setDstPat(Number(e.target.value))}
                     className="w-12 rounded border border-notator-border bg-notator-bg px-1 text-right text-[10px]"
                   />
-                  <input
-                    type="number"
-                    min={1}
-                    max={16}
-                    value={dstTrk}
-                    onChange={(e) => setDstTrk(Number(e.target.value))}
-                    className="w-12 rounded border border-notator-border bg-notator-bg px-1 text-right text-[10px]"
-                  />
+                  {tab === "segment" && (
+                    <input
+                      type="number"
+                      min={1}
+                      max={16}
+                      value={dstTrk}
+                      onChange={(e) => setDstTrk(Number(e.target.value))}
+                      className="w-12 rounded border border-notator-border bg-notator-bg px-1 text-right text-[10px]"
+                    />
+                  )}
                 </div>
               </label>
             </div>
@@ -323,9 +337,9 @@ export function CopyToolsDialog({
               <input
                 type="number"
                 min={1}
-                max={64}
+                max={9999}
                 value={repeats}
-                onChange={(e) => setRepeats(Number(e.target.value))}
+                onChange={(e) => setRepeats(Math.max(1, Math.min(9999, Number(e.target.value))))}
                 className={inp}
               />
             </label>
@@ -350,6 +364,49 @@ export function CopyToolsDialog({
               </label>
             )}
           </div>
+          {(tab === "multi" || (tab === "segment" && allTracks)) && (
+            <div className="space-y-1 rounded border border-notator-border/50 bg-notator-surface/40 p-2 text-[10px]">
+              <div className="flex items-center justify-between">
+                <span className="font-bold text-notator-text-muted">Included Tracks (1–16)</span>
+                <span className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setExcludeMask(0)}
+                    className="text-notator-cyan hover:underline"
+                  >
+                    All
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setExcludeMask(0xffff)}
+                    className="text-notator-text-dim hover:underline"
+                  >
+                    None
+                  </button>
+                </span>
+              </div>
+              <div className="grid grid-cols-8 gap-1">
+                {Array.from({ length: 16 }, (_, idx) => {
+                  const included = ((excludeMask >> idx) & 1) === 0;
+                  return (
+                    <button
+                      key={idx}
+                      type="button"
+                      aria-pressed={included}
+                      onClick={() => setExcludeMask((m) => m ^ (1 << idx))}
+                      className={`rounded border py-0.5 text-center font-bold tabular-nums ${
+                        included
+                          ? "border-notator-accent bg-notator-accent/20 text-notator-accent"
+                          : "border-notator-border/50 bg-notator-bg text-notator-text-dim"
+                      }`}
+                    >
+                      {idx + 1}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </div>
       )}
 

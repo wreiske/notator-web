@@ -9,6 +9,8 @@ interface Host {
   selected(): number;
   quantizeMode?(): number;
   thinEvents?(): boolean;
+  noPushNear1?(): boolean;
+  screenRecord?(): boolean;
   output(packet: ThruOutput): void;
   refresh(pattern: number): void;
   notice(text: string): void;
@@ -53,6 +55,7 @@ export function recordingBackend(host: Host): RecordingBackend {
       const take = !source ? "fresh" : mode === "tempo" ? "overdub" : mode;
       const slot = source?.slot ?? 16 + target.pattern * 16 + track;
       doc.recordStart(take, target.pattern, track, false, window.transpose, host.quantizeMode?.());
+      if (host.noPushNear1) doc.recordSetNoPushNear1(host.noPushNear1());
       if (mode !== "tempo" && host.thinEvents?.()) doc.recordThinEvents(true);
       doc.recordInPattern(
         window.cycle,
@@ -96,13 +99,14 @@ export function recordingBackend(host: Host): RecordingBackend {
       return { slot };
     },
     trigger: tick=>current()?.recordTrigger(tick) ?? false,
-    tempo: (tick, bpm) => current()?.recordTempo(tick, bpm) ?? false,
+    tempo: (tick, bpm) => (host.screenRecord?.() === false ? false : current()?.recordTempo(tick, bpm) ?? false),
     recallGroup: (tick, key, index, revision) => {
       const doc = current();
       if (!doc) throw Error("The recording has closed.");
+      if (host.screenRecord?.() === false) return 0;
       return doc.recordGroupRecall(tick, key, index, revision);
     },
-    mute: (tick, slot, muted) => current()?.recordMute(tick, slot, muted) ?? false,
+    mute: (tick, slot, muted) => (host.screenRecord?.() === false ? false : current()?.recordMute(tick, slot, muted) ?? false),
     ingestMidi(viewTick, bytes, port = 0) {
       const result = current()?.recordIngestMidi(port, viewTick, bytes);
       clipped += result?.cycleReleases ?? 0;

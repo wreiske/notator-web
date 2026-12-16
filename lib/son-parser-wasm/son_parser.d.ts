@@ -101,6 +101,10 @@ export class SonDocument {
     bufferIncludeSysEx(enabled: boolean): void;
     bufferPacketCount(): number;
     bufferRecover(pattern: number, track: number, release: number, upper: boolean, thin?: boolean | null): any;
+    /**
+     * Enable/disable `Flags -> No Push near 1` on buffer recovery (`Shift+Return`).
+     */
+    bufferSetNoPushNear1(enabled: boolean): void;
     bufferSize(): number;
     bufferTruncated(): boolean;
     /**
@@ -117,6 +121,11 @@ export class SonDocument {
     cleanGrooveCopy(index: number, entry: any): Uint8Array;
     clearLtc(): void;
     clearMtc(): void;
+    /**
+     * Commit captured Unitor Learn Mode (`"smpteTap" | "smpteMidi" | "smpteIntern"`)
+     * anchors into Slot 5 (`N:0x18510`, `C:0x2d672 -> C:0x3d0a6`).
+     */
+    commitUnitorLearn(mode: any, fps_code: number, anchors: any): number;
     /**
      * Compare one physical slot across two songs, without loading the other song.
      */
@@ -180,6 +189,10 @@ export class SonDocument {
      * Delete a track.
      */
     deleteTrack(pattern: number, track: number): boolean;
+    /**
+     * Delete a track permanently without touching Undo (`trap #8 0x28`).
+     */
+    deleteTrackPermanent(pattern: number, track: number): boolean;
     /**
      * Delete a track with Notator 3.21 Undo (`trap #8 0x19` + `*Undo*  `).
      */
@@ -333,6 +346,10 @@ export class SonDocument {
      * Insert a plain event (status 7 or 10-14). Returns its index.
      */
     insertEvent(pattern: number, track: number, status: number, tick: number, data1: number, data2: number, channel: number): number;
+    /**
+     * Insert a Score Lyric using NOTATOR.FTN's native 99-char packing (`F:0x4346..0x4688`).
+     */
+    insertLyricFtn(pattern: number, track: number, file_tick: number, y_offset: number, font_style: number, text: string): number;
     insertScoreNote(pattern: number, track: number, note: any, transpose: number, written?: boolean | null): boolean;
     /**
      * Make an unused pattern addressable without writing to the file.
@@ -390,6 +407,11 @@ export class SonDocument {
      * Attach or remove one sign on the selected source notes in a single undo.
      */
     markNotes(pattern: number, track: number, targets: any, mark: any): boolean;
+    /**
+     * Merge all tracks of `pattern` into one timeline using Notator's `PlayAlgorithm`
+     * (`"newInterleaved"` or `"oldTrackByTrack"`, `N:0x17c1c..0x17c50`).
+     */
+    mergePatternTracks(pattern: number, algo: any): any;
     /**
      * Merge `src` track into `dst` track (`C:0x2ea8a`).
      */
@@ -477,6 +499,10 @@ export class SonDocument {
      */
     patternMuteSource(row: number, chain?: number | null): void;
     /**
+     * 99-pattern occupancy & Arrange chain grid (`Options -> Pattern Overview`, `C:0x3acf6`).
+     */
+    patternOverview(): any;
+    /**
      * Tempo over time when pattern `pattern` plays on its own.
      */
     patternTempoMap(pattern: number): any;
@@ -518,6 +544,10 @@ export class SonDocument {
      * Read Score Print / Page Layout (`hdr 0x3E0..0x3F7` + `Slot 6 +0xC8`).
      */
     printPageLayout(): any;
+    /**
+     * Read full Slot 6 Printer Adaptation (`CR3 Tree 3`, pin geometry & ESC/P byte sequences).
+     */
+    printerAdaptation(): any;
     /**
      * `Functions -> Process Data` (`C:0x1a0e4`).
      */
@@ -610,6 +640,10 @@ export class SonDocument {
      */
     recordQuantizeMode(mode: number): void;
     /**
+     * Enable/disable `Flags -> No Push near 1` (`0x1DDD..=0x1DFF -> 0x1E00`) on the active take.
+     */
+    recordSetNoPushNear1(enabled: boolean): void;
+    /**
      * Start a real-time recording session (`mode`: `"fresh"` | `"overdub"` | `"punch"` | `"tempo"`).
      */
     recordStart(mode: string, pattern: number, track: number, channelize: boolean, arrange_transpose: number, quantize_mode?: number | null): void;
@@ -700,6 +734,10 @@ export class SonDocument {
      */
     scoreFonts(): any;
     /**
+     * Read/write `.SON` header `0x03C` (Score inter-system spacing) & `0x03E` (top margin).
+     */
+    scoreVerticalSpacing(): any;
+    /**
      * Segment Copy (`0xB2`, `C:0x2e4ca`).
      */
     segmentCopy(src_pattern: number, src_track: number, dst_pattern: number, dst_track: number, opts: any): boolean;
@@ -757,6 +795,10 @@ export class SonDocument {
      */
     setPrintPageLayout(layout: any): void;
     /**
+     * Write full Slot 6 Printer Adaptation (`CR3 Tree 3`).
+     */
+    setPrinterAdaptation(adaptation: any): void;
+    /**
      * Write RMG configuration to Slot 7 (preserving untouched raw metadata bytes).
      */
     setRmgConfig(cfg: any): boolean;
@@ -768,10 +810,15 @@ export class SonDocument {
      * Write Slot 7 Score Fonts (`+0x2650..+0x27AF`).
      */
     setScoreFonts(fonts: any): boolean;
+    setScoreVerticalSpacing(system_distance: number, top_margin: number): void;
     /**
      * Write SMPTE frame rate code to Slot 5 (`0=24`, `1=25`, `2=30-drop`, `3=30`).
      */
     setSmpteFps(code: number): boolean;
+    /**
+     * Write Soft Link event filter & SysEx Thru (`hdr 0x05D bit 0`, `0x05E`).
+     */
+    setSoftLink(settings: any): void;
     /**
      * Write song-level Options/Flags (use `setHiRes1536` to scale song ticks).
      */
@@ -793,6 +840,11 @@ export class SonDocument {
      * Change a symbol's value (variant, chord root 0-11, size ...).
      */
     setSymbolValue(pattern: number, track: number, index: number, value: number): boolean;
+    setSyncDelay(ticks: number): void;
+    /**
+     * Write Sync Offset (`u32` subframes, `Slot 7 +0x1278..+0x127B`).
+     */
+    setSyncOffset(subframes: number): boolean;
     /**
      * Set the song tempo in BPM.
      */
@@ -809,6 +861,14 @@ export class SonDocument {
      * Write Track Display/Score Parameters (enforcing `0x78->0x70` voice & `-96..=96` transpose clamps).
      */
     setTrackDisplayParams(pattern: number, track: number, params: any): boolean;
+    /**
+     * Toggle `trk_hdr +0x0B` bit 7 (`Mapped Drum Mode`).
+     */
+    setTrackDrumMapEnabled(pattern: number, track: number, enabled: boolean): boolean;
+    /**
+     * Write per-track Hyper Edit view state (`trk_hdr +0x0C`, `enabled` + `setIndex`).
+     */
+    setTrackHyperState(pattern: number, track: number, state: any): boolean;
     /**
      * Set a track's loop length in quarter notes (0 = no loop).
      */
@@ -861,6 +921,10 @@ export class SonDocument {
      */
     smpteToTick(smpte_subframes: number, snap_to_frame: boolean): number;
     /**
+     * Read Soft Link event filter & SysEx Thru (`hdr 0x05C..0x05F`, `C:0x3c8a2`).
+     */
+    softLink(): any;
+    /**
      * The current state as a SongData object.
      */
     songData(): any;
@@ -898,6 +962,14 @@ export class SonDocument {
      */
     swapTracks(src_pattern: number, src_track: number, dst_pattern: number, dst_track: number): boolean;
     /**
+     * Read/write `.SON` header `0x008` (`SyncDELAY` in ticks, `-999..=9999`).
+     */
+    syncDelay(): number;
+    /**
+     * Read Sync Offset (`u32` subframes, `Slot 7 +0x1278..+0x127B`).
+     */
+    syncOffset(): number | undefined;
+    /**
      * Local 3.21 transmission estimate. Does not open a port or change the song.
      */
     sysexTiming(pattern: number, track: number): any;
@@ -932,6 +1004,10 @@ export class SonDocument {
      */
     tickToSmpte(view_tick: number): number;
     /**
+     * Locate within Slot 5 Reference track at `(fpsCode, frame, direction)` (`timecode::Reference::locate`).
+     */
+    timecodeLocate(fps_code: number, frame: number, direction: number): any;
+    /**
      * Preview on a scratch image, or apply only the reviewed result.
      */
     timingEdit(pattern: number, track: number, command: any, revision?: string | null): any;
@@ -944,6 +1020,10 @@ export class SonDocument {
      */
     trackDisplayParams(pattern: number, track: number): any;
     /**
+     * Read `trk_hdr +0x0B` bit 7 (`Mapped Drum Mode`).
+     */
+    trackDrumMapEnabled(pattern: number, track: number): boolean;
+    /**
      * Run a Functions-menu operation on a track (see [`crate::functions`]):
      * `double-speed`, `half-speed`, `delete-short-notes` (arg = minimum
      * length in ticks), `force-legato`, `overlap-correction` (arg 1 =
@@ -951,6 +1031,10 @@ export class SonDocument {
      * the undo slot as in the program. Returns false when the track is empty.
      */
     trackFunction(pattern: number, track: number, name: string, arg: number): boolean;
+    /**
+     * Read per-track Hyper Edit view state (`trk_hdr +0x0C`).
+     */
+    trackHyperState(pattern: number, track: number): any;
     /**
      * Batch read a track's Staff Style (`CR3.RSC` tree 9) + every NoteOn's channel and
      * `SingleNoteAttributes` (`SUP16.RSC` tree 30), automatically following Ghost Tracks.
@@ -1012,6 +1096,11 @@ export class SonDocument {
 }
 
 /**
+ * Lookup one value in a 128-byte Universal Map (`options::apply_universal_map`).
+ */
+export function applyUniversalMap(values: Uint8Array, val: number): number;
+
+/**
  * Return packed pixels after checking the header and each run in the page.
  */
 export function decodeGemImg(data: Uint8Array): Uint8Array;
@@ -1049,6 +1138,11 @@ export function export_midi_wasm(data: Uint8Array, song_name: string): Uint8Arra
 
 export function formatTimecode(code: number, sf: number, precise: boolean): string;
 
+/**
+ * Exact `NOTATOR.FTN` `F:0x2ab3b` / `F:0x00df84` Graphic Tempo (`P_USER 74`) BPM calculation.
+ */
+export function graphicTempoBpm(variant: number, song_bpm_100: number): number;
+
 export function ltcPcm(code: number, first: number, rate: number, offset: number, count: number): Int16Array;
 
 export function ltcSamples(code: number, frames: number, rate: number): number;
@@ -1057,6 +1151,16 @@ export function ltcSamples(code: number, frames: number, rate: number): number;
  * Convert a Notator `MidiMixerEvent` (`P_FLAG`/`P_LEVEL`) into exact 3-byte hardware Pitch Bend (`N:0x115f0`).
  */
 export function midiMixerToPitchBend(event: any, muted: boolean, restored_level?: number | null): any;
+
+/**
+ * MTC Full Frame SysEx packet (`F0 7F <dev> 01 01 hh mm ss ff F7`, `timecode::full_frame`).
+ */
+export function mtcFullFrame(fps_code: number, frame: number, device: number): Uint8Array;
+
+/**
+ * MTC 8-nibble Quarter Frame sequence (`[[0xF1, nn]; 8]`, `timecode::quarter_frames`).
+ */
+export function mtcQuarterFrames(fps_code: number, frame: number): any;
 
 /**
  * Decode a browser-selected GDOS font. Font data is kept separate from the song.
@@ -1076,6 +1180,11 @@ export function parse_son_wasm(data: Uint8Array): any;
 export function rolandChecksum(bytes: Uint8Array): number;
 
 /**
+ * Exact 16-channel MIDI packet list for `MIDI -> SEND TO MIDI` (`N:0x18d64..0x18d82`).
+ */
+export function sendMidiCommandBytes(command: string): any;
+
+/**
  * Exact Notator SL 3.21 MIDI Manufacturer ID lookup (`C:0x2a022`).
  */
 export function sysexManufacturerName(id: number): string | undefined;
@@ -1085,12 +1194,18 @@ export function sysexManufacturerName(id: number): string | undefined;
  */
 export function xorChecksum(bytes: Uint8Array): number;
 
+/**
+ * Yamaha 7-bit 2's-complement SysEx checksum.
+ */
+export function yamahaChecksum(bytes: Uint8Array): number;
+
 export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembly.Module;
 
 export interface InitOutput {
     readonly memory: WebAssembly.Memory;
     readonly __wbg_ataridisk_free: (a: number, b: number) => void;
     readonly __wbg_sondocument_free: (a: number, b: number) => void;
+    readonly applyUniversalMap: (a: number, b: number, c: number) => [number, number, number];
     readonly ataridisk_entries: (a: number) => [number, number, number];
     readonly ataridisk_new: (a: number, b: number, c: number) => [number, number, number];
     readonly ataridisk_songBytes: (a: number, b: number) => [number, number, number, number];
@@ -1102,13 +1217,17 @@ export interface InitOutput {
     readonly export_daw_midi_wasm: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly export_midi_wasm: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly formatTimecode: (a: number, b: number, c: number) => [number, number];
+    readonly graphicTempoBpm: (a: number, b: number) => number;
     readonly ltcPcm: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
     readonly ltcSamples: (a: number, b: number, c: number) => number;
     readonly midiMixerToPitchBend: (a: any, b: number, c: number) => [number, number, number];
+    readonly mtcFullFrame: (a: number, b: number, c: number) => [number, number];
+    readonly mtcQuarterFrames: (a: number, b: number) => [number, number, number];
     readonly parseGdosFont: (a: number, b: number, c: number) => [number, number, number];
     readonly parseTimecode: (a: number, b: number, c: number) => number;
     readonly parse_son_wasm: (a: number, b: number) => [number, number, number];
     readonly rolandChecksum: (a: number, b: number) => number;
+    readonly sendMidiCommandBytes: (a: number, b: number) => [number, number, number];
     readonly sondocument_acceptsTempoTap: (a: number, b: number, c: number, d: number, e: number) => number;
     readonly sondocument_adaptiveGrooveSets: (a: number) => [number, number, number];
     readonly sondocument_addMidiMixerEvent: (a: number, b: number, c: number, d: number, e: any) => [number, number, number];
@@ -1135,6 +1254,7 @@ export interface InitOutput {
     readonly sondocument_bufferIncludeSysEx: (a: number, b: number) => void;
     readonly sondocument_bufferPacketCount: (a: number) => number;
     readonly sondocument_bufferRecover: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number];
+    readonly sondocument_bufferSetNoPushNear1: (a: number, b: number) => void;
     readonly sondocument_bufferSize: (a: number) => number;
     readonly sondocument_bufferTruncated: (a: number) => number;
     readonly sondocument_changeMeter: (a: number, b: number, c: number, d: number) => number;
@@ -1142,6 +1262,7 @@ export interface InitOutput {
     readonly sondocument_cleanGrooveCopy: (a: number, b: number, c: any) => [number, number, number, number];
     readonly sondocument_clearLtc: (a: number) => void;
     readonly sondocument_clearMtc: (a: number) => void;
+    readonly sondocument_commitUnitorLearn: (a: number, b: any, c: number, d: any) => [number, number, number];
     readonly sondocument_compareBackup: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
     readonly sondocument_copyPattern: (a: number, b: number, c: number, d: number, e: number) => number;
     readonly sondocument_copyTrack321: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number];
@@ -1158,6 +1279,7 @@ export interface InitOutput {
     readonly sondocument_deleteScoreNote: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number];
     readonly sondocument_deleteSymbol: (a: number, b: number, c: number, d: number) => [number, number, number];
     readonly sondocument_deleteTrack: (a: number, b: number, c: number) => [number, number, number];
+    readonly sondocument_deleteTrackPermanent: (a: number, b: number, c: number) => [number, number, number];
     readonly sondocument_deleteTrackWithUndo: (a: number, b: number, c: number) => [number, number, number];
     readonly sondocument_drumMap: (a: number) => [number, number, number];
     readonly sondocument_dynamicInputCopy: (a: number, b: number, c: number, d: any, e: number, f: number) => [number, number, number, number];
@@ -1197,6 +1319,7 @@ export interface InitOutput {
     readonly sondocument_inputHandling: (a: number) => [number, number, number];
     readonly sondocument_insertArrangeEntry: (a: number, b: any) => [number, number, number];
     readonly sondocument_insertEvent: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number];
+    readonly sondocument_insertLyricFtn: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number];
     readonly sondocument_insertScoreNote: (a: number, b: number, c: number, d: any, e: number, f: number) => [number, number, number];
     readonly sondocument_inspectPattern: (a: number, b: number) => [number, number, number];
     readonly sondocument_interruptEnding: (a: number, b: any) => [number, number, number];
@@ -1213,6 +1336,7 @@ export interface InitOutput {
     readonly sondocument_locateChase: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
     readonly sondocument_locatorMemory: (a: number, b: number, c: number) => [number, number, number];
     readonly sondocument_markNotes: (a: number, b: number, c: number, d: any, e: any) => [number, number, number];
+    readonly sondocument_mergePatternTracks: (a: number, b: number, c: any) => [number, number, number];
     readonly sondocument_mergeTracks: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
     readonly sondocument_midiMeaning: (a: number) => [number, number, number];
     readonly sondocument_midiMixerEvents: (a: number, b: number, c: number) => [number, number, number];
@@ -1237,6 +1361,7 @@ export interface InitOutput {
     readonly sondocument_packetRecoveryCopy: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number, number];
     readonly sondocument_pasteTrack: (a: number, b: number, c: number) => [number, number, number];
     readonly sondocument_patternMuteSource: (a: number, b: number, c: number) => void;
+    readonly sondocument_patternOverview: (a: number) => [number, number, number];
     readonly sondocument_patternTempoMap: (a: number, b: number) => [number, number, number];
     readonly sondocument_patternTiming: (a: number, b: number, c: number, d: any, e: any, f: number, g: number) => [number, number, number];
     readonly sondocument_patternTracks: (a: number, b: number) => [number, number, number];
@@ -1248,6 +1373,7 @@ export interface InitOutput {
     readonly sondocument_previewTimeSignature: (a: number, b: number, c: number) => [number, number, number];
     readonly sondocument_previewUniversalMap: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly sondocument_printPageLayout: (a: number) => [number, number, number];
+    readonly sondocument_printerAdaptation: (a: number) => [number, number, number];
     readonly sondocument_processData: (a: number, b: number, c: number, d: any) => [number, number, number];
     readonly sondocument_processNoteAttributes: (a: number, b: number, c: number, d: any) => [number, number, number];
     readonly sondocument_quantizeTrack: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
@@ -1274,6 +1400,7 @@ export interface InitOutput {
     readonly sondocument_recordPunchIn: (a: number, b: number) => [number, number, number];
     readonly sondocument_recordPunchOut: (a: number, b: number) => [number, number, number];
     readonly sondocument_recordQuantizeMode: (a: number, b: number) => [number, number];
+    readonly sondocument_recordSetNoPushNear1: (a: number, b: number) => void;
     readonly sondocument_recordStart: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number];
     readonly sondocument_recordStartTick: (a: number, b: number, c: number, d: number) => number;
     readonly sondocument_recordTempo: (a: number, b: number, c: number) => number;
@@ -1300,6 +1427,7 @@ export interface InitOutput {
     readonly sondocument_savedTimingCopy: (a: number, b: number, c: number) => [number, number, number, number];
     readonly sondocument_scoreFontStyles: (a: number) => [number, number, number];
     readonly sondocument_scoreFonts: (a: number) => [number, number, number];
+    readonly sondocument_scoreVerticalSpacing: (a: number) => [number, number, number];
     readonly sondocument_segmentCopy: (a: number, b: number, c: number, d: number, e: number, f: any) => [number, number, number];
     readonly sondocument_setAdaptiveGrooveSet: (a: number, b: number, c: any) => [number, number, number];
     readonly sondocument_setArrangeMode: (a: number, b: number) => void;
@@ -1314,19 +1442,26 @@ export interface InitOutput {
     readonly sondocument_setNoteAttributes: (a: number, b: number, c: number, d: number, e: any) => [number, number, number];
     readonly sondocument_setNotepad: (a: number, b: any) => [number, number, number];
     readonly sondocument_setPrintPageLayout: (a: number, b: any) => [number, number];
+    readonly sondocument_setPrinterAdaptation: (a: number, b: any) => [number, number];
     readonly sondocument_setRmgConfig: (a: number, b: any) => [number, number, number];
     readonly sondocument_setScoreFontStyles: (a: number, b: any) => [number, number, number];
     readonly sondocument_setScoreFonts: (a: number, b: any) => [number, number, number];
+    readonly sondocument_setScoreVerticalSpacing: (a: number, b: number, c: number) => void;
     readonly sondocument_setSmpteFps: (a: number, b: number) => [number, number, number];
+    readonly sondocument_setSoftLink: (a: number, b: any) => [number, number];
     readonly sondocument_setSongFlags: (a: number, b: any) => [number, number];
     readonly sondocument_setSymbolFontStyle: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
     readonly sondocument_setSymbolOffset: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number];
     readonly sondocument_setSymbolText: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number];
     readonly sondocument_setSymbolValue: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
+    readonly sondocument_setSyncDelay: (a: number, b: number) => void;
+    readonly sondocument_setSyncOffset: (a: number, b: number) => number;
     readonly sondocument_setTempo: (a: number, b: number) => void;
     readonly sondocument_setTempoInterpreter: (a: number, b: any) => [number, number, number];
     readonly sondocument_setTimeSignature: (a: number, b: number, c: number) => number;
     readonly sondocument_setTrackDisplayParams: (a: number, b: number, c: number, d: any) => [number, number, number];
+    readonly sondocument_setTrackDrumMapEnabled: (a: number, b: number, c: number, d: number) => [number, number, number];
+    readonly sondocument_setTrackHyperState: (a: number, b: number, c: number, d: any) => [number, number, number];
     readonly sondocument_setTrackLoop: (a: number, b: number, c: number, d: number) => [number, number, number];
     readonly sondocument_setTrackNotes: (a: number, b: number, c: number, d: any) => [number, number, number, number];
     readonly sondocument_setTrackParams: (a: number, b: number, c: number, d: any) => [number, number];
@@ -1339,6 +1474,7 @@ export interface InitOutput {
     readonly sondocument_smoothAndRebuildRef: (a: number) => number;
     readonly sondocument_smpteFps: (a: number) => number;
     readonly sondocument_smpteToTick: (a: number, b: number, c: number) => number;
+    readonly sondocument_softLink: (a: number) => [number, number, number];
     readonly sondocument_songData: (a: number) => [number, number, number];
     readonly sondocument_songFlags: (a: number) => [number, number, number];
     readonly sondocument_stepInputArm: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number];
@@ -1348,6 +1484,8 @@ export interface InitOutput {
     readonly sondocument_stepInputProject: (a: number, b: number, c: number) => [number, number, number];
     readonly sondocument_stepInputState: (a: number) => [number, number, number];
     readonly sondocument_swapTracks: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
+    readonly sondocument_syncDelay: (a: number) => number;
+    readonly sondocument_syncOffset: (a: number) => number;
     readonly sondocument_sysexTiming: (a: number, b: number, c: number) => [number, number, number];
     readonly sondocument_tapStepConfig: (a: number, b: number) => [number, number, number];
     readonly sondocument_tapTempo: (a: number, b: number, c: number, d: number) => [number, number, number];
@@ -1356,10 +1494,13 @@ export interface InitOutput {
     readonly sondocument_tempoInterpreter: (a: number) => [number, number, number];
     readonly sondocument_thruProcessMidi: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => [number, number, number];
     readonly sondocument_tickToSmpte: (a: number, b: number) => number;
+    readonly sondocument_timecodeLocate: (a: number, b: number, c: number, d: number) => [number, number, number];
     readonly sondocument_timingEdit: (a: number, b: number, c: number, d: any, e: number, f: number) => [number, number, number];
     readonly sondocument_toBytes: (a: number) => [number, number];
     readonly sondocument_trackDisplayParams: (a: number, b: number, c: number) => [number, number, number];
+    readonly sondocument_trackDrumMapEnabled: (a: number, b: number, c: number) => [number, number, number];
     readonly sondocument_trackFunction: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number];
+    readonly sondocument_trackHyperState: (a: number, b: number, c: number) => [number, number, number];
     readonly sondocument_trackScoreMetadata: (a: number, b: number, c: number) => [number, number, number];
     readonly sondocument_trackStaffStyle: (a: number, b: number, c: number) => [number, number, number];
     readonly sondocument_transformBank: (a: number, b: number, c: number) => [number, number, number];
@@ -1379,6 +1520,7 @@ export interface InitOutput {
     readonly sondocument_userGrooves: (a: number) => [number, number, number];
     readonly sysexManufacturerName: (a: number) => [number, number];
     readonly xorChecksum: (a: number, b: number) => number;
+    readonly yamahaChecksum: (a: number, b: number) => number;
     readonly __wbindgen_malloc: (a: number, b: number) => number;
     readonly __wbindgen_realloc: (a: number, b: number, c: number, d: number) => number;
     readonly __wbindgen_exn_store: (a: number) => void;

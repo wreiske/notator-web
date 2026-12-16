@@ -100,6 +100,17 @@ export function eventLabel(e: EventInfo, drumNames?: string[]) {
       return (e.commandValue >= 0 ? "+" : "") + e.commandValue + " BPM";
     if (e.data1 === 3 || e.data1 === 4) return "Track " + e.commandValue;
   }
+  if (e.status === 7) {
+    if (e.data1 >= 16 && e.data1 <= 19) return `HD audio cmd (${e.data2})`;
+    if (e.data1 === 20) return e.text ? `Song ${e.text.trim()}` : `Load Song (${e.data2})`;
+    if (e.data1 === 24) return `Unitor parallel (${e.data2.toString(16).padStart(2, "0").toUpperCase()})`;
+    if (e.data1 === 25) return e.data2 ? "DIN Sync On" : "DIN Sync Off";
+    if (e.data1 >= 31 && e.data1 <= 34) {
+      const col = ["A", "B", "C", "D"][(e.data1 - 21) & 3];
+      return e.data2 === 0 ? `Col ${col} -> Stop` : `Col ${col} -> Pat ${e.data2}`;
+    }
+    if (e.data1 === 56) return e.data2 <= 1 ? "Single repeat (score)" : `Repeat ${e.data2} bars (score)`;
+  }
   return e.text?.trim() || (e.extRecords ? `+${e.extRecords} records` : "");
 }
 

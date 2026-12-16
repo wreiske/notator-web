@@ -47,8 +47,12 @@ import { adaptiveIssues, initialTiming, panelTiming, recalledTiming, rememberTim
 import { appendTake, pianoRollTarget, type PianoRollTarget } from "@/lib/notator/piano-roll";
 import { NotationTimeline } from "@/components/tracks/NotationTimeline";
 import { useScoreDock } from "@/components/tracks/useScoreDock";
+import { ScoreView } from "@/components/score/ScoreView";
 import { usePanelLayout, WorkstationPanel } from "@/components/tracks/WorkstationPanel";
-import { printScore, type PrintFromLayout } from "@/components/score/score-output";
+import { printScore, printSingleTracks, type PrintFromLayout } from "@/components/score/score-output";
+import { MouseUxProvider } from "@/lib/ui/mouse-ux-context";
+import { computeBarCycleLocators } from "@/lib/notator/bar-cycle";
+import { formatNotatorPos } from "@/lib/notator/format";
 import { historyNotice, type TransformTarget } from "@/lib/notator/transform";
 import { processTarget, type ProcessTab } from "@/lib/notator/processing";
 import type { CopyTab } from "@/components/dialogs/CopyToolsDialog";
@@ -80,6 +84,7 @@ import type {
   EventEdit,
   EventSnapshot,
   GdosFont,
+  PlayAlgorithm,
   PrintPageLayout,
   SongData,
   SongFlags,
@@ -87,6 +92,7 @@ import type {
   TrackParams,
   TrackScoreMetadata,
   StaffChange,
+  UnitorLearnMode,
 } from "@/lib/son-parser/types";
 import type { ClockState } from "@/lib/playback/midi-clock";
 import { yieldToBrowser } from "@/lib/playback/yield";
@@ -168,6 +174,9 @@ const PublishModal = deferDialog(() => import("@/components/songs/PublishModal")
 const ChannelMapEditor = deferDialog(() => import("@/components/tracks/ChannelMapEditor").then(m => m.ChannelMapEditor));
 const MidiSettingsPanel = deferDialog(() => import("@/components/midi/MidiSettingsPanel").then(m => m.MidiSettingsPanel));
 const StudioCheck = deferDialog(() => import("@/components/dialogs/StudioCheck").then(m => m.StudioCheck));
+const PatternOverviewDialog = deferDialog(() => import("@/components/dialogs/PatternOverviewDialog").then(m => m.PatternOverviewDialog));
+const ParameterModeDialog = deferDialog(() => import("@/components/dialogs/ParameterModeDialog").then(m => m.ParameterModeDialog));
+const SignatureChangesDialog = deferDialog(() => import("@/components/dialogs/SignatureChangesDialog").then(m => m.SignatureChangesDialog));
 
 function resolveTrackTarget(
   basePattern: number,
@@ -268,6 +277,25 @@ function PlayerContent() {
   const [punchCycleReplace, setPunchCycleReplace] = useState(true);
   const [thinEvents, setThinEvents] = useState(false);
   const thinEventsRef = useRef(false);
+  const [noPushNear1, setNoPushNear1] = useState(true);
+  const noPushNear1Ref = useRef(true);
+  const [arrPattCouple, setArrPattCouple] = useState(true);
+  const [screenRecord, setScreenRecord] = useState(true);
+  const screenRecordRef = useRef(true);
+  const [positionInFrames, setPositionInFrames] = useState(false);
+  const [sppEnabled, setSppEnabled] = useState(true);
+  const [midiOutAudition, setMidiOutAudition] = useState(true);
+  const [startPlus96, setStartPlus96] = useState(false);
+  const [continuePlus96, setContinuePlus96] = useState(false);
+  const [playAlgorithm, setPlayAlgorithm] = useState<PlayAlgorithm>("newInterleaved");
+  const [mouseAsSlider, setMouseAsSlider] = useState(false);
+  const [barCycle, setBarCycle] = useState(false);
+  const [unitorLearnMode, setUnitorLearnMode] = useState<UnitorLearnMode | null>(null);
+  const noteDisplay = ((songFlags?.slot7Flags1282 ?? 0) & 0x02) === 0;
+  const chordAudition = ((songFlags?.slot7Flags1282 ?? 0) & 0x04) === 0;
+  const dynamicMouse = ((songFlags?.slot7Flags1282 ?? 0) & 0x20) === 0;
+  const swapMouseButtons = !!songFlags?.swapMouseButtons;
+  const activeSenseNoBreak = !!songFlags?.suppressActiveSensing;
   const [recordMode, setRecordMode] = useState<RecordMode>("overdub");
   const [countInBars, setCountInBars] = useState(0);
   const [countInBeatsRemaining, setCountInBeatsRemaining] = useState(0);
@@ -385,6 +413,9 @@ function PlayerContent() {
   const [grooveDesignDialog, setGrooveDesignDialog] =
     useState<{ tab: GrooveDesignTab; pattern: number; track: number; mode?: number; index?: number; scope?: TimingScope } | null>(null);
   const [showMidiMixer, setShowMidiMixer] = useState(false);
+  const [showPatternOverview, setShowPatternOverview] = useState(false);
+  const [showParameterMode, setShowParameterMode] = useState(false);
+  const [showSignatureChanges, setShowSignatureChanges] = useState(false);
   const [takeDialog, setTakeDialog] = useState<"undo" | { pattern: number; track: number } | null>(null);
   const openSavedTake = useCallback(() => setTakeDialog("undo"), []);
   const [promptRequest, setPromptRequest] = useState<PromptRequest | null>(
@@ -456,7 +487,8 @@ function PlayerContent() {
     arrangeDialog || showSongSettings || showScoreEditor || showNotepad || keyWindow ||
     showFittime || processDialog || mapsDialog || copyDialog || tempoSyncDialog ||
     rmgHyperDialog || showSysexEditor || scoreLayoutDialog || midiOptionsDialog ||
-    grooveDesignDialog || takeDialog || showMidiMixer || promptRequest || showPublish || channelMapDialog);
+    grooveDesignDialog || takeDialog || showMidiMixer || showPatternOverview ||
+    showParameterMode || showSignatureChanges || promptRequest || showPublish || channelMapDialog);
   const tracking = recordingActive || recordArmed || punchActive;
   const editing = modalEditing || tracking;
   useEffect(() => {
@@ -576,6 +608,7 @@ function PlayerContent() {
   useEffect(() => {
     const engine = new PlaybackEngine();
     engine.setAtariTiming(true);
+    engine.setPlayAlgorithm("newInterleaved");
     const visibility = () => engine.setBackgroundPlayback(document.hidden);
     visibility();
     document.addEventListener("visibilitychange", visibility);
@@ -657,6 +690,8 @@ function PlayerContent() {
       selected: () => selectedTrackSlotRef.current,
       quantizeMode: () => quantizeModeRef.current,
       thinEvents: () => thinEventsRef.current,
+      noPushNear1: () => noPushNear1Ref.current,
+      screenRecord: () => screenRecordRef.current,
       output: packet => { engine.liveMessage(packet.bytes, packet.port); },
       refresh: refreshFromDocument,
       notice: showNotice,
@@ -1196,6 +1231,11 @@ function PlayerContent() {
     clearRemoteRef.current?.();
     docRef.current?.tapTempoReset();
     engineRef.current?.stop(false);
+    const noBreak = Boolean(songFlagsRef.current?.suppressActiveSensing);
+    if (songFlagsRef.current?.midiResetOnStop) {
+      getMidiManager().sendMidiCommand("resetControls", { suppressActiveSensing: noBreak });
+    }
+    getMidiManager().sendActiveSenseStop(noBreak);
     cloudRef.current?.transport("stop");
   }, []);
   const keepBuffer = useCallback(() => {
@@ -1419,6 +1459,43 @@ function PlayerContent() {
       persistTransport({ leftLocator: left, rightLocator: right });
     },
     [leftLocator, rightLocator, persistTransport],
+  );
+
+  const toggleSlot7FlagBit = useCallback(
+    (bit: number, label: string, enabledWhenClear = true) => {
+      editDocument((doc) => {
+        const flags = doc.songFlags();
+        const cur = flags.slot7Flags1282 ?? 0;
+        const nextBits = cur ^ bit;
+        doc.setSongFlags({ ...flags, slot7Flags1282: nextBits });
+        const on = enabledWhenClear ? (nextBits & bit) === 0 : (nextBits & bit) !== 0;
+        showNotice(`${label} ${on ? "enabled" : "disabled"}.`);
+      });
+    },
+    [editDocument, showNotice],
+  );
+
+  const applyBarCycleAtTick = useCallback(
+    (fileTick: number) => {
+      const curSong = songRef.current;
+      if (!curSong) return;
+      const playTick =
+        engineRef.current?.getState() === "playing"
+          ? engineRef.current.getSongTick()
+          : undefined;
+      const loc = computeBarCycleLocators(
+        fileTick,
+        curSong.fileTickScale || 1,
+        curSong.signatures,
+        playTick,
+      );
+      if (!loc) return;
+      setLeftLocator(loc.left);
+      setRightLocator(loc.right);
+      engineRef.current?.setLocators(loc.left, loc.right);
+      persistTransport({ leftLocator: loc.left, rightLocator: loc.right });
+    },
+    [persistTransport],
   );
 
   const handleSetPatternLength = useCallback((ticks: number | null) => {
@@ -1809,6 +1886,11 @@ function PlayerContent() {
           !e.metaKey && !e.ctrlKey && !editing && docRef.current) {
         e.preventDefault();
         openRmg(e.code === "KeyM" ? "rmg" : "hyper");
+        return;
+      }
+      if (e.code === "KeyX" && !e.shiftKey && !editing && docRef.current) {
+        e.preventDefault();
+        setShowParameterMode(true);
         return;
       }
       const lower = e.key.toLowerCase();
@@ -3346,7 +3428,8 @@ function PlayerContent() {
   const stepHost: StepHost | undefined = song && stepTarget && !(
     showSongPicker || memoryBank || showSongSettings || showNotepad || mapsDialog || scoreLayoutDialog ||
     processDialog || arrangeDialog || copyDialog || midiOptionsDialog || grooveDesignDialog || takeDialog ||
-    rmgHyperDialog || showSysexEditor || showMidiMixer || showFittime || tempoSyncDialog ||
+    rmgHyperDialog || showSysexEditor || showMidiMixer || showPatternOverview || showParameterMode ||
+    showSignatureChanges || showFittime || tempoSyncDialog ||
     promptRequest || showPublish || showLogin || channelMapDialog || loadingFile
   ) ? {
     identity: `${loadId.current}/${stepScope}/${stepTarget.pattern}/${stepTarget.track}`,
@@ -3439,7 +3522,7 @@ function PlayerContent() {
       };
     },
     preview: event => {
-      if (event.status !== 9 || !event.data2) return;
+      if (!midiOutAudition || event.status !== 9 || !event.data2) return;
       const {slot, params} = eventList.pinned;
       const voice = eventList.snapshot.preview.find(([i]) => i === event.index);
       if (voice) void engineRef.current?.previewEvent(slot, params.port, voice[3], voice[1], voice[2]);
@@ -3563,6 +3646,7 @@ function PlayerContent() {
   //  Col 4: Locators, AUTODROP/CYCLE, DROP/UNDO, PUNCH/REC, STOP/START/CONT
   // ═══════════════════════════════════════════════════════════════
   return (
+    <MouseUxProvider value={{ mouseAsSlider, dynamicMouse, swapMouseButtons }}>
     <div data-layout={panelLayout} className="workstation flex min-h-0 flex-1 flex-col overflow-hidden bg-notator-bg-deep">
       {songPicker}
       <input
@@ -3695,6 +3779,27 @@ function PlayerContent() {
         }
         onToggleMidiThru={midi.toggleMidiThru}
         onMidiPanic={midi.panic}
+        sppEnabled={sppEnabled}
+        onToggleSpp={() => {
+          const next = !sppEnabled;
+          setSppEnabled(next);
+          engineRef.current?.setPositionPointerEnabled(next);
+          showNotice(next ? "Position Pointer (0xF2) enabled." : "Position Pointer (0xF2) disabled.");
+        }}
+        onSendMidiCommand={(cmd) => {
+          const sent = midi.sendMidiCommand(cmd, { suppressActiveSensing: activeSenseNoBreak });
+          const names: Record<typeof cmd, string> = {
+            omniOnPoly: "Omni On / Poly (1)",
+            omniOffPoly: "Omni Off / Poly (3)",
+            maxVolume: "Maximum Volume (CC7=127)",
+            resetControls: "Reset Controls",
+          };
+          showNotice(
+            sent > 0
+              ? `Sent ${names[cmd]} to ${sent} MIDI output${sent === 1 ? "" : "s"}.`
+              : `No external MIDI output connected for ${names[cmd]}.`,
+          );
+        }}
         onOpenMidiSettings={() => setShowMidiSettings(true)}
         onOpenChannelMap={() => setChannelMapDialog("manual")}
         onAutoMap={() => setChannelMapDialog("auto")}
@@ -3703,6 +3808,82 @@ function PlayerContent() {
         onOpenEventList={() => handleOpenEventList(selectedTrackIndex)}
         onOpenMatrix={() => handleOpenEventList(selectedTrackIndex, true)}
         onOpenArrangement={() => openArrange()}
+        onOpenParameterMode={() => setShowParameterMode(true)}
+        onOpenPatternOverview={() => setShowPatternOverview(true)}
+        onOpenSignatureChanges={() => setShowSignatureChanges(true)}
+        mappedDrumMode={!!(docRef.current && selectedTrackTarget && docRef.current.trackDrumMapEnabled(selectedTrackTarget.pattern, selectedTrackTarget.track))}
+        onToggleMappedDrumMode={() => {
+          if (!selectedTrackTarget) return;
+          editDocument((doc) => {
+            const cur = doc.trackDrumMapEnabled(selectedTrackTarget.pattern, selectedTrackTarget.track);
+            doc.setTrackDrumMapEnabled(selectedTrackTarget.pattern, selectedTrackTarget.track, !cur);
+            showNotice(!cur ? "Mapped Drum Mode enabled for track." : "Mapped Drum Mode disabled for track.");
+          });
+        }}
+        midiOutAudition={midiOutAudition}
+        onToggleMidiOutAudition={() => setMidiOutAudition((v) => !v)}
+        noteDisplay={noteDisplay}
+        onToggleNoteDisplay={() => toggleSlot7FlagBit(0x02, "NOTE Display (N)")}
+        chordAudition={chordAudition}
+        onToggleChordAudition={() => toggleSlot7FlagBit(0x04, "Chord Audition")}
+        barCycle={barCycle}
+        onToggleBarCycle={() => setBarCycle((v) => !v)}
+        activeSenseNoBreak={activeSenseNoBreak}
+        onToggleActiveSenseNoBreak={() => {
+          editDocument((doc) => {
+            const flags = doc.songFlags();
+            const next = !flags.suppressActiveSensing;
+            doc.setSongFlags({ ...flags, suppressActiveSensing: next });
+            showNotice(
+              next
+                ? "Active-Sense NoBreak enabled (0xFE suppressed)."
+                : "Active-Sense NoBreak disabled.",
+            );
+          });
+        }}
+        startPlus96={startPlus96}
+        onToggleStartPlus96={() => {
+          const next = !startPlus96;
+          setStartPlus96(next);
+          engineRef.current?.setStartPlus96(next);
+          showNotice(next ? "Start +1/96 pre-credit enabled." : "Start +1/96 disabled.");
+        }}
+        continuePlus96={continuePlus96}
+        onToggleContinuePlus96={() => {
+          const next = !continuePlus96;
+          setContinuePlus96(next);
+          engineRef.current?.setContinuePlus96(next);
+          showNotice(next ? "Continue +1/96 pre-credit enabled." : "Continue +1/96 disabled.");
+        }}
+        onOpenUnitorLearn={(mode) => {
+          setUnitorLearnMode(mode);
+          setTempoSyncDialog("ref");
+        }}
+        playAlgorithm={playAlgorithm}
+        onTogglePlayAlgorithm={() => {
+          const next: PlayAlgorithm =
+            playAlgorithm === "newInterleaved" ? "oldTrackByTrack" : "newInterleaved";
+          setPlayAlgorithm(next);
+          engineRef.current?.setPlayAlgorithm(next);
+          showNotice(
+            next === "oldTrackByTrack"
+              ? "Play Algorithm: Old (track-by-track)"
+              : "Play Algorithm: New (interleaved)",
+          );
+        }}
+        mouseAsSlider={mouseAsSlider}
+        onToggleMouseAsSlider={() => setMouseAsSlider((v) => !v)}
+        dynamicMouse={dynamicMouse}
+        onToggleDynamicMouse={() => toggleSlot7FlagBit(0x20, "Dynamic Mouse")}
+        swapMouseButtons={swapMouseButtons}
+        onToggleSwapMouseButtons={() => {
+          editDocument((doc) => {
+            const flags = doc.songFlags();
+            const next = !flags.swapMouseButtons;
+            doc.setSongFlags({ ...flags, swapMouseButtons: next });
+            showNotice(next ? "Mouse buttons swapped." : "Normal mouse buttons.");
+          });
+        }}
         onOpenSongSettings={() => setShowSongSettings(true)}
         onOpenProcessData={(tab) => openProcess(tab ?? "data")}
         onOpenNotepad={() => setShowNotepad(true)}
@@ -3722,6 +3903,41 @@ function PlayerContent() {
         tapeActive={tapeActive}
         clockState={clockState}
         onToggleSyncMode={handleToggleSyncMode}
+        noPushNear1={noPushNear1}
+        onToggleNoPushNear1={() => {
+          const next = !noPushNear1;
+          noPushNear1Ref.current = next;
+          setNoPushNear1(next);
+          docRef.current?.recordSetNoPushNear1(next);
+          docRef.current?.bufferSetNoPushNear1(next);
+          showNotice(next ? "No Push near 1 enabled." : "No Push near 1 disabled.");
+        }}
+        arrPattCouple={arrPattCouple}
+        onToggleArrPattCouple={() => {
+          const next = !arrPattCouple;
+          setArrPattCouple(next);
+          engineRef.current?.setArrPattCouple(next);
+          showNotice(next ? "Arrange/Pattern coupling enabled." : "Arrange/Pattern coupling disabled.");
+        }}
+        screenRecord={screenRecord}
+        onToggleScreenRecord={() => {
+          const next = !screenRecord;
+          screenRecordRef.current = next;
+          setScreenRecord(next);
+          showNotice(next ? "Screen Record enabled." : "Screen Record disabled.");
+        }}
+        positionInMs={!!songFlags?.lengthTimeDisplay}
+        onTogglePositionInMs={() => {
+          editDocument((doc) => {
+            const flags = doc.songFlags();
+            doc.setSongFlags({
+              ...flags,
+              lengthTimeDisplay: !flags.lengthTimeDisplay,
+            });
+          });
+        }}
+        positionInFrames={positionInFrames}
+        onTogglePositionInFrames={() => setPositionInFrames((v) => !v)}
         onRenamePattern={() => {
           const current =
             song.patterns.find((p) => p.index === activePatternIndex)?.name ??
@@ -3834,6 +4050,8 @@ function PlayerContent() {
             signatures={song.signatures}
             ticksPerMeasure={song.ticksPerMeasure}
             fileTickScale={song.fileTickScale}
+            lengthTimeDisplay={!!songFlags?.lengthTimeDisplay}
+            bpm={tempo}
             arrangeMode={arrangeMode}
             currentArrangementIndex={currentArrangementIndex}
             activePatternIndex={activePatternIndex}
@@ -4023,6 +4241,7 @@ function PlayerContent() {
                   }
                   onToggleMute={() => handleToggleMute(selectedTrackIndex)}
                   onToggleSolo={() => handleToggleSolo(selectedTrackIndex)}
+                  onOpenOutputFilter={() => setMidiOptionsDialog("outputFilter")}
                 />
 
                 {/* Compact Track Stats */}
@@ -4447,6 +4666,46 @@ function PlayerContent() {
           onApply={editEvents}
           onReload={reloadEvents}
           onHyper={() => openEventTools("hyper")}
+          noteDisplay={noteDisplay}
+          onToggleNoteDisplay={() => toggleSlot7FlagBit(0x02, "NOTE Display (N)")}
+          chordAudition={chordAudition}
+          onToggleChordAudition={() => toggleSlot7FlagBit(0x04, "Chord Audition")}
+          barCycle={barCycle}
+          onToggleBarCycle={() => setBarCycle((v) => !v)}
+          onUpdateBarCycleRange={applyBarCycleAtTick}
+          midiOutAudition={midiOutAudition}
+          lengthTimeDisplay={!!songFlags?.lengthTimeDisplay}
+          positionInFrames={positionInFrames}
+          fps={[24, 25, 30, 30][smpteFps] ?? 25}
+          bpm={tempo}
+          hiRes1536={(song.fileTickScale ?? 1) > 1}
+          scoreSplitNode={
+            <ScoreView
+              tracks={[
+                song.patterns
+                  .find((p) => p.index === eventList.pattern)
+                  ?.tracks.find((t) => t.trackIndex === eventList.track) ?? eventList.pinned,
+              ]}
+              signatures={song.signatures}
+              totalTicks={scoreTotalTicks}
+              ticksPerMeasure={song.ticksPerMeasure}
+              currentTick={display.snapshot().pattern}
+              isPlaying={playbackState === "playing"}
+              compact
+              options={{
+                staffMode: "auto",
+                displayQuantize: 0,
+                keyFifths: null,
+                fileTickScale: song.fileTickScale,
+                arrangeTranspose: activeArrangeTranspose,
+                graphics: scoreGraphics,
+                typography: scoreTypography,
+              }}
+              trackMetaBySlot={trackMetaBySlot}
+              onSeek={handleSeekPattern}
+              onAuditionNote={handlePreviewNote}
+            />
+          }
           onCommand={keyWindow || recordingActive || recordArmed || punchActive ? undefined : keyCommands.eventCommand}
           onClose={() => setEventList(null)}
         />
@@ -4700,10 +4959,10 @@ function PlayerContent() {
               );
             })
           }
-          onSegmentCopy={(sPat, sTrk, dPat, dTrk, opts, allTracks) =>
+          onSegmentCopy={(sPat, sTrk, dPat, dTrk, opts, allTracks, excludeMask) =>
             editDocument((doc) => {
               if (allTracks) {
-                const count = doc.multiSegmentCopy(sPat, dPat, 0, opts);
+                const count = doc.multiSegmentCopy(sPat, dPat, excludeMask, opts);
                 showNotice(`Multi-Segment copied ${count} track(s)`);
               } else {
                 doc.segmentCopy(sPat, sTrk, dPat, dTrk, opts);
@@ -4751,6 +5010,7 @@ function PlayerContent() {
           rightLocator={rightLocator}
           isPlaying={playbackState === "playing"}
           initialTab={tempoSyncDialog}
+          initialLearnMode={unitorLearnMode}
           tape={tape}
           onTape={startTape}
           touch={{
@@ -4762,7 +5022,10 @@ function PlayerContent() {
           onDocumentMutated={() => refreshFromDocument(activePatternIndex)}
           onTap={() => handleTempoTap()}
           onSeek={handleSeekSong}
-          onClose={() => setTempoSyncDialog(null)}
+          onClose={() => {
+            setTempoSyncDialog(null);
+            setUnitorLearnMode(null);
+          }}
         />
       )}
 
@@ -4870,6 +5133,30 @@ function PlayerContent() {
               signatures:song.signatures, ticksPerMeasure:song.ticksPerMeasure, totalTicks:scoreTotalTicks,
               trackMetaBySlot, printLayout:layout, songTitle:songName});
           }}
+          onPrintSingleTracks={(layout, graphics) => {
+            printSingleTracks(
+              {
+                tracks: displayTracks,
+                options: {
+                  staffMode: "auto",
+                  displayQuantize: 0,
+                  keyFifths: null,
+                  written: true,
+                  fileTickScale: song.fileTickScale,
+                  arrangeTranspose: activeArrangeTranspose,
+                  graphics,
+                  typography: scoreTypography,
+                },
+                signatures: song.signatures,
+                ticksPerMeasure: song.ticksPerMeasure,
+                totalTicks: scoreTotalTicks,
+                trackMetaBySlot,
+                printLayout: layout,
+                songTitle: songName,
+              },
+              displayTracks,
+            );
+          }}
           onDocumentMutated={(change) => refreshFromDocument(activePatternIndex,true,change)}
           onClose={() => setScoreLayoutDialog(null)}
         />
@@ -4880,10 +5167,74 @@ function PlayerContent() {
           open
           doc={docRef.current}
           initialTab={midiOptionsDialog}
+          activePatternIndex={activePatternIndex}
+          selectedTrackIndex={selectedTrackIndex}
+          tracks={song.tracks}
           remotePolling={remotePolling}
           onRemotePollingChange={setRemotePolling}
           onDocumentMutated={() => refreshFromDocument(activePatternIndex)}
           onClose={() => setMidiOptionsDialog(null)}
+        />
+      )}
+
+      {showPatternOverview && docRef.current && (
+        <PatternOverviewDialog
+          open
+          doc={docRef.current}
+          activePatternIndex={activePatternIndex}
+          onSelectPattern={handlePatternChange}
+          onClose={() => setShowPatternOverview(false)}
+        />
+      )}
+
+      {showParameterMode && (
+        <ParameterModeDialog
+          open
+          patternIndex={activePatternIndex}
+          patternName={song.patterns.find((p) => p.index === activePatternIndex)?.name || ""}
+          tracks={song.tracks}
+          mutedTracks={mutedTracks}
+          soloedTracks={soloedTracks}
+          delayInMs={!!songFlags?.delayInMsDisplay}
+          onChangeParams={handleParamsChange}
+          onLoopChange={handleLoopChange}
+          onRenameTrack={handleRenameTrack}
+          onToggleMute={handleToggleMute}
+          onToggleSolo={handleToggleSolo}
+          onQuantize={(idx, qIdx, scope) => {
+            const tr = song.tracks[idx];
+            if (!tr) return;
+            const target = resolveTrackTarget(activePatternIndex, tr.trackIndex);
+            applyTrackTiming(target.pattern, target.track, "quantize", qIdx, scope);
+          }}
+          onGroove={(idx, gVal, scope) => {
+            const tr = song.tracks[idx];
+            if (!tr) return;
+            const target = resolveTrackTarget(activePatternIndex, tr.trackIndex);
+            applyTrackTiming(target.pattern, target.track, "groove", gVal, scope);
+          }}
+          onOpenOutputFilter={(idx) => {
+            selectTrack(idx);
+            setShowParameterMode(false);
+            setMidiOptionsDialog("outputFilter");
+          }}
+          onClose={() => setShowParameterMode(false)}
+        />
+      )}
+
+      {showSignatureChanges && docRef.current && (
+        <SignatureChangesDialog
+          open
+          signatures={song.signatures ?? []}
+          ticksPerMeasure={song.ticksPerMeasure || 768}
+          onChangeMeter={(tick, n, d) => {
+            const doc = docRef.current;
+            if (!doc) return false;
+            const ok = tick === 0 ? doc.setTimeSignature(n, d) : doc.changeMeter(tick, n, d);
+            if (ok) refreshFromDocument(activePatternIndex);
+            return ok;
+          }}
+          onClose={() => setShowSignatureChanges(false)}
         />
       )}
 
@@ -4910,6 +5261,21 @@ function PlayerContent() {
           initialTab={grooveDesignDialog.tab}
           initialIndex={grooveDesignDialog.index}
           initialScope={grooveDesignDialog.scope}
+          audition={{
+            playing: playbackState === "playing",
+            positionLabel: formatNotatorPos(
+              display.snapshot().pattern,
+              song.signatures,
+              song.fileTickScale || 1,
+            ).formatted,
+            cycleEnabled,
+            canRecall: !!docRef.current?.transformHistory(),
+            onStart: handleStart,
+            onCont: handleCont,
+            onStop: handleStop,
+            onToggleCycle: handleToggleCycle,
+            onRecall: handleUndoTrack,
+          }}
           onApplied={(cmd) => rememberTiming(timingMemory.current, cmd)}
           onDocumentMutated={(change) => refreshFromDocument(activePatternRef.current, true, change)}
           onClose={() => setGrooveDesignDialog(null)}
@@ -4935,6 +5301,7 @@ function PlayerContent() {
         onClose={() => setPromptRequest(null)}
       />
     </div>
+    </MouseUxProvider>
   );
 }
 

@@ -141,3 +141,13 @@ The 3.21 program reserves 250 four-byte cells at `N:135a2`. `N:10066` stores the
 | Delay | `18`, an unused byte, then the delay count. `N:103d8` and `N:1039c` leave the second byte intact. |
 
 `N:10618` removes the prior binding before appending a replacement. `N:104c2` requires more than four free cells to start recording. The trigger and both zero cells are reserved. `N:10514` discards empty or self-only bindings. [Compare the original saves](../../tools/oracle/321.md#keyboard-macros).
+
+---
+
+## Milestone 2 / 3 runtime RE notes (`NOTATOR.PRG` & Slot 7)
+
+- **Play Algorithm (`CR3 0x87`, `C:0x158a0`)**: Toggles `*0x4b198` / `N:0x1A07A` between New (interleaved) and Old (track-by-track) scheduler ordering (`N:0x17c1c..0x17c50`), matched in `play.rs::merge_tracks`.
+- **Start / Continue `+1/96` (`CR3 0x6f..0x70`, `N:0x1a0ae` / `N:0x1a0aa`)**: Runtime-only pre-credit (`N:0x18a62..0x18a76` & `N:0x18ac2..0x18ae8`) adding `+0x0008` subticks into accumulator `0x1a04a` so hardware starts/continues 1/96 tick earlier. Not persisted in `.SON`.
+- **Active-Sense NoBreak (`hdr 0x375 bit 3` inverted)**: Checked directly at `N:0x173a6` and `N:0x18980`. When enabled (suppress off = false), Stop emits `0xFE` ×3 on Port A and ×1 on Ports B–F, and Reset Controls emits `0xFE` ×1 on all ports; RX ignores incoming `0xFE`.
+- **Unitor Learn Modes (`CR3 0x8e..0x90`, `C:0x11cb4`)**: Sets `N:0x19fd9` to `0xB1` (`SMPTE/Tap`), `0xA3` (`SMPTE/MIDI`), or `0xA0` (`SMPTE/intern`); `N:0x18510..0x18574` captures 12-byte anchor records into Slot 5 (`.REF`), followed by `C:0x3d0a6` smoothing/rebuild for Tap/MIDI (`tempo.rs::commit_unitor_learn`).
+- **Slot 7 flags & trailing region**: Slot 7 `+0x1282` holds inverted bits for `NOTE Display` (bit 1), `Chord` audition (bit 2), and `Dynamic Mouse` (bit 5). `Slot 7 0x2E04..0x39BB` (3,000 bytes after the 1,000-byte macro table at `0x2A1C..0x2E03`) is unused zero-filled slack across 167/167 corpus files.

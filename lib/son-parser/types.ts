@@ -263,7 +263,8 @@ export interface HardwareEvent {
     | { kind: "midiByte"; value: number }
     | { kind: "clockSwitch"; enabled: boolean }
     | { kind: "touch"; write: TouchWrite }
-    | { kind: "handshake"; handshake: SysExHandshake };
+    | { kind: "handshake"; handshake: SysExHandshake }
+    | { kind: "patternSwitch"; column: number; pattern: number };
 }
 
 export interface NoteOnEvent {
@@ -394,6 +395,37 @@ export interface PlayTrack {
   eventChannels?: number[];
   /** Original positions for 384 PPQN material. Absent at 192 PPQN. */
   fileTicks?: number[];
+}
+
+export type PlayAlgorithm = "oldTrackByTrack" | "newInterleaved";
+
+export interface ScheduledEvent {
+  tick: number;
+  originalTick: number;
+  trackIndex: number;
+  slot: number;
+  port: number;
+  channel: number;
+  event: TrackEvent;
+}
+
+export type UnitorLearnMode = "smpteTap" | "smpteMidi" | "smpteIntern";
+
+export interface UnitorLearnAnchor {
+  rawTick: number;
+  smpteSubframes: number;
+  bpm100: number;
+  bpmFrac?: number;
+}
+
+export interface HyperTrackState {
+  enabled: boolean;
+  setIndex: number;
+}
+
+export interface ScoreVerticalSpacing {
+  systemDistance: number;
+  topMargin: number;
 }
 
 /** Physical inputs from one constant-tempo run, counting carries from Start. */
@@ -1256,6 +1288,31 @@ export interface PrintPageLayout {
   readonly pagePrinter?: PagePrinter;
 }
 
+export interface PrinterAdaptation {
+  name: string;
+  width: number;
+  length: number;
+  printerType: PrinterType;
+  widthLowHighByte: boolean;
+  horRepeat: number;
+  skipTwoSteps: boolean;
+  reverseDots: boolean;
+  version: number;
+  microFeeds: number;
+  singlePaper: boolean;
+  speeder: boolean;
+  fixedFont: number;
+  startPrint: number[];
+  startPage: number[];
+  startLine: number[];
+  endLine: number[];
+  endPage: number[];
+  exitPrint: number[];
+  slmCopy: number;
+  slmDev: number;
+  slmFmt: number;
+}
+
 export type StemDirection = "auto" | "up" | "down" | "hide";
 
 export interface PolyVoiceConfig {
@@ -1865,3 +1922,25 @@ export interface GdosFont {
   advances: number[];
   pixels: Uint8Array;
 }
+
+/** Soft Link filter & SysEx Thru (`CR3 0x8c`, `hdr 0x05D bit 0` & `0x05E`). */
+export interface SoftLinkSettings {
+  sysexThru: boolean;
+  eventFilter: number;
+}
+
+/** 99-pattern occupancy & Arrange chain summary (`Options -> Pattern Overview`, `C:0x3acf6`). */
+export interface PatternOverviewEntry {
+  pattern: number;
+  name: string;
+  nonEmpty: boolean;
+  trackCount: number;
+  /** Bitmask: `0x01=A, 0x02=B, 0x04=C, 0x08=D`. */
+  arrangeChains: number;
+}
+
+export type SendMidiCommandName =
+  | "resetControls"
+  | "omniOffPoly"
+  | "omniOnPoly"
+  | "maxVolume";

@@ -29,6 +29,18 @@ import type { SonDocument } from "@/lib/son-parser/wasm-adapter";
 import type { SongChange } from "@/lib/playback/engine";
 import { watchTrackEdit } from "@/lib/playback/track-edit";
 
+export interface AdaptiveAuditionControls {
+  playing: boolean;
+  positionLabel: string;
+  cycleEnabled: boolean;
+  canRecall: boolean;
+  onStart: () => void;
+  onCont: () => void;
+  onStop: () => void;
+  onToggleCycle: () => void;
+  onRecall: () => void;
+}
+
 export type GrooveDesignTab = "quantize" | "preset" | "user" | "adaptive";
 interface GrooveDesignDialogProps {
   open: boolean;
@@ -41,6 +53,7 @@ interface GrooveDesignDialogProps {
   initialMode?: number;
   initialIndex?: number;
   initialScope?: TimingScope;
+  audition?: AdaptiveAuditionControls;
   onApplied?: (cmd: TimingEdit) => void;
   tempo?: number;
   onQuantizeMode?: (mode: number) => void;
@@ -286,6 +299,7 @@ export function GrooveDesignDialog({
   initialMode = 1,
   initialIndex,
   initialScope = "track",
+  audition,
   onApplied,
   tempo,
   onQuantizeMode,
@@ -978,6 +992,57 @@ export function GrooveDesignDialog({
                 )
               }
             />
+            {audition && (
+              <div
+                className="flex flex-wrap items-center justify-between gap-2 rounded border border-notator-border bg-notator-surface/60 px-3 py-2 text-xs"
+                aria-label="Adaptive Groove live audition"
+              >
+                <div className="flex items-center gap-2">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-notator-text-muted">
+                    Position
+                  </span>
+                  <output className="notator-lcd rounded px-2 py-0.5 font-mono text-xs font-bold tabular-nums text-notator-cyan">
+                    {audition.positionLabel}
+                  </output>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={!audition.canRecall}
+                    onClick={() => {
+                      audition.onRecall();
+                      setStatus("Recalled previous track state via Undo.");
+                    }}
+                    className={action}
+                    title="Recall original track timing via Notator Undo"
+                  >
+                    Recall
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={audition.cycleEnabled}
+                    onClick={audition.onToggleCycle}
+                    className={`${action} aria-pressed:border-notator-green aria-pressed:bg-notator-green/15 aria-pressed:text-notator-green`}
+                  >
+                    Cycle
+                  </button>
+                  <button
+                    type="button"
+                    onClick={audition.playing ? audition.onStop : audition.onCont}
+                    className={`${action} border-notator-cyan text-notator-cyan`}
+                  >
+                    {audition.playing ? "Stop" : "Continue"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={audition.onStart}
+                    className={action}
+                  >
+                    Start
+                  </button>
+                </div>
+              </div>
+            )}
           </>
         )}
         {cmd?.kind === "dynamic" && preview && !warning && (

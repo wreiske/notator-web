@@ -40,6 +40,7 @@ interface TrackParamsEditorProps {
   onDoQuantize?: () => void;
   onToggleMute?: () => void;
   onToggleSolo?: () => void;
+  onOpenOutputFilter?: () => void;
 }
 
 const COMPRESS: [number, string][] = [
@@ -109,6 +110,7 @@ export function TrackParamsEditor({
   onDoQuantize,
   onToggleMute,
   onToggleSolo,
+  onOpenOutputFilter,
 }: TrackParamsEditorProps) {
   const [delayMsResult, setDelayMsResult] = useState<string | null>(null);
   // Native select change events do not carry the opening modifiers.
@@ -220,6 +222,22 @@ export function TrackParamsEditor({
           }
         />,
       )}
+
+      {onOpenOutputFilter &&
+        row(
+          "OUT FILT",
+          <button
+            type="button"
+            id="btn-param-output-filter"
+            onClick={onOpenOutputFilter}
+            className="notator-btn rounded border-notator-border bg-notator-bg px-1.5 py-0.5 text-[9px] text-notator-text-muted hover:border-notator-accent hover:text-notator-accent"
+            title="Edit per-track MIDI Output Filter"
+          >
+            {params.eventFilter & 0xFE
+              ? `${[1, 2, 3, 4, 5, 6, 7].filter((b) => (params.eventFilter >> b) & 1).length} blocked`
+              : "All"}
+          </button>,
+        )}
 
       {row(
         "QUANTIZE",

@@ -365,6 +365,8 @@ pub enum HardwareMessage {
     MidiByte { value: u8 },
     /// P_USER 101 changes the automatic MIDI clock after this tick.
     ClockSwitch { enabled: bool },
+    /// P_USER 31..34 switches arrangement column C(2), D(3), A(0), B(1) to `pattern` (0 = stop).
+    PatternSwitch { column: u8, pattern: u8 },
 }
 
 #[derive(Debug, Clone, PartialEq)]

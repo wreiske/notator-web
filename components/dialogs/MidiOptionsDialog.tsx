@@ -4,7 +4,10 @@ import { useEffect, useState } from "react";
 import type {
   InputHandling,
   MidiMeaning,
+  SoftLinkSettings,
   SongFlags,
+  Track,
+  TrackParams,
 } from "@/lib/son-parser/types";
 import type { SonDocument } from "@/lib/son-parser/wasm-adapter";
 import { MeaningFields } from "./MeaningFields";
@@ -13,12 +16,31 @@ import { KeyRemoteSettings } from "./KeyRemoteSettings";
 import { NativeDialog } from "@/components/ui/NativeDialog";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
 
-export type MidiOptionsTab = "thru" | "flags" | "transpose" | "meaning";
+export type MidiOptionsTab =
+  | "thru"
+  | "outputFilter"
+  | "softLink"
+  | "flags"
+  | "transpose"
+  | "meaning";
+
+const EVENT_FILTER_BITS = [
+  [1, "Notes"],
+  [2, "Poly AT"],
+  [3, "CC"],
+  [4, "Program"],
+  [5, "Ch AT"],
+  [6, "Bend"],
+  [7, "SysEx"],
+] as const;
 
 interface MidiOptionsDialogProps {
   open: boolean;
   doc: SonDocument;
   initialTab?: MidiOptionsTab;
+  activePatternIndex?: number;
+  selectedTrackIndex?: number;
+  tracks?: Track[];
   remotePolling?: boolean;
   onRemotePollingChange?: (enabled: boolean) => void;
   onDocumentMutated: () => void;
@@ -31,6 +53,9 @@ export function MidiOptionsDialog({
   open,
   doc,
   initialTab = "thru",
+  activePatternIndex = 1,
+  selectedTrackIndex = 0,
+  tracks = [],
   remotePolling = false,
   onRemotePollingChange,
   onDocumentMutated,
@@ -42,9 +67,23 @@ export function MidiOptionsDialog({
 
   const [setNames, setSetNames] = useState<string[]>([]);
   const [inputHandling, setInputHandling] = useState<InputHandling | null>(null);
+  const [softLink, setSoftLink] = useState<SoftLinkSettings>({ sysexThru: false, eventFilter: 0 });
+  const [filterTrackSlot, setFilterTrackSlot] = useState<number>(0);
+  const [filterDraft, setFilterDraft] = useState<TrackParams | null>(null);
   const [flags, setFlags] = useState<SongFlags | null>(null);
   const [transposeMasks, setTransposeMasks] = useState<number[]>([0, 0, 0, 0, 0, 0]);
   const [meaning, setMeaning] = useState<MidiMeaning | null>(null);
+  const [syncDelayTicks, setSyncDelayTicks] = useState<number>(0);
+
+  const syncTrackDraft = (slotIndex: number) => {
+    const trk = tracks.find((t) => t.trackIndex === slotIndex) ?? tracks[0];
+    if (trk) {
+      setFilterTrackSlot(trk.trackIndex);
+      setFilterDraft({ ...trk.params });
+    } else {
+      setFilterDraft(null);
+    }
+  };
 
   const loadAll = () => {
     try {
@@ -53,6 +92,12 @@ export function MidiOptionsDialog({
     } catch {
       setInputHandling(null);
     }
+    try {
+      setSoftLink(doc.softLink());
+    } catch {
+      setSoftLink({ sysexThru: false, eventFilter: 0 });
+    }
+    syncTrackDraft(tracks[selectedTrackIndex]?.trackIndex ?? 0);
     try {
       setFlags(doc.songFlags());
     } catch {
@@ -67,6 +112,11 @@ export function MidiOptionsDialog({
       setMeaning(doc.midiMeaning());
     } catch {
       setMeaning(null);
+    }
+    try {
+      setSyncDelayTicks(doc.syncDelay());
+    } catch {
+      setSyncDelayTicks(0);
     }
   };
 
@@ -114,6 +164,8 @@ export function MidiOptionsDialog({
           onChange={setTab}
           options={[
             { value: "thru", label: "Thru", id: "tab-midi-thru" },
+            { value: "outputFilter", label: "Out Filter", id: "tab-midi-out-filter" },
+            { value: "softLink", label: "Soft Link", id: "tab-midi-soft-link" },
             { value: "flags", label: "Flags", id: "tab-midi-flags" },
             { value: "transpose", label: "Transpose", id: "tab-midi-transpose" },
             { value: "meaning", label: "Meaning", id: "tab-midi-meaning" },
@@ -264,7 +316,164 @@ export function MidiOptionsDialog({
           </div>
         )}
 
-        {/* ── Tab 2: Song & Chase Flags ── */}
+        {/* ── Tab 2: Per-Track Output Filter (SUP16 Tree 7) ── */}
+        {tab === "outputFilter" && (
+          <div className="space-y-3 rounded border border-notator-border/70 bg-notator-surface/40 p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-[10px] font-bold uppercase text-notator-text-dim">
+                Output Filter · Pattern {activePatternIndex}
+              </div>
+              {tracks.length > 0 && (
+                <label className="flex items-center gap-1.5 text-[10px]">
+                  <span>Track</span>
+                  <select
+                    id="out-filter-track-select"
+                    value={filterTrackSlot}
+                    onChange={(e) => syncTrackDraft(Number(e.target.value))}
+                    className="rounded border border-notator-border bg-notator-bg px-1.5 py-1 text-xs"
+                  >
+                    {tracks.map((t) => (
+                      <option key={t.slot} value={t.trackIndex}>
+                        T{t.trackIndex + 1}: {t.name || "---"}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+            </div>
+            {!filterDraft ? (
+              <p className="text-xs text-notator-text-dim">
+                Select a populated track to configure its per-track MIDI output filter.
+              </p>
+            ) : (
+              <>
+                <p className="text-[10px] text-notator-text-dim">
+                  Checked event types are <strong>blocked</strong> from playback and MIDI Thru on this track.
+                </p>
+                <div className="flex flex-wrap items-center gap-3 rounded border border-notator-border/40 bg-notator-bg/60 px-3 py-2 text-xs">
+                  {EVENT_FILTER_BITS.map(([bit, label]) => {
+                    const checked = ((filterDraft.eventFilter >> bit) & 1) === 1;
+                    return (
+                      <label key={bit} className="flex items-center gap-1.5 py-1 text-[11px]">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={(e) => {
+                            let mask = filterDraft.eventFilter;
+                            if (e.target.checked) mask |= 1 << bit;
+                            else mask &= ~(1 << bit);
+                            if (bit === 1) {
+                              if (e.target.checked) mask |= 1;
+                              else mask &= ~1;
+                            }
+                            setFilterDraft({ ...filterDraft, eventFilter: mask });
+                          }}
+                        />
+                        {label}
+                      </label>
+                    );
+                  })}
+                </div>
+                <label className="flex items-center gap-2 text-[11px]">
+                  <input
+                    type="checkbox"
+                    checked={!!filterDraft.channelFilter}
+                    onChange={(e) =>
+                      setFilterDraft({ ...filterDraft, channelFilter: e.target.checked })
+                    }
+                  />
+                  <span>For Each Track: Filter events not matching track channel ({filterDraft.channel || "*"})</span>
+                </label>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    id="btn-save-output-filter"
+                    onClick={() => {
+                      const pat = activePatternIndex + (filterTrackSlot >= 16 ? 1 : 0);
+                      const trk = filterTrackSlot % 16;
+                      doc.setTrackParams(pat, trk, filterDraft);
+                      onDocumentMutated();
+                      setStatus(`Saved Output Filter for Track ${filterTrackSlot + 1}.`);
+                    }}
+                    className="notator-btn rounded border-notator-accent bg-notator-accent px-3 py-1 text-[10px] font-bold text-white"
+                  >
+                    Apply Output Filter
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setFilterDraft({ ...filterDraft, eventFilter: 0, channelFilter: false })
+                    }
+                    className="notator-btn rounded border-notator-border bg-notator-bg px-3 py-1 text-[10px] text-notator-text-dim"
+                  >
+                    Clear All
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        )}
+
+        {/* ── Tab 3: Soft Link (SUP16 Tree 23, hdr 0x05D..0x05E) ── */}
+        {tab === "softLink" && (
+          <div className="space-y-3 rounded border border-notator-border/70 bg-notator-surface/40 p-3">
+            <div className="text-[10px] font-bold uppercase text-notator-text-dim">
+              Soft Link Record &amp; SysEx Filter (hdr 0x05C..0x05F)
+            </div>
+            <p className="text-[10px] text-notator-text-dim">
+              Controls physical MIDI data forwarding and event types passed across Soft Link partitions.
+            </p>
+            <div className="flex flex-wrap items-center gap-3 rounded border border-notator-border/40 bg-notator-bg/60 px-3 py-2 text-xs">
+              {EVENT_FILTER_BITS.map(([bit, label]) => {
+                const checked = ((softLink.eventFilter >> bit) & 1) === 1;
+                return (
+                  <label key={bit} className="flex items-center gap-1.5 py-1 text-[11px]">
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={(e) => {
+                        let mask = softLink.eventFilter;
+                        if (e.target.checked) mask |= 1 << bit;
+                        else mask &= ~(1 << bit);
+                        if (bit === 1) {
+                          if (e.target.checked) mask |= 1;
+                          else mask &= ~1;
+                        }
+                        setSoftLink({ ...softLink, eventFilter: mask });
+                      }}
+                    />
+                    {label}
+                  </label>
+                );
+              })}
+            </div>
+            <label className="flex items-center gap-2 text-[11px]">
+              <input
+                id="soft-link-sysex-thru"
+                type="checkbox"
+                checked={softLink.sysexThru}
+                onChange={(e) =>
+                  setSoftLink({ ...softLink, sysexThru: e.target.checked })
+                }
+              />
+              <span>SysEx THRU across Soft Link</span>
+            </label>
+            <button
+              type="button"
+              id="btn-save-soft-link"
+              onClick={() => {
+                doc.setSoftLink(softLink);
+                onDocumentMutated();
+                setStatus("Saved Soft Link settings.");
+              }}
+              className="notator-btn rounded border-notator-accent bg-notator-accent px-3 py-1 text-[10px] font-bold text-white"
+            >
+              Apply Soft Link
+            </button>
+          </div>
+        )}
+
+        {/* ── Tab 4: Song & Chase Flags ── */}
         {tab === "flags" && flags && (
           <div className="space-y-3 rounded border border-notator-border/70 bg-notator-surface/40 p-3">
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -307,6 +516,25 @@ export function MidiOptionsDialog({
                 />
                 <span>Transmit 24 PPQN MIDI Clock &amp; SPP (0xF8/0xF2)</span>
               </label>
+              <label className="flex items-center justify-between gap-2 rounded border border-notator-border/40 bg-notator-bg/60 px-2.5 py-1.5 text-[10px]">
+                <span>SyncDELAY (ticks, hdr 0x008)</span>
+                <input
+                  type="number"
+                  min={-999}
+                  max={9999}
+                  value={syncDelayTicks}
+                  onChange={(e) => setSyncDelayTicks(Number(e.target.value) || 0)}
+                  className="w-20 rounded border border-notator-border bg-notator-bg px-1.5 py-0.5 text-right tabular-nums"
+                />
+              </label>
+            </div>
+
+            <div className="rounded border border-notator-border/50 bg-notator-bg/40 p-2 text-[10px] text-notator-text-dim">
+              <strong className="text-notator-text">Hard Disk Recording Setup (SUP16 Tree 31 / P_USER 16–19):</strong>{" "}
+              Atari SL 3.21 leaves <code className="font-mono">SUP16 Tree 31</code> uncalled in CREATOR.RSC and dispatches{" "}
+              <code className="font-mono">P_USER 16–19</code> (<code className="font-mono">HD-Volume/Prepare/Start/Stop</code>) through{" "}
+              <code className="font-mono">N:0x1a2d2</code> for external Digidesign/Falcon audio hardware. Web playback preserves and inspects any{" "}
+              <code className="font-mono">P_USER 16–19</code> commands cleanly in Event List.
             </div>
 
             <KeyRemoteSettings
@@ -329,6 +557,7 @@ export function MidiOptionsDialog({
                 }
                 // Preserve the Thru mode saved on the other tab.
                 doc.setSongFlags({ ...flags, sysexThru: current.sysexThru });
+                doc.setSyncDelay(syncDelayTicks);
                 onRemotePollingChange?.(flags.midiRemoteControl && polling);
                 onDocumentMutated();
                 setStatus("Saved Song & Locate Chase Flags.");

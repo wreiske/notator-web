@@ -1049,3 +1049,7 @@ command matched the new 3.21 headers and every event in **369 of 369** cases.
 The 72 tracks with a saved groove selector also agreed on reapplication.
 See [the collection runner](../../tools/oracle/321.md#applying-commands-to-a-whole-collection)
 for commands. Songs with a different edit history can give different counts.
+
+### `SUP16 Tree 27` (`Adaptive Groove`) UI buttons
+
+In `SUP16.RSC` Tree 27, the `RECALL`, `CYCLE`, and `CONTINUE` buttons have `flags=0` and no handler callback in `CREATOR.RSC` (non-interactive shadowed stubs in the original Atari resource). The web UI adds real live audition controls (`Position`, `Recall`, `Cycle`, `Continue`, `Start`) on the `Adaptive` tab of `GrooveDesignDialog`.

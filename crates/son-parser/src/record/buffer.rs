@@ -21,6 +21,7 @@ pub struct RecordingBuffer {
     packets: usize,
     include_sysex: bool,
     pub thin_events: bool,
+    pub bar1_snap_disabled: bool,
     truncated: bool,
 }
 
@@ -156,6 +157,7 @@ impl RecordingBuffer {
         // actual input channels, unlike a layered Record session.
         take.cycle = false;
         take.thin_events = self.thin_events;
+        take.bar1_snap_enabled = !self.bar1_snap_disabled;
         take.upper_bank = upper;
         take.editing = true;
         // N:18262 sets the receive length to six. With a two-byte

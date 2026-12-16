@@ -39,7 +39,9 @@ const kinds: Record<number, string> = {
   74: "Tempo mark",
   75: "Graphic note",
   80: "Clef",
+  81: "Clef (lower)",
   82: "Key signature",
+  83: "Key signature (lower)",
 };
 const inputClass =
   "min-w-0 w-full rounded border border-notator-border bg-notator-bg px-1.5 py-1 text-xs text-notator-text tabular-nums";
@@ -99,7 +101,9 @@ export function defaultMark(subtype: number): NewScoreSymbol {
     74: 120,
     75: 60,
     80: 1,
+    81: 2,
     82: 7,
+    83: 7,
   };
   const s: NewScoreSymbol = { subtype, tick: 0, value: defaults[subtype] ?? 0 };
   if (subtype === 64 || subtype === 65) s.lengthTicks = 384;

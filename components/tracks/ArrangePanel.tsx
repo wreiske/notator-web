@@ -1,7 +1,7 @@
 "use client";
 
 import { memo, useState, useMemo } from "react";
-import { Pencil, X } from "lucide-react";
+import { Pencil, Printer, X } from "lucide-react";
 import { useRowCatch } from "./useRowCatch";
 import type {
   ArrangeEntryEdit,
@@ -16,6 +16,7 @@ import {
   lastLocatorTick,
 } from "@/lib/notator/format";
 import { chains, launchIndex } from "@/lib/notator/arrangement";
+import { formatTicksAsMs } from "@/lib/notator/mouse-ux";
 import { ContextMenu } from "./ContextMenu";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
 
@@ -30,6 +31,8 @@ interface ArrangePanelProps {
   signatures?: SignatureChange[];
   ticksPerMeasure: number;
   fileTickScale?: number;
+  lengthTimeDisplay?: boolean;
+  bpm?: number;
   arrangeMode: boolean;
   currentArrangementIndex: number;
   activePatternIndex: number;
@@ -93,6 +96,8 @@ const ArrangeWorkspace = memo(function ArrangeWorkspace({
   onOpenGroups,
   monitorMutes,
   fileTickScale = 1,
+  lengthTimeDisplay = false,
+  bpm = 120,
   patterns,
   signatures,
   ticksPerMeasure,
@@ -199,6 +204,41 @@ const ArrangeWorkspace = memo(function ArrangeWorkspace({
     }
   };
 
+  const handlePrintArrangeList = () => {
+    const lines = [
+      "NOTATOR SL 3.21 — ARRANGE LIST",
+      "Bar     | Pat | Chain A   | Chain B   | Chain C   | Chain D   | Name",
+      "--------+-----+-----------+-----------+-----------+-----------+---------",
+      ...arrangement.map((row) => {
+        const bar = String(row.bar).padStart(7);
+        const pat = String(row.patternIndex).padStart(3);
+        const cols = (["a", "b", "c", "d"] as const)
+          .map((c) => String(row.columns[c] || "-").padEnd(9))
+          .join(" | ");
+        return `${bar} | ${pat} | ${cols} | ${row.name || ""}`;
+      }),
+    ];
+    const text = lines.join("\n");
+    const win = typeof window !== "undefined" ? window.open("", "_blank", "width=760,height=620") : null;
+    if (win) {
+      const esc = text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+      win.document.write(
+        `<!doctype html><html><head><title>Arrange List</title><style>body{font-family:ui-monospace,monospace;padding:24px;color:#111}pre{font-size:12px;line-height:1.5}</style></head><body><pre>${esc}</pre></body></html>`,
+      );
+      win.document.close();
+      win.focus();
+      win.print();
+      return;
+    }
+    const blob = new Blob([text], { type: "text/plain;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "ARRANGE_LIST.TXT";
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   return (
     <>
       {/* Header: Mode switcher & Quick tools */}
@@ -226,6 +266,17 @@ const ArrangeWorkspace = memo(function ArrangeWorkspace({
                 id="btn-insert-arrange-row"
               >
                 +
+              </button>
+              <button
+                type="button"
+                onClick={handlePrintArrangeList}
+                disabled={arrangement.length === 0}
+                className="size-6 rounded border border-notator-border bg-notator-bg text-sm text-notator-text-muted hover:border-notator-accent hover:text-notator-text disabled:opacity-40"
+                aria-label="Print Arrange List"
+                title="Print Arrange List A"
+                id="btn-print-arrange-list"
+              >
+                <Printer className="mx-auto" size={13} aria-hidden />
               </button>
               <button
                 type="button"
@@ -667,7 +718,9 @@ const ArrangeWorkspace = memo(function ArrangeWorkspace({
             aria-label={`Pattern length ${formatPatternLength(effectivePatLen, signatures)}. Edit length in bars`}
             id="pattern-length-display"
           >
-            {formatPatternLength(effectivePatLen, signatures)}
+            {lengthTimeDisplay && effectivePatLen > 0
+              ? `${formatPatternLength(effectivePatLen, signatures)} (${formatTicksAsMs(effectivePatLen * fileTickScale, bpm, fileTickScale > 1)})`
+              : formatPatternLength(effectivePatLen, signatures)}
           </button>
         )}
       </div>

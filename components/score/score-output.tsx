@@ -6,7 +6,9 @@ import { ScoreView, type ScoreViewProps } from "./ScoreView";
 import type {
   GlobalScoreParams,
   PrintPageLayout,
+  Track,
 } from "@/lib/son-parser/types";
+import { scoreParts } from "@/lib/score/staff-layout";
 import { PAPER, scoreRange } from "@/lib/score/pages";
 
 export type PrintFromLayout = (
@@ -77,6 +79,46 @@ export function imageSheets(props: ScoreOutput, page: import('@/lib/score/print-
   return renderScore({ ...props, theme: "atari", imagePage: page }, true);
 }
 
+/** Return populated single tracks for Notator `Print Single Tracks` (`CR3 Tree 5 obj 0x31`, `C:0x2b70a`). */
+export function singleTrackParts(
+  allTracks: Track[],
+  trackMetaBySlot?: ScoreOutput["trackMetaBySlot"],
+): Track[] {
+  const parts = scoreParts(allTracks, trackMetaBySlot);
+  if (parts.length > 0) return parts;
+  return allTracks.filter((t) => t.events.length > 0 || t.symbols.length > 0);
+}
+
+/** Render every populated track sequentially as its own single-track score sheet list. */
+export function singleTrackImageSheets(
+  props: ScoreOutput,
+  allTracks: Track[],
+  page: import('@/lib/score/print-spacing').PrintSurface,
+): SVGSVGElement[] {
+  const parts = singleTrackParts(allTracks, props.trackMetaBySlot);
+  if (!parts.length) throw new Error("No populated tracks to print.");
+  const sheets: SVGSVGElement[] = [];
+  for (const part of parts) {
+    try {
+      const partSheets = renderScore(
+        {
+          ...props,
+          tracks: [part],
+          theme: "atari",
+          imagePage: page,
+          options: { ...props.options, fullScore: false },
+        },
+        true,
+      );
+      sheets.push(...partSheets);
+    } catch {
+      // Skip parts that fall completely outside the selected print range.
+    }
+  }
+  if (!sheets.length) throw new Error("No music within the selected range across single tracks.");
+  return sheets;
+}
+
 export function downloadScore(
   props: ScoreOutput,
   paged: boolean,
@@ -114,6 +156,41 @@ export function printScore(props: ScoreOutput, useLimits = true) {
     { ...props, theme: "atari", options: { ...props.options, range } },
     true,
   );
+  openPrintSheets(sheets, paper.name, props.songTitle || "Notator Score");
+}
+
+/** Print every populated track sequentially as individual single-track parts (`CR3 Tree 5 obj 0x31`). */
+export function printSingleTracks(
+  props: ScoreOutput,
+  allTracks: Track[],
+  useLimits = true,
+) {
+  const parts = singleTrackParts(allTracks, props.trackMetaBySlot);
+  if (!parts.length) throw new Error("No populated tracks to print.");
+  const paper = PAPER[props.paper ?? "a4"];
+  const range = useLimits ? scoreRange(props.printLayout, props.options.fileTickScale) : undefined;
+  const sheets: SVGSVGElement[] = [];
+  for (const part of parts) {
+    try {
+      const partSheets = renderScore(
+        {
+          ...props,
+          tracks: [part],
+          theme: "atari",
+          options: { ...props.options, range, fullScore: false },
+        },
+        true,
+      );
+      sheets.push(...partSheets);
+    } catch {
+      // Skip parts with no events inside range.
+    }
+  }
+  if (!sheets.length) throw new Error("No music within the selected range across single tracks.");
+  openPrintSheets(sheets, paper.name, `${props.songTitle || "Notator"} — Single Tracks`);
+}
+
+function openPrintSheets(sheets: SVGSVGElement[], paperName: string, title: string) {
   const frame = document.createElement("iframe");
   frame.title = "Printable score";
   frame.setAttribute("aria-hidden", "true");
@@ -127,9 +204,9 @@ export function printScore(props: ScoreOutput, useLimits = true) {
   }
   try {
     const doc = win.document;
-    doc.title = props.songTitle || "Notator Score";
+    doc.title = title;
     const style = doc.createElement("style");
-    style.textContent = `@page {size: ${paper.name}; margin:0}
+    style.textContent = `@page {size: ${paperName}; margin:0}
       html,body{margin:0;padding:0;background:white}
       svg[data-score-page]{display:block;width:100%;height:99.9vh;break-inside:avoid}
       svg[data-score-page]+svg[data-score-page]{break-before:page}`;

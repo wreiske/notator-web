@@ -35,6 +35,7 @@ import type {
   HyperSnapshot,
   HyperPreview,
   HyperEdit,
+  HyperTrackState,
   InputHandling,
   LoadPatReport,
   LoadSetupFlags,
@@ -54,8 +55,11 @@ import type {
   StaffChange,
   NotepadData,
   HeldKey,
+  PatternOverviewEntry,
+  PlayAlgorithm,
   PlaySource,
   PlayTrack,
+  PrinterAdaptation,
   PrintPageLayout,
   ProcessDataParams,
   RecordCommitResult,
@@ -76,12 +80,16 @@ import type {
   TimingEdit,
   TimingScope,
   TimingPreview,
+  ScheduledEvent,
   ScoreFonts,
   ScoreFontStyles,
+  ScoreVerticalSpacing,
   SegmentCopyOptions,
+  SendMidiCommandName,
   NoteMark,
   NoteMarkTarget,
   SingleNoteAttributes,
+  SoftLinkSettings,
   SongData,
   SignatureChange,
   SongFlags,
@@ -95,6 +103,7 @@ import type {
   TempoChange,
   TempoInterpreterConfig,
   TimecodeReading,
+  TimecodeWindow,
   LtcReading,
   TempoTransformOp,
   ThruOutput,
@@ -107,6 +116,8 @@ import type {
   TrackStaffStyle,
   Transport,
   CycleTiming,
+  UnitorLearnAnchor,
+  UnitorLearnMode,
   UpgradeReport,
   UserGrooveEntry,
   GrooveRisk,
@@ -147,6 +158,7 @@ export interface SonDocument extends PlaySource {
   interruptEnding(input: AtariInterruptSchedule): AtariInterruptEnding;
   openRowTracks(fromFileTick: number, fileCount: number): PlayTrack[];
   openPatternTracks(pattern: number, fromFileTick: number, fileCount: number): PlayTrack[];
+  mergePatternTracks(pattern: number, algo: PlayAlgorithm): ScheduledEvent[];
   openTempoMap(pattern: number | undefined, fromFileTick: number, fileCount: number): TempoChange[];
   /** Current contents as app-facing song data. */
   songData(): SongData;
@@ -378,6 +390,7 @@ export interface SonDocument extends PlaySource {
     dstTrack: number,
   ): boolean;
   deleteTrackWithUndo(pattern: number, track: number): boolean;
+  deleteTrackPermanent(pattern: number, track: number): boolean;
   segmentCopy(
     srcPattern: number,
     srcTrack: number,
@@ -457,6 +470,13 @@ export interface SonDocument extends PlaySource {
   setMidiMeaning(mm: MidiMeaning): boolean;
   inputHandling(): InputHandling | null;
   setInputHandling(ih: InputHandling): boolean;
+  softLink(): SoftLinkSettings;
+  setSoftLink(settings: SoftLinkSettings): void;
+  patternOverview(): PatternOverviewEntry[];
+  syncOffset(): number | null;
+  setSyncOffset(subframes: number): boolean;
+  trackDrumMapEnabled(pattern: number, track: number): boolean;
+  setTrackDrumMapEnabled(pattern: number, track: number, enabled: boolean): boolean;
   songFlags(): SongFlags;
   setSongFlags(flags: SongFlags): void;
   globalScoreParams(): GlobalScoreParams;
@@ -504,6 +524,8 @@ export interface SonDocument extends PlaySource {
   ): void;
   recordQuantizeMode(mode: number): void;
   recordThinEvents(enabled: boolean): void;
+  recordSetNoPushNear1(enabled: boolean): void;
+  bufferSetNoPushNear1(enabled: boolean): void;
   /** Already in the recording track's coordinates. Make every take undoable. */
   recordInPattern(cycle: boolean, left: number, release: number, transpose: number): void;
   recordTrigger(viewTick:number): boolean;
@@ -587,6 +609,10 @@ export interface SonDocument extends PlaySource {
   deleteRefTrack(): boolean;
   smoothAndRebuildRef(): number;
   hasTimecode(): boolean;
+  timecodeLocate(fpsCode: number, frame: number, direction: number): TimecodeWindow | null;
+  commitUnitorLearn(mode: UnitorLearnMode, fpsCode: number, anchors: UnitorLearnAnchor[]): number;
+  syncDelay(): number;
+  setSyncDelay(ticks: number): void;
   clearLtc(): void;
   readLtcEdges(edges: Uint32Array, rate: number): LtcReading[];
   ltcSamples(code: number, frames: number, rate: number): number;
@@ -627,6 +653,20 @@ export interface SonDocument extends PlaySource {
   loadPrt(data: Uint8Array): void;
   printPageLayout(): PrintPageLayout;
   setPrintPageLayout(layout: PrintPageLayout): void;
+  printerAdaptation(): PrinterAdaptation;
+  setPrinterAdaptation(adaptation: PrinterAdaptation): void;
+  scoreVerticalSpacing(): ScoreVerticalSpacing;
+  setScoreVerticalSpacing(systemDistance: number, topMargin: number): void;
+  trackHyperState(pattern: number, track: number): HyperTrackState | null;
+  setTrackHyperState(pattern: number, track: number, state: HyperTrackState): boolean;
+  insertLyricFtn(
+    pattern: number,
+    track: number,
+    fileTick: number,
+    yOffset: number,
+    fontStyle: number,
+    text: string,
+  ): number;
   trackStaffStyle(pattern: number, track: number): TrackStaffStyle | null;
   setTrackStaffStyle(
     pattern: number,
@@ -926,6 +966,7 @@ function wrapDoc(doc: InstanceType<WasmModule["SonDocument"]>, mod: WasmModule):
     rowTracks: (row) => playTracks(doc.rowTracks(row) as PlayTrack[], scale),
     openRowTracks: (from, count) => playTracks(doc.openRowTracks(from, count) as PlayTrack[], scale),
     openPatternTracks: (pattern, from, count) => playTracks(doc.openPatternTracks(pattern, from, count) as PlayTrack[], scale),
+    mergePatternTracks: (pattern, algo) => doc.mergePatternTracks(pattern, algo) as ScheduledEvent[],
     openTempoMap: (pattern, from, count) => tempoChanges(doc.openTempoMap(pattern, from, count) as TempoChange[], scale),
     patternTracks: (pattern) => playTracks(doc.patternTracks(pattern) as PlayTrack[], scale),
     patternTempoMap: (pattern) => tempoChanges(doc.patternTempoMap(pattern) as TempoChange[], scale),
@@ -1108,6 +1149,8 @@ function wrapDoc(doc: InstanceType<WasmModule["SonDocument"]>, mod: WasmModule):
       doc.mergeTracks(srcPattern, srcTrack, dstPattern, dstTrack),
     deleteTrackWithUndo: (pattern, track) =>
       doc.deleteTrackWithUndo(pattern, track),
+    deleteTrackPermanent: (pattern, track) =>
+      doc.deleteTrackPermanent(pattern, track),
     segmentCopy: (srcPattern, srcTrack, dstPattern, dstTrack, opts) =>
       doc.segmentCopy(srcPattern, srcTrack, dstPattern, dstTrack, opts),
     multiSegmentCopy: (srcPattern, dstPattern, excludeMask, opts) =>
@@ -1161,6 +1204,14 @@ function wrapDoc(doc: InstanceType<WasmModule["SonDocument"]>, mod: WasmModule):
     setMidiMeaning: (mm) => doc.setMidiMeaning(mm),
     inputHandling: () => doc.inputHandling() as InputHandling | null,
     setInputHandling: (ih) => doc.setInputHandling(ih),
+    softLink: () => doc.softLink() as SoftLinkSettings,
+    setSoftLink: (settings) => doc.setSoftLink(settings),
+    patternOverview: () => doc.patternOverview() as PatternOverviewEntry[],
+    syncOffset: () => doc.syncOffset() ?? null,
+    setSyncOffset: (subframes) => doc.setSyncOffset(subframes),
+    trackDrumMapEnabled: (pattern, track) => doc.trackDrumMapEnabled(pattern, track),
+    setTrackDrumMapEnabled: (pattern, track, enabled) =>
+      doc.setTrackDrumMapEnabled(pattern, track, enabled),
     songFlags: () => doc.songFlags() as SongFlags,
     setSongFlags: (flags) => {
       doc.setSongFlags(flags);
@@ -1254,6 +1305,8 @@ function wrapDoc(doc: InstanceType<WasmModule["SonDocument"]>, mod: WasmModule):
       ),
     recordQuantizeMode: mode => doc.recordQuantizeMode(recordingMode(mode)),
     recordThinEvents: enabled => doc.recordThinEvents(enabled),
+    recordSetNoPushNear1: enabled => doc.recordSetNoPushNear1(enabled),
+    bufferSetNoPushNear1: enabled => doc.bufferSetNoPushNear1(enabled),
     recordInPattern: (cycle, left, release, transpose) =>
       doc.recordInPattern(cycle, left, release, transpose),
     recordTrigger: tick=>doc.recordTrigger(tick),
@@ -1395,6 +1448,11 @@ function wrapDoc(doc: InstanceType<WasmModule["SonDocument"]>, mod: WasmModule):
     deleteRefTrack: () => doc.deleteRefTrack(),
     smoothAndRebuildRef: () => doc.smoothAndRebuildRef(),
     hasTimecode: () => doc.hasTimecode(),
+    timecodeLocate: (fpsCode, frame, direction) =>
+      (doc.timecodeLocate(fpsCode, frame, direction) as TimecodeWindow | null) ?? null,
+    commitUnitorLearn: (mode, fpsCode, anchors) => doc.commitUnitorLearn(mode, fpsCode, anchors),
+    syncDelay: () => doc.syncDelay(),
+    setSyncDelay: (ticks) => doc.setSyncDelay(ticks),
     clearLtc: () => doc.clearLtc(),
     readLtcEdges: (edges, rate) => doc.readLtcEdges(edges, rate) as LtcReading[],
     ltcSamples: (code, frames, rate) => mod.ltcSamples(code, frames, rate),
@@ -1443,6 +1501,17 @@ function wrapDoc(doc: InstanceType<WasmModule["SonDocument"]>, mod: WasmModule):
       return { ...layout, printerType: layout.printerType ?? null };
     },
     setPrintPageLayout: (layout) => doc.setPrintPageLayout(layout),
+    printerAdaptation: () => doc.printerAdaptation() as PrinterAdaptation,
+    setPrinterAdaptation: (adaptation) => doc.setPrinterAdaptation(adaptation),
+    scoreVerticalSpacing: () => doc.scoreVerticalSpacing() as ScoreVerticalSpacing,
+    setScoreVerticalSpacing: (systemDistance, topMargin) =>
+      doc.setScoreVerticalSpacing(systemDistance, topMargin),
+    trackHyperState: (pattern, track) =>
+      (doc.trackHyperState(pattern, track) as HyperTrackState | null) ?? null,
+    setTrackHyperState: (pattern, track, state) =>
+      doc.setTrackHyperState(pattern, track, state),
+    insertLyricFtn: (pattern, track, fileTick, yOffset, fontStyle, text) =>
+      doc.insertLyricFtn(pattern, track, fileTick, yOffset, fontStyle, text),
     trackStaffStyle: (pattern, track) =>
       doc.trackStaffStyle(pattern, track) as TrackStaffStyle | null,
     setTrackStaffStyle: (pattern, track, style) =>
@@ -1644,6 +1713,24 @@ export async function xorChecksum(
   );
 }
 
+/** Yamaha 7-bit 2's-complement SysEx checksum. */
+export async function yamahaChecksum(
+  bytes: Uint8Array | number[],
+): Promise<number> {
+  const mod = await loadWasm();
+  return mod.yamahaChecksum(
+    bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes),
+  );
+}
+
+/** Exact 16-channel MIDI packets for `MIDI -> SEND TO MIDI` (`N:0x18d64..0x18d82`). */
+export async function sendMidiCommandBytes(
+  command: SendMidiCommandName,
+): Promise<number[][]> {
+  const mod = await loadWasm();
+  return mod.sendMidiCommandBytes(command) as number[][];
+}
+
 /** Convert a Notator MidiMixerEvent to exact 3-byte hardware Pitch Bend (`N:0x115f0`). */
 export async function midiMixerToPitchBend(
   event: MidiMixerEvent,
@@ -1724,4 +1811,21 @@ export async function scanAtariDisk(buffer: ArrayBuffer, recover = false): Promi
   } finally {
     disk.free();
   }
+}
+
+export async function mtcFullFrame(fpsCode: number, frame: number, device = 0x7f): Promise<Uint8Array> {
+  return (await loadWasm()).mtcFullFrame(fpsCode, frame, device);
+}
+
+export async function mtcQuarterFrames(fpsCode: number, frame: number): Promise<[number, number][]> {
+  return (await loadWasm()).mtcQuarterFrames(fpsCode, frame) as [number, number][];
+}
+
+export async function applyUniversalMap(values: Uint8Array | number[], val: number): Promise<number> {
+  const bytes = values instanceof Uint8Array ? values : new Uint8Array(values);
+  return (await loadWasm()).applyUniversalMap(bytes, val);
+}
+
+export async function graphicTempoBpm(variant: number, songBpm100: number): Promise<number> {
+  return (await loadWasm()).graphicTempoBpm(variant, songBpm100);
 }

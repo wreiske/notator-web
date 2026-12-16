@@ -3,12 +3,14 @@
 import { StepInputBar, type StepHost } from "@/components/tracks/StepInputBar";
 
 import {
+  useEffect,
   useLayoutEffect,
   useSyncExternalStore,
   useMemo,
   useRef,
   useState,
   type KeyboardEvent,
+  type ReactNode,
 } from "react";
 import { fastKey, fastSummary, fastSource } from "@/lib/notator/fast-events";
 import type { BeamPreview } from "./EventBeam";
@@ -85,6 +87,20 @@ interface EventListEditorProps {
   onApply: (edit: EventEdit) => { snapshot: EventSnapshot; index: number };
   onReload: () => void;
   onHyper?: () => void;
+  noteDisplay?: boolean;
+  onToggleNoteDisplay?: () => void;
+  chordAudition?: boolean;
+  onToggleChordAudition?: () => void;
+  barCycle?: boolean;
+  onToggleBarCycle?: () => void;
+  onUpdateBarCycleRange?: (fileTick: number) => void;
+  midiOutAudition?: boolean;
+  scoreSplitNode?: ReactNode;
+  lengthTimeDisplay?: boolean;
+  positionInFrames?: boolean;
+  fps?: number;
+  bpm?: number;
+  hiRes1536?: boolean;
   onCommand?: (e: globalThis.KeyboardEvent) => boolean;
   onClose: () => void;
 }
@@ -113,11 +129,25 @@ export function EventListEditor({
   onApply,
   onReload,
   onHyper,
+  noteDisplay = false,
+  onToggleNoteDisplay,
+  chordAudition = true,
+  onToggleChordAudition,
+  barCycle = false,
+  onToggleBarCycle,
+  onUpdateBarCycleRange,
+  midiOutAudition = false,
+  scoreSplitNode,
+  lengthTimeDisplay = false,
+  positionInFrames = false,
+  fps = 25,
+  bpm = 120,
+  hiRes1536 = false,
   onCommand,
   onClose,
 }: EventListEditorProps) {
   const { events, fileTickScale: scale } = snapshot;
-  const [matrix, setMatrix] = useState(initialMatrix);
+  const [matrix, setMatrix] = useState(initialMatrix && !noteDisplay);
   const [graphic, setGraphic] = useState(true);
   const [tools, setTools] = useState<"filters" | "timing" | "fast" | null>(null);
   const [insertMode, setInsertMode] = useState(false);
@@ -452,11 +482,31 @@ export function EventListEditor({
     } else if (!info.fields[field] || !info.following) return;
     edit({ kind: "fast", field, index: focus, action });
   }
+  const focused = rows.includes(events[focus]) ? events[focus] : undefined;
+  useEffect(() => {
+    if (barCycle && focused) {
+      onUpdateBarCycleRange?.(focused.fileTick);
+    }
+  }, [barCycle, focused, onUpdateBarCycleRange]);
+  function auditionEvent(ev: EventInfo | undefined) {
+    if (!midiOutAudition || !ev || !stepHost || stepHost.blocked) return;
+    if (!(ev.status === 9 && ev.data2 > 0)) return;
+    if (!chordAudition) {
+      stepHost.audition(ev.data1, ev.data2);
+      return;
+    }
+    for (const row of events) {
+      if (row.fileTick === ev.fileTick && row.status === 9 && row.data2 > 0) {
+        stepHost.audition(row.data1, row.data2);
+      }
+    }
+  }
   function locate(index: number) {
     const pos = shown.findIndex((e) => e.index === index);
     if (pos < 0) return;
     setReview(null);
     setFocus(index);
+    auditionEvent(events[index]);
     setPage(Math.floor(pos / PAGE));
     requestAnimationFrame(() =>
       list.current
@@ -464,7 +514,6 @@ export function EventListEditor({
         ?.scrollIntoView({ block: "nearest" }),
     );
   }
-  const focused = rows.includes(events[focus]) ? events[focus] : undefined;
   const singleEdit = !learn && !inserting && !stepActive && !selection.length;
   const canTime = singleEdit && canTimeEvent(focused);
   const canPickup =
@@ -575,9 +624,13 @@ export function EventListEditor({
         setComments(!comments);
       else if (single && e.code === "KeyE") onClose();
       else if (single && e.code === "KeyJ" && onHyper) onHyper();
-      else if (single && e.code === "KeyK" && !learn && !inserting)
+      else if (single && e.code === "KeyK" && !learn && !inserting) {
+        if (!matrix && noteDisplay) onToggleNoteDisplay?.();
         setMatrix(!matrix);
-      else if (single && e.code === "KeyG") setGraphic(!graphic);
+      } else if (single && e.code === "KeyN" && !learn && !inserting && onToggleNoteDisplay) {
+        if (!noteDisplay && matrix) setMatrix(false);
+        onToggleNoteDisplay();
+      } else if (single && e.code === "KeyG") setGraphic(!graphic);
       else if (!mod && !e.repeat && e.code === "KeyQ" && singleEdit)
         quantize(e.shiftKey);
       else if (!mod && !e.repeat && e.code === "Insert" && singleEdit) {
@@ -657,6 +710,7 @@ export function EventListEditor({
     if (!learn) {
       const value = target.closest<HTMLElement>("[data-fast]")?.dataset.fast;
       setFocus(event.index);
+      auditionEvent(event);
       setReview(null);
       setCopyField(
         column === "data2"
@@ -721,7 +775,7 @@ export function EventListEditor({
       title={`Events · ${trackName}`}
       subtitle={`${events.length.toLocaleString()} events · ${192 * scale} ticks per quarter`}
       onKeyDown={shortcut}
-      widthClass={graphic || matrix ? "w-[1180px]" : "w-[1000px]"}
+      widthClass={graphic || matrix || noteDisplay ? "w-[1180px]" : "w-[1000px]"}
       bodyClassName="event-body p-0 flex flex-col"
       id="event-list-dialog"
       closeButtonId="event-list-close"
@@ -895,7 +949,10 @@ export function EventListEditor({
             button +
             " aria-pressed:border-notator-cyan aria-pressed:text-notator-cyan"
           }
-          onClick={() => setMatrix(!matrix)}
+          onClick={() => {
+            if (!matrix && noteDisplay) onToggleNoteDisplay?.();
+            setMatrix(!matrix);
+          }}
           aria-pressed={matrix}
           aria-keyshortcuts="K"
           disabled={learn || inserting}
@@ -904,6 +961,53 @@ export function EventListEditor({
           <span className="event-return">← Events</span>
           <span className="event-key"> · K</span>
         </button>
+        {onToggleNoteDisplay && (
+          <button
+            type="button"
+            className={
+              button +
+              " aria-pressed:border-notator-cyan aria-pressed:text-notator-cyan"
+            }
+            onClick={() => {
+              if (!noteDisplay && matrix) setMatrix(false);
+              onToggleNoteDisplay();
+            }}
+            aria-pressed={noteDisplay && !matrix}
+            aria-keyshortcuts="N"
+            disabled={learn || inserting}
+            title="Toggle Score / NOTE Display split pane (CR3 0xa2, N)"
+          >
+            Note · N
+          </button>
+        )}
+        {onToggleChordAudition && (
+          <button
+            type="button"
+            className={
+              button +
+              " aria-pressed:border-notator-amber aria-pressed:text-notator-amber"
+            }
+            onClick={onToggleChordAudition}
+            aria-pressed={chordAudition}
+            title="Audition all notes at the same tick together (Edit -> Chord, CR3 0xaa)"
+          >
+            Chord
+          </button>
+        )}
+        {onToggleBarCycle && (
+          <button
+            type="button"
+            className={
+              button +
+              " aria-pressed:border-notator-green aria-pressed:text-notator-green"
+            }
+            onClick={onToggleBarCycle}
+            aria-pressed={barCycle}
+            title="Cycle playback over the cursor bar (Edit -> Bar Cycle, CR3 0xae)"
+          >
+            Bar Cycle
+          </button>
+        )}
         <button
           type="button"
           className={
@@ -1234,7 +1338,7 @@ export function EventListEditor({
         </div>
       )}
       <div
-        className={`event-scroll min-h-28 flex-1 overflow-auto overscroll-contain ${matrix && !learn && !inserting ? "max-h-[32dvh]" : "max-h-[58dvh]"}`}
+        className={`event-scroll min-h-28 flex-1 overflow-auto overscroll-contain ${(matrix || noteDisplay) && !learn && !inserting ? "max-h-[32dvh]" : "max-h-[58dvh]"}`}
         ref={list}
         onPointerDownCapture={(event) => {
           if (!activeCatch || !(event.target instanceof Element)) return;
@@ -1314,6 +1418,11 @@ export function EventListEditor({
                 learningIndex={entry?.event.index}
                 beam={beam}
                 setBeam={setBeam}
+                lengthTimeDisplay={lengthTimeDisplay}
+                positionInFrames={positionInFrames}
+                fps={fps}
+                bpm={bpm}
+                hiRes1536={hiRes1536}
               />
             ))}
             {!rows.length && (
@@ -1355,12 +1464,23 @@ export function EventListEditor({
           snap={snap}
           channel={channel}
           drumNames={drumNames}
+          lengthTimeDisplay={lengthTimeDisplay}
+          bpm={bpm}
+          hiRes1536={hiRes1536}
           select={locate}
           audition={
             stepHost && !stepHost.blocked ? stepHost.audition : undefined
           }
           edit={edit}
         />
+      )}
+      {noteDisplay && !matrix && !learn && !inserting && scoreSplitNode && (
+        <section
+          className="event-note-split max-h-[34dvh] shrink-0 overflow-auto border-t border-notator-border-bright bg-notator-bg p-2"
+          aria-label="NOTE Display score split"
+        >
+          {scoreSplitNode}
+        </section>
       )}
       {comment && (
         <EventComment
