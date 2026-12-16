@@ -237,11 +237,11 @@ for (const mode of ["Arrange", "Pattern"]) {
     await engine.play();
     assert.deepEqual(attacks(output), [81], "Stop keeps the draft and solo isolates the requested file slot");
 
-    engine.endEditor();
-    assert.equal(engine.isUsingArrangement(), mode === "Arrange");
     output.length = 0;
-    await engine.play();
-    assert.deepEqual(attacks(output), [69], "the source is restored and solo persists");
+    engine.endEditor();
+    assert.equal(engine.getState(), "playing");
+    assert.equal(engine.isUsingArrangement(), mode === "Arrange");
+    assert.deepEqual(attacks(output), [69], "closing restores the source while keeping solo and playback");
     engine.pause();
     engine.seekTo(0);
     engine.toggleSolo(1);
@@ -250,6 +250,56 @@ for (const mode of ["Arrange", "Pattern"]) {
     assert.deepEqual(attacks(output), [69, 76]);
   });
 }
+
+test("opening and closing the piano roll during playback keeps the song playing across rows", async t => {
+  const { engine, output, advanceTo } = setup(t, twoPatterns);
+  await engine.start();
+  advanceTo(80);
+  assert.equal(engine.getState(), "playing");
+  engine.beginEditor(192);
+  advanceTo(380); // lookahead reaches end of row 1 while editor is open, before row 1 finishes at 500ms
+  assert.equal(engine.getState(), "playing");
+  engine.endEditor();
+  assert.equal(engine.getState(), "playing");
+  advanceTo(650);
+  assert.equal(engine.getState(), "playing");
+  assert.equal(engine.getCurrentEntryTickPosition(), 192);
+  assert.deepEqual(attacks(output), [60, 62]);
+});
+
+test("closing the piano roll with an active editor loop restores song Cycle without stopping", async t => {
+  const { engine, output, advanceTo } = setup(t, twoPatterns);
+  engine.setLocators(0, 384);
+  engine.setCycle(true);
+  await engine.start();
+  advanceTo(100);
+  engine.beginEditor(192);
+  engine.setLoopRegion(0, 96);
+  advanceTo(180);
+  engine.endEditor();
+  assert.equal(engine.getState(), "playing");
+  assert.equal(engine.getCycle(), true);
+  assert.deepEqual(engine.getLoopRegion(), { start: -1, end: -1 });
+  output.length = 0;
+  advanceTo(1200);
+  assert.equal(engine.getState(), "playing");
+  assert.deepEqual(attacks(output), [62, 60]);
+});
+
+test("closing the piano roll while paused or stopped never starts playback", async t => {
+  const { engine, advanceTo } = setup(t, twoPatterns);
+  engine.beginEditor(192);
+  engine.endEditor();
+  assert.equal(engine.getState(), "stopped");
+
+  await engine.start();
+  advanceTo(80);
+  engine.pause();
+  assert.equal(engine.getState(), "paused");
+  engine.beginEditor(192);
+  engine.endEditor();
+  assert.equal(engine.getState(), "paused");
+});
 
 test("same-tick releases and retriggers retain the order supplied by Rust", async t => {
   const { engine, output } = setup(t, [[[

@@ -430,6 +430,7 @@ export class PlaybackEngine {
   private editorLoopStart: number = -1;
   private editorLoopEnd: number = -1;
   private editorLength: number | null = null;
+  private editorPreview = false;
 
   // Metronome Click
   private clickEnabled: boolean = false;
@@ -1303,6 +1304,7 @@ export class PlaybackEngine {
     this.editorLoopStart = -1;
     this.editorLoopEnd = -1;
     this.editorLength = null;
+    this.editorPreview = false;
     this.reportClock();
     this.callbacks.onStateChange?.("stopped");
     this.emitPosition(0);
@@ -1696,6 +1698,7 @@ export class PlaybackEngine {
     this.cancelCountIn();
     if (this.external) this.pause();
     this.editorLength = Math.max(1, length);
+    this.editorPreview = false;
     if (this.scheduledTracks[0]?.windowStart !== undefined) this.resetTrackState();
     this.setLoopRegion(-1, -1);
   }
@@ -1715,10 +1718,42 @@ export class PlaybackEngine {
 
   endEditor(): void {
     if (this.editorLength === null) return;
-    this.pause();
+    const wasPlaying = this.state === "playing";
+    const hadPreview = this.editorPreview;
+    const hadLoop = this.editorLoopStart >= 0;
+    const tick = wasPlaying ? this.getCurrentTick() : this.pausePosition;
     this.editorLength = null;
-    this.setLoopRegion(-1, -1);
-    this.resetTrackState();
+    this.editorPreview = false;
+    this.editorLoopStart = -1;
+    this.editorLoopEnd = -1;
+    if (!wasPlaying) {
+      this.resetTrackState();
+      return;
+    }
+    const tail = this.spans.at(-1);
+    const songTick = this.isUsingArrangement()
+      ? this.currentEntryTickPosition + tick
+      : tick;
+    const cycleEnd = this.cycleEnd;
+    const needsRebuild =
+      hadPreview ||
+      hadLoop ||
+      this.spans.length > 1 ||
+      !tail ||
+      this.drainEnd !== undefined ||
+      this.windowed(this.currentArrangementIndex) ||
+      tail.nextTick >= this.playUntil(tail.row) ||
+      (cycleEnd !== null &&
+        (songTick >= cycleEnd || tail.base + tail.nextTick > cycleEnd)) ||
+      (this.canPaceOutput() && !this.wire);
+    if (needsRebuild) {
+      this.resetTrackState();
+      if (cycleEnd !== null && songTick >= cycleEnd) {
+        this.seekSongTick(this.classicTiming?.rewind ?? this.leftLocator);
+      } else {
+        this.seekTo(tick);
+      }
+    }
   }
 
   /** Entry-relative ticks, independent of a track's stored P_FLAG. */
@@ -3857,6 +3892,7 @@ export class PlaybackEngine {
     const entry = this.song?.arrangement[index];
     if (!entry || !this.song) return;
     this.clock = this.playbackClock(this.song.tempoMap ?? []);
+    this.editorPreview = false;
     this.scheduledTracks = this.entryTracks(entry);
     this.activateRow(index);
   }
@@ -4121,6 +4157,7 @@ export class PlaybackEngine {
   }
 
   private resetTrackState(preview?: PlayTrack[]): void {
+    this.editorPreview = !!preview;
     if (!this.song) {
       this.scheduledTracks = [];
       return;
