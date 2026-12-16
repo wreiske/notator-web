@@ -3,7 +3,11 @@ import type { EngravedSymbol } from "@/lib/score/engraver";
 import { ChordTitle, PrinterRun, chordSign } from "./PrinterLetters";
 import type { ScoreCaption, CaptionFace } from "@/lib/score/typography";
 import { PRINT_METRICS } from "@/lib/score/print-spacing";
-import { printerGlyphs, printerFace } from "@/lib/score/printer-font";
+import {
+  printerGlyphs,
+  printerFace,
+  type PrinterGlyphOptions,
+} from "@/lib/score/printer-font";
 import { useId, type MouseEvent } from "react";
 
 export function ScoreText({
@@ -152,6 +156,18 @@ export function PrintedText({
     Math.round(top * a.scale + a.y) +
     baseline +
     (grid.dpi === 72 ? 1 : 0);
+  const alignedOutline =
+    !c.chord && s.textPosition !== 1 && s.textPosition !== 4;
+  const pageX = (grid.systemX ?? 0) + first;
+  const systemY =
+    (grid.pageTop ?? 0) + Math.round(top * a.scale + a.y) + baseline;
+  const glyphOptions: PrinterGlyphOptions = {
+    pageX,
+    systemY,
+    stripAdvance: grid.stripAdvance,
+    band: grid.band,
+    alignedOutline,
+  };
   return (
     <g
       role="img"
@@ -163,7 +179,14 @@ export function PrintedText({
     >
       <title id={titleId}>{c.text}</title>
       {c.chordFonts ? (
-        <PrintedChord caption={c} grid={grid} top={y} k={k} />
+        <PrintedChord
+          caption={c}
+          grid={grid}
+          top={y}
+          k={k}
+          pageX={pageX}
+          systemY={(grid.pageTop ?? 0) + Math.round(top * a.scale + a.y)}
+        />
       ) : c.chord ? (
         <ChordTitle chord={c.chord} top={y} k={k} step={a.step} printer />
       ) : (
@@ -174,6 +197,7 @@ export function PrintedText({
           y={baseline}
           effects={c.effects}
           phase={phase}
+          glyphOptions={glyphOptions}
         />
       )}
     </g>
@@ -258,11 +282,15 @@ function PrintedChord({
   grid,
   top,
   k,
+  pageX,
+  systemY,
 }: {
   caption: ScoreCaption;
   grid: MarkGrid;
   top: number;
   k: number;
+  pageX: number;
+  systemY: number;
 }) {
   const chord = c.chord!,
     f = c.chordFonts!;
@@ -280,8 +308,20 @@ function PrintedChord({
     return n.scale * (face.slot === 1 ? 16 : face.slot === 2 ? 8 : 6);
   };
   const above = cellHeight(f.above);
-  const run = (text: string, face: CaptionFace, x: number, y: number) => (
-    <PrinterTextRun text={text} face={face} x={x} y={y} grid={grid} />
+  const run = (text: string, face: CaptionFace, rx: number, ry: number) => (
+    <PrinterTextRun
+      text={text}
+      face={face}
+      x={rx}
+      y={ry}
+      grid={grid}
+      glyphOptions={{
+        pageX: pageX + rx,
+        systemY: systemY + ry,
+        stripAdvance: grid.stripAdvance,
+        band: grid.band,
+      }}
+    />
   );
   return (
     <>
@@ -306,6 +346,7 @@ function PrinterTextRun({
   y,
   effects = 0,
   phase = 0,
+  glyphOptions,
 }: {
   text: string;
   face: CaptionFace;
@@ -314,6 +355,7 @@ function PrinterTextRun({
   y: number;
   effects?: number;
   phase?: number;
+  glyphOptions?: PrinterGlyphOptions;
 }) {
   if (!text) return null;
   const n = face.native;
@@ -330,6 +372,7 @@ function PrinterTextRun({
           PRINT_METRICS[grid.dpi].pen,
           phase,
           !!grid.legacyFontReduction,
+          glyphOptions,
         )
       : undefined;
   return (

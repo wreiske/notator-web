@@ -9,6 +9,10 @@ export interface MarkGrid {
   column: number;
   lineWidth?: number;
   legacyFontReduction?: boolean;
+  stripAdvance?: number;
+  band?: number;
+  systemX?: number;
+  pageTop?: number;
   dpi: ImgPrinter["dpi"];
 }
 

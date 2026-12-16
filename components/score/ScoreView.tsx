@@ -52,6 +52,7 @@ import { RestSign } from "./RestSign";
 import { ClefSign } from "./ClefSign";
 import { MeterSign } from "./MeterSign";
 import { PRINT_METRICS, printedAccidental, printedKeyStrokes, type PrintSurface } from "@/lib/score/print-spacing";
+import { printerTiles } from "@/lib/score/img";
 import { LABEL_WIDTH, paginateScore, printedBarNumber, type ScoreSystem, type PaperSize } from "@/lib/score/pages";
 import { snapDisplay, snapTuplet } from "@/lib/score/rhythm";
 import { layoutCaptions, printerTier } from "@/lib/score/typography";
@@ -750,6 +751,11 @@ export function ScoreView({
       const left = system?.labels ?? TRACK_LABEL_W;
       const dpi = imagePage?.dpi;
       const metrics = dpi && PRINT_METRICS[dpi];
+      const tiles =
+        imagePage && dpi
+          ? printerTiles({ width: imagePage.width, height: imagePage.height, dpi })
+          : undefined;
+      const pageTop = dpi ? Math.round(pages[0]?.systems[0]?.y ?? 0) : 0;
       const notation = (
       <g>
         {trackLayouts.map(({top,bottom,spec},index)=>{
@@ -1415,7 +1421,18 @@ export function ScoreView({
                         }}><title>Link barlines to the part above. Shift applies to all parts.</title></rect>}
                     {measure.symbols.map(sym=>{
                       const caption = captions.labels.get(sym.instance);
-                      const printer=dpi&&metrics?{dpi,step:layout.spec.step,unit:layout.spec.unit,column:geometry.metrics.unit}:undefined;
+                      const printer = dpi && metrics
+                        ? {
+                            dpi,
+                            step: layout.spec.step,
+                            unit: layout.spec.unit,
+                            column: geometry.metrics.unit,
+                            stripAdvance: tiles?.advance,
+                            band: tiles?.band,
+                            systemX: system ? Math.round(system.x) : 0,
+                            pageTop,
+                          }
+                        : undefined;
                       const color=sym.subtype===59 ? pal.chord:sym.subtype===61 ? pal.lyric:pal.symbol;
                       if(caption && printer) return <PrintedText key={sym.instance} caption={caption} sym={sym}
                         x={mx+sym.xInMeasure} top={markY(sym)}

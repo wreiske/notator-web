@@ -16,9 +16,9 @@ For measured Atari ST 3.21 comparison counts and verification scopes, see [Compa
 | **MIDI & Hardware** | 18 | 1 | 0 | 19 |
 | **Flags & Playback Runtime** | 18 | 0 | 0 | 18 |
 | **Editors, Copy & Navigation** | 20 | 0 | 0 | 20 |
-| **Score & Printing** | 15 | 1 | 0 | 16 |
+| **Score & Printing** | 16 | 0 | 0 | 16 |
 | **Rust / WASM & RE Gaps** | 12 | 1 | 0 | 13 |
-| **Total** | **83** | **3** | **0** | **86** |
+| **Total** | **84** | **2** | **0** | **86** |
 
 > Legend: `[x]` = Complete and wired/verified · `[~]` = Partial or config-only · `[ ]` = Missing
 
@@ -121,7 +121,7 @@ For measured Atari ST 3.21 comparison counts and verification scopes, see [Compa
 | [x] | **Print Single Tracks** (batch all-tracks print/export) | `CR3 Tree 5 obj 0x31`, `C:0x2b70a` | Single-track layout | Exposed | `score-output.tsx`, `ScoreEditorModal.tsx`, `ScoreImageDialog.tsx`, `ScoreLayoutDialog.tsx` | Batch Print / PDF / SVG / ZIP wired |
 | [x] | **Printer Adaptation Editor** (raw Slot 6 ESC/P sequences & pin geometry) | `CR3 Tree 3`, `Slot 6` | `score_layout.rs` (`PrinterAdaptation`) | `printerAdaptation`, `setPrinterAdaptation` | `ScoreLayoutDialog.tsx` (`"printer"` tab) | `parity-milestone2` |
 | [x] | Rhythm, beams, stems, rests, ties, tuplets, accidentals, 14 noteheads | `score-image.md` | `score_format.rs` | Exposed | `lib/score/*.ts`, `components/score/*.tsx` | `tests/score*.test.cjs` |
-| [~] | GDOS edge-dot font reduction & crowded-system visual checks | `score-image.md` | `gdos.rs` | Exposed | `PrinterLetters.tsx` | Open edge cases |
+| [x] | GDOS edge-dot font reduction & crowded-system compression | `score-image.md`, `F:2760c..276ba` | `gdos.rs` | Exposed | `printer-font.ts`, `pages.ts`, `ScoreText.tsx`, `ScoreView.tsx` | `tests/score-fonts.test.cjs`, `tests/score-print.test.cjs`, `114/198` exact `gdos321` |
 
 ---
 

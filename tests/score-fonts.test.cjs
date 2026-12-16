@@ -176,3 +176,125 @@ test("the five print anchors respect column, line and pen coordinates independen
     assert.equal(Number(xml.match(/translate\(([-.\d]+) /)[1]), (left * 3) / 4);
   }
 });
+test("TOS VDI effect order, per-band light phase, strip clipping, and aligned outline", async () => {
+  const font = await parseGdosFont(stripeFont());
+  const rects = (path) =>
+    [...path.matchAll(/M(-?\d+) (-?\d+)h(\d+)v(\d+)h-\d+z/g)].map((m) => ({
+      x: Number(m[1]),
+      y: Number(m[2]),
+      w: Number(m[3]),
+      h: Number(m[4]),
+    }));
+
+  // 1. Combined effects=127 applies skew before outline and renders underline + frame.
+  const full = printerGlyphs(font, "MZ", 1, 127, 2, 0, false, {
+    pageX: 40,
+    systemY: 80,
+    alignedOutline: false,
+  });
+  assert.ok(full && full.length > 0);
+  const skewOutline = printerGlyphs(font, "Z", 1, 20, 1, 0, false);
+  const plainOutline = printerGlyphs(font, "Z", 1, 16, 1, 0, false);
+  assert.notEqual(skewOutline, plainOutline);
+
+  // 2. Vertical band crossing shifts light checkerboard phase only across the band boundary.
+  // top=-20, baseline=1, h=25 -> cell rows relY=-21..3. With systemY=200, rowSysY=179..203.
+  const aboveOnly = rects(
+    printerGlyphs(font, "M", 1, 2, 1, 0, false, {
+      pageX: 16,
+      systemY: 200,
+      band: 236,
+    }),
+  );
+  const splitEven = rects(
+    printerGlyphs(font, "M", 1, 2, 1, 0, false, {
+      pageX: 16,
+      systemY: 200,
+      band: 190,
+    }),
+  );
+  const splitOdd = rects(
+    printerGlyphs(font, "M", 1, 2, 1, 0, false, {
+      pageX: 16,
+      systemY: 200,
+      band: 191,
+    }),
+  );
+  const row0Parity = (list, yVal) => {
+    const r = list.find((p) => p.y === yVal);
+    return r ? r.x & 1 : -1;
+  };
+  assert.equal(row0Parity(splitEven, -15), row0Parity(aboveOnly, -15));
+  // With band=191: yBot for rowSysY=185 (relY=-15) is 190 (diff=5), whereas unsplit yBot=203 (diff=18).
+  assert.notEqual(row0Parity(splitOdd, -15), row0Parity(aboveOnly, -15));
+  // Below the band boundary (relY >= -9 => rowSysY >= 191), yBot=203 matches unsplit again.
+  assert.equal(row0Parity(splitOdd, 0), row0Parity(aboveOnly, 0));
+
+  // 3. Horizontal strip clipping in legacyReduction clips direct bold across stripAdvance
+  // and resets scaled DDA across stripAdvance, leaving unclipped modern mode untouched.
+  const spanPoints = (path) => {
+    const pts = new Set();
+    for (const r of rects(path))
+      for (let dy = 0; dy < r.h; dy++)
+        for (let dx = 0; dx < r.w; dx++) pts.add(`${r.x + dx},${r.y + dy}`);
+    return pts;
+  };
+  const boldClipped = spanPoints(
+    printerGlyphs(font, "M", 1, 1, 1, 0, true, {
+      pageX: 104,
+      systemY: 40,
+      stripAdvance: 128,
+    }),
+  );
+  const boldUnclipped = spanPoints(
+    printerGlyphs(font, "M", 1, 1, 1, 0, false, {
+      pageX: 104,
+      systemY: 40,
+      stripAdvance: 128,
+    }),
+  );
+  const italicBoldClipped = spanPoints(
+    printerGlyphs(font, "M", 1, 5, 1, 0, true, {
+      pageX: 104,
+      systemY: 40,
+      stripAdvance: 128,
+    }),
+  );
+  // Glyph spans x=0..23 -> pageX 104..127 (< 128), bold smears into x=24..25 (pageX 128..129).
+  assert.ok(!boldClipped.has("24,-10") && !boldClipped.has("25,-10"));
+  assert.ok(boldUnclipped.has("24,-10") && boldUnclipped.has("25,-10"));
+  assert.ok(italicBoldClipped.has("24,-10"));
+
+  const scaledClipped = printerGlyphs(font, "ZZ", 2 / 3, 0, 1, 0, true, {
+    pageX: 112,
+    systemY: 40,
+    stripAdvance: 128,
+  });
+  const scaledUnclipped = printerGlyphs(font, "ZZ", 2 / 3, 0, 1, 0, false, {
+    pageX: 112,
+    systemY: 40,
+    stripAdvance: 128,
+  });
+  assert.notEqual(scaledClipped, scaledUnclipped);
+
+  // 4. alignedOutline shifts outlined glyphs/underline by +1 relative to left-aligned while preserving frame X.
+  const leftOut = rects(
+    printerGlyphs(font, "M", 1, 16 | 8 | 64, 1, 0, false, {
+      pageX: 40,
+      systemY: 40,
+      alignedOutline: false,
+    }),
+  );
+  const centerOut = rects(
+    printerGlyphs(font, "M", 1, 16 | 8 | 64, 1, 0, false, {
+      pageX: 40,
+      systemY: 40,
+      alignedOutline: true,
+    }),
+  );
+  // Frame top bar (boxTop=-25) stays at x=-1, while underline (y=1) moves from x=-1 to x=0.
+  assert.equal(leftOut.find((r) => r.y === -25)?.x, -1);
+  assert.equal(centerOut.find((r) => r.y === -25)?.x, -1);
+  assert.equal(leftOut.find((r) => r.y === 1)?.x, -1);
+  assert.equal(centerOut.find((r) => r.y === 1)?.x, 0);
+});

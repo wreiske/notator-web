@@ -348,3 +348,74 @@ test("ties keep a stronger beat visible and extra dots belong to one editable no
   );
   assert.equal(xml.match(/data-augmentation-dot/g)?.length, 6);
 });
+
+test("crowded 15-bar systems compress horizontally without scaling staff height", async (t) => {
+  const d = await newSonDocument();
+  t.after(() => d.close());
+  for (const [label, step] of [
+    ["eighths", 96],
+    ["sixteenths", 48],
+  ]) {
+    const count = (15 * 768) / step;
+    d.setTrackNotes(1, 0, tones(count, step));
+    const f = fixture(d, 15 * 768);
+    for (const [dpi, nominal, expectedWidth] of [
+      [72, 6 / 9, 423],
+      [180, 12 / 9, 1062],
+      [300, 20 / 9, 1061],
+    ]) {
+      const page = sheet(dpi);
+      const pages = paginateScore(
+        f.scores,
+        126,
+        page,
+        { ...f.layout, barsOrSize3ef: 15 },
+        50,
+      );
+      const sys = pages[0].systems[0];
+      assert.ok(
+        Math.abs(sys.scale - nominal) < 1e-9,
+        `${label}/${dpi}: expected nominal scale ${nominal}, got ${sys.scale}`,
+      );
+      assert.equal(
+        Math.round(sys.scores[0].totalWidth * sys.scale),
+        expectedWidth,
+        `${label}/${dpi}: total width`,
+      );
+      for (const m of sys.scores[0].measures) {
+        assert.ok(m.width > 0, `${label}/${dpi}: bar ${m.barNumber} width > 0`);
+        for (let i = 1; i < m.tickAnchors.length - 1; i++) {
+          assert.ok(
+            m.tickAnchors[i].x >= m.tickAnchors[i - 1].x,
+            `${label}/${dpi}: bar ${m.barNumber} non-decreasing attack anchor ${i}`,
+          );
+        }
+        const barEnd = m.tickAnchors.at(-1).x;
+        assert.equal(barEnd, m.width, `${label}/${dpi}: bar ${m.barNumber} closing anchor`);
+        assert.ok(barEnd >= 0, `${label}/${dpi}: bar ${m.barNumber} end >= 0`);
+      }
+      const xml = renderToStaticMarkup(
+        createElement(ScoreView, {
+          tracks: [f.t],
+          trackMetaBySlot: { 0: f.meta },
+          printLayout: { ...f.layout, barsOrSize3ef: 15 },
+          options: f.options,
+          pageMode: true,
+          output: true,
+          imagePage: page,
+          totalTicks: 15 * 768,
+          ticksPerMeasure: 768,
+          currentTick: 0,
+          isPlaying: false,
+          theme: "atari",
+        }),
+      );
+      assert.ok(!/Infinity|NaN/.test(xml), `${label}/${dpi}: no NaN/Infinity`);
+      const scaleAttr = Number(xml.match(/data-print-scale="([^"]+)"/)?.[1]);
+      assert.ok(
+        Math.abs(scaleAttr - nominal) < 1e-9,
+        `${label}/${dpi}: data-print-scale=${scaleAttr}`,
+      );
+    }
+  }
+});

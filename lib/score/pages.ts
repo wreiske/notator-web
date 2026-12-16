@@ -576,8 +576,9 @@ export function paginateScore(
       const justify = fixed > 0 || !final || layout?.flag3efBit1;
       const ratio = (target - rigid) / Math.max(1, natural - rigid);
       // The printer keeps the pitch of the staff and compresses only
-      // the columns, even below half size. Fall back to scaling the
-      // system if any two input positions would coincide or invert.
+      // the columns, even below half size (where compressed noteheads may
+      // overlap the closing barline). Fall back to scaling the system only
+      // if a bar has zero width or interior attack columns invert.
       const projected =
         dpi && (!justify || target > row[0].fixedWidth)
           ? printerLine(
@@ -594,7 +595,8 @@ export function paginateScore(
           (bar) =>
             bar.width > 0 &&
             bar.tickAnchors.every(
-              ({ x }, i, a) => x >= 0 && (i === 0 || x > a[i - 1].x),
+              ({ x }, i, a) =>
+                x >= 0 && (i === 0 || i === a.length - 1 || x >= a[i - 1].x),
             ),
         )
           ? projected
